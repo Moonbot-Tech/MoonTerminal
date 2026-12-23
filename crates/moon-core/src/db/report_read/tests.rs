@@ -4047,3 +4047,55 @@ mod enabled_only;
 mod historical_axis;
 mod scale;
 mod sqlite_merge;
+
+/// The bot's and the Mini App's reads never ask for the one column whose spend basis is measured
+/// by scanning the whole replica; the Report table keeps it.
+#[test]
+fn bot_reads_leave_out_the_column_that_scans_the_replica() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE orders_rep (core_uid INTEGER, newrecid INTEGER, closedate INTEGER,
+             profitbtc REAL, spentbtc REAL, lev REAL)",
+    )
+    .unwrap();
+    let named = |cols: &[String]| cols.iter().any(|col| col == super::PROFIT_ABS_COLUMN);
+    assert!(named(&super::display_columns(&conn).unwrap()));
+    let filter = ReportFilter::default();
+    assert!(!named(
+        &super::query_mini_trades(&conn, &filter, 5).unwrap().cols
+    ));
+    assert!(!named(
+        &super::query_notify_trades(&conn, &filter, 5).unwrap().cols
+    ));
+}
+
+/// The floor of a newest-first read comes from the close index alone, never from table rows.
+#[test]
+fn the_newest_close_floor_reads_only_its_index() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE orders_rep (core_uid INTEGER, newrecid INTEGER, closedate INT, coin TEXT,
+             PRIMARY KEY (core_uid, newrecid));
+         CREATE INDEX idx_rep_closedate ON orders_rep(closedate);
+         CREATE INDEX idx_rep_core_close ON orders_rep(core_uid, closedate);
+         INSERT INTO orders_rep VALUES (1,1,100,'XALPHA'),(2,1,300,'XALPHA'),(1,2,200,'XALPHA'),
+             (1,3,0,'XALPHA'),(1,4,NULL,'XALPHA');",
+    )
+    .unwrap();
+    let plan: Vec<String> = conn
+        .prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            super::nth_newest_close_sql("orders_rep")
+        ))
+        .unwrap()
+        .query_map([1], |row| row.get(3))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        plan,
+        ["SEARCH orders_rep USING COVERING INDEX idx_rep_closedate (closedate>?)"]
+    );
+    let nth = |n| super::nth_newest_close(&conn, n).unwrap();
+    assert_eq!([nth(0), nth(2), nth(3)], [Some(300), Some(100), None]);
+}

@@ -1,6 +1,7 @@
 //! Unit regressions for Mini App targeting, ordering and safe entry-notional display.
 
 pub(super) mod scale;
+mod trades;
 
 /// Old chart jobs must release their transferred slots without accepting a stale response or
 /// releasing the new service's still-running reader when completions interleave.

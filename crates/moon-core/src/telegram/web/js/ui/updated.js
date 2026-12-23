@@ -91,8 +91,9 @@ export function stopUpdatedTimer() {
     updatedTimer = null;
 }
 
-/** A save can finish after leaving Settings. Never stamp the tab that replaced it. */
-export function markUpdated(name) {
-    lastOk.set(name === current ? pane : name, Date.now());
+/** A save can finish after leaving Settings. Never stamp the tab that replaced it. `age` is how
+ * old the host says the data already was, for a list it answers while reading a newer one. */
+export function markUpdated(name, age) {
+    lastOk.set(name === current ? pane : name, Date.now() - (age || 0));
     if (name === current) readState(false);
 }

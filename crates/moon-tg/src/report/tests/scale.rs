@@ -91,7 +91,7 @@ fn probe_closing_identity() {
 
 /// A report source with the replica's indexes and `deals` rows inside both period bases across
 /// [`CORES`], so a table scan or an out-of-period entry cannot distort the measured workload.
-fn source(deals: i64, from: i64, to: i64) -> rusqlite::Connection {
+pub(super) fn source(deals: i64, from: i64, to: i64) -> rusqlite::Connection {
     source_on(
         rusqlite::Connection::open_in_memory().unwrap(),
         deals,
@@ -318,6 +318,7 @@ fn mini_app_utc_top_n_scale_probe() {
             Default::default(),
             50,
             None,
+            &mut crate::mini_app::read_clock::ReadClock::start("test"),
         )
         .unwrap();
         assert_eq!(trades.len(), 50);
@@ -326,4 +327,65 @@ fn mini_app_utc_top_n_scale_probe() {
     }
     samples.sort_by(f64::total_cmp);
     println!("mini_app utc top-n 100000 deals: {:.3} ms", samples[4]);
+}
+
+/// Time the Trades and Report tabs' reads on a COPY of a real replica, step by step. The first
+/// line of each is a fresh process's: no page cache of its own, no measured spend basis.
+///
+/// `MOON_REPORTS_DATA_DIR` is a data root holding the copied `reports.sqlite`; it prints
+/// milliseconds and row counts only. Run it alone, with `--exact`: the data root is per process.
+#[test]
+#[ignore = "timing probe over a copied replica named by MOON_REPORTS_DATA_DIR"]
+fn probe_mini_reads_on_a_copied_replica() {
+    let root = std::env::var_os("MOON_REPORTS_DATA_DIR").expect("MOON_REPORTS_DATA_DIR");
+    assert!(moon_core::config::paths::set_data_dir_override(root.into()));
+    let _permit = moon_core::db::report_recovery::prepare().expect("replica lease");
+    let zone = jiff::tz::TimeZone::UTC;
+    for _ in 0..4 {
+        let mut clock = crate::mini_app::read_clock::ReadClock::start("/api/trades");
+        let started = Instant::now();
+        let trades = super::super::read_mini_trades(
+            &zone,
+            TelegramReportAccess::Owner,
+            Default::default(),
+            super::super::MINI_TRADES_LIMIT,
+            None,
+            &mut clock,
+        )
+        .unwrap();
+        println!(
+            "[copy] trades rows={} total={:.1} ms {clock:?}",
+            trades.len(),
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        // A digest of every field, to compare two builds without printing a row.
+        use std::hash::{Hash, Hasher};
+        let mut digest = std::collections::hash_map::DefaultHasher::new();
+        format!("{trades:?}").hash(&mut digest);
+        println!("[copy] trades digest {:016x}", digest.finish());
+    }
+    let now = i64::try_from(moon_core::util::time::now_unix_secs()).unwrap();
+    for (name, from) in [("today", now - 86_400), ("month", now - 30 * 86_400)] {
+        for _ in 0..2 {
+            let mut clock = crate::mini_app::read_clock::ReadClock::start("/api/report");
+            let report = super::super::read_mini_report(
+                from,
+                now,
+                &zone,
+                moon_core::session::core_order::CoreOrder::new(
+                    &moon_core::config::AppConfig::headless(Vec::new()),
+                ),
+                &Default::default(),
+                Default::default(),
+                TelegramReportAccess::Owner,
+                true,
+                &mut clock,
+            )
+            .unwrap();
+            println!(
+                "[copy] report {name} orders={} {clock:?}",
+                report.total.orders
+            );
+        }
+    }
 }

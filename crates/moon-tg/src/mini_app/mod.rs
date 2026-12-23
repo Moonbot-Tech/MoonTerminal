@@ -25,11 +25,13 @@ mod history;
 mod live;
 pub(crate) mod order_capture;
 pub(crate) mod order_handoff;
+pub(crate) mod read_clock;
 mod reads;
 mod settings;
 mod strategy_params;
 pub(crate) mod trade;
 
+pub(crate) use reads::warm_trades;
 pub(crate) use settings::{chat_notify, create_chat_settings, save_chat_notify};
 pub use settings::{check_notify_rows, notify_rows, save_notify_rows};
 

@@ -3,7 +3,8 @@
 //! A finished report or trades read answers the same chat and grant for [`REPORT_CACHE_TTL`], as it
 //! always has. After that it answers again only while every input is unchanged — the data's revision
 //! ([`ReportRevision`]), the period's window, the zone, the language and the cores' names, exchanges
-//! and order. A host that cannot name the revision keeps the plain TTL. Orders and Strategies have no
+//! and order. A host that cannot name the revision keeps the plain TTL. A trades list whose inputs
+//! did change still answers at once, with its age, while one read runs behind it. Orders and Strategies have no
 //! TTL: their cached DTOs answer only while order and strategy revisions, live rates, panic state,
 //! visibility and pending-toggle timing all remain equal.
 
@@ -218,6 +219,8 @@ pub(crate) struct CachedTrades {
     pub(super) chat: i64,
     pub(super) access: TelegramReportAccess,
     pub(super) at: Instant,
+    /// When the read began: the rows are no newer than that, and their age counts from it.
+    pub(super) read_at: Instant,
     /// What it was read from, or `None` when it may only answer within the TTL.
     pub(super) inputs: Option<TradesInputs>,
     /// The rows as read. The page's own fields — strategy names, exchanges, "today" — come from
@@ -234,9 +237,12 @@ pub(super) enum Reuse {
     Serve,
     /// Answer from the rows as read, built again: past the TTL with every input unchanged.
     Rebuild,
+    /// The inputs moved, or cannot be compared: only a read says what is true now. The cache is
+    /// still this request's own, for a route that may show it with its age meanwhile.
+    Refresh,
     /// Forget the cache — it belongs to another grant — and read.
     Drop,
-    /// Read, keeping the cache until the read replaces it.
+    /// Another chat's or period's: read, keeping the cache until the read replaces it.
     Read,
 }
 
@@ -250,8 +256,9 @@ pub(super) enum Reuse {
 ///     current: The inputs a read now would be computed from.
 ///
 /// Returns:
-///     `Drop` under another grant; `Serve` within [`REPORT_CACHE_TTL`]; `Rebuild` later while both
-///     inputs are known and equal; `Read` otherwise.
+///     `Read` for another request; `Drop` under another grant; `Serve` within
+///     [`REPORT_CACHE_TTL`]; `Rebuild` later while both inputs are known and equal; `Refresh`
+///     otherwise.
 pub(super) fn reuse<I: PartialEq>(
     same_request: bool,
     age: Duration,
@@ -270,7 +277,7 @@ pub(super) fn reuse<I: PartialEq>(
     }
     match (stored, current) {
         (Some(stored), Some(current)) if stored == current => Reuse::Rebuild,
-        _ => Reuse::Read,
+        _ => Reuse::Refresh,
     }
 }
 

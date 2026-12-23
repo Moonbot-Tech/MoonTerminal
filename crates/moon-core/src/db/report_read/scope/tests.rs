@@ -302,7 +302,7 @@ const PINNED: [(&str, &str); 17] = [
     ),
     (
         "closed-one-group-bounded",
-        r#" AND r.core_uid IN (11) AND (typeof(r."closedate") IN ('integer','real') AND r."closedate" > 0) AND r."closedate" >= ? AND r."closedate" <= ? | [Owned(Integer(399985600)), Owned(Integer(499985600))]"#,
+        r#" AND r.core_uid IN (11) AND (typeof(r."closedate") IN ('integer','real') AND +r."closedate" > 0) AND r."closedate" >= ? AND r."closedate" <= ? | [Owned(Integer(399985600)), Owned(Integer(499985600))]"#,
     ),
     (
         "open-if-current-two-groups",
@@ -319,7 +319,7 @@ const PINNED: [(&str, &str); 17] = [
     ),
     (
         "closed-and-open-if-current-ended",
-        r#" AND r.core_uid IN (11) AND (typeof(r."closedate") IN ('integer','real') AND r."closedate" > 0) AND r."closedate" >= ? AND r."closedate" <= ? | [Owned(Integer(399985600)), Owned(Integer(499985600))]"#,
+        r#" AND r.core_uid IN (11) AND (typeof(r."closedate") IN ('integer','real') AND +r."closedate" > 0) AND r."closedate" >= ? AND r."closedate" <= ? | [Owned(Integer(399985600)), Owned(Integer(499985600))]"#,
     ),
     (
         "closed-and-open-if-current-unscoped",

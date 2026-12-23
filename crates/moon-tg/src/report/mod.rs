@@ -17,6 +17,7 @@ use moon_core::{
 use std::collections::BTreeSet;
 use std::sync::mpsc::SyncSender;
 
+use crate::mini_app::read_clock::ReadClock;
 use crate::notify::trades::ClosedTrade;
 
 use crate::labels::{answer, navigation_keyboard, section_label};
@@ -843,6 +844,7 @@ pub(crate) struct MiniReport {
 ///     access: Chat grant captured at admission.
 ///     ends_now: Whether `to` is the instant of the request (Today, Month), so the read also
 ///         says whether any row lies past it.
+///     clock: Step times of the whole request this read belongs to.
 ///
 /// Returns:
 ///     The four breakdowns, or the database error. A successful empty period is not an error.
@@ -856,8 +858,12 @@ pub(crate) fn read_mini_report(
     venues: std::collections::HashMap<u64, moon_core::venue::CoreVenue>,
     access: TelegramReportAccess,
     ends_now: bool,
+    clock: &mut ReadClock,
 ) -> db::ReadResult<MiniReport> {
-    let conn = db::open_reader()?;
+    // Every step ends before its error leaves, or a slow failure would be charged to the next one.
+    let conn = db::open_reader();
+    clock.step("open");
+    let conn = conn?;
     read_mini_report_on(
         &conn,
         from,
@@ -870,7 +876,17 @@ pub(crate) fn read_mini_report(
         |cores| {
             order.sort_by(cores, |(id, _)| *id);
         },
+        clock,
     )
+}
+
+/// Start the read's snapshot and list the cores it holds.
+fn listed_cores(
+    conn: &rusqlite::Connection,
+) -> db::ReadResult<(db::ReportSnapshot<'_>, Vec<(u64, String)>)> {
+    let snap = db::read_snapshot(conn)?;
+    let cores = db::distinct_cores(&snap)?;
+    Ok((snap, cores))
 }
 
 /// Connection-injected body of [`read_mini_report`], so fixtures exercise the production query.
@@ -885,9 +901,11 @@ fn read_mini_report_on(
     access: TelegramReportAccess,
     ends_now: bool,
     order: impl FnOnce(&mut [(u64, String)]),
+    clock: &mut ReadClock,
 ) -> db::ReadResult<MiniReport> {
-    let snap = db::read_snapshot(conn)?;
-    let mut cores = db::distinct_cores(&snap)?;
+    let listed = listed_cores(conn);
+    clock.step("cores");
+    let (snap, mut cores) = listed?;
     relabel(&mut cores, names);
     order(&mut cores);
     if let TelegramReportAccess::Viewer(allowed) = &access {
@@ -900,13 +918,15 @@ fn read_mini_report_on(
     } else {
         cores.iter().map(|(id, _)| *id).collect()
     };
+    let axis = db::ReportAxis::load(&snap, zone);
+    clock.step("axis");
     let filter = ReportFilter {
         core_uids: scoped_ids,
         date_from: Some(from),
         date_to: Some(to),
         emulator: Some(false),
         rows: RowScope::Closed,
-        axis: db::ReportAxis::load(&snap, zone)?,
+        axis: axis?,
         ..Default::default()
     };
     // Every figure the page shows is one slice of `filter`: the period, each exchange, each core,
@@ -969,9 +989,9 @@ fn read_mini_report_on(
             date = next;
         }
     }
-    let mut sliced = db::query_totals_sliced(&snap, &filter, &slices)?
-        .into_iter()
-        .map(|totals| totals.quotes);
+    let sliced = db::query_totals_sliced(&snap, &filter, &slices);
+    clock.step("totals");
+    let mut sliced = sliced?.into_iter().map(|totals| totals.quotes);
     let total = sliced.next().unwrap_or_default();
     let mut by_exchange = Vec::new();
     for (venue, quotes) in exchanges.into_iter().zip(sliced.by_ref()) {
@@ -999,6 +1019,7 @@ fn read_mini_report_on(
                 .map(|totals| totals.quotes.orders > 0)
         })
         .flatten();
+    clock.step("after");
     Ok(MiniReport {
         from,
         to,
@@ -1015,7 +1036,7 @@ fn read_mini_report_on(
 pub(crate) const MINI_TRADES_LIMIT: usize = 50;
 
 /// One closed Mini App trade, with UTC dates and the Report-gated entry-volume inputs.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct MiniTrade {
     /// Core that made the trade.
     pub core_uid: u64,
@@ -1071,6 +1092,7 @@ pub(crate) struct MiniTrade {
 ///     names: Current configured core names, shown in place of the stored ones.
 ///     limit: Most trades to return.
 ///     window: Optional exact coin and inclusive UTC-second close bounds applied before LIMIT.
+///     clock: Step times of the whole request this read belongs to.
 ///
 /// Returns:
 ///     The trades, or the database error. No closed trades is an empty `Ok`.
@@ -1080,9 +1102,12 @@ pub(crate) fn read_mini_trades(
     names: db::CoreNames,
     limit: usize,
     window: Option<MiniTradeWindow>,
+    clock: &mut ReadClock,
 ) -> db::ReadResult<Vec<MiniTrade>> {
-    let conn = db::open_reader()?;
-    read_mini_trades_on(&conn, zone, access, names, limit, window)
+    let conn = db::open_reader();
+    clock.step("open");
+    let conn = conn?;
+    read_mini_trades_on(&conn, zone, access, names, limit, window, clock)
 }
 
 /// Optional exact coin and inclusive UTC-second close window, applied in SQL before LIMIT.
@@ -1100,9 +1125,11 @@ fn read_mini_trades_on(
     names: db::CoreNames,
     limit: usize,
     window: Option<MiniTradeWindow>,
+    clock: &mut ReadClock,
 ) -> db::ReadResult<Vec<MiniTrade>> {
-    let snap = db::read_snapshot(conn)?;
-    let mut cores = db::distinct_cores(&snap)?;
+    let listed = listed_cores(conn);
+    clock.step("cores");
+    let (snap, mut cores) = listed?;
     if let TelegramReportAccess::Viewer(allowed) = &access {
         cores.retain(|(id, _)| allowed.contains(id));
     }
@@ -1111,6 +1138,8 @@ fn read_mini_trades_on(
     } else {
         cores.iter().map(|(id, _)| *id).collect()
     };
+    let axis = db::ReportAxis::load(&snap, zone);
+    clock.step("axis");
     let filter = ReportFilter {
         core_uids: scoped_ids.clone(),
         exact_coins: window.as_ref().map(|window| vec![window.coin.clone()]),
@@ -1118,14 +1147,64 @@ fn read_mini_trades_on(
         date_to: window.as_ref().map(|window| window.to),
         emulator: Some(false),
         rows: RowScope::Closed,
-        axis: db::ReportAxis::load(&snap, zone)?,
+        axis: axis?,
         core_names: names,
         ..Default::default()
     };
-    let Some(table) = query_mini_trade_segments(&snap, &filter, &scoped_ids, limit)? else {
+    let table = query_newest_mini_trades(&snap, &filter, &scoped_ids, limit);
+    clock.step("rows");
+    let Some(table) = table? else {
         return Ok(Vec::new());
     };
     Ok(mini_trade_rows(table, &filter, limit))
+}
+
+/// How many of the replica's newest closes a newest-first read looks among before it reads every
+/// row of its cores. The first covers a list filled by any usual mix of live and emulator trades;
+/// the second a chat that sees a few of many cores.
+const NEWEST_CLOSES: [usize; 2] = [256, 4096];
+
+/// Read the newest `limit` rows of `cores`, looking among the newest closes first.
+///
+/// SQLite answers "the newest 50 of these cores" by fetching and sorting every closed row they
+/// have: it cannot merge the per-core ranges of `idx_rep_core_close` in close order. A close floor
+/// narrows those ranges to the few rows that can matter. A read that fills `limit` above the floor
+/// is the exact answer, ties included, since every row below it closed earlier; one that does not
+/// looks deeper, and at last without a floor. A read with its own window is bounded already.
+fn query_newest_mini_trades(
+    snap: &rusqlite::Transaction<'_>,
+    filter: &ReportFilter,
+    cores: &[u64],
+    limit: usize,
+) -> db::ReadResult<Option<db::ReportTable>> {
+    if filter.date_from.is_none() {
+        // The floor is a core-local stamp and the bound a UTC one: the largest offset keeps every
+        // core's range at or below its own clock's floor.
+        let offset = filter
+            .axis
+            .row_groups(cores)
+            .iter()
+            .map(|group| i64::from(group.offset_secs))
+            .max()
+            .unwrap_or_default();
+        for depth in NEWEST_CLOSES {
+            let Some(floor) = db::nth_newest_close(snap, depth)? else {
+                break;
+            };
+            let near = ReportFilter {
+                date_from: Some(floor.saturating_sub(offset)),
+                ..filter.clone()
+            };
+            let table = query_mini_trade_segments(snap, &near, cores, limit)?;
+            if table
+                .as_ref()
+                .is_some_and(|table| table.rows.len() >= limit)
+            {
+                return Ok(table);
+            }
+        }
+    }
+    query_mini_trade_segments(snap, filter, cores, limit)
 }
 
 /// Read up to `limit` rows per core/offset segment and merge them without a whole-period UTC sort.

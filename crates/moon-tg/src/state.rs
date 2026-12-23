@@ -52,6 +52,9 @@ pub struct TelegramState {
     pub(crate) mini_report_last: Option<CachedReport>,
     /// At most one Mini App trades read is computed at a time, including timed-out requests.
     pub(crate) mini_trades_pending: bool,
+    /// Whether this bot start already read the trades ahead of the first opening
+    /// (`mini_app::warm_trades`).
+    pub(crate) mini_trades_warmed: bool,
     /// At most one closed-trade notification read is in flight.
     pub(crate) notify_busy: bool,
     /// Report revision captured at spawn and retained after that notification read saved.
@@ -249,6 +252,7 @@ impl TelegramState {
             mini_report_pending: false,
             mini_report_last: None,
             mini_trades_pending: false,
+            mini_trades_warmed: false,
             notify_busy: false,
             last_report_revision: None,
             last_notify_run: None,

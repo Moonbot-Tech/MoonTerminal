@@ -3917,6 +3917,38 @@ async function shellReads(p, t) {
     if (issues.length) throw new Error(issues.join(", "));
 }
 
+/** A held list shows its real age and is asked for again soon; its age alone never repaints it. */
+async function heldTrades(p) {
+    const asks = [];
+    const body = fixture("trades");
+    let age = 90000;
+    await p.route("**/api/trades", r => { asks.push(age); return r.fulfill({ json: { ...body, age_ms: age } }); });
+    const answered = n => p.waitForFunction(() => !document.querySelector("#app-updated.refreshing"))
+        .then(() => { if (asks.length !== n) throw new Error("asked " + asks.length + " times, expected " + n); });
+    await nav(p, "deals");
+    await p.click('[data-seg="trades"]');
+    await p.waitForSelector('section[data-tab="trades"] .trade-row');
+    await settle(p);
+    await answered(1);
+    const shown = await p.textContent("#app-updated .num");
+    if (!/^1\D/.test(shown)) throw new Error("a 90 s old list says " + shown);
+    await p.evaluate(() => { document.querySelector('section[data-tab="trades"] .trade-row').heldMark = true; });
+    const marked = () => p.evaluate(() => !!document.querySelector('section[data-tab="trades"] .trade-row').heldMark);
+    age = 0;
+    await p.clock.fastForward(2100);
+    await settle(p);
+    await answered(2);
+    if (!await marked()) throw new Error("the same rows were painted again for a new age");
+    if (await p.locator("#app-updated.overdue").count()) throw new Error("the fresh list still looks overdue");
+    // A fresh answer goes back to the tab's own pace.
+    await p.clock.fastForward(5000);
+    await settle(p);
+    await answered(2);
+    await p.clock.fastForward(11000);
+    await settle(p);
+    await answered(3);
+}
+
 /** A lost chart write can start checking before its user ever leaves the chart. */
 async function shellIntent(p, t) {
     await openChartTab(p);
@@ -5305,6 +5337,7 @@ const SCREENS = [
     { name: "shell-rail", run: shellRail },
     { name: "shell-intent", api: () => coinApi(coinFeed()), run: shellIntent },
     { name: "shell-reads", clock: true, run: shellReads },
+    { name: "held-trades", clock: true, run: heldTrades },
     { name: "shell-modal", run: async p => {
         await p.click('[data-period="month"]');
         await p.waitForSelector(".day-table");

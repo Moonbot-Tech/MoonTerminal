@@ -8,7 +8,7 @@
 //   dealsSegment, settingsOrigin and sessionOk.
 // Must not: import a tab: tabs register with it (app.js wires them).
 
-import { POLL_MS, api, cancelPending, clearPoll, failure, onAccessDenied, setPoll, transientFailure } from "../core/api.js";
+import { POLL_MS, REPORT_POLL_MS, api, cancelPending, clearPoll, failure, onAccessDenied, setPoll, transientFailure } from "../core/api.js";
 import { clear, el } from "../core/dom.js";
 import { hapticImpact, hapticSelection } from "../core/haptics.js";
 import { tr } from "../core/i18n.js";
@@ -140,8 +140,9 @@ export function onPageVisibility(listener) {
     visibilityListeners.push(listener);
 }
 
-/** Schedule the next read for `name` and `token`; a manual tab relies on explicit reloads. */
-function schedulePoll(name, token) {
+/** Schedule the next read for `name` and `token`; a manual tab relies on explicit reloads. `soon`
+ * asks again at the quick pace: the host is reading a newer list than the one it answered. */
+function schedulePoll(name, token, soon) {
     clearPoll();
     var spec = tabSpecs[name];
     // A timer would replace a future Settings draft. holdReads is the second guard.
@@ -151,7 +152,7 @@ function schedulePoll(name, token) {
         if (!sessionOk || token !== loadToken || current !== name) return;
         if (!pageVisible()) return;
         loadTab(name, token, true);
-    }, spec.pollMs || POLL_MS);
+    }, soon ? POLL_MS : spec.pollMs || POLL_MS);
 }
 
 /** Refresh Retry and any guidance that depends on a failed background read. */
@@ -265,14 +266,16 @@ function loadTab(name, token, silent) {
             return;
         }
         syncStale(name, null);
-        markUpdated(name);
+        markUpdated(name, res.data.age_ms);
         reportRead(name, res.data);
-        var same = !!(hasData[name] && res.raw && res.raw === lastRaw[name]);
-        storeRead(name, res.data, res.raw || null);
+        // The age moves on every answer. Only what it dates decides whether to paint.
+        var raw = res.raw ? res.raw.replace(/"age_ms":\d+/, "") : null;
+        var same = !!(hasData[name] && raw && raw === lastRaw[name]);
+        storeRead(name, res.data, raw);
         if (holdsReads(spec)) return;
         if (!same || (spec.repaintSame && spec.repaintSame())) spec.paint();
         if (spec.afterRead) spec.afterRead();
-        schedulePoll(name, token);
+        schedulePoll(name, token, res.data.age_ms >= REPORT_POLL_MS);
     });
 }
 

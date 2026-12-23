@@ -70,7 +70,9 @@ pub use chart::{
 /// inventory items for report reads.
 mod inventory;
 pub(crate) use inventory::*;
-pub use inventory::{distinct_cores, distinct_strategies, max_core_uid, rows_by_core};
+pub use inventory::{
+    distinct_cores, distinct_strategies, max_core_uid, nth_newest_close, rows_by_core,
+};
 
 mod totals;
 pub use totals::query_totals_sliced;
