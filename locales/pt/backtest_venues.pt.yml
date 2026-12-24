@@ -1,0 +1,3 @@
+_version: 1
+# The tuner's "Backtest" page: which exchanges its list is of.
+backtest_venues.empty_cores: "O filtro de núcleos deixa aqui %{names}, e lá não há fitas gravadas no período. Outra corretora pode ser escolhida na lista acima."

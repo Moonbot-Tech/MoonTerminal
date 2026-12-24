@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 log = "0.4"
+moon-tape-model = { path = "../moon-tape-model" }
 moonproto = { git = "https://github.com/Moonbot-Tech/MoonProtoBeta" }
 
 [dev-dependencies]

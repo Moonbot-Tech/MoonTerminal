@@ -1,0 +1,10 @@
+_version: 1
+# The trades beside the chart of the tuner's Backtest page: the list, its switches, the legend.
+backtest_deals.title: "Lệnh"
+backtest_deals.date: "Ngày"
+backtest_deals.only_kind: "Chỉ %{kind}"
+backtest_deals.only_kinds: "Chỉ các loại đã chọn"
+backtest_deals.filtered: "Lệnh thuộc loại khác đang ẩn: %{n}."
+backtest_deals.hide: "Bỏ khỏi biểu đồ và dải thời gian"
+backtest_deals.show: "Đưa lại lên biểu đồ và dải thời gian"
+backtest_deals.period_back: "Quay lại chỗ đang xem trên biểu đồ"

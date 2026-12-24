@@ -47,7 +47,7 @@ const MIN_S_SEP: f32 = 0.35;
 ///
 /// Returns:
 ///     `true` when a reader would see one line where there are two.
-pub(super) fn too_close(a: Hsla, b: Hsla) -> bool {
+fn too_close(a: Hsla, b: Hsla) -> bool {
     if (b.l - a.l).abs() >= MIN_L_SEP {
         return false;
     }

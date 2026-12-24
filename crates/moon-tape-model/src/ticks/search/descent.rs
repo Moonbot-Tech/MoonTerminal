@@ -21,7 +21,7 @@ pub(super) struct Walked {
 ///
 /// With a `screen`, a field's other values and the pair moves are each first scored by it, and
 /// only the [`screen::KEEP`] best of a field, or of the pair moves, are scored by `evaluate`
-/// ([`screen`]).
+/// ([`screen`]). Before each step the walk names its points to `evaluate` ([`Evaluate::ahead`]).
 ///
 /// Returns:
 ///     Where it stopped, or `None` when the run was stopped.
@@ -33,18 +33,27 @@ pub(super) fn descend(
     pairs: &[&'static TickParam],
     coupling: &coupled::Coupling<'_>,
     start: &HashMap<&'static str, usize>,
-    evaluate: &(dyn Fn(&Point) -> Option<Tally> + Sync),
+    evaluate: &(dyn Evaluate + Sync),
     screen: Option<&screen::Screen<'_>>,
     min_n: i64,
     max_passes: usize,
     handle: &SearchHandle,
 ) -> Option<Walked> {
-    let mut score = evaluate(&point);
+    let live = |f: &&&'static TickParam, point: &Point| !coupling.inert(f, point);
+    evaluate.ahead(
+        &mut std::iter::once_with(|| vec![point.clone()]).chain(
+            order
+                .iter()
+                .filter(|f| live(f, &point))
+                .map(|f| field_moves(&point, grids, f)),
+        ),
+    );
+    let mut score = evaluate.score(&point);
     let (mut passes, mut converged) = (0, false);
     for _ in 0..max_passes {
         passes += 1;
         let mut improved = false;
-        for field in order {
+        for (at, field) in order.iter().enumerate() {
             if handle.is_cancelled() {
                 handle.note_abandoned();
                 return None;
@@ -52,6 +61,12 @@ pub(super) fn descend(
             if coupling.inert(field, &point) {
                 continue;
             }
+            evaluate.ahead(
+                &mut order[at..]
+                    .iter()
+                    .filter(|f| live(f, &point))
+                    .map(|f| field_moves(&point, grids, f)),
+            );
             let mut current = point.get(field.key).cloned();
             let indices: Vec<usize> = match screen {
                 None => (0..grids.arity(field)).collect(),
@@ -85,7 +100,7 @@ pub(super) fn descend(
                     continue;
                 }
                 point.insert(field.key, candidate.clone());
-                let trial = evaluate(&point);
+                let trial = evaluate.score(&point);
                 if better_score(&trial, &score, min_n) {
                     score = trial;
                     improved = true;
@@ -106,18 +121,19 @@ pub(super) fn descend(
                 .collect();
             if let Some(quick) = screen {
                 let mut scored = Vec::new();
-                for (down, up) in moves {
+                for (at, &(down, up)) in moves.iter().enumerate() {
                     if handle.is_cancelled() {
                         handle.note_abandoned();
                         return None;
                     }
+                    evaluate.ahead(&mut pair_moves(&point, grids, &moves[at..], start));
                     if let Some(moved) = pair_moved(&point, grids, (down, up), start) {
                         scored.push(((down, up), quick(&moved)));
                     }
                 }
                 moves = screen::best(scored, screen::KEEP, min_n);
             }
-            for (down, up) in moves {
+            for (at, &(down, up)) in moves.iter().enumerate() {
                 // Each pair is a replay of the sample: a stop is noticed between two of them,
                 // not after a whole row.
                 if handle.is_cancelled() {
@@ -128,7 +144,8 @@ pub(super) fn descend(
                 let Some(moved) = pair_moved(&point, grids, (down, up), start) else {
                     continue;
                 };
-                let trial = evaluate(&moved);
+                evaluate.ahead(&mut pair_moves(&point, grids, &moves[at..], start));
+                let trial = evaluate.score(&moved);
                 if better_score(&trial, &score, min_n) {
                     score = trial;
                     improved = true;
@@ -140,11 +157,17 @@ pub(super) fn descend(
                 if !coupling.is_stuck(coefficient, term, &point) {
                     continue;
                 }
-                for path in coupled::Coupling::diagonals(grids, coefficient, term) {
+                let paths = coupled::Coupling::diagonals(grids, coefficient, term);
+                for (at, path) in paths.iter().enumerate() {
+                    evaluate.ahead(
+                        &mut paths[at..]
+                            .iter()
+                            .map(|path| coupled::path_points(&point, (coefficient, term), path)),
+                    );
                     improved |= coupled::walk_path(
                         &mut point,
                         (coefficient, term),
-                        &path,
+                        path,
                         evaluate,
                         &mut score,
                         min_n,
@@ -164,6 +187,33 @@ pub(super) fn descend(
         passes,
         converged,
     })
+}
+
+/// `point` with `field` at each of its grid's values but the one the point holds.
+fn field_moves(point: &Point, grids: &Grids, field: &'static TickParam) -> Vec<Point> {
+    let current = point.get(field.key);
+    (0..grids.arity(field))
+        .map(|index| grids.spell(field, index))
+        .filter(|value| current != Some(value))
+        .map(|value| {
+            let mut moved = point.clone();
+            moved.insert(field.key, value);
+            moved
+        })
+        .collect()
+}
+
+/// Each pair move of `moves` from `point`, a step of its own.
+fn pair_moves<'a>(
+    point: &'a Point,
+    grids: &'a Grids,
+    moves: &'a [(&'static TickParam, &'static TickParam)],
+    start: &'a HashMap<&'static str, usize>,
+) -> impl Iterator<Item = Vec<Point>> + 'a {
+    moves
+        .iter()
+        .filter_map(move |&pair| pair_moved(point, grids, pair, start))
+        .map(|moved| vec![moved])
 }
 
 /// `point` with `down` a grid step down and `up` a step up, or `None` where either has no step
@@ -276,7 +326,7 @@ pub(super) struct Run {
 }
 
 /// One point of the grid: the varied fields' values, in strategy spelling.
-pub(super) type Point = HashMap<&'static str, String>;
+pub(in crate::ticks) type Point = HashMap<&'static str, String>;
 
 /// The model parameters a point comes to on a deal whose strategy holds `own`, with `held` laid
 /// over it first.
@@ -310,28 +360,36 @@ pub(super) fn params_of(
 /// The fields one search varies: those it offers ([`deps::offered`]) less the locked and the
 /// number fields with nothing to try — no grid, as for a field nothing is known of.
 pub(super) fn varied<'a>(p: &SearchParams<'a>) -> Vec<&'static crate::ticks::params::TickParam> {
-    deps::offered(p)
+    unlocked(deps::offered(p), p)
+}
+
+/// The fields of `offered` a search varies: not locked, and with something to try.
+pub(in crate::ticks) fn unlocked(
+    offered: Vec<&'static TickParam>,
+    p: &SearchParams<'_>,
+) -> Vec<&'static TickParam> {
+    offered
         .into_iter()
         .filter(|f| !p.locked.contains(f.key))
         .filter(|f| p.grids.arity(f) > 0)
         .collect()
 }
 
-/// The distinct strategy bases of a sample ([`PreparedDeal::own`]) and which one each deal runs
+/// The distinct strategy bases of a sample ([`SampleItem::own`]) and which one each deal runs
 /// over: a point's parameters are built once per strategy, not once per deal.
-pub(super) struct Bases<'a> {
-    pub(super) owns: Vec<&'a HashMap<String, String>>,
+pub(in crate::ticks) struct Bases<'a> {
+    pub(in crate::ticks) owns: Vec<&'a HashMap<String, String>>,
     /// Each deal's index into `owns`, in the deals' order.
-    pub(super) of_deal: Vec<usize>,
+    pub(in crate::ticks) of_deal: Vec<usize>,
 }
 
 impl<'a> Bases<'a> {
-    pub(super) fn of(deals: &'a [PreparedDeal]) -> Self {
+    pub(in crate::ticks) fn of<D: SampleItem>(deals: &'a [D]) -> Self {
         let mut owns: Vec<&'a HashMap<String, String>> = Vec::new();
         let of_deal = deals
             .iter()
             .map(|d| {
-                let own = d.own.as_ref();
+                let own = d.own().as_ref();
                 match owns.iter().position(|o| std::ptr::eq(*o, own) || *o == own) {
                     Some(index) => index,
                     None => {
@@ -366,7 +424,12 @@ impl<'a> Bases<'a> {
     /// blank, which `same_value` would read as a boolean `false` — moves on any value: a value the
     /// search completed for a switch it turned on (`deps`) is written with it even where it
     /// equals the schema's default.
-    pub(super) fn moves(&self, held: &HashMap<String, String>, key: &str, value: &str) -> bool {
+    pub(in crate::ticks) fn moves(
+        &self,
+        held: &HashMap<String, String>,
+        key: &str,
+        value: &str,
+    ) -> bool {
         self.owns.iter().any(|own| {
             if super::super::params::formula_slot(key).is_some() {
                 let values = super::super::params::formula_overlay(own, held);

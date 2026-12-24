@@ -43,6 +43,30 @@ pub struct DealsRead {
     pub axis: crate::db::ReportAxis,
 }
 
+impl DealsRead {
+    /// The zone of the deal's core at its entry, minutes east of UTC: what its strategies'
+    /// schedules (`WorkingTime`, `WorkingWeekTime`) are read in, and what a backtest of the deal is
+    /// given as its profile's zone.
+    ///
+    /// Off the clock offset the terminal measured on the core and lifted the deal's stamps by, to
+    /// the quarter of an hour zones are cut in: an offset stored before 2026-10 carries the seconds
+    /// the core's clock was off too. A core never measured reads as UTC, as its stamps do.
+    pub fn zone_minutes(&self, deal: &Deal) -> i32 {
+        zone_minutes_at(&self.axis, deal.core_uid, deal.buy_ms)
+    }
+}
+
+/// The zone of a core at a moment, minutes east of UTC ([`DealsRead::zone_minutes`]).
+///
+/// Args:
+///     axis: The clock offsets the terminal measured.
+///     core_uid: The core.
+///     at_ms: The moment, Unix ms.
+pub fn zone_minutes_at(axis: &crate::db::ReportAxis, core_uid: u64, at_ms: i64) -> i32 {
+    let offset_s = axis.offset_secs(core_uid, at_ms.div_euclid(1000));
+    (offset_s.unwrap_or(0) + 450).div_euclid(900) * 15
+}
+
 /// The delta columns in the order [`Deltas`] is filled below; every one is a `FIELDS` column,
 /// so the unified source projects it (NULL when the replica lacks it).
 const DELTA_COLS: [&str; 16] = [
@@ -89,6 +113,17 @@ pub fn has_ms_stamps(buy_ms: i64, close_ms: i64) -> bool {
 ///     The full-scope baseline, replayable deals with resolved kinds, and excluded counts; `NotReady`
 ///     when no report source has the schema yet.
 pub fn read_deals(q: &Query) -> ReadResult<DealsRead> {
+    let mut read = read_traded(q)?;
+    let before = read.deals.len();
+    read.deals
+        .retain(|deal| is_tunable(&deal.kind, &deal.sell_reason));
+    read.untunable += before - read.deals.len();
+    Ok(read)
+}
+
+/// Every trade of the scope a strategy made, whatever its kind and whoever closed it: what
+/// [`read_deals`] reads before it leaves out what the tuner cannot be run on.
+pub fn read_traded(q: &Query) -> ReadResult<DealsRead> {
     // The scan on the tuner's own source (the metric decides `pnl`), then the USDT money of
     // every row off the USDT source in the same snapshot — the table's profit column must not
     // change unit with the scope's quote, and the scan's `profitbtc` would.
@@ -125,10 +160,6 @@ pub fn read_deals(q: &Query) -> ReadResult<DealsRead> {
     }
     keep_strike_detect_on_strikes(&mut read.deals);
     keep_drops_detect_on_drops(&mut read.deals);
-    let before = read.deals.len();
-    read.deals
-        .retain(|deal| is_tunable(&deal.kind, &deal.sell_reason));
-    read.untunable += before - read.deals.len();
     Ok(read)
 }
 

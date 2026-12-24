@@ -1,0 +1,8 @@
+_version: 1
+# The tuner's Backtest page: profit and loss over the period, under the list of coins.
+backtest_hours.not_counted: "Після розрахунку тут видно, коли був прибуток, а коли збиток."
+backtest_hours.no_trades: "Жодної закритої угоди за період."
+backtest_hours.title: "Прибуток за часом, усі монети разом"
+backtest_hours.tip: "Прибуток і збиток порахованих угод за часом їх закриття. Усі монети й стратегії разом, яка б монета не була вибрана. Угору плюс, униз мінус. Відкриті угоди не входять."
+backtest_hours.side: "%{name}: %{sum}, угод: %{n}"
+backtest_hours.cut: "Стовпчик обрізано: він у кілька разів вищий за решту."

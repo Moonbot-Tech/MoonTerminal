@@ -43,7 +43,7 @@ impl Render for HeaderHarness {
             trade_header(
                 "UNIT_TRADE_LONG_NAME ".repeat(20),
                 false,
-                focus_button().render().into_any_element(),
+                focus_button(None).render().into_any_element(),
                 settings,
                 scale,
                 cx,

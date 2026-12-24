@@ -81,7 +81,7 @@ mod serve;
 mod ticks;
 mod types;
 
-pub use ingress::{capture, file_saved_prints, forget_tiles, query_held, request};
+pub use ingress::{capture, file_saved_prints, forget_tiles, held_waiting, query_held, request};
 #[cfg(test)]
 pub(crate) use moon_market_record::fetch::paging::TickObserver;
 pub(crate) use moon_market_record::fetch::paging::paginate_ticks;

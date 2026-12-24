@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use gpui::{App, Context, Window};
 use moon_core::db::tuner::ticks::TICK_PARAMS;
+use moon_core::db::tuner::ticks::batch_search::{Checks, Neighbour};
 use moon_core::db::tuner::ticks::params::ParamGroup;
 use moon_core::db::tuner::ticks::search::{MIN_HOLDOUT, MIN_SEARCH_DEALS, SearchResult};
 use moon_ui::MoonPalette;
@@ -12,14 +13,16 @@ use rust_i18n::t;
 use std::rc::Rc;
 
 use super::super::shared::InlineWrite;
+use super::axis::TicksAxis;
 use super::estimate::{duration_text, remaining_time};
 use super::sections::GridSection;
 use super::state::{NowValue, SuggState, TicksState};
+use super::tapes::library::EngineState;
 use crate::analytics::AnalyticsView;
 use crate::analytics::summary::fmt_signed_unit;
 
 mod card;
-pub(super) use card::{SummaryActs, parameters_header, summary_card_el};
+pub(super) use card::{SummaryActs, parameters_header, pinned_verdict_el, summary_card_el};
 
 /// Immutable inline consent, captured before the user presses the final write button.
 pub(in crate::analytics::tuner) struct WriteConfirm {
@@ -63,6 +66,8 @@ pub(super) enum Verdict {
     /// The search moved no field and the column holds no edit either: the "variant" is the
     /// strategies as they stand, so there is nothing to apply and nothing left unchecked.
     NoBetter,
+    /// The axis has nothing to compute with ([`EngineState`]), so there is no search to speak of.
+    NoEngine(EngineState),
 }
 
 /// What a slice of V1 lost to: the strategies' own replay under the same model, or — where the
@@ -93,6 +98,14 @@ pub(super) enum Why {
         n: usize,
     },
     NoGain,
+    /// The gain is one trade's doing: without the best one there is none, over all the trades or
+    /// over the held-back ones.
+    OneTrade,
+    /// `n` of the values a grid step beside the found ones lose to the current settings on the
+    /// held-back trades.
+    Neighbours {
+        n: usize,
+    },
 }
 
 /// Why the displayed point has no sufficient independent check.
@@ -101,9 +114,127 @@ pub(super) enum Unchecked {
     Whole,
     Small(i64),
     HandEdited,
+    /// A found value stands at the end of its range: what lies past it was never tried.
+    RangeEnd,
     /// The model could not replay the strategies as they stand, so V1 has only the fact beside
     /// it: a comparison that carries the model's own error whole and cannot support advice.
     NoBase,
+    /// So many of the tapes went under the search: its variants were run over different ones.
+    Lost(usize),
+    /// Other candles came to some of the tapes since the search began.
+    OldCandles,
+}
+
+/// What the values beside the found ones come to on the held-back trades.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Around {
+    /// Every one is no worse than the current settings, or the answer moved no number.
+    Steady,
+    /// None is worse, but a found value has a side that was never tried.
+    RangeEnd,
+    /// So many are worse, out of so many.
+    Worse(usize, usize),
+}
+
+impl Around {
+    /// Hold every neighbour against the strategies as they stand, on the trades the search never
+    /// saw, or on those it did where it held none back.
+    fn of(checks: &Checks, result: &SearchResult) -> Self {
+        let base = result
+            .holdout_reference()
+            .unwrap_or_else(|| result.train_reference());
+        // A neighbour that leaves a trade open has no whole result to be steady by.
+        let holds = |step: &Neighbour| {
+            let score = step.holdout.as_ref().unwrap_or(&step.train);
+            score.open + score.unjudged == 0 && score.tally.profit >= base.profit
+        };
+        let steps = || {
+            let sides = checks.neighbours.iter();
+            sides.flat_map(|field| [&field.below, &field.above])
+        };
+        let worse = steps().flatten().filter(|step| !holds(step)).count();
+        if worse > 0 {
+            Self::Worse(worse, steps().flatten().count())
+        } else if checks.neighbours.iter().any(|field| field.at_edge()) {
+            Self::RangeEnd
+        } else {
+            Self::Steady
+        }
+    }
+}
+
+/// Whether the gain is more than one trade's doing, over all the trades and over the held-back
+/// ones alone.
+fn outlives_best_trade(checks: &Checks) -> bool {
+    checks.whole().survives() && checks.holdout.is_none_or(|held_back| held_back.survives())
+}
+
+/// Hold an advice to apply to what the answer rests on. A search over many values finds a better
+/// one on noise as well, and the held-back trades alone let half of those through; these two
+/// checks stop most of the rest.
+fn checked_verdict(
+    verdict: Verdict,
+    result: Option<&SearchResult>,
+    checks: Option<&Checks>,
+) -> Verdict {
+    let (Verdict::Apply, Some(result), Some(checks)) = (&verdict, result, checks) else {
+        return verdict;
+    };
+    if !outlives_best_trade(checks) {
+        return Verdict::DontApply(Why::OneTrade);
+    }
+    match Around::of(checks, result) {
+        Around::Steady => verdict,
+        Around::RangeEnd => Verdict::Unchecked(Unchecked::RangeEnd),
+        Around::Worse(n, _) => Verdict::DontApply(Why::Neighbours { n }),
+    }
+}
+
+/// One of the two checks as the card shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CheckRow {
+    pub label: String,
+    pub value: String,
+    pub tip: String,
+    /// `None` where there is nothing to pass: the range ended.
+    pub passed: Option<bool>,
+}
+
+/// The two checks of an answer, in the card's words.
+fn check_rows(checks: &Checks, result: &SearchResult) -> Vec<CheckRow> {
+    let held_back = checks.holdout.map_or(f64::NAN, |gain| gain.without_best());
+    let around = Around::of(checks, result);
+    let mut rows = vec![CheckRow {
+        label: t!("analytics.backtest.check.best").to_string(),
+        value: t!(
+            "analytics.backtest.check.best_val",
+            all = fmt_signed_unit(checks.whole().without_best()),
+            held = fmt_signed_unit(held_back)
+        )
+        .to_string(),
+        tip: t!("analytics.backtest.check.best_tip").to_string(),
+        passed: Some(outlives_best_trade(checks)),
+    }];
+    // An answer of switches and lists alone has no values beside it.
+    if !checks.neighbours.is_empty() {
+        rows.push(CheckRow {
+            label: t!("analytics.backtest.check.beside").to_string(),
+            value: match around {
+                Around::Steady => t!("analytics.backtest.check.beside_ok").to_string(),
+                Around::RangeEnd => t!("analytics.backtest.check.beside_end").to_string(),
+                Around::Worse(n, of) => {
+                    t!("analytics.backtest.check.beside_worse", n = n, m = of).to_string()
+                }
+            },
+            tip: t!("analytics.backtest.check.beside_tip").to_string(),
+            passed: match around {
+                Around::Steady => Some(true),
+                Around::RangeEnd => None,
+                Around::Worse(..) => Some(false),
+            },
+        });
+    }
+    rows
 }
 
 /// Apply requires strict gains over the strategies' own replay, a closed sufficient holdout, and
@@ -181,6 +312,11 @@ pub(super) fn verdict_of(
     Verdict::Apply
 }
 
+/// What is said of a search the store took tapes from.
+pub(super) fn lost_text(n: usize) -> String {
+    t!("analytics.backtest.sugg_lost", n = n).to_string()
+}
+
 /// The verdict and sentence a write's consent carries.
 ///
 /// Outside a read they are the card's own. During a same-scope reload the card stands in its
@@ -198,21 +334,54 @@ pub(super) fn verdict_of(
 /// Returns:
 ///     The verdict and its sentence, as the consent states them.
 pub(super) fn consent_verdict(state: &TicksState, model: &SummaryModel) -> (Verdict, String) {
-    if !model.loading {
+    if !model.loading || matches!(model.verdict, Verdict::NoEngine(_)) {
         return (model.verdict.clone(), model.sentence.clone());
     }
-    let verdict = sample_verdict(
-        verdict_of(
-            None,
-            None,
-            state.sugg_refusal.as_deref(),
-            state.current_result(),
-            state.has_changes(),
-        ),
-        state.variant_too_few(),
+    let verdict = state_verdict(state, None, None);
+    let sentence = sentence(
+        state.axis,
+        &verdict,
+        0,
+        0,
+        state.population().readiness.fetchable,
     );
-    let sentence = sentence(&verdict, 0, 0, state.population().readiness.fetchable);
     (verdict, sentence)
+}
+
+/// The advice on the state's own variant and search answer, every hold on it applied.
+fn state_verdict(
+    state: &TicksState,
+    running: Option<(usize, usize, u16, Option<Duration>, usize, bool)>,
+    too_few: Option<usize>,
+) -> Verdict {
+    let result = state.current_result();
+    // Too few tapes are said in the backtest's words, as a refusal of its own.
+    let (few_trades, few_tapes) = match state.axis {
+        TicksAxis::Model => (too_few, None),
+        TicksAxis::Backtest => {
+            let key = state.axis.words("analytics.ticks.sum.too_few");
+            let help = state.axis.words("analytics.ticks.sum.cannot_help");
+            let text = |n| format!("{} {}", t!(key, n = n, min = MIN_SEARCH_DEALS), t!(help));
+            (None, too_few.map(text))
+        }
+    };
+    let advice = verdict_of(
+        running,
+        few_trades,
+        few_tapes.as_deref().or(state.sugg_refusal.as_deref()),
+        result,
+        state.has_changes(),
+    );
+    if running.is_none() && result.is_some() && state.last_lost > 0 {
+        return Verdict::Unchecked(Unchecked::Lost(state.last_lost));
+    }
+    if running.is_none() && state.is_result_outdated() {
+        return Verdict::Unchecked(Unchecked::OldCandles);
+    }
+    sample_verdict(
+        checked_verdict(advice, result, state.current_checks()),
+        state.variant_too_few(),
+    )
 }
 
 /// Refuse automatic advice when the scored variant closes too few deals.
@@ -238,6 +407,10 @@ pub(super) fn tag(verdict: &Verdict) -> String {
         Verdict::DontApply(_) => "analytics.ticks.sum.tag_dont",
         Verdict::Unchecked(_) => "analytics.ticks.sum.tag_unchecked",
         Verdict::NoBetter => "analytics.ticks.sum.tag_no_better",
+        Verdict::NoEngine(EngineState::Failed(_)) => "analytics.backtest.tag_failed",
+        Verdict::NoEngine(EngineState::Downloading(_)) => "analytics.backtest.tag_downloading",
+        Verdict::NoEngine(EngineState::Opening) => "analytics.backtest.tag_opening",
+        Verdict::NoEngine(_) => "analytics.backtest.tag_off",
     })
     .to_string()
 }
@@ -257,36 +430,40 @@ pub(super) fn progress_text(done: usize, total: usize, points: usize) -> String 
 
 /// Explain the verdict using the launched sample and the tape that can still be fetched.
 pub(super) fn sentence(
+    axis: TicksAxis,
     verdict: &Verdict,
     train_n: usize,
     hold_n: usize,
     fetchable: usize,
 ) -> String {
     match verdict {
-        Verdict::Idle => t!("analytics.ticks.sum.idle").to_string(),
+        Verdict::Idle => t!(axis.words("analytics.ticks.sum.idle")).to_string(),
         Verdict::Running { .. } if hold_n == 0 => {
-            t!("analytics.ticks.sum.running_whole", n = train_n).to_string()
+            t!(axis.words("analytics.ticks.sum.running_whole"), n = train_n).to_string()
         }
         Verdict::Running { .. } => {
-            t!("analytics.ticks.sum.running", n = train_n, hold = hold_n).to_string()
+            let key = axis.words("analytics.ticks.sum.running");
+            t!(key, n = train_n, hold = hold_n).to_string()
         }
+        // The tapes' own refusals say each what to do about it.
+        Verdict::Cannot(reason) if axis == TicksAxis::Backtest => reason.clone(),
         Verdict::Cannot(reason) => format!(
             "{reason} {}",
-            t!("analytics.ticks.sum.cannot_help", n = fetchable)
+            t!(axis.words("analytics.ticks.sum.cannot_help"), n = fetchable)
         ),
-        Verdict::Apply => t!("analytics.ticks.sum.apply").to_string(),
+        Verdict::Apply => t!(axis.words("analytics.ticks.sum.apply")).to_string(),
         Verdict::NoBetter => t!("analytics.ticks.sum.no_better").to_string(),
         Verdict::DontApply(Why::Train(Against::Base)) => {
-            t!("analytics.ticks.sum.dont_train").to_string()
+            t!(axis.words("analytics.ticks.sum.dont_train")).to_string()
         }
         Verdict::DontApply(Why::Train(Against::Fact)) => {
-            t!("analytics.ticks.sum.dont_train_fact").to_string()
+            t!(axis.words("analytics.ticks.sum.dont_train_fact")).to_string()
         }
         Verdict::DontApply(Why::HoldoutWorse(Against::Base)) => {
-            t!("analytics.ticks.sum.dont_holdout").to_string()
+            t!(axis.words("analytics.ticks.sum.dont_holdout")).to_string()
         }
         Verdict::DontApply(Why::HoldoutWorse(Against::Fact)) => {
-            t!("analytics.ticks.sum.dont_holdout_fact").to_string()
+            t!(axis.words("analytics.ticks.sum.dont_holdout_fact")).to_string()
         }
         Verdict::DontApply(Why::HoldoutOpen { k }) => {
             t!("analytics.ticks.sum.dont_open", n = k).to_string()
@@ -295,12 +472,27 @@ pub(super) fn sentence(
             t!("analytics.ticks.sum.dont_held_open", n = n).to_string()
         }
         Verdict::DontApply(Why::NoGain) => t!("analytics.ticks.sum.no_gain").to_string(),
-        Verdict::Unchecked(Unchecked::Whole) => t!("analytics.ticks.sum.whole").to_string(),
-        Verdict::Unchecked(Unchecked::Small(n)) => {
-            t!("analytics.ticks.sum.small", n = n, min = MIN_HOLDOUT).to_string()
+        Verdict::DontApply(Why::OneTrade) => t!("analytics.backtest.dont_one_trade").to_string(),
+        Verdict::DontApply(Why::Neighbours { n }) => {
+            t!("analytics.backtest.dont_beside", n = n).to_string()
         }
-        Verdict::Unchecked(Unchecked::HandEdited) => t!("analytics.ticks.sum.hand").to_string(),
-        Verdict::Unchecked(Unchecked::NoBase) => t!("analytics.ticks.sum.no_base").to_string(),
+        Verdict::Unchecked(Unchecked::Whole) => {
+            t!(axis.words("analytics.ticks.sum.whole")).to_string()
+        }
+        Verdict::Unchecked(Unchecked::Small(n)) => {
+            let key = axis.words("analytics.ticks.sum.small");
+            t!(key, n = n, min = MIN_HOLDOUT).to_string()
+        }
+        Verdict::Unchecked(Unchecked::HandEdited) => {
+            t!(axis.words("analytics.ticks.sum.hand")).to_string()
+        }
+        Verdict::Unchecked(Unchecked::Lost(n)) => lost_text(*n),
+        Verdict::Unchecked(Unchecked::OldCandles) => t!("backtest_fives.sugg_old").to_string(),
+        Verdict::Unchecked(Unchecked::RangeEnd) => t!("analytics.backtest.range_end").to_string(),
+        Verdict::Unchecked(Unchecked::NoBase) => {
+            t!(axis.words("analytics.ticks.sum.no_base")).to_string()
+        }
+        Verdict::NoEngine(state) => state.sentence().unwrap_or_default(),
     }
 }
 
@@ -317,8 +509,9 @@ pub(super) fn sentence(
 pub(in crate::analytics::tuner) fn readiness_refusal(
     ready: &super::readiness::Readiness,
 ) -> Option<String> {
+    let axis = TicksAxis::Model;
     let verdict = verdict_of(None, ready.too_few(), None, None, false);
-    matches!(verdict, Verdict::Cannot(_)).then(|| sentence(&verdict, 0, 0, ready.fetchable))
+    matches!(verdict, Verdict::Cannot(_)).then(|| sentence(axis, &verdict, 0, 0, ready.fetchable))
 }
 
 /// One comparable search slice, with open profit kept outside its scored profit.
@@ -350,18 +543,31 @@ pub(super) struct ChangeRow {
     pub new: String,
 }
 
+/// Whether the verdict stands above the fields: on "Backtest" from a search's answer until V1 is
+/// emptied as a whole or the scope changes. Never by what V1 holds: a line that came or went with
+/// a typed value would move the field under the caret (issue #1342).
+pub(super) fn is_verdict_pinned(state: &TicksState) -> bool {
+    state.axis == TicksAxis::Backtest && state.tapes.searched
+}
+
 /// Owned content for the summary card and for a layout probe without an Analytics entity.
 pub(super) struct SummaryModel {
+    pub axis: TicksAxis,
     pub title: String,
     pub scope_label: String,
     /// The selected strategy's tape is still being read: the title row says so, and the
     /// verdict below is the last one this scope showed rather than a judgement of its sample.
     pub loading: bool,
     pub verdict: Verdict,
+    /// The verdict is a line above the fields ([`pinned_verdict_el`]) and the card is what is under
+    /// it.
+    pub pinned: bool,
     pub tag: String,
     pub sentence: String,
     pub train: Option<ProfitRow>,
     pub holdout: Option<ProfitRow>,
+    /// What the answer rests on, where the axis' search checks it.
+    pub checks: Vec<CheckRow>,
     /// Full Fact tally on the identical holdout, kept for the shared muted baseline line.
     pub fact_holdout: Option<moon_core::db::metrics::Tally>,
     pub changed_header: String,
@@ -380,6 +586,13 @@ pub(super) struct SummaryModel {
     /// "Recount on request only" holds the card behind the report or the tape store: the card
     /// says so beside its Refresh (`TicksState::behind`).
     pub behind: bool,
+}
+
+/// Whether the whole card stands above the fields: a running search's progress and Stop, and the
+/// state of a missing engine with the button that mends it. Both are bounded, and are why every
+/// control above is off.
+fn stays_in_reach(verdict: &Verdict) -> bool {
+    matches!(verdict, Verdict::Running { .. } | Verdict::NoEngine(_))
 }
 
 /// Render tape-end profit separately so it never appears to be part of the closed tally.
@@ -476,7 +689,10 @@ impl SummaryModel {
                     state.data,
                     crate::load_state::LoadState::Loading { stale: Some(_) }
                 ));
-        let (verdict, shown_sentence) = if loading {
+        let engine = state.axis.engine();
+        let (verdict, shown_sentence) = if engine != EngineState::Ready {
+            (Verdict::NoEngine(engine), None)
+        } else if loading {
             state
                 .shown_verdict
                 .borrow()
@@ -486,17 +702,7 @@ impl SummaryModel {
                     (verdict.clone(), Some(sentence.clone()))
                 })
         } else {
-            let verdict = sample_verdict(
-                verdict_of(
-                    running,
-                    state.search_too_few(),
-                    state.sugg_refusal.as_deref(),
-                    result,
-                    state.has_changes(),
-                ),
-                state.variant_too_few(),
-            );
-            (verdict, None)
+            (state_verdict(state, running, state.search_too_few()), None)
         };
         let data = state.data.data();
         let (fit, hold) = match state.sugg {
@@ -504,11 +710,17 @@ impl SummaryModel {
             SuggState::Idle => (0, 0),
         };
         let shown_sentence = shown_sentence.unwrap_or_else(|| {
-            sentence(&verdict, fit, hold, state.population().readiness.fetchable)
+            sentence(
+                state.axis,
+                &verdict,
+                fit,
+                hold,
+                state.population().readiness.fetchable,
+            )
         });
         // A running search is never stood in for: it ends before the next read, and its
-        // progress and Stop would outlive it.
-        if !loading && !matches!(verdict, Verdict::Running { .. }) {
+        // progress and Stop would outlive it. Nor is a missing engine: it is read on every draw.
+        if !loading && !matches!(verdict, Verdict::Running { .. } | Verdict::NoEngine(_)) {
             *state.shown_verdict.borrow_mut() =
                 Some((scope_label.clone(), verdict.clone(), shown_sentence.clone()));
         }
@@ -516,7 +728,7 @@ impl SummaryModel {
             label: t!("analytics.ticks.sum.train").to_string(),
             sub: if r.purged > 0 {
                 t!(
-                    "analytics.ticks.sum.train_sub_purged",
+                    state.axis.words("analytics.ticks.sum.train_sub_purged"),
                     n = r.fact_train.n,
                     p = r.purged
                 )
@@ -534,7 +746,7 @@ impl SummaryModel {
             let (hold, fact) = (r.holdout.as_ref()?, r.fact_holdout.as_ref()?);
             Some(ProfitRow {
                 label: t!("analytics.ticks.sum.hold").to_string(),
-                sub: t!("analytics.ticks.sum.hold_sub", n = fact.n).to_string(),
+                sub: t!(state.axis.words("analytics.ticks.sum.hold_sub"), n = fact.n).to_string(),
                 n: fact.n,
                 fact: fact.profit,
                 base: r.base_holdout.as_ref().map(|base| base.profit),
@@ -573,6 +785,10 @@ impl SummaryModel {
                 .to_string(),
             );
         }
+        if state.axis == TicksAxis::Backtest && result.is_some_and(|r| r.holdout_loses) {
+            let key = state.axis.words("analytics.ticks.warn_holdout_loses");
+            warnings.insert(0, t!(key).to_string());
+        }
         let mut details = Vec::new();
         if let Some(r) = result {
             let stats = &r.stats;
@@ -606,15 +822,23 @@ impl SummaryModel {
         }
         let bold_reason = matches!(verdict, Verdict::DontApply(_));
         Self {
+            axis: state.axis,
             title: t!("analytics.ticks.sum.title").to_string(),
             scope_label,
             loading,
+            pinned: is_verdict_pinned(state) && !stays_in_reach(&verdict),
             tag: tag(&verdict),
             sentence: shown_sentence,
             verdict,
             train,
             holdout,
-            fact_holdout: result.and_then(|r| r.fact_holdout.clone()),
+            checks: result
+                .zip(state.current_checks())
+                .map(|(result, checks)| check_rows(checks, result))
+                .unwrap_or_default(),
+            // Nobody traded a tape in life: there is no fact beside the backtest's answer.
+            fact_holdout: (result.filter(|_| state.axis == TicksAxis::Model))
+                .and_then(|r| r.fact_holdout.clone()),
             changed_header: t!("analytics.ticks.sum.changed", n = changes.len()).to_string(),
             changes,
             warnings,
@@ -622,7 +846,7 @@ impl SummaryModel {
                 .stopped_by
                 .filter(|_| matches!(state.sugg, SuggState::Idle))
                 .and_then(|stop| stop.note_key())
-                .map(|key| t!(key).to_string()),
+                .map(|key| t!(state.axis.words(key)).to_string()),
             details,
             details_open: state.details_open,
             write_enabled: false,
@@ -649,7 +873,7 @@ impl SummaryModel {
                     title,
                     bold_reason,
                     reason: if confirm.holdout_worse {
-                        Some(t!("analytics.ticks.sum.confirm_worse").to_string())
+                        Some(t!(state.axis.words("analytics.ticks.sum.confirm_worse")).to_string())
                     } else {
                         confirm.reason.clone()
                     },
@@ -657,29 +881,29 @@ impl SummaryModel {
                 }
             }),
             write_error: None,
-            behind: state.holds_on_request() && state.behind(),
+            behind: state.axis == TicksAxis::Model && state.holds_on_request() && state.behind(),
         }
     }
 }
 
 impl AnalyticsView {
     /// Add existing model and target warnings to the view-free summary without write-time checks.
-    pub(super) fn ticks_summary_model(&self, cx: &App) -> SummaryModel {
+    pub(super) fn ticks_summary_model(&self, axis: TicksAxis, cx: &App) -> SummaryModel {
         let human = crate::strategies::settings::human_labels(&self.backend.read(cx).layout);
-        let mut model = SummaryModel::from_state(&self.ticks, self.scope_label(), human);
+        let mut model = SummaryModel::from_state(&self.ticks[axis], self.scope_label(), human);
         model.write_enabled = !self.selected_targets().is_empty()
-            && self.ticks.has_changes()
-            && self.axis_write_ready(super::super::shared::TunerKind::Ticks);
+            && self.ticks[axis].has_changes()
+            && self.axis_write_ready(axis.kind());
         model.copy_visible = !self.is_multi();
         model.write_error = self.write_error.clone();
-        if let Some(data) = self.ticks.data.data() {
+        if let Some(data) = self.ticks[axis].data.data() {
             for group in [ParamGroup::Entry, ParamGroup::Exit] {
                 model.warnings.extend(
                     super::grid::group_note(
-                        &self.ticks,
+                        &self.ticks[axis],
                         group,
                         data,
-                        self.ticks.population().fit,
+                        self.ticks[axis].sample(),
                         MoonPalette::active(cx),
                     )
                     .map(|(note, _)| note),
@@ -688,21 +912,30 @@ impl AnalyticsView {
         }
         model
             .warnings
-            .push(t!("analytics.ticks.assumptions").to_string());
-        model
-            .warnings
-            .extend(self.ticks_unmodelled_warns(&self.selected_targets(), cx));
+            .push(t!(axis.words("analytics.ticks.assumptions")).to_string());
+        if axis == TicksAxis::Model {
+            let warns = self.ticks_unmodelled_warns(&self.selected_targets(), cx);
+            model.warnings.extend(warns);
+        }
         model
     }
 
     /// Bind the view-free card to updates without reading this entity inside its own update.
+    ///
+    /// Returns:
+    ///     The toolbar, what of the summary is pinned above the fields, and what scrolls under them.
     pub(super) fn ticks_parameters_parts(
         &self,
+        axis: TicksAxis,
         host_w: gpui::Pixels,
         p: MoonPalette,
         cx: &Context<Self>,
-    ) -> (gpui::AnyElement, gpui::AnyElement) {
-        let model = self.ticks_summary_model(cx);
+    ) -> (
+        gpui::AnyElement,
+        Option<gpui::AnyElement>,
+        Option<gpui::AnyElement>,
+    ) {
+        let model = self.ticks_summary_model(axis, cx);
         let status = match &model.verdict {
             Verdict::Running {
                 done,
@@ -718,42 +951,50 @@ impl AnalyticsView {
         };
         super::variants::probe_painted(&status);
         let view = cx.entity();
-        let act = |f: fn(&mut AnalyticsView, &mut Context<AnalyticsView>)| {
+        let act = |f: fn(&mut AnalyticsView, TicksAxis, &mut Context<AnalyticsView>)| {
             let view = view.clone();
-            Rc::new(move |_: &mut Window, app: &mut App| view.update(app, f))
-                as Rc<dyn Fn(&mut Window, &mut App)>
+            Rc::new(move |_: &mut Window, app: &mut App| {
+                view.update(app, |this, cx| f(this, axis, cx))
+            }) as Rc<dyn Fn(&mut Window, &mut App)>
         };
         let copy = view.clone();
         let acts = SummaryActs {
-            write: act(|this, cx| this.ticks_begin_write(cx)),
-            confirm: act(|this, cx| this.ticks_confirm_write(cx)),
-            cancel: act(|this, cx| {
-                this.ticks.write_confirm = None;
+            write: act(|this, axis, cx| this.ticks_begin_write(axis, cx)),
+            confirm: act(|this, axis, cx| this.ticks_confirm_write(axis, cx)),
+            cancel: act(|this, axis, cx| {
+                this.ticks[axis].write_confirm = None;
                 cx.notify();
             }),
             copy: Rc::new(move |window, app| {
-                copy.update(app, |this, cx| this.ticks_open_copy_dialog(window, cx))
+                copy.update(app, |this, cx| {
+                    this.ticks_open_copy_dialog(axis, window, cx)
+                })
             }),
-            reset: act(|this, cx| this.ticks_clear_variant(cx)),
-            stop: act(|this, cx| this.ticks_stop_suggest(cx)),
-            refresh: act(|this, cx| this.ticks_catch_up(cx)),
-            details: act(|this, cx| {
-                this.ticks.details_open = !this.ticks.details_open;
+            reset: act(|this, axis, cx| this.ticks_clear_variant(axis, cx)),
+            stop: act(|this, axis, cx| this.ticks_stop_suggest(axis, cx)),
+            refresh: act(|this, _, cx| this.ticks_catch_up(cx)),
+            engine: act(|this, _, cx| this.install_backtest(cx)),
+            details: act(|this, axis, cx| {
+                this.ticks[axis].details_open = !this.ticks[axis].details_open;
                 cx.notify();
             }),
         };
         let arrow = super::grid::ranges_fit(host_w - crate::design::ui_px(cx, 2.0), cx);
         let header = parameters_header(&model, &acts, cx);
-        (header, summary_card_el(&model, &acts, arrow, p, cx))
+        let card = summary_card_el(&model, &acts, arrow, p, cx);
+        if stays_in_reach(&model.verdict) {
+            return (header, Some(card), None);
+        }
+        (header, pinned_verdict_el(&model, p, cx), Some(card))
     }
 
     /// Prepare inline consent and warning checks once, without opening another dialog.
-    pub(super) fn ticks_begin_write(&mut self, cx: &mut Context<Self>) {
-        if !self.axis_write_ready(super::super::shared::TunerKind::Ticks) {
+    pub(super) fn ticks_begin_write(&mut self, axis: TicksAxis, cx: &mut Context<Self>) {
+        if !self.axis_write_ready(axis.kind()) {
             return;
         }
         let targets = self.selected_targets();
-        let changes = self.ticks.variant_changes();
+        let changes = self.ticks[axis].variant_changes();
         let Some(target) = targets.first() else {
             return;
         };
@@ -765,14 +1006,14 @@ impl AnalyticsView {
             .core
             .map(|uid| self.core_names.resolve(uid, &uid.to_string()).to_string())
             .unwrap_or_else(|| t!("analytics.cores_all").to_string());
-        let model = self.ticks_summary_model(cx);
-        let (verdict, sentence) = consent_verdict(&self.ticks, &model);
+        let model = self.ticks_summary_model(axis, cx);
+        let (verdict, sentence) = consent_verdict(&self.ticks[axis], &model);
         let holdout_worse = matches!(verdict, Verdict::DontApply(Why::HoldoutWorse(_)));
         let reason = (!matches!(verdict, Verdict::Apply)).then_some(sentence);
-        let warns = self.ticks_write_warns(&targets, &changes, cx);
+        let warns = self.ticks_write_warns(axis, &targets, &changes, cx);
         let n = changes.len();
         let write = self.begin_inline_write(targets, changes, cx);
-        self.ticks.write_confirm = Some(WriteConfirm {
+        self.ticks[axis].write_confirm = Some(WriteConfirm {
             write,
             name,
             core,
@@ -785,11 +1026,11 @@ impl AnalyticsView {
     }
 
     /// Consume the one consent, dropping it without a write when authority or V1 changed.
-    pub(super) fn ticks_confirm_write(&mut self, cx: &mut Context<Self>) {
-        let Some(confirm) = self.ticks.write_confirm.take() else {
+    pub(super) fn ticks_confirm_write(&mut self, axis: TicksAxis, cx: &mut Context<Self>) {
+        let Some(confirm) = self.ticks[axis].write_confirm.take() else {
             return;
         };
-        self.commit_inline_write(confirm.write, cx);
+        self.commit_inline_write(axis, confirm.write, cx);
     }
 }
 

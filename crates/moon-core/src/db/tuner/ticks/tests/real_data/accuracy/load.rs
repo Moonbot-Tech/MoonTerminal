@@ -58,7 +58,7 @@ pub(super) fn load_all(defaults: &HashMap<String, f64>, calibration: bool) -> Ve
     } else {
         HashMap::new()
     };
-    let klines = KlineCache::open(paths::klines_db_path());
+    let klines = KlineCache::open_beside(paths::klines_db_path(), crate::market::keep::TAPES_HELD);
     let btc = btc_markets();
     let margin = crate::market::trade_replay::margin_ms();
     let identity = rusqlite::Connection::open_with_flags(

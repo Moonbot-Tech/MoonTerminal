@@ -1,0 +1,6 @@
+_version: 1
+# The tuner's Backtest page: tapes recorded in a coin's first 25 hours on the exchange.
+backtest_listed.new: "yeni"
+backtest_listed.tip: "Coin borsaya %{at} tarihinde geldi. Mumlar listelemeden itibaren var, deltalar onlarla hesaplandı."
+backtest_listed.some: "Diğer bantlar: %{n}. %{at} listelemesinden sonraki ilk 25 saatte kaydedildiler, paya dahil değiller."
+backtest_listed.only: "Yeni coinler, mumlar listelemeden itibaren var: %{coins}"

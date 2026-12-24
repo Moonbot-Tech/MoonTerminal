@@ -14,27 +14,13 @@
 
 use super::{ClipItem, STRATEGY_NAME_FIELD};
 use moon_core::feed::{SchemaField, SchemaKind};
+use moon_strategy_ops::text::{EOL, one_line, push_strategy};
 
 #[cfg(test)]
 mod tests;
 
-/// Line break of the written text. MoonBot writes its own exports with CRLF.
-const EOL: &str = "\r\n";
-
-/// The strategy-format version the written values are expressed in.
-///
-/// MoonBot treats a strategy text WITHOUT this line as version 0 and upgrades it on paste, which
-/// overwrites several parameters with values derived from older settings. The terminal's values
-/// come from a live core and are already current, so the text declares the version MoonBot's own
-/// export declares today.
-const STRATEGY_TEXT_VERSION: u32 = 12;
-
 /// Kind MoonBot gives a strategy whose text has no `SignalType` line — its default for a new one.
 const DEFAULT_SIGNAL_TYPE: &str = "DropsDetection";
-
-/// Keys the written header owns. A clip item never carries them from a core, but one parsed from a
-/// MoonBot export does, and writing them twice would make MoonBot read the second as a field.
-const HEADER_KEYS: [&str; 4] = ["Active", "FVersion", "FIntID", "FLastEditDate"];
 
 /// Fields MoonBot's own export writes even when they hold their default value; every other field
 /// is written only when it differs from the default.
@@ -194,18 +180,11 @@ fn write_child(out: &mut String, child: FolderChild, entries: &[(&ClipItem, Opti
 
 /// Append one `##Begin_Strategy` block.
 ///
-/// The header order is fixed: MoonBot reads the line right after `##Begin_Strategy` as `Active`
-/// and refuses the strategy otherwise, then looks for `FVersion` on the next line. The checkbox
-/// is written off, matching a paste done inside the terminal. The fields follow in the strategy's
-/// own order — the core sends them in MoonBot's declaration order — and a field MoonBot always
+/// The checkbox is written off, matching a paste done inside the terminal. The fields follow in the
+/// strategy's own order — the core sends them in MoonBot's declaration order — and a field MoonBot always
 /// writes but this strategy omits (it holds its default) is filled from the kind's schema.
 fn write_strategy(out: &mut String, item: &ClipItem, kind: Option<&SchemaKind>) {
-    let mut lines: Vec<(String, String)> = item
-        .fields
-        .iter()
-        .filter(|(key, _)| !HEADER_KEYS.iter().any(|h| h.eq_ignore_ascii_case(key)))
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect();
+    let mut lines = item.fields.clone();
     let has = |lines: &[(String, String)], name: &str| {
         lines.iter().any(|(key, _)| key.eq_ignore_ascii_case(name))
     };
@@ -250,22 +229,15 @@ fn write_strategy(out: &mut String, item: &ClipItem, kind: Option<&SchemaKind>) 
             }
         }
     }
-    out.push_str("##Begin_Strategy");
-    out.push_str(EOL);
-    out.push_str("   Active=0");
-    out.push_str(EOL);
-    out.push_str(&format!("   FVersion={STRATEGY_TEXT_VERSION}"));
-    out.push_str(EOL);
-    for (key, value) in lines {
-        let value = match kind.and_then(|kind| schema_field(kind, &key)) {
-            Some(field) if field.type_name == "Bool" => bool_text(&value),
-            _ => value,
-        };
-        out.push_str(&format!("  {key}={}", one_line(&value)));
-        out.push_str(EOL);
+    for (key, value) in &mut lines {
+        if kind
+            .and_then(|kind| schema_field(kind, key))
+            .is_some_and(|field| field.type_name == "Bool")
+        {
+            *value = bool_text(value);
+        }
     }
-    out.push_str("##End_Strategy");
-    out.push_str(EOL);
+    push_strategy(out, false, lines);
 }
 
 /// The schema field `name` of `kind`, matched without regard to case.
@@ -299,12 +271,6 @@ fn bool_text(value: &str) -> String {
         }
         _ => value.to_string(),
     }
-}
-
-/// The value with its line breaks turned into spaces: MoonBot's format is one field per line,
-/// and a break inside a value would cut it there and turn the rest into a line of its own.
-fn one_line(value: &str) -> String {
-    value.replace("\r\n", " ").replace(['\r', '\n'], " ")
 }
 
 /// The text inside one Markdown code fence, or the text itself when it is not fenced.

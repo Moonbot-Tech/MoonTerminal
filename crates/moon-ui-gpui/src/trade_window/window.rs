@@ -188,6 +188,8 @@ pub(crate) struct TradeSeed {
     pub(crate) market: String,
     /// Entry and exit times, already formatted in the caller's own clock.
     pub(crate) stamps: (String, String),
+    /// The ticker shown instead of a trade ([`super::ticker`]), opening on the record's stamps.
+    pub(crate) ticker: Option<super::ticker::TickerSubject>,
 }
 
 /// A trade view as a PANE of another view — the tuner's deal table — rather than a window.
@@ -236,8 +238,11 @@ fn new_view(
         neighbours,
         market,
         stamps,
+        ticker,
     } = seed;
-    let core = record.core_uid;
+    let core = ticker
+        .as_ref()
+        .map_or(record.core_uid, |ticker| ticker.core);
     let theme = owner.read(vcx).config.chart_theme().clone();
     // ONE remembered scale for every trade window, not one per trade: same policy as the
     // rectangle above. `None` is Auto — a layout written before this field existed, and an
@@ -336,9 +341,11 @@ fn new_view(
                 .report_axis(&crate::chartdx::axes::display_zone()),
         );
         // The trade itself, by the one opening rule `publish` and "Show trade" apply too.
-        if let Some(((start_ms, end_ms), pad)) =
-            super::frame::opening_frame(buy_utc_ms, close_utc_ms, None)
-        {
+        let frame = match &ticker {
+            Some(_) => Some(((buy_utc_ms, close_utc_ms), 0.0)),
+            None => super::frame::opening_frame(buy_utc_ms, close_utc_ms, None),
+        };
+        if let Some(((start_ms, end_ms), pad)) = frame {
             panel.show_time_range(start_ms, end_ms, pad);
         }
         // THE TRADE'S OWN CAPTIONS, published before the first fetch answers like the
@@ -346,7 +353,10 @@ fn new_view(
         // states what this trade WAS even while the picture behind it is still loading — and
         // never has to swap one set of captions for another once it lands.
         panel.attach_trade_labels(show_labels.then(|| labels.clone()), pcx);
-        restore_price_frame(panel, saved_scale, &record, pcx);
+        // The remembered scale is a trade's; a ticker opens fitted to its prices.
+        if ticker.is_none() {
+            restore_price_frame(panel, saved_scale, &record, pcx);
+        }
     });
     let embedded = host.embedded();
     // The remembered switches, read in one go: the constructor below borrows the context again.
@@ -381,6 +391,7 @@ fn new_view(
         history: std::rc::Rc::new(history),
         prepared_history: std::rc::Rc::new(prepared),
         neighbours,
+        ticker: ticker.map(super::ticker::Ticker::new),
         show_other_trades,
         history_selection: None,
         history_generation: 0,
@@ -516,6 +527,8 @@ fn new_view(
     // applies, the owner persists.
     vcx.observe(&panel, |this: &mut TradeWindowView, _panel, cx| {
         this.drain_panel_labels(cx);
+        // Whatever moved a ticker's chart notified its panel.
+        this.follow_view(cx);
     })
     .detach();
     vcx.on_release(|this, app| {
@@ -555,9 +568,12 @@ fn new_view(
         });
     })
     .detach();
-    this.spawn_strategy_lookup(buy_utc_ms, vcx);
-    this.request_traces(vcx);
-    this.request_neighbour_traces(vcx);
+    // A ticker is asked about of nobody: it has no strategy and no archived lines.
+    if this.ticker.is_none() {
+        this.spawn_strategy_lookup(buy_utc_ms, vcx);
+        this.request_traces(vcx);
+        this.request_neighbour_traces(vcx);
+    }
     // Build the store from the rows alone, now that the neighbours are asked for too: the exit
     // lines the rows give and the fitted frame exist before any archive answers. A row with a
     // `ReportUID` was built once already inside `request_traces`, before the neighbours; a row

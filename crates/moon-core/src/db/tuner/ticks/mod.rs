@@ -5,8 +5,9 @@ pub use moon_tape_model::ticks::*;
 pub mod deals;
 pub mod deltas;
 pub mod quotes;
+pub mod tapes;
 
-pub use deals::{DealsRead, read_deals};
+pub use deals::{DealsRead, read_deals, read_traded, zone_minutes_at};
 
 #[cfg(test)]
 mod tests;

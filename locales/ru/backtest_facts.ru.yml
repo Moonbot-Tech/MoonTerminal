@@ -1,0 +1,10 @@
+_version: 1
+# The tuner's Backtest page: what is to be known of the figures, and why a trade has no result.
+backtest_facts.repeated: "повторены входы: %{n} из %{m}"
+backtest_facts.other: "Свои сделки сделаны с другими настройками:"
+backtest_facts.more: "и ещё полей: %{n}"
+backtest_facts.changed: "изменено"
+backtest_facts.ignored: "Не учтены поля: %{fields}."
+backtest_facts.about: "О цифрах"
+backtest_facts.unselected: "стратегия не выбрана"
+backtest_facts.uncounted: "ещё не посчитано"

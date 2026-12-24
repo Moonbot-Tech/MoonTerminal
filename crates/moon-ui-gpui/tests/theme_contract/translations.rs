@@ -185,6 +185,14 @@ fn every_key_the_code_names_exists() {
                 continue;
             }
             let after = source[at + 3..].trim_start();
+            // A tape-replay axis picks its own wording of a key it is given (`TicksAxis::words`).
+            let after = after
+                .split_once(".words(")
+                .filter(|(head, _)| {
+                    head.chars()
+                        .all(|c| c.is_alphanumeric() || ".:_ ".contains(c))
+                })
+                .map_or(after, |(_, key)| key.trim_start());
             let Some(open) = after.strip_prefix('"') else {
                 continue;
             };

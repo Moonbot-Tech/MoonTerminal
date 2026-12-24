@@ -416,3 +416,28 @@ fn the_leverage_overlay_reads_lev_by_core_and_report_uid() {
     );
     assert_eq!(read.deals[1].leverage, Some(5.0));
 }
+
+/// A deal's zone is its own core's, as measured at its entry and not later; a core nobody measured
+/// is on UTC, as its stamps are read. The seconds an old offset carries are not the zone's.
+#[test]
+fn a_deals_zone_is_its_cores_at_the_entry() {
+    use crate::db::report_axis::{OffsetSegment, ReportAxis};
+    let segment = |from_utc, offset_secs| OffsetSegment {
+        from_utc,
+        offset_secs,
+    };
+    let measured = HashMap::from([(7, vec![segment(0, 10_797), segment(2_000, -19_770)])]);
+    let read = DealsRead {
+        axis: ReportAxis::from_measured(measured, jiff::tz::TimeZone::UTC),
+        ..Default::default()
+    };
+    let zone = |core_uid, buy_s: i64| {
+        read.zone_minutes(&Deal {
+            core_uid,
+            buy_ms: buy_s * 1_000 + 500,
+            ..super::super::fixtures::deal()
+        })
+    };
+    assert_eq!((zone(7, 1_000), zone(7, 1_999)), (180, 180));
+    assert_eq!((zone(7, 2_000), zone(8, 1_000)), (-330, 0));
+}

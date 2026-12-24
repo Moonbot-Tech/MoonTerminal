@@ -1,0 +1,8 @@
+_version: 1
+# The tuner's Backtest page: profit and loss over the period, under the list of coins.
+backtest_hours.not_counted: "Sau khi tính, bạn sẽ thấy ở đây lúc nào lãi và lúc nào lỗ."
+backtest_hours.no_trades: "Không có lệnh nào đóng trong kỳ."
+backtest_hours.title: "Lợi nhuận theo thời gian, gộp mọi coin"
+backtest_hours.tip: "Lãi và lỗ của các lệnh đã tính theo thời điểm đóng. Gộp mọi coin và chiến lược, dù đang chọn coin nào. Lên là lãi, xuống là lỗ. Không tính lệnh còn mở."
+backtest_hours.side: "%{name}: %{sum}, số lệnh: %{n}"
+backtest_hours.cut: "Cột đã bị cắt: nó cao gấp nhiều lần các cột khác."

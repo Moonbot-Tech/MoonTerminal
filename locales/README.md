@@ -52,6 +52,14 @@ key space — splitting into files is purely organisational, by UI area:
 | `trade_window.<lang>.yml`    | the trade window opened from a closed Report row              |
 | `assets.<lang>.yml`          | the Assets window/panel (columns, wallets)                    |
 | `analytics.<lang>.yml`       | the Analytics window and the desktop Profit Monitor           |
+| `backtest_big.<lang>.yml`    | the tuner's Backtest page: the view with the large chart |
+| `backtest_chart.<lang>.yml`  | the tuner's Backtest page: the chosen coin's chart, its strip and its trades |
+| `backtest_deals.<lang>.yml`  | the tuner's Backtest page: the list of trades beside the chart, its switches, the chart's legend |
+| `backtest_files.<lang>.yml`  | the tuner's Backtest page: tapes saved to files, inserted from them and cut on the chart |
+| `backtest_hours.<lang>.yml`  | the tuner's Backtest page: profit and loss over the period, under the list of coins |
+| `backtest_venues.<lang>.yml` | the tuner's Backtest page: the exchanges its list is of |
+| `backtest_listed.<lang>.yml` | the tuner's Backtest page: tapes recorded in a coin's first 25 hours on the exchange |
+| `backtest_fives.<lang>.yml`  | the tuner's Backtest page: the 5-minute candles its tapes lack, and their download |
 | `dialogs.<lang>.yml`         | create/rename/delete dialogs + shared buttons                 |
 | `coin_bl_places.<lang>.yml`  | the coin blacklist places dialog                              |
 | `errors.<lang>.yml`          | error messages (validation, GPU)                              |

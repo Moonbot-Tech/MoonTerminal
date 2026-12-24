@@ -87,6 +87,13 @@ impl QuoteTrack {
     /// Returns:
     ///     The track, or `None` when no stretch holds a usable price.
     pub fn new(spans: &[PriceSpan], deal: &Deal) -> Option<Self> {
+        let mut track = Self::recorded(spans)?;
+        track.mark_anchor = track.anchor_mark(deal);
+        Some(track)
+    }
+
+    /// The track with no trade beside it: its prices, and no mark delta ([`Self::mark_live`]).
+    pub fn recorded(spans: &[PriceSpan]) -> Option<Self> {
         let mut stretches: Vec<Stretch> = Vec::new();
         for span in spans {
             let mut open: Option<Stretch> = None;
@@ -127,12 +134,10 @@ impl QuoteTrack {
         if stretches.is_empty() {
             return None;
         }
-        let mut track = Self {
+        Some(Self {
             stretches,
             mark_anchor: None,
-        };
-        track.mark_anchor = track.anchor_mark(deal);
-        Some(track)
+        })
     }
 
     /// The point in force at the report's stamp, when the report filled `dmark` and the list

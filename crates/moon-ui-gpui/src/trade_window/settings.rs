@@ -56,7 +56,7 @@ use moon_core::config::{
 };
 use moon_core::market::candles::{
     CANDLE_MODE_FILLED, CANDLE_MODE_OFF, CANDLE_MODE_OUTLINE, CANDLE_MODE_OUTLINE_IN_ZONE,
-    CandleViewCfg,
+    CANDLE_ZONE_MAX, CandleViewCfg,
 };
 use moon_core::session::CoreId;
 use moon_ui::{MoonCheckbox, MoonPalette, MoonPopover, MoonPopoverPlacement, h_flex, v_flex};
@@ -275,6 +275,23 @@ impl TradeWindowView {
         matches!(&self.state, TradeWindowState::Ready { source, .. } if source.is_ticks())
     }
 
+    /// What the chart draws the user's candle choice as ([`pinned_candle_view`]). A ticker's
+    /// timeframe follows the interval on screen, and its candles are never off or hidden: prints
+    /// stand in some of it only, wherever in the period that is, and the series itself leaves the
+    /// candles out under them.
+    pub(super) fn drawn_candles(&self, user: CandleViewCfg) -> CandleViewCfg {
+        let Some(ticker) = &self.ticker else {
+            return pinned_candle_view(user, self.ticks_on_screen());
+        };
+        let pinned = pinned_candle_view(user, false);
+        CandleViewCfg {
+            tf_min: ticker.tf_min().unwrap_or(pinned.tf_min),
+            trade_candles: CANDLE_ZONE_MAX,
+            hide_candles: 0,
+            ..pinned
+        }
+    }
+
     /// The chart-drawing settings as the chart draws them: the trade-window kind's stored set with
     /// the main chart's cross size, normalised — the override [`Self::follow_graphics`] pinned.
     pub(super) fn graphics_cfg(&self, cx: &App) -> ChartGraphicsCfg {
@@ -366,7 +383,7 @@ impl TradeWindowView {
         }
         self.candles_followed = now;
         self.user_candle_mode = now.mode;
-        let view = pinned_candle_view(now, self.ticks_on_screen());
+        let view = self.drawn_candles(now);
         self.panel
             .update(cx, |panel, pcx| panel.set_candle_view(Some(view), pcx));
         cx.notify();
@@ -409,14 +426,14 @@ impl TradeWindowView {
         let p = MoonPalette::active(cx);
         popover = popover.content(render_settings_popup(
             cx.entity(),
-            WindowSwitches {
+            (self.ticker.is_none()).then_some(WindowSwitches {
                 show_other_trades: self.show_other_trades,
                 fit_trade: self.fit_trade,
                 hide_rail: self.hide_rail,
                 show_labels: self.show_labels,
                 load_ticks: self.load_ticks,
                 show_corridor: self.show_corridor,
-            },
+            }),
             self.graphics_cfg(cx),
             self.candle_cfg(cx),
             p,
@@ -449,19 +466,12 @@ struct WindowSwitches {
     show_corridor: bool,
 }
 
-/// Render the trade-window controls with the same persisted graphics flags as the chart.
-fn render_settings_popup(
-    entity: Entity<TradeWindowView>,
+/// The window's own switches as rows.
+fn switches_el(
+    entity: &Entity<TradeWindowView>,
     switches: WindowSwitches,
-    graphics: ChartGraphicsCfg,
-    candles: CandleViewCfg,
-    p: MoonPalette,
-    cx: &App,
-) -> AnyElement {
-    let id = "trade-window-settings";
-    let gap = design::ui_px(cx, 6.0);
-
-    // --- Trades and the window: the window's own switches. ---
+    gap: Pixels,
+) -> impl IntoElement + use<> {
     let other_trades_cb = {
         let entity = entity.clone();
         MoonCheckbox::new("trade-window-other-trades")
@@ -523,6 +533,32 @@ fn render_settings_popup(
                 entity.update(app, |this, cx| this.set_show_labels(show, cx));
             })
     };
+    v_flex()
+        .w(px(ROW_W))
+        .gap(gap)
+        .child(other_trades_cb)
+        .child(fit_cb)
+        .child(ticks_cb)
+        .child(corridor_cb)
+        .child(labels_cb)
+        .child(hide_rail_cb)
+}
+
+/// Render the trade-window controls with the same persisted graphics flags as the chart.
+fn render_settings_popup(
+    entity: Entity<TradeWindowView>,
+    switches: Option<WindowSwitches>,
+    graphics: ChartGraphicsCfg,
+    candles: CandleViewCfg,
+    p: MoonPalette,
+    cx: &App,
+) -> AnyElement {
+    let id = "trade-window-settings";
+    let gap = design::ui_px(cx, 6.0);
+
+    // --- Trades and the window: the window's own switches. ---
+    let of_trade = switches.is_some();
+    let switches_el = switches.map(|switches| switches_el(&entity, switches, gap));
 
     // --- Volumes: the band, ONE switch as on the main chart, written as the pair the rule maps
     // it to. The replay serves it from its own prints and bars; the per-trade bars the band
@@ -715,19 +751,9 @@ fn render_settings_popup(
                     },
                 )),
         )
-        .child(
-            popup_group("frame-trades", t!("trade_window.settings.frame_trades")).child(
-                v_flex()
-                    .w(px(ROW_W))
-                    .gap(gap)
-                    .child(other_trades_cb)
-                    .child(fit_cb)
-                    .child(ticks_cb)
-                    .child(corridor_cb)
-                    .child(labels_cb)
-                    .child(hide_rail_cb),
-            ),
-        )
+        .children(switches_el.map(|switches| {
+            popup_group("frame-trades", t!("trade_window.settings.frame_trades")).child(switches)
+        }))
         .child(
             popup_group("frame-price-lines", t!("chart.graphics.frame_lines")).child(
                 price_line_rows(graphics, gap, {
@@ -750,7 +776,7 @@ fn render_settings_popup(
             popup_group("frame-volumes", t!("chart.volumes.title"))
                 .child(v_flex().w(px(ROW_W)).gap(gap).child(volumes_cb)),
         )
-        .child(
+        .children(of_trade.then(|| {
             popup_group("frame-history", t!("chart.graphics.frame_history")).child(
                 v_flex()
                     .w(px(ROW_W))
@@ -761,8 +787,8 @@ fn render_settings_popup(
                     .child(real_cb)
                     .child(emulator_cb)
                     .child(hide_path_cb),
-            ),
-        )
+            )
+        }))
         .child(
             popup_group("frame-candles", t!("chart.candles.frame_candles")).child(
                 v_flex()

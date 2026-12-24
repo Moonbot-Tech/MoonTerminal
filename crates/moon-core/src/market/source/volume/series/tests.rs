@@ -422,6 +422,7 @@ fn replay_sides_take_ticks_where_covered_and_candles_elsewhere() {
         &candles,
         60_000,
         60_000,
+        60_000,
         0,
         240_000,
     );
@@ -438,7 +439,7 @@ fn replay_sides_take_ticks_where_covered_and_candles_elsewhere() {
         "a rising bar leans to buying"
     );
     // No ticks at all: every bar counts.
-    let out = super::replay_sides(&[], &[], &candles, 60_000, 60_000, 0, 240_000);
+    let out = super::replay_sides(&[], &[], &candles, 60_000, 60_000, 60_000, 0, 240_000);
     let first = out.iter().find(|b| b.t_open_ms == 60_000).expect("sample");
     assert!((first.buy_quote + first.sell_quote - 1000.0).abs() < 1e-1);
 }
@@ -463,7 +464,7 @@ fn replay_sides_take_only_the_uncovered_seconds_of_a_straddling_bar() {
     };
     // Ticks cover the minute's first 20.5 seconds; the bar may stand in only for the other 39.
     let covered = [(60_000, 80_499)];
-    let out = super::replay_sides(&[], &covered, &[candle], 60_000, 60_000, 0, 180_000);
+    let out = super::replay_sides(&[], &covered, &[candle], 60_000, 60_000, 60_000, 0, 180_000);
     let sample = out
         .iter()
         .find(|b| b.t_open_ms == 60_000)
@@ -506,6 +507,7 @@ fn side_slots_come_from_the_raw_prints_not_the_thinned_ones() {
         &slots,
         &[(60_000, 60_999)],
         &[],
+        60_000,
         1_000,
         1_000,
         60_000,
@@ -529,7 +531,7 @@ fn replay_sides_take_bars_only_between_split_stretches() {
     };
     let candles = [candle(0.0), candle(60_000.0), candle(120_000.0)];
     let covered = [(0, 59_999), (120_000, 179_999)];
-    let out = super::replay_sides(&[], &covered, &candles, 60_000, 60_000, 0, 180_000);
+    let out = super::replay_sides(&[], &covered, &candles, 60_000, 60_000, 60_000, 0, 180_000);
     let total = |t: i64| {
         out.iter()
             .find(|b| b.t_open_ms == t)
@@ -548,4 +550,37 @@ fn replay_sides_take_bars_only_between_split_stretches() {
         total(120_000).abs() < 1e-6,
         "inside the second stretch the ticks answer"
     );
+}
+
+/// A bar longer than a minute is spread over its whole length, however coarse the samples are, and
+/// the bars far from the window add nothing.
+#[test]
+fn replay_sides_spread_a_long_bar_over_its_length() {
+    let bar = |t_open_ms: f64| crate::market::ChartCandle {
+        t_open_ms,
+        open: 1.0,
+        high: 2.0,
+        low: 0.5,
+        close: 1.5,
+        volume: 10.0,
+        quote_volume: 600.0,
+    };
+    let bars: Vec<_> = (0..200).map(|at| bar(f64::from(at) * 300_000.0)).collect();
+    for step in [1_000, 60_000, 120_000, 200_000, 300_000] {
+        let out = super::replay_sides(
+            &[],
+            &[],
+            &bars,
+            300_000,
+            300_000,
+            step,
+            30_000_000,
+            30_600_000,
+        );
+        assert!(!out.is_empty());
+        for sample in &out {
+            let sum = sample.buy_quote + sample.sell_quote;
+            assert!((sum - 600.0).abs() <= 60.0, "step {step}: {sum}");
+        }
+    }
 }

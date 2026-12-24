@@ -1,0 +1,8 @@
+_version: 1
+# The tuner's Backtest page: profit and loss over the period, under the list of coins.
+backtest_hours.not_counted: "计算后，这里会显示何时盈利、何时亏损。"
+backtest_hours.no_trades: "该时段内没有已平仓的交易。"
+backtest_hours.title: "按时间的盈亏，所有币种合计"
+backtest_hours.tip: "已计算交易按平仓时间的盈亏。所有币种和策略合计，与当前选中的币种无关。向上为盈，向下为亏。未平仓的交易不计入。"
+backtest_hours.side: "%{name}：%{sum}，交易数：%{n}"
+backtest_hours.cut: "该柱已截断：它比其他柱高出数倍。"

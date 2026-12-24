@@ -12,7 +12,7 @@
 //! PRIMARY KEY plus a merge by `t_open` within each chunk, where incoming rows override
 //! stored ones. Startup retention varies by kind; see `retention_days` (30 days for 1
 //! minute, 15 for 5 minutes, 10 years for larger kinds). A one-minute day a closed trade's window
-//! lies in is kept past its 30 days (`kept`).
+//! lies in, and every day a run over a stored tape reads, is kept past that (`kept`).
 //!
 //! `chunks` is the legacy v1 table, 24 bytes a row (`u32 offset_ms + 5×f32`, no turnover),
 //! and is now READ-ONLY: nothing writes to it any more. `chunks_v2` is the write target,
@@ -92,7 +92,7 @@ use crate::clock::now_unix_ms_i64 as now_unix_ms;
 pub const FILE_NAME: &str = "klines.sqlite";
 
 /// Preserve existing log filters across the crate boundary.
-const LOG_TARGET: &str = "moon_core::market::kline_cache";
+pub(super) const LOG_TARGET: &str = "moon_core::market::kline_cache";
 
 pub(super) const DAY_MS: i64 = 86_400_000;
 /// Bytes per row in the legacy v1 `chunks` table: `u32 offset_ms + 5×f32` (no turnover).
@@ -144,7 +144,10 @@ pub const KIND_5M_MS: i64 = 5 * 60_000;
 /// retains 15 days to keep kind 5 near 250 MB instead of multiple gigabytes
 /// (measured 2026-07-15). Distant small-timeframe history is unnecessary because larger
 /// layers fill the tail. One-minute data comes from deep-history replies for open charts
-/// and is retained for 30 days, save the days a closed trade's window lies in (`kept`).
+/// and is retained for 30 days.
+///
+/// Days that something stored still needs outlive all of this: a closed trade's window its minutes,
+/// a run over a stored tape its minutes and both five-minute kinds (`kept`).
 ///
 /// The core's ring ([`RING_5M_KIND`]) is kept as long as kind 5: it fills kind 5's holes, and a
 /// hole older than kind 5's retention is one no reader looks at. Its size is NOT inside the
@@ -242,7 +245,8 @@ impl PendingPrefixRead {
 /// Bounded operation queue; chart merges additionally coalesce outside it.
 const OP_QUEUE_CAP: usize = 64;
 
-/// Queued cache operations; a synchronous read carries its caller's useful-response deadline.
+/// Queued cache operations; a synchronous read carries its caller's useful-response deadline, or
+/// none where the caller waits its turn ([`KlineCache::read_range_waiting`]).
 #[doc(hidden)]
 pub enum Op {
     Merge {
@@ -269,7 +273,7 @@ pub enum Op {
         from_ms: i64,
         to_ms: i64,
         selected: Option<HashSet<i64>>,
-        deadline: Instant,
+        deadline: Option<Instant>,
         reply: mpsc::Sender<Vec<ChartCandle>>,
     },
     ReadPrefix {
@@ -350,6 +354,17 @@ impl KlineCache {
     /// Returns `None` when opening or initialization fails because charts can operate
     /// without this optional cache.
     pub fn open(path: PathBuf) -> Option<Self> {
+        Self::open_with(path, None)
+    }
+
+    /// [`Self::open`] beside a store of prints: the startup prune spares every candle a run over
+    /// those reads, however old ([`kept`]).
+    pub fn open_beside(path: PathBuf, tapes: TapesHeld) -> Option<Self> {
+        Self::open_with(path, Some(tapes))
+    }
+
+    /// Reserve the path and open it.
+    fn open_with(path: PathBuf, tapes: Option<TapesHeld>) -> Option<Self> {
         let lease = match crate::sqlite::lease::PathLease::acquire(&path) {
             Ok(lease) => lease,
             Err(error) => {
@@ -357,13 +372,14 @@ impl KlineCache {
                 return None;
             }
         };
-        Self::open_reserved(path, lease)
+        Self::open_reserved(path, lease, tapes)
     }
 
     /// Open using a reservation already held by the headless recorder.
     pub(crate) fn open_reserved(
         path: PathBuf,
         lease: Option<crate::sqlite::lease::PathLease>,
+        tapes: Option<TapesHeld>,
     ) -> Option<Self> {
         let mut conn = match rusqlite::Connection::open(&path) {
             Ok(c) => c,
@@ -393,7 +409,7 @@ impl KlineCache {
                 let _clock = crate::clock::freeze_clock(clock);
                 #[cfg(test)]
                 DELAY_PRUNE_FOR_TEST.with(|delay| delay.set(delay_prune));
-                run(conn, rx, worker_pruned, lease);
+                run(conn, rx, worker_pruned, lease, tapes);
             })
             .ok()?;
         log::info!(target: LOG_TARGET, "kline cache открыт: {}", path.display());
@@ -619,6 +635,35 @@ impl KlineCache {
         self.read_selection(exchange, market, kind_min, from_ms, to_ms, None)
     }
 
+    /// [`Self::read_range`] for a BACKGROUND caller that cannot do without the answer: it waits for
+    /// a place in the queue and for its turn however long the writes before it take, so a busy
+    /// cache is never mistaken for one that does not answer.
+    ///
+    /// `None` means the worker is gone or the rows could not be read.
+    pub fn read_range_waiting(
+        &self,
+        exchange: &str,
+        market: &str,
+        kind_min: u32,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> Option<Vec<ChartCandle>> {
+        let (reply, rx) = mpsc::channel();
+        let read = Op::Read {
+            exchange: exchange.to_string(),
+            market: market.to_string(),
+            kind_min,
+            from_ms,
+            to_ms,
+            selected: None,
+            deadline: None,
+            reply,
+        };
+        self.tx.send(read).ok()?;
+        // The worker answers or drops the sender, so a dead one cannot park the caller.
+        rx.recv().ok()
+    }
+
     /// One inclusive range request for sparse trade closes. Skip unrequested day blobs
     /// and discard other minutes before merging the two on-disk representations.
     pub fn read_minute_range(
@@ -662,7 +707,7 @@ impl KlineCache {
                 from_ms,
                 to_ms,
                 selected,
-                deadline,
+                deadline: Some(deadline),
                 reply,
             })
             .is_err()
@@ -703,8 +748,24 @@ pub(super) fn init_schema(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Removes expired chunks on worker startup before any queued operation observes the tables.
-fn prune_expired(conn: &rusqlite::Connection) {
+/// Removes expired chunks on worker startup before any queued operation observes the tables, save
+/// the days `tapes` still needs.
+fn prune_expired(conn: &rusqlite::Connection, tapes: Option<TapesHeld>) {
+    match drop_expired(conn, tapes) {
+        Ok((0, 0)) => {}
+        Ok((dropped, spared)) => log::info!(
+            target: LOG_TARGET,
+            "kline cache: {dropped} expired day chunk(s) dropped, {spared} kept for the tapes held"
+        ),
+        Err(e) => log::warn!(target: LOG_TARGET, "kline cache prune failed: {e}"),
+    }
+}
+
+/// One pass over both tables: how many expired chunks went, and how many a tape spared.
+fn drop_expired(
+    conn: &rusqlite::Connection,
+    tapes: Option<TapesHeld>,
+) -> rusqlite::Result<(usize, usize)> {
     // At startup, delete daily chunks older than the retention limit for their kind, in both the
     // read-only v1 table and the v2 table that replaced it as the write target — otherwise
     // `chunks` alone would grow without bound now that nothing prunes it by writing over it.
@@ -718,6 +779,12 @@ fn prune_expired(conn: &rusqlite::Connection) {
     // the seven timeframes and the core's ring (`?4`, [`RING_5M_KIND`], kind 5's cutoff); an
     // unlisted kind's chunk is untouched by either statement. A kind-1 chunk on a day the
     // `kept_minutes` list names is spared ([`kept`]): a closed trade's window lies in it.
+    //
+    // The expired rows are named first and deleted by rowid after. The key columns answer the
+    // first half off the key's own index, where a DELETE with the same condition reads every page
+    // of the table (360 ms against 20 ms on a 1 GB cache, 2026-12-23), which pays for asking what
+    // the tapes need. That is asked at every start that finds an expired day, the days spared
+    // before among them.
     let today = now_unix_ms() / DAY_MS;
     let cutoffs = rusqlite::params![
         today - retention_days(1),
@@ -725,18 +792,45 @@ fn prune_expired(conn: &rusqlite::Connection) {
         today - retention_days(1440),
         RING_5M_KIND,
     ];
+    let mut expired = Vec::new();
     for table in ["chunks", "chunks_v2"] {
-        let _ = conn.execute(
-            &format!(
-                "DELETE FROM {table} WHERE kind IN (0,1,5,30,60,240,1440,?4)
-                 AND day < CASE WHEN kind <= 1 THEN ?1 WHEN kind <= 5 OR kind = ?4 THEN ?2 ELSE ?3 END
-                 AND NOT (kind = 1 AND EXISTS (SELECT 1 FROM kept_minutes k
-                     WHERE k.exchange = {table}.exchange AND k.market = {table}.market
-                     AND k.day = {table}.day))"
-            ),
-            cutoffs,
-        );
+        let mut rows = conn.prepare(&expired_sql(table))?;
+        let rows = rows.query_map(cutoffs, |row| {
+            let chunk = kept::Chunk {
+                key: (row.get(1)?, row.get(2)?),
+                kind: row.get(3)?,
+                day: row.get(4)?,
+            };
+            Ok((table, row.get::<_, i64>(0)?, chunk))
+        })?;
+        for row in rows {
+            expired.push(row?);
+        }
     }
+    let found = expired.len();
+    kept::spare_for_tapes(&mut expired, |(.., chunk)| chunk, tapes);
+    // In the order of the pages: the index names them market by market, and a start after weeks
+    // away then takes 4.0 s for its 165 000 rows and not 2.4.
+    expired.sort_unstable_by_key(|(table, rowid, _)| (*table, *rowid));
+    let tx = conn.unchecked_transaction()?;
+    for (table, rowid, _) in &expired {
+        tx.prepare_cached(&format!("DELETE FROM {table} WHERE rowid = ?1"))?
+            .execute([rowid])?;
+    }
+    tx.commit()?;
+    Ok((expired.len(), found - expired.len()))
+}
+
+/// The expired chunks of one table, without the days `kept_minutes` lists.
+fn expired_sql(table: &str) -> String {
+    format!(
+        "SELECT rowid, exchange, market, kind, day FROM {table}
+         WHERE kind IN (0,1,5,30,60,240,1440,?4)
+         AND day < CASE WHEN kind <= 1 THEN ?1 WHEN kind <= 5 OR kind = ?4 THEN ?2 ELSE ?3 END
+         AND NOT (kind = 1 AND EXISTS (SELECT 1 FROM kept_minutes k
+             WHERE k.exchange = {table}.exchange AND k.market = {table}.market
+             AND k.day = {table}.day))"
+    )
 }
 
 /// Level for the per-key merge trace.
@@ -893,6 +987,7 @@ fn run(
     rx: mpsc::Receiver<Op>,
     pruned: Arc<(Mutex<bool>, Condvar)>,
     lease: Option<crate::sqlite::lease::PathLease>,
+    tapes: Option<TapesHeld>,
 ) {
     let pruned = PrunedOnDrop::new(pruned);
     #[cfg(test)]
@@ -901,7 +996,7 @@ fn run(
             PRUNE_DELAY_MS.load(Ordering::Relaxed),
         ));
     }
-    prune_expired(&conn);
+    prune_expired(&conn, tapes);
     // After the prune, so the rows it rewrites are only the ones kept, and before `pruned` is
     // published, so a synchronous read waits for it as it waits for the prune instead of timing
     // out into an empty answer its caller may not retry (2.7 s for a real 800 MB cache, measured
@@ -971,10 +1066,13 @@ fn run(
                 deadline,
                 reply,
             } => {
-                if Instant::now() >= deadline {
+                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                     continue;
                 }
-                let rows = if let Some(minutes) = selected {
+                let rows = if selected.is_none() && deadline.is_some() {
+                    read_or_empty(&conn, &exchange, &market, kind_min, from_ms, to_ms)
+                } else {
+                    // These callers must tell rows that could not be read from no rows.
                     match read_selected_rows(
                         &conn,
                         &exchange,
@@ -982,16 +1080,14 @@ fn run(
                         kind_min,
                         from_ms,
                         to_ms,
-                        Some(&minutes),
+                        selected.as_ref(),
                     ) {
                         Ok(rows) => rows,
                         Err(error) => {
-                            log::warn!(target: LOG_TARGET, "close candle read failed: {error}");
+                            log::warn!(target: LOG_TARGET, "candle read failed: {error}");
                             continue;
                         }
                     }
-                } else {
-                    read_or_empty(&conn, &exchange, &market, kind_min, from_ms, to_ms)
                 };
                 let _ = reply.send(rows);
             }
@@ -1464,7 +1560,7 @@ fn legacy_volume_is_quote(exchange: &str, kind_min: u32) -> bool {
     quote_kind && quote_venue
 }
 
-pub use kept::{KeptDay, MinuteInventory};
+pub use kept::{KeptDay, MinuteInventory, TapesHeld};
 
 #[cfg(test)]
 mod tests;

@@ -1,0 +1,8 @@
+_version: 1
+# The tuner's Backtest page: profit and loss over the period, under the list of coins.
+backtest_hours.not_counted: "Hesaptan sonra burada ne zaman kâr, ne zaman zarar olduğu görünür."
+backtest_hours.no_trades: "Bu dönemde kapanan işlem yok."
+backtest_hours.title: "Zamana göre kâr, tüm coinler birlikte"
+backtest_hours.tip: "Hesaplanan işlemlerin kapanış zamanına göre kârı ve zararı. Hangi coin seçili olursa olsun tüm coinler ve stratejiler birlikte. Yukarısı artı, aşağısı eksi. Açık işlemler dahil değildir."
+backtest_hours.side: "%{name}: %{sum}, işlem: %{n}"
+backtest_hours.cut: "Sütun kesildi: diğerlerinden birkaç kat daha yüksek."

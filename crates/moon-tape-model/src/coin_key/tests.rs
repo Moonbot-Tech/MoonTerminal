@@ -1,4 +1,4 @@
-use super::{coin_match_key, strip_contract_suffix};
+use super::{coin_match_key, split_coin_list, strip_contract_suffix};
 
 #[test]
 fn match_key_folds_contract_and_case() {
@@ -25,4 +25,15 @@ fn contract_suffix_only_known_tails() {
         "only a 4-digit MMDD"
     );
     assert_eq!(strip_contract_suffix("_RP"), "_RP");
+}
+
+/// Keep the original token spelling and discard empty entries and JSON punctuation.
+#[test]
+fn split_coin_list_preserves_tokens_and_handles_wire_separators() {
+    let list = " [\"COIN1\",'coin1_suffix']; COIN2\r\n\tCOIN3 ";
+    assert_eq!(
+        split_coin_list(list).collect::<Vec<_>>(),
+        ["COIN1", "coin1_suffix", "COIN2", "COIN3"]
+    );
+    assert_eq!(split_coin_list(" ; [ ] ").count(), 0);
 }

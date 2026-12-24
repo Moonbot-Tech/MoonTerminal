@@ -4451,6 +4451,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "moon-backtest"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "libloading",
+ "log",
+ "moon-market-record",
+ "moon-strategy-ops",
+ "moon-tape-model",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "moon-chart"
 version = "0.1.0"
 dependencies = [
@@ -4490,6 +4506,7 @@ dependencies = [
  "keyring",
  "libc",
  "log",
+ "moon-backtest",
  "moon-core",
  "moon-core-settings",
  "moon-market-record",
@@ -4522,6 +4539,7 @@ name = "moon-core-settings"
 version = "0.1.0"
 dependencies = [
  "log",
+ "moon-tape-model",
  "moonproto",
  "toml 0.8.23",
 ]
@@ -5138,6 +5156,7 @@ dependencies = [
  "metal",
  "moon-ai",
  "moon-app",
+ "moon-backtest",
  "moon-chart",
  "moon-core",
  "moon-core-settings",

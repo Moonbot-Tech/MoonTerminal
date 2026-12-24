@@ -1,6 +1,7 @@
 //! Regression coverage for tuner mode persistence and workspace-constrained retained selection.
 
-use super::{STRAT_MODES, StratMode, strategy_selection_visible};
+use super::{PerAxis, STRAT_MODES, StratMode, strategy_selection_visible};
+use crate::analytics::tuner::TicksAxis;
 use moon_core::config::layout::StratColsByMode;
 
 /// Requiring display KPIs after adoption swallows Add-and-save before its dialog can open.
@@ -80,6 +81,8 @@ fn axis_navigation_retires_only_hidden_ordinary_reads_and_preserves_drafts() {
         ReadLane::Ticks,
         ReadLane::TicksReplay,
         ReadLane::TicksVariants,
+        ReadLane::Tapes,
+        ReadLane::TapesScope,
     ];
     let protected = [
         ReadLane::Summary,
@@ -89,6 +92,9 @@ fn axis_navigation_retires_only_hidden_ordinary_reads_and_preserves_drafts() {
         ReadLane::CoinPickAll,
         ReadLane::TicksSearch,
         ReadLane::TicksReady,
+        ReadLane::TapesRun,
+        ReadLane::TapesSearch,
+        ReadLane::TapesPicture,
     ];
     for mode in STRAT_MODES {
         let mut reads = LatestReads::default();
@@ -101,12 +107,14 @@ fn axis_navigation_retires_only_hidden_ordinary_reads_and_preserves_drafts() {
         let mut time = TimeTunerState::load();
         let mut coins = CoinsState::default();
         let mut lists = CoinListsState::default();
-        let mut ticks = TicksState::default();
+        let mut ticks = PerAxis::new(TicksState::new);
         tuner.dirty = false;
         tuner.hist_dirty = false;
         time.dirty = false;
         coins.dirty = false;
-        ticks.dirty = false;
+        for ticks in ticks.iter_mut() {
+            ticks.dirty = false;
+        }
         tuner.bounds[0][0] = ("1".into(), "2".into());
         tuner.staged_ignore.insert("IgnoreFilters", true);
         time.bounds[0][0] = ("1".into(), "2".into());
@@ -117,14 +125,16 @@ fn axis_navigation_retires_only_hidden_ordinary_reads_and_preserves_drafts() {
         coins.picked.insert("XGAMMA".into());
         coins.pick = PickState::Running { seq: 7 };
         coins.pick_seq = 7;
-        ticks.variant.insert("TakeProfit".into(), "1.25".into());
+        ticks[TicksAxis::Model]
+            .variant
+            .insert("TakeProfit".into(), "1.25".into());
         let filter_search = SearchHandle::new();
         tuner.sugg = SuggestState::Running(SuggestJob::Compose {
             handle: filter_search.clone(),
             axis_moved: false,
         });
         let tick_search = SearchHandle::new();
-        ticks.start_search(
+        ticks[TicksAxis::Model].start_search(
             tick_search.clone(),
             8,
             1,
@@ -133,7 +143,11 @@ fn axis_navigation_retires_only_hidden_ordinary_reads_and_preserves_drafts() {
             (10, 2),
             0.0,
         );
-        let search_generations = (tuner.sugg_seq, time.sugg_seq, ticks.sugg_seq);
+        let search_generations = (
+            tuner.sugg_seq,
+            time.sugg_seq,
+            ticks[TicksAxis::Model].sugg_seq,
+        );
         let dialog_generation = tuner.dialog_seq;
 
         super::retire_hidden_axis_reads(
@@ -156,6 +170,7 @@ fn axis_navigation_retires_only_hidden_ordinary_reads_and_preserves_drafts() {
                     lane,
                     ReadLane::Ticks | ReadLane::TicksReplay | ReadLane::TicksVariants
                 ),
+                StratMode::Backtest => matches!(lane, ReadLane::Tapes | ReadLane::TapesScope),
             };
             assert_eq!(token.is_cancelled(), expected);
             assert_eq!(reads.contains(*lane), !expected);
@@ -163,7 +178,6 @@ fn axis_navigation_retires_only_hidden_ordinary_reads_and_preserves_drafts() {
         assert_eq!(tuner.dirty, mode == StratMode::Filters);
         assert_eq!(time.dirty, mode == StratMode::Time);
         assert_eq!(coins.dirty, mode == StratMode::Coins);
-        assert_eq!(ticks.dirty, mode == StratMode::Ticks);
         assert_eq!(tuner.seq != 0, mode == StratMode::Filters);
         assert_eq!(tuner.hist_seq != 0, mode == StratMode::Filters);
         assert_eq!(time.seq != 0, mode == StratMode::Time);
@@ -171,9 +185,15 @@ fn axis_navigation_retires_only_hidden_ordinary_reads_and_preserves_drafts() {
         assert_eq!(coins.kpi_seq != 0, mode == StratMode::Coins);
         assert_eq!(coins.picked_seq != 0, mode == StratMode::Coins);
         assert_eq!(lists.seq != 0, mode == StratMode::Coins);
+        assert_eq!(ticks.dirty, mode == StratMode::Ticks);
+        assert_eq!(
+            ticks[TicksAxis::Backtest].dirty,
+            mode == StratMode::Backtest
+        );
         assert_eq!(ticks.seq != 0, mode == StratMode::Ticks);
         assert_eq!(ticks.tape_seq != 0, mode == StratMode::Ticks);
         assert_eq!(ticks.var_seq != 0, mode == StratMode::Ticks);
+        let ticks = &ticks[TicksAxis::Model];
         assert_eq!(tuner.bounds[0][0], ("1".into(), "2".into()));
         assert_eq!(tuner.staged_ignore.get("IgnoreFilters"), Some(&true));
         assert_eq!(time.bounds[0][0], ("1".into(), "2".into()));
@@ -221,7 +241,7 @@ fn axis_navigation_retires_compound_generations_and_keeps_a_rapid_return_dirty()
     let mut time = TimeTunerState::load();
     let mut coins = CoinsState::default();
     let mut lists = CoinListsState::default();
-    let mut ticks = TicksState::default();
+    let mut ticks = PerAxis::new(TicksState::new);
     tuner.dirty = false;
     tuner.hist_dirty = false;
     tuner.hist_loading = true;
@@ -292,9 +312,11 @@ fn axis_navigation_distinguishes_pending_and_spent_debounce_tasks() {
             let mut time = TimeTunerState::load();
             let mut coins = CoinsState::default();
             let mut lists = CoinListsState::default();
-            let mut ticks = TicksState::default();
+            let mut ticks = PerAxis::new(TicksState::new);
             coins.dirty = false;
-            ticks.dirty = false;
+            for ticks in ticks.iter_mut() {
+                ticks.dirty = false;
+            }
             let task = if pending {
                 executor.spawn(std::future::pending::<()>())
             } else {
@@ -455,19 +477,18 @@ fn nonblocking_tuner_reads_keep_write_entry_points_guarded() {
                 .nth(1)
                 .and_then(|tail| tail.split("\n    }").next())
                 .expect("write entry point must exist");
+            let guard = match kind {
+                "Ticks" => "axis.kind()".to_string(),
+                kind => format!("super::super::shared::TunerKind::{kind}"),
+            };
             assert!(
-                entry.contains(&format!(
-                    "if !self.axis_write_ready(super::super::shared::TunerKind::{kind})"
-                )),
+                entry.contains(&format!("if !self.axis_write_ready({guard})")),
                 "{method} must guard a click delivered from an older frame"
             );
         }
     }
     assert!(include_str!("shell.rs").contains("&& self.axis_write_ready(kind)"));
-    assert!(
-        include_str!("ticks/summary.rs")
-            .contains("&& self.axis_write_ready(super::super::shared::TunerKind::Ticks)")
-    );
+    assert!(include_str!("ticks/summary.rs").contains("&& self.axis_write_ready(axis.kind())"));
     // The matrix's reads show local progress in its title caption, never a blocking overlay.
     assert!(
         include_str!("kpi.rs").contains("let caption = refreshing_caption(caption, refreshing);")
@@ -484,6 +505,7 @@ fn each_axis_owns_its_column_slot() {
         *mode.cols_slot(&mut cols) = i as u16 + 1;
     }
     assert_eq!((cols.filter, cols.coins, cols.time), (1, 2, 3));
+    assert_eq!((cols.ticks, cols.backtest), (Some(4), Some(5)));
     // And reading back returns what that axis wrote, not a neighbour's.
     for (i, mode) in STRAT_MODES.into_iter().enumerate() {
         assert_eq!(*mode.cols_slot(&mut cols), i as u16 + 1);

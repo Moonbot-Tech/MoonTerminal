@@ -353,7 +353,10 @@ fn same_destination_different_query_cancels_before_join() {
 #[test]
 fn production_work_cancels_speculation_before_replacement_or_invalidation() {
     let background = include_str!("../bg.rs");
-    for signature in ["fn spawn_db<", "fn spawn_latest_db<"] {
+    for (signature, admitted) in [
+        ("fn spawn_db<", "self.db_ops += 1;"),
+        ("fn spawn_latest_db<", "self.db_ops += charged;"),
+    ] {
         let body = background
             .split_once(signature)
             .unwrap_or_else(|| panic!("{signature} entrypoint"))
@@ -364,9 +367,7 @@ fn production_work_cancels_speculation_before_replacement_or_invalidation() {
         let cancel = body
             .find("self.cancel_prefetch();")
             .expect("cancel speculative owner");
-        let count = body
-            .find("self.db_ops += 1;")
-            .expect("foreground work admitted");
+        let count = body.find(admitted).expect("foreground work admitted");
         assert!(
             cancel < count,
             "{signature} must cancel speculation before admitting foreground work"

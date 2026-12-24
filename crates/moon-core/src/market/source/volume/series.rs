@@ -380,7 +380,7 @@ pub fn synthetic_sides(
     to_ms: i64,
 ) -> Vec<SideVolumeBucket> {
     let mut slots: Vec<Slot> = Vec::new();
-    push_candle_slots(&mut slots, candles, &[]);
+    push_candle_slots(&mut slots, candles, &[], 60_000, SIDE_BUCKET_MS);
     finish_slots(slots, tf_ms, step_ms, from_ms, to_ms)
 }
 
@@ -441,13 +441,15 @@ pub fn merge_side_slots(mut slots: Vec<SideSlot>) -> Vec<SideSlot> {
 /// hold the real prints, and adding the bar's share on top would inflate exactly the minutes
 /// around the entry and the exit. The one second an end falls inside is taken from both — its
 /// prints and the bar's sixtieth — since a second is the finest slot there is; that is one slot at
-/// each end, not a minute.
+/// each end, not a minute. A bar longer than a minute is laid in slots of several seconds, and the
+/// seam is as coarse as they are.
 ///
 /// Args:
 ///     tick_slots: The replay's prints per second, from [`side_slots_of_ticks`].
 ///     covered: The inclusive spans the ticks are exhaustive over, disjoint; empty for no ticks
 ///         at all.
-///     candles: The replay's bars, one minute each.
+///     candles: The replay's bars, ascending.
+///     bar_ms: How long each of them is: a minute, or more on a chart of a long period.
 ///     tf_ms: Rolling window, milliseconds.
 ///     step_ms: Sample spacing, milliseconds.
 ///     from_ms: First sample open, unix milliseconds.
@@ -459,13 +461,29 @@ pub fn replay_sides(
     tick_slots: &[SideSlot],
     covered: &[(i64, i64)],
     candles: &[crate::market::ChartCandle],
+    bar_ms: i64,
     tf_ms: i64,
     step_ms: i64,
     from_ms: i64,
     to_ms: i64,
 ) -> Vec<SideVolumeBucket> {
     let mut slots: Vec<Slot> = tick_slots.to_vec();
-    push_candle_slots(&mut slots, candles, covered);
+    // Only the bars a sample can reach: a chart of a month holds them all.
+    let reach = tf_ms.max(step_ms).max(bar_ms);
+    let (from, to) = (
+        from_ms.saturating_sub(reach * 2),
+        to_ms.saturating_add(reach),
+    );
+    let lo = candles.partition_point(|c| (c.t_open_ms as i64) < from);
+    let hi = candles.partition_point(|c| (c.t_open_ms as i64) <= to);
+    push_candle_slots(
+        &mut slots,
+        &candles[lo..hi.max(lo)],
+        covered,
+        bar_ms,
+        // A tenth of the window at most, or a slot more or less in it would show.
+        tf_ms.max(step_ms) / 10,
+    );
     finish_slots(slots, tf_ms, step_ms, from_ms, to_ms)
 }
 
@@ -481,19 +499,27 @@ fn slot_inside_span(id: i64, lo: i64, hi: i64) -> bool {
 ///
 /// Args:
 ///     slots: Where the slots go, unsorted.
-///     candles: One-minute bars.
+///     candles: The bars.
 ///     covered: Inclusive spans that hold the real prints.
+///     bar_ms: How long a bar is.
+///     grain_ms: The coarsest slot a bar longer than a minute may be spread in.
 fn push_candle_slots(
     slots: &mut Vec<Slot>,
     candles: &[crate::market::ChartCandle],
     covered: &[(i64, i64)],
+    bar_ms: i64,
+    grain_ms: i64,
 ) {
-    let parts = (60_000 / SIDE_BUCKET_MS).max(1);
+    let parts = (bar_ms / SIDE_BUCKET_MS).max(1);
+    let stride = match bar_ms > 60_000 {
+        true => (grain_ms / SIDE_BUCKET_MS).clamp(1, parts),
+        false => 1,
+    };
     for c in candles {
         if !(c.quote_volume.is_finite() && c.quote_volume > 0.0 && c.t_open_ms.is_finite()) {
             continue;
         }
-        // Minutes, spread over the minute's slots. The share is per SECOND, so a bar of which
+        // The bar, spread over its slots. The share is per SECOND, so a bar of which
         // only some seconds are taken contributes only those seconds' share — never the whole
         // minute squeezed into the remainder.
         let first = (c.t_open_ms as i64).div_euclid(SIDE_BUCKET_MS);
@@ -507,14 +533,17 @@ fn push_candle_slots(
         }
         let buy_share: f64 = if c.close >= c.open { 0.62 } else { 0.38 };
         let total = f64::from(c.quote_volume) / parts as f64;
-        for id in first..end {
+        for from in (first..end).step_by(stride as usize) {
+            let wide = stride.min(end - from);
+            // A slot that stands for several seconds speaks for its middle one.
+            let id = from + wide / 2;
             if covered.iter().any(|&(lo, hi)| slot_inside_span(id, lo, hi)) {
                 continue;
             }
             slots.push(Slot {
                 id,
-                buy: total * buy_share,
-                sell: total * (1.0 - buy_share),
+                buy: total * wide as f64 * buy_share,
+                sell: total * wide as f64 * (1.0 - buy_share),
             });
         }
     }

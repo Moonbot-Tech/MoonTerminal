@@ -614,7 +614,7 @@ impl Stores {
         ])?;
         let trades = LocalTradeStore::open(&trade_path, ceiling)?;
         let quotes = QuoteStore::open(&quote_path)?;
-        let bars = KlineCache::open_reserved(bar_path, Some(lease.clone()))
+        let bars = KlineCache::open_reserved(bar_path, Some(lease.clone()), None)
             .context("candle store could not open")?;
         if let Err(error) = trades.initialize() {
             bars.close()?;

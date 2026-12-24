@@ -147,10 +147,8 @@ impl ChartDataState {
                 pixels_changed = true;
                 pr.gpu_prepare_dirty = true;
             }
-            if pr.core != Some(pane.core) || pr.market != pane.market {
-                *pr = PaneRender::new();
-                pr.core = Some(pane.core);
-                pr.market = pane.market.clone();
+            if !pr.is_of(pane) {
+                *pr = PaneRender::of(pane);
                 pixels_changed = true;
             }
             let next_pane_bounds = [

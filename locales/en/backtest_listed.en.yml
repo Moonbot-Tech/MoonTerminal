@@ -1,0 +1,6 @@
+_version: 1
+# The tuner's Backtest page: tapes recorded in a coin's first 25 hours on the exchange.
+backtest_listed.new: "new"
+backtest_listed.tip: "The coin came to the exchange on %{at}. The candles are there from the listing on, and the deltas are counted over them."
+backtest_listed.some: "Tapes besides: %{n}. They were recorded in the first 25 hours after the listing on %{at} and are not in the share."
+backtest_listed.only: "New coins, the candles are there from the listing on: %{coins}"

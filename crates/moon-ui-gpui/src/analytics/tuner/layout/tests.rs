@@ -3,6 +3,7 @@
 use super::super::kpi::{KpiOpts, KpiRows, VarLabel, kpi_matrix_body_with};
 use super::super::shared::TunerKind;
 use super::super::shell::{ToolbarActs, ToolbarWrite, toolbar_el};
+use crate::analytics::tuner::TicksAxis;
 use crate::design;
 use crate::load_state::LoadState;
 use gpui::{
@@ -83,7 +84,7 @@ impl Probe {
                 1.0,
                 cx,
             ),
-            TunerKind::Ticks => cfg::pick_bar_el(
+            TunerKind::Ticks(_) => cfg::pick_bar_el(
                 &cfg::PickBarModel {
                     one_enabled: true,
                     all_enabled: true,
@@ -134,7 +135,11 @@ impl Render for Probe {
                 cx,
             )
         } else {
-            let columns = if self.mode == TunerKind::Ticks { 2 } else { 3 };
+            let columns = if self.mode == TunerKind::Ticks(TicksAxis::Model) {
+                2
+            } else {
+                3
+            };
             let stats = LoadState::Ready(Arc::new(vec![
                 moon_core::db::tuner::VarStats {
                     n: 479,
@@ -166,7 +171,7 @@ impl Render for Probe {
                 p,
                 cx,
                 KpiOpts {
-                    rows: if self.mode == TunerKind::Ticks {
+                    rows: if self.mode == TunerKind::Ticks(TicksAxis::Model) {
                         KpiRows::Plain
                     } else {
                         KpiRows::Shared
@@ -215,6 +220,7 @@ impl Render for Probe {
             .into_any_element();
         super::page(
             left,
+            super::STACK_LISTS_H,
             div().into_any_element(),
             Some(side),
             narrow,
@@ -248,7 +254,7 @@ fn all_axes_share_column_and_write_header_geometry(cx: &mut gpui::TestAppContext
                         (TunerKind::Filter, "f"),
                         (TunerKind::Time, "t"),
                         (TunerKind::Coins, "c"),
-                        (TunerKind::Ticks, "x"),
+                        (TunerKind::Ticks(TicksAxis::Model), "x"),
                     ] {
                         let scroll = gpui::ScrollHandle::new();
                         let window =
@@ -323,7 +329,7 @@ fn all_axes_share_column_and_write_header_geometry(cx: &mut gpui::TestAppContext
                                 TunerKind::Filter => "tuner-run-f",
                                 TunerKind::Time => "tuner-run-t",
                                 TunerKind::Coins => "tuner-run-c",
-                                TunerKind::Ticks => "tuner-run-x",
+                                TunerKind::Ticks(_) => "tuner-run-x",
                             };
                             let run = visual
                                 .debug_bounds(run_selector)
@@ -367,7 +373,11 @@ fn all_axes_share_column_and_write_header_geometry(cx: &mut gpui::TestAppContext
                                     language.code()
                                 );
                                 assert!(metric.right() <= side.right() + px(0.5));
-                                for column in 0..if mode == TunerKind::Ticks { 2 } else { 3 } {
+                                for column in 0..if mode == TunerKind::Ticks(TicksAxis::Model) {
+                                    2
+                                } else {
+                                    3
+                                } {
                                     let selector: &'static str = Box::leak(
                                         format!("kpi-value-{i}-{column}").into_boxed_str(),
                                     );
@@ -404,7 +414,7 @@ fn short_wide_hosts_keep_the_last_field_reachable(cx: &mut gpui::TestAppContext)
             TunerKind::Filter,
             TunerKind::Time,
             TunerKind::Coins,
-            TunerKind::Ticks,
+            TunerKind::Ticks(TicksAxis::Model),
         ] {
             let scroll = gpui::ScrollHandle::new();
             let window = cx.open_window(gpui::size(px(1200.0), px(200.0)), |window, cx| Probe {
@@ -471,7 +481,7 @@ fn livefix_shared_width_preserves_the_before_time_ratio(cx: &mut gpui::TestAppCo
         TunerKind::Filter,
         TunerKind::Time,
         TunerKind::Coins,
-        TunerKind::Ticks,
+        TunerKind::Ticks(TicksAxis::Model),
     ] {
         let window = cx.open_window(gpui::size(px(2269.0), px(900.0)), |window, cx| Probe {
             mode,
@@ -492,5 +502,90 @@ fn livefix_shared_width_preserves_the_before_time_ratio(cx: &mut gpui::TestAppCo
             ratio <= before && ratio >= before * 0.99,
             "shared column ratio {ratio} exceeds or shrinks the approved before-time allocation {before}"
         );
+    }
+}
+
+/// The page with the large chart, its cards as plain boxes of a known height.
+struct BigProbe {
+    narrow: bool,
+    figures_h: f32,
+}
+
+impl Render for BigProbe {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let card = |name: &'static str| {
+            div()
+                .debug_selector(move || name.into())
+                .w_full()
+                .flex_1()
+                .into_any_element()
+        };
+        let page = super::BigPage {
+            list: card("list"),
+            rail: div().w(px(super::RAIL_W)).into_any_element(),
+            side: Some(div().h(px(self.figures_h)).into_any_element()),
+            coins: if self.narrow {
+                div().h(px(40.0)).into_any_element()
+            } else {
+                card("coins")
+            },
+            under: div().h(px(40.0)).into_any_element(),
+            coins_w: px(if self.narrow { 500.0 } else { 400.0 }),
+            are_coins_folded: self.narrow,
+            chart: card("chart"),
+        };
+        super::big_page(page, self.narrow, window, cx)
+    }
+}
+
+/// The large chart has every pixel the band above and the coins leave, down to the window's edge; in a
+/// window too low for both it keeps a height worth looking at, and the page is scrolled to it.
+///
+/// Mutation: lay the lower row at its content's height, and the chart is a strip over an empty half.
+#[gpui::test]
+fn the_large_chart_takes_what_is_left(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Dark, 1.0),
+            cx,
+        )
+    });
+    let mut laid = |narrow: bool, height: f32, figures_h: f32| {
+        let width = if narrow { 520.0 } else { 1700.0 };
+        let window = cx.open_window(gpui::size(px(width), px(height)), |_, _| BigProbe {
+            narrow,
+            figures_h,
+        });
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        let of = |visual: &mut gpui::VisualTestContext, name| visual.debug_bounds(name).unwrap();
+        (
+            of(&mut visual, "list"),
+            of(&mut visual, "tuner-big-coins"),
+            of(&mut visual, "tuner-big-chart"),
+            visual.update(|_, cx| design::ui_px(cx, super::BIG_CHART_MIN_H)),
+        )
+    };
+    for figures_h in [100.0, 420.0] {
+        let (list, coins, chart, _) = laid(false, 1000.0, figures_h);
+        assert!(
+            list.size.height >= px(figures_h) - px(0.5),
+            "as high as the figures"
+        );
+        assert!((chart.bottom() - px(1000.0 - super::PAGE_PAD)).abs() < px(3.0));
+        assert!((chart.right() - px(1700.0 - super::PAGE_PAD)).abs() < px(3.0));
+        assert!(chart.left() > coins.right() && chart.top() > list.bottom());
+        assert!((coins.bottom() - chart.bottom()).abs() < px(0.5));
+    }
+    let (_, _, chart, least) = laid(false, 500.0, 420.0);
+    assert!(chart.size.height >= least, "{chart:?}");
+    // One column: the chart ends with the window, whatever the figures under it take.
+    for figures_h in [200.0, 700.0] {
+        let (list, coins, chart, least) = laid(true, 1000.0, figures_h);
+        assert!(list.bottom() < coins.top() && coins.bottom() < chart.top());
+        assert!(chart.size.height >= least && chart.left() == coins.left());
+        assert!(chart.bottom() <= px(1000.0), "{chart:?}");
     }
 }

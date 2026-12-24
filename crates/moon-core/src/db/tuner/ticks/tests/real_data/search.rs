@@ -448,7 +448,7 @@ pub(super) fn auto_grids(
         keys.extend(deps.conditions_of(key).map(str::to_string));
     }
     let live = crate::db::tuner::live_strategies(&keys);
-    let population = Population::of(&live, defaults, &deps);
+    let population = Population::of(&live, &numbers, defaults, &deps);
     let steps = steps_of(
         std::env::var("MOON_TICKS_STEPS")
             .ok()

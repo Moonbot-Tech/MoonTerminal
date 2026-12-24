@@ -371,6 +371,21 @@ impl ChartEngine {
         changed
     }
 
+    /// Move the pane's time origin, leaving the interval on screen where it is. What the pane
+    /// retains is relative to the old one, so the next sync builds the pane anew
+    /// (`PaneRender::is_of`), and the order pass is made to run again.
+    pub(crate) fn set_epoch(&mut self, epoch_ms: f64) {
+        let mut container = self.container.borrow_mut();
+        let Some(view) = container.view_mut(0) else {
+            return;
+        };
+        view.epoch_ms = epoch_ms;
+        drop(container);
+        let mut data = self.data.borrow_mut();
+        data.last_order_sig = u64::MAX;
+        data.mark_view_dirty();
+    }
+
     pub fn sync_follow_from_views(&mut self) -> bool {
         let container = self.container.borrow();
         let follow = if container.is_empty() {

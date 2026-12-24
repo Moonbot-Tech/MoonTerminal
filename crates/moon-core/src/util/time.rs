@@ -67,13 +67,14 @@ pub fn local_utc_offset_ms() -> i64 {
             return offset;
         }
     }
-    let offset = resolve_local_utc_offset_ms(now);
+    let offset = local_utc_offset_ms_at(now);
     *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((now, offset));
     offset
 }
 
-/// The uncached reading behind [`local_utc_offset_ms`].
-fn resolve_local_utc_offset_ms(now_ms: i64) -> i64 {
+/// [`local_utc_offset_ms`] at another moment: what a clock of this computer's zone was ahead of UTC
+/// by then, summer time told. Not cached.
+pub fn local_utc_offset_ms_at(now_ms: i64) -> i64 {
     let Ok(now) = jiff::Timestamp::from_millisecond(now_ms) else {
         return 0;
     };

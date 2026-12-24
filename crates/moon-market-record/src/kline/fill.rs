@@ -350,6 +350,8 @@ enum Settle {
     /// The last attempt failed: `[asked.0, left_to)` waits [`RETRY_AFTER`] for the chart to ask
     /// again; the newer rest was answered.
     GaveUp { left_to: i64 },
+    /// Taken back before it was sent: `[asked.0, left_to)` may be asked for again at once.
+    Withdrawn { left_to: i64 },
     /// The venue does not list the market: every window of this kind is pointless.
     Unlisted,
 }
@@ -365,27 +367,27 @@ struct FillState {
     landed: HashMap<u64, u64>,
     /// Per host, asked windows not settled yet.
     queued: HashMap<&'static str, usize>,
-    /// Per memo key, how many of the `queued` windows are its own — what a caller that waits for
+    /// Per memo key, which of the `queued` windows are its own — what a caller that waits for
     /// ITS windows reads (the station's candle tool), so a neighbour's slow walk is not waited on.
-    in_flight: HashMap<MemoKey, usize>,
+    in_flight: HashMap<MemoKey, Vec<(i64, i64)>>,
 }
 
 impl FillState {
     /// Counts one asked window as queued, for its host and under its key.
-    fn enqueue(&mut self, host: &'static str, key: &MemoKey) {
+    fn enqueue(&mut self, host: &'static str, key: &MemoKey, asked: (i64, i64)) {
         *self.queued.entry(host).or_default() += 1;
-        *self.in_flight.entry(key.clone()).or_default() += 1;
+        self.in_flight.entry(key.clone()).or_default().push(asked);
     }
 
     /// Counts one queued window as settled (or never sent), dropping a key with none left so the
     /// map holds only keys with work in flight.
-    fn release(&mut self, host: &'static str, key: &MemoKey) {
+    fn release(&mut self, host: &'static str, key: &MemoKey, asked: (i64, i64)) {
         if let Some(count) = self.queued.get_mut(host) {
             *count = count.saturating_sub(1);
         }
-        if let Some(count) = self.in_flight.get_mut(key) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
+        if let Some(windows) = self.in_flight.get_mut(key) {
+            windows.retain(|window| *window != asked);
+            if windows.is_empty() {
                 self.in_flight.remove(key);
             }
         }
@@ -489,16 +491,31 @@ impl KlineFill {
         window: FillWindow,
         priority: Priority,
     ) -> usize {
+        self.request_pieces(cache, exchange, venue, market, window, priority)
+            .len()
+    }
+
+    /// [`Self::request`] for a caller that may [`Self::withdraw`] what it queued: the stretches of
+    /// its jobs.
+    pub fn request_pieces(
+        &self,
+        cache: &KlineCache,
+        exchange: &str,
+        venue: Venue,
+        market: &str,
+        window: FillWindow,
+        priority: Priority,
+    ) -> Vec<(i64, i64)> {
         let Some(route) = kline_route(venue) else {
-            return 0;
+            return Vec::new();
         };
         let now_ms = crate::clock::now_unix_ms_i64();
         let Some(window) = clamp_to_depth(route, window, now_ms) else {
-            return 0;
+            return Vec::new();
         };
         let host = route.host();
         let Some(lane) = self.lane(host) else {
-            return 0;
+            return Vec::new();
         };
         let pieces = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -517,8 +534,8 @@ impl KlineFill {
             for &(from, to) in &pieces {
                 memo.mark(from, to, None);
             }
-            for _ in &pieces {
-                state.enqueue(host, &key);
+            for &piece in &pieces {
+                state.enqueue(host, &key, piece);
             }
             pieces
         };
@@ -543,7 +560,57 @@ impl KlineFill {
                 attempt: 0,
             });
         }
-        pieces.len()
+        pieces
+    }
+
+    /// Take back background jobs of this market that no worker is on: they wait for their turn or for
+    /// another attempt. A request on its way is left to end, and so is what a chart has asked for
+    /// since.
+    ///
+    /// Args:
+    ///     pieces: What [`Self::request_pieces`] answered this very caller: what another one has
+    ///         queued there is not its to take.
+    ///
+    /// Returns:
+    ///     Whether nothing of them is on its way any more, taken now or ended before.
+    pub fn withdraw(
+        &self,
+        exchange: &str,
+        venue: Venue,
+        market: &str,
+        kind_min: u32,
+        pieces: &[(i64, i64)],
+    ) -> bool {
+        let Some(route) = kline_route(venue) else {
+            return false;
+        };
+        let lane = {
+            let lanes = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
+            lanes.get(route.host()).cloned()
+        };
+        let taken = lane.map_or_else(Vec::new, |lane| {
+            lane.take_back(|job| {
+                job.priority == Priority::Background
+                    && job.kind_min == kind_min
+                    && pieces.contains(&job.asked)
+                    && job.market == market
+                    && job.exchange == exchange
+            })
+        });
+        for job in &taken {
+            let left_to = job.left_to;
+            self.settle(job, Settle::Withdrawn { left_to });
+        }
+        let key = (exchange.to_string(), market.to_string(), kind_min);
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let left = state.in_flight.get(&key).into_iter().flatten();
+        !left.into_iter().any(|window| pieces.contains(window))
+    }
+
+    /// How long the host of `venue` will not be asked yet, seconds: it refused, or did not answer.
+    /// `None` where it may be asked now.
+    pub fn closed_for(&self, venue: Venue) -> Option<u32> {
+        gate::shared().refused_for(kline_route(venue)?.host(), Instant::now())
     }
 
     /// The lane of `host`, started when it has none; `None` when it cannot be, and the next request
@@ -570,17 +637,19 @@ impl KlineFill {
     fn settle(&self, job: &Job, settle: Settle) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let key = (job.exchange.clone(), job.market.clone(), job.kind_min);
-        state.release(job.route.host(), &key);
+        state.release(job.route.host(), &key, job.asked);
         let memo = state.memo.entry(key).or_default();
         let (from, to) = job.asked;
         match settle {
             Settle::Answered => {}
-            Settle::GaveUp { left_to } => {
+            Settle::GaveUp { left_to } | Settle::Withdrawn { left_to } => {
                 memo.forget(from, to);
                 if left_to < to {
                     memo.mark(left_to, to, None);
                 }
-                memo.mark(from, left_to, Some(Instant::now() + RETRY_AFTER));
+                if matches!(settle, Settle::GaveUp { .. }) {
+                    memo.mark(from, left_to, Some(Instant::now() + RETRY_AFTER));
+                }
             }
             Settle::Unlisted => memo.mark(i64::MIN, i64::MAX, None),
         }
@@ -695,6 +764,17 @@ impl Lane {
         }
         drop(work);
         self.wake.notify_all();
+    }
+
+    /// Takes out the jobs `of` names, those waiting for another attempt among them.
+    fn take_back(&self, of: impl Fn(&Job) -> bool) -> Vec<Job> {
+        let mut work = self.lock();
+        let (mut taken, queue): (VecDeque<Job>, VecDeque<Job>) =
+            std::mem::take(&mut work.queue).into_iter().partition(&of);
+        work.queue = queue;
+        let put_off = work.waiting.extract_if(.., |(_, job)| of(job));
+        taken.extend(put_off.map(|(_, job)| job));
+        taken.into()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, LaneWork> {

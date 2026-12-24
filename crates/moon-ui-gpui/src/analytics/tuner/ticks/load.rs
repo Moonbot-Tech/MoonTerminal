@@ -21,6 +21,8 @@ use std::time::Duration;
 use gpui::*;
 
 use super::super::super::AnalyticsView;
+use super::axis::TicksAxis;
+use super::sections::table_numbers;
 use super::signature::{ReloadKey, SamplePolicy};
 use super::state::{
     DealId, DealKey, DealRow, NowValue, OwnValues, RowAddress, SearchStop, SettledMiss, TapeStatus,
@@ -35,8 +37,8 @@ use moon_core::db::order_traces::{TraceEntry, read_many};
 use moon_core::db::tuner::ticks::params::range::{FieldSpan, Population, field_span};
 use moon_core::db::tuner::ticks::unmodelled::watched_keys;
 use moon_core::db::tuner::ticks::{
-    Deal, DealsRead, EntryParams, ModelSettings, OwnLines, ParamKind, TICK_PARAMS, deltas,
-    infer_tick, model_window, params, prepare_deal, quotes, required_spans, verify,
+    Deal, DealsRead, EntryParams, ModelSettings, OwnLines, deltas, infer_tick, model_window,
+    params, prepare_deal, quotes, required_spans, verify,
 };
 use moon_core::db::tuner::{StrategyValuesReader, strategy_current_values, strategy_values_at};
 use moon_core::feed::report_traces::ArchivedLineKind;
@@ -133,10 +135,16 @@ impl AnalyticsView {
         if !self.ticks.dirty && self.ticks.holds_on_request() {
             return;
         }
+        // The table waits for the search over it; the landing asks again (`variants.rs`).
+        if !self.ticks.search_available() {
+            self.ticks.dirty = true;
+            return;
+        }
         self.reload_ticks_inner(true, show_overlay, cx);
     }
 
-    /// Reload card data, stopping a search the user left and keeping one a report refresh joins.
+    /// Reload card data, stopping a search the user left; a report's refresh waits for one instead
+    /// ([`Self::reload_ticks_after_report`]).
     fn reload_ticks_inner(
         &mut self,
         after_report: bool,
@@ -278,7 +286,7 @@ impl AnalyticsView {
                         kinds
                     })
                     .unwrap_or_default();
-                let spans = Arc::new(range_spans(&kinds, &selected, &defaults, &deps));
+                let spans = Arc::new(range_spans(&table_numbers(), &kinds, &selected, &defaults, &deps));
                 let scope = deals
                     .as_ref()
                     .ok()
@@ -336,14 +344,9 @@ impl AnalyticsView {
                     Ok(read) => read,
                     Err(error) => {
                         let outcome = CatchUpOutcome::of_read::<()>(&Err(error.clone()));
-                        this.ticks.settle_reload(
-                            report_result_is_stale(
-                                report_req,
-                                this.current_report_generation(),
-                                true,
-                            ),
-                            true,
-                        );
+                        let now = this.current_report_generation();
+                        let stale = report_result_is_stale(report_req, now, true);
+                        this.ticks.settle_reload(stale, true);
                         // A search waiting for this catch-up is not started over a failed read.
                         this.ticks.pending_search = None;
                         let keep = this.keep_on_catch_up(after_report, outcome, report_req);
@@ -356,6 +359,7 @@ impl AnalyticsView {
                     }
                 };
                 let integers = Arc::new(super::sections::integer_keys(
+                    TicksAxis::Model,
                     this.backend.read(cx).session.store(),
                 ));
                 let grid = super::sections::grid_for(
@@ -388,14 +392,9 @@ impl AnalyticsView {
                 {
                     this.ticks.resume();
                     this.ticks.adopt_resumed_rows();
-                    this.ticks.settle_reload(
-                        report_result_is_stale(
-                            report_req,
-                            this.current_report_generation(),
-                            false,
-                        ),
-                        false,
-                    );
+                    let now = this.current_report_generation();
+                    let stale = report_result_is_stale(report_req, now, false);
+                    this.ticks.settle_reload(stale, false);
                     // The reload's cancel may have stopped a variant scoring in flight.
                     this.arm_ticks_variants(cx);
                     this.settle_report_refresh_retry(false, cx);
@@ -527,6 +526,7 @@ impl AnalyticsView {
                 kinds.sort();
                 kinds.dedup();
                 let mut data = TicksData {
+                    axis: TicksAxis::Model,
                     all: read.all,
                     rows: rows.into(),
                     retained_min_s: sample.min_tail_s,
@@ -567,10 +567,9 @@ impl AnalyticsView {
                 this.ticks.publish(Ok(data), false);
                 // Settled after the publish: the rows now stand for the current scope, so a
                 // commit during the read is held as "behind" when the switch is on.
-                this.ticks.settle_reload(
-                    report_result_is_stale(report_req, this.current_report_generation(), false),
-                    false,
-                );
+                let now = this.current_report_generation();
+                let stale = report_result_is_stale(report_req, now, false);
+                this.ticks.settle_reload(stale, false);
                 this.ticks.loaded_period = Some(period);
                 // The rows just published are judged once their tape stage folds.
                 this.ticks.reload_key = None;
@@ -610,9 +609,9 @@ impl AnalyticsView {
         // reload until this stage has judged them all again.
         self.ticks.judged_under = None;
         self.ticks.reload_key = None;
-        // A write's re-read held back for the search it just stopped: the full reload reads
-        // the written values and judges every row under the new settings in its own stage C.
-        if self.ticks.reread_pending {
+        // A write's re-read or a report's held back for the search it just stopped: the full
+        // reload reads both and judges every row under the new settings in its own stage C.
+        if self.ticks.reread_pending || self.ticks.dirty {
             self.reload_ticks(cx);
             return;
         }
@@ -825,7 +824,7 @@ impl AnalyticsView {
             return;
         }
         if let Some(only) = self.ticks.pending_search.take() {
-            self.ticks_start_search_now(only, cx);
+            self.ticks_start_search_now(TicksAxis::Model, only, cx);
         }
     }
 }
@@ -1283,10 +1282,10 @@ pub(super) fn now_values(
 }
 
 /// A selected strategy's current values, by `(strategy_id, core)`.
-type SelectedValues = ((i64, Option<u64>), Arc<HashMap<String, String>>);
+pub(super) type SelectedValues = ((i64, Option<u64>), Arc<HashMap<String, String>>);
 
 /// Bind projected slots to one shared comparison structure, refusing missing or mixed formulas.
-fn projected_formula_identity<'a>(
+pub(super) fn projected_formula_identity<'a>(
     values: impl IntoIterator<Item = &'a HashMap<String, String>>,
 ) -> Option<params::FormulaIdentity> {
     let mut identities = values.into_iter().map(params::formula_identity);
@@ -1300,21 +1299,17 @@ fn projected_formula_identity<'a>(
 /// once per state of the strategies file (`live_strategies`), under the field rules `deps`,
 /// widened to the schema default and the selected strategies' values — a strategy that leaves a
 /// field out holds its default. A field nothing is known of is left out.
-fn range_spans(
+pub(super) fn range_spans(
+    numbers: &[&'static str],
     kinds: &[String],
     selected: &[SelectedValues],
     defaults: &HashMap<String, f64>,
     deps: &FieldDeps,
 ) -> HashMap<&'static str, FieldSpan> {
-    let numbers: Vec<&'static str> = TICK_PARAMS
-        .iter()
-        .filter(|f| f.kind == ParamKind::Num)
-        .map(|f| f.key)
-        .collect();
     // The knobs and every field their rules read, so "in effect" is asked of real values.
     let mut keys: Vec<String> = numbers.iter().map(|k| k.to_string()).collect();
     keys.push("SellByCustomEMA".into());
-    for key in &numbers {
+    for key in numbers {
         for condition in deps.conditions_of(key) {
             if !keys.iter().any(|k| k.eq_ignore_ascii_case(condition)) {
                 keys.push(condition.to_string());
@@ -1323,7 +1318,7 @@ fn range_spans(
     }
     let started = std::time::Instant::now();
     let live = moon_core::db::tuner::live_strategies(&keys);
-    let population = Population::of(&live, defaults, deps);
+    let population = Population::of(&live, numbers, defaults, deps);
     let spans: HashMap<&'static str, FieldSpan> = numbers
         .iter()
         .filter_map(|&key| {

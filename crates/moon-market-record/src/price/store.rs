@@ -17,7 +17,10 @@ use rusqlite::{Connection, OpenFlags, params};
 
 use super::codec;
 use super::ring::Segment;
+use crate::ids::{CORE_ARCHIVE_RETENTION_MS, KeepMap, reaches};
+use crate::store::trade::Spared;
 use moon_tape_model::coverage::Coverage;
+use moon_tape_model::ticks::quotes::LIST_DELAY_MS;
 
 /// A rowid table, not one clustered by its key: the recorder inserts segments in time order, so
 /// the oldest rows sit on the oldest pages, and a size trim by end time frees whole pages.
@@ -62,6 +65,10 @@ pub(super) struct Filed {
 /// The writer's connection, owned by the recorder thread.
 pub(super) struct Store {
     conn: Connection,
+    /// Bytes the ceiling deleted from pages that a spared neighbour keeps in use. New rows go to new
+    /// pages and never into these holes, so they are counted off what the file holds: counted
+    /// again, the same shortfall would be paid anew on every pass, until nothing unspared is left.
+    holes: u64,
 }
 
 impl Store {
@@ -98,7 +105,7 @@ impl Store {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.execute_batch(SCHEMA)?;
-        Ok(Self { conn })
+        Ok(Self { conn, holes: 0 })
     }
 
     /// File `segments` in one transaction. Returns the bytes of point data written.
@@ -164,16 +171,43 @@ impl Store {
 
     /// Delete the segments that ended before `edge_ms`, then the oldest until what the file holds
     /// fits `max_bytes`. Freed pages are reused by later writes, so the file stops growing at the
-    /// ceiling rather than shrinking below it. Returns the rows deleted.
-    pub(super) fn trim(&mut self, edge_ms: Option<i64>, max_bytes: u64) -> rusqlite::Result<usize> {
+    /// ceiling rather than shrinking below it, as long as there is something to delete. Returns
+    /// the rows deleted.
+    ///
+    /// The ceiling passes by what a run over a tape reads: every segment over a stretch `spared`
+    /// answers, whether or not that leaves the ceiling unmet. Beside tapes it also passes by the
+    /// last two days, whose prints may still come from the core's archive: with the old segments
+    /// spared, a trade's own prices would otherwise be the first to go, before its tape is filed.
+    /// The age edge is a station's, which holds no tape a run reads.
+    pub(super) fn trim(
+        &mut self,
+        edge_ms: Option<i64>,
+        max_bytes: u64,
+        spared: &mut Spared,
+        now_ms: i64,
+    ) -> rusqlite::Result<usize> {
         let mut deleted = 0;
         if let Some(edge) = edge_ms {
             deleted += self
                 .conn
                 .execute("DELETE FROM segments WHERE to_ms < ?1", [edge])?;
         }
+        if self.used_bytes()?.saturating_sub(self.holes) <= max_bytes {
+            spared.met();
+            return Ok(deleted);
+        }
+        let Some(kept) = spared.for_ceiling() else {
+            return Ok(deleted);
+        };
+        let last_end = if kept.is_empty() {
+            i64::MAX
+        } else {
+            now_ms.saturating_sub(CORE_ARCHIVE_RETENTION_MS)
+        };
+        let mut exhausted = false;
         for _ in 0..SIZE_PASSES {
-            let used = self.used_bytes()?;
+            let in_use = self.used_bytes()?;
+            let used = in_use.saturating_sub(self.holes);
             if used <= max_bytes {
                 break;
             }
@@ -186,22 +220,63 @@ impl Store {
             if rows == 0 {
                 break;
             }
-            let per_row = (used / rows).max(1);
+            let per_row = (in_use / rows).max(1);
             let n = ((used - max_bytes) / per_row + 1)
                 .min(MAX_TRIM_ROWS)
                 .min(rows);
-            // By end time, not rowid: a station's old segments are filed after this host's new
-            // ones. Segments flushed together share an end, so a pass may take a few more.
-            let cut: i64 = self.conn.query_row(
-                "SELECT to_ms FROM segments ORDER BY to_ms LIMIT 1 OFFSET ?1",
-                [i64::try_from(n - 1).unwrap_or(0)],
-                |r| r.get(0),
-            )?;
-            deleted += self
-                .conn
-                .execute("DELETE FROM segments WHERE to_ms <= ?1", [cut])?;
+            let gone =
+                self.drop_oldest(&kept, last_end, usize::try_from(n).unwrap_or(usize::MAX))?;
+            if gone == 0 {
+                exhausted = true;
+                break;
+            }
+            deleted += gone;
+            // With nothing spared the rows go in the order of the pages, and the passes finish it.
+            if !kept.is_empty() {
+                let freed = in_use.saturating_sub(self.used_bytes()?);
+                self.holes = (self.holes + gone as u64 * per_row).saturating_sub(freed);
+            }
+        }
+        if exhausted {
+            let bytes = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+            spared.note_ceiling(bytes(self.used_bytes()?), bytes(max_bytes), &kept);
+        } else {
+            spared.met();
         }
         Ok(deleted)
+    }
+
+    /// Delete the `n` segments that ended first, up to `last_end`, that no stretch of `kept` needs.
+    ///
+    /// By end time, not rowid: a station's old segments are filed after this host's new ones.
+    fn drop_oldest(&mut self, kept: &KeepMap, last_end: i64, n: usize) -> rusqlite::Result<usize> {
+        // Named before the transaction: an import from a station that commits while one that has
+        // read is still walking would refuse its deletes. Nobody else deletes, so the rows stand.
+        let mut victims: Vec<i64> = Vec::new();
+        {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT rowid, exchange, market, from_ms, to_ms FROM segments
+                 WHERE to_ms <= ?1 ORDER BY to_ms",
+            )?;
+            let mut rows = stmt.query([last_end])?;
+            while let Some(row) = rows.next()? {
+                if victims.len() == n {
+                    break;
+                }
+                if kept.is_empty() || !is_read(kept, row)? {
+                    victims.push(row.get(0)?);
+                }
+            }
+        }
+        let tx = self.conn.transaction()?;
+        {
+            let mut delete = tx.prepare_cached("DELETE FROM segments WHERE rowid = ?1")?;
+            for rowid in &victims {
+                delete.execute([rowid])?;
+            }
+        }
+        tx.commit()?;
+        Ok(victims.len())
     }
 
     /// Drop of `market` on `exchange` what falls in the interior gaps of `keep` — ground the tape
@@ -315,6 +390,20 @@ impl Store {
             (pragma("page_count")? - pragma("freelist_count")?).max(0) * pragma("page_size")?;
         Ok(u64::try_from(used).unwrap_or(0))
     }
+}
+
+/// Whether a run over a stretch of `kept` reads the segment of [`Store::drop_oldest`]'s row. It
+/// reads a list by the moment the core held it, [`LIST_DELAY_MS`] before the stamp it is filed
+/// under; `kept` names an exchange without the currency group a segment may be filed under.
+fn is_read(kept: &KeepMap, row: &rusqlite::Row<'_>) -> rusqlite::Result<bool> {
+    let mut exchange: String = row.get(1)?;
+    if let Some(group) = exchange.find('|') {
+        exchange.truncate(group);
+    }
+    let (from_ms, to_ms): (i64, i64) = (row.get(3)?, row.get(4)?);
+    Ok(kept
+        .get(&(exchange, row.get(2)?))
+        .is_some_and(|held| reaches(held, (from_ms.saturating_sub(LIST_DELAY_MS), to_ms))))
 }
 
 /// The same group-aware read under a byte/segment budget, checked in its own read snapshot.

@@ -10,6 +10,7 @@ pub mod kline;
 pub mod price;
 pub mod recorder;
 pub mod settings;
+pub mod share;
 pub mod sqlite;
 pub mod store;
 pub mod symbol;

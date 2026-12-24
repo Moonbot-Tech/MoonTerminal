@@ -121,10 +121,11 @@ pub(crate) fn listed_ms(
     is_answered(exchange, market, before).then_some(first_day as f64)
 }
 
-/// Whether `route`'s daily archive reaches back to the listing, so an old stretch answered with
-/// nothing means there was nothing: Binance's three kline endpoints and Bybit's. The others
-/// either keep a bounded depth or were not checked to serve a market's whole history.
-fn archive_reaches_listing(route: KlineRoute) -> bool {
+/// Whether `route`'s archive reaches back to the listing, so an old stretch answered with nothing
+/// means there was nothing: Binance's three kline endpoints and Bybit's, in their 5-minute bars as
+/// in the daily ones. The others either keep a bounded depth or were not checked to serve a market's
+/// whole history.
+pub(crate) fn archive_reaches_listing(route: KlineRoute) -> bool {
     matches!(
         route,
         KlineRoute::BinanceSpot

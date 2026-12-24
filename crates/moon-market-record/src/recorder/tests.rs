@@ -661,6 +661,7 @@ fn host_price_and_kline_writers_exclude_the_facade_before_mutation() {
             tail_ms: 30,
         },
         retention_edge_ms: |_| None,
+        tapes: || Ok(crate::ids::KeepMap::new()),
     };
     let price = crate::price::Writer::default();
     let _runtime = price.start(policy).unwrap();

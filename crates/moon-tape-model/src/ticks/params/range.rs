@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::{ParamKind, TICK_PARAMS, TickParam, parse_num};
+use super::{ParamKind, TickParam, parse_num};
 use crate::strategy_deps::FieldDeps;
 use crate::ticks::params::live::LiveStrategy;
 
@@ -94,10 +94,12 @@ impl Population {
     /// Args:
     ///     strategies: The live strategies, one per distinct content
     ///         (the terminal's live strategy reader).
+    ///     numbers: The number fields counted, each once.
     ///     defaults: Schema defaults, lowercase key → number.
     ///     deps: The Strategies window's field rules — which switch a field hangs on.
     pub fn of(
         strategies: &[LiveStrategy],
+        numbers: &[&'static str],
         defaults: &HashMap<String, f64>,
         deps: &FieldDeps,
     ) -> Self {
@@ -105,24 +107,24 @@ impl Population {
         for strategy in strategies {
             let slots = super::formula_slot_values(&strategy.values);
             let values = crate::ticks::search::strategy_values(&strategy.values, defaults);
-            for field in number_fields() {
-                let lower = field.key.to_ascii_lowercase();
+            for &key in numbers {
+                let lower = key.to_ascii_lowercase();
                 let Some(value) = slots
-                    .get(field.key)
+                    .get(key)
                     .copied()
                     .or_else(|| strategy.values.get(&lower).and_then(|s| parse_num(s)))
                 else {
                     continue;
                 };
                 if defaults.get(&lower).is_some_and(|d| same(*d, value))
-                    || !deps.field_active(field.key, &values)
+                    || !deps.field_active(key, &values)
                 {
                     continue;
                 }
                 by_kind
                     .entry(strategy.kind.clone())
                     .or_default()
-                    .entry(field.key)
+                    .entry(key)
                     .or_default()
                     .push(value);
             }
@@ -170,17 +172,6 @@ pub fn custom_ema_slot_grid(current: &[f64]) -> Arc<[f64]> {
     points.sort_by(f64::total_cmp);
     points.dedup();
     points.into()
-}
-
-/// The number knobs of the axis, each once.
-fn number_fields() -> impl Iterator<Item = &'static TickParam> {
-    TICK_PARAMS
-        .iter()
-        .enumerate()
-        .filter(|(i, f)| {
-            f.kind == ParamKind::Num && !TICK_PARAMS[..*i].iter().any(|g| g.key == f.key)
-        })
-        .map(|(_, f)| f)
 }
 
 /// Where one field's automatic range stands before it is cut into steps: the population's tails

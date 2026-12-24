@@ -24,7 +24,8 @@
 //! the file is an archive, not a cache. The built-in byte cap runs on its own: past it the spans
 //! written longest ago go first (by `updated_ms`, which only a write sets; a replay read does
 //! not renew it). Startup cleanup ([`trim`]) retains the current margin around tunable trades
-//! before autoload fills their missing tape.
+//! before autoload fills their missing tape. Neither touches a stretch of a saved collection
+//! ([`spare`]): past the cap with nothing else left, the collections stay and the log says so.
 //!
 //! # Threading
 //!
@@ -58,10 +59,12 @@ macro_rules! legacy_log_target {
     };
 }
 
+mod add;
 mod codec;
 mod evict;
 mod filed;
 mod remote;
+mod spare;
 mod trim;
 
 use std::path::{Path, PathBuf};
@@ -70,17 +73,26 @@ use std::sync::{Arc, mpsc};
 use crate::sqlite::lease::PathLease;
 use std::time::{Duration, Instant};
 
-use rusqlite::OptionalExtension;
-
 use super::tiles::TileSource;
+use crate::ids::reaches;
+pub(crate) use add::packed_bytes;
+pub use add::{AddError, Added};
 #[doc(hidden)]
 pub use filed::market_revision;
 #[doc(hidden)]
 pub use filed::note as note_filed;
-pub use filed::{FilingChanges, filed_since, filing_changes_since, station_filing_revision};
+pub use filed::{
+    FilingChanges, Gone, LetGo, cleanings, filed_since, filing_changes_since, let_go_since,
+    station_filing_revision,
+};
 use moon_tape_model::tape::Tick;
 pub use remote::{TapeFile, decode_prints, encode_prints};
-pub use trim::{Compact, CompactFail, Inventory, KeepMap, TrimOutcome, TrimProgress, TrimReport};
+use spare::no_collections;
+pub use spare::{CleaningHold, SavedStretches};
+pub(crate) use spare::{Spared, Words};
+pub use trim::{
+    Compact, CompactFail, Inventory, KeepMap, TrimOutcome, TrimProgress, TrimReport, join_stretches,
+};
 
 /// The two tables prints live in — see the module header's "Layout".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,16 +123,16 @@ impl Table {
         )
     }
 
-    /// Selects this table's oldest victim using the same age and rowid ordering as eviction.
+    /// Walks this table's rows oldest first, off its `updated_ms` index, for the size ceiling.
     const fn oldest_sql(self) -> &'static str {
         match self {
             Self::Legacy => {
-                "SELECT rowid, LENGTH(ticks), updated_ms FROM spans
-                         ORDER BY updated_ms ASC, rowid ASC LIMIT 1"
+                "SELECT rowid, LENGTH(ticks), updated_ms, exchange, market, from_ms, to_ms
+                         FROM spans ORDER BY updated_ms ASC, rowid ASC"
             }
             Self::Packs => {
-                "SELECT rowid, LENGTH(ticks), updated_ms FROM packs
-                         ORDER BY updated_ms ASC, rowid ASC LIMIT 1"
+                "SELECT rowid, LENGTH(ticks), updated_ms, exchange, market, from_ms, to_ms
+                         FROM packs ORDER BY updated_ms ASC, rowid ASC"
             }
         }
     }
@@ -301,6 +313,10 @@ enum Op {
         /// A station's tape, whichever of its sources answered.
         station: bool,
     },
+    /// File a stretch brought from outside and answer ([`add`]).
+    Add(add::Job),
+    /// How many packed bytes fit under the ceiling.
+    Room { reply: mpsc::Sender<i64> },
     /// Consecutive inserts drained from one worker wake and committed together.
     InsertBatch(Vec<Op>),
     Read {
@@ -326,6 +342,10 @@ enum Op {
     Inventory {
         reply: mpsc::Sender<rusqlite::Result<Inventory>>,
     },
+    /// The stretches every market of the file is held over, off its indexes alone.
+    Coverage {
+        reply: mpsc::Sender<rusqlite::Result<KeepMap>>,
+    },
     /// Serialize daily full compaction with live inserts and retention.
     CompactFull {
         reply: mpsc::Sender<Result<(), CompactFail>>,
@@ -343,6 +363,8 @@ enum Op {
     },
     /// Release a caller-owned reservation after the preceding writes have been attempted.
     ReleaseAfterWrites(Box<dyn Send>),
+    /// Delete nothing from here on until the other end is dropped ([`TradeCache::hold_cleaning`]).
+    HoldCleaning(std::sync::Weak<()>),
     /// Fixture barrier that acknowledges after the SQLite connection has closed.
     #[cfg(feature = "test-support")]
     CloseFixture { reply: mpsc::Sender<()> },
@@ -426,7 +448,7 @@ impl LocalTradeStore {
     /// Apply the packed-byte ceiling once the stores are ready and after writes.
     pub(crate) fn prune_ceiling(&self) -> anyhow::Result<()> {
         if self.ceiling.is_some() {
-            prune(&self.conn, self.ceiling)?;
+            prune(&self.conn, self.ceiling, &mut Spared::new(no_collections))?;
         }
         Ok(())
     }
@@ -499,14 +521,22 @@ impl TradeCache {
     /// logs once and lets the thread exit, after which every op fails the same way a closed
     /// channel does: reads answer `None`, writes are dropped.
     pub fn open(path: PathBuf) -> std::io::Result<Self> {
-        Self::start(path, max_bytes, false, Some(crate::disk::disk_space))
+        Self::open_sparing(path, no_collections)
+    }
+
+    /// [`Self::open`] for the file saved collections are made of: no cleaning of it, the one at
+    /// open included, touches a stretch `saved` names, and none runs while `saved` fails.
+    pub fn open_sparing(path: PathBuf, saved: SavedStretches) -> std::io::Result<Self> {
+        let disk = Some(crate::disk::disk_space as DiskProbe);
+        Self::start(path, max_bytes, false, disk, saved)
     }
 
     /// Open with fixed plentiful headroom while exercising the ordinary disk-budget path.
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn open_fixture(path: PathBuf) -> std::io::Result<Self> {
-        Self::start(path, max_bytes, false, Some(|_| Some((u64::MAX, u64::MAX))))
+        let disk: Option<DiskProbe> = Some(|_| Some((u64::MAX, u64::MAX)));
+        Self::start(path, max_bytes, false, disk, no_collections)
     }
 
     /// [`Self::open`] for a file with a custom byte ceiling: `ceiling` is asked at open and after every insert, and
@@ -514,22 +544,35 @@ impl TradeCache {
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn open_with_ceiling(path: PathBuf, ceiling: fn() -> Option<i64>) -> std::io::Result<Self> {
-        Self::start(path, ceiling, false, None)
+        Self::start(path, ceiling, false, None, no_collections)
+    }
+
+    /// [`Self::open_with_ceiling`] with saved collections in it.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn open_with_ceiling_sparing(
+        path: PathBuf,
+        ceiling: fn() -> Option<i64>,
+        saved: SavedStretches,
+    ) -> std::io::Result<Self> {
+        Self::start(path, ceiling, false, None, saved)
     }
 
     /// [`Self::open`] for a file without a byte ceiling that gives room back to the disk on
     /// request ([`Self::evict_oldest`]): the station's tape, kept while the server has space.
     pub fn open_evictable(path: PathBuf) -> std::io::Result<Self> {
-        Self::start(path, || None, true, None)
+        Self::start(path, || None, true, None, no_collections)
     }
 
     /// The worker behind every constructor; `shrinkable` keeps the file in the mode an eviction
-    /// can shrink it in ([`evict::make_shrinkable`]); `disk` enables the terminal's reserve clamp.
+    /// can shrink it in ([`evict::make_shrinkable`]); `disk` enables the terminal's reserve clamp;
+    /// `saved` names the stretches no cleaning touches ([`spare`]).
     fn start(
         path: PathBuf,
         ceiling: fn() -> Option<i64>,
         shrinkable: bool,
         disk: Option<DiskProbe>,
+        saved: SavedStretches,
     ) -> std::io::Result<Self> {
         let mut lease = PathLease::acquire(&path)?;
         let (tx, rx) = mpsc::sync_channel::<Op>(OP_QUEUE);
@@ -565,7 +608,8 @@ impl TradeCache {
                     }
                 });
                 let limit = resolved_ceiling(&mut disk, count, ceiling);
-                let held = match prune(&conn, limit) {
+                let mut spared = Spared::new(saved);
+                let held = match prune(&conn, limit, &mut spared) {
                     Ok(held) => held,
                     Err(e) => {
                         // The ceiling still needs a true count to work from: a zero here would
@@ -576,7 +620,7 @@ impl TradeCache {
                 };
                 crate::sqlite::trace::install_on(&mut conn);
                 log::info!(target: LOG_TARGET, "trade cache открыт: {}", path.display());
-                run(conn, rx, held, ceiling, disk, &mut lease);
+                run(conn, rx, held, (ceiling, spared), disk, &mut lease);
             })?;
         Ok(Self { tx })
     }
@@ -749,6 +793,17 @@ impl TradeCache {
         rx
     }
 
+    /// The unbroken stretches the file holds of every market: its spans, those that touch or
+    /// overlap joined ([`Coverage::add`](moon_tape_model::coverage::Coverage::add)). Reads no
+    /// print, and no row either.
+    ///
+    /// Waits as [`Self::inventory`] does, and answers `None` and `Some(Err)` as it does.
+    pub fn coverage(&self) -> Option<rusqlite::Result<KeepMap>> {
+        let (reply, rx) = mpsc::channel();
+        self.tx.send(Op::Coverage { reply }).ok()?;
+        rx.recv_timeout(MAINTENANCE_TIMEOUT).ok()
+    }
+
     /// Queue an atomic delete and compaction; disconnection means the worker is gone.
     pub fn trim_start(
         &self,
@@ -845,6 +900,24 @@ impl TradeCache {
         );
         closed.recv_timeout(timeout)?;
         Ok(())
+    }
+
+    /// Hold every cleaning of the file off until the returned value is dropped.
+    ///
+    /// For an insertion of tapes that belong to a collection saved only after their prints: between
+    /// the two writes nothing claims them, and the retention or the ceiling would take them, the
+    /// ceiling on the very next insert. Taken first, before the caller asks what is already held,
+    /// and dropped once the collection is saved; dropped without one, its prints are anybody's.
+    ///
+    /// The hold takes its place in the queue: a cleaning asked for earlier ends before anything the
+    /// caller reads or writes after this call, one asked for later is refused, not postponed. The
+    /// ceiling is not kept meanwhile either, so the caller looks at the free space itself.
+    ///
+    /// Waits for room in the queue, like [`Self::insert`]: off the UI thread only.
+    pub fn hold_cleaning(&self) -> CleaningHold {
+        let (hold, seen) = CleaningHold::new();
+        let _ = self.tx.send(Op::HoldCleaning(seen));
+        hold
     }
 
     /// Keep a reservation alive through the existing queue barrier, including writer failures.
@@ -1113,9 +1186,13 @@ fn held_bytes(conn: &rusqlite::Connection) -> rusqlite::Result<i64> {
 ///
 /// Returns:
 ///     The packed bytes the file holds afterwards, for the worker to carry forward.
-fn prune(conn: &rusqlite::Connection, ceiling: Option<i64>) -> rusqlite::Result<i64> {
+fn prune(
+    conn: &rusqlite::Connection,
+    ceiling: Option<i64>,
+    spared: &mut Spared,
+) -> rusqlite::Result<i64> {
     let held = held_bytes(conn)?;
-    trim_in_chunks(conn, held, ceiling)
+    trim_in_chunks(conn, held, ceiling, spared)
 }
 
 /// Bounds WAL growth and reader snapshot age per standalone trim transaction.
@@ -1127,6 +1204,7 @@ const TRIM_CHUNK: usize = 64;
 ///     conn: A connection outside a transaction.
 ///     held: Packed bytes currently held.
 ///     ceiling: Packed bytes allowed, or `None` to keep everything.
+///     spared: What stays whatever the ceiling says, asked only once it is exceeded.
 /// Returns:
 ///     Held bytes after meeting the ceiling or exhausting progress.
 /// Errors:
@@ -1135,20 +1213,57 @@ fn trim_in_chunks(
     conn: &rusqlite::Connection,
     mut held: i64,
     ceiling: Option<i64>,
+    spared: &mut Spared,
 ) -> rusqlite::Result<i64> {
-    let Some(limit) = ceiling else {
+    let Some(limit) = ceiling.filter(|&limit| held > limit) else {
+        return Ok(held);
+    };
+    let Some(kept) = spared.for_ceiling() else {
         return Ok(held);
     };
     while held > limit {
         let tx = conn.unchecked_transaction()?;
-        let after = trim_to_ceiling(&tx, held, ceiling, Some(TRIM_CHUNK))?;
+        let mut gone = Vec::new();
+        let after = trim_to_ceiling(&tx, held, ceiling, Some(TRIM_CHUNK), &kept, &mut gone)?;
         tx.commit()?;
+        filed::note_gone(gone);
         if after == held {
             break;
         }
         held = after;
     }
+    spared.note_ceiling(held, limit, &kept);
     Ok(held)
+}
+
+/// A row the ceiling may delete.
+struct Victim {
+    rowid: i64,
+    bytes: i64,
+    updated_ms: i64,
+    is: Gone,
+}
+
+/// The next row of [`Table::oldest_sql`] that holds nothing of `kept`.
+fn next_victim(rows: &mut rusqlite::Rows<'_>, kept: &KeepMap) -> rusqlite::Result<Option<Victim>> {
+    while let Some(row) = rows.next()? {
+        let (key, from_ms, to_ms) = ((row.get(3)?, row.get(4)?), row.get(5)?, row.get(6)?);
+        if !(kept.get(&key)).is_some_and(|held| reaches(held, (from_ms, to_ms))) {
+            let (exchange, market) = key;
+            return Ok(Some(Victim {
+                rowid: row.get(0)?,
+                bytes: row.get(1)?,
+                updated_ms: row.get(2)?,
+                is: Gone {
+                    exchange,
+                    market,
+                    from_ms,
+                    to_ms,
+                },
+            }));
+        }
+    }
+    Ok(None)
 }
 
 /// Drop the spans written longest ago until `held` fits under `ceiling` or the victim limit is met.
@@ -1166,6 +1281,8 @@ fn trim_in_chunks(
 ///     held: Packed bytes the file holds now.
 ///     ceiling: Packed bytes allowed, or `None` for no ceiling.
 ///     max_victims: Maximum rows deleted by this call, or `None` for no chunk limit.
+///     kept: Stretches to spare; a row that reaches into one stays whole.
+///     gone: Takes what went; told on ([`filed::note_gone`]) once the caller has committed it.
 ///
 /// Returns:
 ///     Packed bytes held afterwards.
@@ -1176,35 +1293,48 @@ fn trim_to_ceiling(
     mut held: i64,
     ceiling: Option<i64>,
     max_victims: Option<usize>,
+    kept: &KeepMap,
+    gone: &mut Vec<Gone>,
 ) -> rusqlite::Result<i64> {
     let Some(ceiling) = ceiling else {
         return Ok(held);
     };
-    let queries = Table::ALL.map(|table| (table.oldest_sql(), table.delete_sql()));
-    let mut victims = 0;
-    while held > ceiling && max_victims.is_none_or(|limit| victims < limit) {
-        // One span at a time, oldest first: the excess is usually one wide harvest, and a
-        // batch would take a fresh neighbour down with it. Each table answers its own oldest
-        // off its `updated_ms` index; the older of the two goes.
-        let mut oldest: Option<(&str, i64, i64, i64)> = None;
-        for (select, delete) in &queries {
-            let row: Option<(i64, i64, i64)> = conn
-                .prepare_cached(select)?
-                .query_row([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-                .optional()?;
-            let Some((rowid, bytes, updated_ms)) = row else {
-                continue;
+    if held <= ceiling {
+        return Ok(held);
+    }
+    let mut victims: Vec<(Table, i64)> = Vec::new();
+    {
+        // Both tables are walked oldest first side by side, and the older of the two heads goes:
+        // one span at a time, since the excess is usually one wide harvest, and a batch would take
+        // a fresh neighbour down with it. Named before any goes, so a walk past many spared rows
+        // is made once a call and not once a victim.
+        let mut statements = [
+            conn.prepare_cached(Table::Legacy.oldest_sql())?,
+            conn.prepare_cached(Table::Packs.oldest_sql())?,
+        ];
+        let [legacy, packs] = &mut statements;
+        let mut walks = [legacy.query([])?, packs.query([])?];
+        let mut heads = [None, None];
+        for (head, rows) in heads.iter_mut().zip(&mut walks) {
+            *head = next_victim(rows, kept)?;
+        }
+        while held > ceiling && max_victims.is_none_or(|limit| victims.len() < limit) {
+            let at = match &heads {
+                [Some(legacy), Some(packed)] => usize::from(packed.updated_ms < legacy.updated_ms),
+                [Some(_), None] => 0,
+                [None, Some(_)] => 1,
+                [None, None] => break,
             };
-            if oldest.is_none_or(|(.., held_updated)| updated_ms < held_updated) {
-                oldest = Some((delete, rowid, bytes, updated_ms));
+            let next = next_victim(&mut walks[at], kept)?;
+            if let Some(victim) = std::mem::replace(&mut heads[at], next) {
+                held -= victim.bytes;
+                victims.push((Table::ALL[at], victim.rowid));
+                gone.push(victim.is);
             }
         }
-        let Some((delete, rowid, bytes, _)) = oldest else {
-            break;
-        };
-        conn.prepare_cached(delete)?.execute([rowid])?;
-        held -= bytes;
-        victims += 1;
+    }
+    for (table, rowid) in victims {
+        conn.prepare_cached(table.delete_sql())?.execute([rowid])?;
     }
     Ok(held)
 }
@@ -1283,7 +1413,7 @@ fn run(
     conn: rusqlite::Connection,
     rx: mpsc::Receiver<Op>,
     mut held: i64,
-    ceiling: fn() -> Option<i64>,
+    (ceiling, mut spared): (fn() -> Option<i64>, Spared),
     mut disk: Option<DiskCeiling>,
     _lease: &mut Option<PathLease>,
 ) {
@@ -1309,7 +1439,7 @@ fn run(
                 }
                 Ok(op) => {
                     let snapshot = held;
-                    serve(&conn, op, &mut held, || {
+                    serve(&conn, op, &mut held, &mut spared, || {
                         resolved_ceiling(&mut disk, Some(snapshot), ceiling)
                     })
                     .finish(&mut insert_failure);
@@ -1348,7 +1478,7 @@ fn run(
         }
         let op = batch_inserts(op, &rx, &mut deferred);
         let snapshot = held;
-        compacting = serve(&conn, op, &mut held, || {
+        compacting = serve(&conn, op, &mut held, &mut spared, || {
             resolved_ceiling(&mut disk, Some(snapshot), ceiling)
         })
         .finish(&mut insert_failure);
@@ -1390,12 +1520,13 @@ fn serve(
     conn: &rusqlite::Connection,
     op: Op,
     held: &mut i64,
+    spared: &mut Spared,
     mut ceiling: impl FnMut() -> Option<i64>,
 ) -> Served {
     match op {
         op @ Op::Insert { .. } => {
             let limit = ceiling();
-            if let Err(error) = serve_insert(conn, op, held, limit) {
+            if let Err(error) = serve_insert(conn, op, held, limit, spared) {
                 return Served::InsertFailed(error);
             }
         }
@@ -1404,6 +1535,9 @@ fn serve(
             let res = conn.unchecked_transaction().and_then(|tx| {
                 let mut batch_held = *held;
                 let mut written = Vec::with_capacity(ops.len());
+                // Asked once a batch, and only by one that goes over.
+                let mut kept: Option<Option<KeepMap>> = None;
+                let mut gone = Vec::new();
                 for op in &ops {
                     let Op::Insert {
                         exchange,
@@ -1424,15 +1558,26 @@ fn serve(
                     batch_held += wrote;
                     // Per-insert eviction order matches independent commits; a later overlap must
                     // see the same gaps instead of reviving a span that batch-end trimming removed.
+                    let Some(limit) = limit.filter(|&limit| batch_held > limit) else {
+                        continue;
+                    };
+                    let kept = kept.get_or_insert_with(|| spared.for_ceiling());
+                    let Some(kept) = kept.as_ref() else {
+                        continue;
+                    };
                     loop {
-                        let after = trim_to_ceiling(&tx, batch_held, limit, Some(TRIM_CHUNK))?;
+                        let max = Some(TRIM_CHUNK);
+                        let limit = Some(limit);
+                        let after = trim_to_ceiling(&tx, batch_held, limit, max, kept, &mut gone)?;
                         if after == batch_held {
                             break;
                         }
                         batch_held = after;
                     }
+                    spared.note_ceiling(batch_held, limit, kept);
                 }
                 tx.commit()?;
+                filed::note_gone(gone);
                 Ok((written, batch_held))
             });
             match res {
@@ -1458,13 +1603,18 @@ fn serve(
                     let mut first_failure = None;
                     for op in ops {
                         let limit = ceiling();
-                        first_failure = first_failure.or(serve_insert(conn, op, held, limit).err());
+                        first_failure =
+                            first_failure.or(serve_insert(conn, op, held, limit, spared).err());
                     }
                     if let Some(error) = first_failure {
                         return Served::InsertFailed(error);
                     }
                 }
             }
+        }
+        Op::Add(job) => job.serve(conn, held, ceiling()),
+        Op::Room { reply } => {
+            let _ = reply.send(ceiling().map_or(i64::MAX, |limit| limit.saturating_sub(*held)));
         }
         Op::Read {
             exchange,
@@ -1480,7 +1630,20 @@ fn serve(
             let _ = reply.send(spans);
         }
         Op::DropBroken { row } => match drop_broken(conn, &row) {
-            Ok(bytes) => *held -= bytes,
+            Ok(bytes) => {
+                *held -= bytes;
+                if bytes > 0 {
+                    // Its end is not known here: a moment of it tells the tape it was of.
+                    let (exchange, market) = (row.exchange, row.market);
+                    let (from_ms, to_ms) = (row.from_ms, row.from_ms);
+                    filed::note_gone(vec![Gone {
+                        exchange,
+                        market,
+                        from_ms,
+                        to_ms,
+                    }]);
+                }
+            }
             Err(e) => log::warn!(
                 target: LOG_TARGET,
                 "trade cache: dropping a broken span of {}/{} failed: {e}",
@@ -1504,6 +1667,9 @@ fn serve(
         Op::Inventory { reply } => {
             let _ = reply.send(trim::inventory(conn));
         }
+        Op::Coverage { reply } => {
+            let _ = reply.send(trim::coverage(conn));
+        }
         Op::TrimStart {
             keep,
             compact,
@@ -1512,11 +1678,18 @@ fn serve(
         } => {
             let before = trim::disk_bytes(conn);
             let walked = Instant::now();
+            let keep = match spared.join(keep) {
+                Ok(keep) => keep,
+                Err(error) => {
+                    let _ = reply.send(Err(error));
+                    return Served::Done;
+                }
+            };
             if matches!(compact, Compact::Incremental) {
                 match trim::trim_progress(conn, &keep, progress.as_deref()) {
                     Ok(report) => {
                         *held = held_bytes(conn).unwrap_or(*held);
-                        log_trimmed(&report, walked);
+                        note_trimmed(&report, walked);
                         return Served::Compact(
                             PendingCompact {
                                 report,
@@ -1534,7 +1707,7 @@ fn serve(
             }
             let result = trim::trim_progress(conn, &keep, progress.as_deref()).map(|report| {
                 *held = held_bytes(conn).unwrap_or(*held);
-                log_trimmed(&report, walked);
+                note_trimmed(&report, walked);
                 let compacted = if report.is_empty() {
                     Ok(())
                 } else {
@@ -1551,6 +1724,7 @@ fn serve(
         }
         Op::Sync { reply } => return Served::Sync(reply),
         Op::ReleaseAfterWrites(reservation) => drop(reservation),
+        Op::HoldCleaning(hold) => spared.hold(hold),
         #[cfg(feature = "test-support")]
         Op::CloseFixture { .. } => unreachable!("fixture shutdown is handled in run"),
         Op::Evict { bytes } => match evict::evict_oldest(conn, *held, bytes) {
@@ -1593,6 +1767,7 @@ fn serve_insert(
     op: Op,
     held: &mut i64,
     limit: Option<i64>,
+    spared: &mut Spared,
 ) -> rusqlite::Result<()> {
     let Op::Insert {
         exchange,
@@ -1619,7 +1794,7 @@ fn serve_insert(
                 filed::note_write(&exchange, &market, station);
             }
             *held += wrote;
-            match trim_in_chunks(conn, *held, limit) {
+            match trim_in_chunks(conn, *held, limit, spared) {
                 Ok(now_held) => *held = now_held,
                 Err(e) => {
                     // The failed chunk rolled back; earlier committed chunks require a true count.
@@ -1863,6 +2038,14 @@ fn insert_span(
         )?;
     }
     Ok(written)
+}
+
+/// Tell of a committed retention walk: whoever listed the held prints before, and the log.
+fn note_trimmed(report: &TrimReport, walked: Instant) {
+    if !report.is_empty() {
+        filed::note_cleaned();
+    }
+    log_trimmed(report, walked);
 }
 
 /// The one line a committed retention walk leaves: what it removed, out of how many rows and

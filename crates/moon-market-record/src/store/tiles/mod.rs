@@ -24,7 +24,9 @@
 //!   ticks, and it is what turns "no trades" into an answer a later window inherits.
 //! - Memory is bounded by ticks held ([`TILE_STORE_MAX_TICKS`]) and by tile count
 //!   ([`TILE_STORE_MAX_TILES`]); eviction is oldest-inserted first and never touches the tiles of
-//!   the insert in progress, so one wide harvest is held rather than discarded on arrival.
+//!   the insert in progress, so one wide harvest is held rather than discarded on arrival. The
+//!   private copy one query answers from is outside both: it holds the tiles and stored rows that
+//!   touch what was asked, and lives for the answer ([`TickTileStore::insert_uncapped`]).
 //! - Keyed by exchange and market, never by core: the prints are public, and a trade on another
 //!   core over the same market is served from the same tiles.
 //! - Every tile names its SOURCE, and the source says what its quantities count: a core sends
@@ -75,6 +77,9 @@ pub enum TileSource {
     Core,
     /// A station that did not say which of its own sources answered (STATION.md §4.9).
     Station,
+    /// A file somebody gave the user ([`crate::share`]); its quantities are coins
+    /// everywhere, as a core's are.
+    File,
     /// A code this build does not know — a newer build's source. Kept as its code, so a row this
     /// build moves or rewrites keeps the provenance it was filed with.
     Unknown(i64),
@@ -87,6 +92,7 @@ impl TileSource {
             Self::Venue => 0,
             Self::Core => 1,
             Self::Station => 2,
+            Self::File => 3,
             Self::Unknown(code) => code,
         }
     }
@@ -97,6 +103,7 @@ impl TileSource {
             0 => Self::Venue,
             1 => Self::Core,
             2 => Self::Station,
+            3 => Self::File,
             code => Self::Unknown(code),
         }
     }
@@ -332,9 +339,9 @@ impl TickTileStore {
     pub fn coverage_runs(&self, key: &TileKey, seed: (i64, i64)) -> Vec<(i64, i64)> {
         let mut runs: Vec<(i64, i64)> = Vec::new();
         for tile in self.overlapping(key, seed.0, seed.1) {
-            let run = self.extend_over(key, (tile.from_ms, tile.to_ms));
-            if runs.last() != Some(&run) {
-                runs.push(run);
+            // A run is everything its tiles touch, so a tile that starts inside one is part of it.
+            if runs.last().is_none_or(|run| tile.from_ms > run.1) {
+                runs.push(self.extend_over(key, (tile.from_ms, tile.to_ms)));
             }
         }
         runs
@@ -355,6 +362,20 @@ impl TickTileStore {
     ///     ticks: Every print the source answered for the span, any order.
     ///     source: Who answered.
     pub fn insert(
+        &mut self,
+        key: TileKey,
+        from_ms: i64,
+        to_ms: i64,
+        ticks: Vec<Tick>,
+        source: TileSource,
+    ) {
+        self.insert_uncapped(key, from_ms, to_ms, ticks, source);
+        self.evict();
+    }
+
+    /// [`Self::insert`] that lets nothing go: for the private copy of one query, whose earlier part
+    /// would fall out of the very answer it is for. Never for a store that outlives a query.
+    pub fn insert_uncapped(
         &mut self,
         key: TileKey,
         from_ms: i64,
@@ -391,7 +412,6 @@ impl TickTileStore {
             });
         }
         tiles.sort_by_key(|t| t.from_ms);
-        self.evict(seq);
     }
 
     /// Raw ticks held across every tile.
@@ -414,14 +434,14 @@ impl TickTileStore {
             .filter(move |t| t.to_ms >= from_ms && t.from_ms <= to_ms)
     }
 
-    /// Drop oldest-inserted tiles until both ceilings hold, never one of insert `keep_seq`.
-    fn evict(&mut self, keep_seq: u64) {
+    /// Drop oldest-inserted tiles until both ceilings hold, never one of the latest insert.
+    fn evict(&mut self) {
         while self.held_ticks > TILE_STORE_MAX_TICKS || self.tile_count > TILE_STORE_MAX_TILES {
             let oldest = self
                 .tiles
                 .iter()
                 .flat_map(|(key, tiles)| tiles.iter().map(move |t| (t.seq, key.clone())))
-                .filter(|(seq, _)| *seq != keep_seq)
+                .filter(|(seq, _)| seq + 1 != self.next_seq)
                 .min_by_key(|(seq, _)| *seq);
             let Some((seq, key)) = oldest else {
                 return;

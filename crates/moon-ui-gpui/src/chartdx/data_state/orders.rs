@@ -114,10 +114,8 @@ impl ChartDataState {
                 continue;
             };
             let pr = &mut st.panes[*idx];
-            if pr.core != Some(pane.core) || pr.market != pane.market {
-                *pr = PaneRender::new();
-                pr.core = Some(pane.core);
-                pr.market = pane.market.clone();
+            if !pr.is_of(pane) {
+                *pr = PaneRender::of(pane);
                 pixels_changed = true;
                 base_changed = true;
             }

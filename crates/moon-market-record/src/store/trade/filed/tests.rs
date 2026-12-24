@@ -39,7 +39,8 @@ fn station_coverage_survives_local_writes_only_until_the_reader_advances() {
 /// A batch rollback publishes only the successfully retried neighbors, with their original source.
 #[test]
 fn station_batch_reports_only_committed_markets() {
-    use super::super::{Op, Served, TileSource, serve};
+    use super::super::{Op, Served, Spared, TileSource, no_collections, serve};
+    let mut spared = Spared::new(no_collections);
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     super::super::init_schema(&conn).unwrap();
     conn.execute_batch(
@@ -61,12 +62,12 @@ fn station_batch_reports_only_committed_markets() {
     let mut held = 0;
     let batch = Op::InsertBatch(vec![insert("XFIRST"), insert("XSECOND")]);
     assert!(matches!(
-        serve(&conn, batch, &mut held, || None),
+        serve(&conn, batch, &mut held, &mut spared, || None),
         Served::Done
     ));
     let failed = Op::InsertBatch(vec![insert("XBAD"), insert("XRETRY")]);
     assert!(matches!(
-        serve(&conn, failed, &mut held, || None),
+        serve(&conn, failed, &mut held, &mut spared, || None),
         Served::InsertFailed(_)
     ));
     let changes = filing_changes_since(start);

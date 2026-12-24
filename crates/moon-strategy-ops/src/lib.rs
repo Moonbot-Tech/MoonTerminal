@@ -52,5 +52,6 @@ pub mod plan;
 pub mod recording;
 pub mod snapshot;
 pub mod stamp;
+pub mod text;
 pub mod view;
 pub mod wire;

@@ -1,0 +1,8 @@
+_version: 1
+# The tuner's Backtest page: profit and loss over the period, under the list of coins.
+backtest_hours.not_counted: "After a count you will see here when there was profit and when loss."
+backtest_hours.no_trades: "No trade closed in this period."
+backtest_hours.title: "Profit over time, all coins together"
+backtest_hours.tip: "Profit and loss of the counted trades by the time they closed. All coins and strategies together, whichever coin is selected. Up is plus, down is minus. Open trades are left out."
+backtest_hours.side: "%{name}: %{sum}, trades: %{n}"
+backtest_hours.cut: "The column is cut: it is several times taller than the others."

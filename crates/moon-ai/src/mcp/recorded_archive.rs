@@ -319,7 +319,8 @@ impl Window {
                     };
                     let unit = match source {
                         // A core counts coins on every exchange, the contract ones included.
-                        TileSource::Core => Some("base_asset"),
+                        // So does a file.
+                        TileSource::Core | TileSource::File => Some("base_asset"),
                         TileSource::Venue => venue_quantity_unit,
                         _ => None,
                     };
@@ -340,6 +341,7 @@ impl Window {
                 "Venue":"Venue public trade route or archive, which can publish aggregated prints.",
                 "Core":"A matching core's retained market trades or live ring recorded by Station. The donor core is unavailable per row.",
                 "Station":super::Words::STATION.station_tape,
+                "File":"A tape file the user put in, made by another terminal or by Moonbot. Quantities are coins on every venue.",
                 "Unknown(code)":"Unrecognized source code preserved from the file.",
             });
             value["units"] = json!(

@@ -1,0 +1,10 @@
+_version: 1
+# The tuner's Backtest page: what is to be known of the figures, and why a trade has no result.
+backtest_facts.repeated: "重现入场：%{n} / %{m}"
+backtest_facts.other: "自有交易使用的是其他设置："
+backtest_facts.more: "还有字段：%{n}"
+backtest_facts.changed: "已更改"
+backtest_facts.ignored: "未计入的字段：%{fields}。"
+backtest_facts.about: "关于这些数字"
+backtest_facts.unselected: "未选择该策略"
+backtest_facts.uncounted: "尚未计算"

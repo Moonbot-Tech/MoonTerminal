@@ -109,6 +109,7 @@ fn legacy_masks_gain_new_metrics_without_reinterpreting_old_bits() {
         coins: 0,
         time: COL_BIT_CORE,
         ticks: None,
+        backtest: None,
     };
     let restored = restore_without_auto(None, Some(previous), None);
 
@@ -133,6 +134,7 @@ fn a_saved_key_without_the_ticks_slot_takes_the_axis_default() {
         coins: 0,
         time: 0,
         ticks: None,
+        backtest: None,
     };
     let restored = restore_without_ready(Some(before_ticks), None, None, None);
     assert_eq!(restored.filter, COL_BIT_KIND);
@@ -164,6 +166,7 @@ fn the_auto_column_is_migrated_in_once() {
         coins: 0,
         time: COL_BIT_CORE,
         ticks: Some(COL_BIT_KIND),
+        backtest: None,
     };
     let restored = restore_without_ready(None, Some(saved), None, None);
     assert_eq!(restored.filter, COL_BIT_KIND | COL_BIT_AUTO);
@@ -203,6 +206,7 @@ fn the_ready_column_is_migrated_in_once() {
         coins: COL_BIT_AUTO,
         time: 0,
         ticks: Some(COL_BIT_CORE),
+        backtest: None,
     };
     let restored = restore_strat_columns(None, Some(saved), None, None, None);
     assert_eq!(restored.filter, COL_BIT_KIND | COL_BIT_READY);

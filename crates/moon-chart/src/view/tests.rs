@@ -1709,3 +1709,34 @@ fn x_sync_keeps_a_frozen_anchor() {
         "the sync resumed a paused chart"
     );
 }
+
+/// The interval told is the interval drawn: before a width is known, once it is, and after a zoom.
+/// A strip under the chart draws its frame from it.
+#[test]
+fn the_shown_range_is_what_is_framed_and_then_what_is_drawn() {
+    let hour = 3_600_000.0;
+    let mut view = ChartView::new(0.0);
+    assert!(view.request_time_range(10.0 * hour, 12.0 * hour, 0.25));
+    let framed = (9.0 * hour, 13.0 * hour);
+    assert_eq!(view.shown_range(1.0), Some(framed), "no width yet");
+    assert!(view.apply_frame_request(1_000.0));
+    let (from, to) = view.shown_range(1_000.0).expect("a plot");
+    assert!((from - framed.0).abs() < 1_000.0 && (to - framed.1).abs() < 1_000.0);
+    view.zoom_x_at(2.0, 1_000.0, 500.0, 100.0 * hour, XZoom::Ctrl);
+    let (from, to) = view.shown_range(1_000.0).expect("a plot");
+    assert!((from - 10.0 * hour).abs() < 1_000.0 && (to - 12.0 * hour).abs() < 1_000.0);
+    assert_eq!(view.shown_range(1.0), None, "no plot to speak of");
+}
+
+/// A month from the epoch an hour is still drawn evenly and a minute is not.
+#[test]
+fn the_epoch_is_too_far_for_a_close_look_only() {
+    let day = 86_400_000.0;
+    let mut view = ChartView::new(0.0);
+    view.show_time_range(30.0 * day, 30.0 * day + 3_600_000.0, 1_000.0, 0.0);
+    assert!(!view.epoch_too_far(1_000.0));
+    view.show_time_range(30.0 * day, 30.0 * day + 60_000.0, 1_000.0, 0.0);
+    assert!(view.epoch_too_far(1_000.0));
+    view.epoch_ms = 30.0 * day;
+    assert!(!view.epoch_too_far(1_000.0));
+}

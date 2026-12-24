@@ -7,12 +7,12 @@ use gpui::*;
 use super::Shell;
 use crate::controls;
 
-/// Select a newly rendered preset editor through the same registered action as Ctrl+A.
+/// Select what a newly rendered editor holds, through the same registered action as Ctrl+A.
 ///
 /// Call from the frame mounting the editor: its dispatch tree is ready when the defer runs.
 /// The input's selection methods are private to MoonUI. Target its own focus handle and skip
 /// selection if focus has moved elsewhere, so another field can never receive this action.
-pub(super) fn select_preset_editor_after_render(
+pub(crate) fn select_input_after_render(
     input: &Entity<moon_ui::MoonInputState>,
     window: &Window,
     cx: &mut App,
@@ -22,7 +22,7 @@ pub(super) fn select_preset_editor_after_render(
         Ok(action) => action,
         Err(error) => {
             static LOG_ONCE: std::sync::Once = std::sync::Once::new();
-            LOG_ONCE.call_once(|| log::warn!("preset select-all action unavailable: {error}"));
+            LOG_ONCE.call_once(|| log::warn!("select-all action unavailable: {error}"));
             return;
         }
     };

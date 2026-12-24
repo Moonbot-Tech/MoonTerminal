@@ -1,0 +1,10 @@
+_version: 1
+# The trades beside the chart of the tuner's Backtest page: the list, its switches, the legend.
+backtest_deals.title: "Operações"
+backtest_deals.date: "Data"
+backtest_deals.only_kind: "Só %{kind}"
+backtest_deals.only_kinds: "Só os tipos escolhidos"
+backtest_deals.filtered: "Operações de outros tipos ocultas: %{n}."
+backtest_deals.hide: "Tirar do gráfico e da faixa"
+backtest_deals.show: "Devolver ao gráfico e à faixa"
+backtest_deals.period_back: "Voltar ao que estava no gráfico"

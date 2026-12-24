@@ -1,0 +1,8 @@
+_version: 1
+# The tuner's Backtest page: profit and loss over the period, under the list of coins.
+backtest_hours.not_counted: "Depois do cálculo você verá aqui quando houve lucro e quando houve prejuízo."
+backtest_hours.no_trades: "Nenhuma operação fechada no período."
+backtest_hours.title: "Lucro ao longo do tempo, todas as moedas juntas"
+backtest_hours.tip: "Lucro e prejuízo das operações calculadas pela hora do fechamento. Todas as moedas e estratégias juntas, seja qual for a moeda escolhida. Para cima é mais, para baixo é menos. Operações abertas não entram."
+backtest_hours.side: "%{name}: %{sum}, operações: %{n}"
+backtest_hours.cut: "A coluna está cortada: é várias vezes mais alta que as outras."

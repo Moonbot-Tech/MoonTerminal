@@ -497,6 +497,15 @@ diag_counters!(
     //     chosen from.
     //   * `level_minutes_us` — microseconds of putting one-minute bars together from the trades in
     //     memory, for the ranking and the cells: part of `level_scan_us` where it is the ranking's.
+    //   * `backtest_strip_render` / `backtest_strip_picture` — the strip under the Backtest page's
+    //     chart: how often it is repainted (with the page, by a drag, and when the pointer enters or
+    //     leaves a notch), and how often its still picture is built (new content, size or theme
+    //     alone). Both 0 while nothing is touched.
+    //   * `backtest_hours_picture` — how often the profit strip under that page's list is built: new
+    //     figures, size or theme alone, some four times a second while a count runs.
+    BACKTEST_STRIP_RENDER => "backtest_strip_render",
+    BACKTEST_STRIP_PICTURE => "backtest_strip_picture",
+    BACKTEST_HOURS_PICTURE => "backtest_hours_picture",
     LEVEL_SCAN => "level_scan",
     LEVEL_SCAN_MARKETS => "level_scan_markets",
     LEVEL_SCAN_US => "level_scan_us",

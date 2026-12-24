@@ -411,7 +411,7 @@ impl Render for Shell {
         };
 
         if let Some(input) = self.pending_preset_selection.take() {
-            super::actions::select_preset_editor_after_render(&input, window, cx);
+            super::actions::select_input_after_render(&input, window, cx);
         }
 
         v_flex()

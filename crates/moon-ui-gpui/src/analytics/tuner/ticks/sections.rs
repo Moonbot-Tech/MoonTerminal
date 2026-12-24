@@ -14,18 +14,24 @@
 //! the deals carry is spelled differently from the schema's kind names (`PumpsDetection`). With
 //! no connected core holding a schema, only the knobs are drawn, under their
 //! [`TickParam::section`].
+//!
+//! The "Backtest" axis runs the whole strategy, so its grid is the schema itself: every section
+//! under its own title with every field that can change a run (`params::schema::field_use`) —
+//! numbers, switches and lists as knobs, text fixed at the strategy's value.
 
 use std::collections::{HashMap, HashSet};
 
 use moon_core::db::tuner::ticks::Deal;
+use moon_core::db::tuner::ticks::params::schema::{FieldUse, field_use, section as schema_section};
 use moon_core::db::tuner::ticks::params::{
-    ParamGroup, ParamSection, TickParam, is_model_only, params_for,
+    ParamGroup, ParamKind, ParamSection, TickParam, formula_slot, is_model_only, params_for,
 };
 use moon_core::db::tuner::ticks::unmodelled::fields_in_use;
 use moon_core::feed::SchemaSection;
 use moon_core::feed::strategy_deps::FieldDeps;
 use moon_core::session::CoreStore;
 
+use super::axis::TicksAxis;
 use crate::strategies::sections::section_title_eq;
 
 #[cfg(test)]
@@ -176,10 +182,83 @@ pub(in crate::analytics::tuner) fn grid_for<'a>(
             }
         }
     }
-    layout(&schema, &knobs, &in_use)
+    layout(&bare_order(TicksAxis::Model), &schema, &knobs, &in_use)
 }
 
-/// The grid's sections, every one of [`ParamSection::GRID_ORDER`] in that order, empty ones
+/// The grid of "Backtest": every field of the schemas of the strategies' kinds that can change a
+/// run, or the knobs alone while no connected core gives a schema.
+///
+/// Args:
+///     store: The connected cores, for their schemas and strategy lists.
+///     kinds: The kinds of the selected strategies.
+///     strategies: Those strategies with their values, by `(strategy_id, core_uid)`.
+pub(in crate::analytics::tuner) fn whole_grid(
+    store: &CoreStore,
+    kinds: &[String],
+    strategies: &[((i64, u64), &HashMap<String, String>)],
+) -> Vec<GridSection> {
+    let owns: Vec<_> = strategies.iter().map(|(_, values)| *values).collect();
+    let knobs = moon_core::db::tuner::ticks::search::compatible_slots(
+        scope_knobs(kinds),
+        &owns,
+        &HashMap::new(),
+    );
+    let schema = scope_schema(store, strategies.iter().map(|(key, _)| *key));
+    if schema.is_empty() {
+        return layout(
+            &bare_order(TicksAxis::Backtest),
+            &[],
+            &knobs,
+            &HashSet::new(),
+        );
+    }
+    whole_layout(&schema, &knobs)
+}
+
+/// The sections drawn while no schema gives them: the grid's own order, and on "Backtest" without
+/// the two the model names as outside itself.
+pub(in crate::analytics::tuner) fn bare_order(axis: TicksAxis) -> Vec<ParamSection> {
+    ParamSection::GRID_ORDER
+        .into_iter()
+        .filter(|section| axis == TicksAxis::Model || section.modelled())
+        .collect()
+}
+
+/// Every section of the kinds' schemas in the schema's order, with every field that can change a
+/// run. `known` — the scope's knobs of the model's table — gives the thresholds of a custom EMA
+/// formula, which are no field of the schema.
+fn whole_layout(
+    kind_sections: &[&[SchemaSection]],
+    known: &[&'static TickParam],
+) -> Vec<GridSection> {
+    let mut order: Vec<ParamSection> = Vec::new();
+    let mut knobs: Vec<&'static TickParam> = known
+        .iter()
+        .copied()
+        .filter(|knob| formula_slot(knob.key).is_some())
+        .collect();
+    let mut held: HashSet<String> = HashSet::new();
+    for section in kind_sections.iter().copied().flatten() {
+        if !order
+            .iter()
+            .any(|known| section_title_eq(known.schema_title(), &section.title))
+        {
+            order.push(schema_section(&section.title));
+        }
+        for field in &section.fields {
+            match field_use(&section.title, field) {
+                FieldUse::Searched(knob) => knobs.push(knob),
+                FieldUse::Held => {
+                    held.insert(field.name.to_ascii_lowercase());
+                }
+                FieldUse::Inert => {}
+            }
+        }
+    }
+    layout(&order, kind_sections, &knobs, &held)
+}
+
+/// The grid's sections, every one of `order`, empty ones
 /// included — the grid drops those once the scope is known.
 ///
 /// A field goes where the first kind's schema that has it files it; a field two sections share
@@ -187,17 +266,19 @@ pub(in crate::analytics::tuner) fn grid_for<'a>(
 /// that is not a knob is drawn only when `in_use` holds it.
 ///
 /// Args:
+///     order: The sections to draw, in the order to draw them.
 ///     kind_sections: The schema sections of each kind in the scope.
 ///     knobs: The knobs of the scope ([`scope_knobs`]).
 ///     in_use: The fields some strategy of the scope switches on, lowercase
 ///         (`unmodelled::fields_in_use`).
 pub(in crate::analytics::tuner) fn layout(
+    order: &[ParamSection],
     kind_sections: &[&[SchemaSection]],
     knobs: &[&'static TickParam],
     in_use: &HashSet<String>,
 ) -> Vec<GridSection> {
     let mut seen: HashSet<String> = HashSet::new();
-    let mut out: Vec<GridSection> = ParamSection::GRID_ORDER
+    let mut out: Vec<GridSection> = order
         .iter()
         .map(|&section| GridSection {
             section,
@@ -226,7 +307,9 @@ pub(in crate::analytics::tuner) fn layout(
     }
     for &knob in knobs {
         if seen.insert(knob.key.to_ascii_lowercase())
-            && let Some(grid) = out.iter_mut().find(|g| g.section == knob.section)
+            && let Some(grid) = out
+                .iter_mut()
+                .find(|g| section_title_eq(g.section.schema_title(), knob.section.schema_title()))
         {
             grid.rows.push(GridRow {
                 key: knob.key.to_string(),
@@ -238,12 +321,14 @@ pub(in crate::analytics::tuner) fn layout(
 }
 
 /// A schema field's row: a knob of the scope, a field the model reads, or one it does not —
-/// and every field of a section the model does not have, whatever the field.
+/// and every field of a section the model does not have, whatever the field. In a section of the
+/// schema's own ([`ParamSection::Schema`]) a field that is no knob is one the run takes as the
+/// strategy has it.
 fn row(name: &str, section: ParamSection, knobs: &[&'static TickParam]) -> GridRow {
     let role = match knobs.iter().find(|k| k.key.eq_ignore_ascii_case(name)) {
         _ if !section.modelled() => RowRole::Unmodelled,
         Some(&knob) => RowRole::Knob(knob),
-        None if is_model_only(name) => RowRole::Fixed,
+        None if matches!(section, ParamSection::Schema(_)) || is_model_only(name) => RowRole::Fixed,
         None => RowRole::Outside,
     };
     let key = match role {
@@ -323,40 +408,78 @@ pub(in crate::analytics::tuner) fn schema_keys(store: &CoreStore) -> Vec<String>
     seen.into_iter().map(str::to_string).collect()
 }
 
-/// The number knobs every connected core's schema types as an integer (`Int32`, `Int64`) —
-/// wherever it lists them at all: a typed range on such a field is cut to whole numbers
-/// (`params::range::resolve`). A field one schema types otherwise is not among them.
-pub(in crate::analytics::tuner) fn integer_keys(store: &CoreStore) -> HashSet<&'static str> {
-    let mut integer: HashSet<&'static str> = HashSet::new();
-    let mut other: HashSet<&'static str> = HashSet::new();
-    let knob = |name: &str| {
-        moon_core::db::tuner::ticks::TICK_PARAMS
-            .iter()
-            .find(|f| f.key.eq_ignore_ascii_case(name))
-            .map(|f| f.key)
-    };
+/// Every field of every connected core's schema that the axis has a knob for, with the schema's
+/// type name. The kinds and the cores repeat one another's fields, so each distinct one is looked
+/// up once.
+fn schema_knobs(axis: TicksAxis, store: &CoreStore) -> Vec<(&'static TickParam, &str)> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
     for (_, core) in store.cores() {
         let Some(schema) = core.schema.as_ref() else {
             continue;
         };
-        for field in schema
-            .kinds
-            .iter()
-            .flat_map(|k| &k.sections)
-            .flat_map(|s| &s.fields)
-        {
-            let Some(key) = knob(&field.name) else {
-                continue;
-            };
-            if field.type_name.starts_with("Int") {
-                integer.insert(key);
-            } else {
-                other.insert(key);
+        for section in schema.kinds.iter().flat_map(|k| &k.sections) {
+            for field in &section.fields {
+                if !seen.insert((&section.title, &field.name, &field.type_name)) {
+                    continue;
+                }
+                let knob = match axis {
+                    TicksAxis::Model => moon_core::db::tuner::ticks::TICK_PARAMS
+                        .iter()
+                        .find(|f| f.key.eq_ignore_ascii_case(&field.name)),
+                    TicksAxis::Backtest => match field_use(&section.title, field) {
+                        FieldUse::Searched(knob) => Some(knob),
+                        FieldUse::Held | FieldUse::Inert => None,
+                    },
+                };
+                if let Some(knob) = knob {
+                    out.push((knob, field.type_name.as_str()));
+                }
             }
+        }
+    }
+    out
+}
+
+/// The number knobs every connected core's schema types as an integer (`Int32`, `Int64`) —
+/// wherever it lists them at all: a typed range on such a field is cut to whole numbers
+/// (`params::range::resolve`). A field one schema types otherwise is not among them.
+pub(in crate::analytics::tuner) fn integer_keys(
+    axis: TicksAxis,
+    store: &CoreStore,
+) -> HashSet<&'static str> {
+    let mut integer: HashSet<&'static str> = HashSet::new();
+    let mut other: HashSet<&'static str> = HashSet::new();
+    for (knob, type_name) in schema_knobs(axis, store) {
+        if type_name.starts_with("Int") {
+            integer.insert(knob.key);
+        } else {
+            other.insert(knob.key);
         }
     }
     integer.retain(|key| !other.contains(key));
     integer
+}
+
+/// The number knobs of the model's table, whose search ranges a load works out.
+pub(in crate::analytics::tuner) fn table_numbers() -> Vec<&'static str> {
+    (moon_core::db::tuner::ticks::TICK_PARAMS.iter())
+        .filter(|knob| knob.kind == ParamKind::Num)
+        .map(|knob| knob.key)
+        .collect()
+}
+
+/// The number knobs of "Backtest": the table's, and every number of every schema besides.
+pub(in crate::analytics::tuner) fn schema_numbers(store: &CoreStore) -> Vec<&'static str> {
+    let mut numbers = table_numbers();
+    let mut seen: HashSet<&str> = numbers.iter().copied().collect();
+    let made = schema_knobs(TicksAxis::Backtest, store).into_iter();
+    numbers.extend(
+        made.map(|(knob, _)| knob)
+            .filter(|knob| knob.kind == ParamKind::Num && seen.insert(knob.key))
+            .map(|knob| knob.key),
+    );
+    numbers
 }
 
 /// A signature of the schemas the store holds: which cores have one, at which revision. It moves

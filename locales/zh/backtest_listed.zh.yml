@@ -1,0 +1,6 @@
+_version: 1
+# The tuner's Backtest page: tapes recorded in a coin's first 25 hours on the exchange.
+backtest_listed.new: "新"
+backtest_listed.tip: "该币于 %{at} 上线交易所。自上线起的 K 线齐全，涨跌幅按这些 K 线计算。"
+backtest_listed.some: "另有行情带：%{n}。录制于 %{at} 上线后的前 25 小时内，不计入比例。"
+backtest_listed.only: "新币，自上线起的 K 线齐全：%{coins}"

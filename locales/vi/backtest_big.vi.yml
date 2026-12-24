@@ -1,0 +1,6 @@
+_version: 1
+# The tuner's Backtest page with its chart large: the button and the folded parameters.
+backtest_big.on_tip: "Biểu đồ lớn: danh sách coin chiếm ít chỗ hơn, các trường tham số được thu gọn."
+backtest_big.off_tip: "Trở lại giao diện thường của trang"
+backtest_big.fields: "Các trường và kết quả tìm kiếm được thu gọn khi biểu đồ lớn"
+backtest_big.fields_tip: "Hiện các trường: trang trở lại giao diện thường"

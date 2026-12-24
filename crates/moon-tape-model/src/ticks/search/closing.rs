@@ -6,7 +6,9 @@
 
 use std::collections::HashMap;
 
-use super::{Bases, Point, PreparedDeal, SearchParams, Tally, params_of, point_of, results};
+use super::{
+    Bases, Point, PreparedDeal, SampleItem, SearchParams, Tally, params_of, point_of, results,
+};
 use crate::ticks::exit::ExitParams;
 use crate::ticks::settings::ModelSettings;
 use crate::ticks::{EntryParams, Fill};
@@ -52,14 +54,14 @@ fn guarded(exit: &ExitParams) -> bool {
 /// One point's replay of a slice, read the two ways the search needs it: the trades it closed
 /// inside the tape, and how many deals it bought and left open there.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Replayed {
+pub(in crate::ticks) struct Replayed {
     /// Deals with a fill but no judgeable exit; the entire point must be refused.
-    pub(super) unjudged: usize,
+    pub(in crate::ticks) unjudged: usize,
     /// The deals the point bought and closed inside the tape, in order.
-    pub(super) closed: Tally,
+    pub(in crate::ticks) closed: Tally,
     /// The deals the point bought and closed neither inside the tape nor provably in a hole of
     /// it ([`crate::ticks::Outcome::left_open`]).
-    pub(super) open: usize,
+    pub(in crate::ticks) open: usize,
 }
 
 impl Replayed {
@@ -78,10 +80,12 @@ pub(super) fn replay(
     params: &[(EntryParams, ExitParams)],
     fills: &[Option<Fill>],
 ) -> Replayed {
-    let mut replayed = Replayed::default();
     let mut results = results(deals, of_deal, params, Some(fills));
-    replayed.unjudged = results.iter().filter(|deal| deal.unjudged).count();
-    replayed.open = results.iter().filter(|deal| deal.left_open).count();
+    let mut replayed = Replayed {
+        unjudged: results.iter().filter(|deal| deal.unjudged).count(),
+        closed: Tally::default(),
+        open: results.iter().filter(|deal| deal.left_open).count(),
+    };
     results.retain(|deal| deal.result.is_some());
     results.sort_by_key(|deal| deal.exit_ms);
     for deal in results {
@@ -91,6 +95,10 @@ pub(super) fn replay(
     }
     replayed
 }
+
+/// What a sample comes to at its base: the kept deals, their base indices, the excluded ids, and
+/// the number closed as-is but open with held edits.
+pub(in crate::ticks) type Closable<D = PreparedDeal> = (Vec<D>, Vec<usize>, Vec<i64>, usize);
 
 /// The sample less the deals the strategies as they stand leave open inside the tape — the
 /// variant's held edits over them and nothing else moved, completed as every point is
@@ -118,7 +126,7 @@ pub(super) fn closable_at_base(
     bases: &Bases<'_>,
     params: &SearchParams<'_>,
     deps: &super::deps::Dependents,
-) -> (Vec<PreparedDeal>, Vec<usize>, Vec<i64>, usize) {
+) -> Closable {
     let base_for = |held: &HashMap<String, String>| {
         let point = deps.complete(&Point::new(), &bases.owns, held, params.defaults);
         bases.params(
@@ -130,27 +138,46 @@ pub(super) fn closable_at_base(
         )
     };
     let base = base_for(params.held);
-    let mut kept = Vec::with_capacity(deals.len());
-    let mut of_kept = Vec::with_capacity(deals.len());
-    let mut left_open = Vec::new();
     let as_is = (!params.held.is_empty()).then(|| {
         let empty_held = HashMap::new();
         let base = base_for(&empty_held);
         results(deals, &bases.of_deal, &base, None)
     });
-    let mut left_open_by_held = 0;
-    for (i, ((result, deal), &base_of)) in results(deals, &bases.of_deal, &base, None)
-        .into_iter()
-        .zip(deals)
-        .zip(&bases.of_deal)
-        .enumerate()
-    {
-        if result.left_open {
-            left_open.push(deal.deal.report_uid);
-            if as_is
+    let at_base = results(deals, &bases.of_deal, &base, None);
+    split_open(
+        deals,
+        bases,
+        |i| at_base[i].left_open,
+        |i| {
+            as_is
                 .as_ref()
-                .is_some_and(|results| results[i].result.is_some())
-            {
+                .is_some_and(|as_is| as_is[i].result.is_some())
+        },
+    )
+}
+
+/// The split of [`closable_at_base`] over results already at hand.
+///
+/// Args:
+///     deals: The sample.
+///     bases: The sample's bases.
+///     left_open_at: Whether the deal of this index is left open under the held edits.
+///     closed_as_is: Whether it is closed without them; asked of an open one alone, and `false`
+///         with nothing held.
+pub(in crate::ticks) fn split_open<D: SampleItem>(
+    deals: &[D],
+    bases: &Bases<'_>,
+    left_open_at: impl Fn(usize) -> bool,
+    closed_as_is: impl Fn(usize) -> bool,
+) -> Closable<D> {
+    let mut kept = Vec::with_capacity(deals.len());
+    let mut of_kept = Vec::with_capacity(deals.len());
+    let mut left_open = Vec::new();
+    let mut left_open_by_held = 0;
+    for (i, (deal, &base_of)) in deals.iter().zip(&bases.of_deal).enumerate() {
+        if left_open_at(i) {
+            left_open.push(deal.id());
+            if closed_as_is(i) {
                 left_open_by_held += 1;
             }
         } else {

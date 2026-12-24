@@ -3,11 +3,15 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use super::super::axis::TicksAxis;
 use super::super::state::{NowValue, SearchStop, TicksData, TicksState};
-use super::{Against, SummaryModel, Unchecked, Verdict, Why, WriteConfirm, verdict_of};
+use super::{
+    Against, SummaryModel, Unchecked, Verdict, Why, WriteConfirm, is_verdict_pinned, verdict_of,
+};
 use crate::analytics::tuner::shared::{InlineWrite, SaveAuthority, SaveTarget};
 use moon_core::db::metrics::Tally;
-use moon_core::db::tuner::ticks::search::{MIN_HOLDOUT, SearchResult};
+use moon_core::db::tuner::ticks::batch_search::{Checks, FieldNeighbours, Gain, Neighbour};
+use moon_core::db::tuner::ticks::search::{MIN_HOLDOUT, SearchResult, VariantScore};
 
 /// Publishing stage-B rows must not turn an unanswered tape read into a zero-sample refusal.
 #[test]
@@ -720,7 +724,7 @@ fn the_write_reread_is_deferred_and_run_at_landing() {
         .split_once("fn poll_ticks_search")
         .expect("completion boundary")
         .0;
-    assert!(landing.contains("if this.ticks.reread_pending {"));
+    assert!(landing.contains("if this.ticks[axis].reread_pending {"));
 }
 
 /// A search a reload or a scope change cut short says so on the card, with the column empty,
@@ -942,7 +946,7 @@ fn a_re_replay_of_the_same_scope_keeps_the_gate_and_flags_the_consent() {
         .nth(1)
         .and_then(|tail| tail.split("\n    }").next())
         .expect("the consent's warning list");
-    assert!(warns.contains("if self.ticks.rows_unjudged()"));
+    assert!(warns.contains("if self.ticks[axis].rows_unjudged()"));
 }
 
 /// The reason the gate exists: after the selection changes, the card still shows the previous
@@ -1043,7 +1047,7 @@ fn the_consent_judges_the_current_variant_while_the_card_reloads() {
         .nth(1)
         .and_then(|tail| tail.split("\n    }").next())
         .expect("the write's entry point");
-    assert!(begin.contains("consent_verdict(&self.ticks, &model)"));
+    assert!(begin.contains("consent_verdict(&self.ticks[axis], &model)"));
     assert!(!begin.contains("model.verdict"));
 }
 
@@ -1126,4 +1130,156 @@ fn recount_on_request_is_persisted_with_the_axis() {
     let mut back = TicksState::default();
     back.restore(&saved);
     assert!(back.manual_refresh);
+}
+
+/// A gain of `total` whose best trade made `best`.
+fn gain(total: f64, best: f64) -> Gain {
+    Gain {
+        total,
+        best,
+        unknown: 0,
+    }
+}
+
+/// The held-back score of a value beside the answer.
+fn step(profit: f64) -> Option<Neighbour> {
+    let score = VariantScore {
+        tally: tally(9, profit),
+        ..VariantScore::default()
+    };
+    Some(Neighbour {
+        value: "1".into(),
+        train: score.clone(),
+        holdout: Some(score),
+    })
+}
+
+/// Checks of an answer over [`result`], whose current settings made 4.0 on the held-back trades.
+fn checks(best: f64, below: Option<Neighbour>, above: Option<Neighbour>) -> Checks {
+    Checks {
+        train: gain(5.0, 1.0),
+        holdout: Some(gain(4.0, best)),
+        neighbours: vec![FieldNeighbours {
+            key: "TakeProfit".into(),
+            value: "1.5".into(),
+            below,
+            above,
+        }],
+    }
+}
+
+/// An advice to apply stands only when the gain outlives its best trade on both slices and the
+/// values beside the answer hold on the held-back trades; the model's search, which has no such
+/// checks, is judged as before.
+///
+/// Mutation: check the gain over all the trades alone, and the second case applies.
+#[test]
+fn an_answer_that_rests_on_one_trade_or_one_value_is_not_advised() {
+    let r = result();
+    let verdict =
+        |checks: Option<Checks>| super::checked_verdict(Verdict::Apply, Some(&r), checks.as_ref());
+    assert_eq!(verdict(None), Verdict::Apply);
+    assert_eq!(
+        verdict(Some(checks(1.0, step(4.0), step(9.0)))),
+        Verdict::Apply
+    );
+    assert_eq!(
+        verdict(Some(checks(4.0, step(4.0), step(9.0)))),
+        Verdict::DontApply(Why::OneTrade)
+    );
+    assert_eq!(
+        verdict(Some(checks(1.0, step(3.9), step(9.0)))),
+        Verdict::DontApply(Why::Neighbours { n: 1 })
+    );
+    assert_eq!(
+        verdict(Some(checks(1.0, None, step(9.0)))),
+        Verdict::Unchecked(Unchecked::RangeEnd)
+    );
+    let refused = Verdict::DontApply(Why::NoGain);
+    let kept = super::checked_verdict(refused.clone(), Some(&r), Some(&checks(1.0, None, None)));
+    assert_eq!(kept, refused);
+}
+
+/// Both checks are on the card with their marks, whatever the verdict says; a hand edit takes
+/// them off with the answer they are about.
+#[test]
+fn the_card_shows_both_checks_of_the_answer_in_the_column() {
+    let _locale = crate::test_locale::force("en");
+    let mut state = TicksState::default();
+    state.land_result(result(), Some(checks(4.0, None, step(9.0))), 0, None);
+    let model = SummaryModel::from_state(&state, String::new(), false);
+    let marks: Vec<_> = model.checks.iter().map(|row| row.passed).collect();
+    assert_eq!(marks, [Some(false), None]);
+    state.set_variant("SellPrice", "2".into());
+    assert!(
+        SummaryModel::from_state(&state, String::new(), false)
+            .checks
+            .is_empty()
+    );
+}
+
+/// Tapes went under a search: its variants were run over different ones, so whatever its figures
+/// say it advises nothing, and says how many went.
+///
+/// Mutation: land it as any answer, and a variant that lost fewer losing tapes is told to be
+/// applied.
+#[test]
+fn an_answer_that_lost_tapes_advises_nothing() {
+    let _locale = crate::test_locale::force("en");
+    let mut state = TicksState::new(TicksAxis::Backtest);
+    let verdict = |state: &TicksState| super::state_verdict(state, None, None);
+    state.land_result(result(), None, 0, None);
+    let whole = verdict(&state);
+    assert!(!matches!(whole, Verdict::Unchecked(Unchecked::Lost(_))));
+    state.land_result(result(), None, 3, None);
+    let lost = verdict(&state);
+    assert_eq!(lost, Verdict::Unchecked(Unchecked::Lost(3)));
+    let said = super::sentence(state.axis, &lost, 0, 0, 0);
+    assert!(said.contains('3'), "{said}");
+}
+
+/// Candles came to a search's tapes after it: whatever its figures say it advises nothing and says
+/// why, and the same answer over tapes that got none is judged as any other.
+///
+/// Mutation: leave the answer as it landed, and V1 is offered for saving as proven over candles
+/// nobody looked at.
+#[test]
+fn an_answer_found_on_other_candles_advises_nothing() {
+    let _locale = crate::test_locale::force("en");
+    let mut state = TicksState::new(TicksAxis::Backtest);
+    let sample = crate::analytics::tuner::ticks::tapes::Sample::outdated(&mut state.tapes);
+    let now = state.tapes.sample();
+    let verdict = |state: &TicksState| super::state_verdict(state, None, None);
+    state.land_result(result(), None, 0, Some(now));
+    assert_ne!(verdict(&state), Verdict::Unchecked(Unchecked::OldCandles));
+    state.land_result(result(), None, 0, Some(sample));
+    let old = verdict(&state);
+    assert_eq!(old, Verdict::Unchecked(Unchecked::OldCandles));
+    let said = super::sentence(state.axis, &old, 0, 0, 0);
+    assert!(said.contains("5m candles"), "{said}");
+    // Nothing of a finished search keeps "Count" from being pressed.
+    assert!(state.search_available());
+}
+
+/// The verdict of a finished search stands above the fields whatever is typed into V1, for a line
+/// that came or went would move the field under the caret (issue #1342). Only a search brings it.
+///
+/// Mutation: pin it by the answer or the refusal on hand, and a keystroke drops it.
+#[test]
+fn a_typed_value_never_takes_the_verdict_off_the_fields() {
+    crate::test_locale::warm();
+    let mut state = TicksState::new(TicksAxis::Backtest);
+    state.set_variant("StopLoss", "-3".into());
+    assert!(!is_verdict_pinned(&state));
+    state.refuse_search("nothing ticked".into());
+    assert!(is_verdict_pinned(&state));
+    for typed in ["-2", "", "-1"] {
+        state.set_variant("StopLoss", typed.into());
+        assert!(is_verdict_pinned(&state), "typed {typed:?}");
+    }
+    state.invalidate();
+    assert!(!is_verdict_pinned(&state));
+    let mut model = TicksState::default();
+    model.refuse_search("nothing ticked".into());
+    assert!(!is_verdict_pinned(&model));
 }

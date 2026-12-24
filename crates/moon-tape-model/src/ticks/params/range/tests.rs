@@ -2,9 +2,40 @@
 
 use std::collections::HashMap;
 
+use super::super::TICK_PARAMS;
 use super::*;
 use crate::strategy_deps::FieldDeps;
 use crate::ticks::params::live::LiveStrategy;
+
+/// The number fields of the model's table, each once.
+fn numbers() -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for field in TICK_PARAMS.iter().filter(|f| f.kind == ParamKind::Num) {
+        if !out.contains(&field.key) {
+            out.push(field.key);
+        }
+    }
+    out
+}
+
+/// A field the table does not know, off a live schema, has a population like any other: its
+/// automatic range must not stand on the selected strategy alone.
+///
+/// Mutation: count the table's fields whatever the caller asks for.
+#[test]
+fn the_population_counts_the_fields_it_is_asked_for() {
+    let live = [
+        live("PumpsDetection", &[("PumpVolume", "12")]),
+        live("PumpsDetection", &[("PumpVolume", "30")]),
+    ];
+    let population = Population::of(
+        &live,
+        &["PumpVolume"],
+        &HashMap::new(),
+        &FieldDeps::default(),
+    );
+    assert_eq!(population.values(&[], "PumpVolume"), [12.0, 30.0]);
+}
 
 /// Threshold grids must offer relative movement around either sign and tenths near zero.
 #[test]
@@ -24,7 +55,7 @@ fn custom_ema_slot_grid_centres_on_current() {
         "PumpsDetection",
         &[("SellByCustomEMA", "EMA(60,1)>0.25 AND EMA(5,1)<888")],
     )];
-    let population = Population::of(&live, &HashMap::new(), &FieldDeps::bundled());
+    let population = Population::of(&live, &numbers(), &HashMap::new(), &FieldDeps::bundled());
     assert_eq!(population.values(&[], "SellByCustomEMA#1"), [0.25]);
     assert!(population.values(&[], "SellByCustomEMA#2").is_empty());
 }
@@ -90,7 +121,7 @@ fn a_field_few_strategies_set_is_ranged_over_those_that_set_it() {
         .collect();
     strategies.extend((0..1000).map(|_| live("MoonShot", &[])));
     let defaults = HashMap::from([("mshotadd24hdelta".to_string(), 0.0)]);
-    let population = Population::of(&strategies, &defaults, &FieldDeps::bundled());
+    let population = Population::of(&strategies, &numbers(), &defaults, &FieldDeps::bundled());
     let values = population.values(&["MoonShot".to_string()], "MShotAdd24hDelta");
     assert_eq!(values.len(), 57, "only the strategies that set it");
     let s = field_span(&values, Some(0.0), &[]).expect("a span");
@@ -109,7 +140,12 @@ fn a_value_behind_a_switch_that_is_off_is_not_counted() {
         // No switch in the dump: the model's fallback, on.
         live("MoonShot", &[("StopLoss", "-1")]),
     ];
-    let population = Population::of(&strategies, &HashMap::new(), &FieldDeps::bundled());
+    let population = Population::of(
+        &strategies,
+        &numbers(),
+        &HashMap::new(),
+        &FieldDeps::bundled(),
+    );
     let mut values = population.values(&[], "StopLoss");
     values.sort_by(f64::total_cmp);
     assert_eq!(values, vec![-3.0, -1.0]);
@@ -123,7 +159,12 @@ fn a_kind_with_few_values_takes_every_kind() {
         .map(|i| live("MoonShot", &[("SellPrice", &format!("{}", 1 + i % 3))]))
         .collect();
     strategies.push(live("Drops", &[("SellPrice", "9")]));
-    let population = Population::of(&strategies, &HashMap::new(), &FieldDeps::bundled());
+    let population = Population::of(
+        &strategies,
+        &numbers(),
+        &HashMap::new(),
+        &FieldDeps::bundled(),
+    );
     assert_eq!(
         population
             .values(&["MoonShot".to_string()], "SellPrice")
@@ -415,8 +456,9 @@ fn one_value_everywhere_is_a_one_point_grid() {
 fn every_number_knob_is_ranged_off_strategies_that_set_it() {
     let strategies: Vec<LiveStrategy> = (0..25)
         .map(|i| {
-            let values: Vec<(String, String)> = number_fields()
-                .map(|f| (f.key.to_string(), format!("{}", 1 + i % 5)))
+            let values: Vec<(String, String)> = numbers()
+                .into_iter()
+                .map(|key| (key.to_string(), format!("{}", 1 + i % 5)))
                 .chain(
                     [
                         "UseStopLoss",
@@ -436,12 +478,17 @@ fn every_number_knob_is_ranged_off_strategies_that_set_it() {
             live("MoonShot", &borrowed)
         })
         .collect();
-    let population = Population::of(&strategies, &HashMap::new(), &FieldDeps::bundled());
-    for field in number_fields() {
-        let values = population.values(&["MoonShot".to_string()], field.key);
+    let population = Population::of(
+        &strategies,
+        &numbers(),
+        &HashMap::new(),
+        &FieldDeps::bundled(),
+    );
+    for key in numbers() {
+        let values = population.values(&["MoonShot".to_string()], key);
         let s = field_span(&values, None, &[]);
         let points = resolve(s.as_ref(), &TickRange::default(), false, DEFAULT_STEPS).points;
-        assert!(points.len() >= 2, "{}: {points:?}", field.key);
+        assert!(points.len() >= 2, "{}: {points:?}", key);
     }
 }
 

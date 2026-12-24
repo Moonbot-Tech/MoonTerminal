@@ -44,6 +44,7 @@ pub(in crate::analytics::tuner) use summary::readiness_refusal;
 pub(in crate::analytics::tuner) use tape::{PackedTape, PendingDeal, prepare_sample};
 
 mod accuracy;
+pub(in crate::analytics) mod axis;
 pub(super) mod cfg;
 pub(in crate::analytics::tuner) mod columns;
 mod delta_summary;
@@ -69,6 +70,7 @@ pub(in crate::analytics) mod state;
 mod summary;
 pub(in crate::analytics) mod tail;
 mod tape;
+pub(crate) mod tapes;
 mod trade_pane;
 mod unmodelled;
 mod variants;
@@ -562,6 +564,8 @@ impl AnalyticsView {
             p,
             cx,
             KpiOpts {
+                without_best: Vec::new(),
+                help: None,
                 title: Some((t!("analytics.tuner.kpi_title").to_string(), scope)),
                 sample_note: self.ticks.data.data().map(|d| {
                     let coverage = sample::caption(set_n, d.all.n, self.ticks.tape_reading);
@@ -574,8 +578,15 @@ impl AnalyticsView {
                     }
                 }),
                 rows: KpiRows::Plain,
-                unclosed: (self.ticks.var_open > 0)
-                    .then_some((self.ticks.var_open, self.ticks.var_open_profit)),
+                unclosed: if self.ticks.var_open > 0 {
+                    vec![
+                        None,
+                        Some((self.ticks.var_open, self.ticks.var_open_profit)),
+                    ]
+                } else {
+                    Vec::new()
+                },
+                worst: Vec::new(),
             },
         )
     }

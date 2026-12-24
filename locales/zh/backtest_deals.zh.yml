@@ -1,0 +1,10 @@
+_version: 1
+# The trades beside the chart of the tuner's Backtest page: the list, its switches, the legend.
+backtest_deals.title: "交易"
+backtest_deals.date: "日期"
+backtest_deals.only_kind: "仅 %{kind}"
+backtest_deals.only_kinds: "仅所选类型"
+backtest_deals.filtered: "其他类型的交易已隐藏：%{n}。"
+backtest_deals.hide: "从图表和时间条上移除"
+backtest_deals.show: "重新显示在图表和时间条上"
+backtest_deals.period_back: "返回图表之前的位置"

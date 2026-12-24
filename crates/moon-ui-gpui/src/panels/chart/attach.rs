@@ -145,6 +145,55 @@ impl ChartPanel {
         self.view_dirty = true;
     }
 
+    /// The absolute interval on this panel's plot, Unix milliseconds: what is drawn, or what a
+    /// framing request is about to show. `None` before the panel has either.
+    pub(crate) fn shown_time_range(&self) -> Option<(f64, f64)> {
+        let plot = self.local_plot_rect(0)?;
+        self.chart
+            .with_container(|container| container.pane(0)?.view.shown_range(plot.w))
+    }
+
+    /// The price window `(centre, range)` the reader drew the plot to by hand; `None` while the
+    /// scale is what fits it.
+    pub(crate) fn price_window_by_hand(&self) -> Option<(f32, f32)> {
+        self.chart
+            .with_container(|container| container.pane(0).map(|pane| pane.view.manual_price))
+            .filter(|&by_hand| by_hand)
+            .and_then(|_| self.y_window())
+    }
+
+    /// Where this panel's plot is, in window pixels; `None` before it was drawn.
+    pub(crate) fn plot_in_window(&self) -> Option<Bounds<Pixels>> {
+        let plot = self.local_plot_rect(0)?;
+        let (origin, scale, zoom) = self.chart_origin_logical()?;
+        // From the slot's own device pixels to the chart's logical ones, and on to the window's.
+        let to = |at: f32, from: f32| px((from + at / scale) / zoom);
+        Some(Bounds::new(
+            point(to(plot.x, origin.0), to(plot.y, origin.1)),
+            size(px(plot.w / scale / zoom), px(plot.h / scale / zoom)),
+        ))
+    }
+
+    /// Move the time origin under the plot when the plot has gone too far from it to be drawn
+    /// evenly ([`moon_chart::view::ChartView::epoch_too_far`]). A frozen viewer over a long period
+    /// is walked from one end to the other and zoomed to seconds at each.
+    pub(crate) fn keep_epoch_near(&mut self, cx: &mut Context<Self>) {
+        let Some(plot) = self.local_plot_rect(0) else {
+            return;
+        };
+        let epoch_ms = self.chart.with_container(|container| {
+            let view = &container.pane(0)?.view;
+            let (from_ms, to_ms) = view.shown_range(plot.w)?;
+            view.epoch_too_far(plot.w)
+                .then(|| ((from_ms + to_ms) / 2.0).round())
+        });
+        if let Some(epoch_ms) = epoch_ms {
+            self.chart.set_epoch(epoch_ms);
+            self.view_dirty = true;
+            cx.notify();
+        }
+    }
+
     /// Release every live market reference this panel took, without dropping the panel.
     ///
     /// The trade window calls this when it closes: a frozen viewer must not leave the application

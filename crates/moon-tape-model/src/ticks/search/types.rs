@@ -1,6 +1,7 @@
 //! types items for tick searches.
 
 use super::*;
+use crate::ticks::DealKey;
 
 /// Passes of coordinate descent one restart may take before it is called converged, when the
 /// caller does not say ([`SearchParams::max_passes`]).
@@ -27,6 +28,113 @@ pub struct PreparedDeal {
     /// one strategy; empty when the strategy could not be read, and then every field reads as
     /// default.
     pub own: Arc<HashMap<String, String>>,
+}
+
+/// One item of a search's sample: the points are priced on it, and it is what the sample is cut by.
+/// A real trade ([`PreparedDeal`]) is one, and makes one trade under a point or none; a stretch of
+/// tape is one for an outside engine, and may make several.
+pub trait SampleItem: Clone + Send + Sync {
+    /// What tells one item of a sample from another.
+    type Key: Clone + Eq + std::hash::Hash + Send + Sync;
+
+    fn key(&self) -> Self::Key;
+
+    /// Every value of the strategy it is run under, as [`PreparedDeal::own`].
+    fn own(&self) -> &Arc<HashMap<String, String>>;
+
+    /// When it is over, Unix ms: a sample is in this order, and its latest items are held back.
+    fn over_ms(&self) -> i64;
+
+    /// The earliest moment a run of it trades or decides on.
+    fn reads_from(&self) -> i64;
+
+    /// The latest moment a run of it can read.
+    fn reads_to(&self) -> i64;
+
+    /// Its number, for the log.
+    fn id(&self) -> i64;
+
+    /// The corridor its entry was really made with and the deltas along its order, where it has
+    /// one to keep ([`SearchParams::keep_corridor`]).
+    fn own_corridor(&self) -> Option<(MshotParams, Vec<Deltas>)> {
+        None
+    }
+
+    /// What the items made in life: what an answer's risk is held to, and what it is compared with
+    /// where the strategies' own replay is no account of them. `None` for items nobody traded:
+    /// the strategies as they stand under the same engine are all there is.
+    fn fact(_items: &[Self]) -> Option<Tally> {
+        None
+    }
+
+    /// The tally of the strategies as they stand, when `scored` is a whole account of `items` of
+    /// them.
+    fn account(scored: VariantScore, items: usize) -> Option<Tally>;
+
+    /// The fewest trades an answer fitted on `items` items must make when the caller does not say
+    /// ([`SearchParams::min_n`]).
+    ///
+    /// Args:
+    ///     items: The items it is fitted on.
+    ///     base: What the strategies as they stand make on them, when known.
+    fn least_trades(items: usize, base: Option<&Tally>) -> i64;
+}
+
+impl SampleItem for PreparedDeal {
+    type Key = DealKey;
+
+    fn key(&self) -> DealKey {
+        self.deal.key()
+    }
+
+    fn own(&self) -> &Arc<HashMap<String, String>> {
+        &self.own
+    }
+
+    fn over_ms(&self) -> i64 {
+        self.deal.close_ms
+    }
+
+    /// Its first print or the start of its delta evaluation. Earlier look-back history (SellLevel
+    /// bars) is deliberately not counted: it was known at decision time.
+    fn reads_from(&self) -> i64 {
+        self.ticks
+            .first()
+            .map_or(i64::MAX, |tick| tick.time_ms.floor() as i64)
+            .min(super::super::deltas::eval_span(&self.deal).0)
+    }
+
+    /// Quiet held coverage past its close included.
+    fn reads_to(&self) -> i64 {
+        self.deal.close_ms.saturating_add(self.trail_ms.max(0)).max(
+            self.ticks
+                .last()
+                .map_or(i64::MIN, |tick| tick.time_ms.ceil() as i64),
+        )
+    }
+
+    fn id(&self) -> i64 {
+        self.deal.report_uid
+    }
+
+    fn own_corridor(&self) -> Option<(MshotParams, Vec<Deltas>)> {
+        match &self.deal.own_entry {
+            Some(EntryParams::MoonShot(own)) => Some((own.clone(), self.deal.entry_deltas())),
+            _ => None,
+        }
+    }
+
+    fn fact(items: &[Self]) -> Option<Tally> {
+        Some(fact_tally(items))
+    }
+
+    fn account(scored: VariantScore, items: usize) -> Option<Tally> {
+        scoring::whole_replay(scored, items)
+    }
+
+    fn least_trades(items: usize, _base: Option<&Tally>) -> i64 {
+        default_min_n(items)
+    }
 }
 
 impl PreparedDeal {
@@ -67,7 +175,8 @@ pub struct SearchParams<'a> {
     pub grids: &'a Grids,
     /// Restart count, at least 1.
     pub restarts: usize,
-    /// Minimum trades a point must keep, or half the train deals.
+    /// Minimum trades a point must keep; `None` for what the sample's items ask
+    /// ([`SampleItem::least_trades`]): half the train deals of real trades.
     pub min_n: Option<i64>,
     /// Base seed of the restarts; `None` draws one from the clock.
     pub seed: Option<u64>,
@@ -166,7 +275,7 @@ pub struct SearchStats {
     /// (`tally::nearer_at_base`).
     pub nearer_corridor: usize,
     /// Entry points scored by a whole search of the exit under them — a search of both groups
-    /// ([`nested`]); zero for a search of one.
+    /// ([`nested`]); zero for a search of one, and for one that walks both groups together.
     pub entry_points: usize,
     /// Points scored on the entry fills of a point scored before ([`fills`]), whether their exit
     /// was replayed or its folded result was read from the memo.
@@ -195,12 +304,14 @@ pub struct SearchResult {
     /// What they achieve on the deals held back, when any were.
     pub holdout: Option<Tally>,
     /// How many of the deals held back the answer bought and left open inside the tape — none
-    /// may be among the deals it was fitted on; the holdout is only scored, so it says them.
+    /// may be among the deals it was fitted on; the holdout is only scored, so it says them. A
+    /// search over an outside engine counts here too the deals the engine had no answer for.
     pub holdout_open: usize,
     /// What the `holdout_open` deals would make closed at the last print of their tapes
     /// ([`VariantScore::open_profit`]) — an estimate beside `holdout`, never part of it.
     pub holdout_open_profit: f64,
-    /// The fact over the deals the search was fitted on ([`fact_tally`]).
+    /// The fact over the deals the search was fitted on ([`SampleItem::fact`]); over items nobody
+    /// traded, [`Self::base_train`].
     pub fact_train: Tally,
     /// The strategies as they stand — no held edit over them, no field moved — replayed by the
     /// same model over the deals the search was fitted on: what a write of the answer replaces.

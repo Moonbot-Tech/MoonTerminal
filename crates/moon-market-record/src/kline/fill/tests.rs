@@ -182,12 +182,12 @@ fn in_flight_follows_each_key_to_its_last_settle() {
     let host = KlineRoute::BinanceUsdM.host();
     let mine = ("4:00000000".to_string(), "BTCUSDT".to_string(), 60);
     let other = ("4:00000000".to_string(), "ETHUSDT".to_string(), 60);
-    state.enqueue(host, &mine);
-    state.enqueue(host, &mine);
-    state.enqueue(host, &other);
-    state.release(host, &mine);
+    state.enqueue(host, &mine, (0, 1));
+    state.enqueue(host, &mine, (1, 2));
+    state.enqueue(host, &other, (0, 1));
+    state.release(host, &mine, (1, 2));
     assert!(state.in_flight.contains_key(&mine), "one window still out");
-    state.release(host, &mine);
+    state.release(host, &mine, (0, 1));
     assert!(!state.in_flight.contains_key(&mine));
     assert!(state.in_flight.contains_key(&other));
     assert_eq!(state.queued[host], 1);
@@ -358,6 +358,74 @@ fn a_given_up_window_is_asked_again_after_the_wait() {
     assert_eq!(bench.ask(BTC), (0, true));
     // The attempts are the worker's: a hand-over never adds one.
     assert_eq!((job.attempt, MAX_ATTEMPTS), (0, 3));
+}
+
+/// What background work takes back before a worker is on it, queued or waiting for another attempt,
+/// can be asked for again at once, but for the part that was answered; a chart's own request and
+/// another market's stay.
+///
+/// Breakage: a download that was stopped goes on asking for minutes, or leaves holes nobody can ask
+/// for until the terminal is restarted.
+#[test]
+fn a_request_taken_back_is_not_sent_and_may_be_asked_again() {
+    let bench = Bench::new();
+    let take_back = |market: &str| {
+        let pieces = [(bench.window.from_ms, bench.window.to_ms)];
+        (bench.service).withdraw("4:00000000", Bench::venue(), market, 60, &pieces)
+    };
+    let left_to = bench.window.from_ms + 100 * 60 * MIN;
+    for market in [BTC, "ETHUSDT", "ACEUSDT"] {
+        assert_eq!(bench.ask(market), (1, false));
+    }
+    let retry = Job {
+        left_to,
+        ..bench.job().expect("BTC's")
+    };
+    let later = Instant::now() + RETRY_AFTER;
+    bench.lane.lock().waiting.push((later, retry));
+    assert_eq!(bench.open("ACEUSDT", bench.window), 0, "moved up");
+    assert!(take_back(BTC));
+    assert!(!take_back("ACEUSDT"));
+    assert!(bench.lane.lock().waiting.is_empty());
+    let left: Vec<_> = std::iter::from_fn(|| bench.job()).collect();
+    let left: Vec<&str> = left.iter().map(|job| &*job.market).collect();
+    assert_eq!(left, ["ACEUSDT", "ETHUSDT"]);
+    assert!(!bench.service.in_flight("4:00000000", BTC, 60));
+    assert_eq!(bench.ask(BTC), (1, false));
+    let asked = bench.job().expect("the rest").asked;
+    assert_eq!(asked, (bench.window.from_ms, left_to));
+}
+
+/// A caller takes back its own jobs and no others: what somebody else had queued inside its window
+/// stays, and is still on its way.
+///
+/// Breakage: a download that is stopped takes the Screener's top-up with it, which gives the coin up
+/// for the session.
+#[test]
+fn what_another_asker_queued_is_not_taken_back() {
+    let bench = Bench::new();
+    let (key, venue) = ("4:00000000", Bench::venue());
+    let hour = 60 * MIN;
+    let (from, to) = (bench.window.from_ms, bench.window.to_ms);
+    let inner = FillWindow {
+        from_ms: from + 50 * hour,
+        to_ms: from + 100 * hour,
+        ..bench.window
+    };
+    let of =
+        |window| (bench.service).request_pieces(&bench.cache, key, venue, BTC, window, BACKGROUND);
+    let theirs = of(inner);
+    let mine = of(bench.window);
+    assert_eq!(mine, [(inner.to_ms, to), (from, inner.from_ms)]);
+    // One of mine is answered and the other waits: with that one back nothing of mine is out.
+    let answered = (bench.lane).take_back(|job| job.asked == mine[0]);
+    bench.service.settle(&answered[0], Settle::Answered);
+    assert!((bench.service).withdraw(key, venue, BTC, 60, &mine));
+    let left: Vec<_> = std::iter::from_fn(|| bench.job())
+        .map(|job| job.asked)
+        .collect();
+    assert_eq!(left, theirs);
+    assert!(bench.service.in_flight(key, BTC, 60));
 }
 
 /// A venue without a public route, or a window it keeps nothing of, leaves nothing to wait for.

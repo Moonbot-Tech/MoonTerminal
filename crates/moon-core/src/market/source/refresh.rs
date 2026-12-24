@@ -121,9 +121,11 @@ impl MarketDataSource {
     /// Open the local kline cache in `klines.sqlite`.
     ///
     /// Called once at startup. Charts retain their previous behavior when this optional cache is
-    /// not initialized.
+    /// not initialized. Its candles outlive their retention where a tape needs them
+    /// (`market::keep`).
     pub fn init_kline_cache(&self, path: std::path::PathBuf) {
-        let cache = crate::market::kline_cache::KlineCache::open(path);
+        let tapes = crate::market::keep::TAPES_HELD;
+        let cache = crate::market::kline_cache::KlineCache::open_beside(path, tapes);
         let opened = cache.is_some();
         {
             let mut inner = self.inner.write().expect("market source poisoned");

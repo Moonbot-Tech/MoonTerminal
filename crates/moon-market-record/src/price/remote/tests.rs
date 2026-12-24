@@ -341,6 +341,7 @@ fn price_pull_watermark_only_clips_the_running_database() {
             tail_ms: 0,
         },
         retention_edge_ms: |_| None,
+        tapes: || Ok(crate::ids::KeepMap::new()),
     };
     let writer = Writer::default();
     writer.start(config).unwrap();

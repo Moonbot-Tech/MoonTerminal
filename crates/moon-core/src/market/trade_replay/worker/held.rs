@@ -1,5 +1,6 @@
 //! Held tick coverage, hydration and answers.
 
+use super::trade_cache::TradeCache;
 use super::*;
 use moon_market_record::units;
 
@@ -160,7 +161,7 @@ fn hydrate_into(
             Some(spans) => {
                 if let Some(answer) = answer.as_deref_mut() {
                     for span in &spans {
-                        answer.insert(
+                        answer.insert_uncapped(
                             key.clone(),
                             span.from_ms,
                             span.to_ms,
@@ -186,18 +187,45 @@ fn hydrate_into(
 ///     query: The stretches asked for.
 pub(super) fn held_answer(tiles: &Mutex<TickTileStore>, query: &TickQuery) -> TickAnswer {
     let key: TileKey = (query.exchange_key.clone(), query.market.clone());
-    match super::trade_cache::handle() {
+    held_by(
+        tiles,
+        &key,
+        &query.spans,
+        query.tick_value,
+        TradeCache::read,
+    )
+}
+
+/// [`held_answer`] for a caller that waits for the file however long it is busy.
+pub(super) fn held_answer_waiting(
+    tiles: &Mutex<TickTileStore>,
+    key: &TileKey,
+    spans: &Coverage,
+    value: venue_caps::TickValue,
+) -> TickAnswer {
+    held_by(tiles, key, spans, value, TradeCache::read_waiting)
+}
+
+/// The answer over the stretches, the file asked by `read`.
+fn held_by(
+    tiles: &Mutex<TickTileStore>,
+    key: &TileKey,
+    spans: &Coverage,
+    value: venue_caps::TickValue,
+    read: impl Fn(&TradeCache, &str, &str, i64, i64) -> Option<Vec<trade_cache::StoredSpan>>,
+) -> TickAnswer {
+    match trade_cache::handle() {
         Some(cache) => answer_with(
             tiles,
-            &key,
-            &query.spans,
-            query.tick_value,
-            || trade_cache::market_revision(&key),
-            |from, to| cache.read(&key.0, &key.1, from, to),
+            key,
+            spans,
+            value,
+            || trade_cache::market_revision(key),
+            |from, to| read(&cache, &key.0, &key.1, from, to),
         ),
         None => {
-            let mirror = lock_tiles(tiles).snapshot(&key, &query.spans);
-            compose_answer(&mirror, &key, &query.spans, query.tick_value, true)
+            let mirror = lock_tiles(tiles).snapshot(key, spans);
+            compose_answer(&mirror, key, spans, value, true)
         }
     }
 }

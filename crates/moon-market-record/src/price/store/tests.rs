@@ -154,6 +154,104 @@ fn an_unreadable_segment_breaks_the_stretch() {
     assert_eq!(bounds, vec![(1_000, 1_999), (3_000, 3_999)]);
 }
 
+/// [`Store::trim`] on a host without tapes.
+fn trim(store: &mut Store, edge_ms: Option<i64>, max_bytes: u64) -> rusqlite::Result<usize> {
+    store.trim(edge_ms, max_bytes, &mut sparing(|| Ok(KeepMap::new())), 0)
+}
+
+fn sparing(tapes: crate::store::trade::SavedStretches) -> Spared {
+    let words = crate::store::trade::Words {
+        target: "test",
+        file: "prices",
+        owner: "tapes held",
+    };
+    Spared::of(tapes, words)
+}
+
+/// The ceiling leaves what a run over a held tape reads, in any currency group, and the last two
+/// days; the rest goes even though it is not enough. Tapes that cannot be read leave everything.
+///
+/// Breakage: a disk under its reserve taking the ticker of tapes that are kept, a segment filed
+/// under `|USDC` not found by the tape's own key, or the prices of a trade that closed an hour ago
+/// going first because all the older ones are spared.
+#[test]
+fn the_ceiling_leaves_the_prices_of_held_tapes() {
+    const NOW: i64 = 10 * 86_400_000;
+    // The tape is heard of a second after it: of the segment that starts at 6 000, one sample.
+    fn tape() -> anyhow::Result<KeepMap> {
+        let key = ("ex:00000000".to_owned(), "XUSDT".to_owned());
+        Ok(KeepMap::from([(key, Coverage::one((2_500, 5_000)))]))
+    }
+    let filled = || {
+        let mut store = Store::in_memory().unwrap();
+        let mut grouped = segment(3_000, 3_999, &[(3_000, 1.0)]);
+        grouped.exchange.push_str("|USDC");
+        let other = Filed {
+            market: "YUSDT".to_owned(),
+            ..segment(3_000, 3_999, &[(3_000, 1.0)])
+        };
+        store
+            .write(&[
+                segment(1_000, 1_999, &[(1_000, 1.0)]),
+                segment(2_000, 2_999, &[(2_000, 1.0)]),
+                grouped,
+                other,
+                segment(6_000, 6_999, &[(6_000, 1.0)]),
+                segment(7_000, 7_999, &[(7_000, 1.0)]),
+                segment(NOW - 3_600_000, NOW - 3_599_001, &[(NOW - 3_600_000, 1.0)]),
+            ])
+            .unwrap();
+        store
+    };
+    let held = |store: &Store, market: &str| -> Vec<i64> {
+        let all = market_bounds(store.conn(), "ex:00000000", market, 0, i64::MAX).unwrap();
+        let mut starts: Vec<i64> = all.into_iter().map(|(from, _)| from).collect();
+        starts.sort();
+        starts
+    };
+    let mut store = filled();
+    assert_eq!(store.trim(None, 0, &mut sparing(tape), NOW).unwrap(), 3);
+    assert_eq!(
+        held(&store, "XUSDT"),
+        [2_000, 3_000, 6_000, NOW - 3_600_000]
+    );
+    assert!(held(&store, "YUSDT").is_empty());
+
+    let mut store = filled();
+    let mut unknown = sparing(|| anyhow::bail!("fixture: the prints cannot be read"));
+    assert_eq!(store.trim(None, 0, &mut unknown, NOW).unwrap(), 0);
+}
+
+/// A shortfall is paid once, though the pages of the deleted rows stay in use around spared ones.
+///
+/// Breakage: the bytes counted off the free pages alone, which a spared neighbour keeps from ever
+/// being free: every pass, ten minutes apart, deletes as much again until nothing unspared is left.
+#[test]
+fn a_shortfall_is_paid_once_beside_spared_rows() {
+    fn tape() -> anyhow::Result<KeepMap> {
+        let key = ("ex:00000000".to_owned(), "XUSDT".to_owned());
+        Ok(KeepMap::from([(key, Coverage::one((0, i64::MAX / 2)))]))
+    }
+    let mut store = Store::in_memory().unwrap();
+    let bids: Vec<_> = (0..20).map(|k| (k * 10, k as f64)).collect();
+    for i in 0..2_000 {
+        let own = segment(i * 1_000, i * 1_000 + 999, &bids);
+        let other = Filed {
+            market: "YUSDT".to_owned(),
+            ..segment(i * 1_000, i * 1_000 + 999, &bids)
+        };
+        store.write(&[own, other]).unwrap();
+    }
+    let max = store.used_bytes().unwrap() * 9 / 10;
+    let mut spared = sparing(tape);
+    let paid = store.trim(None, max, &mut spared, i64::MAX).unwrap();
+    assert!(
+        (300..800).contains(&paid),
+        "a tenth of 4000 rows, not {paid}"
+    );
+    assert_eq!(store.trim(None, max, &mut spared, i64::MAX).unwrap(), 0);
+}
+
 #[test]
 fn retention_drops_what_is_past_the_edge() {
     let mut store = Store::in_memory().unwrap();
@@ -163,7 +261,7 @@ fn retention_drops_what_is_past_the_edge() {
             segment(5_000, 5_999, &[(5_000, 1.0)]),
         ])
         .unwrap();
-    assert_eq!(store.trim(Some(2_000), u64::MAX).unwrap(), 1);
+    assert_eq!(trim(&mut store, Some(2_000), u64::MAX).unwrap(), 1);
     let spans = read_conn(store.conn(), "ex:00000000", "XUSDT", 0, 10_000).unwrap();
     assert_eq!(spans.len(), 1);
     assert_eq!(spans[0].from_ms, 5_000);
@@ -189,7 +287,7 @@ fn retention_drops_the_oldest_past_the_ceiling() {
     }
     let total = 200 * markets.len();
     let ceiling = store.used_bytes().unwrap() / 2;
-    let deleted = store.trim(None, ceiling).unwrap();
+    let deleted = trim(&mut store, None, ceiling).unwrap();
     // Free pages stay in the file; what is in use fits the ceiling.
     assert!(store.used_bytes().unwrap() <= ceiling);
     // About half goes, not nearly everything.
@@ -254,7 +352,7 @@ fn a_size_trim_takes_old_segments_first_even_when_they_were_filed_last() {
     };
     let before = ends(&store);
     let ceiling = store.used_bytes().unwrap() / 2;
-    store.trim(None, ceiling).unwrap();
+    trim(&mut store, None, ceiling).unwrap();
     let after = ends(&store);
     assert!(after.len() < before.len());
     // Every segment left ends after every one deleted: the pulled old ones went first, though

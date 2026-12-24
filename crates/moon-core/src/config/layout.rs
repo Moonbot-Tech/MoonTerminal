@@ -700,6 +700,10 @@ pub struct WindowLayout {
     /// position in the file.
     #[serde(default, deserialize_with = "de_lenient_bool")]
     pub analytics_tuner_side_collapsed: bool,
+    /// The Backtest page's saved sets: `true` shows them as one drop-down instead of a column. A
+    /// display lens like the flag above; `false` (the default) shows the column where there is room.
+    #[serde(default, deserialize_with = "de_lenient_bool")]
+    pub analytics_backtest_sets_folded: bool,
     /// Analytics "By filter" automatic composition: `true` lets the search choose WHICH fields to
     /// filter on, out of sample, instead of searching every field the checkboxes admit.
     ///
@@ -716,6 +720,11 @@ pub struct WindowLayout {
     /// around it.
     #[serde(default, deserialize_with = "de_lenient")]
     pub analytics_ticks: Option<TicksAxisLayout>,
+    /// The "Backtest" tuner's settings: the same page as "Entry/Exit" over another calculation,
+    /// so the same block. Its `model` and `min_tail_s` are the first axis' alone and stay at their
+    /// defaults here. `None` opens on the defaults; read leniently like the one above.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub analytics_backtest: Option<TicksAxisLayout>,
     /// The "By coin" tuner's settings: its table filter and its automatic pick. `None` opens
     /// on the defaults. Read leniently: a malformed block costs only itself.
     #[serde(default, deserialize_with = "de_lenient")]

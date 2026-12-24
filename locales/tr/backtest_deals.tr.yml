@@ -1,0 +1,10 @@
+_version: 1
+# The trades beside the chart of the tuner's Backtest page: the list, its switches, the legend.
+backtest_deals.title: "İşlemler"
+backtest_deals.date: "Tarih"
+backtest_deals.only_kind: "Yalnızca %{kind}"
+backtest_deals.only_kinds: "Yalnızca seçilen türler"
+backtest_deals.filtered: "Diğer türlerin işlemleri gizli: %{n}."
+backtest_deals.hide: "Grafikten ve şeritten kaldır"
+backtest_deals.show: "Grafiğe ve şeride geri getir"
+backtest_deals.period_back: "Grafikte daha önce olana dön"

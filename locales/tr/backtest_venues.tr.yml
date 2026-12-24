@@ -1,0 +1,3 @@
+_version: 1
+# The tuner's "Backtest" page: which exchanges its list is of.
+backtest_venues.empty_cores: "Çekirdek filtresine göre burada %{names} var, ancak orada bu dönem için kayıtlı bant yok. Yukarıdaki listeden başka bir borsa seçebilirsiniz."

@@ -1,0 +1,3 @@
+_version: 1
+# The tuner's "Backtest" page: which exchanges its list is of.
+backtest_venues.empty_cores: "За фільтром ядер тут %{names}, але записаних стрічок за період там немає. Іншу біржу можна вибрати у списку вище."

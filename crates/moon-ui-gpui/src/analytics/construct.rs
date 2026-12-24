@@ -143,6 +143,8 @@ impl AnalyticsView {
         // window-level toast.
         cx.observe_in(&backend, window, |this, _backend, window, cx| {
             this.drain_strategy_edit_watch(window, cx);
+            this.catch_up_with_cleaning(cx);
+            this.name_core_exchanges(cx);
         })
         .detach();
 
@@ -204,9 +206,15 @@ impl AnalyticsView {
         let saved_time_train = backend.read(cx).layout.analytics_time_train.unwrap_or(100) as usize;
         let saved_tuner_fields = backend.read(cx).layout.analytics_tuner_fields.clone();
         let saved_tuner_compose = backend.read(cx).layout.analytics_tuner_compose;
-        // The "Entry/Exit" axis' settings. The model's are process-wide — every replay path
-        // reads them (`ticks::model_cfg`) — and the saved ones are what the last window left.
-        let mut ticks = tuner::TicksState::default();
+        // The tape axes' settings, each from its own slot. The model's are process-wide — every
+        // replay path reads them (`ticks::model_cfg`) — and the saved ones are what the last
+        // window left.
+        let mut ticks = tuner::PerAxis::new(tuner::TicksState::new);
+        if let Some(saved) = backend.read(cx).layout.analytics_backtest.as_ref() {
+            ticks[tuner::TicksAxis::Backtest].restore(saved);
+        }
+        // The backtest's library, when it is installed, is there by the time its page is opened.
+        tuner::ticks::tapes::library::look();
         if let Some(saved) = backend.read(cx).layout.analytics_ticks.as_ref() {
             ticks.restore(saved);
             tuner::ticks::model_cfg::replace(saved.model);
@@ -445,7 +453,7 @@ impl AnalyticsView {
             hist_collapsed: saved_hist_collapsed,
             side_collapsed: saved_side_collapsed,
             tuner_host_width: 0.0,
-            tuner_bottom_collapsed: [false; 3],
+            tuner_bottom_collapsed: [false; 4],
             clear_shell: None,
             tuner: tuner::TunerState::load(
                 saved_tuner_iters,
@@ -457,6 +465,7 @@ impl AnalyticsView {
             ),
             coins: tuner::CoinsState::load(saved_coin_sort, saved_coins.as_ref()),
             ticks,
+            engine_watch: None,
             coin_lists: tuner::CoinListsState::default(),
             time_tuner: {
                 let mut state = tuner::TimeTunerState::load();

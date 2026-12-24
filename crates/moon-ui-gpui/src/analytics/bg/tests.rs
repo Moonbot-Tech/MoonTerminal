@@ -170,3 +170,18 @@ fn invalidation_paths_reach_the_latest_read_registry() {
     let debounce = arm.find("KPI_DEBOUNCE").expect("debounce timer");
     assert!(cancel < debounce, "cancellation must precede the debounce");
 }
+
+/// A search is minutes long and reads no report: counted among the report reads, it would keep
+/// every other page of the window waiting for its end. So is a count over tapes.
+///
+/// Mutation: count the search's lane too.
+#[test]
+fn a_run_over_tape_holds_no_report_read_back() {
+    let runs = [
+        ReadLane::TicksSearch,
+        ReadLane::TapesRun,
+        ReadLane::TapesSearch,
+    ];
+    assert!(runs.iter().all(|lane| !lane.reads_reports()));
+    assert!(ReadLane::Tapes.reads_reports() && ReadLane::Ticks.reads_reports());
+}

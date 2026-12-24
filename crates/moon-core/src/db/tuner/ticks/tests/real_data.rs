@@ -53,6 +53,7 @@ mod entry_fix;
 mod money;
 mod search;
 mod stop_logs;
+mod tapes;
 
 /// Verification details used only by the offline harness.
 mod verify {
@@ -1335,7 +1336,7 @@ fn real_data_reproduction() {
     // opened on a COPY of the data root: opening prunes past the retention, as the app does.
     // `MOON_TICKS_SNAPSHOT_DELTAS=1` runs the model on the report's snapshot, for the A/B.
     let snapshot_only = std::env::var_os("MOON_TICKS_SNAPSHOT_DELTAS").is_some();
-    let klines = KlineCache::open(paths::klines_db_path());
+    let klines = KlineCache::open_beside(paths::klines_db_path(), crate::market::keep::TAPES_HELD);
     eprintln!(
         "deltas: {}",
         if snapshot_only {

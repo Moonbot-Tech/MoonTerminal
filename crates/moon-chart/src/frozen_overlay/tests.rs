@@ -76,6 +76,7 @@ fn a_modelled_trade_carries_its_pen_and_an_open_one_only_its_entry() {
                 exit_path: Vec::new(),
                 is_short: false,
                 pattern: SEG_PATTERN_DASH,
+                ink: None,
             },
             OverlayTrade {
                 path: Vec::new(),
@@ -85,6 +86,7 @@ fn a_modelled_trade_carries_its_pen_and_an_open_one_only_its_entry() {
                 exit_path: Vec::new(),
                 is_short: true,
                 pattern: SEG_PATTERN_DOT,
+                ink: None,
             },
         ],
     });
@@ -119,6 +121,7 @@ fn a_modelled_entry_path_steps_to_the_fill() {
             exit_path: Vec::new(),
             is_short: false,
             pattern: SEG_PATTERN_DASH,
+            ink: None,
         }],
     });
     assert_eq!(markers.len(), 1);
@@ -158,6 +161,7 @@ fn a_modelled_sell_path_steps_to_the_close() {
             ],
             is_short: false,
             pattern: SEG_PATTERN_DASH,
+            ink: None,
         }],
     });
     assert_eq!(markers.len(), 2, "the entry and the exit arrow");
@@ -196,6 +200,7 @@ fn a_sell_path_placed_after_the_close_falls_back_to_the_flat_line() {
             exit_path: vec![(4_000.0, 1.05)],
             is_short: false,
             pattern: SEG_PATTERN_DASH,
+            ink: None,
         }],
     });
     let levels: Vec<(f32, f32, f32)> = segs
@@ -204,4 +209,64 @@ fn a_sell_path_placed_after_the_close_falls_back_to_the_flat_line() {
         .map(|s| (s.t0_rel, s.t1_rel, s.p0))
         .collect();
     assert_eq!(levels, vec![(1_000.0, 2_000.0, 0.98)]);
+}
+
+/// An ink replaces the entry's and the exit's colours in every part of the trade, with its opacity.
+#[test]
+fn an_inked_trade_is_of_one_colour() {
+    let (_, segs, markers) = build(&FrozenOverlay {
+        bands: Vec::new(),
+        trades: vec![OverlayTrade {
+            path: vec![(1_500.0, 0.9)],
+            fill_ms: 3_000.0,
+            fill_price: 1.0,
+            exit: Some((6_000.0, 1.05)),
+            exit_path: Vec::new(),
+            is_short: false,
+            pattern: SEG_PATTERN_DASH,
+            ink: Some(OverlayInk {
+                color: [255, 0, 0],
+                alpha: 0.5,
+                arrow: 1.0,
+            }),
+        }],
+    });
+    let hue = |color: [f32; 4]| (color[0], color[1], color[2]);
+    assert!(segs.iter().all(|seg| hue(seg.color) == hue(segs[0].color)));
+    assert!(markers.iter().all(|at| hue(at.color) == hue(segs[0].color)));
+    assert!(segs.iter().all(|seg| seg.color[3] <= 0.5));
+    assert_eq!(markers[0].color[3], 0.5);
+}
+
+/// Two trades of one place keep both arrows in sight: the later one, smaller, stands on the same
+/// price inside the larger. A trade with no ink has the size it always had.
+#[test]
+fn arrows_of_one_place_are_nested() {
+    let trade = |ink: Option<OverlayInk>| OverlayTrade {
+        path: Vec::new(),
+        fill_ms: 3_000.0,
+        fill_price: 1.0,
+        exit: None,
+        exit_path: Vec::new(),
+        is_short: false,
+        pattern: SEG_PATTERN_DASH,
+        ink,
+    };
+    let sized = |arrow: f32| {
+        Some(OverlayInk {
+            color: [1, 2, 3],
+            alpha: 1.0,
+            arrow,
+        })
+    };
+    let (_, _, markers) = build(&FrozenOverlay {
+        bands: Vec::new(),
+        trades: vec![trade(sized(1.5)), trade(sized(0.75)), trade(None)],
+    });
+    let [large, small, plain] = &markers[..] else {
+        panic!("one arrow a trade");
+    };
+    assert_eq!((large.t_rel, large.price), (small.t_rel, small.price));
+    assert_eq!(large.size, plain.size * 1.5);
+    assert_eq!(small.thickness, plain.thickness * 0.75);
 }

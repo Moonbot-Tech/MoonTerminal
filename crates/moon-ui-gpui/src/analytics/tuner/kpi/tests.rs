@@ -198,7 +198,7 @@ impl gpui::Render for NarrowUnclosedProbe {
             cx,
             super::KpiOpts {
                 rows: super::KpiRows::Plain,
-                unclosed: Some((6, 8.25)),
+                unclosed: vec![None, Some((6, 8.25))],
                 ..Default::default()
             },
         )
@@ -492,8 +492,8 @@ fn unclosed_estimates_have_their_own_cell_and_never_join_profit() {
         profit: -4.94,
         ..VarStats::default()
     };
-    assert_eq!(unclosed_cell(0, 7, 12.75).display, "—");
-    assert_eq!(unclosed_cell(1, 7, 12.75).display, "7 · ≈ +12.75");
+    assert_eq!(unclosed_cell(None).display, "—");
+    assert_eq!(unclosed_cell(Some((7, 12.75))).display, "7 · ≈ +12.75");
     let figure = figure_of(MetricKind::Profit, &stats);
     assert_eq!(figure.text.display, "-4.94");
     assert_eq!(figure.tone, FigureTone::Signed);

@@ -39,6 +39,9 @@
 //! field the picked method does not read is not searched
 //! ([`super::mshot::EntryMethod::reads`]).
 //!
+//! The search is one whoever prices its points ([`pricer::Pricer`]): the tape model here, or an
+//! outside engine that prices many points at once (`super::batch_search`).
+//!
 //! Chronological order is kept on purpose: the train/holdout cut and the drawdown read the
 //! SEQUENCE, and the deals arrive sorted by close from `read_deals`.
 
@@ -64,8 +67,8 @@ use crate::threshold_search::{SearchHandle, train_split};
 /// types items for tick searches.
 mod types;
 pub use types::{
-    Candidate, DEFAULT_MAX_PASSES, PreparedDeal, SearchMiss, SearchParams, SearchResult,
-    SearchStats,
+    Candidate, DEFAULT_MAX_PASSES, PreparedDeal, SampleItem, SearchMiss, SearchParams,
+    SearchResult, SearchStats,
 };
 
 /// descent items for tick searches.
@@ -75,11 +78,19 @@ use descent::*;
 /// scoring items for tick searches.
 mod scoring;
 use scoring::*;
-pub use scoring::{CorridorCheck, VariantScore, check_corridors, purged_train, train_len};
+pub use scoring::{
+    CorridorCheck, ReplayedDeal, VariantScore, check_corridors, fold, purged_train, train_len,
+};
+
+/// What prices a search's points.
+mod pricer;
+use pricer::*;
+pub(in crate::ticks) use pricer::{Pricer, Slice, Spot};
 
 /// tally items for tick searches.
 mod tally;
 use tally::*;
+pub(in crate::ticks) use tally::{Cut, cut_with};
 pub use tally::{
     DealResults, MIN_HOLDOUT, MIN_SEARCH_DEALS, VariantPicture, comparable, default_min_n,
     fact_tally, sample_floor, variant_picture, variant_tally, variant_tally_by_deal,
@@ -127,17 +138,26 @@ pub fn suggest_with_candidate(
     params: &SearchParams<'_>,
     handle: &SearchHandle,
 ) -> Suggested {
-    let mut candidate = None;
     // The whole search in the tuner's pool, not only its restart fan-out: the base score, the
     // cut, the refusal count, the trim and the held-back score replay the sample in parallel too,
     // and outside the pool they would reach rayon's global one. The nested `install` of the
     // restarts runs in place.
-    let result = install(|| search(deals, params, handle, &mut candidate));
-    let mut searched: Vec<String> =
-        deps::compatible_slots(varied(params), &Bases::of(deals).owns, params.held)
-            .iter()
-            .map(|f| f.key.to_string())
-            .collect();
+    install(|| suggest_by(deals, params, handle, &ModelPricer::default()))
+}
+
+/// [`suggest_with_candidate`] on the calling thread, its points priced by `pricer`.
+pub(in crate::ticks) fn suggest_by<D: SampleItem>(
+    deals: &[D],
+    params: &SearchParams<'_>,
+    handle: &SearchHandle,
+    pricer: &dyn Pricer<D>,
+) -> Suggested {
+    let mut candidate = None;
+    let result = search(deals, params, handle, pricer, &mut candidate);
+    let mut searched: Vec<String> = searched_fields(params, pricer, &Bases::of(deals))
+        .iter()
+        .map(|f| f.key.to_string())
+        .collect();
     searched.sort();
     Suggested {
         result,
@@ -146,15 +166,26 @@ pub fn suggest_with_candidate(
     }
 }
 
+/// The fields a search varies on the strategies of `bases`.
+fn searched_fields<D: SampleItem>(
+    params: &SearchParams<'_>,
+    pricer: &dyn Pricer<D>,
+    bases: &Bases<'_>,
+) -> Vec<&'static TickParam> {
+    let varied = unlocked(pricer.offered(params), params);
+    deps::compatible_slots(varied, &bases.owns, params.held)
+}
+
 /// The search itself; `candidate_out` takes the point beside the answer ([`Suggested`]).
 /// Training replays are purged against the holdout; folded replays share no per-request decisions.
-fn search(
-    deals: &[PreparedDeal],
+fn search<D: SampleItem>(
+    deals: &[D],
     params: &SearchParams<'_>,
     handle: &SearchHandle,
+    pricer: &dyn Pricer<D>,
     candidate_out: &mut Option<Candidate>,
 ) -> Result<SearchResult, SearchMiss> {
-    let fields = deps::compatible_slots(varied(params), &Bases::of(deals).owns, params.held);
+    let fields = searched_fields(params, pricer, &Bases::of(deals));
     // A searched field starts from the strategies (or its grid step, `pinned`), never from what
     // the held edits put there (LinKvo, 2026-09-25: "a ticked field is searched anew, whatever
     // В1 holds"): its held value is set aside, and only the fields the search leaves alone are
@@ -187,25 +218,24 @@ fn search(
         left_open,
         left_open_by_held,
         nearer,
-    } = cut(deals, params);
+    } = pricer.cut(deals, params);
     let deals = kept.as_slice();
     // A sample the corridor cut emptied is too small, not a search with nothing to do: said
     // as such, since a miss carries no stats to show the cut by.
     if deals.is_empty() && !nearer.is_empty() {
         return Err(SearchMiss::TooFew { n: 0 });
     }
+    if deals.len() < pricer.least_deals() && !handle.is_cancelled() {
+        return Err(SearchMiss::TooFew { n: deals.len() });
+    }
     if deals.is_empty() || fields.is_empty() {
         return Err(SearchMiss::Nothing);
     }
-    let closes: Vec<i64> = deals.iter().map(|d| d.deal.close_ms).collect();
+    let closes: Vec<i64> = deals.iter().map(SampleItem::over_ms).collect();
     let train_n = train_len(&closes, params.train_frac);
     let train_indices = purged_train(deals, train_n);
     let purged = train_n - train_indices.len();
-    let train: Vec<PreparedDeal> = train_indices.iter().map(|&i| deals[i].clone()).collect();
-    let min_n = params
-        .min_n
-        .unwrap_or_else(|| default_min_n(train.len()))
-        .max(1);
+    let train: Vec<D> = train_indices.iter().map(|&i| deals[i].clone()).collect();
     let seed = params.seed.unwrap_or_else(|| {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -264,7 +294,8 @@ fn search(
         let full = deps.complete(point, &bases.owns, params.held, params.defaults);
         bases.params(params.held, params.defaults, &full, params.kind, model)
     };
-    let coupling = coupled::Coupling::of(&fields, &per_base_at);
+    let elsewhere = pricer.spends_elsewhere(&bases, params.held);
+    let coupling = coupled::Coupling::of(&fields, &per_base_at).spent_elsewhere(elsewhere);
     // A point that inverts the corridor's two fields is never proposed, whatever the switch: the
     // searched fields are gridded one by one, and nothing else ties them. Only a search of the
     // Entry group can produce one — an Exit search leaves the strategy's own fields alone,
@@ -272,29 +303,52 @@ fn search(
     // refuse an entry point before it searches the exit under it. Unknown variant takes are
     // refused here too, before either the fill cache or replay cache can score a guessed take —
     // and counted apart: a search refused for unknown takes is told so, not sent to the corridor.
-    let corridor_refuses = |per_base: &[(EntryParams, ExitParams)]| {
-        let corridor = (moves_entry && inverts(&start_ordered, per_base))
+    let breaks_corridor = |per_base: &[(EntryParams, ExitParams)]| {
+        (moves_entry && inverts(&start_ordered, per_base))
             || guard
                 .as_ref()
-                .is_some_and(|g| !g.holds(&bases.of_deal, per_base));
-        if corridor {
+                .is_some_and(|g| !g.holds(&bases.of_deal, per_base))
+    };
+    let whole_slice = Slice {
+        deals,
+        of_deal: &bases.of_deal,
+    };
+    let corridor_refuses = |per_base: &[(EntryParams, ExitParams)]| {
+        if breaks_corridor(per_base) {
             cornered.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return true;
         }
-        let unknown = unknown_takes(deals, &bases.of_deal, per_base) > 0;
+        let unknown = pricer.unknown_takes(whole_slice, per_base) > 0;
         if unknown {
             unknown_take.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         unknown
     };
-    // The fills of the entries scored lately: most points share their entry with the point
-    // before (`fills`).
-    let fill_cache = fills::FillCache::default();
-    let replay_cache = replays::ReplayCache::default();
+    let train_slice = Slice {
+        deals: &train,
+        of_deal: &train_of,
+    };
+    // The points a walk is about to ask for, less those refused before a replay. Built side by
+    // side: whoever prices them waits, and a point reads every field of every strategy.
+    let look_ahead = |groups: &mut dyn Iterator<Item = Vec<Point>>| {
+        let mut priced = groups.map(|points: Vec<Point>| {
+            let complete =
+                |point: &Point| deps.complete(point, &bases.owns, params.held, params.defaults);
+            let allowed = |full: &Point| {
+                let per_base = bases.params(params.held, params.defaults, full, params.kind, model);
+                !breaks_corridor(&per_base) && closing::protected(&per_base)
+            };
+            install(|| points.par_iter().map(complete).filter(allowed).collect())
+        });
+        pricer.ahead(train_slice, params.held, &bases, &mut priced);
+    };
+    // Whether a stop cut a replay short: the walk under it read a refusal that is none.
+    let interrupted = std::sync::atomic::AtomicBool::new(false);
     // A point's replay of the training slice, or `None` where it cannot trade at all: a corridor
     // rule refuses it, or a strategy is left with nothing standing to close a trade (`closing`).
     let replay_point = |point: &Point| -> Option<closing::Replayed> {
-        let per_base = per_base_at(point);
+        let full = deps.complete(point, &bases.owns, params.held, params.defaults);
+        let per_base = bases.params(params.held, params.defaults, &full, params.kind, model);
         if corridor_refuses(&per_base) {
             return None;
         }
@@ -304,12 +358,17 @@ fn search(
             unclosed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return None;
         }
-        // Keep the fills cache's access and statistics on every request, as before. Only the
-        // folded replay is memoized: refusals and tracker offers still run for every caller.
-        let fills = replays::PROFILE.timed_fills(|| fill_cache.fills(&train, &train_of, &per_base));
-        let replayed = replay_cache.replay(&per_base, || {
-            closing::replay(&train, &train_of, &per_base, &fills)
-        });
+        // Refusals and tracker offers run for every request, whatever the pricer keeps.
+        let spot = Spot {
+            point: &full,
+            held: params.held,
+            bases: &bases,
+            per_base: &per_base,
+        };
+        let Some(replayed) = pricer.replay(train_slice, &spot) else {
+            interrupted.store(true, std::sync::atomic::Ordering::Relaxed);
+            return None;
+        };
         // Missing exit history refuses the whole point, like an unknown take above.
         if replayed.unjudged > 0 {
             unjudged_refused.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -330,22 +389,39 @@ fn search(
     // to the rules an answer must keep — which the log sets the answer against. Not the base the
     // verdict uses: that one is `as_is` below.
     let base_score = score_point(&Point::new());
-    // The fact on the same slice — the "Fact" column the KPI matrix compares a variant with, and
-    // always there, where a replayed base may be refused — is what the risk limits hold a point
-    // to (`risk`).
-    let fact_train = fact_tally(&train);
     // What a write of the answer replaces: the strategies with no held edit over them and no
     // field moved, replayed by the same model. The answer's verdict is held against this, so the
     // model's error on the scope is on both sides; `base_score` above carries the held edits and
     // the rules an answer must keep, neither of which the strategies as they stand answer to.
     // `None` where the replay is no account of them (`whole_replay`).
-    let as_is = |slice: &[PreparedDeal], of: &[usize]| -> Option<Tally> {
+    let as_is = |slice: &[D], of: &[usize]| -> Option<Tally> {
         let none_held = HashMap::new();
         let point = deps.complete(&Point::new(), &bases.owns, &none_held, params.defaults);
         let per_base = bases.params(&none_held, params.defaults, &point, params.kind, model);
-        whole_replay(self::score(slice, of, &per_base), slice.len())
+        let spot = Spot {
+            point: &point,
+            held: &none_held,
+            bases: &bases,
+            per_base: &per_base,
+        };
+        let slice = Slice {
+            deals: slice,
+            of_deal: of,
+        };
+        D::account(pricer.score(slice, &spot), slice.deals.len())
     };
     let base_train = as_is(&train, &train_of);
+    // The fact on the same slice — the "Fact" column the KPI matrix compares a variant with, and
+    // always there, where a replayed base may be refused — is what the risk limits hold a point
+    // to (`risk`). Items without one are held to the base.
+    let fact_or = |slice: &[D], base: &Option<Tally>| -> Tally {
+        D::fact(slice).or_else(|| base.clone()).unwrap_or_default()
+    };
+    let fact_train = fact_or(&train, &base_train);
+    let min_n = params
+        .min_n
+        .unwrap_or_else(|| D::least_trades(train.len(), base_train.as_ref()))
+        .max(1);
     let risky = std::sync::atomic::AtomicUsize::new(0);
     let within_risk = |tally: &Tally| {
         let allowed = params.risk.allows(tally, &fact_train);
@@ -421,101 +497,122 @@ fn search(
     // (`nested`), each group with its own coupling — the Delta Modifiers diagonals are the exit's.
     let (entry_fields, exit_fields): (Vec<&'static TickParam>, Vec<&'static TickParam>) =
         fields.iter().partition(|f| f.group == ParamGroup::Entry);
-    let nested_on = !entry_fields.is_empty() && !exit_fields.is_empty();
+    let nested_on = !entry_fields.is_empty() && !exit_fields.is_empty() && pricer.nests();
     let entry_coupling = coupled::Coupling::of(&entry_fields, &per_base_at);
-    let exit_coupling = coupled::Coupling::of(&exit_fields, &per_base_at);
+    let exit_coupling =
+        coupled::Coupling::of(&exit_fields, &per_base_at).spent_elsewhere(elsewhere);
     let entry_scored = std::sync::atomic::AtomicUsize::new(0);
     let refuses_entry = |entry: &Point| corridor_refuses(&per_base_at(entry));
     let same_entry = |a: &Point, b: &Point| {
-        per_base_at(a)
-            .iter()
-            .zip(per_base_at(b).iter())
-            .all(|((a, _), (b, _))| a == b)
+        let full = [a, b].map(|p| deps.complete(p, &bases.owns, params.held, params.defaults));
+        let built = full
+            .each_ref()
+            .map(|p| bases.params(params.held, params.defaults, p, params.kind, model));
+        let spot = |i: usize| Spot {
+            point: &full[i],
+            held: params.held,
+            bases: &bases,
+            per_base: &built[i],
+        };
+        pricer.same_entry(&spot(0), &spot(1))
     };
-    let runs: Vec<Run> = install(|| {
-        (0..restarts)
-            .into_par_iter()
-            .map(|restart| {
-                if handle.is_cancelled() {
-                    handle.note_abandoned();
-                    return None;
-                }
-                // Restart 0 starts from the base itself, in grid order, the fields pinned on
-                // their grids aside. The others start from
-                // the base moved a few steps on a few fields, and walk the fields in an order of
-                // their own: a start anywhere on the grid lands far from anything a strategy
-                // would run and descends into a worse valley every time (2026-09-24: 19 of 20
-                // random restarts lost to restart 0 on every run).
-                let mut order = fields.clone();
-                let mut point = Point::new();
-                if restart > 0 {
-                    let mut state = restart_seed(seed, restart);
-                    shuffle(&mut order, &mut state);
-                    perturb(&mut point, params.grids, &order, &start, &mut state);
-                }
-                for (key, value) in &pinned {
-                    point.entry(key).or_insert_with(|| value.clone());
-                }
-                let walked = if nested_on {
-                    // Each group in this restart's own order.
-                    let (entry, exit): (Vec<&'static TickParam>, Vec<&'static TickParam>) =
-                        order.iter().partition(|f| f.group == ParamGroup::Entry);
-                    let walk = nested::Nested {
-                        grids: params.grids,
-                        start: &start,
-                        entry: &entry,
-                        exit: &exit,
-                        pairs: &pairs,
-                        entry_coupling: &entry_coupling,
-                        exit_coupling: &exit_coupling,
-                        min_n,
-                        max_passes,
-                        handle,
-                        refused: &refuses_entry,
-                        searched: &entry_scored,
-                        screen: params.screen_entry,
-                        same_entry: &same_entry,
-                    };
-                    let inner = |p: &Point| scored_in(restart, Steer::Closing, p);
-                    let outer = |p: &Point| scored_in(restart, Steer::Closed, p);
-                    nested::descend_nested(point, &walk, &inner, &outer)
-                } else {
-                    // An entry search steers by the deals a point closes; an exit search by the
-                    // answer's own score, as it always did.
-                    let steer = if params.vary_entry && !entry_fields.is_empty() {
-                        Steer::Closed
-                    } else {
-                        Steer::Answer
-                    };
-                    descend(
-                        point,
-                        params.grids,
-                        &order,
-                        &pairs,
-                        &coupling,
-                        &start,
-                        &|p: &Point| scored_in(restart, steer, p),
-                        None,
-                        min_n,
-                        max_passes,
-                        handle,
-                    )
-                }?;
-                handle.record_finished_scored(
-                    restart_scored[restart].load(std::sync::atomic::Ordering::Relaxed),
-                );
-                handle.record_restart();
-                Some(Run {
-                    restart,
-                    point: walked.point,
-                    score: walked.score,
-                    passes: walked.passes,
-                    converged: walked.converged,
-                })
-            })
-            .flatten()
-            .collect()
-    });
+    let run = |restart: usize| -> Option<Run> {
+        if handle.is_cancelled() {
+            handle.note_abandoned();
+            return None;
+        }
+        // Restart 0 starts from the base itself, in grid order, the fields pinned on
+        // their grids aside. The others start from
+        // the base moved a few steps on a few fields, and walk the fields in an order of
+        // their own: a start anywhere on the grid lands far from anything a strategy
+        // would run and descends into a worse valley every time (2026-09-24: 19 of 20
+        // random restarts lost to restart 0 on every run).
+        let mut order = fields.clone();
+        let mut point = Point::new();
+        if restart > 0 {
+            let mut state = restart_seed(seed, restart);
+            shuffle(&mut order, &mut state);
+            perturb(&mut point, params.grids, &order, &start, &mut state);
+        }
+        for (key, value) in &pinned {
+            point.entry(key).or_insert_with(|| value.clone());
+        }
+        let walked = if nested_on {
+            // Each group in this restart's own order.
+            let (entry, exit): (Vec<&'static TickParam>, Vec<&'static TickParam>) =
+                order.iter().partition(|f| f.group == ParamGroup::Entry);
+            let walk = nested::Nested {
+                grids: params.grids,
+                start: &start,
+                entry: &entry,
+                exit: &exit,
+                pairs: &pairs,
+                entry_coupling: &entry_coupling,
+                exit_coupling: &exit_coupling,
+                min_n,
+                max_passes,
+                handle,
+                refused: &refuses_entry,
+                searched: &entry_scored,
+                screen: params.screen_entry,
+                same_entry: &same_entry,
+            };
+            let inner = Hinted {
+                score: |p: &Point| scored_in(restart, Steer::Closing, p),
+                ahead: look_ahead,
+            };
+            let outer = Hinted {
+                score: |p: &Point| scored_in(restart, Steer::Closed, p),
+                ahead: look_ahead,
+            };
+            nested::descend_nested(point, &walk, &inner, &outer)
+        } else {
+            // An entry search steers by the deals a point closes; an exit search by the
+            // answer's own score, as it always did.
+            let steer = if params.vary_entry && !entry_fields.is_empty() {
+                Steer::Closed
+            } else {
+                Steer::Answer
+            };
+            descend(
+                point,
+                params.grids,
+                &order,
+                &pairs,
+                &coupling,
+                &start,
+                &Hinted {
+                    score: |p: &Point| scored_in(restart, steer, p),
+                    ahead: look_ahead,
+                },
+                None,
+                min_n,
+                max_passes,
+                handle,
+            )
+        }?;
+        if interrupted.load(std::sync::atomic::Ordering::Relaxed) {
+            handle.note_abandoned();
+            return None;
+        }
+        handle.record_finished_scored(
+            restart_scored[restart].load(std::sync::atomic::Ordering::Relaxed),
+        );
+        handle.record_restart();
+        Some(Run {
+            restart,
+            point: walked.point,
+            score: walked.score,
+            passes: walked.passes,
+            converged: walked.converged,
+        })
+    };
+    let runs: Vec<Run> = if pricer.side_by_side() {
+        install(|| (0..restarts).into_par_iter().map(run).flatten().collect())
+    } else {
+        (0..restarts).filter_map(run).collect()
+    };
+    pricer.finishing(&train, &deals[train_n..]);
     // Among equal scores the LOWEST restart wins, so the parallel fan-out answers as a
     // sequential run would: in restart order, a later run takes the lead only by beating it.
     let mut runs = runs;
@@ -524,12 +621,21 @@ fn search(
     // leaves an on-grid field at its base by not holding it, a random restart by holding the base's
     // value — or the schema default's, for a field the strategy leaves out — and those are one
     // end point, not two.
-    let mut ends: Vec<Vec<(EntryParams, ExitParams)>> = Vec::new();
+    let mut ends: Vec<(Point, Vec<(EntryParams, ExitParams)>)> = Vec::new();
     for run in &runs {
         let full = deps.complete(&run.point, &bases.owns, params.held, params.defaults);
-        let end = bases.params(params.held, params.defaults, &full, params.kind, model);
-        if !ends.contains(&end) {
-            ends.push(end);
+        let per_base = bases.params(params.held, params.defaults, &full, params.kind, model);
+        let known = ends.iter().any(|(point, built)| {
+            let spot = |point, per_base| Spot {
+                point,
+                held: params.held,
+                bases: &bases,
+                per_base,
+            };
+            pricer.same(&spot(point, built), &spot(&full, &per_base))
+        });
+        if !known {
+            ends.push((full, per_base));
         }
     }
     let distinct = ends.len();
@@ -565,7 +671,10 @@ fn search(
             met.point,
             Some(met.score),
             &pinned,
-            &evaluate,
+            &Hinted {
+                score: evaluate,
+                ahead: look_ahead,
+            },
             min_n,
             &|| handle.aborts_trim(),
         ),
@@ -586,7 +695,7 @@ fn search(
         left_open_by_held,
         nearer_corridor: nearer.len(),
         entry_points: entry_scored.load(std::sync::atomic::Ordering::Relaxed),
-        fills_reused: fill_cache.reused(),
+        fills_reused: pricer.fills_reused(),
         cornered: load(&cornered),
         unknown_take: load(&unknown_take),
         unjudged_refused: load(&unjudged_refused),
@@ -615,7 +724,7 @@ fn search(
             moves_entry && inverts(&start_ordered, &per_base),
             nearer,
             closing::protected(&per_base),
-            unknown_takes(deals, &bases.of_deal, &per_base),
+            pricer.unknown_takes(whole_slice, &per_base),
         )
     });
     log::info!(
@@ -704,15 +813,28 @@ fn search(
     }
     let (holdout, holdout_open, holdout_open_profit) = if train_n < deals.len() {
         let per_base = bases.params(params.held, params.defaults, &point, params.kind, model);
-        let held_back = self::score(&deals[train_n..], &bases.of_deal[train_n..], &per_base);
+        let held_back = pricer.score(
+            Slice {
+                deals: &deals[train_n..],
+                of_deal: &bases.of_deal[train_n..],
+            },
+            &Spot {
+                point: &point,
+                held: params.held,
+                bases: &bases,
+                per_base: &per_base,
+            },
+        );
         (Some(held_back.tally), held_back.open, held_back.open_profit)
     } else {
         (None, 0, 0.0)
     };
-    let fact_holdout = holdout.is_some().then(|| fact_tally(&deals[train_n..]));
     let base_holdout = holdout
         .as_ref()
         .and_then(|_| as_is(&deals[train_n..], &bases.of_deal[train_n..]));
+    let fact_holdout = holdout
+        .is_some()
+        .then(|| fact_or(&deals[train_n..], &base_holdout));
     // Against the strategies' own replay where the model has one, the fact otherwise — the
     // choice `SearchResult::holdout_reference` makes for the verdict.
     let holdout_loses = match (&holdout, base_holdout.as_ref().or(fact_holdout.as_ref())) {
@@ -743,6 +865,7 @@ mod candidate;
 use self::candidate::Steer;
 mod closing;
 pub use self::closing::unguarded_strategies;
+pub(in crate::ticks) use self::closing::{Replayed, split_open};
 mod coupled;
 mod deps;
 pub use self::deps::compatible_slots;
@@ -755,7 +878,9 @@ mod risk;
 mod screen;
 pub use self::risk::{DEFAULT_WORSE_PCT, RiskLimits};
 mod size;
-pub(in crate::ticks) use self::deps::strategy_values;
+pub(in crate::ticks) use self::deps::{Dependents, dependents_over, of_scope, strategy_values};
+pub(in crate::ticks) use self::descent::{Bases, Point, unlocked};
+pub(in crate::ticks) use self::size::size_over;
 pub use self::size::{SearchSize, full_replays, point_cost, search_size};
 
 #[cfg(any(test, feature = "test-support"))]

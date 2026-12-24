@@ -133,3 +133,36 @@ fn insert_batch_preserves_per_insert_eviction_order() {
         assert_eq!(new_held, old_held, "ceiling {ceiling:?}");
     }
 }
+
+/// What the ceiling takes for a batch is told as what it takes for one insert, once it is
+/// committed: the page that lists it has no other word of it.
+///
+/// Mutation: leave the note out of the batch, and a page goes on playing tapes the file let go.
+#[test]
+fn a_batch_tells_what_the_ceiling_took_for_it() {
+    let conn = conn();
+    let insert = |market: &str| Op::Insert {
+        exchange: "test-ex:evicted".into(),
+        market: market.into(),
+        from_ms: 100,
+        to_ms: 199,
+        ticks: vec![tick(105, Side::Buy), tick(115, Side::Sell)],
+        source: TileSource::Core,
+        station: false,
+    };
+    let mut held = 0;
+    serve(&conn, insert("XOLD"), &mut held, || None);
+    let (one, before) = (held, cleanings());
+    let batch = Op::InsertBatch(vec![insert("XNEW"), insert("XNEWER")]);
+    serve(&conn, batch, &mut held, || Some(one * 2));
+    let LetGo { now, rows } = let_go_since(before);
+    let of = |gone: &&Gone| gone.exchange == "test-ex:evicted";
+    let rows = rows.expect("told row by row");
+    let gone: Vec<_> = (rows.iter().filter(of))
+        .map(|gone| (&*gone.market, gone.from_ms, gone.to_ms))
+        .collect();
+    assert_eq!(gone, [("XOLD", 100, 199)]);
+    // Asked with the count it gave, it has nothing more to tell.
+    let again = let_go_since(now).rows.unwrap_or_default();
+    assert_eq!(again.iter().filter(of).count(), 0);
+}

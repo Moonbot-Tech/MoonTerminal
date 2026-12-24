@@ -1,0 +1,8 @@
+_version: 1
+# The tuner's Backtest page: profit and loss over the period, under the list of coins.
+backtest_hours.not_counted: "После расчёта здесь видно, когда была прибыль, а когда убыток."
+backtest_hours.no_trades: "Ни одной закрытой сделки за период."
+backtest_hours.title: "Прибыль по времени, все монеты вместе"
+backtest_hours.tip: "Прибыль и убыток посчитанных сделок по времени их закрытия. Все монеты и стратегии вместе, какая бы монета ни была выбрана. Вверх плюс, вниз минус. Открытые сделки не входят."
+backtest_hours.side: "%{name}: %{sum}, сделок: %{n}"
+backtest_hours.cut: "Столбик обрезан: он в несколько раз выше остальных."

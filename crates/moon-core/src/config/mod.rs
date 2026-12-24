@@ -124,11 +124,11 @@ pub use layout::{
     ALERT_DURATION_S_DEFAULT, ALERT_DURATION_S_MAX, ALERT_DURATION_S_MIN, ALERT_REPEAT_DEFAULT,
     ALERT_REPEAT_MAX, AUTO_WORKSPACE_RAIL_WIDTH_DEFAULT, AUTO_WORKSPACE_RAIL_WIDTH_MAX,
     AUTO_WORKSPACE_RAIL_WIDTH_MIN, BookKind, ChartGraphicsCfg, CoinsAxisLayout, CursorLabel,
-    CursorLabelAnchor, CursorLabelSpot, CursorLabelsCfg, DetachedLayout, GeomRect, GroupLayout,
-    HVOL_TF_MAX_S, HvolSide, PriceLevelLabel, ReportFilterPrefs, ScreenerCoin, ScreenerCoins,
-    ScreenerLevels, ScreenerSelection, TableSortPreference, TicksAxisLayout, TradeHistoryStyle,
-    TradeKind, WindowLayout, WorkspaceMode, clamp_auto_workspace_rail_width,
-    resolve_alert_duration_s, resolve_alert_repeat,
+    CursorLabelAnchor, CursorLabelSpot, CursorLabelsCfg, DetachedLayout, ExchangePick, GeomRect,
+    GroupLayout, HVOL_TF_MAX_S, HvolSide, Listings, PriceLevelLabel, ReportFilterPrefs,
+    ScreenerCoin, ScreenerCoins, ScreenerLevels, ScreenerSelection, TableSortPreference,
+    TicksAxisLayout, TradeHistoryStyle, TradeKind, WindowLayout, WorkspaceMode,
+    clamp_auto_workspace_rail_width, resolve_alert_duration_s, resolve_alert_repeat,
 };
 pub use lite::LiteCfg;
 pub use news_tags::NewsTagSettings;
