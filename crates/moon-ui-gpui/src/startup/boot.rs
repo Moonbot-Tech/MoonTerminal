@@ -412,6 +412,7 @@ pub(crate) fn new_backend(
         desired_open_dirty: true,
         last_open_sync: Instant::now() - Duration::from_secs(10),
         main_chart_targets: HashMap::new(),
+        tab_charts: HashMap::new(),
         main_open_markets: HashMap::new(),
         chart_books: crate::backend::ChartBooks::default(),
         config: cfg.clone(),

@@ -38,6 +38,10 @@
 //! - [`date_range`] provides the shared from/to date+time bounds of Report and Analytics;
 //! - [`toolbar`] composes the toolbar row.
 
+/// How long the pointer stays on one thing before a surface elsewhere follows it, so that crossing
+/// a neighbour on the way to that surface does not switch it.
+pub(crate) const HOVER_DWELL: std::time::Duration = std::time::Duration::from_millis(150);
+
 pub(crate) mod coin_menu;
 pub(crate) mod coin_open;
 pub(crate) mod coin_search;

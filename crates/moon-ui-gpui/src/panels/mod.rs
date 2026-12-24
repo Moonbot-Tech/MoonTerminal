@@ -73,6 +73,7 @@ pub use btc_mini::BtcMiniPanel;
 pub use chart::ChartPanel;
 /// Copying the active chart to the clipboard, reached by the hotkey dispatchers in `shell` and
 /// `chart_tabs` rather than from inside this module tree.
+pub(crate) use chart::ChartRested;
 pub(crate) use chart::shot;
 pub use coins::CoinsPanel;
 pub use core_status::CoreStatusView;

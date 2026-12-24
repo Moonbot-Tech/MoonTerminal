@@ -434,12 +434,31 @@ pub(crate) fn backend(
     chart_specs: Vec<crate::persistence::chart_persist::ChartTabSpec>,
     cx: &mut gpui::App,
 ) -> gpui::Entity<crate::Backend> {
+    backend_over(AppConfig::headless(Vec::new()), chart_specs, cx)
+}
+
+/// The same over live sessions of `cores` synthetic cores, which open no connection. Nothing drains
+/// their feed, so none of them names an exchange or a price.
+pub(crate) fn backend_with_cores(cores: usize, cx: &mut gpui::App) -> gpui::Entity<crate::Backend> {
+    let mut cfg = app_config(cores);
+    for server in &mut cfg.servers {
+        server.synthetic = true;
+    }
+    backend_over(cfg, Vec::new(), cx)
+}
+
+/// Build the state over one configuration.
+fn backend_over(
+    cfg: AppConfig,
+    chart_specs: Vec<crate::persistence::chart_persist::ChartTabSpec>,
+    cx: &mut gpui::App,
+) -> gpui::Entity<crate::Backend> {
     assert!(
         moon_core::config::paths::has_data_dir_override(),
         "the state must not open the databases of an installed terminal"
     );
     let parts = crate::startup::boot::BackendParts {
-        cfg: AppConfig::headless(Vec::new()),
+        cfg,
         layout: Default::default(),
         layout_dirty: false,
         epoch: 0.0,

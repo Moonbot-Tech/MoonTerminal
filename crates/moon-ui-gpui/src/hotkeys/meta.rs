@@ -4,7 +4,7 @@
 //! Both facts already existed in the tree, scattered and unattached. The surface lives as runtime
 //! predicates inside the routers — `Shell::on_hotkey` resolves a target as "the chart under the
 //! pointer if it belongs to this window's group, else the window's main chart"
-//! (`shell/actions.rs::select_hotkey_target`), `ChartPanel::place_order_at_pos` picks the book
+//! (`hotkeys::aimed_target`), `ChartPanel::place_order_at_pos` picks the book
 //! strip. The travel side lives as the presence or absence of one mapping arm in
 //! `settings::hotkeys::pull`'s action-to-slot map and
 //! `moon_core::config::moonbot_import::plan::action_target`.
@@ -48,7 +48,7 @@ impl Scope {
     /// This window and its group — its main chart, its group's exits and sizes, or its active
     /// trading core. Never another window's, and never decided by the pointer.
     pub const WINDOW: Self = Self(1 << 1);
-    /// The chart the pointer rests on: `shell/actions.rs::select_hotkey_target` prefers it over the
+    /// The chart the pointer rests on: `hotkeys::aimed_target` prefers it over the
     /// window's own chart whenever it belongs to the same group, and `hotkeys::pre_dispatch` uses
     /// nothing else. A key carries no position, so these read the cursor instead.
     pub const CURSOR: Self = Self(1 << 2);
@@ -180,10 +180,10 @@ pub const RULER_DRAG: SlotMeta = meta(Origin::Local, Scope::PLOT);
 /// The two facts about one keyboard slot.
 ///
 /// Surfaces are read off the routers, not chosen here. The one that decides most rows is
-/// `shell/actions.rs::select_hotkey_target`: an action that takes a target acts on the chart under
-/// the POINTER when that chart is in this window's group, and on the window's main chart otherwise
-/// — so it carries both surfaces, and a detached window (`chart_tabs::detached_host`, which uses its
-/// own chart and no hover) is the case where only the second one is left. The trade window
+/// `hotkeys::aimed_target`: an action that takes a target acts on the chart under the POINTER when
+/// that chart is in this window's group, and otherwise on the one chart the window stands for, if
+/// it stands for one — so it carries both surfaces, in a group window and a detached one alike.
+/// The trade window
 /// (`trade_window::hotkeys`) routes only the WINDOW-scoped scale and super-zoom slots, so those
 /// rows' WINDOW label stays true there.
 pub fn key_slot_meta(slot: KeySlot) -> SlotMeta {

@@ -51,6 +51,7 @@ pub(crate) mod chart_follow;
 mod chart_refs;
 mod header_coins;
 mod main_targets;
+pub(crate) use main_targets::TabCharts;
 mod notify;
 mod report_adapters;
 pub(crate) use report_adapters::apply_core_names;

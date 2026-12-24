@@ -150,9 +150,7 @@ impl ExchangeBooksPanel {
                     .book_venues
                     .as_ref()
                     .is_some_and(|p| p != &self.model.chooser.prefs)
-                || self
-                    .catalog
-                    .target_changed(b.main_chart_target_ref(&self.group))
+                || self.catalog.target_changed(b.books_target_ref(&self.group))
                 || self.catalog.books_changed(b.chart_books(&self.group))
             {
                 let source = b.session.market_source();

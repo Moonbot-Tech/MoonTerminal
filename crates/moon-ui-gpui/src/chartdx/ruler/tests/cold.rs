@@ -31,6 +31,10 @@ fn localized_tests_initialize_on_default_stacks() {
 /// Localized targets whose dictionary must initialize on the dedicated large stack.
 /// Keep these independent of source scanning so moving or removing a guard cannot hide a target.
 const COLD_LOOKUPS: &[&str] = &[
+    "chart_tabs::tests::pointer_target::keys_on_a_tab_of_several_coins_follow_the_pointer_only",
+    "chart_tabs::tests::pointer_target::keys_off_the_charts_act_on_the_only_chart_the_anchor_or_main",
+    "chart_tabs::tests::pointer_target::keys_in_a_detached_window_follow_the_same_rule",
+    "chart_tabs::tests::pointer_target::the_books_panel_shows_the_chart_the_pointer_rested_on",
     "shell::presets::tests::detached::a_panel_closed_under_another_preset_is_back_in_its_own",
     "shell::presets::tests::detached::a_detached_panels_place_survives_a_restart",
     "shell::presets::tests::detached::a_first_detach_over_a_mismatched_dock_keeps_the_slot",

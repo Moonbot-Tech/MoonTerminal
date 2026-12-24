@@ -72,7 +72,7 @@ impl Backend {
     /// Resolve one concrete trading address for commands and core-settings controls.
     ///
     /// A valid selected Auto workspace core takes precedence. Auto Overview and Classic then use
-    /// the still-valid remembered header selection, followed by the visible chart target and the
+    /// the still-valid remembered header selection, followed by the last leading chart and the
     /// group's first displayed core. Every branch consults workspace-preset membership, so a core
     /// hidden by the current preset can never be armed even though it still connects and streams;
     /// display surfaces must additionally gate per-core figures with
@@ -96,7 +96,7 @@ impl Backend {
         {
             return Some(core);
         }
-        self.main_chart_target(group)
+        self.leading_chart_target(group)
             .map(|(core, _)| core)
             // A chart target is sticky and survives a settings save, so it needs the same
             // membership gate as the remembered selection above: without it a core hidden from

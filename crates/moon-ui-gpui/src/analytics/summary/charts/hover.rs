@@ -131,7 +131,11 @@ pub(in crate::analytics::summary) fn chart_hover(
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             executor
-                .timer(Duration::from_millis(if reveal { 150 } else { 300 }))
+                .timer(if reveal {
+                    crate::controls::HOVER_DWELL
+                } else {
+                    Duration::from_millis(300)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if reveal && this.summary_popup_hover.is_current(key, revision) {

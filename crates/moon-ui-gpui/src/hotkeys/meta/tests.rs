@@ -5,11 +5,11 @@ use super::*;
 /// Pins the surfaces claimed for the rows whose routing is easiest to get wrong.
 ///
 /// Panic Sell is the one worth naming out loud, because the obvious reading of it is wrong: it does
-/// NOT simply act on the focused window's chart. `shell/actions.rs::select_hotkey_target` prefers
+/// NOT simply act on the focused window's chart. `hotkeys::aimed_target` prefers
 /// the chart under the POINTER whenever that chart belongs to the same window group, and only falls
-/// back to the window's main chart — so the press can hit a market the window is not showing.
+/// back to the window's own chart — so the press can hit a market the window is not showing.
 ///
-/// Plausible breakage: `select_hotkey_target` losing its hover branch, or a new trading key added
+/// Plausible breakage: `aimed_target` losing its hover branch, or a new trading key added
 /// with the window-only mark, either of which makes the page state the wrong market.
 #[test]
 fn the_aimed_trading_keys_claim_the_pointer_as_well_as_the_window() {

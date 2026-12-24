@@ -33,6 +33,7 @@ pub(crate) use lite::lite_preview;
 mod main_stack;
 mod popup_slot;
 pub(crate) mod presets;
+mod screen_target;
 mod settings;
 mod sig;
 mod stack;
@@ -660,6 +661,13 @@ impl ChartTabs {
             this.step_tab(step, window, cx);
         })
         .detach();
+        cx.subscribe(
+            &backend,
+            |this, _, rested: &crate::panels::ChartRested, cx| {
+                this.on_chart_rested(rested, cx);
+            },
+        )
+        .detach();
         cx.observe(&backend, |this, backend, cx| {
             // Drain apply-to-all requests from detached windows before the signature early return.
             this.drain_apply_all(cx);
@@ -1096,24 +1104,6 @@ impl ChartTabs {
         }
     }
 
-    /// Resolve the visible trading target, preferring an active comparison anchor over Main.
-    ///
-    /// Args:
-    ///     cx: Application context used to read child stack state.
-    ///
-    /// Returns:
-    ///     The visible core and market, or `None` when no chart supplies a target.
-    fn main_chart_target(&self, cx: &App) -> Option<(CoreId, String)> {
-        // A locked comparison anchor acts like Main fullscreen for trading: its `(core, market)`
-        // becomes the group target for F1-F6, S1-S6, and cancel-buy hotkeys.
-        if let Some(stack) = self.active_stack()
-            && let Some(anchor) = stack.read(cx).compare_anchor()
-        {
-            return Some(anchor);
-        }
-        self.main.read(cx).active_target(cx)
-    }
-
     /// Observe an ordinary AddToChart stack as a possible visible trading-target source.
     ///
     /// The observer is installed when either a live detect or startup restoration creates the
@@ -1157,7 +1147,7 @@ impl ChartTabs {
     /// Returns:
     ///     Nothing; this one-time construction path updates runtime target state only.
     fn initialize_main_chart_target(&self, cx: &mut Context<Self>) {
-        let target = self.main_chart_target(cx);
+        let target = self.screen_target(cx).market();
         self.backend.update(cx, |b, _| {
             b.initialize_main_chart_target(&self.group, target)
         });
@@ -1172,9 +1162,17 @@ impl ChartTabs {
     /// Returns:
     ///     Nothing; Backend decides whether the target core genuinely changed.
     fn sync_main_chart_target(&self, cx: &mut Context<Self>) {
-        let target = self.main_chart_target(cx);
-        self.backend
-            .update(cx, |b, _| b.set_main_chart_target(&self.group, target));
+        let keys = self.screen_target(cx);
+        if self.leads_header(cx) {
+            let target = keys.market();
+            self.backend
+                .update(cx, |b, _| b.set_main_chart_target(&self.group, target));
+        } else {
+            let books = self.books_coin(cx);
+            let tab = crate::backend::TabCharts { keys, books };
+            self.backend
+                .update(cx, |b, _| b.set_tab_charts(&self.group, tab));
+        }
         // Everything that moves the visible target can also change which books are on screen.
         self.sync_chart_books(cx);
     }
@@ -1447,6 +1445,9 @@ impl ChartTabs {
 
 impl ChartTabs {
     /// Only the active attached stack can share window coordinates with a docked book.
+    ///
+    /// On a tab of several charts the book follows the pointer, and room made for its rows would
+    /// move the charts under that pointer, so the book keeps rows of its own there.
     pub(crate) fn book_axis(
         &self,
         core: CoreId,
@@ -1457,8 +1458,12 @@ impl ChartTabs {
             return None;
         }
         if let Some(stack) = self.active_stack() {
+            let stack = stack.read(cx);
+            if screen_target::stack_target(stack, cx) == crate::hotkeys::WindowTarget::SeveralCharts
+            {
+                return None;
+            }
             return stack
-                .read(cx)
                 .chart_panels()
                 .find_map(|panel| panel.read(cx).book_axis(core, market));
         }
