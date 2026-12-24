@@ -255,8 +255,29 @@ fn startup_delay_spreads_only_multi_core_launch() {
 
 /// Background destruction must release exactly the queue count owned by the retired handle;
 /// losing that accounting would make an idle terminal report a permanent feed backlog.
+///
+/// Both counters are process-global and every parallel feed test moves them, so the exact
+/// comparison runs in a child process of its own.
 #[test]
 fn retired_feed_backlog_releases_all_queue_accounting() {
+    const CHILD: &str = "MOON_TEST_RETIRED_FEED_BACKLOG";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "feed::tests::retired_feed_backlog_releases_all_queue_accounting",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     let queued_before = super::queued_messages();
     let (tx, handle) = super::trade_sound_test_feed();
     for _ in 0..1_000 {
@@ -268,8 +289,7 @@ fn retired_feed_backlog_releases_all_queue_accounting() {
     while super::retired_for_test() < before + 1_000 {
         std::thread::yield_now();
     }
-    assert!(super::retired_for_test() >= before + 1_000);
-    assert!(super::queued_messages() <= queued_before);
+    assert_eq!(super::queued_messages(), queued_before);
 }
 
 /// Measure caller-thread teardown of a full feed FIFO. The post-change probe also waits for the

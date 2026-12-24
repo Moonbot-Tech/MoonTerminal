@@ -46,6 +46,8 @@ fn transfer_pairing_fixture(
     let code = format!(
         r#"
 set -eu
+# On Windows `python3` is often the Microsoft Store stub: it is on PATH and only prints an advert.
+python3 -c '' </dev/null >/dev/null 2>&1 || python3() {{ python "$@"; }}
 PAIRING={pairing}
 UNIT=synthetic-unit
 die() {{ echo "$*" >&2; exit 1; }}
