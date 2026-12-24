@@ -214,8 +214,8 @@ pub fn toolbar(
 
     // A section carries the gap INSIDE it; the boundary between two sections is drawn by the RULE
     // standing between them, not by a wider gap. Shared with the header — see
-    // `design::chrome_section`. A starved row lowers that inner gap after the root gap is already
-    // at its floor; a wide row keeps `CHROME_GAP`.
+    // `design::chrome_section`. A starved row lowers that inner gap first and the one between
+    // sections after it; a wide row keeps `CHROME_GAP` for both.
     let inner_gap = resolved.inner_gap;
     let section = || design::chrome_section(cx).gap(design::ui_px(cx, inner_gap));
 

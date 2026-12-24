@@ -1716,33 +1716,6 @@ fn enter_subscriptions_defer_the_common_coin_opening_funnel() {
     );
 }
 
-/// Escape must close coin search before detached-host hotkey resolution and from the strip root.
-///
-/// Breakage this pins: dropping `coin_escape_ends_search` from either route. Escape would close
-/// the active chart while the search list remained open.
-#[test]
-fn escape_closes_coin_search_before_chart_hotkeys() {
-    let strip_source = code_only(&read_src("chart_tabs/strip.rs"));
-    let strip = braced_body(&strip_source, "fn render(&mut self, window: &mut Window");
-    assert!(
-        strip.contains(".on_key_down(") && strip.contains("coin_escape_ends_search("),
-        "the chart-tab strip root must handle Escape while coin search is visible"
-    );
-
-    let detached = code_only(&read_src("chart_tabs/detached_host/mod.rs"));
-    let on_hotkey = braced_body(&detached, "fn on_hotkey(");
-    let escape = on_hotkey
-        .find("coin_escape_ends_search")
-        .expect("detached on_hotkey must end visible coin search");
-    let resolve = on_hotkey
-        .find("hotkeys::resolve(")
-        .expect("detached on_hotkey must resolve ordinary hotkeys");
-    assert!(
-        escape < resolve,
-        "detached Escape must end coin search before hotkeys::resolve can close the active chart"
-    );
-}
-
 /// An empty chart stack must retain its muted localized hint inside the size-probed render path.
 ///
 /// Breakage this pins: removing the empty-state hint or its size probe while restyling Main. A

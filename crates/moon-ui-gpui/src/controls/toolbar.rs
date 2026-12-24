@@ -41,11 +41,9 @@ use strip::*;
 #[cfg(test)]
 mod tests;
 
-/// Smallest gap around the section rules once a folded row still does not fit.
-///
-/// A row that fits keeps [`design::CHROME_GAP`]. Only the starved pass tightens the root gap,
-/// down to nothing, before it touches the gaps inside a section or omits a trading control.
-const RULE_GAP_COMPACT: f32 = 0.0;
+/// Smallest gap inside a section, in design units, while the gaps between sections can still give:
+/// less puts a caption against its value.
+const INNER_GAP_MIN: f32 = 3.0;
 
 /// Button widths for this row — the ONE home of these numbers.
 ///
@@ -189,6 +187,9 @@ struct LauncherFoldWidths {
     launcher: f32,
     /// What the overflow button costs the row: its glyph button plus the gap in front of it.
     overflow: f32,
+    /// What a launcher section frees beyond its launchers once the fold empties it: its rule and
+    /// the two root gaps beside it, less the in-section gap it never had. Negative on a starved row.
+    section: f32,
 }
 
 /// How many trailing launchers the row folds into its overflow menu, and the row width it keeps.
@@ -203,7 +204,7 @@ struct LauncherFold {
     /// Budgeted row width after the fold, overflow button included when `folded > 0`.
     width: f32,
     /// Even the fully folded row is wider than the window. [`resolve_row`] treats this as "not
-    /// yet": it tightens the preset cells and the gaps around the section rules, then omits whole
+    /// yet": it tightens the preset cells and the gaps in and between sections, then omits whole
     /// trading controls from the tail. The overflow button pins only after that, flush with the
     /// window edge, so it never leaves a sliver of a control beside it.
     pinned: bool,

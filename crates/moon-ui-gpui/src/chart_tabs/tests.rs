@@ -90,6 +90,7 @@ fn factory_add_chart_uses_the_coin_picker() {
     assert_eq!(selected, [picked]);
 }
 
+mod coin_list;
 mod coin_tabs;
 pub(super) mod host;
 mod navigation;

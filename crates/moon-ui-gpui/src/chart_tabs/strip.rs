@@ -514,7 +514,8 @@ impl Render for ChartTabs {
             lite.mark(LiteControl::ChartAllCores, btn, cx)
         });
         // The per-window market search sits left of scale and queries the active tab's cores.
-        // The result list is lifted out of this field so it paints after the chart-body dismiss.
+        // The result list is lifted out of this field so it paints over the chart body.
+        let coin_spot = crate::controls::coin_search::FieldSpot::default();
         let coin_popup = self.popup_shows(ChartPopup::Coin).then(|| {
             let server_context = {
                 let b = self.backend.read(cx);
@@ -556,7 +557,7 @@ impl Render for ChartTabs {
                 }),
             });
             let ticked = self.coin_selected.iter().cloned().collect();
-            coin_search::render_popup(
+            let list = coin_search::render_popup(
                 "tabs-coin",
                 results,
                 &ticked,
@@ -582,15 +583,16 @@ impl Render for ChartTabs {
             .absolute()
             .top(px(strip_h))
             .right(design::ui_px(cx, 6.0))
-            .mt(px(2.0))
+            .mt(px(2.0));
+            common::dismissible_coin_list(self, list, &coin_spot, window, cx)
         });
         // Built only when Lite draws it.
         let coin_search_el = lite.shows(LiteControl::ChartCoinSearch).then(|| {
             let field = div()
+                .relative()
                 .w(design::font_w_px(cx, 80.0))
                 // `Focus` fires only on GAINING focus, so clicking a field that already has it
-                // emits nothing and would leave a dismissed list closed. This reopens it, and
-                // stops the event before the dismiss layer underneath closes it again.
+                // emits nothing and would leave a dismissed list closed. This reopens it.
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _ev, _window, cx| {
@@ -604,13 +606,14 @@ impl Render for ChartTabs {
                         .placeholder(rust_i18n::t!("chart.coin.search").to_string())
                         .cleanable(true)
                         .size(design::INPUT_SIZE),
-                );
+                )
+                .child(coin_spot.probe());
             lite.mark(LiteControl::ChartCoinSearch, field, cx)
         });
         let fig_style_panel = fig_tools::render_fig_style_panel(self, px(strip_h), cx);
-        // The tool-settings panel closes the same way the market list does: a layer below the
-        // cluster catches every click that missed it. Without one the panel stays parked over the
-        // chart until its own button is pressed again.
+        // The tool-settings panel closes by a layer below the cluster that catches every click
+        // that missed it. Without one the panel stays parked over the chart until its own button
+        // is pressed again.
         let fig_dismiss = self.popup_shows(ChartPopup::FigStyle).then(|| {
             div()
                 .id("tabs-fig-dismiss")
@@ -621,15 +624,6 @@ impl Render for ChartTabs {
                     cx.listener(|this, _, _w, cx| this.close_chart_popup(ChartPopup::FigStyle, cx)),
                 )
         });
-        // Catch clicks outside the market list on a layer below the cluster to dismiss it.
-        let coin_dismiss = self.popup_shows(ChartPopup::Coin).then(|| {
-            div()
-                .id("tabs-coin-dismiss")
-                .absolute()
-                .inset_0()
-                .on_mouse_down(MouseButton::Left, common::coin_dismiss_handler(cx))
-        });
-
         let folding = strip_fit::sections(self, &lite, fold, "", "chart-timeframes", cx);
         // Right of the tabs, read left to right: the timeframe, what you DRAW on the chart, what
         // you PUT on it, the all-cores history mode when Auto Overview shows it, and how you VIEW
@@ -639,8 +633,8 @@ impl Render for ChartTabs {
         // the terminal header and the trading toolbar use. A group Lite leaves empty is dropped
         // together with its rule (`lite::join_sections`).
         //
-        // The yielding groups and the view group end an open search on press; see
-        // `common::coin_toolbar_press_handler`. The all-cores section is left out of that pair:
+        // The yielding groups and the view group take the keyboard off the market field on press;
+        // see `common::coin_toolbar_press_handler`. The all-cores section is left out of that pair:
         // both toolbars stay at exactly two such listeners. Built only while there IS a search
         // to end, because the listener is not free: it makes each `chrome_section` carry a
         // hitbox that every mouse-down in the window then walks. A frame always lands between
@@ -685,23 +679,6 @@ impl Render for ChartTabs {
         v_flex()
             .size_full()
             .relative()
-            // Escape ends an open market search HERE, on an ancestor of the field, so it is
-            // consumed before the Shell root resolves it to CloseActiveChart -- which is what it
-            // does today, closing the chart with the list still up.
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                // The SAME first rule as `Shell::on_hotkey` and `DetachedChartHost::on_hotkey`,
-                // and it has to be repeated here rather than left to the Shell root: gpui
-                // dispatches bubbled key listeners from the focused descendant OUTWARD, so this
-                // listener — an ancestor of the field, but a descendant of the root — runs first
-                // and a `stop_propagation` here would never let the root's safety rule run at all.
-                if crate::hotkeys::escape_leaves_sells_zone(ev, &this.backend, cx) {
-                    cx.stop_propagation();
-                    return;
-                }
-                if common::coin_escape_ends_search(this, ev, window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
             .child(
                 // Tabs yield (`flex_1 min_w_0`); the right chrome cluster is a real flex sibling,
                 // not an overlay. This row does not clip: hanging coin/figstyle layers are lifted.
@@ -767,7 +744,6 @@ impl Render for ChartTabs {
                     .min_h(px(0.0))
                     .relative()
                     .child(self.active_element())
-                    .children(coin_dismiss)
                     .children(fig_dismiss),
             )
             .children(coin_popup)

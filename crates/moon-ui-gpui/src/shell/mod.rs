@@ -301,6 +301,9 @@ pub(crate) struct Shell {
     quiet_charts_input: Entity<MoonInputState>,
     /// Whether the header price-ticker source picker is open.
     ticker_popup_open: bool,
+    /// Whether the last press on the ticker found its popup open: that press closed it, so the click
+    /// it ends in must not open it again.
+    ticker_press_closed: bool,
     /// Whether the pointer has entered the ticker popup, enabling dismissal when it later leaves.
     /// Set by the popup box's hover; the leave itself is read from the dismiss layer's hover,
     /// because the occluding result list un-hovers the box while the pointer is still inside.

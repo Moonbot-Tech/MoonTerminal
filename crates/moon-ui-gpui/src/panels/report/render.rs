@@ -277,6 +277,7 @@ impl Render for ReportPanel {
         // Unlike chart search, selecting a result does not open that market. It inserts the base
         // token into the textual report filter, backed by SQL `coin LIKE`, and requests a refresh.
         // Partial manual input still works; the popup is only a suggestion layer.
+        let coin_spot = crate::controls::coin_search::FieldSpot::default();
         let coin_popup = self.coin_popup_open.then(|| {
             // Suggest the coins of the cores whose trades this Report reads, not the whole
             // group's (#1687): with one Auto core selected, another core's markets are coins the
@@ -366,23 +367,20 @@ impl Render for ReportPanel {
             .top_full()
             .left_0()
             .mt(px(2.0));
-            coin_popup_layer(popup)
-        });
-        // Catch clicks outside the popup to dismiss it. This layer sits below the filters in z-order,
-        // so result rows handle their own clicks while clicks elsewhere close the list.
-        let coin_dismiss = self.coin_popup_open.then(|| {
-            div()
-                .id("rep-coin-dismiss")
-                .absolute()
-                .inset_0()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _ev: &MouseDownEvent, window, cx| {
+            let report = cx.weak_entity();
+            coin_popup_layer(crate::controls::coin_search::dismissible(
+                popup,
+                &coin_spot,
+                &self.backend,
+                window,
+                cx,
+                move |window, app| {
+                    let _ = report.update(app, |this, cx| {
                         this.close_coin_popup(cx);
                         crate::controls::coin_search::release_focus(&this.coin, window, cx);
-                        cx.stop_propagation();
-                    }),
-                )
+                    });
+                },
+            ))
         });
         // A trailing space is invisible, so exact mode carries a visible `=` beside the field.
         let coin_exact = moon_core::db::report_coin_is_exact(
@@ -396,6 +394,7 @@ impl Render for ReportPanel {
             ))
             .child(
                 h_flex()
+                    .relative()
                     .items_center()
                     .gap_1()
                     .child(
@@ -407,6 +406,7 @@ impl Render for ReportPanel {
                                 .cleanable(true),
                         ),
                     )
+                    .child(coin_spot.probe())
                     .when(coin_exact, |row| {
                         row.child(
                             div()
@@ -775,8 +775,6 @@ impl Render for ReportPanel {
                     cx,
                 ))
             })
-            // Keep the popup dismiss layer below the filters in z-order; see `coin_dismiss`.
-            .children(coin_dismiss)
             .child(filters)
             .child(design::panel_rule(
                 cx,
@@ -822,3 +820,6 @@ impl Render for ReportPanel {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

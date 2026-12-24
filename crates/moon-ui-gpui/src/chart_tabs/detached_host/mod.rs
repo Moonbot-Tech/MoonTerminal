@@ -481,12 +481,6 @@ impl DetachedChartHost {
             cx.stop_propagation();
             return;
         }
-        // Then Escape ends an open market search, BEFORE the hotkey table sees it: otherwise it
-        // resolves to CloseActiveChart and shuts the chart under the list.
-        if super::common::coin_escape_ends_search(self, ev, window, cx) {
-            cx.stop_propagation();
-            return;
-        }
         // As in the group window: the resolver owns the rule, this only answers whether a focused
         // field is taking text.
         let typing = window.is_text_input_active();

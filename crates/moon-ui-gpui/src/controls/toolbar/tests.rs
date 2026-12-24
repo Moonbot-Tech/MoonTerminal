@@ -108,6 +108,7 @@ const FOLD_WIDTHS: LauncherFoldWidths = LauncherFoldWidths {
     icon_only: 400.0,
     launcher: 30.0,
     overflow: 30.0,
+    section: 0.0,
 };
 
 /// Regression target: `controls/toolbar/fit.rs:launcher_fold` folding while the icon-only row still
@@ -165,6 +166,7 @@ fn launcher_fold_keeps_every_launcher_reachable_at_the_minimum_window() {
         icon_only: 400.0 + 5.0 * 30.0,
         launcher: 30.0,
         overflow: 30.0,
+        section: 0.0,
     };
     let fold = launcher_fold(min_w, widths);
     assert!(fold.folded > 0, "the 550 px row must fold at 520 px");
@@ -279,6 +281,10 @@ fn live9_row_toolbar_applies_the_resolved_plan() {
     assert!(
         compose.contains("resolve_row("),
         "toolbar must fit through resolve_row"
+    );
+    assert!(
+        compose.contains("resolved.inner_gap"),
+        "the sections must use the resolved inner gap"
     );
     assert!(
         compose.contains("resolved.rule_gap"),
@@ -629,6 +635,9 @@ fn live9_trading_row_keeps_whole_controls_across_widths(cx: &mut gpui::TestAppCo
                             FULL_ROW,
                         )
                     });
+                    if scale == 1.0 {
+                        assert!(resolved.inner_gap >= super::INNER_GAP_MIN, "{at}");
+                    }
                     if scale == 1.0 && width == min {
                         assert_eq!(
                             resolved.hide,
@@ -818,6 +827,93 @@ fn live_button_holds_both_labels_in_every_language(cx: &mut gpui::TestAppContext
                 );
             }
             visual.update(|window, _| window.remove_window());
+        }
+    }
+}
+
+/// Least distance between two neighbouring groups from 1110 px up, in pixels, with every control
+/// drawn: what the row can afford there once everything else has given way.
+const GROUPS_APART_MIN: f32 = 4.0;
+
+/// Every control stays on the row from 1110 px up, in every language, and no group closes up on the
+/// next one. A wide row keeps its full gap. Dropping Live to pay for the gap, or closing the gaps
+/// between groups before those inside them, must fail.
+#[gpui::test]
+fn trading_groups_stay_whole_and_apart_at_every_width(cx: &mut gpui::TestAppContext) {
+    use gpui::size;
+    use moon_core::config::{Language, UiThemeMode};
+
+    crate::test_locale::warm();
+    cx.update(|app| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Light, 1.0),
+            app,
+        )
+    });
+    // The gap, the rule, the gap.
+    let wide = cx.update(|app| design::ui_value(app, design::CHROME_GAP)) * 2.0 + 1.0;
+    let no_leverage = RowShape {
+        leverage: false,
+        ..FULL_ROW
+    };
+    let window = cx.open_window(size(px(2_700.0), px(80.0)), |_, _| Live9RowProbe {
+        width: 2_600.0,
+        manual: false,
+        shape: FULL_ROW,
+    });
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    for language in Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for shape in [FULL_ROW, no_leverage] {
+            for manual in [false, true] {
+                for width in [
+                    1_110.0, 1_111.0, 1_134.0, 1_154.0, 1_174.0, 1_300.0, 2_600.0,
+                ] {
+                    window
+                        .update(cx, |probe, _, app| {
+                            probe.width = width;
+                            probe.manual = manual;
+                            probe.shape = shape;
+                            app.notify();
+                        })
+                        .unwrap();
+                    visual.update(|window, app| {
+                        let _ = window.draw(app);
+                    });
+                    let at = format!(
+                        "{} manual {manual} leverage {} width {width}",
+                        language.code(),
+                        shape.leverage
+                    );
+                    let row = visual.debug_bounds("toolbar").expect("row");
+                    let mut bounds = |id: &'static str| {
+                        let bounds = visual.debug_bounds(id);
+                        let bounds = bounds.unwrap_or_else(|| panic!("{id} is missing, {at}"));
+                        assert!(live9_inside(bounds, row), "{id} {bounds:?} {row:?}, {at}");
+                        bounds
+                    };
+                    bounds("trade-own");
+                    // Each group from its first control to its last.
+                    let mut groups = vec![bounds("toolbar-size-presets")];
+                    if shape.leverage {
+                        groups.push(bounds("trade-lev").union(&bounds("toolbar-max-order")));
+                    }
+                    groups.push(bounds("trade-sl-toggle").union(&bounds("trade-sl")));
+                    groups.push(bounds("trade-tp").union(&bounds("toolbar-sell-presets")));
+                    groups.push(bounds("trade-live"));
+                    let least = groups
+                        .windows(2)
+                        .map(|pair| f32::from(pair[1].left() - pair[0].right()))
+                        .fold(f32::MAX, f32::min);
+                    assert!(
+                        least >= GROUPS_APART_MIN,
+                        "groups stand {least} apart, {at}: {groups:?}"
+                    );
+                    if width >= 1_300.0 {
+                        assert!((least - wide).abs() <= 1.0, "{least} is not {wide}, {at}");
+                    }
+                }
+            }
         }
     }
 }

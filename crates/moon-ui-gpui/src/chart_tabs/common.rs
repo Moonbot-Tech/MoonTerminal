@@ -1181,8 +1181,8 @@ pub(super) fn layout_popup_host<T: LayoutPopupHost>(
 }
 
 /// Host of a coin-search field (tab strip/detached-window header), defining where to open the
-/// selected coin and how to clear the field/popup. [`coin_pick_handler`], [`coin_dismiss_handler`]
-/// and [`coin_toolbar_press_handler`] provide shared plumbing;
+/// selected coin and how to clear the field/popup. [`coin_pick_handler`],
+/// [`dismissible_coin_list`] and [`coin_toolbar_press_handler`] provide shared plumbing;
 /// [`super::coin_search::render_popup`] renders the list itself.
 pub(super) trait CoinPopupHost: Sized + 'static {
     /// Clear the coin field and close the list after selection or an outside click.
@@ -1244,44 +1244,6 @@ pub(super) fn coin_enter_handler<T: CoinPopupHost>(
     window.defer(cx, move |window, app| pick(core, market, window, app));
 }
 
-/// End an open market search on `Escape`, and report whether it did.
-///
-/// Without this the key is not merely inert — it CLOSES THE ACTIVE CHART. `MoonInputState::escape`
-/// propagates when the field is not `clean_on_escape`, and Escape carries no `key_char`, so
-/// `hotkeys::belongs_to_the_field` lets it through to the window's binding, which resolves to
-/// `CloseActiveChart`. The list stays up and the chart under it disappears.
-///
-/// Modelled on [`crate::hotkeys::escape_leaves_sells_zone`]: matched on the raw key BEFORE the
-/// hotkey table is consulted, consuming the press, so the NEXT Escape behaves exactly as it always
-/// did. Gated on the popup actually being open for the same reason — Escape keeps every other
-/// meaning it has.
-///
-/// Args:
-///     this: The coin field's host.
-///     ev: The key press, before hotkey resolution.
-///     window: Window the press arrived on, used to release the field's keyboard.
-///     cx: Host context.
-///
-/// Returns:
-///     Whether the press was consumed and must not reach the hotkey table.
-pub(super) fn coin_escape_ends_search<T: CoinPopupHost + LayoutPopupHost>(
-    this: &mut T,
-    ev: &KeyDownEvent,
-    window: &mut Window,
-    cx: &mut Context<T>,
-) -> bool {
-    if ev.keystroke.key != "escape" || ev.keystroke.modifiers.modified() {
-        return false;
-    }
-    if !this.popup_shows(ChartPopup::Coin) {
-        return false;
-    }
-    this.clear_coin_search(cx);
-    let field = this.coin_field().clone();
-    crate::controls::coin_search::release_focus(&field, window, cx);
-    true
-}
-
 /// Handle a coin-list selection by opening it, clearing the field, and closing the popup.
 ///
 /// Recording the market as recently opened happens HERE rather than in each host's
@@ -1311,62 +1273,70 @@ pub(super) fn coin_pick_handler<T: CoinPopupHost>(
     }
 }
 
-/// End the market search when a press lands on a NEIGHBOURING toolbar control, in the CAPTURE
+/// End the open market search of `host`: clear the query, close the list, release the field.
+///
+/// The one body behind every way out that opens nothing: a press outside, Escape, a neighbouring
+/// toolbar control.
+fn end_coin_search<T: CoinPopupHost + LayoutPopupHost>(
+    host: &Entity<T>,
+    window: &mut Window,
+    app: &mut App,
+) {
+    let field = host.update(app, |this, cx| {
+        // One press can end the search twice; `clear_coin_search` notifies either way.
+        if this.popup_shows(ChartPopup::Coin) {
+            this.clear_coin_search(cx);
+        }
+        this.coin_field().clone()
+    });
+    // Outside that gate on purpose: the field can hold the keyboard with the list already closed,
+    // and a press on a neighbour ends its claim either way. It blurs only the field.
+    crate::controls::coin_search::release_focus(&field, window, app);
+}
+
+/// Arm the drawn market list of a chart host; see [`crate::controls::coin_search::dismissible`].
+pub(super) fn dismissible_coin_list<T: CoinPopupHost + LayoutPopupHost>(
+    this: &T,
+    list: Stateful<Div>,
+    field: &crate::controls::coin_search::FieldSpot,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
+    let host = cx.weak_entity();
+    crate::controls::coin_search::dismissible(
+        list,
+        field,
+        &this.coin_backend(),
+        window,
+        cx,
+        move |window, app| {
+            if let Some(host) = host.upgrade() {
+                end_coin_search(&host, window, app);
+            }
+        },
+    )
+}
+
+/// Release the market field when a press lands on a NEIGHBOURING toolbar control, in the CAPTURE
 /// phase.
 ///
-/// A `MoonDropdown` is the one neighbour that leaves the list STANDING, and there are two of them:
-/// the price scale and the drawing-tool picker. Its trigger stops the press in the bubble phase
-/// (`Popover`), so the dismiss layer painted under the toolbar row never sees it, and unlike the
-/// four settings popovers it holds no seat in [`super::popup_slot`] — opening it displaces nothing.
-/// The list simply stayed up under the menu that opened over it. The plain `MoonButton`s beside
-/// them stop nothing, so wherever the dismiss layer reaches them they already closed it; this
-/// handler only arrives first. In the detached header that layer starts BELOW the row, so there
-/// they needed it for the list half too.
+/// The open list closes on any press outside it by itself. This one serves the field that kept the
+/// keyboard after its list closed, and capture is the only phase early enough for it:
+/// `MoonPopover` remembers the window's focus holder inside its bubble handler and hands it back
+/// when it closes, so a blur any later is undone a moment after. The field takes the keyboard back
+/// — where Ctrl+Z is Undo and Ctrl+X is Cut rather than the hotkeys they are bound to — and its
+/// `Focus` reopens the list the user just left.
 ///
-/// The FOCUS half belongs to every control here, dropdowns and buttons alike, and capture is the
-/// only phase early enough for it: `MoonPopover` remembers the window's focus holder inside that
-/// same bubble handler and hands it back when it closes, so a blur any later is undone a moment
-/// after. The field takes the keyboard back — where Ctrl+Z is Undo and Ctrl+X is Cut rather than
-/// the hotkeys they are bound to — and its `Focus` reopens the list the user just left.
-///
-/// Deliberately does NOT stop propagation, unlike [`coin_dismiss_handler`]: the control that was
-/// pressed still has to do its own job. Left button only, matching that layer, and scoped to the
-/// sections FLANKING the field rather than to the toolbar row as a whole — a press on the field
-/// itself must keep focusing it.
+/// Does NOT stop propagation: the control that was pressed still has to do its own job. Left
+/// button only, and scoped to the sections FLANKING the field rather than to the toolbar row as a
+/// whole — a press on the field itself must keep focusing it.
 pub(super) fn coin_toolbar_press_handler<T: CoinPopupHost + LayoutPopupHost>(
     cx: &Context<T>,
 ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + Clone + 'static {
     let entity = cx.entity();
     move |ev: &MouseDownEvent, window: &mut Window, app: &mut App| {
-        if ev.button != MouseButton::Left {
-            return;
+        if ev.button == MouseButton::Left {
+            end_coin_search(&entity, window, app);
         }
-        let field = entity.update(app, |this, cx| {
-            // Gated because this body serves both exits: the dismiss layer runs it too, and a
-            // plain button's press reaches BOTH for the one press. `close_chart_popup` would
-            // already decline the second, but `clear_coin_search` notifies either way.
-            if this.popup_shows(ChartPopup::Coin) {
-                this.clear_coin_search(cx);
-            }
-            this.coin_field().clone()
-        });
-        // Outside that gate on purpose: the field can hold the keyboard with the list already
-        // closed, and a press on a neighbour ends its claim either way. It blurs only the field.
-        crate::controls::coin_search::release_focus(&field, window, app);
-    }
-}
-
-/// Handle a click on the coin list's dismiss layer; the caller defines the layer geometry.
-///
-/// The same end-of-search body as [`coin_toolbar_press_handler`] — one funnel, so a rule added to
-/// either exit reaches both — plus the one thing that is this layer's alone: swallowing the press,
-/// which is why a click that dismisses the list does not also land on the chart underneath.
-pub(super) fn coin_dismiss_handler<T: CoinPopupHost + LayoutPopupHost>(
-    cx: &Context<T>,
-) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
-    let end_search = coin_toolbar_press_handler(cx);
-    move |ev, window, app| {
-        end_search(ev, window, app);
-        app.stop_propagation();
     }
 }

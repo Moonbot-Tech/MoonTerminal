@@ -885,6 +885,7 @@ pub(super) fn ticker_readout(
     };
     let mut row = h_flex()
         .id("header-ticker")
+        .debug_selector(|| "header-ticker".into())
         .flex_none()
         .items_center()
         // Wider than the U+0020 inside a grouped price ("61 333"): with a narrower gap the eye
@@ -935,6 +936,11 @@ fn ticker_trigger(
     row.tooltip(|_w, cx| {
         cx.new(|_| moon_ui::MoonTooltipView::new(t!("header.ticker_tip").to_string()))
             .into()
+    })
+    // The ticker is painted before the popup, so this capture listener runs before the popup's own.
+    .capture_any_mouse_down({
+        let shell = shell.clone();
+        move |_, _, cx| shell.update(cx, |s, _| s.note_ticker_press())
     })
     // A single click opens the ticker coin's chart on Main, matching ticker clicks in Orders and
     // Assets; a double-click opens the coin/core picker. The first click of a double-click may

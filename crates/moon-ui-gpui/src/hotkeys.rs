@@ -1209,8 +1209,8 @@ pub fn dispatch_from_chart(
 /// armed while a trade window holds the keyboard. Escape pressed there closes the window (or its
 /// ⚙ popup) and leaves the mode armed, so the trained "Escape cancels the mode" does not hold in
 /// that one window. This is a KNOWN GAP, not a design: do not take this paragraph as permission
-/// to leave it. The three callers that DO run it are `shell/actions.rs:251`,
-/// `chart_tabs/detached_host/mod.rs:457`, and `chart_tabs/strip.rs:504`.
+/// to leave it. The callers that DO run it are `Shell::on_hotkey`, `DetachedChartHost::on_hotkey`
+/// and, ahead of both while a coin list is open, `controls::coin_search::dismissible`.
 pub fn escape_leaves_sells_zone(
     ev: &KeyDownEvent,
     backend: &Entity<Backend>,

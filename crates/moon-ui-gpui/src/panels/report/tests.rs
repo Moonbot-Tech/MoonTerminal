@@ -1631,8 +1631,8 @@ fn report_coin_suggestions_follow_the_report_cores() {
         .expect("the Report keeps its coin popup");
     let popup = &body[popup_at..];
     let popup = &popup[..popup
-        .find("let coin_dismiss")
-        .expect("the dismiss layer follows the coin popup")];
+        .find("let coin_exact")
+        .expect("the field follows the coin popup")];
     let cores_at = popup
         .find("self.query_core_uids(b)")
         .expect("suggestions must read the cores the Report query reads");

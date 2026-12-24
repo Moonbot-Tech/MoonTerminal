@@ -144,6 +144,7 @@ const SPLIT_SOURCES: &[(&str, &[&str])] = &[
         &[
             "controls/coin_search.rs",
             "controls/coin_search/search.rs",
+            "controls/coin_search/dismiss.rs",
             "controls/coin_search/suggest.rs",
             "controls/coin_search/group.rs",
             "controls/coin_search/sections.rs",

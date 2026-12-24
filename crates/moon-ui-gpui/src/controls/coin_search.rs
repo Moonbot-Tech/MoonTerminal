@@ -38,12 +38,14 @@ mod in_trade;
 mod ranking;
 mod tabs;
 
+mod dismiss;
 mod group;
 mod popup;
 mod search;
 mod sections;
 mod suggest;
 
+pub(crate) use dismiss::{FieldSpot, dismissible};
 pub(crate) use group::*;
 pub(crate) use popup::*;
 pub(crate) use search::*;

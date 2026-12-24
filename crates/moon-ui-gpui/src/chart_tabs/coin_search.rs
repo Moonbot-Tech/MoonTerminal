@@ -17,7 +17,7 @@
 pub(super) use crate::controls::coin_search::COIN_MATCH_LIMIT;
 /// Shared coin search and dropdown renderer (`pub(crate)` because the header price ticker in
 /// `shell/ticker.rs` also reuses it).
-pub(crate) use crate::controls::coin_search::{render_popup, search};
+pub(crate) use crate::controls::coin_search::{dismissible, render_popup, search};
 
 /// TTL of a manually added coin in an Add stack: none, so a coin opened by hand does not expire
 /// under the detections' automatic TTL. Main opens without a TTL (`open_or_focus`). This

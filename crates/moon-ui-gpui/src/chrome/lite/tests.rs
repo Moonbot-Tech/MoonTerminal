@@ -251,7 +251,7 @@ fn funded_header_keeps_window_buttons(cx: &mut gpui::TestAppContext) {
                 let mut visual = gpui::VisualTestContext::from_window(win.into(), cx);
                 let mut readouts = std::collections::HashMap::new();
                 let mut full_width = None;
-                for outer in [1300, widest]
+                for outer in [1300, widest, 1110, 1111]
                     .into_iter()
                     .chain((GROUP_WINDOW_MIN_W as usize..=widest).step_by(20))
                 {

@@ -15,7 +15,7 @@
 
 mod arb_open;
 mod auto_figures;
-pub(in crate::panels) mod click_series;
+pub(crate) mod click_series;
 mod core_lines;
 mod figures;
 mod filter_headers;

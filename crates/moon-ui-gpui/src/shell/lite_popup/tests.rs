@@ -1085,3 +1085,32 @@ fn one_key_press_toggles_the_controls_once(cx: &mut gpui::TestAppContext) {
         );
     }
 }
+
+/// The preset list and the mode list draw their titles alike. A heading that names no face of its
+/// own takes the popup's, and the preset popup inherits the terminal's mono.
+#[gpui::test]
+fn both_picker_titles_share_one_face(cx: &mut gpui::TestAppContext) {
+    cx.update(moon_ui::init);
+    cx.update(|cx| {
+        let mut heading = super::picker::heading(
+            "Title".into(),
+            "close",
+            |_, _, _| {},
+            MoonPalette::active(cx),
+            cx,
+        );
+        assert_eq!(
+            heading.text_style().font_family.as_deref(),
+            Some(crate::design::ui_font()).as_deref()
+        );
+    });
+    // Each title is the first argument of that one heading, which also sets its size and weight.
+    let flat = |source: &str| source.split_whitespace().collect::<String>();
+    let presets = flat(include_str!("../lite_popup.rs"));
+    assert_eq!(presets.matches("\"presets.title\"").count(), 1);
+    assert!(presets.contains("letmuttitle=t!(\"presets.title\")"));
+    assert!(presets.contains("picker::heading(title,"));
+    let modes = flat(include_str!("../../chrome/terminal_chrome.rs"));
+    assert_eq!(modes.matches("\"workspace.mode.title\"").count(), 1);
+    assert!(modes.contains("picker::heading(t!(\"workspace.mode.title\")"));
+}
