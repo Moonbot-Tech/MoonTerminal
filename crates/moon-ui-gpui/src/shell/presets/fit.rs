@@ -111,9 +111,23 @@ impl DockFit {
         });
     }
 
-    /// Keep every remembered size of the slots that lost the tab `name`.
+    /// Keep every remembered size of the slots that lost the panel `name`, removed or detached.
     pub(in crate::shell) fn tab_removed(&mut self, name: &str) {
         self.rename_slots(|names| names.retain(|tab| tab != name));
+    }
+
+    /// Leave the sizes the user dragged while `name` was away in pixels. The layout that brings
+    /// the panel back is portable, so its rows would all follow the window height.
+    pub(in crate::shell) fn panel_returned(&mut self, before: &Self, name: &str) {
+        for ((horizontal, names), basis) in &mut self.fractions {
+            let mut old = names.clone();
+            old.retain(|panel| panel != name);
+            if let Some(known) = before.fractions.get(&(*horizontal, old))
+                && (known.pixels - basis.pixels).abs() < 0.01
+            {
+                basis.relative_height = known.relative_height;
+            }
+        }
     }
 
     /// Slots are remembered by their panels, so a new set of tabs moves the memory along.
@@ -128,6 +142,8 @@ impl DockFit {
                     rename(&mut names);
                     ((horizontal, names), value)
                 })
+                // The slot of a panel that stood alone is gone with it.
+                .filter(|((_, names), _)| !names.is_empty())
                 .collect()
         }
         self.sizes = moved(&mut self.sizes, &rename);

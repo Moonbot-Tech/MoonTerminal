@@ -453,6 +453,28 @@ impl PresetState {
         self.defaults(group, id, factory)
     }
 
+    /// One section of a preset's definition, without the edits made in this window.
+    pub fn section_default(
+        &self,
+        group: &str,
+        id: &PresetId,
+        key: &str,
+        factory: impl Fn(&PresetId) -> Sections,
+    ) -> Option<serde_json::Value> {
+        self.defaults(group, id, factory).remove(key)
+    }
+
+    /// Drop the remembered edits of one section, which has no undo of its own.
+    pub fn forget_section(&mut self, group: &str, id: &PresetId, key: &str) {
+        let local = self.groups.get_mut(group).map(|entry| &mut entry.memory);
+        let stores = [&mut self.profile_memory, &mut self.auto_memory];
+        for store in local.into_iter().chain(stores) {
+            if let Some(sections) = store.get_mut(id) {
+                sections.remove(key);
+            }
+        }
+    }
+
     /// Consume the notification's snapshot and restore the exact pre-reset overrides.
     pub fn undo_reset(&mut self, generation: u64) -> Option<(String, PresetId, Sections)> {
         if self.undo.as_ref()?.generation != generation {

@@ -311,9 +311,13 @@ fn dock_layout_reset_changes_only_layout_authorities() {
     let classic = braced_body(&docks, "fn reset_classic_dock_layout(");
     let classic_compact = classic.split_whitespace().collect::<String>();
 
+    let ordered = drain
+        .split_once("self.reset_preset_dock(window, cx)")
+        .map(|(_, fallback)| fallback)
+        .expect("reset must ask the active preset before any default layout");
     assert!(
-        drain.contains("default_auto_workspace_topology()")
-            && drain.contains("self.reset_classic_dock_layout(window, cx)"),
+        ordered.contains("default_auto_workspace_topology()")
+            && ordered.contains("self.reset_classic_dock_layout(window, cx)"),
         "reset must select the existing default builder for Auto and the scoped Classic reset"
     );
     assert!(

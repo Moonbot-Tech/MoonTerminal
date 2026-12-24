@@ -166,7 +166,11 @@ pub(in crate::shell) fn snapshot(
         PresetMode::Manual => "manual_dock",
         PresetMode::Auto => "auto_dock",
     };
-    if let Some(value) = super::definition(state, mode, &id).and_then(|p| p.sections.get(key))
+    // "Mine" has no file. Its first snapshot is the definition.
+    let sections = super::definition(state, mode, &id)
+        .map(|preset| &preset.sections)
+        .or_else(|| state.baselines.get(group)?.get(&id));
+    if let Some(value) = sections.and_then(|sections| sections.get(key))
         && let Ok(mut base) = serde_json::from_value::<PresetTopology>(value.clone())
     {
         // Match against the same slots that survived installation in this window.
@@ -415,11 +419,16 @@ pub(in crate::shell) fn effective(
         if auto && tree.rail_width == Some(moon_core::config::AUTO_WORKSPACE_RAIL_WIDTH_DEFAULT) {
             tree.rail_width = None;
         }
-        scale(&mut tree, extent, false);
-        settle_rounding(&mut tree);
-        scale(&mut tree, extent, true);
+        settle(&mut tree, extent);
         *value = serde_json::json!(tree);
     }
+}
+
+/// Bring every size to what this window installs, as the same fractions for the same pixels.
+pub(super) fn settle(tree: &mut PresetTopology, extent: Extent) {
+    scale(tree, extent, false);
+    settle_rounding(tree);
+    scale(tree, extent, true);
 }
 
 /// Transfer one resolved node to MoonUI.

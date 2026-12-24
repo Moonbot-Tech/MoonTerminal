@@ -63,7 +63,8 @@ fn open_action(mode: WorkspaceMode, docked: bool, detached: bool) -> OpenAction 
     }
 }
 
-/// Wrap just the chart leaf or its tab group, preserving the surrounding splits.
+/// Wrap just the chart leaf or its tab group, preserving the surrounding splits. Without a
+/// remembered width the panel gets the one the ready presets give it.
 /// Empty split anchors force MoonUI to wrap the slot even inside a horizontal row.
 fn insert_beside_charts(
     dock: &Entity<DockArea>,
@@ -82,7 +83,8 @@ fn insert_beside_charts(
             DockSplitPlacement::Right,
             split
                 .filter(|s| s.placement <= 1 && s.size > 0.)
-                .map(|s| s.size),
+                .map(|s| s.size)
+                .or_else(|| crate::presets::builtin::column_width(&name)),
             split
                 .filter(|s| {
                     s.placement <= 1
@@ -349,7 +351,7 @@ impl Shell {
                         if this.backend.read(cx).quitting {
                             return;
                         }
-                        this.restore_panel_in_workspace(&panel_name, true, true, window, cx);
+                        this.repin_panel(&panel_name, window, cx);
                     });
                 }
             });
@@ -381,6 +383,7 @@ impl Shell {
         let dock = self.dock.clone();
         let group = self.group.clone();
         let handle = self.window_handle;
+        let shell = cx.entity().downgrade();
         cx.defer(move |app| {
             let _ = handle.update(app, move |_, window, app| {
                 if !crate::workspace::should_persist_normal_dock(
@@ -414,6 +417,8 @@ impl Shell {
                     group.clone(),
                     panel_name.clone(),
                 );
+                // The preset keeps the panel's slot while its window is open.
+                let _ = shell.update(app, |this, cx| this.remember_before_detach(window, cx));
                 // Capture placement before removal so restoration can return to the same location.
                 // A split leaf records a split slot; a tab records its index. These stores are
                 // mutually exclusive, so recording one clears the other; `None` changes neither.
@@ -502,6 +507,9 @@ impl Shell {
                 backend.update(app, |b, _| {
                     b.detached.push(spec);
                     b.detached_dirty = true;
+                    if let Some(fit) = b.manual_fits.get_mut(&group) {
+                        fit.tab_removed(&panel_name);
+                    }
                 });
                 // Raised only after the move is complete, so the window the user is about to look at
                 // is already backed by a recorded spec and an emptied dock slot. On macOS a window
@@ -540,52 +548,61 @@ impl Shell {
                             backend.layout_dirty = true;
                         }
                     });
-                    this.restore_panel_in_workspace(&panel_name, false, false, window, cx);
+                    // The living view moves, with its filters, columns and sorting.
+                    let panel = this.dock.update(cx, |dock, cx| {
+                        dock.take_panel_by_name(&panel_name, window, cx)
+                    });
+                    if let Some(panel) = panel {
+                        restore_panel_to_home_tabs(
+                            &this.dock,
+                            &this.backend,
+                            &this.group,
+                            panel,
+                            false,
+                            window,
+                            cx,
+                        );
+                    }
                 });
             });
         });
     }
 
-    /// Restore one panel into the currently visible Classic topology.
+    /// Return a panel whose window was closed to the currently visible Classic topology and drop
+    /// its detached-window spec. The active preset knows the slot; the placement remembered at the
+    /// detach serves a panel the preset does not have.
     ///
     /// Args:
     ///     panel_name: Stable dock persistence name to rebuild and insert.
-    ///     prefer_split: Whether remembered split placement takes priority over the home strip.
-    ///     clear_detached: Whether the successful restore consumes a detached-window spec.
     ///     window: Owning group window required by DockArea mutation APIs.
     ///     cx: Shell context used to update dock and persistence state.
     ///
     /// Returns:
     ///     Nothing; a missing panel factory leaves state unchanged.
-    fn restore_panel_in_workspace(
-        &mut self,
-        panel_name: &str,
-        prefer_split: bool,
-        clear_detached: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !restore_panel_to_home_tabs(
-            &self.dock,
-            &self.backend,
-            &self.group,
-            panel_name,
-            prefer_split,
-            window,
-            cx,
-        ) {
-            return;
+    fn repin_panel(&mut self, panel_name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.redock_in_preset(panel_name, window, cx) {
+            let Some(panel) =
+                detached::build_panel(panel_name, &self.group, &self.backend, window, cx)
+            else {
+                return;
+            };
+            restore_panel_to_home_tabs(
+                &self.dock,
+                &self.backend,
+                &self.group,
+                panel,
+                true,
+                window,
+                cx,
+            );
         }
-
-        if clear_detached {
-            let group = self.group.clone();
-            self.backend.update(cx, |backend, _| {
-                backend
-                    .detached
-                    .retain(|spec| !(spec.group == group && spec.panel == panel_name));
-                backend.detached_dirty = true;
-            });
-        }
+        let group = self.group.clone();
+        self.backend.update(cx, |backend, _| {
+            backend
+                .detached
+                .retain(|spec| !(spec.group == group && spec.panel == panel_name));
+            backend.detached_dirty = true;
+        });
     }
 
     /// Rebuild this group's Classic dock as a first-run centre, reusing live panel instances.
@@ -812,45 +829,106 @@ fn tree_outline(node: &PanelState) -> String {
     }
 }
 
-/// Rebuild an on-demand panel beside the charts or restore an ordinary panel's saved slot.
+/// Insert `panel` at the split slot remembered when it was detached.
+///
+/// Returns:
+///     `false`, leaving the dock alone, when nothing the panel stood beside is left.
+fn insert_in_slot(
+    area: &mut DockArea,
+    slot: &DockSplitSlot,
+    panel: Rc<dyn PanelView>,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) -> bool {
+    let placement = match slot.placement {
+        1 => DockSplitPlacement::Right,
+        2 => DockSplitPlacement::Top,
+        3 => DockSplitPlacement::Bottom,
+        _ => DockSplitPlacement::Left,
+    };
+    // A zero size means flex layout, represented by no fixed slot size.
+    let panel_size = (slot.size > 0.0).then_some(slot.size);
+    let sibling_size = (slot.sibling_size > 0.0).then_some(slot.sibling_size);
+    // Fork work-around for `insert_panel_beside_sibling` Case 1: one sibling slot holding one
+    // panel means the panel shared a TWO-slot split with a lone neighbor, which COLLAPSES on
+    // detach — the neighbor is absorbed into a same-orientation parent split. Case 1 then
+    // re-inserts by the STALE `index` (the panel's position in the vanished inner split),
+    // landing it at the wrong end of the parent row (e.g. Report ahead of the Orders strip
+    // instead of beside Assets). Passing NO anchors makes the fork skip Case 1 and take Case 2,
+    // which wraps the neighbor and places the panel on `placement` — rebuilding the pair in
+    // place. See docs-internal/FORK_BUGS.md.
+    //
+    // Scope is deliberately `slot_panels.len() == 1`, not merely `siblings.len() == 1`: a lone
+    // neighbor PANEL makes Case 2's `smallest_subtree_with_all` resolve to exactly that leaf, so
+    // the wrap is precise. A multi-panel neighbor slot could have been dragged apart while this
+    // panel was detached, and forcing Case 2 there would wrap their smallest common ancestor (up
+    // to the whole row) — a wider blast radius than the Case-1 mis-index. Those keep the old
+    // path. `siblings.len() == 1` counts NAMED neighbor slots and assumes real panels are named
+    // (an unnamed split leaf could undercount), which holds for every panel this app docks.
+    let slot_panels: Vec<&str> = slot.slot_panels.iter().map(|s| s.as_str()).collect();
+    let two_slot_single_neighbor = slot.siblings.len() == 1 && slot_panels.len() == 1;
+    let anchors: Vec<&str> = if two_slot_single_neighbor {
+        Vec::new()
+    } else {
+        slot.siblings.iter().map(|s| s.as_str()).collect()
+    };
+    // Call with anchors (normal Case-1-first path) or when deliberately forcing the wrap for a
+    // single-neighbor collapse. A malformed persisted entry (`siblings` empty via serde default)
+    // is refused, and the caller falls back to its own default place.
+    (!anchors.is_empty() || two_slot_single_neighbor)
+        && area.insert_panel_beside_sibling(
+            panel,
+            &anchors,
+            &slot_panels,
+            slot.index,
+            placement,
+            panel_size,
+            sibling_size,
+            window,
+            cx,
+        )
+}
+
+/// Return an on-demand panel to its remembered slot, else beside the charts, or an ordinary panel
+/// to its saved slot, else to the home strip.
 ///
 /// Args:
 ///     dock: Live group DockArea currently showing the normal topology.
 ///     backend: Shared panel factories and placement persistence.
 ///     group: Owning group name.
-///     panel_name: Stable panel persistence name.
+///     panel: The view to insert, not docked any more.
 ///     prefer_split: Whether a remembered split slot takes priority over home tabs.
 ///     window: Owning group window required by DockArea mutation APIs.
-///     app: Application context used to build and insert the panel.
-///
-/// Returns:
-///     `true` after a panel was built and inserted, or `false` when no factory matched.
+///     app: Application context used to insert the panel.
 fn restore_panel_to_home_tabs(
     dock: &Entity<DockArea>,
     backend: &Entity<Backend>,
     group: &str,
-    panel_name: &str,
+    panel: Rc<dyn PanelView>,
     prefer_split: bool,
     window: &mut Window,
     app: &mut App,
-) -> bool {
+) {
+    let name = panel.panel_name(app);
+    let panel_name = name.as_ref();
     let key = format!("{group}:{panel_name}");
     dock_log(&format!(
         "[dock] restore {key}: begin (prefer_split={prefer_split})"
     ));
-    let Some(panel) = detached::build_panel(panel_name, group, backend, window, app) else {
-        dock_log(&format!("[dock] restore {key}: build_panel returned none"));
-        return false;
-    };
     let split = prefer_split
         .then(|| backend.read(app).layout.dock_split_slot.get(&key).cloned())
         .flatten();
     if on_demand_panel(panel_name).is_some() {
-        dock.update(app, |area, cx| {
+        let placed = dock.update(app, |area, cx| {
             area.remove_panel_by_name(panel_name, window, cx);
+            split
+                .as_ref()
+                .is_some_and(|slot| insert_in_slot(area, slot, panel.clone(), window, cx))
         });
-        insert_beside_charts(dock, split.as_ref(), panel, window, app);
-        return true;
+        if !placed {
+            insert_beside_charts(dock, split.as_ref(), panel, window, app);
+        }
+        return;
     }
     // Restoration priority:
     //   1) for `prefer_split`, restore the split slot beside a surviving sibling;
@@ -893,60 +971,13 @@ fn restore_panel_to_home_tabs(
     }
     dock.update(app, |area, cx| {
         area.remove_panel_by_name(panel_name, window, cx);
-        if let Some(slot) = &split {
-            let placement = match slot.placement {
-                1 => DockSplitPlacement::Right,
-                2 => DockSplitPlacement::Top,
-                3 => DockSplitPlacement::Bottom,
-                _ => DockSplitPlacement::Left,
-            };
-            // A zero size means flex layout, represented by no fixed slot size.
-            let panel_size = (slot.size > 0.0).then_some(slot.size);
-            let sibling_size = (slot.sibling_size > 0.0).then_some(slot.sibling_size);
-            // Fork work-around for `insert_panel_beside_sibling` Case 1: one sibling slot holding one
-            // panel means the panel shared a TWO-slot split with a lone neighbor, which COLLAPSES on
-            // detach — the neighbor is absorbed into a same-orientation parent split. Case 1 then
-            // re-inserts by the STALE `index` (the panel's position in the vanished inner split),
-            // landing it at the wrong end of the parent row (e.g. Report ahead of the Orders strip
-            // instead of beside Assets). Passing NO anchors makes the fork skip Case 1 and take Case 2,
-            // which wraps the neighbor and places the panel on `placement` — rebuilding the pair in
-            // place. See docs-internal/FORK_BUGS.md.
-            //
-            // Scope is deliberately `slot_panels.len() == 1`, not merely `siblings.len() == 1`: a lone
-            // neighbor PANEL makes Case 2's `smallest_subtree_with_all` resolve to exactly that leaf, so
-            // the wrap is precise. A multi-panel neighbor slot could have been dragged apart while this
-            // panel was detached, and forcing Case 2 there would wrap their smallest common ancestor (up
-            // to the whole row) — a wider blast radius than the Case-1 mis-index. Those keep the old
-            // path. `siblings.len() == 1` counts NAMED neighbor slots and assumes real panels are named
-            // (an unnamed split leaf could undercount), which holds for every panel this app docks.
-            let slot_panels: Vec<&str> = slot.slot_panels.iter().map(|s| s.as_str()).collect();
-            let two_slot_single_neighbor = slot.siblings.len() == 1 && slot_panels.len() == 1;
-            let anchors: Vec<&str> = if two_slot_single_neighbor {
-                Vec::new()
-            } else {
-                slot.siblings.iter().map(|s| s.as_str()).collect()
-            };
-            // Call with anchors (normal Case-1-first path) or when deliberately forcing the wrap for a
-            // single-neighbor collapse. A malformed persisted entry (`siblings` empty via serde default)
-            // still falls through to the tab restore below, as before this work-around.
-            if (!anchors.is_empty() || two_slot_single_neighbor)
-                && area.insert_panel_beside_sibling(
-                    panel.clone(),
-                    &anchors,
-                    &slot_panels,
-                    slot.index,
-                    placement,
-                    panel_size,
-                    sibling_size,
-                    window,
-                    cx,
-                )
-            {
-                dock_log(&format!(
-                    "[dock] restore {key}: placed beside sibling (split)"
-                ));
-                return;
-            }
+        if let Some(slot) = &split
+            && insert_in_slot(area, slot, panel.clone(), window, cx)
+        {
+            dock_log(&format!(
+                "[dock] restore {key}: placed beside sibling (split)"
+            ));
+            return;
         }
         // Compute the insertion index from the live strip and remembered left neighbor so changes
         // to the strip do not shift the intended location. A missing neighbor falls back to the raw
@@ -974,7 +1005,6 @@ fn restore_panel_to_home_tabs(
         let after = dock.update(app, |area, cx| tree_outline(&area.dump(cx).center));
         dock_log(&format!("[dock] restore {key}: done tree={after}"));
     }
-    true
 }
 
 /// Remembered dock placement used when restoring a panel.

@@ -31,6 +31,17 @@ fn localized_tests_initialize_on_default_stacks() {
 /// Localized targets whose dictionary must initialize on the dedicated large stack.
 /// Keep these independent of source scanning so moving or removing a guard cannot hide a target.
 const COLD_LOOKUPS: &[&str] = &[
+    "shell::presets::tests::detached::a_panel_closed_under_another_preset_is_back_in_its_own",
+    "shell::presets::tests::detached::a_detached_panels_place_survives_a_restart",
+    "shell::presets::tests::detached::save_as_keeps_a_detached_panel",
+    "shell::presets::tests::detached::a_layout_edited_meanwhile_still_takes_the_panel_back",
+    "shell::presets::tests::detached::an_upgrade_keeps_the_place_of_a_detached_panel",
+    "shell::presets::tests::detached::coins_and_the_mini_chart_return_to_their_column",
+    "shell::presets::tests::detached::an_opened_panel_has_the_width_of_the_ready_presets",
+    "shell::presets::tests::detached::exchange_books_return_with_the_style_of_the_preset",
+    "shell::presets::tests::detached::the_layout_reset_restores_the_active_preset",
+    "shell::presets::tests::detached::closing_a_tab_keeps_the_panels_view",
+    "shell::presets::tests::detached::the_close_tooltip_names_the_panels_it_removes",
     "panels::tab_menu::tests::removal_ends_the_tab_menu_and_runs_once",
     "panels::tab_menu::tests::tab_menu_labels_fit_every_locale",
     "shell::docks::tabs::tests::a_pick_for_a_closed_strip_goes_to_the_home_strip",

@@ -1109,10 +1109,10 @@ impl RenderGate {
 #[cfg(test)]
 pub(in crate::panels) mod tests;
 
-/// Builds the toolbar action that opens a fresh detached window for a panel. After a successful
-/// spawn it removes the source panel when its dock handle is available and records a unique
-/// `DetachedSpec` in `backend.detached`. `name` must be the stable panel identifier shared by
-/// `panel_name`, `remove_panel_by_name`, and `DetachedSpec`.
+/// Builds the toolbar action that opens a fresh detached window for a panel. A docked panel asks
+/// its dock, as a double-click on the tab does. Without a dock the button opens the window itself
+/// and records a unique `DetachedSpec` in `backend.detached`. `name` must be the stable panel
+/// identifier shared by `panel_name` and `DetachedSpec`.
 pub fn detach_button(
     name: &'static str,
     group: String,
@@ -1142,6 +1142,15 @@ pub fn detach_button(
             {
                 return;
             }
+            // The dock's own route records the slot the panel leaves, so a docked panel takes it.
+            if let Some(dock) = dock.as_ref().and_then(|d| d.upgrade()) {
+                dock.update(app, |_, cx| {
+                    cx.emit(moon_ui::DockEvent::DetachRequested {
+                        panel_name: name.into(),
+                    });
+                });
+                return;
+            }
             // Decline an already-detached panel, as the dock's own detach route does, before
             // building the spec: a second window for one `(group, panel)` takes over the handle map
             // and orphans the first, which can then never repin. The user clicking a second time is
@@ -1169,13 +1178,7 @@ pub fn detach_button(
                     return;
                 }
             };
-            // Remove the source panel only after the detached window opens successfully.
-            if let Some(dock) = dock.as_ref().and_then(|d| d.upgrade()) {
-                dock.update(app, |area, cx| {
-                    area.remove_panel_by_name(name, window, cx);
-                });
-            }
-            // Record the specification after the successful spawn and optional dock removal.
+            // Record the specification after the successful spawn.
             backend.update(app, |b, _| {
                 if !b.is_detached(&spec.group, &spec.panel) {
                     b.detached.push(spec);

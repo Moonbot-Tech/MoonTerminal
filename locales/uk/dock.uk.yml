@@ -66,7 +66,7 @@ dock.tab.generic: "Панель"
 dock.stub_soon: "%{name} — незабаром"
 dock.ctl.zoom_in: "Розгорнути панель на весь док"
 dock.ctl.zoom_out: "Повернути звичайне розташування"
-dock.ctl.close: "Закрити: повернути панель на її місце"
+dock.ctl.close: "Закрити: повернути панель на її місце. «%{coins}», «%{btc}» і «%{books}» прибираються"
 dock.ctl.overflow: "Інші вкладки"
 dock.ctl.add_tab: "Додати вкладку"
 

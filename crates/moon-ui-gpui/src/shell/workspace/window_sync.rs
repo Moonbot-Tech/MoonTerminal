@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::shell::docks;
+use crate::shell::presets::DockReset;
 
 impl Shell {
     /// Start the blocking exchange-logo cache prewarm off-thread exactly once for this Shell.
@@ -171,22 +172,31 @@ impl Shell {
 
     /// Serve one in-app dock-layout reset for this Shell's currently applied workspace mode.
     ///
-    /// Auto only rewrites the shared topology authority; [`Self::sync_auto_dock_topology`] then
-    /// applies it. Classic rebuilds the default centre from live instances. A Classic layout
-    /// retained while Auto is showing is left alone.
+    /// The window returns to the layout of its active preset. A window without one gets the default
+    /// layout: Auto rewrites the shared topology authority, which
+    /// [`Self::sync_auto_dock_topology`] then applies, and Classic rebuilds the default centre from
+    /// live instances. A Classic layout retained while Auto is showing is left alone.
     ///
     /// Args:
     ///     window: Owning group window required by Classic dock reconstruction.
     ///     cx: Shell context used to read the generation and update dock or Backend.
     ///
     /// Returns:
-    ///     Nothing; an already-served generation is a no-op.
+    ///     Nothing; an already-served generation is a no-op, and one an order edit holds back is
+    ///     served by a later reconciliation.
     fn drain_dock_layout_reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let generation = self.backend.read(cx).dock_layout_reset_generation();
         if self.served_dock_layout_reset == generation {
             return;
         }
+        let reset = self.reset_preset_dock(window, cx);
+        if reset == DockReset::Later {
+            return;
+        }
         self.served_dock_layout_reset = generation;
+        if reset == DockReset::Done {
+            return;
+        }
         self.dock.update(cx, |dock, dock_cx| {
             dock.clear_zoom(window, dock_cx);
         });

@@ -834,7 +834,16 @@ impl Shell {
             detach: Some(t!("dock.detach_hint").into()),
             zoom_in: Some(t!("dock.ctl.zoom_in").into()),
             zoom_out: Some(t!("dock.ctl.zoom_out").into()),
-            close: Some(t!("dock.ctl.close").into()),
+            // One text serves every tab, so it also names the panels that have no home strip.
+            close: Some(
+                t!(
+                    "dock.ctl.close",
+                    coins = t!("dock.tab.coins"),
+                    btc = t!("dock.tab.btc_mini"),
+                    books = t!("dock.tab.exchange_books")
+                )
+                .into(),
+            ),
             overflow: Some(t!("dock.ctl.overflow").into()),
             add_tab: Some(t!("dock.ctl.add_tab").into()),
         }

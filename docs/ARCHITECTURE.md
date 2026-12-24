@@ -461,9 +461,10 @@ detach remain disabled independently of structural editing; panel close returns 
 home strip instead of destroying it. The first-run Auto layout contains every operational
 surface except the Classic-only panels; an Auto preset may leave some out.
 Settings → Appearance → Theme and colors → "Panel layout"
-resets the current workspace mode's panel layout in every open group window: Auto
+returns every open group window to the layout of its active preset and forgets the edits made to
+that layout. A window whose preset cannot be used gets the default layout instead: Auto
 reinstalls the first-run shared topology, Classic rebuilds the default centre from live panel
-instances. It does not touch saved servers, theme values, table column preferences, chart
+instances. The reset does not touch saved servers, theme values, table column preferences, chart
 persistence, or detached-window geometry. Before applying even a stale topology
 that names one, Shell extracts each docked Classic-only panel and retains its exact
 identity in `Shell::classic_only_panels`; shared Auto topology therefore cannot recreate it.

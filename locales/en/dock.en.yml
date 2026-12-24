@@ -66,7 +66,7 @@ dock.tab.generic: "Panel"
 dock.stub_soon: "%{name} — coming soon"
 dock.ctl.zoom_in: "Zoom the panel to fill the dock"
 dock.ctl.zoom_out: "Restore the normal layout"
-dock.ctl.close: "Close: return the panel to its home strip"
+dock.ctl.close: "Close: return the panel to its home strip. %{coins}, %{btc} and %{books} are removed"
 dock.ctl.overflow: "More tabs"
 dock.ctl.add_tab: "Add a tab"
 

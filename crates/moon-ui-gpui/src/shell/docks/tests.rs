@@ -123,7 +123,7 @@ fn on_demand_close_precedes_rehome_and_repin_uses_the_chart_split() {
         .expect("Auto close handler")
         .0;
     let remove = classic
-        .split_once("restore_panel_in_workspace(")
+        .split_once("restore_panel_to_home_tabs(")
         .and_then(|(before, _)| before.split_once("on_demand_panel(&panel_name).is_some()"))
         .and_then(|(_, branch)| branch.split_once("return;"))
         .expect("on-demand close must return before ordinary re-home")
@@ -135,7 +135,7 @@ fn on_demand_close_precedes_rehome_and_repin_uses_the_chart_split() {
         .split_once("fn restore_panel_to_home_tabs(")
         .and_then(|(_, tail)| tail.split_once("\n}"))
         .and_then(|(body, _)| body.split_once("if on_demand_panel(panel_name).is_some()"))
-        .and_then(|(_, tail)| tail.split_once("return true;"))
+        .and_then(|(_, tail)| tail.split_once("return;"))
         .expect("repin must handle on-demand panels separately")
         .0;
     assert!(repin.contains("insert_beside_charts("));
