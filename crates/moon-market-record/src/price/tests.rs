@@ -123,6 +123,7 @@ fn test_writer_config(database_path: fn() -> PathBuf) -> RuntimeConfig {
             tail_ms: 0,
         },
         retention_edge_ms: |_| None,
+        tapes: || Ok(KeepMap::new()),
     }
 }
 
@@ -435,6 +436,7 @@ fn repeated_start_checks_path_and_policy() {
             tail_ms: 30,
         },
         retention_edge_ms: |_| None,
+        tapes: || Ok(KeepMap::new()),
     };
     let first = tx(&slot, config).unwrap();
     assert!(std::ptr::eq(first, tx(&slot, config).unwrap()));

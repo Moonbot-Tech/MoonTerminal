@@ -1,0 +1,6 @@
+_version: 1
+# The tuner's Backtest page with its chart large: the button and the folded parameters.
+backtest_big.on_tip: "Графік великий: монети займають менше місця, поля параметрів згорнуто."
+backtest_big.off_tip: "Повернути звичайний вигляд сторінки"
+backtest_big.fields: "Поля й підсумок підбору згорнуто, поки графік великий"
+backtest_big.fields_tip: "Показати поля: сторінка повернеться до звичайного вигляду"

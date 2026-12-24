@@ -10,13 +10,14 @@ use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, MoonWindowExt as _, h_
 use rust_i18n::t;
 
 use super::super::super::AnalyticsView;
-use super::model_cfg;
+use super::axis::TicksAxis;
+use super::tapes;
 use super::variants::{passes_of, restarts_of};
 use crate::design;
 use crate::design::moon;
+use moon_core::db::tuner::ticks::ModelSettings;
 use moon_core::db::tuner::ticks::params::ParamGroup;
 use moon_core::db::tuner::ticks::search::{SearchParams, SearchSize, full_replays, search_size};
-use moon_core::db::tuner::ticks::{ModelSettings, TICK_PARAMS};
 
 /// A search estimated to run longer than this asks before it starts.
 pub(super) const LONG_SEARCH: Duration = Duration::from_secs(10 * 60);
@@ -24,41 +25,60 @@ pub(super) const LONG_SEARCH: Duration = Duration::from_secs(10 * 60);
 /// Inputs that normalize a measured restart to another sample and search scope.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::analytics::tuner) struct CostKey {
-    /// Training deals multiplied by estimated replay work per restart.
+    /// Training deals multiplied by estimated replay work per restart, or the engine's own
+    /// seconds a restart where it can say them.
     work: f64,
     /// Conservative startup seconds per restart, before any observation exists.
     fallback: f64,
+    /// Whose replays they are: a restart of one axis says nothing about the other's.
+    pub axis: TicksAxis,
     /// The model's settings every replay runs under.
     pub model: ModelSettings,
     /// Restarts run side by side ([`side_by_side`]).
     pub parallel: usize,
 }
 
-/// Last running or finished search in this process, retained across panel and sample reloads.
-static LAST_THROUGHPUT: Mutex<Option<(CostKey, Duration)>> = Mutex::new(None);
+/// Last running or finished search of each axis in this process, a slot per [`TicksAxis`],
+/// retained across panel and sample reloads.
+static LAST_THROUGHPUT: Mutex<[Option<(CostKey, Duration)>; 2]> = Mutex::new([None; 2]);
 
 impl CostKey {
     /// Normalize scope work without relying on a guessed cost of a baseline replay.
+    ///
+    /// Args:
+    ///     first: What the axis' engine says the whole first run takes, where it can
+    ///         (`tapes::search::first_run`): the work is then counted by it, since a run costs
+    ///         differently by the strategy's kind. The model's counted default stands in otherwise.
     fn new(
+        axis: TicksAxis,
         n: usize,
         train_pct: usize,
         starts: usize,
         size: &SearchSize,
         model: ModelSettings,
+        first: Option<Duration>,
     ) -> Self {
         let starts = starts.max(1) as f64;
+        let (work, fallback) = match first {
+            Some(whole) => (whole.as_secs_f64() / starts, whole.as_secs_f64() / starts),
+            None => (
+                n as f64 * train_pct as f64 / 100.0
+                    * full_replays(size.points, size.points - size.fresh)
+                    / starts,
+                // The reported 293-deal, 500-start run took 13 minutes under CPU contention.
+                // Round up to 15 minutes and scale nested searches by their entry work as well.
+                900.0 / 500.0 * n as f64 / 293.0
+                    * (size.entry_fields + size.exit_fields).max(27) as f64
+                    / 27.0
+                    * (size.entry_points / starts).max(1.0),
+            ),
+        };
         Self {
-            work: n as f64 * train_pct as f64 / 100.0
-                * full_replays(size.points, size.points - size.fresh)
-                / starts,
-            // The reported 293-deal, 500-start run took 13 minutes under CPU contention.
-            // Round up to 15 minutes and scale nested searches by their entry work as well.
-            fallback: 900.0 / 500.0 * n as f64 / 293.0
-                * (size.entry_fields + size.exit_fields).max(27) as f64
-                / 27.0
-                * (size.entry_points / starts).max(1.0),
+            work,
+            fallback,
+            axis,
             model,
-            parallel: side_by_side(starts as usize),
+            parallel: side_by_side(axis, starts as usize),
         }
     }
 
@@ -89,7 +109,8 @@ pub(super) fn take_search_cost(key: Option<CostKey>, done: usize, total: usize, 
         && publishes(done, total, key.parallel)
         && let Some(cost) = observed_start_cost(done, elapsed, key.parallel)
     {
-        *LAST_THROUGHPUT.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, cost));
+        LAST_THROUGHPUT.lock().unwrap_or_else(|e| e.into_inner())[key.axis as usize] =
+            Some((key, cost));
     }
 }
 
@@ -169,8 +190,11 @@ pub(super) fn remaining_time(
 }
 
 /// How many of a search's restarts run side by side: the search pool's threads bound them,
-/// not every CPU of the machine.
-pub(super) fn side_by_side(restarts: usize) -> usize {
+/// not every CPU of the machine; one where the axis runs them in turn.
+pub(super) fn side_by_side(axis: TicksAxis, restarts: usize) -> usize {
+    if axis == TicksAxis::Backtest {
+        return 1;
+    }
     side_by_side_on(
         restarts,
         moon_core::db::tuner::threshold_search::search_threads(),
@@ -195,32 +219,41 @@ impl AnalyticsView {
     /// locale key of why it cannot start — `None` for a field the grid does not know.
     pub(super) fn ticks_search_scope(
         &self,
+        axis: TicksAxis,
         only: Option<&'static str>,
     ) -> Result<Scope, Option<&'static str>> {
         let (vary_entry, vary_exit, locked) = match only {
             None => (
-                self.ticks_group_searchable(ParamGroup::Entry),
-                self.ticks_group_searchable(ParamGroup::Exit),
-                self.ticks.locked.clone(),
+                self.ticks_group_searchable(axis, ParamGroup::Entry),
+                self.ticks_group_searchable(axis, ParamGroup::Exit),
+                self.ticks[axis].locked.clone(),
             ),
             Some(key) => {
-                let field = TICK_PARAMS.iter().find(|f| f.key == key).ok_or(None)?;
-                if !model_cfg::current().entry_method.reads(key) {
+                let field = self.ticks[axis]
+                    .params()
+                    .into_iter()
+                    .find(|f| f.key == key)
+                    .ok_or(None)?;
+                if !axis.reads(key) {
                     return Err(Some("analytics.ticks.sugg_not_read"));
                 }
-                if !self.ticks_group_searchable(field.group) {
+                if !self.ticks_group_searchable(axis, field.group) {
                     // Two causes, two answers: a kind whose entry is taken from the fact, or a
                     // group the model reproduced no trade of.
                     let no_entry_model = field.group == ParamGroup::Entry
-                        && self.ticks.data.data().is_some_and(|d| !d.entry_modelled());
+                        && self.ticks[axis]
+                            .data
+                            .data()
+                            .is_some_and(|d| !d.entry_modelled());
                     return Err(Some(if no_entry_model {
                         "analytics.ticks.sugg_no_entry_model"
                     } else {
                         "analytics.ticks.sugg_unanswered"
                     }));
                 }
-                let locked = TICK_PARAMS
-                    .iter()
+                let locked = self.ticks[axis]
+                    .params()
+                    .into_iter()
                     .map(|f| f.key)
                     .filter(|k| *k != key)
                     .map(str::to_string)
@@ -244,12 +277,17 @@ impl AnalyticsView {
 
     /// The size of the search `only` names over the grids as they stand, or `None` when it
     /// cannot start or the scope holds more than one kind.
-    pub(super) fn ticks_search_size(&self, only: Option<&'static str>) -> Option<SearchSize> {
-        let scope = self.ticks_search_scope(only).ok()?;
-        let kind = self.ticks.data.data()?.single_kind()?.to_string();
-        let (grids, _) = self.ticks_search_grids();
+    pub(super) fn ticks_search_size(
+        &self,
+        axis: TicksAxis,
+        only: Option<&'static str>,
+    ) -> Option<SearchSize> {
+        let scope = self.ticks_search_scope(axis, only).ok()?;
+        let kind = self.ticks[axis].data.data()?.single_kind()?.to_string();
+        let (grids, _) = self.ticks_search_grids(axis);
         let (held, defaults) = (HashMap::new(), HashMap::new());
-        Some(search_size(&SearchParams {
+        let train_deals = self.ticks_run_rows(axis, only) * self.ticks[axis].train_pct / 100;
+        let params = SearchParams {
             held: &held,
             defaults: &defaults,
             kind: &kind,
@@ -257,16 +295,22 @@ impl AnalyticsView {
             vary_exit: scope.vary_exit,
             locked: &scope.locked,
             grids: &grids,
-            restarts: restarts_of(&self.ticks.iters),
+            restarts: restarts_of(&self.ticks[axis].iters),
             min_n: None,
             seed: None,
             train_frac: 1.0,
-            max_passes: passes_of(&self.ticks.passes),
-            model: model_cfg::current(),
-            keep_corridor: self.ticks.keep_corridor,
-            risk: self.ticks.risk_limits(),
-            screen_entry: self.ticks.screen_entry,
-        }))
+            max_passes: passes_of(&self.ticks[axis].passes),
+            model: axis.settings(),
+            keep_corridor: self.ticks[axis].keep_corridor,
+            risk: self.ticks[axis].risk_limits(),
+            screen_entry: self.ticks[axis].screen_entry,
+        };
+        match axis {
+            TicksAxis::Model => Some(search_size(&params)),
+            TicksAxis::Backtest => {
+                tapes::search::size(&self.ticks[axis].params(), &params, train_deals)
+            }
+        }
     }
 
     /// Capture the launched workload so later UI edits cannot re-label its throughput.
@@ -276,37 +320,54 @@ impl AnalyticsView {
     ///         before one.
     pub(super) fn ticks_cost_key(
         &self,
+        axis: TicksAxis,
         size: &SearchSize,
         starts: usize,
         n: usize,
     ) -> Option<CostKey> {
-        self.ticks.data.data()?;
-        (n > 0).then(|| CostKey::new(n, self.ticks.train_pct, starts, size, model_cfg::current()))
+        let kind = self.ticks[axis].data.data()?.single_kind()?;
+        (n > 0).then(|| {
+            let train = n * self.ticks[axis].train_pct / 100;
+            CostKey::new(
+                axis,
+                n,
+                self.ticks[axis].train_pct,
+                starts,
+                size,
+                axis.settings(),
+                // The model's estimate has a counted default of its own.
+                match axis {
+                    TicksAxis::Model => None,
+                    TicksAxis::Backtest => tapes::search::first_run(kind, train, size.points),
+                },
+            )
+        })
     }
 
     /// Price a run of `only` (every ticked field for `None`) from the last process observation,
     /// or a conservative first-run default.
     pub(super) fn ticks_search_time(
         &self,
+        axis: TicksAxis,
         size: &SearchSize,
         only: Option<&'static str>,
     ) -> Option<Duration> {
-        let starts = restarts_of(&self.ticks.iters);
-        let key = self.ticks_cost_key(size, starts, self.ticks_run_rows(only))?;
-        let observed = *LAST_THROUGHPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let starts = restarts_of(&self.ticks[axis].iters);
+        let key = self.ticks_cost_key(axis, size, starts, self.ticks_run_rows(axis, only))?;
+        let observed = LAST_THROUGHPUT.lock().unwrap_or_else(|e| e.into_inner())[axis as usize];
         Some(key.estimate(starts, observed))
     }
 
     /// Format the shared throughput prediction for the button using the existing rounding.
-    pub(super) fn ticks_estimate_time_text(&self) -> Option<String> {
-        self.ticks_search_time(&self.ticks_search_size(None)?, None)
+    pub(super) fn ticks_estimate_time_text(&self, axis: TicksAxis) -> Option<String> {
+        self.ticks_search_time(axis, &self.ticks_search_size(axis, None)?, None)
             .map(duration_text)
     }
 
     /// Keep the point-count breakdown on hover instead of a separate clipped estimate row.
-    pub(super) fn ticks_estimate_tip(&self) -> Option<String> {
-        let size = self.ticks_search_size(None)?;
-        let time = self.ticks_search_time(&size, None).map_or_else(
+    pub(super) fn ticks_estimate_tip(&self, axis: TicksAxis) -> Option<String> {
+        let size = self.ticks_search_size(axis, None)?;
+        let time = self.ticks_search_time(axis, &size, None).map_or_else(
             || t!("analytics.ticks.est_time_pending").to_string(),
             duration_text,
         );
@@ -332,14 +393,15 @@ impl AnalyticsView {
     /// for Run.
     pub(super) fn ticks_confirm_long_search(
         &mut self,
+        axis: TicksAxis,
         only: Option<&'static str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(size) = self.ticks_search_size(only) else {
+        let Some(size) = self.ticks_search_size(axis, only) else {
             return false;
         };
-        let time = self.ticks_search_time(&size, only);
+        let time = self.ticks_search_time(axis, &size, only);
         let body = match time {
             Some(time) if time > LONG_SEARCH => t!(
                 "analytics.ticks.long_body",
@@ -415,7 +477,7 @@ impl AnalyticsView {
                                 .on_click(move |_, window, cx| {
                                     window.close_dialog(cx);
                                     go.update(cx, |this, cx| {
-                                        this.ticks_search_confirmed(only, window, cx)
+                                        this.ticks_search_confirmed(axis, only, window, cx)
                                     });
                                 })
                                 .render(),

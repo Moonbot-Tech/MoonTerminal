@@ -11,7 +11,7 @@
 //! Keep the last station write separately. It can extend an already judged post-close tail,
 //! even if a later venue write on the same market is the most recent mark.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
@@ -39,6 +39,80 @@ static LAST_STATION: AtomicU64 = AtomicU64::new(0);
 /// The UI polls this on paint. Scanning the log or waiting for the writer here would stall it.
 pub fn station_filing_revision() -> u64 {
     LAST_STATION.load(Ordering::Acquire)
+}
+
+/// Prints that were let go: the bounds of a row the file no longer has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gone {
+    pub exchange: String,
+    pub market: String,
+    pub from_ms: i64,
+    pub to_ms: i64,
+}
+
+/// What went after some moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LetGo {
+    /// [`cleanings`] as of this answer, to ask with the next time.
+    pub now: u64,
+    /// The rows that went; `None` when it is not known row by row, after a cleaning of the whole file
+    /// or too many evictions, and only the file itself can tell.
+    pub rows: Option<Vec<Gone>>,
+}
+
+/// How many evicted rows are remembered: a page that asks once a second misses none.
+const REMEMBERED: usize = 4096;
+
+/// The rows let go, each with the count it was told under.
+#[derive(Default)]
+struct Goings {
+    /// The last cleaning that was not told row by row, or the last row forgotten.
+    untold: u64,
+    rows: VecDeque<(u64, Gone)>,
+}
+
+static GOINGS: LazyLock<Mutex<Goings>> = LazyLock::new(Mutex::default);
+
+/// How often this process let held prints go: a cleaning that dropped something, or an eviction for
+/// want of room. A list of what the file holds, read before the last of them, may name what is gone.
+static LET_GO: AtomicU64 = AtomicU64::new(0);
+
+/// The number moves with every cleaning and every eviction. Read it BEFORE the coverage it is kept
+/// beside, so that one in between is seen; what went is told by [`let_go_since`].
+pub fn cleanings() -> u64 {
+    LET_GO.load(Ordering::Acquire)
+}
+
+/// What was let go after the count stood at `since`.
+pub fn let_go_since(since: u64) -> LetGo {
+    let goings = GOINGS.lock().unwrap_or_else(PoisonError::into_inner);
+    let after = (goings.rows.iter()).skip_while(|(at, _)| *at <= since);
+    LetGo {
+        now: cleanings(),
+        rows: (goings.untold <= since).then(|| after.map(|(_, gone)| gone.clone()).collect()),
+    }
+}
+
+/// A cleaning let prints go, and it is committed.
+pub(super) fn note_cleaned() {
+    let mut goings = GOINGS.lock().unwrap_or_else(PoisonError::into_inner);
+    goings.untold = LET_GO.fetch_add(1, Ordering::Release) + 1;
+    goings.rows.clear();
+}
+
+/// These rows were evicted, and it is committed.
+pub(super) fn note_gone(rows: Vec<Gone>) {
+    if rows.is_empty() {
+        return;
+    }
+    let mut goings = GOINGS.lock().unwrap_or_else(PoisonError::into_inner);
+    let at = LET_GO.fetch_add(1, Ordering::Release) + 1;
+    goings.rows.extend(rows.into_iter().map(|gone| (at, gone)));
+    while goings.rows.len() > REMEMBERED {
+        if let Some((at, _)) = goings.rows.pop_front() {
+            goings.untold = at;
+        }
+    }
 }
 
 /// The log under its lock. A panic elsewhere while holding it leaves a map and a counter that are

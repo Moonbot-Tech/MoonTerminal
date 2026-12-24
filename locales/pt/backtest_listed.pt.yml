@@ -1,0 +1,6 @@
+_version: 1
+# The tuner's Backtest page: tapes recorded in a coin's first 25 hours on the exchange.
+backtest_listed.new: "nova"
+backtest_listed.tip: "A moeda chegou à corretora em %{at}. Há velas desde a listagem, e os deltas são calculados com elas."
+backtest_listed.some: "Outras fitas: %{n}. Foram gravadas nas primeiras 25 horas após a listagem de %{at} e não entram na porcentagem."
+backtest_listed.only: "Moedas novas, há velas desde a listagem: %{coins}"

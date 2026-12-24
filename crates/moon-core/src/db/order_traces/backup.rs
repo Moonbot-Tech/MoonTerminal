@@ -1,4 +1,4 @@
-//! Daily WAL snapshots of independent trace and execution archives.
+//! Daily WAL snapshots of independent archives: traces, executions and the backtest's sets.
 //! Each domain has its own marker, staging directory and seven noon slots.
 
 use std::path::{Path, PathBuf};
@@ -26,6 +26,10 @@ const TRACES: Archive = Archive {
 const FILLS: Archive = Archive {
     files: [paths::EXIT_FILLS_DB_FILE, COMPLETION_NAME],
     marker: b"moonterminal-exit-fills-backup-v1\n",
+};
+const SETS: Archive = Archive {
+    files: [paths::BACKTEST_SETS_DB_FILE, COMPLETION_NAME],
+    marker: b"moonterminal-backtest-sets-backup-v1\n",
 };
 /// How long the snapshot read waits on a writer holding an exclusive lock (a checkpoint).
 const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -165,6 +169,16 @@ pub(crate) fn exit_fills_due_at(now_ms: i64) -> anyhow::Result<DueOutcome> {
         &FILLS,
         &paths::exit_fills_db_path(),
         &paths::exit_fills_backups_dir(),
+        now_ms,
+    )
+}
+
+/// The same rules for the Backtest page's saved sets.
+pub(crate) fn backtest_sets_due_at(now_ms: i64) -> anyhow::Result<DueOutcome> {
+    backup_due_into(
+        &SETS,
+        &paths::backtest_sets_db_path(),
+        &paths::backtest_sets_backups_dir(),
         now_ms,
     )
 }

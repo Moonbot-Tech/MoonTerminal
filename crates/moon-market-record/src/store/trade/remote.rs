@@ -7,7 +7,7 @@ use std::path::Path;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
-use super::{StoredSpan, Table, TradeCache, codec, read_span_bounds};
+use super::{KeepMap, StoredSpan, Table, TradeCache, codec, read_span_bounds};
 use crate::store::tiles::TileSource;
 use moon_tape_model::tape::Tick;
 
@@ -41,6 +41,13 @@ impl TapeFile {
         )?;
         conn.busy_timeout(std::time::Duration::from_secs(2))?;
         Ok(Self { conn })
+    }
+
+    /// The stretches of every market of the file, off its indexes alone, for a reader that must not
+    /// wait behind the owner's queue ([`TradeCache::coverage`] is the owner's own answer).
+    pub fn coverage(&self) -> rusqlite::Result<KeepMap> {
+        let _snapshot = self.conn.unchecked_transaction()?;
+        super::trim::coverage(&self.conn)
     }
 
     /// Check packed count prefixes against the filed counts before decoding, in the same

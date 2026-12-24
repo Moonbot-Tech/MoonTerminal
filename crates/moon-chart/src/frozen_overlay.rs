@@ -7,7 +7,8 @@
 //! are drawn from the orders style all the same — the corridor in the take-profit tint a live
 //! MoonShot corridor takes, a modelled trade in the entry and exit colours of an order — so the
 //! picture speaks one vocabulary; what sets a modelled trade apart is its pen (dashed or dotted),
-//! never a colour of its own.
+//! never a colour of its own, unless its owner tells the variants apart by one
+//! ([`OverlayTrade::ink`]).
 
 use moon_core::config::{ChartGraphicsCfg, LineStyle, OrdersStyle};
 
@@ -53,6 +54,20 @@ pub struct OverlayTrade {
     /// Pen of the entry path, the exit line and the connector (`SEG_PATTERN_*`) — what tells two
     /// modelled trades, and a modelled trade from the fact, apart.
     pub pattern: f32,
+    /// One ink for the whole trade in place of the entry's and the exit's colours; `None` draws
+    /// both as an order is drawn.
+    pub ink: Option<OverlayInk>,
+}
+
+/// How a trade that has an ink of its own is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OverlayInk {
+    pub color: [u8; 3],
+    /// Its opacity.
+    pub alpha: f32,
+    /// The size of its arrows against an ordinary trade's. Arrows of one place share their tip, so
+    /// of two sizes the smaller, drawn later, leaves the larger seen.
+    pub arrow: f32,
 }
 
 /// Everything a frozen viewer draws beside its store.
@@ -98,13 +113,13 @@ pub fn build_overlay_geometry(
     markers: &mut Vec<MarkerInstance>,
 ) {
     push_bands(&overlay.bands, style, epoch_ms, zones);
-    let arrow_scale = clamp_arrow_scale(graphics.trade_arrow_scale);
-    let arrow = |t_ms: f64, price: f32, up: bool, color: [f32; 4]| {
+    let arrow_scale = clamp_arrow_scale(graphics.trade_arrow_scale) * scale;
+    let arrow = |t_ms: f64, price: f32, up: bool, size: f32, color: [f32; 4]| {
         MarkerInstance::arrow(
             rel_ms(t_ms, epoch_ms),
             price,
-            ARROW_HALF_H * scale * arrow_scale,
-            ARROW_HALF_W * scale * arrow_scale,
+            ARROW_HALF_H * arrow_scale * size,
+            ARROW_HALF_W * arrow_scale * size,
             if up {
                 MARKER_SHAPE_ARROW_UP
             } else {
@@ -157,12 +172,12 @@ fn push_bands(
 /// exit line, the connector between the two ends and the exit arrow.
 ///
 /// Args:
-///     arrow: Builds an arrow marker from `(instant, price, points up, colour)`.
+///     arrow: Builds an arrow marker from `(instant, price, points up, size, colour)`.
 fn push_trade(
     trade: &OverlayTrade,
     style: &OrdersStyle,
     epoch_ms: f64,
-    arrow: &impl Fn(f64, f32, bool, [f32; 4]) -> MarkerInstance,
+    arrow: &impl Fn(f64, f32, bool, f32, [f32; 4]) -> MarkerInstance,
     segs: &mut Vec<SegInstance>,
     markers: &mut Vec<MarkerInstance>,
 ) {
@@ -174,8 +189,13 @@ fn push_trade(
     } else {
         (&style.buy, &style.sell)
     };
+    let arrow_size = trade.ink.map_or(1.0, |ink| ink.arrow);
+    let ink = |style: &LineStyle, alpha: f32| match trade.ink {
+        Some(ink) => rgba(ink.color, ink.alpha * alpha),
+        None => rgba(style.color, alpha),
+    };
     // The entry line the model walked, to the fill.
-    let entry_color = rgba(entry_style.color, 1.0);
+    let entry_color = ink(entry_style, 1.0);
     push_stepped(
         segs,
         &trade.path,
@@ -192,12 +212,13 @@ fn push_trade(
         trade.fill_ms,
         trade.fill_price,
         !trade.is_short,
+        arrow_size,
         entry_color,
     ));
     let Some((exit_ms, exit_price)) = trade.exit.filter(|(_, p)| drawable_price(*p)) else {
         return;
     };
-    let exit_color = rgba(exit_style.color, 1.0);
+    let exit_color = ink(exit_style, 1.0);
     let exit_end_ms = exit_ms.max(trade.fill_ms);
     push_exit_line(
         trade,
@@ -217,9 +238,15 @@ fn push_trade(
         pattern: trade.pattern,
         extend: SEG_EXTEND_NONE,
         clamp: SEG_CLAMP_NONE,
-        color: rgba(exit_style.color, CONNECTOR_ALPHA),
+        color: ink(exit_style, CONNECTOR_ALPHA),
     });
-    markers.push(arrow(exit_ms, exit_price, trade.is_short, exit_color));
+    markers.push(arrow(
+        exit_ms,
+        exit_price,
+        trade.is_short,
+        arrow_size,
+        exit_color,
+    ));
 }
 
 /// A closed trade's exit line: the sell path the model walked when one of its levels stood before

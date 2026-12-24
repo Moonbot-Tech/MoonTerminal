@@ -22,12 +22,15 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::super::super::AnalyticsView;
+use super::axis::TicksAxis;
 use crate::design;
 use crate::design::{moon, moon_alpha};
+use moon_core::db::tuner::ticks::ParamKind;
+#[cfg(test)]
+use moon_core::db::tuner::ticks::TICK_PARAMS;
 use moon_core::db::tuner::ticks::params::range::{
     Grids, RangeError, Resolved, TickRange, resolve_field, spell_number,
 };
-use moon_core::db::tuner::ticks::{ParamKind, TICK_PARAMS};
 
 /// Width of one range cell, font-scaled px: five characters of a caption-sized mono figure
 /// (`-0.75`, `0.001`, `1800`).
@@ -62,7 +65,7 @@ pub(in crate::analytics::tuner) fn auto_grids_for(
         keys.extend(deps.conditions_of(key).map(str::to_string));
     }
     let live = moon_core::db::tuner::live_strategies(&keys);
-    let population = Population::of(&live, defaults, &deps);
+    let population = Population::of(&live, &numbers, defaults, &deps);
     let kinds = [kind.to_string()];
     let mut grids = Grids::default();
     for key in numbers {
@@ -202,26 +205,34 @@ pub(super) fn range_cells_el(
 impl AnalyticsView {
     /// One field's grid as the search would take it now: its typed range over the automatic
     /// one, under the steps-per-field setting.
-    fn ticks_resolved(&self, key: &str) -> Resolved {
-        let data = self.ticks.data.data();
-        let typed = self.ticks.ranges.get(key).copied().unwrap_or_default();
+    fn ticks_resolved(&self, axis: TicksAxis, key: &str) -> Resolved {
+        let data = self.ticks[axis].data.data();
+        let typed = self.ticks[axis]
+            .ranges
+            .get(key)
+            .copied()
+            .unwrap_or_default();
         resolve_field(
             key,
             data.and_then(|d| d.spans.get(key)),
             &typed,
             data.is_some_and(|d| d.integers.contains(key)),
-            self.ticks.steps_per_param(),
+            self.ticks[axis].steps_per_param(),
         )
     }
 
     /// Every number knob's grid for a search, resolved from the ranges as they stand, and the
     /// keys whose typed range was set aside for the automatic one. A field with no point — one
     /// nothing is known of — gets no grid, and the search does not vary it.
-    pub(super) fn ticks_search_grids(&self) -> (Grids, Vec<&'static str>) {
+    pub(super) fn ticks_search_grids(&self, axis: TicksAxis) -> (Grids, Vec<&'static str>) {
         let mut grids = Grids::default();
         let mut set_aside = Vec::new();
-        for field in TICK_PARAMS.iter().filter(|f| f.kind == ParamKind::Num) {
-            let resolved = self.ticks_resolved(field.key);
+        for field in self.ticks[axis]
+            .params()
+            .into_iter()
+            .filter(|f| f.kind == ParamKind::Num)
+        {
+            let resolved = self.ticks_resolved(axis, field.key);
             if resolved.error.is_some() && !set_aside.contains(&field.key) {
                 set_aside.push(field.key);
             }
@@ -236,25 +247,31 @@ impl AnalyticsView {
     /// and the row's reset.
     pub(super) fn ticks_range_cells(
         &mut self,
+        axis: TicksAxis,
         key: &'static str,
         p: MoonPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let resolved = self.ticks_resolved(key);
-        let typed = self.ticks.ranges.get(key).copied().unwrap_or_default();
+        let resolved = self.ticks_resolved(axis, key);
+        let typed = self.ticks[axis]
+            .ranges
+            .get(key)
+            .copied()
+            .unwrap_or_default();
         let shown = resolved.shown;
         let inputs = Slot::ALL.map(|slot| {
             let placeholder = match (shown, slot) {
                 (None, _) => "—".to_string(),
-                (Some(s), Slot::From) => spell_number(s.from),
-                (Some(s), Slot::To) => spell_number(s.to),
-                (Some(s), Slot::Step) if s.step > 0.0 => spell_number(s.step),
+                (Some(s), Slot::From) => cell_text(s.from),
+                (Some(s), Slot::To) => cell_text(s.to),
+                (Some(s), Slot::Step) if s.step > 0.0 => cell_text(s.step),
                 (Some(_), Slot::Step) => "—".to_string(),
             };
-            self.ticks_range_input(key, slot, &typed, placeholder, window, cx)
+            self.ticks_range_input(axis, key, slot, &typed, placeholder, window, cx)
         });
         let reset = self.ticks_reset_button(
+            axis,
             SharedString::from(format!("an-ticks-range-reset-{key}")),
             vec![key],
             t!("analytics.ticks.range_reset").to_string(),
@@ -262,7 +279,7 @@ impl AnalyticsView {
         );
         let tip = range_tip(
             &resolved,
-            self.ticks
+            self.ticks[axis]
                 .data
                 .data()
                 .is_some_and(|d| d.integers.contains(key)),
@@ -276,9 +293,10 @@ impl AnalyticsView {
     }
 
     /// One range heading spans the editable block, with the existing reset at its end.
-    pub(super) fn ticks_range_header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let keys: Vec<&'static str> = TICK_PARAMS
-            .iter()
+    pub(super) fn ticks_range_header(&self, axis: TicksAxis, cx: &mut Context<Self>) -> AnyElement {
+        let keys: Vec<&'static str> = self.ticks[axis]
+            .params()
+            .into_iter()
             .filter(|f| f.kind == ParamKind::Num)
             .map(|f| f.key)
             .collect();
@@ -296,6 +314,7 @@ impl AnalyticsView {
                 .child(t!("analytics.ticks.pick.col_range").to_string()),
         )
         .child(self.ticks_reset_button(
+            axis,
             "an-ticks-range-reset-all".into(),
             keys,
             t!("analytics.ticks.range_reset_all").to_string(),
@@ -307,6 +326,7 @@ impl AnalyticsView {
     /// A section heading's reset of its knobs' ranges, right-aligned under the range column.
     pub(super) fn ticks_range_section_reset(
         &self,
+        axis: TicksAxis,
         id: &str,
         keys: Vec<&'static str>,
         cx: &mut Context<Self>,
@@ -316,6 +336,7 @@ impl AnalyticsView {
             .flex_none()
             .justify_end()
             .child(self.ticks_reset_button(
+                axis,
                 SharedString::from(format!("an-ticks-range-reset-sec-{id}")),
                 keys,
                 t!("analytics.ticks.range_reset_section").to_string(),
@@ -327,12 +348,15 @@ impl AnalyticsView {
     /// The square reset of `keys`' ranges, muted and inert while none of them is typed.
     fn ticks_reset_button(
         &self,
+        axis: TicksAxis,
         id: SharedString,
         keys: Vec<&'static str>,
         tip: String,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let typed = keys.iter().any(|k| self.ticks.ranges.contains_key(*k));
+        let typed = keys
+            .iter()
+            .any(|k| self.ticks[axis].ranges.contains_key(*k));
         MoonButton::new(id)
             .size(design::dense_glyph_btn_size())
             .width(design::dense_glyph_btn_w(cx))
@@ -340,24 +364,29 @@ impl AnalyticsView {
             .leading_icon(MoonButtonIconSlot::new(RESET_ICON))
             .tooltip(tip)
             .disabled(!typed)
-            .on_click(cx.listener(move |this, _, _, cx| this.ticks_reset_ranges(&keys, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.ticks_reset_ranges(axis, &keys, cx)))
             .render()
             .into_any_element()
     }
 
     /// Take `keys` back to their automatic ranges.
-    fn ticks_reset_ranges(&mut self, keys: &[&'static str], cx: &mut Context<Self>) {
+    fn ticks_reset_ranges(
+        &mut self,
+        axis: TicksAxis,
+        keys: &[&'static str],
+        cx: &mut Context<Self>,
+    ) {
         let mut changed = false;
         for key in keys {
-            changed |= self.ticks.ranges.remove(*key).is_some();
+            changed |= self.ticks[axis].ranges.remove(*key).is_some();
             for slot in Slot::ALL {
                 let id = range_input_id(key, slot);
-                self.ticks.inputs.remove(&id);
-                self.ticks.placeholders.remove(&id);
+                self.ticks[axis].inputs.remove(&id);
+                self.ticks[axis].placeholders.remove(&id);
             }
         }
         if changed {
-            self.persist_ticks_settings(cx);
+            self.persist_axis_settings(axis, cx);
         }
         cx.notify();
     }
@@ -368,6 +397,7 @@ impl AnalyticsView {
     /// Enter writes the settings.
     fn ticks_range_input(
         &mut self,
+        axis: TicksAxis,
         key: &'static str,
         slot: Slot,
         typed: &TickRange,
@@ -376,7 +406,7 @@ impl AnalyticsView {
         cx: &mut Context<Self>,
     ) -> Entity<MoonInputState> {
         let id = range_input_id(key, slot);
-        let state = match self.ticks.inputs.get(&id) {
+        let state = match self.ticks[axis].inputs.get(&id) {
             Some(state) => state.clone(),
             None => {
                 let value = slot.of(typed).map(spell_number).unwrap_or_default();
@@ -396,33 +426,57 @@ impl AnalyticsView {
                         // Text that is not a number keeps the slot as it was: the red frame says
                         // so, and the search does not read half a keystroke.
                         if let Ok(value) = parse_cell(state.read(cx).value().as_ref()) {
-                            let mut range = this.ticks.ranges.get(key).copied().unwrap_or_default();
+                            let mut range = this.ticks[axis]
+                                .ranges
+                                .get(key)
+                                .copied()
+                                .unwrap_or_default();
                             slot.set(&mut range, value);
                             if range.is_auto() {
-                                this.ticks.ranges.remove(key);
+                                this.ticks[axis].ranges.remove(key);
                             } else {
-                                this.ticks.ranges.insert(key.to_string(), range);
+                                this.ticks[axis].ranges.insert(key.to_string(), range);
                             }
                         }
                         if !matches!(ev, MoonInputEvent::Change) {
-                            this.persist_ticks_settings(cx);
+                            this.persist_axis_settings(axis, cx);
                         }
                         cx.notify();
                     },
                 )
                 .detach();
-                self.ticks.inputs.insert(id.clone(), state.clone());
+                self.ticks[axis].inputs.insert(id.clone(), state.clone());
                 state
             }
         };
         // Set only when it moved: the box repaints on every set.
-        if self.ticks.placeholders.get(&id).map(String::as_str) != Some(placeholder.as_str()) {
+        if self.ticks[axis].placeholders.get(&id).map(String::as_str) != Some(placeholder.as_str())
+        {
             state.update(cx, |state, cx| {
                 state.set_placeholder(placeholder.clone(), window, cx)
             });
-            self.ticks.placeholders.insert(id, placeholder);
+            self.ticks[axis].placeholders.insert(id, placeholder);
         }
         state
+    }
+}
+
+/// Characters of one range cell's figure before its box cuts it off ([`RANGE_W`]).
+const CELL_CHARS: usize = 5;
+
+/// An automatic edge or step as its cell shows it. A volume runs to millions, and cut off by the
+/// box it reads as another number: a whole figure of six digits and more is shortened to a unit
+/// (`5 m`) where that fits; the row's tooltip has it in full ([`range_tip`]).
+fn cell_text(value: f64) -> String {
+    let text = spell_number(value);
+    if value.abs() < 100_000.0 {
+        return text;
+    }
+    let short = moon_core::util::fmt::short(value, moon_core::util::fmt::Form::Label);
+    if short.chars().count() <= CELL_CHARS {
+        short
+    } else {
+        text
     }
 }
 
@@ -432,12 +486,22 @@ fn range_input_id(key: &str, slot: Slot) -> String {
 }
 
 /// The tooltip over a row's range: how many values the search tries, why a typed range is set
-/// aside when it is, and — on a field the schema types as an integer — that typed values are
+/// aside when it is, the range itself where its cells are too narrow for it, and — on a field the schema types as an integer — that typed values are
 /// rounded to whole ones, so a box showing 1.5 is not taken for what the search tries.
 fn range_tip(resolved: &Resolved, integer: bool) -> String {
     let mut count = t!("analytics.ticks.range_points", n = resolved.points.len()).to_string();
     if integer {
         count = format!("{count} · {}", t!("analytics.ticks.range_integer"));
+    }
+    if let Some(s) = resolved.shown
+        && s.from.abs().max(s.to.abs()) >= 100_000.0
+    {
+        count = format!(
+            "{} – {} / {}\n{count}",
+            spell_number(s.from),
+            spell_number(s.to),
+            spell_number(s.step)
+        );
     }
     let why = resolved.error.map(|error| match error {
         RangeError::Inverted => t!("analytics.ticks.range_err_inverted"),

@@ -7,6 +7,7 @@ use moon_ui::{MoonInput, MoonPalette};
 use rust_i18n::t;
 
 use super::super::super::AnalyticsView;
+use super::axis::TicksAxis;
 use super::cfg::popup_row;
 use super::state::TicksState;
 use crate::design;
@@ -41,31 +42,34 @@ impl AnalyticsView {
     /// The two rows of the limits, for the search section of the settings popover.
     pub(super) fn ticks_risk_rows(
         &mut self,
+        axis: TicksAxis,
         p: MoonPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> [AnyElement; 2] {
         let placeholder = DEFAULT_WORSE_PCT.to_string();
         let dd = self.ticks_text_input(
+            axis,
             "x-cfg-dd-worse",
-            self.ticks.dd_worse_pct.clone(),
+            self.ticks[axis].dd_worse_pct.clone(),
             placeholder.clone(),
-            |this, value| this.ticks.dd_worse_pct = value,
+            |ticks, value| ticks.dd_worse_pct = value,
             window,
             cx,
         );
         let wr = self.ticks_text_input(
+            axis,
             "x-cfg-wr-worse",
-            self.ticks.wr_worse_pct.clone(),
+            self.ticks[axis].wr_worse_pct.clone(),
             placeholder,
-            |this, value| this.ticks.wr_worse_pct = value,
+            |ticks, value| ticks.wr_worse_pct = value,
             window,
             cx,
         );
         let row = |id: &'static str, label: &str, tip: &str, state: &Entity<_>| {
             popup_row(
-                t!(label).to_string(),
-                Some(t!(tip, default = DEFAULT_WORSE_PCT).to_string()),
+                t!(axis.words(label)).to_string(),
+                Some(t!(axis.words(tip), default = DEFAULT_WORSE_PCT).to_string()),
                 div()
                     .w(design::font_w_px(cx, 76.0))
                     .flex_none()

@@ -19,7 +19,8 @@ fn rejected_insert_reaches_sync() {
         Err(TradeSyncError::TimedOut)
     ));
     cache.release_after_writes(());
-    let worker = std::thread::spawn(move || run(conn, rx, 0, || None, None, &mut None));
+    let worker =
+        std::thread::spawn(move || run(conn, rx, 0, (|| None, spare_nothing()), None, &mut None));
 
     let Err(TradeSyncError::InsertFailed(error)) = cache.sync(Duration::from_secs(5)) else {
         panic!("sync must report the original SQLite rejection");

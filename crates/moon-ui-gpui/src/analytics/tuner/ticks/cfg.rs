@@ -22,10 +22,10 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::super::super::AnalyticsView;
-use super::super::shared::TunerKind;
 use super::super::shell::{CfgInput, train_label};
+use super::axis::TicksAxis;
 use super::model_cfg::{self, MODEL_FIELDS, ModelField, Section, field_text, parse_field};
-use super::state::{DEFAULT_GATE_PCT, SuggState};
+use super::state::{DEFAULT_GATE_PCT, SuggState, TicksState};
 use crate::design;
 use crate::design::moon;
 use moon_core::db::tuner::ticks::{EntryMethod, ModelSettings};
@@ -169,44 +169,47 @@ impl AnalyticsView {
     /// Bind the wrapping bar to the cached restart input and existing search operations.
     pub(in crate::analytics::tuner) fn ticks_config_row(
         &mut self,
+        axis: TicksAxis,
         p: MoonPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let running = matches!(self.ticks.sugg, SuggState::Running { .. });
-        let too_few = self.ticks.search_too_few().is_some();
+        let running = matches!(self.ticks[axis].sugg, SuggState::Running { .. });
+        let too_few = self.ticks[axis].search_too_few().is_some()
+            || !axis.ready()
+            || self.ticks[axis].tapes.is_counting()
+            || self.ticks[axis].tapes.is_loading_fives();
         // Until the selected strategies' deals are read and judged by their tape stage there is
         // no sample to search, and "too few" cannot say so yet; a reload of the same scope keeps
-        // the buttons (`rows_judged_for_scope`).
-        let loaded = self.ticks.rows_judged_for_scope();
+        // the buttons (`sample_ready`).
+        let loaded = self.ticks[axis].sample_ready();
         let placeholder = super::variants::DEFAULT_RESTARTS.to_string();
-        let input = self.shell_cfg_input(
-            TunerKind::Ticks,
-            CfgInput::Restarts,
-            &placeholder,
-            window,
-            cx,
-        );
-        let settings = self.ticks_search_settings(p, window, cx);
-        let (one_tip, mut all_tip) = self.ticks_search_tips();
-        if let Some(estimate) = self.ticks_estimate_tip() {
+        let input = self.shell_cfg_input(axis.kind(), CfgInput::Restarts, &placeholder, window, cx);
+        let settings = self.ticks_search_settings(axis, p, window, cx);
+        let (one_tip, mut all_tip) = self.ticks_search_tips(axis);
+        if let Some(estimate) = self.ticks_estimate_tip(axis) {
             all_tip.push_str(&format!("\n\n{estimate}"));
         }
         let model = PickBarModel {
-            one_enabled: loaded && !running && !too_few && self.ticks.active_field().is_some(),
+            one_enabled: loaded
+                && !running
+                && !too_few
+                && self.ticks[axis].active_field().is_some(),
             all_enabled: loaded && !running && !too_few,
             one_tip,
             all_tip,
-            all_label: super::estimate::pick_all_label(self.ticks_estimate_time_text().as_deref()),
+            all_label: super::estimate::pick_all_label(
+                self.ticks_estimate_time_text(axis).as_deref(),
+            ),
         };
         let view = cx.entity();
         let one = view.clone();
         let acts = PickBarActs {
             one: std::rc::Rc::new(move |window, app| {
-                one.update(app, |this, cx| this.ticks_suggest_one(window, cx))
+                one.update(app, |this, cx| this.ticks_suggest_one(axis, window, cx))
             }),
             all: std::rc::Rc::new(move |window, app| {
-                view.update(app, |this, cx| this.ticks_suggest(window, cx))
+                view.update(app, |this, cx| this.ticks_suggest(axis, window, cx))
             }),
         };
         pick_bar_el(&model, input, settings, &acts, p, cx)
@@ -216,12 +219,13 @@ impl AnalyticsView {
     /// `MoonPopover` takes its content eagerly, and the panel repaints through a whole search.
     fn ticks_search_settings(
         &mut self,
+        axis: TicksAxis,
         p: MoonPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open = self.ticks.sugg_cfg_open;
-        let content = open.then(|| self.ticks_search_settings_content(p, window, cx));
+        let open = self.ticks[axis].sugg_cfg_open;
+        let content = open.then(|| self.ticks_search_settings_content(axis, p, window, cx));
         let entity = cx.entity();
         let mut popover = MoonPopover::new("tun-cfg-popover-x")
             .placement(MoonPopoverPlacement::BottomStart)
@@ -234,7 +238,7 @@ impl AnalyticsView {
             .open(open)
             .on_open_change(move |open, _window, app| {
                 entity.update(app, |this, cx| {
-                    this.ticks.sugg_cfg_open = open;
+                    this.ticks[axis].sugg_cfg_open = open;
                     cx.notify();
                 });
             })
@@ -253,51 +257,55 @@ impl AnalyticsView {
 
     fn ticks_search_settings_content(
         &mut self,
+        axis: TicksAxis,
         p: MoonPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mn_input = self.shell_cfg_input(
-            TunerKind::Ticks,
+            axis.kind(),
             CfgInput::MinTrades,
             &t!("analytics.tuner.auto_ph"),
             window,
             cx,
         );
         let seed_input = self.shell_cfg_input(
-            TunerKind::Ticks,
+            axis.kind(),
             CfgInput::Seed,
             &t!("analytics.tuner.seed_ph"),
             window,
             cx,
         );
         let passes_input = self.ticks_text_input(
+            axis,
             "x-cfg-passes",
-            self.ticks.passes.clone(),
+            self.ticks[axis].passes.clone(),
             moon_core::db::tuner::ticks::search::DEFAULT_MAX_PASSES.to_string(),
-            |this, value| this.ticks.passes = value,
+            |ticks, value| ticks.passes = value,
             window,
             cx,
         );
         let gate_input = self.ticks_text_input(
+            axis,
             "x-cfg-gate",
-            self.ticks.gate_pct.clone(),
+            self.ticks[axis].gate_pct.clone(),
             DEFAULT_GATE_PCT.to_string(),
-            |this, value| this.ticks.gate_pct = value,
+            |ticks, value| ticks.gate_pct = value,
             window,
             cx,
         );
         // The ranges' placeholders follow the steps on Enter or when the box loses focus — the
         // box's commit repaints the grid; a search started before takes the steps as typed.
         let steps_input = self.ticks_text_input(
+            axis,
             "x-cfg-steps",
-            self.ticks.steps.clone(),
+            self.ticks[axis].steps.clone(),
             moon_core::db::tuner::ticks::params::range::DEFAULT_STEPS.to_string(),
-            |this, value| this.ticks.steps = value,
+            |ticks, value| ticks.steps = value,
             window,
             cx,
         );
-        let train_pct = self.ticks.train_pct;
+        let train_pct = self.ticks[axis].train_pct;
         let tr_view = cx.entity();
         let tr_items = crate::panels::radio_items(
             super::super::filter::state::TRAIN_OPTIONS.map(|n| {
@@ -311,8 +319,8 @@ impl AnalyticsView {
             crate::panels::RadioMark::Highlight,
             move |app, n| {
                 tr_view.update(app, |this, cx| {
-                    this.ticks.train_pct = n;
-                    this.persist_ticks_settings(cx);
+                    this.ticks[axis].train_pct = n;
+                    this.persist_axis_settings(axis, cx);
                     cx.notify();
                 });
             },
@@ -324,30 +332,9 @@ impl AnalyticsView {
             .trigger_size(MoonButtonSize::density(cx))
             .fit_menu_width(96.0, 560.0)
             .items(tr_items);
-        let method = model_cfg::current().entry_method;
-        let me_view = cx.entity();
-        let me_items = crate::panels::radio_items(
-            [EntryMethod::Model, EntryMethod::Shift].map(|m| {
-                (
-                    m,
-                    SharedString::from(format!("tun-me-x-{m:?}")),
-                    SharedString::from(t!(method_keys(m).0).to_string()),
-                )
-            }),
-            method,
-            crate::panels::RadioMark::Highlight,
-            move |app, m| {
-                me_view.update(app, |this, cx| this.ticks_set_entry_method(m, cx));
-            },
-        );
-        let me_combo = MoonDropdown::new("tun-cfg-me-x")
-            .label(t!(method_keys(method).0).to_string())
-            .trigger_caret(true)
-            .trigger_variant(MoonButtonVariant::Soft)
-            .trigger_size(MoonButtonSize::density(cx))
-            .fit_menu_width(140.0, 560.0)
-            .items(me_items);
-        let risk_rows = self.ticks_risk_rows(p, window, cx);
+        let screen_toggle = self.ticks_screen_toggle(axis, cx);
+        let entry_rows = (axis == TicksAxis::Model).then(|| self.ticks_entry_rows(p, cx));
+        let risk_rows = self.ticks_risk_rows(axis, p, window, cx);
         let box_of = |id: &'static str, state: &Entity<MoonInputState>, w: f32| {
             div()
                 .w(design::font_w_px(cx, w))
@@ -364,7 +351,7 @@ impl AnalyticsView {
             .child(popup_head(
                 t!("analytics.tuner.cfg_title").to_string(),
                 "tun-cfg-close-x",
-                |this| this.ticks.sugg_cfg_open = false,
+                move |this| this.ticks[axis].sugg_cfg_open = false,
                 p,
                 cx,
             ))
@@ -387,13 +374,16 @@ impl AnalyticsView {
                 p,
                 cx,
             ))
-            .child(popup_row(
-                t!("analytics.ticks.cfg_gate").to_string(),
-                Some(t!("analytics.ticks.cfg_gate_tip").to_string()),
-                box_of("tun-cfg-gate-x", &gate_input, FIELD_W),
-                p,
-                cx,
-            ))
+            // The backtest's sample is tapes: there is no share of repeated trades to warn under.
+            .children((axis == TicksAxis::Model).then(|| {
+                popup_row(
+                    t!("analytics.ticks.cfg_gate").to_string(),
+                    Some(t!("analytics.ticks.cfg_gate_tip").to_string()),
+                    box_of("tun-cfg-gate-x", &gate_input, FIELD_W),
+                    p,
+                    cx,
+                )
+            }))
             .child(popup_row(
                 t!("analytics.ticks.cfg_steps").to_string(),
                 Some(
@@ -408,63 +398,9 @@ impl AnalyticsView {
                 p,
                 cx,
             ))
-            .child(
-                MoonCheckbox::new("tun-cfg-screen-x")
-                    .label(t!("analytics.ticks.cfg_screen_entry").to_string())
-                    .description(t!("analytics.ticks.cfg_screen_entry_help").to_string())
-                    .checked(self.ticks.screen_entry)
-                    // `on_change` hands the callback an `&mut App`, not a `Context`.
-                    .on_change({
-                        let view = cx.entity();
-                        move |checked: &bool, _w, app| {
-                            let on = *checked;
-                            view.update(app, |this, cx| {
-                                this.ticks.screen_entry = on;
-                                this.persist_ticks_settings(cx);
-                                cx.notify();
-                            });
-                        }
-                    }),
-            )
+            .children(screen_toggle)
             .children(risk_rows)
-            .child(popup_section(
-                t!("analytics.ticks.cfg_entry_section").to_string(),
-                p,
-                cx,
-            ))
-            .child(popup_row(
-                t!("analytics.ticks.cfg_method").to_string(),
-                None,
-                div().flex_none().child(me_combo).into_any_element(),
-                p,
-                cx,
-            ))
-            .child(
-                div()
-                    .w_full()
-                    .text_color(moon(p.text_muted))
-                    .child(t!(method_keys(method).1).to_string()),
-            )
-            .child(
-                MoonCheckbox::new("tun-cfg-corridor-x")
-                    .label(t!("analytics.ticks.cfg_keep_corridor").to_string())
-                    .description(t!("analytics.ticks.cfg_keep_corridor_help").to_string())
-                    .checked(self.ticks.keep_corridor)
-                    // `on_change` hands the callback an `&mut App`, not a `Context`.
-                    .on_change({
-                        let view = cx.entity();
-                        move |checked: &bool, _w, app| {
-                            let on = *checked;
-                            view.update(app, |this, cx| {
-                                this.ticks.keep_corridor = on;
-                                this.persist_ticks_settings(cx);
-                                // The switch decides the columns' cut too.
-                                this.arm_ticks_variants(cx);
-                                cx.notify();
-                            });
-                        }
-                    }),
-            )
+            .children(entry_rows)
             .child(popup_section(
                 t!("analytics.tuner.cfg_validation_section").to_string(),
                 p,
@@ -490,7 +426,7 @@ impl AnalyticsView {
                 cx,
             ));
         // The seed the last search ran with, so an interesting answer can be repeated.
-        if let Some(last) = self.ticks.last_seed {
+        if let Some(last) = self.ticks[axis].last_seed {
             content = content.child(popup_row(
                 t!("analytics.tuner.seed_last").to_string(),
                 None,
@@ -511,9 +447,9 @@ impl AnalyticsView {
                             .label(t!("analytics.tuner.seed_pin").to_string())
                             .variant(MoonButtonVariant::Soft)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.ticks.seed = last.to_string();
-                                this.shell_forget_cfg_input(TunerKind::Ticks, CfgInput::Seed);
-                                this.persist_ticks_settings(cx);
+                                this.ticks[axis].seed = last.to_string();
+                                this.shell_forget_cfg_input(axis.kind(), CfgInput::Seed);
+                                this.persist_axis_settings(axis, cx);
                                 cx.notify();
                             }))
                             .render(),
@@ -524,6 +460,99 @@ impl AnalyticsView {
             ));
         }
         content.into_any_element()
+    }
+
+    /// The entry-point screen of the model's nested search; the backtest runs the entry and the
+    /// exit as one and has none.
+    fn ticks_screen_toggle(&self, axis: TicksAxis, cx: &mut Context<Self>) -> Option<MoonCheckbox> {
+        (axis == TicksAxis::Model).then(|| {
+            MoonCheckbox::new("tun-cfg-screen-x")
+                .label(t!("analytics.ticks.cfg_screen_entry").to_string())
+                .description(t!("analytics.ticks.cfg_screen_entry_help").to_string())
+                .checked(self.ticks[axis].screen_entry)
+                // `on_change` hands the callback an `&mut App`, not a `Context`.
+                .on_change({
+                    let view = cx.entity();
+                    move |checked: &bool, _w, app| {
+                        let on = *checked;
+                        view.update(app, |this, cx| {
+                            this.ticks[axis].screen_entry = on;
+                            this.persist_axis_settings(axis, cx);
+                            cx.notify();
+                        });
+                    }
+                })
+        })
+    }
+
+    /// How the model replays a variant's entry: the method, what it is, and the corridor guard.
+    fn ticks_entry_rows(&self, p: MoonPalette, cx: &mut Context<Self>) -> AnyElement {
+        let axis = TicksAxis::Model;
+        let method = model_cfg::current().entry_method;
+        let me_view = cx.entity();
+        let me_items = crate::panels::radio_items(
+            [EntryMethod::Model, EntryMethod::Shift].map(|m| {
+                (
+                    m,
+                    SharedString::from(format!("tun-me-x-{m:?}")),
+                    SharedString::from(t!(method_keys(m).0).to_string()),
+                )
+            }),
+            method,
+            crate::panels::RadioMark::Highlight,
+            move |app, m| {
+                me_view.update(app, |this, cx| this.ticks_set_entry_method(m, cx));
+            },
+        );
+        let me_combo = MoonDropdown::new("tun-cfg-me-x")
+            .label(t!(method_keys(method).0).to_string())
+            .trigger_caret(true)
+            .trigger_variant(MoonButtonVariant::Soft)
+            .trigger_size(MoonButtonSize::density(cx))
+            .fit_menu_width(140.0, 560.0)
+            .items(me_items);
+        v_flex()
+            .w_full()
+            .gap(design::ui_px(cx, 6.0))
+            .child(popup_section(
+                t!("analytics.ticks.cfg_entry_section").to_string(),
+                p,
+                cx,
+            ))
+            .child(popup_row(
+                t!("analytics.ticks.cfg_method").to_string(),
+                None,
+                div().flex_none().child(me_combo).into_any_element(),
+                p,
+                cx,
+            ))
+            .child(
+                div()
+                    .w_full()
+                    .text_color(moon(p.text_muted))
+                    .child(t!(method_keys(method).1).to_string()),
+            )
+            .child(
+                MoonCheckbox::new("tun-cfg-corridor-x")
+                    .label(t!("analytics.ticks.cfg_keep_corridor").to_string())
+                    .description(t!("analytics.ticks.cfg_keep_corridor_help").to_string())
+                    .checked(self.ticks[axis].keep_corridor)
+                    // `on_change` hands the callback an `&mut App`, not a `Context`.
+                    .on_change({
+                        let view = cx.entity();
+                        move |checked: &bool, _w, app| {
+                            let on = *checked;
+                            view.update(app, |this, cx| {
+                                this.ticks[axis].keep_corridor = on;
+                                this.persist_axis_settings(axis, cx);
+                                // The switch decides the columns' cut too.
+                                this.arm_ticks_variants(cx);
+                                cx.notify();
+                            });
+                        }
+                    }),
+            )
+            .into_any_element()
     }
 
     /// The model settings popover and its button, for the deal table's head. Built only while
@@ -636,14 +665,15 @@ impl AnalyticsView {
     /// at once, as the filter's settings are, and persisted.
     pub(super) fn ticks_text_input(
         &mut self,
+        axis: TicksAxis,
         id: &'static str,
         value: String,
         placeholder: String,
-        apply: fn(&mut AnalyticsView, String),
+        apply: fn(&mut TicksState, String),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<MoonInputState> {
-        if let Some(state) = self.ticks.inputs.get(id) {
+        if let Some(state) = self.ticks[axis].inputs.get(id) {
             return state.clone();
         }
         let state = cx.new(|cx| {
@@ -661,8 +691,8 @@ impl AnalyticsView {
                         | MoonInputEvent::Blur
                         | MoonInputEvent::PressEnter { .. }
                 ) {
-                    apply(this, state.read(cx).value().to_string());
-                    this.persist_ticks_settings(cx);
+                    apply(&mut this.ticks[axis], state.read(cx).value().to_string());
+                    this.persist_axis_settings(axis, cx);
                     if !matches!(ev, MoonInputEvent::Change) {
                         cx.notify();
                     }
@@ -670,7 +700,9 @@ impl AnalyticsView {
             },
         )
         .detach();
-        self.ticks.inputs.insert(id.to_string(), state.clone());
+        self.ticks[axis]
+            .inputs
+            .insert(id.to_string(), state.clone());
         state
     }
 
@@ -803,9 +835,18 @@ impl AnalyticsView {
     }
 
     /// Write the axis' settings into the saved layout.
+    pub(in crate::analytics::tuner) fn persist_axis_settings(
+        &self,
+        axis: TicksAxis,
+        cx: &mut Context<Self>,
+    ) {
+        let value = Some(self.ticks[axis].saved());
+        self.persist_setting(cx, move |l| axis.layout_slot(l), value);
+    }
+
+    /// [`Self::persist_axis_settings`] of "Entry/Exit".
     pub(in crate::analytics::tuner) fn persist_ticks_settings(&self, cx: &mut Context<Self>) {
-        let value = Some(self.ticks.saved());
-        self.persist_setting(cx, |l| &mut l.analytics_ticks, value);
+        self.persist_axis_settings(TicksAxis::Model, cx);
     }
 }
 
@@ -830,7 +871,7 @@ fn popup_frame(id: &'static str, window: &Window, cx: &Context<AnalyticsView>) -
 fn popup_head(
     title: String,
     close_id: &'static str,
-    close: fn(&mut AnalyticsView),
+    close: impl Fn(&mut AnalyticsView) + 'static,
     p: MoonPalette,
     cx: &Context<AnalyticsView>,
 ) -> AnyElement {

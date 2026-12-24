@@ -83,6 +83,27 @@ pub fn query_held(query: TickQuery) {
     }
 }
 
+/// What the terminal holds of some stretches of a market, read on the caller's own thread.
+///
+/// Waits for the file behind whatever it is busy with, so [`TickAnswer::settled`] is false only
+/// where the file cannot be read. Blocks: for a background caller that cannot do without the
+/// answer; a window asks by [`query_held`].
+///
+/// Args:
+///     exchange_key: The exchange as the tape store spells it.
+///     market: Exchange-native market name.
+///     spans: The stretches asked for.
+///     value: What a contract of the market's public route is worth.
+pub fn held_waiting(
+    exchange_key: &str,
+    market: &str,
+    spans: &Coverage,
+    value: venue_caps::TickValue,
+) -> TickAnswer {
+    let key: TileKey = (exchange_key.to_string(), market.to_string());
+    held_answer_waiting(&worker().shared.tiles, &key, spans, value)
+}
+
 /// Drop every tile the worker holds in memory, and every remembered answer with them.
 ///
 /// For the Storage tab, after it cut `trades.sqlite` down: the disk is the tile store's memory

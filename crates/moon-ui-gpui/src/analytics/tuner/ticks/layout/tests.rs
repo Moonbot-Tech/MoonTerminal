@@ -1,5 +1,6 @@
 //! The column uses production builders, synthetic values and a short scrollable host.
 
+use crate::analytics::tuner::TicksAxis;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -26,8 +27,8 @@ use super::super::grid::{
 use super::super::ranges::range_cells_el;
 use super::super::state::NowValue;
 use super::super::summary::{
-    ChangeRow, ConfirmModel, ProfitRow, SummaryActs, SummaryModel, Unchecked, Verdict, Why,
-    parameters_header, sentence, summary_card_el, tag,
+    ChangeRow, CheckRow, ConfirmModel, ProfitRow, SummaryActs, SummaryModel, Unchecked, Verdict,
+    Why, parameters_header, pinned_verdict_el, sentence, summary_card_el, tag,
 };
 use crate::design;
 use crate::load_state::LoadState;
@@ -757,6 +758,7 @@ fn model(face: usize) -> SummaryModel {
         open_line: (hold && face == 3).then(|| open.clone()),
     };
     SummaryModel {
+        axis: TicksAxis::Model,
         fact_holdout: matches!(face, 2 | 3 | 6).then(|| {
             let mut fact = moon_core::db::metrics::Tally::default();
             fact.push(13.71);
@@ -766,10 +768,35 @@ fn model(face: usize) -> SummaryModel {
         scope_label: "fixture".to_string(),
         loading: face == 9,
         tag: tag(&verdict),
-        sentence: sentence(&verdict, 31, 13, 19),
+        sentence: sentence(TicksAxis::Model, &verdict, 31, 13, 19),
         verdict,
+        pinned: false,
         train: (face == 2 || face == 3 || face == 4 || face == 6).then(|| row(false)),
         holdout: (face == 2 || face == 3 || face == 6).then(|| row(true)),
+        // The backtest's two checks, on the face that has the tallest profit block.
+        checks: if face == 3 {
+            vec![
+                CheckRow {
+                    label: t!("analytics.backtest.check.best").to_string(),
+                    value: t!(
+                        "analytics.backtest.check.best_val",
+                        all = "+1234.56 USDT",
+                        held = "-123.45 USDT"
+                    )
+                    .to_string(),
+                    tip: t!("analytics.backtest.check.best_tip").to_string(),
+                    passed: Some(false),
+                },
+                CheckRow {
+                    label: t!("analytics.backtest.check.beside").to_string(),
+                    value: t!("analytics.backtest.check.beside_worse", n = 3, m = 12).to_string(),
+                    tip: t!("analytics.backtest.check.beside_tip").to_string(),
+                    passed: None,
+                },
+            ]
+        } else {
+            Vec::new()
+        },
         changed_header: t!("analytics.ticks.sum.changed", n = 2).to_string(),
         changes: if active {
             fields()
@@ -846,6 +873,7 @@ impl Render for Probe {
             confirm: noop.clone(),
             cancel: noop.clone(),
             copy: noop.clone(),
+            engine: noop.clone(),
             reset: noop.clone(),
             stop: noop.clone(),
             details: noop.clone(),
@@ -979,13 +1007,16 @@ impl Render for Probe {
                         p,
                         cx,
                         KpiOpts {
+                            help: None,
                             title: Some((
                                 t!("analytics.tuner.kpi_title").to_string(),
                                 super::super::sample::caption(73, 405, self.face == 8),
                             )),
                             sample_note: sample_bias(),
                             rows: KpiRows::Plain,
-                            unclosed: Some((1_234_567, 987_654.321)),
+                            unclosed: vec![None, Some((1_234_567, 987_654.321))],
+                            worst: Vec::new(),
+                            without_best: Vec::new(),
                         },
                     ))
                     .child(pick_bar_el(
@@ -1490,6 +1521,7 @@ fn noop_acts() -> SummaryActs {
         confirm: noop.clone(),
         cancel: noop.clone(),
         copy: noop.clone(),
+        engine: noop.clone(),
         reset: noop.clone(),
         stop: noop.clone(),
         details: noop.clone(),
@@ -1586,6 +1618,79 @@ fn typing_a_value_never_moves_the_field_rows(cx: &mut gpui::TestAppContext) {
                     "a field row moved with the result card of face {face} ({} at {width})",
                     language.code()
                 );
+            }
+        }
+    }
+}
+
+/// The verdict of a finished search over the fields, and the card without it.
+struct PinnedProbe {
+    face: usize,
+}
+
+impl Render for PinnedProbe {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = MoonPalette::active(cx);
+        let model = SummaryModel {
+            pinned: true,
+            ..model(self.face)
+        };
+        v_flex()
+            .w_full()
+            .children(pinned_verdict_el(&model, p, cx))
+            .child(div().debug_selector(|| "probe-fields".into()).h(px(1.0)))
+            .child(
+                div()
+                    .debug_selector(|| "probe-card".into())
+                    .w_full()
+                    .child(summary_card_el(&model, &noop_acts(), true, p, cx)),
+            )
+    }
+}
+
+/// The verdict stands over the field being typed into (issue #1342): whatever it says, the fields
+/// under it stay where they are, and the card under them does not say it again.
+///
+/// Mutation: let its sentence wrap, and a longer one pushes the fields down.
+#[gpui::test]
+fn a_pinned_verdict_never_moves_the_fields(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Dark, 1.0),
+            cx,
+        )
+    });
+    let side =
+        cx.update(|cx| f32::from(design::font_w_px(cx, super::super::super::layout::SIDE_W)));
+    for language in Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        for width in [side, 400.0] {
+            let mut calm = None;
+            for face in [0, 2, 3, 4, 8] {
+                let window = cx.open_window(gpui::size(px(width), px(900.0)), |_, _| PinnedProbe {
+                    face,
+                });
+                let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+                for _ in 0..3 {
+                    visual.update(|window, cx| {
+                        let _ = window.draw(cx);
+                    });
+                }
+                let mut at = |name| {
+                    (visual.debug_bounds(name)).unwrap_or_else(|| panic!("{name} not laid out"))
+                };
+                let (fields, line, card) = (
+                    at("probe-fields"),
+                    at("an-ticks-sum-line"),
+                    at("probe-card"),
+                );
+                let place = format!("face {face}, {} at {width}", language.code());
+                assert_eq!(*calm.get_or_insert(fields), fields, "{place}");
+                assert!(
+                    line.size.width > px(100.0) && line.right() <= px(width),
+                    "{place}"
+                );
+                assert!(at("an-ticks-sum-tag").bottom() <= card.top(), "{place}");
             }
         }
     }

@@ -344,6 +344,20 @@ struct FrameRequest {
     applied_area_w: f32,
 }
 
+/// The whole interval on the plot when `start_ms..end_ms` is framed with `padding` of its width
+/// left on each side, within the narrowest and the widest window a view takes.
+fn framed(start_ms: f64, end_ms: f64, padding: f32) -> (f64, f64) {
+    let padding = f64::from(padding.clamp(0.0, 0.45));
+    let span = (end_ms - start_ms).max(MIN_WINDOW_MS as f64 * 0.1);
+    let window_ms =
+        (span / (1.0 - 2.0 * padding)).clamp(MIN_WINDOW_MS as f64, MAX_WINDOW_MS as f64);
+    let left_ms = start_ms - window_ms * padding;
+    (left_ms, left_ms + window_ms)
+}
+
+/// Largest step of the relative time, in pixels, that still draws an even chart.
+const MAX_EPOCH_STEP_PX: f64 = 0.5;
+
 /// Which time-zoom gesture is changing the X scale.
 ///
 /// The floor and the live-edge rule travel together. A caller cannot ask for the
@@ -850,6 +864,47 @@ impl ChartView {
         (right_rel - window_ms, window_ms)
     }
 
+    /// The absolute interval on the plot: what is drawn, or what a framing request that has not met
+    /// a real width yet is going to show.
+    ///
+    /// Args:
+    ///     area_w: Plot width in pixels, as last laid out.
+    ///
+    /// Returns:
+    ///     Its two ends, Unix milliseconds; `None` before there is a plot to speak of.
+    pub fn shown_range(&self, area_w: f32) -> Option<(f64, f64)> {
+        let pending = (self.frame_request).filter(|request| request.applied_area_w != area_w);
+        if let Some(request) = pending {
+            return Some(framed(request.start_ms, request.end_ms, request.padding));
+        }
+        if !area_w.is_finite() || area_w < MIN_FRAME_AREA_W {
+            return None;
+        }
+        let window_ms = f64::from(area_w) / f64::from(self.px_per_ms.max(MIN_PX_PER_MS));
+        let right_ms = self.right_time_ms + window_ms * f64::from(self.right_margin_frac);
+        Some((right_ms - window_ms, right_ms))
+    }
+
+    /// Whether the plot is so far from the epoch, for the scale it is at, that times relative to
+    /// it no longer tell neighbouring pixels apart.
+    ///
+    /// Geometry is `f32` milliseconds from the epoch, whose step doubles with the distance: a month
+    /// away it is a quarter of a second, many pixels of a chart that shows one minute.
+    ///
+    /// Args:
+    ///     area_w: Plot width in pixels.
+    pub fn epoch_too_far(&self, area_w: f32) -> bool {
+        let Some((from_ms, to_ms)) = self.shown_range(area_w) else {
+            return false;
+        };
+        let far = (from_ms - self.epoch_ms)
+            .abs()
+            .max((to_ms - self.epoch_ms).abs());
+        let step_ms = far * f64::from(f32::EPSILON);
+        let pixel_ms = (to_ms - from_ms) / f64::from(area_w.max(1.0));
+        step_ms > pixel_ms * MAX_EPOCH_STEP_PX
+    }
+
     /// Fit an absolute time interval into a persistent manual X window with symmetric padding.
     ///
     /// Args:
@@ -875,11 +930,8 @@ impl ChartView {
         {
             return false;
         }
-        let padding = padding_fraction.clamp(0.0, 0.45) as f64;
-        let span = (end_ms - start_ms).max(MIN_WINDOW_MS as f64 * 0.1);
-        let window_ms =
-            (span / (1.0 - 2.0 * padding)).clamp(MIN_WINDOW_MS as f64, MAX_WINDOW_MS as f64);
-        let left_ms = start_ms - window_ms * padding;
+        let (left_ms, right_ms) = framed(start_ms, end_ms, padding_fraction);
+        let window_ms = right_ms - left_ms;
         let ppm = (area_w as f64 / window_ms) as f32;
         let right_time_ms = left_ms + window_ms * (1.0 - self.right_margin_frac as f64);
         let changed = self.follow

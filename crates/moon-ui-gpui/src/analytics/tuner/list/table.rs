@@ -360,7 +360,7 @@ fn strat_toolbar(
                 .child(t!("analytics.strat.title").to_string()),
         )
         // Order is deliberate and asserted by `theme_contract`: filter, then time,
-        // then coin, then entry/exit. Each id stays bound to its own mode — the
+        // then coin, then entry/exit, then backtest. Each id stays bound to its own mode — the
         // persisted per-axis column masks are keyed by mode, not by position.
         .child(mode_btn(
             "sm-filters",
@@ -381,6 +381,11 @@ fn strat_toolbar(
             "sm-ticks",
             StratMode::Ticks,
             t!("analytics.strat.mode_ticks").to_string(),
+        ))
+        .child(mode_btn(
+            "sm-backtest",
+            StratMode::Backtest,
+            t!("analytics.strat.mode_backtest").to_string(),
         ))
         .child(
             div()

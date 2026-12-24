@@ -43,7 +43,50 @@ pub(super) enum ReadLane {
     TicksSearch,
     /// The strategy list's tuning readiness (every strategy, replayed one at a time).
     TicksReady,
+    /// The Backtest axis' tapes of the period and the trades on them.
+    Tapes,
+    /// The Backtest axis' parameters: the selected strategies' values.
+    TapesScope,
+    /// The Backtest axis' look at the candles before its tapes.
+    TapesFives,
+    /// The Backtest axis' count of what its saved sets hold.
+    TapesSets,
+    /// The Backtest axis' rows of a chosen collection.
+    TapesCut,
+    /// The Backtest axis' count over the tapes, and the check against the strategy's own trades.
+    TapesRun,
+    /// The Backtest axis' search.
+    TapesSearch,
+    /// The Backtest axis' trade in focus: the way its orders went.
+    TapesPicture,
 }
+
+impl ReadLane {
+    /// Whether the lane's work reads the report database, which the refresh gate serializes
+    /// (`AnalyticsView::db_ops`). A search and a count over tapes read none of it: a run of many
+    /// minutes counted there held every other page unread.
+    fn reads_reports(self) -> bool {
+        !matches!(
+            self,
+            Self::TicksSearch
+                | Self::TapesFives
+                | Self::TapesCut
+                | Self::TapesRun
+                | Self::TapesSearch
+                | Self::TapesPicture
+        )
+    }
+}
+
+/// The Backtest lanes that work over what the page has already read: like a search, they outlive
+/// leaving the page, and only a change of the scope stops them.
+const TAPE_RUNS: [ReadLane; 5] = [
+    ReadLane::TapesFives,
+    ReadLane::TapesCut,
+    ReadLane::TapesRun,
+    ReadLane::TapesSearch,
+    ReadLane::TapesPicture,
+];
 
 /// Active cancellation tokens keyed by the UI state each request may publish.
 #[derive(Default)]
@@ -138,8 +181,8 @@ impl Drop for LatestReads {
     }
 }
 
-/// Every lane a shared scope change retires, the Entry/Exit search aside.
-const SCOPE_LANES: [ReadLane; 13] = [
+/// Every lane a shared scope change retires, the tape searches and [`TAPE_RUNS`] aside.
+const SCOPE_LANES: [ReadLane; 16] = [
     ReadLane::Summary,
     ReadLane::StrategyBase,
     ReadLane::Calendar,
@@ -153,6 +196,9 @@ const SCOPE_LANES: [ReadLane; 13] = [
     ReadLane::Ticks,
     ReadLane::TicksReplay,
     ReadLane::TicksVariants,
+    ReadLane::Tapes,
+    ReadLane::TapesScope,
+    ReadLane::TapesSets,
 ];
 
 impl AnalyticsView {
@@ -160,6 +206,7 @@ impl AnalyticsView {
     pub(super) fn cancel_latest_reads(&mut self) {
         self.latest_reads.cancel(&SCOPE_LANES);
         self.latest_reads.cancel(&[ReadLane::TicksSearch]);
+        self.latest_reads.cancel(&TAPE_RUNS);
     }
 
     /// Cancel every read a report-axis move retires — all of [`Self::cancel_latest_reads`]'
@@ -182,7 +229,10 @@ impl AnalyticsView {
             ReadLane::TicksReplay,
             ReadLane::TicksVariants,
             ReadLane::TicksSearch,
+            ReadLane::Tapes,
+            ReadLane::TapesScope,
         ]);
+        self.latest_reads.cancel(&TAPE_RUNS);
     }
 
     /// Run `db` on the background executor and `store` its result on the view.
@@ -255,7 +305,8 @@ impl AnalyticsView {
         let lane_names = format!("{lanes:?}");
         let started = std::time::Instant::now();
         let worker_cancellation = cancellation.clone();
-        self.db_ops += 1;
+        let charged = usize::from(lanes.iter().any(|lane| lane.reads_reports()));
+        self.db_ops += charged;
         if overlay {
             self.latest_overlay_ops += 1;
             self.op_started(cx);
@@ -271,7 +322,7 @@ impl AnalyticsView {
                         started.elapsed().as_millis()
                     );
                     this.latest_reads.finish(&cancellation);
-                    this.db_ops = this.db_ops.saturating_sub(1);
+                    this.db_ops = this.db_ops.saturating_sub(charged);
                     store(this, result, cx);
                     if overlay {
                         this.latest_overlay_ops = this.latest_overlay_ops.saturating_sub(1);

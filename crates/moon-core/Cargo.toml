@@ -171,6 +171,8 @@ libc = "0.2"
 [dev-dependencies]
 # Enable the golden integration targets during ordinary test and nextest runs.
 moon-core = { path = ".", features = ["test-support"] }
+# The backtest beside the tape model over one data root (`ticks::tests::real_data::backtest`).
+moon-backtest = { path = "../moon-backtest" }
 moon-market-record = { path = "../moon-market-record", features = ["test-support"] }
 moon-report-model = { path = "../moon-report-model", features = ["test-fixtures"] }
 moon-strategy-ops = { path = "../moon-strategy-ops", features = ["test-support"] }

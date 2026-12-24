@@ -1,0 +1,6 @@
+_version: 1
+# The tuner's Backtest page: tapes recorded in a coin's first 25 hours on the exchange.
+backtest_listed.new: "новая"
+backtest_listed.tip: "Монета вышла на биржу %{at}. Свечи есть с самого листинга, дельты посчитаны по ним."
+backtest_listed.some: "Ещё лент: %{n}. Они записаны в первые 25 часов после листинга %{at}, в доле их нет."
+backtest_listed.only: "Новые монеты, свечи есть с самого листинга: %{coins}"

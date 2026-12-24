@@ -974,6 +974,19 @@ pub fn exit_fills_db_path() -> PathBuf {
     db_dir().join(EXIT_FILLS_DB_FILE)
 }
 
+/// The saved sets of the tuner's Backtest page (`db::backtest_sets`).
+pub fn backtest_sets_db_path() -> PathBuf {
+    db_dir().join(BACKTEST_SETS_DB_FILE)
+}
+
+/// The same address for a reader: looking for the sets makes no directory and migrates nothing.
+pub(crate) fn backtest_sets_db_path_no_create() -> PathBuf {
+    db_dir_path().join(BACKTEST_SETS_DB_FILE)
+}
+
+/// Same name in the live directory and in each completed daily snapshot.
+pub(crate) const BACKTEST_SETS_DB_FILE: &str = "backtest_sets.sqlite";
+
 /// File name of the order-trace archive, shared with its snapshot directories.
 pub(crate) const ORDER_TRACES_DB_FILE: &str = "order_traces.sqlite";
 
@@ -1024,6 +1037,12 @@ pub fn local_cores_dir() -> PathBuf {
         Some(base) => base.join("MoonTerminal").join("cores"),
         None => data_dir().join("cores"),
     }
+}
+
+/// Where Moonbot's backtest library is installed, one directory per build. The installer creates it
+/// when the user asks for the library: naming the path leaves nothing on disk.
+pub fn backtest_library_dir() -> PathBuf {
+    data_dir().join("backtest")
 }
 
 /// Log directory for diagnostic core commands/reports.
@@ -1085,6 +1104,11 @@ pub fn order_traces_backups_dir() -> PathBuf {
 /// Independent noon slots let a fills-only installation back up without a trace file.
 pub fn exit_fills_backups_dir() -> PathBuf {
     backups_dir().join("exit_fills")
+}
+
+/// Daily snapshots of the Backtest page's saved sets, which can be read off nothing else.
+pub fn backtest_sets_backups_dir() -> PathBuf {
+    backups_dir().join("backtest_sets")
 }
 
 /// Snapshot directory name, kept as a constant so a test can prove that migration lists exclude it.

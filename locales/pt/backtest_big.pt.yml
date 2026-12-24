@@ -1,0 +1,6 @@
+_version: 1
+# The tuner's Backtest page with its chart large: the button and the folded parameters.
+backtest_big.on_tip: "Gráfico grande: as moedas ocupam menos espaço e os campos de parâmetros ficam recolhidos."
+backtest_big.off_tip: "Voltar à visão normal da página"
+backtest_big.fields: "Os campos e o resultado da busca ficam recolhidos enquanto o gráfico está grande"
+backtest_big.fields_tip: "Mostrar os campos: a página volta à visão normal"

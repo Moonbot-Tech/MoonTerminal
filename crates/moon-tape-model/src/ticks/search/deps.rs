@@ -56,8 +56,18 @@ const CONDITION_FALLBACKS: &[(&str, &str)] = &[
 /// The fields of the searched groups this kind and entry method read, the locked ones among
 /// them: what a point can switch on, and so what [`Dependents`] completes.
 pub(super) fn offered<'a>(p: &SearchParams<'a>) -> Vec<&'static TickParam> {
-    TICK_PARAMS
-        .iter()
+    of_scope(TICK_PARAMS.iter(), p)
+        // A field the entry method does not read moves nothing either.
+        .filter(|f| p.model.entry_method.reads(f.key))
+        .collect()
+}
+
+/// The fields of the searched groups the kind reads.
+pub(in crate::ticks) fn of_scope<'a>(
+    fields: impl Iterator<Item = &'static TickParam> + 'a,
+    p: &'a SearchParams<'_>,
+) -> impl Iterator<Item = &'static TickParam> + 'a {
+    fields
         .filter(|f| match f.group {
             ParamGroup::Entry => p.vary_entry,
             ParamGroup::Exit => p.vary_exit,
@@ -67,9 +77,6 @@ pub(super) fn offered<'a>(p: &SearchParams<'a>) -> Vec<&'static TickParam> {
         // varied for nothing, land in a variant column the grid cannot show, and be written by
         // Save all the same.
         .filter(|f| !f.not_kinds.contains(&p.kind))
-        // A field the entry method does not read moves nothing either.
-        .filter(|f| p.model.entry_method.reads(f.key))
-        .collect()
 }
 
 /// Gate virtual fields against every selected base, including comparison-position sentinels.
@@ -129,8 +136,17 @@ pub(super) fn dependents_of(
     params: &SearchParams<'_>,
     owns: &[&HashMap<String, String>],
 ) -> (HashMap<&'static str, usize>, Dependents) {
+    dependents_over(offered(params), params, owns)
+}
+
+/// [`dependents_of`] over the fields the search's scorer offers.
+pub(in crate::ticks) fn dependents_over(
+    offered: Vec<&'static TickParam>,
+    params: &SearchParams<'_>,
+    owns: &[&HashMap<String, String>],
+) -> (HashMap<&'static str, usize>, Dependents) {
     let parse = |text: &String| text.trim().replace(',', ".").parse::<f64>().ok();
-    let offered = compatible_slots(offered(params), owns, params.held);
+    let offered = compatible_slots(offered, owns, params.held);
     let slots: Vec<_> = owns
         .iter()
         .map(|own| {
@@ -170,8 +186,11 @@ pub(super) fn dependents_of(
 }
 
 /// The number fields a point may complete and the step each is completed at.
-pub(super) struct Dependents {
+pub(in crate::ticks) struct Dependents {
     rules: FieldDeps,
+    /// What a condition a strategy leaves out reads beyond [`CONDITION_FALLBACKS`]: the live
+    /// schema's defaults, spelled once ([`Self::over_schema`]); empty for the tape model.
+    schema: Vec<(String, String)>,
     numbers: Vec<(&'static TickParam, String)>,
 }
 
@@ -181,7 +200,7 @@ impl Dependents {
     ///     fields: The fields the search offers ([`offered`]), varied or locked.
     ///     start: Where each number field starts on its grid; one without a start is never
     ///         completed.
-    pub(super) fn new(
+    pub(in crate::ticks) fn new(
         grids: &Grids,
         fields: &[&'static TickParam],
         start: &HashMap<&'static str, usize>,
@@ -193,15 +212,46 @@ impl Dependents {
             .collect();
         Self {
             rules: FieldDeps::bundled(),
+            schema: Vec::new(),
             numbers,
         }
+    }
+
+    /// The completion of a search over any field of the schema, whose rules read switches the
+    /// model has no fallback for: left out of a strategy, such a switch is at its default, and a
+    /// field behind it is not in effect.
+    pub(in crate::ticks) fn over_schema(self, defaults: &HashMap<String, f64>) -> Self {
+        Self {
+            schema: defaults
+                .iter()
+                .map(|(key, default)| (key.clone(), default.to_string()))
+                .collect(),
+            ..self
+        }
+    }
+
+    /// One strategy's values as the rules read them ([`effective`]).
+    fn values(
+        &self,
+        own: &HashMap<String, String>,
+        held: &HashMap<String, String>,
+        point: &Point,
+        defaults: &HashMap<String, f64>,
+    ) -> Values {
+        let mut values = effective(own, held, point, defaults);
+        for (key, default) in &self.schema {
+            if !values.contains_key(key) {
+                values.insert(key.clone(), default.clone());
+            }
+        }
+        values
     }
 
     /// `point` with every number field the variant puts in effect on a strategy that holds no
     /// value for it set at its start step — for every strategy, as a variant's values are. A
     /// field the strategy as it stands already has in effect is at the core's default there, and
     /// is left alone.
-    pub(super) fn complete(
+    pub(in crate::ticks) fn complete(
         &self,
         point: &Point,
         owns: &[&HashMap<String, String>],
@@ -217,7 +267,7 @@ impl Dependents {
         loop {
             let before = out.len();
             for (index, own) in owns.iter().enumerate() {
-                let values = effective(own, held, &out, defaults);
+                let values = self.values(own, held, &out, defaults);
                 for (field, at_start) in &self.numbers {
                     let missing = !out.contains_key(field.key)
                         && !held.contains_key(field.key)
@@ -226,7 +276,7 @@ impl Dependents {
                         continue;
                     }
                     let base = stored[index].get_or_insert_with(|| {
-                        effective(own, &HashMap::new(), &Point::new(), defaults)
+                        self.values(own, &HashMap::new(), &Point::new(), defaults)
                     });
                     if !self.rules.field_active(field.key, base) {
                         out.insert(field.key, at_start.clone());
@@ -241,7 +291,7 @@ impl Dependents {
     }
 
     /// `point` without the fields in effect on none of the strategies.
-    pub(super) fn prune(
+    pub(in crate::ticks) fn prune(
         &self,
         point: &Point,
         owns: &[&HashMap<String, String>],
@@ -250,7 +300,7 @@ impl Dependents {
     ) -> Point {
         let values: Vec<Values> = owns
             .iter()
-            .map(|own| effective(own, held, point, defaults))
+            .map(|own| self.values(own, held, point, defaults))
             .collect();
         point
             .iter()

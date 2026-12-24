@@ -173,9 +173,7 @@ pub(in crate::analytics) fn restore_strat_columns(
 ) -> moon_core::config::layout::StratColsByMode {
     if let Some(mut with_ready) = with_ready {
         // A saved zero (Tuning hidden with everything else) is kept like any deliberate hide.
-        with_ready
-            .ticks
-            .get_or_insert(super::StratMode::Ticks.default_cols());
+        fill_late_slots(&mut with_ready);
         return with_ready;
     }
     // Saved before the Tuning column existed: every axis carries its bit once (only
@@ -185,6 +183,14 @@ pub(in crate::analytics) fn restore_strat_columns(
         *mode.cols_slot(&mut restored) |= COL_BIT_READY;
     }
     restored
+}
+
+/// Give the axes added after the key shipped their defaults where the file has no value for them.
+/// A saved zero is a deliberate all-hidden mask, kept like the other slots keep theirs.
+fn fill_late_slots(cols: &mut moon_core::config::layout::StratColsByMode) {
+    for mode in [super::StratMode::Ticks, super::StratMode::Backtest] {
+        mode.cols_slot(cols);
+    }
 }
 
 /// The pre-Tuning restore: the Auto schema, or an older mask migrated into it.
@@ -205,9 +211,7 @@ fn restore_without_ready(
 ) -> moon_core::config::layout::StratColsByMode {
     if let Some(mut with_auto) = with_auto {
         // A saved zero (Auto hidden with everything else) is kept like any deliberate hide.
-        with_auto
-            .ticks
-            .get_or_insert(super::StratMode::Ticks.default_cols());
+        fill_late_slots(&mut with_auto);
         return with_auto;
     }
     // Saved before the Auto column existed: every axis shows it once; a later hide is kept,
@@ -234,12 +238,7 @@ fn restore_without_auto(
     legacy_single: Option<u16>,
 ) -> moon_core::config::layout::StratColsByMode {
     if let Some(mut current) = current {
-        // The Entry/Exit slot postdates the key: a file saved before it has no value there,
-        // and the axis then takes its default. A saved zero is a deliberate all-hidden mask,
-        // kept like the other three slots keep theirs.
-        current
-            .ticks
-            .get_or_insert(super::StratMode::Ticks.default_cols());
+        fill_late_slots(&mut current);
         return current;
     }
     let mut restored = previous.unwrap_or_else(|| {

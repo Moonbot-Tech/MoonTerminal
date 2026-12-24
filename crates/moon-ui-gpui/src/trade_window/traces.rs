@@ -173,6 +173,10 @@ impl TradeWindowView {
     ///         side (a tick, a new period) rather than on the resolver's.
     ///     cx: View context.
     pub(super) fn sync_traces(&mut self, force: bool, cx: &mut Context<Self>) {
+        // A ticker is no trade: it has no lines to resolve, and its overlay is its owner's.
+        if self.ticker.is_some() {
+            return;
+        }
         let subject_uid = self.record.report_uid.unwrap_or_default();
         let (subject, neighbours, sig) = {
             let backend = self.backend.read(cx);

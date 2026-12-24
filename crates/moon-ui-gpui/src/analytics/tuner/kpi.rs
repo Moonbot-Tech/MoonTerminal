@@ -13,7 +13,8 @@ use rust_i18n::t;
 
 use super::super::summary::{fmt_signed, sign_color};
 use super::super::{AnalyticsView, LoadState};
-use super::shared::{card, card_with_wrapping_caption, collapse_caret};
+use super::shared::{card, card_with_help, card_with_wrapping_caption, collapse_caret};
+use super::ticks::tapes::inks::{MARK_W, dot};
 use crate::design;
 use crate::design::{moon, moon_alpha};
 use moon_core::db::tuner::VarStats;
@@ -47,6 +48,10 @@ enum MetricKind {
     AvgWin,
     AvgLoss,
     MaxDrawdown,
+    /// The worst trade, which no aggregate keeps ([`KpiOpts::worst`]).
+    Worst,
+    /// The result without its best coin, which none keeps either ([`KpiOpts::without_best`]).
+    WithoutBest,
 }
 
 /// How a painted figure takes its colour. The same rule in every column: a loss is never green
@@ -95,17 +100,27 @@ pub(super) enum KpiRows {
 #[derive(Default)]
 pub(super) struct KpiOpts {
     pub(super) title: Option<(String, String)>,
+    /// What stands right after the caption. Given, the caption keeps to one line and is cut short.
+    pub(super) help: Option<AnyElement>,
     /// Sample-selection warning, visible even when the matrix is collapsed.
     pub(super) sample_note: Option<String>,
     pub(super) rows: KpiRows,
-    pub(super) unclosed: Option<(usize, f64)>,
+    /// By column, the trades left open where their tape ended and what they would make there.
+    /// Empty draws no such row.
+    pub(super) unclosed: Vec<Option<(usize, f64)>>,
+    /// By column, the worst trade. Given, the matrix is the one of a strategy over tapes: its
+    /// result, its trades, how often it wins, and this.
+    pub(super) worst: Vec<Option<f64>>,
+    /// By column, the result without the coin that made the most: one lucky coin is no answer.
+    /// Shown beside [`Self::worst`] alone.
+    pub(super) without_best: Vec<Option<f64>>,
 }
 
-/// Keep the Fact blank and the estimate separate from the closed-profit row.
-fn unclosed_cell(column: usize, n: usize, profit: f64) -> KpiCellText {
-    if column != 1 {
+/// Keep a column without open trades blank and the estimate separate from the closed-profit row.
+fn unclosed_cell(open: Option<(usize, f64)>) -> KpiCellText {
+    let Some((n, profit)) = open else {
         return blank_figure().text;
-    }
+    };
     let value = format_kpi_cell(CellFormat::Profit, profit);
     let count = format_kpi_cell(CellFormat::Integer, n as f64);
     let display = t!(
@@ -211,7 +226,17 @@ fn figure_of(kind: MetricKind, stats: &VarStats) -> Figure {
                 signed(-stats.max_dd.abs())
             }
         }
+        MetricKind::Worst | MetricKind::WithoutBest => dash(),
     }
+}
+
+/// The cell of a figure given beside the aggregate, signed; a dash without one.
+fn given_figure(value: Option<f64>) -> Figure {
+    value.map_or_else(blank_figure, |value| Figure {
+        text: format_kpi_cell(CellFormat::Profit, value),
+        tone: FigureTone::Signed,
+        signed: value,
+    })
 }
 
 /// Format split ratios and loss magnitudes through the same rules as matrix cells.
@@ -321,6 +346,8 @@ fn format_kpi_cell(format: CellFormat, value: f64) -> KpiCellText {
 #[derive(Clone)]
 pub(super) struct VarLabel {
     pub(super) title: String,
+    /// The ink of the mark before the title, on a page that tells its columns by one.
+    pub(super) ink: Option<u32>,
     pub(super) sub: Option<String>,
     /// Full heading, shown on hover when the visible label is shortened to one line.
     pub(super) tip: Option<String>,
@@ -338,6 +365,7 @@ impl VarLabel {
     pub(super) fn new(title: String) -> Self {
         Self {
             title,
+            ink: None,
             sub: None,
             tip: None,
             sub_warn: false,
@@ -349,6 +377,7 @@ impl VarLabel {
     pub(super) fn with_sub(title: String, sub: String) -> Self {
         Self {
             title,
+            ink: None,
             sub: Some(sub),
             tip: None,
             sub_warn: false,
@@ -363,6 +392,12 @@ impl VarLabel {
     ///     The same label, kept as a column without stats.
     pub(super) fn placeholder(mut self) -> Self {
         self.placeholder = true;
+        self
+    }
+
+    /// Put a mark before the title.
+    pub(super) fn with_ink(mut self, ink: u32) -> Self {
+        self.ink = Some(ink);
         self
     }
 
@@ -462,15 +497,18 @@ pub(super) fn kpi_matrix_card_with(
 ) -> AnyElement {
     let view = cx.entity();
     let on_collapse: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, app| {
-        view.update(app, |this, cx| this.toggle_kpi_collapsed(cx));
+        view.update(app, |this, cx| this.toggle_kpi(cx));
     });
     match opts {
         KpiOpts {
             title: None,
+            help: None,
             sample_note: None,
             rows: KpiRows::Shared,
-            unclosed: None,
-        } => kpi_matrix_body(
+            unclosed,
+            worst,
+            without_best: _,
+        } if unclosed.is_empty() && worst.is_empty() => kpi_matrix_body(
             stats,
             scope,
             base,
@@ -586,10 +624,11 @@ pub(super) fn kpi_matrix_body_with(
     let (title, caption) = opts
         .title
         .unwrap_or_else(|| (t!("analytics.tuner.kpi_title").to_string(), scope));
-    let card_el = if matches!(opts.rows, KpiRows::Plain) {
-        card_with_wrapping_caption
-    } else {
-        card
+    let (help, is_plain) = (opts.help, matches!(opts.rows, KpiRows::Plain));
+    let card_el = move |title, caption, body, accessory, p, cx: &App| match help {
+        Some(help) => card_with_help(title, caption, help, body, accessory, p, cx),
+        None if is_plain => card_with_wrapping_caption(title, caption, body, accessory, p, cx),
+        None => card(title, caption, body, accessory, p, cx),
     };
     // The collapse caret is part of the title bar in EVERY state — built up front so it does
     // not blink out while the matrix is loading or after a read error.
@@ -624,7 +663,7 @@ pub(super) fn kpi_matrix_body_with(
     // exactly these via `COLLAPSED_ROWS`. Keep them first if this vec is ever reordered.
     // Colour is the sign of the painted figure in every column — see [`figure_of`].
     const COLLAPSED_ROWS: usize = 2;
-    let rows: Vec<(String, MetricKind)> = vec![
+    let mut rows: Vec<(String, MetricKind)> = vec![
         (t!("analytics.kpi.trades").to_string(), MetricKind::Trades),
         (
             t!(
@@ -654,6 +693,32 @@ pub(super) fn kpi_matrix_body_with(
             MetricKind::MaxDrawdown,
         ),
     ];
+    if !opts.worst.is_empty() {
+        use MetricKind::{ProfitFactor, Trades, Winrate};
+        rows.retain(|(_, kind)| {
+            matches!(kind, Trades | MetricKind::Profit | Winrate | ProfitFactor)
+        });
+        // Right after the result it is a part of; the collapsed card keeps its two rows.
+        rows.insert(
+            COLLAPSED_ROWS,
+            (
+                t!("analytics.backtest.kpi.without_best").to_string(),
+                MetricKind::WithoutBest,
+            ),
+        );
+        rows.push((
+            t!("analytics.backtest.kpi.worst").to_string(),
+            MetricKind::Worst,
+        ));
+    }
+    let given = |kind: MetricKind, column: usize| {
+        let of = match kind {
+            MetricKind::Worst => &opts.worst,
+            _ => &opts.without_best,
+        };
+        of.get(column).copied().flatten()
+    };
+    let open_in = |column: usize| opts.unclosed.get(column).copied().flatten();
     let columns = kpi_columns(stats.len(), var_labels);
     let headings: Vec<VarLabel> = (0..columns)
         .map(|i| {
@@ -671,35 +736,41 @@ pub(super) fn kpi_matrix_body_with(
     // Longer explanations keep their tooltip and yield at this bounded status budget.
     let status_budget = design::ui_body_text_width(cx, &t!("analytics.ticks.kpi.fact_sub"), 400.0)
         .max(f32::from(design::font_w_px(cx, 110.0)));
-    let natural_widths: Vec<Pixels> =
-        (0..columns)
-            .map(|i| {
-                let mut width = f32::from(design::font_w_px(cx, 60.0))
-                    .max(design::ui_body_text_width(cx, &headings[i].title, 400.0));
-                if let Some(sub) = &headings[i].sub {
-                    width =
-                        width.max(design::ui_body_text_width(cx, sub, 400.0).min(status_budget));
-                }
-                for (_, kind) in &rows {
-                    if let Some(s) = stats.get(i) {
-                        width = width.max(design::mono_body_text_width(
-                            cx,
-                            &figure_of(*kind, s).text.display,
-                            400.0,
-                        ));
+    let mark_gap = design::ui_px(cx, 4.0);
+    let mark_room = design::ui_px(cx, MARK_W) + mark_gap;
+    let natural_widths: Vec<Pixels> = (0..columns)
+        .map(|i| {
+            let mark = headings[i].ink.map_or(px(0.0), |_| mark_room);
+            let title = design::ui_body_text_width(cx, &headings[i].title, 400.0);
+            let mut width = f32::from(design::font_w_px(cx, 60.0)).max(title + f32::from(mark));
+            if let Some(sub) = &headings[i].sub {
+                width = width.max(design::ui_body_text_width(cx, sub, 400.0).min(status_budget));
+            }
+            for (_, kind) in &rows {
+                let figure = match (kind, stats.get(i)) {
+                    (_, None) => continue,
+                    (kind @ (MetricKind::Worst | MetricKind::WithoutBest), _) => {
+                        given_figure(given(*kind, i))
                     }
-                }
-                if let Some((n, profit)) = opts.unclosed {
-                    width = width.max(design::mono_body_text_width(
-                        cx,
-                        &unclosed_cell(i, n, profit).display,
-                        400.0,
-                    ));
-                }
-                // Font advances omit kerning; leave a pixel at each edge for rounded glyphs.
-                px(width.ceil() + 2.0)
-            })
-            .collect();
+                    (kind, Some(s)) => figure_of(*kind, s),
+                };
+                width = width.max(design::mono_body_text_width(
+                    cx,
+                    &figure.text.display,
+                    400.0,
+                ));
+            }
+            if !opts.unclosed.is_empty() {
+                width = width.max(design::mono_body_text_width(
+                    cx,
+                    &unclosed_cell(open_in(i)).display,
+                    400.0,
+                ));
+            }
+            // Font advances omit kerning; leave a pixel at each edge for rounded glyphs.
+            px(width.ceil() + 2.0)
+        })
+        .collect();
     let widths = natural_widths;
     let gap = if matches!(opts.rows, KpiRows::Plain) {
         6.0
@@ -764,7 +835,18 @@ pub(super) fn kpi_matrix_body_with(
                     .min_w_0()
                     .text_right()
                     .whitespace_normal()
-                    .child(label.title),
+                    .map(|el| match label.ink {
+                        None => el.child(label.title),
+                        Some(ink) => el.child(
+                            h_flex()
+                                .w_full()
+                                .justify_end()
+                                .items_center()
+                                .gap(mark_gap)
+                                .child(dot(ink, cx))
+                                .child(label.title),
+                        ),
+                    }),
             )
             .children(label.sub.map(|s| {
                 div()
@@ -856,6 +938,9 @@ pub(super) fn kpi_matrix_body_with(
             let figure = match stats.get(i) {
                 // A promised column without stats: every cell is the blank dash.
                 None => blank_figure(),
+                Some(_) if matches!(kind, MetricKind::Worst | MetricKind::WithoutBest) => {
+                    given_figure(given(kind, i))
+                }
                 Some(s) => figure_of(kind, s),
             };
             let color = match figure.tone {
@@ -892,7 +977,7 @@ pub(super) fn kpi_matrix_body_with(
         row = row.child(figures);
         body = body.child(row);
     }
-    if let Some((n, profit)) = opts.unclosed {
+    if !opts.unclosed.is_empty() {
         let label = t!("analytics.ticks.kpi.unclosed").to_string();
         let label_width = design::ui_body_text_width(cx, &label, 400.0);
         let row = h_flex()
@@ -923,7 +1008,7 @@ pub(super) fn kpi_matrix_body_with(
             .flex_none()
             .gap(design::ui_px(cx, gap));
         for (i, width) in widths.iter().enumerate() {
-            let text = unclosed_cell(i, n, profit);
+            let text = unclosed_cell(open_in(i));
             let mut cell = div()
                 .id(("an-tuner-kpi-unclosed", i))
                 .debug_selector(move || format!("kpi-unclosed-{i}"))

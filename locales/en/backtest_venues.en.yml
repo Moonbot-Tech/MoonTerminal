@@ -1,0 +1,3 @@
+_version: 1
+# The tuner's "Backtest" page: which exchanges its list is of.
+backtest_venues.empty_cores: "The core filter leaves %{names} here, and there are no recorded tapes there for this period. Another exchange can be picked in the list above."

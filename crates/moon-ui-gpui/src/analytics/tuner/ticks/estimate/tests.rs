@@ -1,3 +1,4 @@
+use crate::analytics::tuner::TicksAxis;
 use std::time::Duration;
 
 use super::{count_text, duration_text, pick_all_label, side_by_side, side_by_side_on};
@@ -63,6 +64,7 @@ fn throughput_is_published_only_after_a_wave_or_completion() {
     let key = CostKey {
         work: 1.0,
         fallback: 1.0,
+        axis: TicksAxis::Model,
         model: Default::default(),
         parallel: 12,
     };
@@ -84,7 +86,7 @@ fn side_by_side_is_bounded_by_the_search_pool() {
     assert_eq!(side_by_side_on(0, 23), 1);
     assert_eq!(side_by_side_on(500, 0), 1);
     assert_eq!(
-        side_by_side(100_000),
+        side_by_side(TicksAxis::Model, 100_000),
         moon_core::db::tuner::threshold_search::search_threads()
     );
 }
@@ -100,7 +102,15 @@ fn observed_button_and_zero_progress_eta_share_restart_cost() {
         exit_fields: 27,
         ..Default::default()
     };
-    let key = CostKey::new(293, 70, 500, &size, ModelSettings::default());
+    let key = CostKey::new(
+        TicksAxis::Model,
+        293,
+        70,
+        500,
+        &size,
+        ModelSettings::default(),
+        None,
+    );
     let elapsed = Duration::from_secs(156);
     let observed = observed_start_cost(100, elapsed, 1).unwrap();
     let button = key.estimate(500, Some((key, observed)));
@@ -117,12 +127,21 @@ fn observed_button_and_zero_progress_eta_share_restart_cost() {
         ),
         Some(Duration::from_secs(624))
     );
-    let larger = CostKey::new(586, 70, 500, &size, ModelSettings::default());
+    let larger = CostKey::new(
+        TicksAxis::Model,
+        586,
+        70,
+        500,
+        &size,
+        ModelSettings::default(),
+        None,
+    );
     assert_eq!(
         larger.estimate(500, Some((key, observed))),
         Duration::from_secs(1560)
     );
     let wider = CostKey::new(
+        TicksAxis::Model,
         293,
         70,
         500,
@@ -132,12 +151,14 @@ fn observed_button_and_zero_progress_eta_share_restart_cost() {
             ..size
         },
         ModelSettings::default(),
+        None,
     );
     assert_eq!(
         wider.estimate(500, Some((key, observed))),
         Duration::from_secs(1560)
     );
     let shorter = CostKey::new(
+        TicksAxis::Model,
         293,
         70,
         250,
@@ -147,6 +168,7 @@ fn observed_button_and_zero_progress_eta_share_restart_cost() {
             ..size
         },
         ModelSettings::default(),
+        None,
     );
     assert_eq!(
         shorter.estimate(250, Some((key, observed))),
@@ -165,7 +187,15 @@ fn unobserved_reference_is_conservative_and_zero_progress_cannot_calibrate() {
         exit_fields: 27,
         ..Default::default()
     };
-    let key = CostKey::new(293, 70, 500, &size, ModelSettings::default());
+    let key = CostKey::new(
+        TicksAxis::Model,
+        293,
+        70,
+        500,
+        &size,
+        ModelSettings::default(),
+        None,
+    );
     let reference = Duration::from_secs(780);
     assert!(key.estimate(500, None).as_secs_f64() / reference.as_secs_f64() >= 1.0);
     assert_eq!(observed_start_cost(0, reference, 1), None);

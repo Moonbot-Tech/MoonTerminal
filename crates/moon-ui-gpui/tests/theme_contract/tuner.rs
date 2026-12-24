@@ -134,15 +134,16 @@ fn tuning_mode_buttons_keep_their_order_and_baseline() {
             .find(needle)
             .unwrap_or_else(|| panic!("{needle} must be rendered in the card header"))
     };
-    let (filters, time, coins, ticks) = (
+    let (filters, time, coins, ticks, backtest) = (
         at("\"sm-filters\""),
         at("\"sm-time\""),
         at("\"sm-coins\""),
         at("\"sm-ticks\""),
+        at("\"sm-backtest\""),
     );
     assert!(
-        filters < time && time < coins && coins < ticks,
-        "the axis buttons must read filter, time, coin, entry/exit"
+        filters < time && time < coins && coins < ticks && ticks < backtest,
+        "the axis buttons must read filter, time, coin, entry/exit, backtest"
     );
     assert!(
         at("design::micro_control_h(cx)") < filters,
@@ -151,8 +152,8 @@ fn tuning_mode_buttons_keep_their_order_and_baseline() {
     );
     assert_eq!(
         header.matches("mode_btn(").count(),
-        4,
-        "exactly four axis buttons — a fifth needs this test updated deliberately, not a \
+        5,
+        "exactly five axis buttons — a sixth needs this test updated deliberately, not a \
          copy-pasted line the ordering assertion above would happily accept"
     );
 }
@@ -1146,12 +1147,12 @@ fn a_tuner_card_header_clips_its_text_before_its_accessory() {
     let shared = read_src("analytics/tuner/shared.rs");
     let legacy = braced_body(&shared, "pub(super) fn card(");
     assert!(
-        legacy.contains("card_header_layout(title, sub, body, accessory, false, p, cx)"),
+        legacy.contains("card_header_layout(title, sub, None, body, accessory, false, p, cx)"),
         "legacy axes must retain the non-wrapping header"
     );
     let prose = braced_body(&shared, "pub(super) fn card_with_wrapping_caption(");
     assert!(
-        prose.contains("card_header_layout(title, sub, body, accessory, true, p, cx)"),
+        prose.contains("card_header_layout(title, sub, None, body, accessory, true, p, cx)"),
         "only the explicit prose wrapper opts into wrapping"
     );
     let card = braced_body(&shared, "fn card_header_layout(");
@@ -1174,8 +1175,8 @@ fn a_tuner_card_header_clips_its_text_before_its_accessory() {
     );
     assert_eq!(
         card.matches(".flex_none()").count(),
-        3,
-        "the root, title and accessory stay pinned while the muted strategy subtitle yields"
+        4,
+        "the root, title, help button and accessory stay pinned while the muted subtitle yields"
     );
     assert!(
         card.contains(".when(!wrap, |text| text.overflow_hidden().whitespace_nowrap())")

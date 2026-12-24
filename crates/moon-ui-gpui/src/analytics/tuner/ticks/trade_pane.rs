@@ -26,6 +26,7 @@ use rust_i18n::t;
 
 use super::super::super::AnalyticsView;
 use super::super::shared::collapse_caret;
+use super::axis::TicksAxis;
 use super::state::DealKey;
 use crate::design;
 use crate::design::moon;
@@ -53,6 +54,15 @@ pub(in crate::analytics::tuner) struct TradePane {
 }
 
 impl TradePane {
+    /// Folded on "Entry/Exit", whose trades have a window of their own; open on "Backtest", where
+    /// this is the only place a tape is seen.
+    pub(super) fn new(axis: TicksAxis) -> Self {
+        Self {
+            open: axis == TicksAxis::Backtest,
+            ..Self::default()
+        }
+    }
+
     /// Invalidate outstanding reads and overlays before dropping the chart. Resetting the
     /// counters to zero could let a previous reply match the next selection.
     fn reset_view(&mut self) {
@@ -84,15 +94,21 @@ const VARIANT_PATTERN: f32 = SEG_PATTERN_DASH;
 impl AnalyticsView {
     /// Fold or open the pane, and remember it. Folding drops the chart; opening shows the deal
     /// the pane showed last, if any.
-    pub(in crate::analytics::tuner) fn ticks_toggle_trade_pane(&mut self, cx: &mut Context<Self>) {
-        let pane = &mut self.ticks.trade;
+    pub(in crate::analytics::tuner) fn ticks_toggle_trade_pane(
+        &mut self,
+        axis: TicksAxis,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = &mut self.ticks[axis].trade;
         pane.open = !pane.open;
-        if let Some(key) = pane.selected.filter(|_| pane.open) {
+        if axis == TicksAxis::Backtest {
+            self.toggle_tape_pane(cx);
+        } else if let Some(key) = pane.selected.filter(|_| pane.open) {
             self.ticks_show_deal(key, cx);
         } else {
             pane.reset_view();
         }
-        self.persist_ticks_settings(cx);
+        self.persist_axis_settings(axis, cx);
         cx.notify();
     }
 
@@ -238,6 +254,7 @@ impl AnalyticsView {
                             .collect(),
                         is_short,
                         pattern: VARIANT_PATTERN,
+                        ink: None,
                     })
                 })
                 .collect();
@@ -257,10 +274,11 @@ impl AnalyticsView {
     /// across the column, with what the pane draws in words.
     pub(in crate::analytics::tuner) fn ticks_trade_rail(
         &self,
+        axis: TicksAxis,
         p: MoonPalette,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let open = self.ticks.trade.open;
+        let open = self.ticks[axis].trade.open;
         h_flex()
             .w_full()
             .flex_none()
@@ -271,12 +289,13 @@ impl AnalyticsView {
             .child(collapse_caret(
                 "an-ticks-trade-collapse",
                 !open,
-                t!("analytics.ticks.trade_collapse").to_string(),
-                t!("analytics.ticks.trade_expand").to_string(),
+                t!(axis.words("analytics.ticks.trade_collapse")).to_string(),
+                t!(axis.words("analytics.ticks.trade_expand")).to_string(),
                 p,
-                cx.listener(|this, _, _, cx| this.ticks_toggle_trade_pane(cx)),
+                cx.listener(move |this, _, _, cx| this.ticks_toggle_trade_pane(axis, cx)),
             ))
-            .when(open, |el| {
+            // The Backtest page has its legend under the chart.
+            .when(open && axis == TicksAxis::Model, |el| {
                 el.child(
                     div()
                         .font_family(design::ui_font())

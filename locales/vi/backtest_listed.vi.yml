@@ -1,0 +1,6 @@
+_version: 1
+# The tuner's Backtest page: tapes recorded in a coin's first 25 hours on the exchange.
+backtest_listed.new: "mới"
+backtest_listed.tip: "Coin lên sàn lúc %{at}. Có nến từ khi niêm yết, delta được tính theo các nến đó."
+backtest_listed.some: "Băng khác: %{n}. Được ghi trong 25 giờ đầu sau khi niêm yết %{at}, không tính vào tỷ lệ."
+backtest_listed.only: "Coin mới, có nến từ khi niêm yết: %{coins}"

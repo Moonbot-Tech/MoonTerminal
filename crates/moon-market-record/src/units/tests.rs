@@ -181,6 +181,65 @@ fn an_unnamed_stations_coin_margined_prints_are_told_by_their_worth() {
     assert!(!read(station, COIN_M, 10.0, &[7.0, 0.0]).0);
 }
 
+#[test]
+fn the_lot_is_one_every_print_is_whole_in() {
+    let lot = |quantities: &[f32]| lot_of(quantities.iter().map(|&qty| f64::from(qty)));
+    let near = |step: Option<f64>, want: f64| (step.unwrap() / want - 1.0).abs() < 1e-9;
+    assert!(near(lot(&[4_200.0, 12_066.0, 39_612.0]), 1.0));
+    assert!(near(lot(&[0.3, 0.7, 1_234.5]), 0.1));
+    assert!(near(lot(&[300.0, 1_100.0]), 100.0));
+    assert!(near(lot(&[0.0, 0.012]), 0.001));
+    // A hundredth of a step off is off.
+    assert!(near(lot(&[1_000.0, 2_010.0, 5_000.0]), 10.0));
+    assert_eq!(lot(&[0.0]), None);
+}
+
+/// What was written out as a file is in coins, whatever a contract is worth.
+#[test]
+fn a_files_prints_are_coins() {
+    assert_eq!(
+        read(TileSource::File, linear(100.0), 2.0, &[3.0]),
+        (true, vec![3.0])
+    );
+}
+
+/// A coin Gate no longer lists is in no core's catalogue: its own coins tell the contract, and its
+/// contracts are then read by it.
+#[test]
+fn a_gone_coins_own_tapes_tell_its_contract() {
+    use TileSource::{Core, Station, Venue};
+    let coins = prints(2.0, &[300.0, 700.0, 100.0, 1_200.0, 5_000.0]);
+    let contracts = prints(2.0, &[3.0, 40.0, 1.0, 12.0, 7.0]);
+    let round = prints(2.0, &[30.0, 40.0, 10.0, 10.0, 70.0]);
+    let tenths = prints(2.0, &[0.3, 4.0, 0.1, 1.2, 0.7]);
+    let worth = worth_by_tapes([(Station, &coins[..]), (Station, &contracts[..])]);
+    assert_eq!(worth, linear(100.0));
+    assert_eq!(
+        read(Station, worth, 2.0, &[3.0, 40.0]),
+        (true, vec![300.0, 4_000.0])
+    );
+    // Contracts by their source, round as they may be, have no vote, and a core's coins outvote.
+    assert_eq!(
+        worth_by_tapes([(Venue, &round[..]), (Station, &coins[..])]),
+        linear(100.0)
+    );
+    assert_eq!(
+        worth_by_tapes([(Core, &tenths[..]), (Station, &round[..])]),
+        linear(0.1)
+    );
+    // A core's coins whole in ones alone: a contract is a coin.
+    assert_eq!(worth_by_tapes([(Core, &contracts[..])]), TickValue::Base);
+    // Contracts alone or too few coins tell nothing, and two sizes tell of a change.
+    for spans in [
+        vec![(Station, &contracts[..]), (Station, &coins[..3])],
+        vec![(Venue, &round[..])],
+        vec![(Station, &coins[..]), (Station, &round[..])],
+    ] {
+        assert_eq!(worth_by_tapes(spans), TickValue::Unknown);
+    }
+    assert!(tapes_tell("9:00000000") && !tapes_tell("15:00000000"));
+}
+
 /// A part of a span reads as the whole does: cut to its round prints alone it would turn into coins.
 #[test]
 fn a_cut_span_keeps_its_unit() {

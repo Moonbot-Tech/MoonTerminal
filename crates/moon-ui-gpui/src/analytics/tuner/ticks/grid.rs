@@ -29,9 +29,10 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::super::super::AnalyticsView;
-use super::super::shared::{TunerKind, collapse_caret, glyph_btn};
-use super::sections::{GridSection, RowRole, layout};
-use super::state::{NowValue, SuggState, TicksData};
+use super::super::shared::{collapse_caret, glyph_btn};
+use super::axis::TicksAxis;
+use super::sections::{GridSection, RowRole, bare_order, layout};
+use super::state::{NowValue, TicksData};
 use crate::design;
 use crate::design::{moon, moon_alpha};
 use moon_core::db::tuner::ticks::params::{ParamGroup, ParamKind, ParamSection, TickParam};
@@ -98,6 +99,17 @@ pub(super) fn field_name_el(
 ) -> Stateful<Div> {
     let label = field_label(key);
     let selector = format!("an-ticks-name-{key}");
+    // One tooltip: an element takes no second.
+    let tip = match odd {
+        None => key.to_string(),
+        Some(group) => {
+            let why = match group {
+                ParamGroup::Entry => t!("analytics.ticks.row_odd_entry"),
+                ParamGroup::Exit => t!("analytics.ticks.row_odd_exit"),
+            };
+            format!("{key}\n\n{why}")
+        }
+    };
     div()
         .id(SharedString::from(format!("an-ticks-name-{key}")))
         .debug_selector(move || selector.clone())
@@ -109,7 +121,7 @@ pub(super) fn field_name_el(
         )
         .cursor_pointer()
         .font_family(design::ui_font())
-        .tooltip(crate::panels::common::text_tooltip(key.to_string()))
+        .tooltip(crate::panels::common::text_tooltip(tip))
         .text_color(moon(if selected {
             p.amber
         } else if !read {
@@ -119,16 +131,6 @@ pub(super) fn field_name_el(
         } else {
             p.text
         }))
-        .when_some(odd, |el, group| {
-            let locale_key = match group {
-                ParamGroup::Entry => "analytics.ticks.row_odd_entry",
-                ParamGroup::Exit => "analytics.ticks.row_odd_exit",
-            };
-            el.tooltip(crate::panels::common::text_tooltip(format!(
-                "{key}\n\n{}",
-                t!(locale_key)
-            )))
-        })
         .child(label)
 }
 
@@ -342,9 +344,10 @@ pub(super) fn section_body_el(
 /// the grid it grows into empty space and moves no field.
 ///
 /// Args:
-///     accuracy: The model-coverage footer, once a tape has been read.
+///     accuracy: The model-coverage footer, once a tape has been read, or the backtest's line
+///         about its library.
 ///     grid: The field grid with its section headings.
-///     summary: The finished result card; `None` while a running search pins it in the header.
+///     summary: The finished result card; `None` while it is pinned in the header whole.
 ///
 /// Returns:
 ///     The body column the Parameters card scrolls.
@@ -362,10 +365,12 @@ pub(super) fn parameters_body_el(
 }
 
 impl AnalyticsView {
-    /// Pin the toolbar and the search row (and a running search's status); coverage, the field
-    /// grid and the finished result under it scroll together inside Parameters.
+    /// Pin the toolbar and the search row (and a running search's status, or on "Backtest" the
+    /// verdict of a finished one); coverage, the field grid and the finished result under it
+    /// scroll together inside Parameters.
     pub(in crate::analytics::tuner) fn ticks_grid(
         &mut self,
+        axis: TicksAxis,
         host_w: Pixels,
         p: MoonPalette,
         window: &mut Window,
@@ -376,18 +381,20 @@ impl AnalyticsView {
             ranges_visible,
             palette: p,
         };
-        let (header, summary) = self.ticks_parameters_parts(host_w, p, cx);
-        let cfg_row = self.shell_config_row(TunerKind::Ticks, p, window, cx);
-        let data = self.ticks.data.data().cloned();
+        let (header, pinned, summary) = self.ticks_parameters_parts(axis, host_w, p, cx);
+        let cfg_row = self.shell_config_row(axis.kind(), p, window, cx);
+        let data = self.ticks[axis].data.data().cloned();
         let schema_sig = super::sections::schema_signature(self.backend.read(cx).session.store());
         // A core's schema that arrived, changed or went after the latest load chose its keys
         // leaves the layout short of that core's fields and their values: ask the refresh gate
         // for the visible axis again, once per signature. Deferred — a load is not started from
         // inside a render.
-        if self.ticks.keys_sig.is_some_and(|sig| sig != schema_sig)
-            && self.ticks.schema_reload != Some(schema_sig)
+        if self.ticks[axis]
+            .keys_sig
+            .is_some_and(|sig| sig != schema_sig)
+            && self.ticks[axis].schema_reload != Some(schema_sig)
         {
-            self.ticks.schema_reload = Some(schema_sig);
+            self.ticks[axis].schema_reload = Some(schema_sig);
             cx.defer_in(window, |this, _window, cx| {
                 this.request_report_refresh(
                     crate::analytics::refresh::RefreshUrgency::User,
@@ -396,19 +403,31 @@ impl AnalyticsView {
                 )
             });
         }
+        if axis == TicksAxis::Backtest && self.has_big_chart() {
+            let head = v_flex()
+                .id("an-ticks-grid")
+                .w_full()
+                .child(header)
+                .child(cfg_row)
+                .children(pinned)
+                .child(self.folded_fields(p, cx))
+                .into_any_element();
+            return super::super::layout::parameters_head(head, p, window, cx);
+        }
         let entry_on = data.as_ref().is_some_and(|d| d.entry_modelled());
         // Before the first load there is no layout; the bare headings stand in for it.
         let sections: Arc<[GridSection]> = match data.as_ref() {
             Some(d) if !d.grid.is_empty() => d.grid.clone(),
-            _ => layout(&[], &[], &Default::default()).into(),
+            _ => layout(&bare_order(axis), &[], &[], &Default::default()).into(),
         };
         let live: Vec<&'static str> = sections
             .iter()
             .flat_map(GridSection::knobs)
-            .filter(|k| knob_ticks(k, entry_on))
+            .filter(|k| knob_ticks(axis, k, entry_on))
             .map(|k| k.key)
             .collect();
         let mut grid = v_flex().w_full().flex_none().child(self.ticks_grid_header(
+            axis,
             live,
             ranges_visible,
             p,
@@ -420,9 +439,10 @@ impl AnalyticsView {
         let scoped = data.as_ref().is_some_and(|d| !d.kinds.is_empty());
         let mut noted: Vec<ParamGroup> = Vec::new();
         let mut first = true;
-        let sel = self.ticks.active_field();
+        let sel = self.ticks[axis].active_field();
         for section in sections.iter().filter(|s| !scoped || !s.rows.is_empty()) {
             grid = grid.child(self.ticks_section_header(
+                axis,
                 section,
                 data.as_deref(),
                 first,
@@ -433,7 +453,7 @@ impl AnalyticsView {
             first = false;
             // A folded section keeps one row in sight: the field selected for "Search", so what
             // the button would search is never hidden.
-            let open = self.ticks.open_sections.contains(&section.section);
+            let open = self.ticks[axis].open_sections.contains(&section.section);
             // The knobs filed among the other group's are marked, so a search of one group does
             // not read as leaving the whole section alone.
             let odd = section.minority_group();
@@ -447,7 +467,8 @@ impl AnalyticsView {
                     RowRole::Knob(knob) if knob_live(knob, entry_on) => {
                         let odd = odd.filter(|group| *group == knob.group);
                         self.ticks_field_row(
-                            knob.key,
+                            axis,
+                            knob,
                             sel == Some(knob.key),
                             odd,
                             now,
@@ -456,60 +477,74 @@ impl AnalyticsView {
                             cx,
                         )
                     }
-                    role => {
-                        self.ticks_fixed_row(&row.key, role, now, data.as_deref(), appearance, cx)
-                    }
+                    role => self.ticks_fixed_row(
+                        axis,
+                        &row.key,
+                        role,
+                        now,
+                        data.as_deref(),
+                        appearance,
+                        cx,
+                    ),
                 });
             }
         }
         // Coverage is useful before a search too: it explains which trades can teach it.
-        let accuracy = self.ticks_accuracy_row(p, cx);
+        let accuracy = match axis {
+            TicksAxis::Model => self.ticks_accuracy_row(p, cx),
+            TicksAxis::Backtest => super::tapes::library::newer_el(p, cx),
+        };
         // The finished result grows with every changed field, warning and detail row: pinned, it
         // took the whole card and left the fields a zero-height viewport, so it scrolls with
-        // them, under the grid (`parameters_body_el`). A running search shows only its status,
-        // progress and Stop — bounded, and the one control that must stay in reach — so it
-        // stays pinned until the search ends.
-        let running = matches!(self.ticks.sugg, SuggState::Running { .. });
-        let (pinned_summary, scrolled_summary) = if running {
-            (Some(summary), None)
-        } else {
-            (None, Some(summary))
-        };
+        // them, under the grid (`parameters_body_el`).
         let fixed = v_flex()
             .id("an-ticks-grid")
             .w_full()
             .child(header)
             .child(cfg_row)
-            .children(pinned_summary)
+            .children(pinned)
             .into_any_element();
-        let body = parameters_body_el(accuracy, grid.into_any_element(), scrolled_summary);
+        let body = parameters_body_el(accuracy, grid.into_any_element(), summary);
         super::super::layout::parameters(fixed, body, p, window, cx)
     }
 
     /// Apply a row, section or header checkbox change. Unticked fields are held by the
     /// search at В1's value where В1 has one, else at the strategy's, but for a value a switch
     /// the variant turns on needs (`search::deps`).
-    fn ticks_set_checked(&mut self, fields: &[&'static str], on: bool, cx: &mut Context<Self>) {
-        self.ticks.set_checked(fields, on);
-        self.persist_ticks_settings(cx);
-        self.ticks_sync_entry_tape(cx);
+    fn ticks_set_checked(
+        &mut self,
+        axis: TicksAxis,
+        fields: &[&'static str],
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.ticks[axis].set_checked(fields, on);
+        self.persist_axis_settings(axis, cx);
+        if axis == TicksAxis::Model {
+            self.ticks_sync_entry_tape(cx);
+        }
         cx.notify();
     }
 
     /// Open or fold one section of the grid.
-    fn ticks_toggle_section(&mut self, section: ParamSection, cx: &mut Context<Self>) {
-        if !self.ticks.open_sections.remove(&section) {
-            self.ticks.open_sections.insert(section);
+    fn ticks_toggle_section(
+        &mut self,
+        axis: TicksAxis,
+        section: ParamSection,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.ticks[axis].open_sections.remove(&section) {
+            self.ticks[axis].open_sections.insert(section);
         }
         cx.notify();
     }
 
     /// The state of a tick that admits all of `keys`: `(checked, indeterminate)` — every one
     /// admitted to the search, or some but not all. No keys, no tick.
-    fn ticks_tick_state(&self, keys: &[&'static str]) -> (bool, bool) {
+    fn ticks_tick_state(&self, axis: TicksAxis, keys: &[&'static str]) -> (bool, bool) {
         let on = keys
             .iter()
-            .filter(|k| !self.ticks.locked.contains(**k))
+            .filter(|k| !self.ticks[axis].locked.contains(**k))
             .count();
         (
             !keys.is_empty() && on == keys.len(),
@@ -520,12 +555,13 @@ impl AnalyticsView {
     /// The live master tick and plain field/current/V1/range headings share the field slots.
     fn ticks_grid_header(
         &self,
+        axis: TicksAxis,
         keys: Vec<&'static str>,
         ranges_visible: bool,
         p: MoonPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (all_on, some_on) = self.ticks_tick_state(&keys);
+        let (all_on, some_on) = self.ticks_tick_state(axis, &keys);
         let cell = |text: String, width: Pixels| {
             div()
                 .w(width)
@@ -555,7 +591,9 @@ impl AnalyticsView {
                             let keys = keys.clone();
                             move |on: &bool, _w, app| {
                                 let on = *on;
-                                view.update(app, |this, cx| this.ticks_set_checked(&keys, on, cx));
+                                view.update(app, |this, cx| {
+                                    this.ticks_set_checked(axis, &keys, on, cx)
+                                });
                             }
                         }),
                 ),
@@ -574,14 +612,14 @@ impl AnalyticsView {
                     .when(!keys.is_empty(), |el| {
                         el.cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.ticks_set_checked(&keys, !(all_on || some_on), cx);
+                                this.ticks_set_checked(axis, &keys, !(all_on || some_on), cx);
                             }))
                     }),
             )
             .child(current_heading(cx));
         head = head
             .child(cell(
-                t!("analytics.ticks.pick.col_v1").to_string(),
+                t!(axis.words("analytics.ticks.pick.col_v1")).to_string(),
                 design::font_w_px(cx, CELL_W),
             ))
             .child(
@@ -593,10 +631,10 @@ impl AnalyticsView {
                     p,
                     cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.ticks_clear_variant(cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.ticks_clear_variant(axis, cx))),
             )
             .when(ranges_visible, |head| {
-                head.child(self.ticks_range_header(cx))
+                head.child(self.ticks_range_header(axis, cx))
             });
         head.into_any_element()
     }
@@ -622,6 +660,10 @@ pub(super) fn group_note(
             .to_string(),
             p.text_muted,
         ));
+    }
+    // The backtest's sample is tapes: there is no share of repeated trades to speak of.
+    if state.axis == TicksAxis::Backtest {
+        return None;
     }
     let gate = state.gate();
     let (hits, n) = d.share_of(group);
@@ -676,6 +718,7 @@ impl AnalyticsView {
     /// spoke for).
     fn ticks_section_header(
         &self,
+        axis: TicksAxis,
         section: &GridSection,
         data: Option<&TicksData>,
         first: bool,
@@ -694,10 +737,10 @@ impl AnalyticsView {
         let entry_on = data.is_some_and(|d| d.entry_modelled());
         let keys: Vec<&'static str> = section
             .knobs()
-            .filter(|k| knob_ticks(k, entry_on))
+            .filter(|k| knob_ticks(axis, k, entry_on))
             .map(|k| k.key)
             .collect();
-        let (all_on, some_on) = self.ticks_tick_state(&keys);
+        let (all_on, some_on) = self.ticks_tick_state(axis, &keys);
         let mut notes: Vec<(String, u32)> = Vec::new();
         // What the heading's tooltip says in place of a note: the short "not modelled" on the
         // row, what follows from it on hover.
@@ -715,7 +758,8 @@ impl AnalyticsView {
             // note in the table.
             Some(d) if d.kinds.is_empty() => {
                 if first {
-                    notes.push((t!("analytics.ticks.no_deals").to_string(), p.text_muted));
+                    let text = t!(axis.words("analytics.ticks.no_deals")).to_string();
+                    notes.push((text, p.text_muted));
                 }
             }
             Some(d) => {
@@ -723,10 +767,10 @@ impl AnalyticsView {
                     if section.knobs().any(|k| k.group == group) && !noted.contains(&group) {
                         noted.push(group);
                         notes.extend(group_note(
-                            &self.ticks,
+                            &self.ticks[axis],
                             group,
                             d,
-                            self.ticks.population().fit,
+                            self.ticks[axis].sample(),
                             p,
                         ));
                     }
@@ -758,22 +802,24 @@ impl AnalyticsView {
         });
         let id = format!("{:?}", section.section);
         let which = section.section;
-        let collapsed = !self.ticks.open_sections.contains(&which);
+        let collapsed = !self.ticks[axis].open_sections.contains(&which);
         // The section's reset takes every number knob of it back to its automatic range.
         let numbers: Vec<&'static str> = section
             .knobs()
             .filter(|k| k.kind == ParamKind::Num)
             .map(|k| k.key)
             .collect();
-        let reset = self.ticks_range_section_reset(&id, numbers, cx);
+        let reset = self.ticks_range_section_reset(axis, &id, numbers, cx);
         let live_keys: Vec<&str> = keys
             .iter()
             .copied()
-            .filter(|key| !self.ticks.locked.contains(*key))
+            .filter(|key| !self.ticks[axis].locked.contains(*key))
             .collect();
         let (changed, live) =
-            super::sections::changed_in(section, &live_keys, &self.ticks.variant_changes());
-        let status = if self.ticks.current_result().is_some() {
+            super::sections::changed_in(section, &live_keys, &self.ticks[axis].variant_changes());
+        // The backtest shows the sections it searches nothing in too: "0 of 0" is no count.
+        let counted = axis == TicksAxis::Model || live > 0;
+        let status = if counted && self.ticks[axis].current_result().is_some() {
             t!("analytics.ticks.pick.sec_changed", k = changed, m = live).to_string()
         } else if live > 0 {
             t!("analytics.ticks.pick.sec_on").to_string()
@@ -805,7 +851,7 @@ impl AnalyticsView {
                 t!("analytics.ticks.section_collapse").to_string(),
                 t!("analytics.ticks.section_expand").to_string(),
                 p,
-                cx.listener(move |this, _, _, cx| this.ticks_toggle_section(which, cx)),
+                cx.listener(move |this, _, _, cx| this.ticks_toggle_section(axis, which, cx)),
             ))
             .child(
                 div().flex_none().child(
@@ -819,7 +865,9 @@ impl AnalyticsView {
                             let keys = keys.clone();
                             move |on: &bool, _w, app| {
                                 let on = *on;
-                                view.update(app, |this, cx| this.ticks_set_checked(&keys, on, cx));
+                                view.update(app, |this, cx| {
+                                    this.ticks_set_checked(axis, &keys, on, cx)
+                                });
                             }
                         }),
                 ),
@@ -835,9 +883,9 @@ impl AnalyticsView {
                     .text_size(design::t_body(cx))
                     .text_color(moon(if modelled { p.text } else { p.text_muted }))
                     .child(title)
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.ticks_toggle_section(which, cx)),
-                    ),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.ticks_toggle_section(axis, which, cx)
+                    })),
             )
             .child(
                 div()
@@ -854,6 +902,7 @@ impl AnalyticsView {
     /// the columns stay in line.
     fn ticks_fixed_row(
         &self,
+        axis: TicksAxis,
         key: &str,
         role: RowRole,
         now: Option<NowValue>,
@@ -866,7 +915,10 @@ impl AnalyticsView {
             palette: p,
         } = appearance;
         let (tip, name_color) = match role {
-            RowRole::Fixed => (t!("analytics.ticks.row_fixed").to_string(), p.text_soft),
+            RowRole::Fixed => (
+                t!(axis.words("analytics.ticks.row_fixed")).to_string(),
+                p.text_soft,
+            ),
             RowRole::Outside => (t!("analytics.ticks.row_outside").to_string(), p.text_muted),
             RowRole::Unmodelled => (
                 t!("analytics.ticks.row_unmodelled").to_string(),
@@ -914,7 +966,8 @@ impl AnalyticsView {
     /// keeps the columns in line.
     fn ticks_field_row(
         &mut self,
-        key: &'static str,
+        axis: TicksAxis,
+        knob: &'static TickParam,
         selected: bool,
         odd: Option<ParamGroup>,
         now: Option<NowValue>,
@@ -926,67 +979,69 @@ impl AnalyticsView {
             ranges_visible,
             palette: p,
         } = appearance;
-        let read = super::model_cfg::current().entry_method.reads(key);
-        let on = !self.ticks.locked.contains(key);
-        let input = self.ticks_cell_input(key, window, cx);
-        let is_number = moon_core::db::tuner::ticks::TICK_PARAMS
-            .iter()
-            .any(|f| f.key == key && f.kind == ParamKind::Num);
-        let parts = FieldRowParts {
-            checkbox: (div().flex_none().child(
-                MoonCheckbox::new(SharedString::from(format!("an-ticks-en-{key}")))
-                    .checked(on && read)
-                    .disabled(!read)
-                    .size(design::CONTROL_TIER)
-                    .on_change({
-                        let view = cx.entity();
-                        move |on: &bool, _w, app| {
-                            view.update(app, |this, cx| this.ticks_set_checked(&[key], *on, cx));
-                        }
-                    }),
-            ))
-            .into_any_element(),
-            name: (field_name_el(key, selected, read, odd, p).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.ticks.selected_field = Some(key.to_owned());
-                    this.persist_ticks_settings(cx);
-                    cx.notify();
-                },
-            )))
-            .into_any_element(),
-            current: current_cell_el(key, read, now.as_ref(), p, cx)
-                .when(read, |el| {
-                    el.when_some(
-                        now.and_then(|now| match now {
-                            NowValue::Same(value) if !value.is_empty() => Some(value),
-                            _ => None,
+        let key = knob.key;
+        let read = axis.reads(key);
+        let on = !self.ticks[axis].locked.contains(key);
+        let input = self.ticks_cell_input(axis, key, window, cx);
+        let is_number = knob.kind == ParamKind::Num;
+        let parts =
+            FieldRowParts {
+                checkbox: (div().flex_none().child(
+                    MoonCheckbox::new(SharedString::from(format!("an-ticks-en-{key}")))
+                        .checked(on && read)
+                        .disabled(!read)
+                        .size(design::CONTROL_TIER)
+                        .on_change({
+                            let view = cx.entity();
+                            move |on: &bool, _w, app| {
+                                view.update(app, |this, cx| {
+                                    this.ticks_set_checked(axis, &[key], *on, cx)
+                                });
+                            }
                         }),
-                        |el, value| {
-                            el.on_click(cx.listener(move |this, _, _, cx| {
-                                this.ticks_set_checked(&[key], false, cx);
-                                this.ticks_set_cell(key, value.clone(), cx);
-                            }))
-                        },
-                    )
-                })
+                ))
                 .into_any_element(),
-            variant: variant_cell_el(key, &input, cx).into_any_element(),
-            clear: (glyph_btn(
-                SharedString::from(format!("an-ticks-clr-{key}")),
-                "✕",
-                t!("analytics.time.tip_clear").to_string(),
-                p.orange,
-                p,
-                cx,
-            )
-            .on_click(
-                cx.listener(move |this, _, _, cx| this.ticks_set_cell(key, String::new(), cx)),
-            ))
-            .into_any_element(),
-        };
+                name: (field_name_el(key, selected, read, odd, p).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.ticks[axis].selected_field = Some(key.to_owned());
+                        this.persist_axis_settings(axis, cx);
+                        cx.notify();
+                    },
+                )))
+                .into_any_element(),
+                current: current_cell_el(key, read, now.as_ref(), p, cx)
+                    .when(read, |el| {
+                        el.when_some(
+                            now.and_then(|now| match now {
+                                NowValue::Same(value) if !value.is_empty() => Some(value),
+                                _ => None,
+                            }),
+                            |el, value| {
+                                el.on_click(cx.listener(move |this, _, _, cx| {
+                                    this.ticks_set_checked(axis, &[key], false, cx);
+                                    this.ticks_set_cell(axis, key, value.clone(), cx);
+                                }))
+                            },
+                        )
+                    })
+                    .into_any_element(),
+                variant: variant_cell_el(key, &input, cx).into_any_element(),
+                clear: (glyph_btn(
+                    SharedString::from(format!("an-ticks-clr-{key}")),
+                    "✕",
+                    t!("analytics.time.tip_clear").to_string(),
+                    p.orange,
+                    p,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.ticks_set_cell(axis, key, String::new(), cx)
+                })))
+                .into_any_element(),
+            };
         let range = ranges_visible.then(|| {
             if is_number {
-                self.ticks_range_cells(key, p, window, cx)
+                self.ticks_range_cells(axis, key, p, window, cx)
             } else {
                 self.ticks_range_blank(cx)
             }
@@ -996,10 +1051,16 @@ impl AnalyticsView {
 
     /// Set one variant cell from outside its box — the strategy chip, a row's cross — and have
     /// the box show it.
-    fn ticks_set_cell(&mut self, key: &str, value: String, cx: &mut Context<Self>) {
-        self.set_ticks_variant(key, value, cx);
+    fn ticks_set_cell(
+        &mut self,
+        axis: TicksAxis,
+        key: &str,
+        value: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_ticks_variant(axis, key, value, cx);
         // The box is recreated from the stored value on the next frame.
-        self.ticks
+        self.ticks[axis]
             .inputs
             .remove(&format!("{VARIANT_INPUT_PREFIX}{key}"));
         cx.notify();
@@ -1009,15 +1070,20 @@ impl AnalyticsView {
     /// kept across repaints; a change stores the value and rescores the columns.
     fn ticks_cell_input(
         &mut self,
+        axis: TicksAxis,
         key: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<MoonInputState> {
         let id = format!("{VARIANT_INPUT_PREFIX}{key}");
-        if let Some(state) = self.ticks.inputs.get(&id) {
+        if let Some(state) = self.ticks[axis].inputs.get(&id) {
             return state.clone();
         }
-        let value = self.ticks.variant.get(key).cloned().unwrap_or_default();
+        let value = self.ticks[axis]
+            .variant
+            .get(key)
+            .cloned()
+            .unwrap_or_default();
         let state = cx.new(|cx| MoonInputState::new(window, cx).default_value(value));
         cx.subscribe_in(
             &state,
@@ -1030,8 +1096,9 @@ impl AnalyticsView {
                         | MoonInputEvent::PressEnter { .. }
                 ) {
                     let value = state.read(cx).value().to_string();
-                    if this.ticks.variant.get(key).map(String::as_str) != Some(value.as_str()) {
-                        this.set_ticks_variant(key, value, cx);
+                    if this.ticks[axis].variant.get(key).map(String::as_str) != Some(value.as_str())
+                    {
+                        this.set_ticks_variant(axis, key, value, cx);
                     }
                     if !matches!(ev, MoonInputEvent::Change) {
                         cx.notify();
@@ -1040,7 +1107,7 @@ impl AnalyticsView {
             },
         )
         .detach();
-        self.ticks.inputs.insert(id, state.clone());
+        self.ticks[axis].inputs.insert(id, state.clone());
         state
     }
 }
@@ -1051,11 +1118,11 @@ fn knob_live(knob: &TickParam, entry_on: bool) -> bool {
     knob.group != ParamGroup::Entry || entry_on
 }
 
-/// Whether a section's or the header's tick counts and toggles a knob: a live one the entry
-/// method reads. A field it does not read is drawn unticked whatever `locked` says, and counting
+/// Whether a section's or the header's tick counts and toggles a knob: a live one the axis'
+/// replay reads ([`TicksAxis::reads`]). A field it does not read is drawn unticked whatever `locked` says, and counting
 /// it would leave the tick half-set with every visible box ticked.
-pub(super) fn knob_ticks(knob: &TickParam, entry_on: bool) -> bool {
-    knob_live(knob, entry_on) && super::model_cfg::current().entry_method.reads(knob.key)
+pub(super) fn knob_ticks(axis: TicksAxis, knob: &TickParam, entry_on: bool) -> bool {
+    knob_live(knob, entry_on) && axis.reads(knob.key)
 }
 
 #[cfg(test)]

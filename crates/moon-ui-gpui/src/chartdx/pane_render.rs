@@ -681,6 +681,27 @@ impl PaneRender {
         self.layers.set_path_candles(&[]);
     }
 
+    /// Whether what this pane retains was built for `pane`: its market, and the epoch every
+    /// retained time is relative to, which only a frozen viewer moves (`ChartEngine::set_epoch`).
+    ///
+    /// The order sync and the market sync both ask, and whichever runs first makes the pane anew:
+    /// asked differently, the second would throw away what the first has just drawn.
+    pub(in crate::chartdx) fn is_of(&self, pane: &super::pane::Pane) -> bool {
+        self.core == Some(pane.core)
+            && self.market == pane.market
+            && self.epoch_ms == pane.view.epoch_ms
+    }
+
+    /// An empty pane for `pane`.
+    pub(in crate::chartdx) fn of(pane: &super::pane::Pane) -> Self {
+        Self {
+            core: Some(pane.core),
+            market: pane.market.clone(),
+            epoch_ms: pane.view.epoch_ms,
+            ..Self::new()
+        }
+    }
+
     /// Creates a pane with no retained caption geometry or uploaded market state.
     ///
     /// The caption plate starts empty because `prepare_text` is its sole publisher; seeding a

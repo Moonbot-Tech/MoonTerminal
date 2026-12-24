@@ -26,8 +26,9 @@ pub(super) enum TunerKind {
     Time,
     /// "By coin" — the `CoinsBlackList` field the picker builds.
     Coins,
-    /// "Entry/Exit" — the tape replay; named by how it evaluates, not by what it shows.
-    Ticks,
+    /// "Entry/Exit" and "Backtest" — the tape replay; named by how it evaluates, not by what it
+    /// shows.
+    Ticks(super::TicksAxis),
 }
 
 /// A write target: a strategy ON A SPECIFIC core. `core` is the list row's `core_uid`,
@@ -119,7 +120,20 @@ pub(super) fn card(
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
-    card_header_layout(title, sub, body, accessory, false, p, cx)
+    card_header_layout(title, sub, None, body, accessory, false, p, cx)
+}
+
+/// A card with a control right after its caption, which keeps to one line.
+pub(super) fn card_with_help(
+    title: String,
+    sub: String,
+    help: AnyElement,
+    body: AnyElement,
+    accessory: Option<AnyElement>,
+    p: MoonPalette,
+    cx: &App,
+) -> AnyElement {
+    card_header_layout(title, sub, Some(help), body, accessory, false, p, cx)
 }
 
 /// Let prose captions wrap within the card while legacy data captions retain their layout.
@@ -131,13 +145,15 @@ pub(super) fn card_with_wrapping_caption(
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
-    card_header_layout(title, sub, body, accessory, true, p, cx)
+    card_header_layout(title, sub, None, body, accessory, true, p, cx)
 }
 
 /// Share the card frame and accessory positioning across data and wrapping prose headers.
+#[allow(clippy::too_many_arguments)]
 fn card_header_layout(
     title: String,
     sub: String,
+    help: Option<AnyElement>,
     body: AnyElement,
     accessory: Option<AnyElement>,
     wrap: bool,
@@ -175,6 +191,7 @@ fn card_header_layout(
                 .child(sub),
         );
     }
+    let text = text.children(help.map(|help| div().flex_none().child(help)));
     let mut head = h_flex()
         .w_full()
         .px(design::ui_px(cx, 12.0))
@@ -274,6 +291,7 @@ impl AnalyticsView {
             super::StratMode::Time => self.tuner_bottom_collapsed[0],
             super::StratMode::Coins => self.tuner_bottom_collapsed[1],
             super::StratMode::Ticks => self.tuner_bottom_collapsed[2],
+            super::StratMode::Backtest => self.are_tapes_folded(),
         }
     }
 
@@ -296,6 +314,7 @@ impl AnalyticsView {
                     super::StratMode::Time => this.tuner_bottom_collapsed[0] ^= true,
                     super::StratMode::Coins => this.tuner_bottom_collapsed[1] ^= true,
                     super::StratMode::Ticks => this.tuner_bottom_collapsed[2] ^= true,
+                    super::StratMode::Backtest => this.fold_tapes(!this.are_tapes_folded()),
                 }
                 cx.notify();
             }),
@@ -350,7 +369,7 @@ impl AnalyticsView {
             .flex_none()
             // DISCLOSURE_BOX plus breathing room, through `ui_px` so the rail tracks the UI
             // slider exactly as the caret's own `box_size` does.
-            .w(design::ui_px(cx, 16.0))
+            .w(design::ui_px(cx, super::layout::RAIL_W))
             .h_full()
             .items_center()
             .justify_center()

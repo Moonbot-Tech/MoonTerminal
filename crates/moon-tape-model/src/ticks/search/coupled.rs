@@ -19,7 +19,7 @@
 //! one value for all of them, and one strategy that applies the sum is enough for the field to
 //! move a column.
 
-use super::{Point, better_score, restore};
+use super::{Evaluate, Point, better_score, restore};
 use crate::metrics::Tally;
 use crate::threshold_search::SearchHandle;
 use crate::ticks::params::range::Grids;
@@ -62,6 +62,8 @@ pub(super) struct Coupling<'a> {
     pairs: Vec<(&'static TickParam, &'static TickParam)>,
     /// The strategies' parameters at a point; `None` couples nothing.
     per_base: Option<&'a PerBase<'a>>,
+    /// Whether the sum is spent on a level the model does not have ([`Self::spent_elsewhere`]).
+    elsewhere: bool,
 }
 
 impl<'a> Coupling<'a> {
@@ -72,6 +74,7 @@ impl<'a> Coupling<'a> {
         Self {
             pairs: Vec::new(),
             per_base: None,
+            elsewhere: false,
         }
     }
 
@@ -93,7 +96,14 @@ impl<'a> Coupling<'a> {
         Self {
             pairs,
             per_base: Some(per_base),
+            elsewhere: false,
         }
+    }
+
+    /// The coupling of a search whose strategies may spend the sum on a level the model does not
+    /// have (a buy or a detect modifier): with one that does, no term and no cap is inert.
+    pub(super) fn spent_elsewhere(self, elsewhere: bool) -> Self {
+        Self { elsewhere, ..self }
     }
 
     /// Whether turning `field` at `point` can move nothing, on every strategy of the sample.
@@ -101,6 +111,9 @@ impl<'a> Coupling<'a> {
         let (Some(role), Some(per_base)) = (role(field), self.per_base) else {
             return false;
         };
+        if self.elsewhere && matches!(role, Role::Term | Role::Cap) {
+            return false;
+        }
         per_base(point).iter().all(|(_, exit)| inert_on(role, exit))
     }
 
@@ -231,6 +244,22 @@ fn steps(grids: &Grids, field: &TickParam, keep: impl Fn(f64) -> bool) -> Vec<us
     out
 }
 
+/// `point` at each step of a path.
+pub(super) fn path_points(
+    point: &Point,
+    (a, b): (&'static TickParam, &'static TickParam),
+    path: &[(String, String)],
+) -> Vec<Point> {
+    path.iter()
+        .map(|(va, vb)| {
+            let mut at = point.clone();
+            at.insert(a.key, va.clone());
+            at.insert(b.key, vb.clone());
+            at
+        })
+        .collect()
+}
+
 /// Walk one path of two fields as one move: each step sets both, and a step that beats the
 /// score is kept — the walk goes on from it, as a single field's scan does.
 ///
@@ -241,7 +270,7 @@ pub(super) fn walk_path(
     point: &mut Point,
     (a, b): (&'static TickParam, &'static TickParam),
     path: &[(String, String)],
-    evaluate: &(dyn Fn(&Point) -> Option<Tally> + Sync),
+    evaluate: &(dyn Evaluate + Sync),
     score: &mut Option<Tally>,
     min_n: i64,
     handle: &SearchHandle,
@@ -255,7 +284,7 @@ pub(super) fn walk_path(
         }
         point.insert(a.key, va.clone());
         point.insert(b.key, vb.clone());
-        let trial = evaluate(point);
+        let trial = evaluate.score(point);
         if better_score(&trial, score, min_n) {
             *score = trial;
             improved = true;

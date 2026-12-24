@@ -10,8 +10,10 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
+use super::super::axis::TicksAxis;
 use super::super::estimate::duration_text;
-use super::{ConfirmModel, ProfitRow, SummaryModel, Verdict, progress_text};
+use super::super::tapes::library::EngineState;
+use super::{CheckRow, ConfirmModel, ProfitRow, SummaryModel, Verdict, progress_text};
 use crate::analytics::summary::{fmt_signed, sign_color};
 use crate::analytics::tuner::shared::{collapse_caret, tagged};
 use crate::design;
@@ -31,6 +33,8 @@ pub(in crate::analytics::tuner) struct SummaryActs {
     pub details: Act,
     /// Catch a card held by "recount on request only" up with what it is behind on.
     pub refresh: Act,
+    /// Install the axis' engine, or try again after it failed.
+    pub engine: Act,
 }
 
 /// A wrapping prose line has no fixed height, so translations can grow vertically.
@@ -66,13 +70,25 @@ fn button(
     act: Act,
     cx: &App,
 ) -> Div {
+    button_labelled(id, t!(key).to_string(), variant, enabled, act, cx)
+}
+
+/// [`button`] under a label already worded.
+fn button_labelled(
+    id: &'static str,
+    label: String,
+    variant: MoonButtonVariant,
+    enabled: bool,
+    act: Act,
+    cx: &App,
+) -> Div {
     tagged(
         id,
         MoonButton::new(id)
             .variant(variant)
             .mono(false)
             .size(MoonButtonSize::density(cx))
-            .label(t!(key).to_string())
+            .label(label)
             .disabled(!enabled)
             .on_click(move |_, window, app| act(window, app))
             .render(),
@@ -107,7 +123,8 @@ fn base_text(base: Option<f64>) -> String {
 /// row. The arrow sits between the base and V1: that pair is the comparison the verdict makes.
 #[derive(Clone, Copy)]
 struct ProfitCols {
-    fact: Pixels,
+    /// `None` on "Backtest": nobody traded its tapes in life.
+    fact: Option<Pixels>,
     base: Pixels,
     /// `None` on a narrow host: the arrow column drops and the other four stay aligned.
     arrow: Option<Pixels>,
@@ -116,7 +133,7 @@ struct ProfitCols {
 
 impl ProfitCols {
     /// Size each figure column to the widest of its head and its figures, so heads sit over them.
-    fn measure(rows: &[&ProfitRow], arrow: bool, cx: &App) -> Self {
+    fn measure(axis: TicksAxis, rows: &[&ProfitRow], arrow: bool, cx: &App) -> Self {
         let width = |head: &str, text: fn(&ProfitRow) -> String| {
             let normal = FontWeight::NORMAL.0;
             let widest = rows
@@ -127,16 +144,18 @@ impl ProfitCols {
             px(widest.ceil() + 1.0)
         };
         Self {
-            fact: width(&t!("analytics.ticks.sum.col_fact"), |row| {
-                fmt_signed(row.fact)
+            fact: (axis == TicksAxis::Model).then(|| {
+                width(&t!("analytics.ticks.sum.col_fact"), |row| {
+                    fmt_signed(row.fact)
+                })
             }),
-            base: width(&t!("analytics.ticks.sum.col_base"), |row| {
+            base: width(&t!(axis.words("analytics.ticks.sum.col_base")), |row| {
                 base_text(row.base)
             }),
             arrow: arrow.then(|| {
                 px(design::mono_body_text_width(cx, "→", FontWeight::NORMAL.0).ceil() + 1.0)
             }),
-            v1: width(&t!("analytics.ticks.sum.col_v1"), |row| {
+            v1: width(&t!(axis.words("analytics.ticks.sum.col_v1")), |row| {
                 fmt_signed(row.variant)
             }),
         }
@@ -153,7 +172,7 @@ impl ProfitCols {
             .items_start()
             .gap(design::ui_px(cx, 12.0))
             .child(label.flex_1().min_w_0())
-            .child(cell(fact, self.fact))
+            .children(self.fact.map(|w| cell(fact, w)))
             .child(cell(base, self.base))
             .children(self.arrow.map(|w| cell(arrow, w).justify_center()))
             .child(cell(v1, self.v1))
@@ -161,7 +180,7 @@ impl ProfitCols {
 }
 
 /// Column heads share the figure columns, right-aligned over the numbers they name.
-fn profit_head(head: String, cols: ProfitCols, p: MoonPalette, cx: &App) -> Div {
+fn profit_head(axis: TicksAxis, head: String, cols: ProfitCols, p: MoonPalette, cx: &App) -> Div {
     let caption = |key: &str, sel: &'static str| {
         div()
             .debug_selector(move || sel.to_string())
@@ -169,7 +188,7 @@ fn profit_head(head: String, cols: ProfitCols, p: MoonPalette, cx: &App) -> Div 
             .text_size(design::t_caption(cx))
             .text_color(moon(p.text_muted))
             .whitespace_nowrap()
-            .child(t!(key).to_string())
+            .child(t!(axis.words(key)).to_string())
     };
     let heads = [
         caption("analytics.ticks.sum.col_fact", "an-ticks-sum-col-fact"),
@@ -256,6 +275,33 @@ fn profit_row(
         .children(row.open_line.clone().map(|line| warning(line, p, cx)))
 }
 
+/// One check of the answer: its mark, what is checked, and what came of it.
+fn check_row(row: &CheckRow, id: &'static str, p: MoonPalette, cx: &App) -> Stateful<Div> {
+    let (mark, color) = match row.passed {
+        Some(true) => ("✓", p.green),
+        Some(false) => ("✗", p.amber),
+        None => ("—", p.text_muted),
+    };
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .w_full()
+        .flex_wrap()
+        .items_start()
+        .gap(design::ui_px(cx, 8.0))
+        .tooltip(crate::panels::common::text_tooltip(row.tip.clone()))
+        .child(
+            div()
+                .flex_none()
+                .font_family(design::ui_font())
+                .text_size(design::t_body(cx))
+                .text_color(moon(color))
+                .child(mark),
+        )
+        .child(label(row.label.clone(), p.text, cx))
+        .child(prose(row.value.clone(), p.text_soft, cx).flex_1())
+}
+
 /// One inline question holds every warning computed at preparation, without another modal.
 fn confirmation(
     model: &ConfirmModel,
@@ -307,6 +353,67 @@ fn confirmation(
     )
 }
 
+/// The verdict: its tag and its sentence, as one line with the whole sentence in the tooltip where
+/// it is pinned above the fields.
+fn verdict_el(m: &SummaryModel, p: MoonPalette, cx: &App) -> Div {
+    let (tag, color) = match &m.verdict {
+        Verdict::Apply => (MoonTag::positive(), p.green),
+        Verdict::DontApply(_) => (MoonTag::warning(), p.amber),
+        Verdict::Cannot(_) | Verdict::NoEngine(EngineState::Failed(_)) => {
+            (MoonTag::danger(), p.red)
+        }
+        Verdict::Idle
+        | Verdict::Running { .. }
+        | Verdict::Unchecked(_)
+        | Verdict::NoBetter
+        | Verdict::NoEngine(_) => (MoonTag::new(), p.text_muted),
+    };
+    let tag = tagged("an-ticks-sum-tag", tag.mono(false).child(m.tag.clone()));
+    let row = h_flex()
+        .w_full()
+        .gap(design::ui_px(cx, 10.0))
+        .p(design::ui_px(cx, 10.0))
+        .rounded(design::r_container(cx))
+        .bg(moon_alpha(color, 0.1));
+    if m.pinned {
+        return row.items_center().child(tag.flex_none()).child(
+            div()
+                .id("an-ticks-sum-line")
+                .debug_selector(|| "an-ticks-sum-line".to_string())
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(design::t_caption(cx))
+                .tooltip(crate::panels::common::text_tooltip(m.sentence.clone()))
+                .child(m.sentence.clone()),
+        );
+    }
+    row.flex_wrap()
+        .items_start()
+        .child(tag)
+        .child(prose(m.sentence.clone(), p.text, cx).flex_1())
+}
+
+/// The verdict of a finished search where it is pinned above the fields. Its height is one for every
+/// verdict: it stands over the field being typed into (issue #1342).
+pub(in crate::analytics::tuner) fn pinned_verdict_el(
+    m: &SummaryModel,
+    p: MoonPalette,
+    cx: &App,
+) -> Option<AnyElement> {
+    m.pinned.then(|| {
+        div()
+            .w_full()
+            .px(design::ui_px(cx, 12.0))
+            .py(design::ui_px(cx, 10.0))
+            .font_family(design::ui_font())
+            .text_size(design::t_body(cx))
+            .text_color(moon(p.text))
+            .child(verdict_el(m, p, cx))
+            .into_any_element()
+    })
+}
+
 /// Render a summary using only owned model data and callbacks.
 ///
 /// Args:
@@ -326,15 +433,6 @@ pub(in crate::analytics::tuner) fn summary_card_el(
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
-    let (tag, color) = match &m.verdict {
-        Verdict::Apply => (MoonTag::positive(), p.green),
-        Verdict::DontApply(_) => (MoonTag::warning(), p.amber),
-        Verdict::Cannot(_) => (MoonTag::danger(), p.red),
-        Verdict::Idle | Verdict::Running { .. } | Verdict::Unchecked(_) | Verdict::NoBetter => {
-            (MoonTag::new(), p.text_muted)
-        }
-    };
-    let tag = tagged("an-ticks-sum-tag", tag.mono(false).child(m.tag.clone()));
     let mut body = v_flex()
         .w_full()
         .flex_none()
@@ -342,18 +440,7 @@ pub(in crate::analytics::tuner) fn summary_card_el(
         .gap(design::ui_px(cx, 10.0))
         .px(design::ui_px(cx, 12.0))
         .py(design::ui_px(cx, 10.0))
-        .child(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .items_start()
-                .gap(design::ui_px(cx, 10.0))
-                .p(design::ui_px(cx, 10.0))
-                .rounded(design::r_container(cx))
-                .bg(moon_alpha(color, 0.1))
-                .child(tag)
-                .child(prose(m.sentence.clone(), p.text, cx).flex_1()),
-        );
+        .children((!m.pinned).then(|| verdict_el(m, p, cx)));
     if m.behind {
         // "Recount on request only": the card stands as last read; Refresh catches it up. Off
         // while a search runs — the reload would stop it.
@@ -449,6 +536,29 @@ pub(in crate::analytics::tuner) fn summary_card_el(
                         .flex_1()
                     })),
             );
+    } else if let Verdict::NoEngine(state) = &m.verdict {
+        // Pinned above the fields like a running search, so it stays as short as one: the state
+        // and the button that moves it on.
+        if let EngineState::Downloading(pct) = state {
+            body = body.child(
+                MoonProgress::new("an-ticks-sum-progress")
+                    .value(f32::from(*pct).min(100.0))
+                    .color(p.blue),
+            );
+        }
+        body = body.children(state.action().map(|label| {
+            button_labelled(
+                "an-ticks-sum-engine",
+                label,
+                MoonButtonVariant::Blue,
+                true,
+                acts.engine.clone(),
+                cx,
+            )
+        }));
+        if let Some(error) = &m.write_error {
+            body = body.child(prose(error.clone(), p.red, cx));
+        }
     } else {
         if m.train.is_some() || m.holdout.is_some() {
             let unit = crate::analytics::pnl_unit_label();
@@ -458,8 +568,8 @@ pub(in crate::analytics::tuner) fn summary_card_el(
                 format!("{}, {unit}", t!("analytics.ticks.sum.profit_head"))
             };
             let rows: Vec<&ProfitRow> = m.train.iter().chain(&m.holdout).collect();
-            let cols = ProfitCols::measure(&rows, arrow, cx);
-            body = body.child(profit_head(head, cols, p, cx));
+            let cols = ProfitCols::measure(m.axis, &rows, arrow, cx);
+            body = body.child(profit_head(m.axis, head, cols, p, cx));
             if let Some(row) = &m.train {
                 body = body.child(profit_row(
                     row,
@@ -482,6 +592,13 @@ pub(in crate::analytics::tuner) fn summary_card_el(
             }
             if let Some(fact) = &m.fact_holdout {
                 body = body.child(crate::analytics::tuner::split::fact_line(fact, p, cx));
+            }
+            for (row, id) in m
+                .checks
+                .iter()
+                .zip(["an-ticks-sum-best", "an-ticks-sum-beside"])
+            {
+                body = body.child(check_row(row, id, p, cx));
             }
         }
         if !m.changes.is_empty() {
@@ -696,7 +813,7 @@ pub(in crate::analytics::tuner) fn parameters_header(
             m.title, m.scope_label
         )))
         .child(crate::analytics::tuner::shell::toolbar_el(
-            crate::analytics::tuner::shared::TunerKind::Ticks,
+            m.axis.kind(),
             t!("analytics.tuner.fields_title").to_string(),
             m.loading.then(|| t!("common.loading").to_string()),
             Some(&write),

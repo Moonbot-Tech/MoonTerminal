@@ -13,6 +13,7 @@ mod day_move;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod golden;
+pub mod keep;
 pub mod kline_cache;
 pub mod kline_fill;
 pub mod listing;
@@ -22,6 +23,8 @@ mod screener;
 mod source;
 pub mod tape_recorder;
 pub mod trade_replay;
+/// Stretches of tape as files, over the stores this terminal opened.
+pub use moon_market_record::share;
 
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};

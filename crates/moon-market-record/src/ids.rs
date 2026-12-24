@@ -28,6 +28,13 @@ pub struct TradeId {
 /// map keeps nothing of that market.
 pub type KeepMap = HashMap<(String, String), Coverage>;
 
+/// Whether any stretch of `held` reaches into the inclusive span.
+pub(crate) fn reaches(held: &Coverage, (from_ms, to_ms): (i64, i64)) -> bool {
+    let spans = held.spans();
+    let first = spans.partition_point(|&(_, to)| to < from_ms);
+    spans.get(first).is_some_and(|&(from, _)| from <= to_ms)
+}
+
 /// Longest a tape reader waits for a market's first archive answer.
 ///
 /// The core answers in 0.3–2.3 s (27.09, 25 answers across six venues); the spacing above queues a

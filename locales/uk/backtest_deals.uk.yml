@@ -1,0 +1,10 @@
+_version: 1
+# The trades beside the chart of the tuner's Backtest page: the list, its switches, the legend.
+backtest_deals.title: "Угоди"
+backtest_deals.date: "Дата"
+backtest_deals.only_kind: "Лише %{kind}"
+backtest_deals.only_kinds: "Лише вибрані типи"
+backtest_deals.filtered: "Угоди інших типів приховано: %{n}."
+backtest_deals.hide: "Прибрати з графіка та смуги"
+backtest_deals.show: "Повернути на графік і смугу"
+backtest_deals.period_back: "Повернутися до того, що було на графіку"

@@ -243,6 +243,7 @@ fn load_trade(
         neighbours,
         market,
         stamps,
+        ticker: None,
     })
 }
 

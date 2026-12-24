@@ -70,6 +70,7 @@ mod tuner;
 /// The tape autoload of the Entry/Exit axis, driven from the coordination tick.
 pub(crate) use tuner::ticks::fetch::autoload as tape_autoload;
 pub(crate) use tuner::ticks::tail::current_s as tape_min_tail_s;
+pub(crate) use tuner::ticks::tapes::library::keep_current as keep_backtest_library_current;
 
 // Pages reach these through the familiar `super::…`, unaware of the `period` module.
 pub(in crate::analytics) use period::{
@@ -399,8 +400,8 @@ pub struct AnalyticsView {
     side_collapsed: bool,
     /// Measured tuner host width; dock layout must not depend on the outer window width.
     tuner_host_width: f32,
-    /// Display-only folds for time, coin and Entry/Exit detail cards; never persisted.
-    tuner_bottom_collapsed: [bool; 3],
+    /// Display-only folds for time, coin, Entry/Exit and Backtest detail cards; never persisted.
+    tuner_bottom_collapsed: [bool; 4],
     /// The shell colour the window's clear colour was last set to. The window paints no
     /// background of its own (`MoonBackgroundPolicy::NoFill`) so the chart of the tuner's trade
     /// pane — drawn UNDER the GPUI scene — shows through; the clear colour stands in for the
@@ -412,7 +413,11 @@ pub struct AnalyticsView {
     /// variant v1, and the two background results it renders from.
     coins: tuner::CoinsState,
     /// "Entry/Exit" axis: the deals, their tape and the model's verdicts.
-    ticks: tuner::TicksState,
+    /// "Backtest" axis beside it: the parameters, the search and the tapes.
+    ticks: tuner::PerAxis<tuner::TicksState>,
+    /// The watch on the backtest's library while it is opened or downloaded; `None` once it
+    /// stands still (`ticks::tapes::library`).
+    engine_watch: Option<Task<()>>,
     /// The coin picker's read: the selected strategies' blacklist, with the core each coin
     /// belongs to and when it was added.
     coin_lists: tuner::CoinListsState,

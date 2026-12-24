@@ -193,6 +193,57 @@ pub(super) fn inventory(conn: &rusqlite::Connection) -> rusqlite::Result<Invento
     Ok(Inventory { keys, range_ms })
 }
 
+/// The stretches of every market of the file, over both tables.
+///
+/// The bounds come off two covering indexes, one with the starts and one with the ends, so no page
+/// of the table itself is read: a row with its blob beside it is a page each. The starts and the
+/// ends are paired in their own order, and not by the row they came from: what a set of spans
+/// covers is the same whichever end is paired with whichever start.
+pub(super) fn coverage(conn: &rusqlite::Connection) -> rusqlite::Result<KeepMap> {
+    let mut out = KeepMap::new();
+    for table in Table::ALL {
+        let mut starts = conn.prepare(&bounds_sql(table, "from_ms"))?;
+        let mut ends = conn.prepare(&bounds_sql(table, "to_ms"))?;
+        let (mut starts, mut ends) = (starts.query([])?, ends.query([])?);
+        let mut key = (String::new(), String::new());
+        let mut held = Coverage::none();
+        while let (Some(start), Some(end)) = (starts.next()?, ends.next()?) {
+            let (exchange, market) = (start.get_ref(0)?.as_str()?, start.get_ref(1)?.as_str()?);
+            if exchange != key.0 || market != key.1 {
+                let done = std::mem::replace(&mut key, (exchange.into(), market.into()));
+                file_stretches(&mut out, done, std::mem::take(&mut held));
+            }
+            held.add((start.get(2)?, end.get(2)?));
+        }
+        file_stretches(&mut out, key, held);
+    }
+    Ok(out)
+}
+
+/// One bound of every span of a table, in the order [`coverage`] walks it.
+fn bounds_sql(table: Table, bound: &str) -> String {
+    let table = table.name();
+    format!("SELECT exchange, market, {bound} FROM {table} ORDER BY 1, 2, 3")
+}
+
+/// Add every stretch of `more` to `out`.
+pub fn join_stretches(out: &mut KeepMap, more: KeepMap) {
+    for (key, held) in more {
+        file_stretches(out, key, held);
+    }
+}
+
+/// Join one market's stretches to those already known.
+fn file_stretches(out: &mut KeepMap, key: (String, String), held: Coverage) {
+    if held.is_empty() {
+        return;
+    }
+    let known = out.entry(key).or_default();
+    for &span in held.spans() {
+        known.add(span);
+    }
+}
+
 /// One row's bounds, read without its blob.
 struct RowMeta {
     table: Table,

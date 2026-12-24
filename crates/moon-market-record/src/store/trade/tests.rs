@@ -7,6 +7,26 @@ mod parity;
 mod queue;
 mod scale;
 
+/// A file no collection is made of, as every test here but `spare`'s own means it.
+fn spare_nothing() -> Spared {
+    Spared::new(no_collections)
+}
+
+/// [`super::serve`] over such a file.
+fn serve(
+    conn: &rusqlite::Connection,
+    op: Op,
+    held: &mut i64,
+    ceiling: impl FnMut() -> Option<i64>,
+) -> Served {
+    super::serve(conn, op, held, &mut spare_nothing(), ceiling)
+}
+
+/// [`super::prune`] over such a file.
+fn prune(conn: &rusqlite::Connection, ceiling: Option<i64>) -> rusqlite::Result<i64> {
+    super::prune(conn, ceiling, &mut spare_nothing())
+}
+
 /// A queued write must inherit the fixture clock after it leaves the caller's thread.
 #[test]
 fn writer_inherits_frozen_clock() {
@@ -40,7 +60,8 @@ fn full_compaction_preserves_queued_inserts() {
     let (reply, rx) = mpsc::channel();
     cache.tx.send(Op::CompactFull { reply }).unwrap();
     cache.insert("x", "M", 3, 3, vec![], TileSource::Venue);
-    let worker = std::thread::spawn(move || run(conn, ops, 0, || None, None, &mut None));
+    let worker =
+        std::thread::spawn(move || run(conn, ops, 0, (|| None, spare_nothing()), None, &mut None));
 
     let wait = Duration::from_secs(10);
     assert_eq!(rx.recv_timeout(wait).unwrap(), Ok(()));
@@ -98,7 +119,16 @@ fn disk_limited_worker(probe: DiskProbe, cap: fn() -> Option<i64>, retained: usi
     let limit = disk.limit(held, cap());
     let held = prune(&conn, limit).unwrap();
     let (tx, rx) = mpsc::sync_channel(256);
-    let worker = std::thread::spawn(move || run(conn, rx, held, cap, Some(disk), &mut None));
+    let worker = std::thread::spawn(move || {
+        run(
+            conn,
+            rx,
+            held,
+            (cap, spare_nothing()),
+            Some(disk),
+            &mut None,
+        )
+    });
     let cache = TradeCache { tx };
     for i in 4..24 {
         cache.insert("x", "M", i, i, vec![], TileSource::Venue);
@@ -1043,7 +1073,9 @@ fn trade_trim_chunks_same_survivors() {
         let tx = conn
             .unchecked_transaction()
             .expect("limit probe transaction");
-        let after = trim_to_ceiling(&tx, held, Some(ceiling), Some(64)).expect("one chunk");
+        let kept = KeepMap::new();
+        let after = trim_to_ceiling(&tx, held, Some(ceiling), Some(64), &kept, &mut Vec::new())
+            .expect("one chunk");
         let count: i64 = tx
             .query_row(
                 "SELECT (SELECT COUNT(*) FROM spans) + (SELECT COUNT(*) FROM packs)",
@@ -1639,6 +1671,28 @@ fn no_ceiling_keeps_everything() {
     );
 }
 
+/// Whoever listed the held prints learns that some were let go, by a cleaning and by the ceiling
+/// alike. The counter is the process's, so a neighbour's cleaning can only move it further.
+///
+/// Mutation: drop either note, and a page goes on offering tapes the file has let go.
+#[test]
+fn prints_let_go_are_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache =
+        TradeCache::open_with_ceiling(dir.path().join("tape.sqlite"), || None).expect("open");
+    let rows: Vec<Tick> = (0..500).map(|i| tick(1_000 + i, Side::Buy)).collect();
+    cache.insert("x", "M", 1_000, 1_999, rows.clone(), TileSource::Venue);
+    let before = cleanings();
+    let report = cache.trim(Arc::new(KeepMap::new())).unwrap().unwrap();
+    assert!(!report.is_empty() && cleanings() > before);
+
+    let conn = conn();
+    insert_span(&conn, "x", "M", 1_000, 1_999, &rows, TileSource::Venue, 10).expect("insert");
+    let before = cleanings();
+    assert_eq!(prune(&conn, Some(0)).expect("prune"), 0);
+    assert!(cleanings() > before);
+}
+
 /// The bounds read answers what is held over a stretch — every span that touches it, in order,
 /// the empty ones included — without the prints.
 #[test]
@@ -1857,14 +1911,19 @@ fn the_ceiling_evicts_across_both_tables_by_write_age() {
     .expect("packed, middle");
     let held = held_bytes(&conn).expect("bytes");
     let legacy = codec::LEGACY_ROW_BYTES as i64;
-    let after = trim_to_ceiling(&conn, held, Some(held - legacy), None).expect("trim");
+    let (kept, mut gone) = (KeepMap::new(), Vec::new());
+    let after =
+        trim_to_ceiling(&conn, held, Some(held - legacy), None, &kept, &mut gone).expect("trim");
     assert_eq!(after, held - legacy);
     assert_eq!(
         read_span_bounds(&conn, "x", "M", 0, 1_000).expect("bounds"),
         vec![(0, 99), (200, 299)],
         "the legacy row was the oldest"
     );
-    let after = trim_to_ceiling(&conn, after, Some(after - 1), None).expect("trim again");
+    let after =
+        trim_to_ceiling(&conn, after, Some(after - 1), None, &kept, &mut gone).expect("trim again");
+    let bounds: Vec<_> = gone.iter().map(|gone| (gone.from_ms, gone.to_ms)).collect();
+    assert_eq!(bounds, [(100, 199), (200, 299)], "each is told");
     assert!(after < held - legacy);
     assert_eq!(
         read_span_bounds(&conn, "x", "M", 0, 1_000).expect("bounds"),

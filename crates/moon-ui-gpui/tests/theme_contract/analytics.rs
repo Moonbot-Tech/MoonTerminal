@@ -26,7 +26,7 @@ fn running_check_notice_keeps_the_integrity_poll_alive() {
 ///
 /// Breakage: restoring `self.tuner.invalidate();` cancels a live field-set composition. The
 /// spinner vanishes minutes into "Pick the set", with no error and no caption. Restoring
-/// `self.ticks.invalidate();` — or cancelling the search lane with the rest — stops the
+/// `ticks.invalidate();` over the tape-replay axes — or cancelling the search lane with the rest — stops the
 /// Entry/Exit search whenever a core adopts its clock offset, which after a start is every ~30 s:
 /// no search longer than that ever finished (2026-09-24). The time, coin,
 /// and coin-list axes still call `invalidate()`; dropping one of those leaves that axis's drafts
@@ -47,7 +47,7 @@ fn report_axis_observation_uses_writer_refresh_while_valuation_mode_reloads() {
         "a report-axis observation must not cancel a running composition"
     );
     assert!(
-        !report_axis.contains("self.ticks.invalidate();")
+        !report_axis.contains("ticks.invalidate();")
             && !report_axis.contains("self.cancel_latest_reads();"),
         "a report-axis observation must not stop the Entry/Exit search"
     );
@@ -63,7 +63,7 @@ fn report_axis_observation_uses_writer_refresh_while_valuation_mode_reloads() {
         "self.cal_seq = self.cal_seq.wrapping_add(1);",
         "self.cancel_reads_for_axis_move();",
         "self.tuner.invalidate_for_axis();",
-        "self.ticks.invalidate_for_axis();",
+        "ticks.invalidate_for_axis();",
         "self.time_tuner.invalidate();",
         "self.coins.invalidate();",
         "self.coin_lists.invalidate();",

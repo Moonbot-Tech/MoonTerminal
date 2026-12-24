@@ -1,0 +1,10 @@
+_version: 1
+# The tuner's Backtest page: what is to be known of the figures, and why a trade has no result.
+backtest_facts.repeated: "tekrarlanan giriş: %{n} / %{m}"
+backtest_facts.other: "Kendi işlemleri başka ayarlarla yapıldı:"
+backtest_facts.more: "ve başka alan: %{n}"
+backtest_facts.changed: "değişti"
+backtest_facts.ignored: "Dikkate alınmayan alanlar: %{fields}."
+backtest_facts.about: "Rakamlar hakkında"
+backtest_facts.unselected: "strateji seçili değil"
+backtest_facts.uncounted: "henüz hesaplanmadı"

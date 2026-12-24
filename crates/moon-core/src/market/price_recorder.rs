@@ -34,6 +34,14 @@ const RUNTIME_CONFIG: RuntimeConfig = RuntimeConfig {
             None
         }
     },
+    // A station makes no runs, and its prices follow its own tape's rules.
+    tapes: || {
+        if crate::feed::station::enabled() {
+            Ok(KeepMap::new())
+        } else {
+            (crate::market::keep::TAPES_HELD.stretches)()
+        }
+    },
 };
 
 /// Read the live window input that the price worker samples on its next flush.

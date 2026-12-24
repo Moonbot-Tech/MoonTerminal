@@ -121,11 +121,20 @@ pub(super) fn rail_wraps(viewport_w: f32) -> bool {
 }
 
 /// Build the same compact focus control for the real view and its headless header check.
-fn focus_button() -> MoonButton {
+///
+/// Args:
+///     period: For a ticker, whether the chart was brought to its whole period; `None` for a trade.
+fn focus_button(period: Option<bool>) -> MoonButton {
+    let (label, tip) = match period {
+        Some(true) => ("backtest_chart.period", "backtest_deals.period_back"),
+        Some(false) => ("backtest_chart.period", "backtest_chart.period.tip"),
+        None => ("trade_window.focus", "trade_window.focus.tip"),
+    };
     MoonButton::new("trade-window-focus")
         .size(MoonSize::Xs)
-        .label(t!("trade_window.focus").to_string())
-        .tooltip(t!("trade_window.focus.tip").to_string())
+        .label(t!(label).to_string())
+        .tooltip(t!(tip).to_string())
+        .selected(period == Some(true))
 }
 
 /// Lay out title and controls without letting a long trade name squeeze the native buttons.
@@ -221,11 +230,28 @@ impl Render for TradeWindowView {
             ground.sync(p.chart_bg, window, cx);
         }
         let narrow = rail_wraps(f32::from(window.viewport_size().width));
-        let title = format!("{} · {}", self.record.coin, self.stamps.1);
+        let title = match &self.ticker {
+            Some(ticker) => ticker.title(),
+            None => format!("{} · {}", self.record.coin, self.stamps.1),
+        };
+        if self.ticker.is_some() {
+            // A resize changes the interval on screen and notifies nobody.
+            let view = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.follow_view(cx));
+            });
+        }
         let settings = self.settings_popup_host(cx).into_any_element();
         let scale =
             crate::controls::scale_dropdown_for_trade_window(cx, self.scale(cx), cx.entity(), p);
-        let focus = focus_button()
+        let tool = self.ticker.as_ref().and_then(|ticker| ticker.tool(cx));
+        let scale = design::chrome_section(cx)
+            .child(scale)
+            .children(tool)
+            .into_any_element();
+        // The figures, the lines and the strategy are a trade's.
+        let hide_rail = self.hide_rail || self.ticker.is_some();
+        let focus = focus_button(self.ticker.as_ref().map(|ticker| ticker.is_whole()))
             .disabled(self.overlays_chart())
             .on_click(cx.listener(|this, _, _, cx| this.focus_trade(cx)))
             .render()
@@ -286,7 +312,7 @@ impl Render for TradeWindowView {
                     ))
             })
             .child(header)
-            .when(narrow && !self.hide_rail, |el| {
+            .when(narrow && !hide_rail, |el| {
                 el.child(figures::rail(
                     &self.record,
                     &self.stamps,
@@ -305,7 +331,7 @@ impl Render for TradeWindowView {
                     // The chart renders in its own GPU pass UNDER the GPUI scene, so nothing here
                     // may paint an opaque background over the chart body.
                     .child(div().flex_1().min_w_0().h_full().relative().child(body))
-                    .when(!narrow && !self.hide_rail, |el| {
+                    .when(!narrow && !hide_rail, |el| {
                         el.child(figures::rail(
                             &self.record,
                             &self.stamps,
@@ -444,6 +470,10 @@ impl TradeWindowView {
                 TradeWindowState::Loading
                 | TradeWindowState::Empty(_)
                 | TradeWindowState::Failed(_) => String::new(),
+            };
+            let caption = match &self.ticker {
+                Some(ticker) => ticker.caption(),
+                None => caption,
             };
             // The saved chart's line rides the same caption: what is on screen, and why the core's
             // own record of the trade is or is not part of it.

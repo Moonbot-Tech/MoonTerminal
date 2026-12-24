@@ -1396,6 +1396,8 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         crate::update::UpdateController::start_polling(&updater, cx);
     }
+    // Does nothing until the user has installed the library from the tuner's "Backtest" page.
+    crate::analytics::keep_backtest_library_current();
     if update_recovered {
         use moon_ui::{MoonNotification, MoonWindowExt as _};
         cx.defer(move |cx| {

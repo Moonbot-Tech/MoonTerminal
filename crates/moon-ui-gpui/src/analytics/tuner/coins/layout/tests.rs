@@ -427,6 +427,7 @@ impl Render for IntegratedPickProbe {
             super::super::super::layout::is_narrow(f32::from(window.viewport_size().width), cx);
         let page = super::super::super::layout::page(
             gpui::div().into_any_element(),
+            super::super::super::layout::STACK_LISTS_H,
             gpui::div().into_any_element(),
             Some(side),
             narrow,

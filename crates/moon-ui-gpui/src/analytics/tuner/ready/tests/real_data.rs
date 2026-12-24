@@ -317,7 +317,8 @@ fn ready_real_data_bench() {
         };
     let exchanges = core_exchanges();
     let btc = btc_markets();
-    let klines = KlineCache::open(paths::klines_db_path());
+    let held = moon_core::market::keep::TAPES_HELD;
+    let klines = KlineCache::open_beside(paths::klines_db_path(), held);
     eprintln!(
         "[+] markets with a held tape: {} | cores named by the logs: {} | BTC markets: {} | klines.sqlite: {} | order_traces.sqlite: {}",
         inventory.len(),

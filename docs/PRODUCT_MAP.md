@@ -47,6 +47,8 @@ feature — a row in the map, a new user word — a row in the dictionary.
 - `crates/moon-tape-model` — the Tuner's trade model: replays closed trades on recorded tape,
   compares the replay with the reported fills, and searches strategy settings; the terminal reads
   reports, ticks, quotes and candles and passes them in (`moon-core` re-exports its API).
+- `crates/moon-backtest` — Moonbot's backtest library for the Tuner's Backtest page: installs,
+  verifies and calls it on this computer, and runs strategies over the recorded tapes through it.
 - `crates/moon-market-record` — recording, SQLite stores and public exchange fetches for trade
   tape, quotes and candles. It also exposes a recorder for headless consumers.
 - `crates/moon-app` — rules the terminal and the Mini App share, without a window: which detect
@@ -239,7 +241,11 @@ axis that replays every closed trade on its recorded tape of prints and searches
 the strategy's entry and exit fields (MoonShot corridor, MoonHook take, sell line,
 SellByCustomEMA formula thresholds, stops, delta modifiers) on the trades the model reproduces, a check
 on held-out data, writing thresholds back into the core's strategy (optionally recounted only on
-request, for the selected strategies alone); history of
+request, for the selected strategies alone), and a Backtest axis: Moonbot's own backtest runs the
+whole strategy over the recorded tapes of a period, whoever traded on them, as it stands and as
+V1, coin by coin and tape by tape on a chart and in total, over saved sets of tapes (conditions and
+hand-picked collections), and searches any field of it (the library is installed
+from the page by a button); history of
 strategy versions with each version's profit (a station with the Account profile keeps the archive
 too and exchanges it with its terminals on its own, so a fresh terminal gets the whole history); a
 strategy-name mask everywhere.

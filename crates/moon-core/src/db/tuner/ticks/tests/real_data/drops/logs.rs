@@ -732,9 +732,9 @@ pub(super) fn kline_sources() -> (Option<Vec<(String, String)>>, Option<KlineCac
                     .ok()?;
                 rows.collect::<rusqlite::Result<Vec<_>>>().ok()
             });
-    let cache = pairs
-        .as_ref()
-        .and_then(|_| KlineCache::open(paths::klines_db_path()));
+    let cache = pairs.as_ref().and_then(|_| {
+        KlineCache::open_beside(paths::klines_db_path(), crate::market::keep::TAPES_HELD)
+    });
     (pairs, cache)
 }
 

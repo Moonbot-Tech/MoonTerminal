@@ -26,6 +26,7 @@ use crate::coverage::Coverage;
 use crate::tape::Tick;
 use crate::window::{ReplayWindow, replay_window_with};
 
+pub mod batch_search;
 pub mod calibrate;
 pub mod custom_ema;
 pub mod deltas;
@@ -549,6 +550,11 @@ pub struct Sizing {
 }
 
 impl Sizing {
+    /// What a move of `pct` per cent of the entry makes of the position, net of cost.
+    pub fn money(&self, pct: f64) -> f64 {
+        pct / 100.0 * self.notional - self.cost
+    }
+
     /// The sizing of a deal the Calendar's expression leaves out — quantity × price is not money
     /// (an inverse COIN-M row), or the row carries no bought quantity: the spend stands for the
     /// position, and the cost is whatever lands the fact's own move on the
@@ -646,7 +652,7 @@ impl Outcome {
     /// without a sizing keeps the move on its spend.
     pub fn profit_money(&self, deal: &Deal) -> Option<f64> {
         self.profit_pct.map(|pct| match deal.sizing {
-            Some(sizing) => pct / 100.0 * sizing.notional - sizing.cost,
+            Some(sizing) => sizing.money(pct),
             None => pct / 100.0 * deal.spent,
         })
     }
@@ -904,11 +910,16 @@ pub fn simulate_from(
 /// that are not prices (non-positive or non-finite) — a degenerate placement is not a
 /// break-even trade, it is no trade.
 pub fn profit_pct(deal: &Deal, fill: f64, exit: f64) -> Option<f64> {
+    move_pct(deal.is_short, fill, exit)
+}
+
+/// [`profit_pct`] of a position of no report row, by its side.
+pub fn move_pct(is_short: bool, fill: f64, exit: f64) -> Option<f64> {
     if !fill.is_finite() || fill <= 0.0 || !exit.is_finite() || exit <= 0.0 {
         return None;
     }
     let raw = (exit - fill) / fill * 100.0;
-    Some(if deal.is_short { -raw } else { raw })
+    Some(if is_short { -raw } else { raw })
 }
 
 /// The market's price step, read off the tape: the smallest positive distance between two

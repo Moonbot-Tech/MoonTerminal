@@ -55,13 +55,18 @@ pub(super) fn evict_oldest(conn: &Connection, held: i64, bytes: i64) -> rusqlite
         return Ok(Evicted::NotShrinkable);
     }
     let tx = conn.unchecked_transaction()?;
-    let after = super::trim_to_ceiling(&tx, held, Some(held.saturating_sub(bytes).max(0)), None)?;
+    let ceiling = Some(held.saturating_sub(bytes).max(0));
+    // The station's tape: no collection is made of it.
+    let mut gone = Vec::new();
+    let kept = super::KeepMap::new();
+    let after = super::trim_to_ceiling(&tx, held, ceiling, None, &kept, &mut gone)?;
     {
         let mut stmt = tx.prepare("PRAGMA incremental_vacuum")?;
         let mut rows = stmt.query([])?;
         while rows.next()?.is_some() {}
     }
     tx.commit()?;
+    super::filed::note_gone(gone);
     // `(busy, log frames, checkpointed frames)`: busy is a row, not an error. The connection's
     // busy timeout already waits for a reader (the station's pull of the tape); one still reading
     // after it leaves the cut to the next checkpoint.

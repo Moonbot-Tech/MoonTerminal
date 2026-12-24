@@ -1,9 +1,7 @@
 //! Group ownership and real MoonUI replacement behavior for inline preset editors.
 
 // NOT `use super::*`: the parent imports `gpui::*`, whose `test` macro shadows `#[test]`.
-use super::{
-    engine_error_text, missing_sound_copy, select_preset_editor_after_render, take_group_edit,
-};
+use super::{engine_error_text, missing_sound_copy, select_input_after_render, take_group_edit};
 use gpui::{
     AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div, px,
 };
@@ -20,7 +18,7 @@ impl Render for PresetEditorHost {
     /// Mount and unmount MoonUI's real field so opening cannot rely on an old dispatch tree.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if std::mem::take(&mut self.select_pending) {
-            select_preset_editor_after_render(&self.input, window, cx);
+            select_input_after_render(&self.input, window, cx);
         }
         div().w(px(100.0)).children(
             self.open
@@ -40,7 +38,7 @@ fn assert_preset_selection_route(drain_name: &str, input_field: &str) {
 
     let render = function_body(include_str!("../render.rs"), "render");
     assert!(render.contains("self.pending_preset_selection.take()"));
-    assert!(render.contains("select_preset_editor_after_render(&input, window, cx)"));
+    assert!(render.contains("select_input_after_render(&input, window, cx)"));
 }
 
 /// Drive the shared selection path with real MoonUI text input, including a reopen.

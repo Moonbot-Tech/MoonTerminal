@@ -398,6 +398,12 @@ fn popover_contents_do_not_paint_a_second_surface() {
             "analytics/tuner/ticks/cfg.rs",
             "fn popup_frame(",
         ),
+        // The «?» of the Backtest page: what is to be known of its figures.
+        (
+            "analytics/tuner/ticks/tapes/facts.rs",
+            "analytics/tuner/ticks/tapes/facts.rs",
+            r#".id("an-tapes-facts-body")"#,
+        ),
         (
             "controls/metric.rs",
             "controls/metric.rs",

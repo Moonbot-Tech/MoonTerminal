@@ -19,6 +19,7 @@
 //! - [`workspace`] owns independent mode layouts, the all-core rail, and chart reveal.
 
 mod actions;
+pub(crate) use actions::select_input_after_render;
 mod core_settings;
 // What the expert window shares with the gear popup: the per-core send both faces go through, the
 // slider bounds their shared rows are drawn with, and the control store. Named items rather than

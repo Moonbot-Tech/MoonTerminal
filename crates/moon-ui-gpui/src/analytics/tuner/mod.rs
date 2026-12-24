@@ -68,6 +68,7 @@ pub(super) use list::{
     Conditions, StratListFilter, VisibleRows, core_names_changed, published_groups,
     restore_strat_sort,
 };
+pub(super) use ticks::axis::{PerAxis, TicksAxis};
 pub(super) use ticks::state::TicksState;
 pub(super) use time::state::TimeTunerState;
 
@@ -134,17 +135,20 @@ pub(super) enum StratMode {
     Time,
     /// "Entry/Exit" — the tape replay.
     Ticks,
+    /// "Backtest" — the strategy over the recorded tapes.
+    Backtest,
 }
 
 /// Every axis, for the code that has to touch all of them (seeding the per-axis column masks).
 ///
-/// A fourth axis added to `StratMode` without a slot in `cols_slot` fails to compile, and
+/// Another axis added to `StratMode` without a slot in `cols_slot` fails to compile, and
 /// without an entry here fails this array's length — so neither can be forgotten silently.
-pub(super) const STRAT_MODES: [StratMode; 4] = [
+pub(super) const STRAT_MODES: [StratMode; 5] = [
     StratMode::Filters,
     StratMode::Coins,
     StratMode::Time,
     StratMode::Ticks,
+    StratMode::Backtest,
 ];
 
 impl StratMode {
@@ -159,7 +163,17 @@ impl StratMode {
             StratMode::Time => &mut m.time,
             // A slot never chosen takes the axis default the moment it is asked for, so the
             // reference handed out is always a real mask.
-            StratMode::Ticks => m.ticks.get_or_insert(StratMode::Ticks.default_cols()),
+            StratMode::Ticks => m.ticks.get_or_insert(self.default_cols()),
+            StratMode::Backtest => m.backtest.get_or_insert(self.default_cols()),
+        }
+    }
+
+    /// The tape axis this mode is the page of, if it is one.
+    pub(super) fn ticks_axis(self) -> Option<TicksAxis> {
+        match self {
+            StratMode::Ticks => Some(TicksAxis::Model),
+            StratMode::Backtest => Some(TicksAxis::Backtest),
+            StratMode::Filters | StratMode::Coins | StratMode::Time => None,
         }
     }
 
@@ -198,6 +212,10 @@ impl StratMode {
         self == StratMode::Ticks
     }
 }
+
+/// The id the "Backtest" page draws under, so that its scrolls and focus are not the ones of
+/// "Entry/Exit", whose elements it shares.
+const BACKTEST_PAGE_ID: &str = "an-axis-backtest";
 
 impl AnalyticsView {
     /// Open the singleton Report window with this exact strategy and current Analytics filters.
@@ -737,6 +755,7 @@ impl AnalyticsView {
             return;
         }
         self.retire_hidden_tuner_reads();
+        self.turn_from_big_chart(mode);
         self.strat_mode = mode;
         self.backend.update(cx, |backend, _| {
             backend.ui_session.analytics.strat_mode = mode;
@@ -759,23 +778,18 @@ impl AnalyticsView {
             StratMode::Time => self.time_heatmap(p, cx),
             StratMode::Coins => self.coins_card(p, window, cx),
             StratMode::Ticks => self.ticks_card(p, window, cx),
+            StratMode::Backtest => self.tapes_card(p, window, cx),
         };
         let narrow = layout::is_narrow(self.tuner_host_width, cx);
-        let mut left = v_flex()
-            .debug_selector(|| "tuner-left".into())
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .min_h_0()
-            .gap(design::ui_px(cx, 8.0))
-            .child(list)
-            .child(bottom);
-        if mode == StratMode::Ticks {
-            left = left.child(self.ticks_trade_rail(p, cx));
-            if self.ticks.trade.open {
-                left = left.child(self.ticks_trade_pane(p, cx));
-            }
-        }
+        let is_big = self.has_big_chart();
+        let under = (mode == StratMode::Backtest).then(|| self.tapes_hours(p, cx));
+        let pane = mode
+            .ticks_axis()
+            .filter(|&axis| self.ticks[axis].trade.open);
+        let pane = pane.map(|axis| match axis {
+            TicksAxis::Model => self.ticks_trade_pane(p, cx),
+            TicksAxis::Backtest => self.tapes_pane(p, cx),
+        });
         let rail = self.side_rail(p, cx);
         let side = (!self.side_collapsed).then(|| {
             let selected = self.visible_target_count(self.read_core_ids()) > 0;
@@ -788,6 +802,10 @@ impl AnalyticsView {
                 }
                 StratMode::Coins => matches!(self.coins.stats, LoadState::Loading { stale: None }),
                 StratMode::Ticks => matches!(self.ticks.data, LoadState::Loading { stale: None }),
+                StratMode::Backtest => matches!(
+                    self.ticks[TicksAxis::Backtest].data,
+                    LoadState::Loading { stale: None }
+                ),
             };
             let coin_settings = mode == StratMode::Coins && !selected;
             if !coin_settings
@@ -820,18 +838,72 @@ impl AnalyticsView {
                 }
                 StratMode::Ticks => {
                     let width = layout::side_width(self.tuner_host_width, cx);
-                    (self.ticks_kpi(p, cx), self.ticks_grid(width, p, window, cx))
+                    let grid = self.ticks_grid(TicksAxis::Model, width, p, window, cx);
+                    (self.ticks_kpi(p, cx), grid)
                 }
+                // The parameters' scroll is keyed while the card is built, before the page's id.
+                StratMode::Backtest => window.with_id(BACKTEST_PAGE_ID, |window| {
+                    let width = layout::side_width(self.tuner_host_width, cx);
+                    let grid = self.ticks_grid(TicksAxis::Backtest, width, p, window, cx);
+                    (self.tapes_kpi(p, cx), grid)
+                }),
             };
+            if is_big {
+                let gap = layout::gap(cx);
+                let head = v_flex().w_full().gap(gap).child(kpi).child(params);
+                return head.into_any_element();
+            }
             layout::side(kpi, params, cx)
         });
-        let main = layout::page(left.into_any_element(), rail, side, narrow, window, cx);
+        let lay = |window: &mut Window, cx: &mut Context<Self>| match (under, pane) {
+            (Some(under), Some(chart)) if is_big => {
+                let page = layout::BigPage {
+                    list,
+                    rail,
+                    side,
+                    coins: bottom,
+                    under,
+                    coins_w: self.tapes_width(cx),
+                    are_coins_folded: self.are_tapes_folded(),
+                    chart,
+                };
+                layout::big_page(page, narrow, window, cx)
+            }
+            (under, pane) => {
+                let stack_h = if mode == StratMode::Backtest && pane.is_some() {
+                    layout::STACK_LISTS_CHART_H
+                } else {
+                    layout::STACK_LISTS_H
+                };
+                let fold = mode.ticks_axis();
+                let left = v_flex()
+                    .debug_selector(|| "tuner-left".into())
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .min_h_0()
+                    .gap(design::ui_px(cx, 8.0))
+                    .child(list)
+                    .child(bottom)
+                    .children(under)
+                    .children(fold.map(|axis| self.ticks_trade_rail(axis, p, cx)))
+                    .children(pane)
+                    .into_any_element();
+                layout::page(left, stack_h, rail, side, narrow, window, cx)
+            }
+        };
+        // The scrolls are kept under the page's own id, as its elements are below.
+        let main = if mode == StratMode::Backtest {
+            window.with_id(BACKTEST_PAGE_ID, |window| lay(window, cx))
+        } else {
+            lay(window, cx)
+        };
         let view = cx.entity().downgrade();
         let dialog = self.save_dialog_overlay(p, cx);
         let drag = (mode == StratMode::Time)
             .then(|| self.slider_drag_overlay(cx))
             .flatten();
-        div()
+        let page = div()
             .relative()
             .size_full()
             .child(
@@ -840,6 +912,11 @@ impl AnalyticsView {
                         let width = f32::from(bounds.size.width);
                         let _ = view.update(app, |this, cx| {
                             if (this.tuner_host_width - width).abs() > 1.0 {
+                                let was = layout::is_narrow(this.tuner_host_width, cx);
+                                let narrow = layout::is_narrow(width, cx);
+                                if was != narrow {
+                                    this.refold_big_coins(narrow);
+                                }
                                 this.tuner_host_width = width;
                                 cx.notify();
                             }
@@ -852,8 +929,14 @@ impl AnalyticsView {
             )
             .child(main)
             .children(dialog)
-            .children(drag)
-            .into_any_element()
+            .children(drag);
+        // The two tape axes share their parameters, which draw under one set of element ids. Under
+        // an id of its own the second page keeps its own scroll and focus.
+        if mode == StratMode::Backtest {
+            self.takes_files(page.id(BACKTEST_PAGE_ID), p, cx)
+        } else {
+            page.into_any_element()
+        }
     }
 }
 
@@ -879,7 +962,7 @@ impl AnalyticsView {
             return false;
         }
         match kind {
-            shared::TunerKind::Ticks => self.ticks.write_scope_settled(),
+            shared::TunerKind::Ticks(axis) => self.ticks[axis].write_scope_settled(),
             _ if self.strategy_dirty => false,
             shared::TunerKind::Filter => fresh_tuner_data(&self.tuner.stats, self.tuner.dirty),
             shared::TunerKind::Time => {
@@ -902,6 +985,7 @@ impl AnalyticsView {
             StratMode::Time => self.reload_time(cx),
             StratMode::Coins => self.reload_coins(cx),
             StratMode::Ticks => self.reload_ticks(cx),
+            StratMode::Backtest => self.reload_tapes(cx),
         }
     }
 
@@ -922,6 +1006,7 @@ impl AnalyticsView {
             StratMode::Time => self.reload_time_after_report(show_overlay, cx),
             StratMode::Coins => self.reload_coins_after_report(show_overlay, cx),
             StratMode::Ticks => self.reload_ticks_after_report(show_overlay, cx),
+            StratMode::Backtest => self.reload_tapes_after_report(cx),
         }
     }
 
@@ -938,6 +1023,7 @@ impl AnalyticsView {
             StratMode::Time => self.time_tuner.needs_reload(),
             StratMode::Coins => self.coins.needs_reload(),
             StratMode::Ticks => self.ticks.needs_reload(),
+            StratMode::Backtest => self.ticks[TicksAxis::Backtest].needs_reload(),
         }
     }
 
@@ -966,6 +1052,12 @@ impl AnalyticsView {
             StratMode::Coins => self.reload_coins(cx),
             // A running Entry/Exit search outlives the write: the re-read waits for it.
             StratMode::Ticks => self.reload_ticks_after_write(cx),
+            StratMode::Backtest => self.reload_tapes(cx),
+        }
+        // The other tape axis shows the same strategies' values: it owes a re-read too, when it is
+        // next on screen.
+        if let Some(axis) = self.strat_mode.ticks_axis() {
+            self.ticks[axis.other()].dirty = true;
         }
     }
 }
@@ -992,7 +1084,7 @@ fn retire_hidden_axis_reads(
     time: &mut TimeTunerState,
     coins: &mut CoinsState,
     lists: &mut CoinListsState,
-    ticks: &mut TicksState,
+    ticks: &mut PerAxis<TicksState>,
 ) {
     use super::bg::ReadLane;
 
@@ -1005,6 +1097,7 @@ fn retire_hidden_axis_reads(
             ReadLane::TicksReplay,
             ReadLane::TicksVariants,
         ],
+        StratMode::Backtest => &[ReadLane::Tapes, ReadLane::TapesScope],
     };
     let retired = reads.cancel(lanes);
     if retired.contains(&ReadLane::FilterKpi) {
@@ -1035,6 +1128,9 @@ fn retire_hidden_axis_reads(
     if coin_base || retired.contains(&ReadLane::CoinPicked) {
         coins.picked_seq = coins.picked_seq.wrapping_add(1);
         coins.dirty = true;
+    }
+    if mode == StratMode::Backtest && !retired.is_empty() {
+        ticks[TicksAxis::Backtest].dirty = true;
     }
     let tick_base = retired.contains(&ReadLane::Ticks) || retired.contains(&ReadLane::TicksReplay);
     let tick_timer =

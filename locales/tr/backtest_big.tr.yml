@@ -1,0 +1,6 @@
+_version: 1
+# The tuner's Backtest page with its chart large: the button and the folded parameters.
+backtest_big.on_tip: "Büyük grafik: coinler daha az yer kaplar, parametre alanları katlanır."
+backtest_big.off_tip: "Sayfanın normal görünümüne dön"
+backtest_big.fields: "Grafik büyükken alanlar ve arama sonucu katlıdır"
+backtest_big.fields_tip: "Alanları göster: sayfa normal görünümüne döner"

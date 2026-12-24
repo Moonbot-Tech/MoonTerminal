@@ -1,0 +1,6 @@
+_version: 1
+# The tuner's Backtest page with its chart large: the button and the folded parameters.
+backtest_big.on_tip: "放大图表：币种占用更少空间，参数字段收起。"
+backtest_big.off_tip: "恢复页面的普通视图"
+backtest_big.fields: "图表放大时字段和搜索结果已收起"
+backtest_big.fields_tip: "显示字段：页面恢复普通视图"

@@ -1,0 +1,10 @@
+_version: 1
+# The tuner's Backtest page: what is to be known of the figures, and why a trade has no result.
+backtest_facts.repeated: "lặp lại điểm vào: %{n} / %{m}"
+backtest_facts.other: "Giao dịch riêng được thực hiện với cài đặt khác:"
+backtest_facts.more: "và thêm trường: %{n}"
+backtest_facts.changed: "đã đổi"
+backtest_facts.ignored: "Các trường không được tính đến: %{fields}."
+backtest_facts.about: "Về các số liệu"
+backtest_facts.unselected: "chiến lược không được chọn"
+backtest_facts.uncounted: "chưa tính"

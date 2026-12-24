@@ -292,6 +292,7 @@ impl AnalyticsView {
     /// Revalidate the captured authority and variant, then use the existing bulk save path.
     pub(in crate::analytics::tuner) fn commit_inline_write(
         &mut self,
+        axis: super::TicksAxis,
         write: InlineWrite,
         cx: &mut Context<Self>,
     ) {
@@ -300,7 +301,7 @@ impl AnalyticsView {
             self.save_authority_is_current(&write.authority, &write.targets, cx);
         if inline_write_decision(
             &write.changes,
-            &self.ticks.variant_changes(),
+            &self.ticks[axis].variant_changes(),
             authority_current,
         ) == InlineWriteDecision::Drop
         {
@@ -339,7 +340,10 @@ impl AnalyticsView {
         SaveAuthority {
             producer: match producer {
                 SaveProducer::Selection => {
-                    SaveProducer::FormulaSelection(self.ticks.formula_identity.clone())
+                    // The formula the draft on screen was typed against; only a tape-replay axis
+                    // edits one.
+                    let axis = self.strat_mode.ticks_axis().unwrap_or_default();
+                    SaveProducer::FormulaSelection(self.ticks[axis].formula_identity.clone())
                 }
                 producer => producer,
             },

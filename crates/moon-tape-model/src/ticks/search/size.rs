@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use rayon::prelude::*;
 
 use super::tally::variant_tally_here;
-use super::{PreparedDeal, SearchParams, train_len, varied};
+use super::{PreparedDeal, SearchParams, TickParam, train_len, varied};
 use crate::threshold_search::search::install;
 use crate::ticks::params::{ParamGroup, ParamKind};
 use crate::ticks::settings::ModelSettings;
@@ -47,7 +47,7 @@ pub struct SearchSize {
     /// Points scored, each a replay of the training slice.
     pub points: f64,
     /// Entry points each scored by a whole search of the exit under them; zero for a search of
-    /// one group.
+    /// one group, and for one that walks both groups together.
     pub entry_points: f64,
     /// Fields of the Entry group the search varies.
     pub entry_fields: usize,
@@ -74,7 +74,16 @@ impl SearchSize {
 /// The size of the search `params` describe; the held values, the defaults, the seed and the
 /// sample play no part in it.
 pub fn search_size(params: &SearchParams<'_>) -> SearchSize {
-    let fields = varied(params);
+    size_over(params, &varied(params), true)
+}
+
+/// [`search_size`] of a search that varies `fields`, the exit walked under every entry point
+/// only when it `nests`.
+pub(in crate::ticks) fn size_over(
+    params: &SearchParams<'_>,
+    fields: &[&'static TickParam],
+    nests: bool,
+) -> SearchSize {
     let of = |group: ParamGroup| fields.iter().filter(move |f| f.group == group);
     // One pass tries every value of a field but the one it stands on.
     let span = |group: ParamGroup| -> f64 {
@@ -91,7 +100,7 @@ pub fn search_size(params: &SearchParams<'_>) -> SearchSize {
     let cap = params.max_passes.max(1) as f64;
     let passes = PASSES.min(cap);
     let (entry_fields, exit_fields) = (of(ParamGroup::Entry).count(), of(ParamGroup::Exit).count());
-    let both = entry_fields > 0 && exit_fields > 0;
+    let both = nests && entry_fields > 0 && exit_fields > 0;
     if both {
         let per_entry = INNER_PASSES.min(cap) * span(ParamGroup::Exit);
         let tried = restarts * (passes * span(ParamGroup::Entry) + pairs);

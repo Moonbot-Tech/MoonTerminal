@@ -15,6 +15,7 @@ use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, MoonWindowExt as _, h_
 use rust_i18n::t;
 
 use super::super::super::AnalyticsView;
+use super::axis::TicksAxis;
 use crate::design;
 use crate::design::{moon, moon_alpha};
 
@@ -223,7 +224,7 @@ impl AnalyticsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(size) = self.ticks_search_size(only) else {
+        let Some(size) = self.ticks_search_size(TicksAxis::Model, only) else {
             return false;
         };
         // A search runs on the loaded scope's deals, so a strategy the load has not read is not
@@ -293,7 +294,9 @@ impl AnalyticsView {
                                     .label(t!("analytics.ticks.unmodelled_go").to_string())
                                     .on_click(move |_, window, cx| {
                                         window.close_dialog(cx);
-                                        go.update(cx, |this, cx| this.ticks_start_search(only, cx));
+                                        go.update(cx, |this, cx| {
+                                            this.ticks_start_search(TicksAxis::Model, only, cx)
+                                        });
                                     })
                                     .render(),
                             ),

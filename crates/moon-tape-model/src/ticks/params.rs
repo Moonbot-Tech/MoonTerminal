@@ -41,6 +41,9 @@ pub enum ParamSection {
     SellShot,
     SellSpread,
     DeltaModifiers,
+    /// A section of the live schema under its own title — the grid that offers every field of a
+    /// strategy takes its sections from the schema, not from the list above ([`schema`]).
+    Schema(&'static str),
 }
 
 impl ParamSection {
@@ -64,6 +67,7 @@ impl ParamSection {
             ParamSection::SellShot => "Sell order / SellShot",
             ParamSection::SellSpread => "Sell order / SellSpread",
             ParamSection::DeltaModifiers => "Delta Modifiers",
+            ParamSection::Schema(title) => title,
         }
     }
 
@@ -1022,6 +1026,7 @@ pub(super) fn unmodelled_rule(v: &StrategyValues<'_>) -> Option<UnmodelledRule> 
 #[doc(hidden)]
 pub mod live;
 pub mod range;
+pub mod schema;
 
 #[cfg(test)]
 mod tests;

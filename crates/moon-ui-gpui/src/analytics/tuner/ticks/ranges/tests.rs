@@ -81,3 +81,17 @@ fn every_cell_has_its_own_box_id() {
             .any(|id| id.starts_with(super::super::grid::VARIANT_INPUT_PREFIX))
     );
 }
+
+/// A cell five characters wide would show the first five digits of a volume as if they were the
+/// number. The model's fields never reach six digits and read as they did.
+///
+/// Mutation: print every figure whole.
+#[test]
+fn a_figure_too_long_for_its_cell_is_shortened_and_no_other() {
+    use super::{CELL_CHARS, cell_text};
+    for value in [5_000_000.0, 100_000.0, 40_000_000_000.0] {
+        assert!(cell_text(value).chars().count() <= CELL_CHARS, "{value}");
+    }
+    assert_eq!(cell_text(-0.125), "-0.125");
+    assert_eq!(cell_text(99_999.0), "99999");
+}

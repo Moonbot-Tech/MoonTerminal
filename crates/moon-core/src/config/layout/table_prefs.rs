@@ -93,8 +93,9 @@ pub struct TableSortPreference {
     pub ascending: bool,
 }
 
-/// The "Entry/Exit" tuner's persisted settings ([`WindowLayout::analytics_ticks`]). Every field
-/// has a default, so a block missing any of them reads the rest.
+/// The persisted settings of one tape-replay tuner: "Entry/Exit"
+/// ([`WindowLayout::analytics_ticks`]) or "Backtest" ([`WindowLayout::analytics_backtest`]).
+/// Every field has a default, so a block missing any of them reads the rest.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TicksAxisLayout {
@@ -124,6 +125,11 @@ pub struct TicksAxisLayout {
     pub wr_worse_pct: Option<f64>,
     /// Strategy fields the search holds at their base value — the unticked grid rows.
     pub locked: Vec<String>,
+    /// The ticked rows of an axis that does not tick every field by itself ("Backtest"): a field
+    /// in neither list has not been met yet and starts as the axis' default has it. `None` in a
+    /// block where every field outside [`Self::locked`] is ticked.
+    #[serde(deserialize_with = "de_lenient")]
+    pub ticked: Option<Vec<String>>,
     /// Last field chosen by name for the single-field search, independent of its checkbox.
     #[serde(deserialize_with = "de_lenient")]
     pub selected_field: Option<String>,
@@ -160,6 +166,29 @@ pub struct TicksAxisLayout {
     /// change catch up. Off by default — a layout written before the switch keeps the
     /// whole-list, live recounts it had.
     pub manual_refresh: bool,
+    /// The exchanges the user picked by hand on "Backtest"; `None` = the page lists its own.
+    #[serde(deserialize_with = "de_lenient")]
+    pub exchanges: Option<ExchangePick>,
+    /// When coins came to their exchange, Unix ms, as "Backtest" proved it: by the exchange's key,
+    /// then by the market. A lost one is proven again by the next download of candles.
+    #[serde(
+        deserialize_with = "de_lenient_or_default",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub listings: Listings,
+}
+
+/// Moments by exchange and market.
+pub type Listings = std::collections::BTreeMap<String, std::collections::BTreeMap<String, i64>>;
+
+/// Exchanges picked by hand in place of the ones a page lists by itself, each by the key its tapes
+/// are filed under.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExchangePick {
+    pub picked: Vec<String>,
+    /// The ones the page listed by itself then: the pick is no word on a core of another exchange.
+    pub beside: Vec<String>,
 }
 
 /// The "By coin" tuner's persisted settings ([`WindowLayout::analytics_coins`]): the table's

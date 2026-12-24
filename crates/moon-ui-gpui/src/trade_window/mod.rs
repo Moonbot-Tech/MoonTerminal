@@ -41,6 +41,8 @@
 //! of the strategy would have made ([`TradeWindowView::set_model_trades`]). A pane owns no
 //! window: no geometry to remember, no taskbar entry, no focus of its own and no keys — its host
 //! window has its own — and the figures rail keeps a switch of its own, hidden by default.
+//!
+//! A pane may be on a ticker over a whole period instead of a trade ([`ticker`]).
 
 mod figures;
 pub(crate) mod frame;
@@ -53,6 +55,7 @@ mod stored_prices;
 mod strategy;
 #[cfg(test)]
 mod tests;
+pub(crate) mod ticker;
 mod traces;
 mod window;
 
@@ -403,6 +406,8 @@ pub(crate) struct TradeWindowView {
     panel: Entity<ChartPanel>,
     /// The trade being shown; every figure comes from here and needs no network.
     record: ChartTradeRecord,
+    /// The ticker shown instead of a trade ([`ticker`]); [`Self::record`] then only names it.
+    ticker: Option<ticker::Ticker>,
     /// Full Report-period snapshot retained independently of the drawing preference.
     history: std::rc::Rc<Vec<ChartTradeRecord>>,
     /// Projection prepared alongside the full snapshot.
@@ -609,6 +614,9 @@ impl TradeWindowView {
 
     /// Stage the full projection and select the retained rows or the one focused marker.
     fn chart_history(&self, cx: &App) -> std::rc::Rc<Vec<ChartTradeRecord>> {
+        if self.ticker.is_some() {
+            return Default::default();
+        }
         let history = visible_history(&self.history, &self.record, self.show_other_trades);
         if self.show_other_trades {
             self.panel
@@ -829,6 +837,9 @@ impl TradeWindowView {
     /// Restore the selected trade after navigation, using the same time and price framing as
     /// on open without changing the remembered scale or framing preference.
     fn focus_trade(&mut self, cx: &mut Context<Self>) {
+        if self.ticker.is_some() {
+            return self.toggle_period(cx);
+        }
         // The same frame the window opened on — the fills — so the button and the opening
         // picture agree; ticking the fit switch again widens it.
         self.fit_engaged = false;
@@ -998,7 +1009,10 @@ impl TradeWindowView {
     /// Returns:
     ///     `true` while there is nothing on the chart worth looking at.
     fn overlays_chart(&self) -> bool {
-        !matches!(self.state, TradeWindowState::Ready { .. })
+        match &self.ticker {
+            Some(ticker) => !ticker.is_drawn(),
+            None => !matches!(self.state, TradeWindowState::Ready { .. }),
+        }
     }
 
     /// Start, or restart, the fetch for this trade's window.
@@ -1011,6 +1025,9 @@ impl TradeWindowView {
     /// Args:
     ///     cx: View context.
     fn fetch(&mut self, cx: &mut Context<Self>) {
+        if self.ticker.is_some() {
+            return self.read_ticker_candles(cx);
+        }
         // The previous request's stretch is not this one's: a fetch that stops early below must
         // leave no stretch for a station pull to read again.
         self.stored_prices_at = None;

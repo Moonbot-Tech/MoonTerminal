@@ -25,13 +25,15 @@ use gpui::*;
 use rust_i18n::t;
 
 use super::super::super::AnalyticsView;
+use super::axis::TicksAxis;
 use super::state::{CutCache, CutKey, DealPlan, StopOutcome, SuggState, stopped_note};
 use super::tape::{PendingDeal, prepare_sample};
 use crate::analytics::bg::ReadLane;
 use moon_core::db::tuner::VarStats;
 use moon_core::db::tuner::threshold_search::SearchHandle;
+use moon_core::db::tuner::ticks::batch_search::Checks;
 use moon_core::db::tuner::ticks::params::range::Grids;
-use moon_core::db::tuner::ticks::params::{self, ParamGroup};
+use moon_core::db::tuner::ticks::params::{self, ParamGroup, TickParam};
 use moon_core::db::tuner::ticks::search::{
     DEFAULT_MAX_PASSES, MIN_HOLDOUT, MIN_SEARCH_DEALS, PreparedDeal, SearchMiss, SearchParams,
     Suggested, check_corridors, comparable, default_min_n, sample_floor, suggest_with_candidate,
@@ -153,15 +155,24 @@ pub(super) fn passes_of(text: &str) -> usize {
 
 /// Explain why the Search controls are waiting, deferring sample refusal until tape answers.
 fn search_status_tip(state: &super::state::TicksState) -> Option<String> {
+    if let Some(sentence) = state.axis.engine().sentence() {
+        return Some(sentence);
+    }
+    if state.tapes.is_counting() {
+        return Some(t!("analytics.backtest.search_waits").to_string());
+    }
+    if state.tapes.is_loading_fives() {
+        return Some(t!("backtest_fives.search_waits").to_string());
+    }
     // The selected strategies' deals are not read and judged yet: the buttons wait for them.
     // Only while a read is under way — a failed one is the card's own error, not "loading".
-    if !state.rows_judged_for_scope()
+    if !state.sample_ready()
         && !matches!(
             state.data,
             crate::load_state::LoadState::Failed(_) | crate::load_state::LoadState::NotReady
         )
     {
-        return Some(t!("analytics.ticks.pick.loading").to_string());
+        return Some(t!(state.axis.words("analytics.ticks.pick.loading")).to_string());
     }
     if state.tape_reading {
         return Some(t!("analytics.ticks.fetch_reading").to_string());
@@ -171,11 +182,46 @@ fn search_status_tip(state: &super::state::TicksState) -> Option<String> {
         .data()
         .is_some_and(|d| !d.kinds.is_empty() && d.single_kind().is_none())
     {
-        return Some(t!("analytics.ticks.sugg_one_kind").to_string());
+        return Some(t!(state.axis.words("analytics.ticks.sugg_one_kind")).to_string());
     }
     state
         .search_too_few()
-        .map(|n| miss_note(SearchMiss::TooFew { n }, 0))
+        .map(|n| miss_note(state.axis, SearchMiss::TooFew { n }, 0))
+}
+
+/// What a search runs over: when each piece of its sample was over, in the order it takes them,
+/// and the run, which is called off the UI thread.
+pub(super) struct SearchSample {
+    pub(super) over_ms: Vec<i64>,
+    /// What the page says it learns on and holds back, by how many pieces it learns on.
+    pub(super) told: Box<dyn Fn(usize) -> (usize, usize)>,
+    pub(super) run: SearchRun,
+}
+
+/// A search, to its end or to a stop on the handle: its answer, and what the answer rests on where
+/// the axis checks it, and how much of the sample was gone by its end.
+pub(super) type SearchRun = Box<
+    dyn FnOnce(
+            &[&'static TickParam],
+            &SearchParams<'_>,
+            &SearchHandle,
+        ) -> (Suggested, Option<Checks>, usize)
+        + Send,
+>;
+
+/// The model's search over the replayable trades.
+fn model_sample(pending: Vec<PendingDeal>) -> SearchSample {
+    SearchSample {
+        over_ms: pending.iter().map(|p| p.deal.close_ms).collect(),
+        told: {
+            let n = pending.len();
+            Box::new(move |train| (train, n.saturating_sub(train)))
+        },
+        run: Box::new(move |_, params, handle| {
+            let deals = prepare_sample(pending);
+            (suggest_with_candidate(&deals, params, handle), None, 0)
+        }),
+    }
 }
 
 impl AnalyticsView {
@@ -204,36 +250,65 @@ impl AnalyticsView {
             .unwrap_or_default()
     }
 
-    /// The fields a search over `scope` changes: the ones it searches — every field of a searched
-    /// group the scope does not hold — and the ones В1 holds for every deal (`SearchParams::held`).
-    pub(super) fn ticks_search_changed(&self, scope: &super::estimate::Scope) -> Vec<String> {
-        params::TICK_PARAMS
-            .iter()
+    /// The fields a search over `scope` moves: every field of a searched group the scope does not
+    /// hold.
+    fn ticks_searched(
+        &self,
+        axis: TicksAxis,
+        scope: &super::estimate::Scope,
+    ) -> Vec<&'static TickParam> {
+        self.ticks[axis]
+            .params()
+            .into_iter()
             .filter(|f| match f.group {
                 ParamGroup::Entry => scope.vary_entry,
                 ParamGroup::Exit => scope.vary_exit,
             })
+            .filter(|f| !scope.locked.contains(f.key))
+            .collect()
+    }
+
+    /// The fields a search over `scope` changes: the ones it searches and the ones В1 holds for every deal (`SearchParams::held`).
+    pub(super) fn ticks_search_changed(
+        &self,
+        axis: TicksAxis,
+        scope: &super::estimate::Scope,
+    ) -> Vec<String> {
+        self.ticks_searched(axis, scope)
+            .into_iter()
             .map(|f| f.key.to_string())
-            .filter(|key| !scope.locked.contains(key))
-            .chain(self.ticks.variant_changes().into_iter().map(|(key, _)| key))
+            .chain(
+                self.ticks[axis]
+                    .variant_changes()
+                    .into_iter()
+                    .map(|(key, _)| key),
+            )
             .collect()
     }
 
     /// How many rows a search of `only` replays — [`Self::prepared_deals`]'s own rule, counted
-    /// without unpacking a tape: what its time estimate is priced on.
+    /// without unpacking a tape: what its time estimate is priced on. On "Backtest" the tapes it
+    /// runs over.
     ///
     /// Read on every render of the card: with the setting off no row stands on the fact's stop
     /// and this is the cached count; only an admitting setting walks the rows — once, under one
     /// read of the settings.
-    pub(super) fn ticks_run_rows(&self, only: Option<&'static str>) -> usize {
+    pub(super) fn ticks_run_rows(&self, axis: TicksAxis, only: Option<&'static str>) -> usize {
         let model = super::model_cfg::current();
+        if axis == TicksAxis::Backtest {
+            return self.ticks[axis].sample();
+        }
         if model.stop_moment_admit_ms <= 0 {
             return self.ticks.population().replayable;
         }
-        let Ok(scope) = self.ticks_search_scope(only) else {
+        let Ok(scope) = self.ticks_search_scope(axis, only) else {
             return 0;
         };
-        let keeps = keeps_fact_stop(self.ticks_search_changed(&scope).iter().map(String::as_str));
+        let keeps = keeps_fact_stop(
+            self.ticks_search_changed(axis, &scope)
+                .iter()
+                .map(String::as_str),
+        );
         self.ticks.data.data().map_or(0, |d| {
             d.replayable()
                 .filter(|row| keeps || !row.on_fact_stop_with(&model))
@@ -258,7 +333,7 @@ impl AnalyticsView {
             && probe::fire()
         {
             probe::dump_schema(self.backend.read(cx).session.store());
-            self.ticks_start_search(None, cx);
+            self.ticks_start_search(TicksAxis::Model, None, cx);
         }
         self.latest_reads.cancel(&[ReadLane::TicksVariants]);
         self.ticks.var_seq = self.ticks.var_seq.wrapping_add(1);
@@ -359,43 +434,66 @@ impl AnalyticsView {
         }
     }
 
-    /// One cell of the variant changed: store it and rescore.
+    /// V1 is another point than its figures were counted for: the model scores it again by itself,
+    /// the backtest counts when it is asked to, by its button or by a search.
+    fn ticks_variant_moved(&mut self, axis: TicksAxis, cx: &mut Context<Self>) {
+        match axis {
+            TicksAxis::Model => self.arm_ticks_variants(cx),
+            // What is drawn on the chosen tape is of other settings now.
+            TicksAxis::Backtest => {
+                self.draw_tape_trades(cx);
+                cx.notify();
+            }
+        }
+    }
+
+    /// One cell of the variant changed: store it.
     pub(in crate::analytics::tuner) fn set_ticks_variant(
         &mut self,
+        axis: TicksAxis,
         key: &str,
         value: String,
         cx: &mut Context<Self>,
     ) {
-        self.ticks.set_variant(key, value);
-        self.arm_ticks_variants(cx);
+        self.ticks[axis].set_variant(key, value);
+        self.ticks_variant_moved(axis, cx);
     }
 
     /// Clear the variant column and retire its previous refusal and consent.
-    pub(in crate::analytics::tuner) fn ticks_clear_variant(&mut self, cx: &mut Context<Self>) {
-        self.ticks.write_confirm = None;
-        self.ticks.sugg_refusal = None;
-        self.ticks.variant.clear();
-        self.ticks.clear_var_score();
-        self.ticks.plan.clear();
-        self.ticks_reset_variant_inputs();
-        self.arm_ticks_variants(cx);
+    pub(in crate::analytics::tuner) fn ticks_clear_variant(
+        &mut self,
+        axis: TicksAxis,
+        cx: &mut Context<Self>,
+    ) {
+        self.ticks[axis].write_confirm = None;
+        self.ticks[axis].sugg_refusal = None;
+        self.ticks[axis].tapes.searched = false;
+        self.ticks[axis].forget_changes();
+        self.ticks[axis].clear_var_score();
+        self.ticks[axis].plan.clear();
+        self.ticks_reset_variant_inputs(axis);
+        self.ticks_variant_moved(axis, cx);
         cx.notify();
     }
 
     /// Drop the input boxes of the variant column so they are recreated from the stored values.
-    fn ticks_reset_variant_inputs(&mut self) {
-        self.ticks
+    fn ticks_reset_variant_inputs(&mut self, axis: TicksAxis) {
+        self.ticks[axis]
             .inputs
             .retain(|id, _| !id.starts_with(super::grid::VARIANT_INPUT_PREFIX));
     }
 
     /// Whether a group may be searched ([`super::state::TicksData::group_searchable`]): the
     /// kind's support and a reproduced trade to learn from — the share gate only warns.
-    pub(in crate::analytics::tuner) fn ticks_group_searchable(&self, group: ParamGroup) -> bool {
-        self.ticks
+    pub(in crate::analytics::tuner) fn ticks_group_searchable(
+        &self,
+        axis: TicksAxis,
+        group: ParamGroup,
+    ) -> bool {
+        self.ticks[axis]
             .data
             .data()
-            .is_some_and(|data| data.group_searchable(group, self.ticks.population().fit))
+            .is_some_and(|data| data.group_searchable(group, self.ticks[axis].sample()))
     }
 
     /// The tooltips of "Search" and "Search all": what each varies and where its answer lands —
@@ -404,33 +502,33 @@ impl AnalyticsView {
     /// heading that says so can be scrolled away by the time the button is pressed. A scope of
     /// several kinds, which neither searches, says so on both.
     /// An unanswered tape read takes precedence over sample refusal in both tooltips.
-    pub(super) fn ticks_search_tips(&self) -> (String, String) {
-        if let Some(status) = search_status_tip(&self.ticks) {
+    pub(super) fn ticks_search_tips(&self, axis: TicksAxis) -> (String, String) {
+        if let Some(status) = search_status_tip(&self.ticks[axis]) {
             return (status.clone(), status);
         }
-        let data = self.ticks.data.data();
-        let one = match self.ticks.active_field() {
+        let data = self.ticks[axis].data.data();
+        let one = match self.ticks[axis].active_field() {
             Some(key) => t!("analytics.ticks.suggest_one_tip", field = key).to_string(),
             None => t!("analytics.ticks.suggest_one_none").to_string(),
         };
         let entry_on = data.is_some_and(|d| d.entry_modelled());
         let ticked = data.map_or(0, |d| {
             // Both group captions reuse the same population count as the KPI.
-            let has_fit = self.ticks.population().fit > 0;
+            let has_fit = self.ticks[axis].sample() > 0;
             let (entry_ok, exit_ok) = (entry_on && has_fit, has_fit);
             d.grid
                 .iter()
                 .flat_map(super::sections::GridSection::knobs)
-                .filter(|k| super::grid::knob_ticks(k, entry_on))
-                .filter(|k| !self.ticks.locked.contains(k.key))
+                .filter(|k| super::grid::knob_ticks(axis, k, entry_on))
+                .filter(|k| !self.ticks[axis].locked.contains(k.key))
                 .filter(|k| match k.group {
                     ParamGroup::Entry => entry_ok,
                     ParamGroup::Exit => exit_ok,
                 })
                 .count()
         });
-        let all = t!("analytics.ticks.suggest_all_tip", n = ticked).to_string();
-        let gated = self.ticks_gate_warnings([ParamGroup::Entry, ParamGroup::Exit]);
+        let all = t!(axis.words("analytics.ticks.suggest_all_tip"), n = ticked).to_string();
+        let gated = self.ticks_gate_warnings(axis, [ParamGroup::Entry, ParamGroup::Exit]);
         if gated.is_empty() {
             return (one, all);
         }
@@ -446,14 +544,21 @@ impl AnalyticsView {
     /// write dialogs carry it — the gate no longer locks such a group out, so a variant searched
     /// on a small share of the fact can reach a live strategy, and the dialog is the last place
     /// to say so.
-    fn ticks_gate_warnings(&self, groups: impl IntoIterator<Item = ParamGroup>) -> Vec<String> {
-        let Some(data) = self.ticks.data.data() else {
+    fn ticks_gate_warnings(
+        &self,
+        axis: TicksAxis,
+        groups: impl IntoIterator<Item = ParamGroup>,
+    ) -> Vec<String> {
+        let Some(data) = self.ticks[axis].data.data() else {
             return Vec::new();
         };
         let gate = self.ticks.gate();
         let mut seen = Vec::new();
         let mut warns: Vec<String> = groups
             .into_iter()
+            // How much of the fact is repeated is the model's to answer for; the backtest's own
+            // share has a line of its own under its figures.
+            .filter(|_| axis == TicksAxis::Model)
             .filter(|group| {
                 let first = !seen.contains(group);
                 seen.push(*group);
@@ -487,27 +592,23 @@ impl AnalyticsView {
             })
             .collect();
         // Only while the column still is the search's point: a hand edit since is some other.
-        if let Some(r) = self.ticks.current_result() {
+        if let Some(r) = self.ticks[axis].current_result() {
             if r.holdout_loses {
-                warns.push(t!("analytics.ticks.warn_holdout_loses").to_string());
+                warns.push(t!(axis.words("analytics.ticks.warn_holdout_loses")).to_string());
             }
             if r.holdout.as_ref().is_none_or(|h| h.n < MIN_HOLDOUT) {
-                warns.push(t!("analytics.ticks.warn_whole_period").to_string());
+                warns.push(t!(axis.words("analytics.ticks.warn_whole_period")).to_string());
             }
         }
         warns
     }
 
     /// The groups a variant's changes move — the gate's warning at write time is about them.
-    fn changed_groups(changes: &[(String, String)]) -> Vec<ParamGroup> {
+    fn changed_groups(&self, axis: TicksAxis, changes: &[(String, String)]) -> Vec<ParamGroup> {
+        let params = self.ticks[axis].params();
         changes
             .iter()
-            .filter_map(|(key, _)| {
-                moon_core::db::tuner::ticks::TICK_PARAMS
-                    .iter()
-                    .find(|f| f.key == key.as_str())
-                    .map(|f| f.group)
-            })
+            .filter_map(|(key, _)| params.iter().find(|f| f.key == key).map(|f| f.group))
             .collect()
     }
 
@@ -516,10 +617,11 @@ impl AnalyticsView {
     /// ([`land_answer`]).
     pub(in crate::analytics::tuner) fn ticks_suggest(
         &mut self,
+        axis: TicksAxis,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.ticks_run_search(None, window, cx);
+        self.ticks_run_search(axis, None, window, cx);
     }
 
     /// "Search": the selected field alone, ticked or not, from the strategies, the rest of В1 held
@@ -527,11 +629,12 @@ impl AnalyticsView {
     /// own — and the cells of the values it completed ([`land_answer`]).
     pub(in crate::analytics::tuner) fn ticks_suggest_one(
         &mut self,
+        axis: TicksAxis,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(key) = self.ticks.active_field() {
-            self.ticks_run_search(Some(key), window, cx);
+        if let Some(key) = self.ticks[axis].active_field() {
+            self.ticks_run_search(axis, Some(key), window, cx);
         }
     }
 
@@ -540,42 +643,50 @@ impl AnalyticsView {
     /// (`unmodelled.rs`) — the search then starts on their answers.
     fn ticks_run_search(
         &mut self,
+        axis: TicksAxis,
         only: Option<&'static str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // A click from a frame drawn before the selection changed: the new scope's deals are
         // not read and judged yet, so there is nothing to search.
-        if !self.ticks.search_available() || !self.ticks.rows_judged_for_scope() {
+        if !axis.ready()
+            || self.ticks[axis].tapes.is_counting()
+            || self.ticks[axis].tapes.is_loading_fives()
+            || !self.ticks[axis].search_available()
+            || !self.ticks[axis].sample_ready()
+        {
             return;
         }
-        if !self.ticks_confirm_long_search(only, window, cx) {
-            self.ticks_search_confirmed(only, window, cx);
+        if !self.ticks_confirm_long_search(axis, only, window, cx) {
+            self.ticks_search_confirmed(axis, only, window, cx);
         }
     }
 
     /// A search past the question of its length: the warning, then the start.
     pub(super) fn ticks_search_confirmed(
         &mut self,
+        axis: TicksAxis,
         only: Option<&'static str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.ticks_warn_before_search(only, window, cx) {
-            self.ticks_start_search(only, cx);
+        // What the model leaves out is the model's to warn of; the backtest runs every field.
+        let warned = axis == TicksAxis::Model && self.ticks_warn_before_search(only, window, cx);
+        if !warned {
+            self.ticks_start_search(axis, only, cx);
         }
     }
 
     /// Say why a search did not start.
-    fn ticks_search_refused(&mut self, key: &str, cx: &mut Context<Self>) {
+    fn ticks_search_refused(&mut self, axis: TicksAxis, key: &str, cx: &mut Context<Self>) {
         log::info!(
             target: moon_core::diagnostics::TICKS_AXIS_TARGET,
             "[x] ticks search: refused, {key}, shares entry {:?} exit {:?}",
-            self.ticks.data.data().map(|d| d.entry_share),
-            self.ticks.data.data().map(|d| d.exit_share)
+            self.ticks[axis].data.data().map(|d| d.entry_share),
+            self.ticks[axis].data.data().map(|d| d.exit_share)
         );
-        self.ticks.sugg_note = Some(t!(key).to_string());
-        self.ticks.sugg_refusal = self.ticks.sugg_note.clone();
+        self.ticks[axis].refuse_search(t!(axis.words(key)).to_string());
         cx.notify();
     }
 
@@ -584,32 +695,33 @@ impl AnalyticsView {
     /// field starts from the strategies whatever В1 holds for it.
     pub(super) fn ticks_start_search(
         &mut self,
+        axis: TicksAxis,
         only: Option<&'static str>,
         cx: &mut Context<Self>,
     ) {
         // The scope's deals must be read and judged: the confirmation dialogs re-enter here, and
         // the selection may have changed while one was open.
-        if !self.ticks.search_available() || !self.ticks.rows_judged_for_scope() {
+        if !self.ticks[axis].search_available() || !self.ticks[axis].sample_ready() {
             return;
         }
         // A catch-up asked for by an earlier click is still reading: this click replaces its
         // request rather than searching the rows the catch-up is about to replace.
-        if self.ticks.pending_search.is_some() {
-            self.ticks.pending_search = Some(only);
+        if self.ticks[axis].pending_search.is_some() {
+            self.ticks[axis].pending_search = Some(only);
             return;
         }
         // "Recount on request only": a reload of the held rows already reading (a Refresh, a
         // Save, the tail box) is a catch-up of its own, and searching now would take the rows it
         // is about to replace; a card behind the newest trades or tape asks for one. Either way
         // the search starts once the rows are judged (`start_pending_search`).
-        if self.ticks.holds_on_request() {
-            let reading = self.ticks.tape_reading
+        if axis == TicksAxis::Model && self.ticks[axis].holds_on_request() {
+            let reading = self.ticks[axis].tape_reading
                 || matches!(
-                    self.ticks.data,
+                    self.ticks[axis].data,
                     crate::load_state::LoadState::Loading { .. }
                 );
-            if reading || self.ticks.behind() {
-                self.ticks.pending_search = Some(only);
+            if reading || self.ticks[axis].behind() {
+                self.ticks[axis].pending_search = Some(only);
                 if !reading {
                     self.ticks_catch_up(cx);
                 }
@@ -617,7 +729,7 @@ impl AnalyticsView {
                 return;
             }
         }
-        self.ticks_start_search_now(only, cx);
+        self.ticks_start_search_now(axis, only, cx);
     }
 
     /// Start the search over the rows in force, with no catch-up first: the click's path once it
@@ -625,124 +737,137 @@ impl AnalyticsView {
     /// a trade that closed while it read — on a live fleet it would never start.
     pub(super) fn ticks_start_search_now(
         &mut self,
+        axis: TicksAxis,
         only: Option<&'static str>,
         cx: &mut Context<Self>,
     ) {
-        if !self.ticks.search_available() {
+        if !self.ticks[axis].search_available() {
             return;
         }
-        let Some(data) = self.ticks.data.data() else {
+        let Some(data) = self.ticks[axis].data.data() else {
             return;
         };
         let Some(kind) = data.single_kind().map(String::from) else {
-            return self.ticks_search_refused("analytics.ticks.sugg_one_kind", cx);
+            return self.ticks_search_refused(axis, "analytics.ticks.sugg_one_kind", cx);
         };
-        let model = super::model_cfg::current();
+        let model = axis.settings();
         // Laid over every deal's own strategy before the search's point: В1 as it stands. The
         // fields the search leaves alone run at В1's value; the searched ones start from the
         // strategies whatever В1 holds for them — the search sets their values aside
         // (`SearchParams::held`, LinKvo 2026-09-25).
-        let held: HashMap<String, String> = self.ticks.variant_changes().into_iter().collect();
-        let scope = match self.ticks_search_scope(only) {
+        let held: HashMap<String, String> =
+            self.ticks[axis].variant_changes().into_iter().collect();
+        let scope = match self.ticks_search_scope(axis, only) {
             Ok(scope) => scope,
-            Err(Some(key)) => return self.ticks_search_refused(key, cx),
+            Err(Some(key)) => return self.ticks_search_refused(axis, key, cx),
             Err(None) => return,
         };
-        let changed = self.ticks_search_changed(&scope);
+        let changed = self.ticks_search_changed(axis, &scope);
+        let fields = self.ticks[axis].params();
         let super::estimate::Scope {
             vary_entry,
             vary_exit,
             locked,
         } = scope;
-        let pending = self.prepared_deals(changed.iter().map(String::as_str));
-        if pending.is_empty() {
+        let sample = match axis {
+            TicksAxis::Model => {
+                model_sample(self.prepared_deals(changed.iter().map(String::as_str)))
+            }
+            TicksAxis::Backtest => match self.tapes_sample(cx) {
+                Some(sample) => sample,
+                None => return,
+            },
+        };
+        let judged_on = (axis == TicksAxis::Backtest).then(|| self.ticks[axis].tapes.sample());
+        let SearchSample { over_ms, told, run } = sample;
+        let sample_n = over_ms.len();
+        if sample_n == 0 {
             // Every replayable row stood on the fact's own stop, which this run moves.
-            let key = if self.ticks.population().replayable > 0 {
+            let key = if self.ticks[axis].population().replayable > 0 {
                 "analytics.ticks.sugg_fact_stop_only"
             } else {
                 "analytics.ticks.sugg_no_tape"
             };
-            return self.ticks_search_refused(key, cx);
+            return self.ticks_search_refused(axis, key, cx);
         }
-        if let Err(miss) = sample_floor(pending.len()) {
-            self.ticks.sugg_note = Some(miss_note(miss, 0));
-            self.ticks.sugg_refusal = self.ticks.sugg_note.clone();
+        if let Err(miss) = sample_floor(sample_n) {
+            self.ticks[axis].refuse_search(miss_note(axis, miss, 0));
             cx.notify();
             return;
         }
         let defaults = self.filter_defaults(cx);
-        let restarts = probe::restarts().unwrap_or_else(|| restarts_of(&self.ticks.iters));
-        let max_passes = passes_of(&self.ticks.passes);
-        let seed = self.ticks.seed.trim().parse::<u64>().ok();
-        let min_n = self
-            .ticks
+        let restarts = probe::restarts().unwrap_or_else(|| restarts_of(&self.ticks[axis].iters));
+        let max_passes = passes_of(&self.ticks[axis].passes);
+        let seed = self.ticks[axis].seed.trim().parse::<u64>().ok();
+        let min_n = self.ticks[axis]
             .min_trades
             .trim()
             .parse::<i64>()
             .ok()
             .filter(|n| *n > 0);
-        let train_frac = super::super::filter::state::train_frac(self.ticks.train_pct);
-        let keep_corridor = self.ticks.keep_corridor;
-        let risk = self.ticks.risk_limits();
-        let screen_entry = self.ticks.screen_entry;
+        let train_frac = super::super::filter::state::train_frac(self.ticks[axis].train_pct);
+        let keep_corridor = self.ticks[axis].keep_corridor;
+        let risk = self.ticks[axis].risk_limits();
+        let screen_entry = self.ticks[axis].screen_entry;
         // The grids are resolved now, from the ranges as they stand: a range edited while the
         // search runs is the next search's.
-        let (grids, set_aside) = self.ticks_search_grids();
+        let (grids, set_aside) = self.ticks_search_grids(axis);
         // A floor over the slice the search fits on no point can keep: say so before a run that
         // can only come back empty. Counted on every replayable row: the search then drops the
         // deals the strategies as they stand leave open (`closing::closable_at_base`) and, under
         // the corridor switch, those they come nearer than (`nearer_at_base`), so a floor this
-        // lets through can still fail there, and the search says so itself.
-        let closes: Vec<i64> = pending.iter().map(|d| d.deal.close_ms).collect();
-        let train_n = train_len(&closes, train_frac);
-        if let Some(n) = min_n.filter(|n| *n > train_n as i64) {
-            self.ticks.sugg_note =
-                Some(t!("analytics.ticks.sugg_floor_sample", n = n, m = train_n).to_string());
-            self.ticks.sugg_refusal = self.ticks.sugg_note.clone();
+        // lets through can still fail there, and the search says so itself. A tape holds any
+        // number of trades, so there the search alone can tell.
+        let train_n = train_len(&over_ms, train_frac);
+        let past = |n: &i64| axis == TicksAxis::Model && *n > train_n as i64;
+        if let Some(n) = min_n.filter(past) {
+            let note = t!("analytics.ticks.sugg_floor_sample", n = n, m = train_n);
+            self.ticks[axis].refuse_search(note.to_string());
             cx.notify();
             return;
         }
         let handle = SearchHandle::new();
         let started = std::time::Instant::now();
-        let size = self.ticks_search_size(only);
-        let estimate = size.and_then(|size| self.ticks_search_time(&size, only));
-        let cost_key = size.and_then(|size| self.ticks_cost_key(&size, restarts, pending.len()));
+        let size = self.ticks_search_size(axis, only);
+        let estimate = size.and_then(|size| self.ticks_search_time(axis, &size, only));
+        let cost_key = size.and_then(|size| self.ticks_cost_key(axis, &size, restarts, sample_n));
         // What one restart is counted at, for the bar before the first one finishes.
         let planned = size.map_or(0.0, |size| size.points / restarts.max(1) as f64);
-        self.ticks.start_search(
+        self.ticks[axis].start_search(
             handle.clone(),
             restarts,
-            cost_key.map_or_else(|| super::estimate::side_by_side(restarts), |k| k.parallel),
+            cost_key.map_or_else(
+                || super::estimate::side_by_side(axis, restarts),
+                |k| k.parallel,
+            ),
             started,
             estimate,
-            (train_n, pending.len().saturating_sub(train_n)),
+            told(train_n),
             planned,
         );
-        self.ticks.sugg_seq = self.ticks.sugg_seq.wrapping_add(1);
+        self.ticks[axis].sugg_seq = self.ticks[axis].sugg_seq.wrapping_add(1);
         // A typed range the search set aside for the automatic one is said, not swallowed.
-        self.ticks.sugg_note = (!set_aside.is_empty()).then(|| {
+        self.ticks[axis].sugg_note = (!set_aside.is_empty()).then(|| {
             t!(
                 "analytics.ticks.range_set_aside",
                 fields = set_aside.join(", ")
             )
             .to_string()
         });
-        let seq = self.ticks.sugg_seq;
+        let seq = self.ticks[axis].sugg_seq;
         log::info!(
             target: moon_core::diagnostics::TICKS_AXIS_TARGET,
-            "[x] ticks search: start #{seq}, {restarts} restart(s) x {max_passes} pass(es) over {} deal(s), entry {vary_entry}, exit {vary_exit}, {} steps per field, typed ranges set aside {set_aside:?}",
-            pending.len(),
-            self.ticks.steps_per_param()
+            "[x] ticks search: start #{seq}, {restarts} restart(s) x {max_passes} pass(es) over {sample_n} deal(s) or tape(s), entry {vary_entry}, exit {vary_exit}, {} steps per field, typed ranges set aside {set_aside:?}",
+            self.ticks[axis].steps_per_param()
         );
         probe::watch(handle.clone(), restarts, seq);
-        self.poll_ticks_search(handle.clone(), seq, cost_key, started, cx);
+        self.poll_ticks_search(axis, handle.clone(), seq, cost_key, started, cx);
         let timing_handle = handle.clone();
         self.spawn_latest_db(
-            &[ReadLane::TicksSearch],
+            &[axis.search_lane()],
             false,
             cx,
             move || {
-                let deals = prepare_sample(pending);
                 let params = SearchParams {
                     held: &held,
                     defaults: &defaults,
@@ -764,15 +889,18 @@ impl AnalyticsView {
                 // The floor holds over the set the search scored: the deals the strategies as
                 // they stand leave open, or place nearer the price than the trade did, are cut
                 // from it first.
-                let Suggested {
-                    result,
-                    candidate,
-                    searched,
-                } = suggest_with_candidate(&deals, &params, &handle);
+                let (
+                    Suggested {
+                        result,
+                        candidate,
+                        searched,
+                    },
+                    checks,
+                    lost,
+                ) = run(&fields, &params, &handle);
                 let result = result.and_then(|found| {
                     sample_floor(
-                        deals
-                            .len()
+                        sample_n
                             .saturating_sub(found.stats.left_open)
                             .saturating_sub(found.stats.nearer_corridor),
                     )
@@ -780,9 +908,9 @@ impl AnalyticsView {
                 });
                 // A candidate is laid over В1 only beside a result the sample may be searched for.
                 let candidate = candidate.filter(|_| !matches!(result, Err(SearchMiss::TooFew { .. })));
-                (result, candidate, searched)
+                (result, candidate, searched, checks, lost)
             },
-            move |this, (result, candidate, searched), cx| {
+            move |this, (result, candidate, searched, checks, lost), cx| {
                 log::info!(
                     target: moon_core::diagnostics::TICKS_AXIS_TARGET,
                     "[x] ticks search: #{seq} answered after {} ms ({}), current #{}",
@@ -801,9 +929,9 @@ impl AnalyticsView {
                         ),
                         Err(miss) => format!("nothing: {miss:?}"),
                     },
-                    this.ticks.sugg_seq
+                    this.ticks[axis].sugg_seq
                 );
-                if this.ticks.sugg_seq != seq {
+                if this.ticks[axis].sugg_seq != seq {
                     return;
                 }
                 // A Stop that cut restarts short (`finish_search`): the answer lands as a finished
@@ -813,21 +941,22 @@ impl AnalyticsView {
                 if !stopped {
                     super::estimate::take_search_cost(cost_key, timing_handle.completed(), restarts, started.elapsed());
                 }
-                this.ticks.sugg = SuggState::Idle;
+                this.ticks[axis].sugg = SuggState::Idle;
+                this.ticks[axis].tapes.searched = true;
                 // В1 as the search found it: a candidate is laid over this, never over the
                 // answer, whose completed values (a `TakeProfit` its `UseTakeProfit` brought) sit
                 // outside the searched fields and would stay behind in the candidate's column.
-                let before = this.ticks.variant.clone();
+                let before = this.ticks[axis].variant.clone();
                 match result {
                     Ok(result) => {
                         // The answer's own В1: what its holdout verdict speaks for
                         // (`current_result`). A candidate laid over В1 below is another point, so
                         // the verdict stays off the column while it holds the candidate.
-                        let mut answered = this.ticks.variant.clone();
+                        let mut answered = this.ticks[axis].variant.clone();
                         land_answer(&mut answered, &result.searched, &result.values);
-                        this.ticks.result_variant = super::state::changes_of(&answered);
-                        this.ticks.variant = answered;
-                        this.ticks.last_seed = Some(result.seed);
+                        this.ticks[axis].variant = answered;
+                        this.ticks[axis].result_variant = this.ticks[axis].variant_changes();
+                        this.ticks[axis].last_seed = Some(result.seed);
                         let (note, _) = stopped_note(
                             stopped,
                             StopOutcome::Found {
@@ -835,33 +964,36 @@ impl AnalyticsView {
                                 requested: result.stats.requested,
                             },
                             candidate.is_some(),
-                            this.ticks.sugg_note.take(),
+                            this.ticks[axis].sugg_note.take(),
                         );
-                        this.ticks.sugg_note = note;
-                        this.ticks.last_result = Some(result);
-                        this.ticks.last_search_elapsed = Some(started.elapsed());
+                        this.ticks[axis].sugg_note = note;
+                        this.ticks[axis].land_result(result, checks, lost, judged_on);
+                        this.ticks[axis].last_search_elapsed = Some(started.elapsed());
                     }
                     // Why nothing: the floor no point kept — the typed one, or the search's own
                     // half of the training slice (`default_min_n`) —, the corridor none kept, no
                     // point that closed every trade it bought, or nothing at all. The previous
                     // answer's verdict no longer speaks for the column either.
                     Err(miss) => {
-                        this.ticks.last_result = None;
-                        this.ticks.last_search_elapsed = None;
+                        this.ticks[axis].last_result = None;
+                        this.ticks[axis].last_search_elapsed = None;
                         let floor = min_n.unwrap_or_else(|| default_min_n(train_n));
                         let (note, refusal) = stopped_note(
                             stopped,
                             StopOutcome::Missed {
                                 too_few: matches!(miss, SearchMiss::TooFew { .. }),
-                                note: miss_note(miss, floor),
+                                note: miss_note(axis, miss, floor),
                                 completed: timing_handle.completed(),
                                 launched: restarts,
                             },
                             candidate.is_some(),
-                            this.ticks.sugg_note.take(),
+                            this.ticks[axis].sugg_note.take(),
                         );
-                        this.ticks.sugg_note = note;
-                        this.ticks.sugg_refusal = refusal;
+                        this.ticks[axis].sugg_note = note;
+                        this.ticks[axis].sugg_refusal = match lost {
+                            0 => refusal,
+                            n => Some(super::summary::lost_text(n)),
+                        };
                     }
                 }
                 // The point that earns more on the deals it closed but leaves some open goes
@@ -871,26 +1003,38 @@ impl AnalyticsView {
                 if let Some(candidate) = &candidate {
                     let mut laid = before;
                     land_answer(&mut laid, &searched, &candidate.values);
-                    this.ticks.variant = laid;
+                    this.ticks[axis].variant = laid;
                 }
-                if this.ticks.last_result.is_some() || candidate.is_some() {
-                    this.ticks_reset_variant_inputs();
-                    this.arm_ticks_variants(cx);
-                } else {
+                if this.ticks[axis].last_result.is_some() || candidate.is_some() {
+                    this.ticks_reset_variant_inputs(axis);
+                    this.ticks_variant_moved(axis, cx);
+                    if axis == TicksAxis::Backtest {
+                        this.count_found(cx);
+                    }
+                } else if axis == TicksAxis::Model {
                     // A miss arms nothing, yet a tick changed during the run waits for its end.
                     this.ticks_sync_entry_tape(cx);
                 }
                 // A strategy write's re-read held back for the run goes through now, unless
                 // landing already reloaded above (`ticks_replay_again` consumes it). Its reload
                 // asks for the missing rows as it ends, so it stands in for a held station wake.
-                if this.ticks.reread_pending {
-                    this.reload_ticks(cx);
-                } else if this.ticks.station_wake_pending {
+                if this.ticks[axis].reread_pending {
+                    this.reload_axis(axis.mode(), cx);
+                } else if this.ticks[axis].station_wake_pending {
                     // A station-tape wake that came during the run was held back so its reload
                     // would not stop the search; the answer has landed, so it goes through now —
                     // unless landing itself restarted the replay above, which drops the flag
                     // (`stop_search`) and asks for the missing rows as that reload ends.
                     this.station_tape_woke(cx);
+                }
+                // The report moved while the table waited for the search, and nothing above has
+                // started its reload.
+                let reloading = matches!(
+                    this.ticks[axis].data,
+                    crate::load_state::LoadState::Loading { .. }
+                );
+                if this.ticks[axis].dirty && !reloading && this.axis_on_screen(axis) {
+                    this.request_axis_if_stale(axis.mode(), cx);
                 }
                 cx.notify();
             },
@@ -906,6 +1050,7 @@ impl AnalyticsView {
     /// stops its unobserved search.
     fn poll_ticks_search(
         &self,
+        axis: TicksAxis,
         handle: SearchHandle,
         seq: u64,
         cost_key: Option<super::estimate::CostKey>,
@@ -921,17 +1066,17 @@ impl AnalyticsView {
                 let view_gone = cx.update(|cx| {
                     this.update(cx, |this, cx| {
                         // The answer sets the row idle without a new generation.
-                        running = this.ticks.sugg_seq == seq
-                            && matches!(this.ticks.sugg, SuggState::Running { .. });
+                        running = this.ticks[axis].sugg_seq == seq
+                            && matches!(this.ticks[axis].sugg, SuggState::Running { .. });
                         // A restart runs for minutes: the bar moves with the points the
                         // running ones score, and a search of both groups with its entry points.
                         let done = (
                             handle.completed(),
                             handle.points(),
-                            this.ticks.sugg.run_permille(),
+                            this.ticks[axis].sugg.run_permille(),
                         );
                         if running && shown != Some(done) {
-                            if let SuggState::Running { total, .. } = &this.ticks.sugg {
+                            if let SuggState::Running { total, .. } = &this.ticks[axis].sugg {
                                 super::estimate::take_search_cost(
                                     cost_key,
                                     done.0,
@@ -958,42 +1103,54 @@ impl AnalyticsView {
     }
 
     /// Stop a running search; what it found so far is kept and lands as its result.
-    pub(in crate::analytics::tuner) fn ticks_stop_suggest(&mut self, cx: &mut Context<Self>) {
-        self.ticks.finish_search();
+    pub(in crate::analytics::tuner) fn ticks_stop_suggest(
+        &mut self,
+        axis: TicksAxis,
+        cx: &mut Context<Self>,
+    ) {
+        self.ticks[axis].finish_search();
         cx.notify();
     }
 
     /// "Make a copy": a new strategy with В1's changes.
     pub(in crate::analytics::tuner) fn ticks_open_copy_dialog(
         &mut self,
+        axis: TicksAxis,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.axis_write_ready(super::super::shared::TunerKind::Ticks) {
+        if !self.axis_write_ready(axis.kind()) {
             return;
         }
         let Some(target) = self.selected_targets().into_iter().next() else {
             return;
         };
-        let changes = self.ticks.variant_changes();
-        let warns = self.ticks_write_warns(std::slice::from_ref(&target), &changes, cx);
+        let changes = self.ticks[axis].variant_changes();
+        let warns = self.ticks_write_warns(axis, std::slice::from_ref(&target), &changes, cx);
         self.open_copy_with(target, changes, warns, window, cx);
     }
 
     /// Gather write warnings once when preparing Save, Copy, or an inline confirmation.
     pub(super) fn ticks_write_warns(
         &self,
+        axis: TicksAxis,
         targets: &[super::super::shared::SaveTarget],
         changes: &[(String, String)],
         cx: &Context<Self>,
     ) -> Vec<String> {
-        let mut warns = self.ticks_change_warnings(changes, cx);
-        warns.extend(self.ticks_unguarded_warning(targets, changes, cx));
-        warns.extend(self.ticks_unmodelled_warns(targets, cx));
-        warns.extend(self.ticks_gate_warnings(Self::changed_groups(changes)));
+        let mut warns = match axis {
+            TicksAxis::Model => self.ticks_change_warnings(changes, cx),
+            // The corridor is the model's reading of a MoonShot; the backtest runs the order.
+            TicksAxis::Backtest => Vec::new(),
+        };
+        warns.extend(self.ticks_unguarded_warning(axis, targets, changes, cx));
+        if axis == TicksAxis::Model {
+            warns.extend(self.ticks_unmodelled_warns(targets, cx));
+        }
+        warns.extend(self.ticks_gate_warnings(axis, self.changed_groups(axis, changes)));
         // Save stays available while the card re-replays the same scope (issue #1332); the
         // warnings above are then built over rows not all judged yet, and the consent says so.
-        if self.ticks.rows_unjudged() {
+        if self.ticks[axis].rows_unjudged() {
             warns.push(t!("analytics.ticks.sum.confirm_unjudged").to_string());
         }
         warns
@@ -1073,11 +1230,12 @@ impl AnalyticsView {
     /// `ticks_unmodelled_warns`.
     fn ticks_unguarded_warning(
         &self,
+        axis: TicksAxis,
         targets: &[super::super::shared::SaveTarget],
         changes: &[(String, String)],
         cx: &Context<Self>,
     ) -> Vec<String> {
-        let Some(data) = self.ticks.data.data() else {
+        let Some(data) = self.ticks[axis].data.data() else {
             return Vec::new();
         };
         let owns: Vec<&HashMap<String, String>> = targets
@@ -1090,12 +1248,21 @@ impl AnalyticsView {
             &self.filter_defaults(cx),
             data.single_kind().unwrap_or_default(),
             changes,
-            super::model_cfg::current(),
+            axis.settings(),
         );
         if n == 0 {
             return Vec::new();
         }
         vec![t!("analytics.ticks.unguarded_warn", n = n, m = owns.len()).to_string()]
+    }
+}
+
+impl super::state::TicksState {
+    /// Take the reason a search did not start: it is that press's answer.
+    pub(super) fn refuse_search(&mut self, note: String) {
+        self.sugg_refusal = Some(note.clone());
+        self.sugg_note = Some(note);
+        self.tapes.searched = true;
     }
 }
 
@@ -1120,11 +1287,11 @@ fn land_answer(v1: &mut HashMap<String, String>, searched: &[String], values: &[
 
 /// Why a search came back with nothing, as the status band says it; `floor` is the trade floor
 /// the run held ([`SearchMiss::Floor`]).
-pub(super) fn miss_note(miss: SearchMiss, floor: i64) -> String {
+pub(super) fn miss_note(axis: TicksAxis, miss: SearchMiss, floor: i64) -> String {
     match miss {
         SearchMiss::Floor => t!("analytics.ticks.sugg_floor", n = floor).to_string(),
         SearchMiss::TooFew { n } => t!(
-            "analytics.ticks.sugg_too_few",
+            axis.words("analytics.ticks.sugg_too_few"),
             n = n,
             min = MIN_SEARCH_DEALS
         )
@@ -1132,7 +1299,7 @@ pub(super) fn miss_note(miss: SearchMiss, floor: i64) -> String {
         SearchMiss::Corridor => t!("analytics.ticks.sugg_corridor").to_string(),
         SearchMiss::UnknownTake => t!("analytics.ticks.sugg_unknown_take").to_string(),
         SearchMiss::Unclosed => t!("analytics.ticks.sugg_unclosed").to_string(),
-        SearchMiss::Risk => t!("analytics.ticks.sugg_risk").to_string(),
+        SearchMiss::Risk => t!(axis.words("analytics.ticks.sugg_risk")).to_string(),
         SearchMiss::Nothing => t!("analytics.ticks.sugg_none").to_string(),
     }
 }

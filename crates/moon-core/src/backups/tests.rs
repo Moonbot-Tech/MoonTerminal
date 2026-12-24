@@ -15,6 +15,7 @@ fn daily_wake_launches_compaction_and_all_backup_domains() {
             DailyDomain::Settings,
             DailyDomain::OrderTraces,
             DailyDomain::ExitFills,
+            DailyDomain::BacktestSets,
         ];
         if let Some(generation) = generation {
             expected.push(DailyDomain::Strategy(generation));

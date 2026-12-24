@@ -13,12 +13,13 @@ use std::time::{Duration, Instant};
 use gpui::Entity;
 use moon_ui::MoonInputState;
 
+use super::axis::TicksAxis;
 use super::tape::{PackedTape, PendingDeal};
 use crate::load_state::LoadState;
 use moon_core::db::tuner::VarStats;
 use moon_core::db::tuner::threshold_search::SearchHandle;
 use moon_core::db::tuner::ticks::params::range::{FieldSpan, TickRange};
-use moon_core::db::tuner::ticks::params::{ParamGroup, ParamSection};
+use moon_core::db::tuner::ticks::params::{ParamGroup, ParamSection, TICK_PARAMS, TickParam};
 use moon_core::db::tuner::ticks::search::{self, SearchResult};
 use moon_core::db::tuner::ticks::{Deal, Verdict, fit_for_search, fit_on_fact_stop};
 use moon_core::market::trade_replay::TickStatus;
@@ -301,6 +302,9 @@ pub(in crate::analytics::tuner) enum NowValue {
 /// The loaded picture of the axis for one scope.
 #[derive(Clone, Debug, Default)]
 pub(in crate::analytics::tuner) struct TicksData {
+    /// Whose scope this is. The backtest's holds no trade: its kinds, values and grid are the
+    /// selected strategies' own (`tapes::load`).
+    pub(in crate::analytics::tuner) axis: TicksAxis,
     /// All closed report-scope rows, before replay eligibility gates, for sample-bias context.
     pub(in crate::analytics::tuner) all: VarStats,
     /// Chronological by close, as `read_deals` orders them.
@@ -518,10 +522,11 @@ impl TicksData {
     /// Whether every kind in the scope has an entry model — the Entry group's switch.
     pub(in crate::analytics::tuner) fn entry_modelled(&self) -> bool {
         !self.kinds.is_empty()
-            && self
-                .kinds
-                .iter()
-                .all(|k| moon_core::db::tuner::ticks::entry_model_for(k))
+            && (self.axis == TicksAxis::Backtest
+                || self
+                    .kinds
+                    .iter()
+                    .all(|k| moon_core::db::tuner::ticks::entry_model_for(k)))
     }
 
     /// The kinds without an entry model, for the group's caption.
@@ -650,8 +655,11 @@ impl Drop for TicksState {
     }
 }
 
-/// State of the "Entry/Exit" mode.
+/// State of one tuning page over tape: its parameters, its variant and its search, and on
+/// "Entry/Exit" the trades they are held against.
 pub(in crate::analytics) struct TicksState {
+    /// Which page this is.
+    pub(in crate::analytics::tuner) axis: TicksAxis,
     pub(in crate::analytics::tuner) data: LoadState<TicksData>,
     /// Formula structure used to project the slot draft; retained while that draft has slots.
     pub(in crate::analytics::tuner) formula_identity:
@@ -701,6 +709,10 @@ pub(in crate::analytics) struct TicksState {
     /// Unticked rows: held by the search at В1's value where В1 has one, else at the strategy's,
     /// bar what a switch it turns on needs. Persisted.
     pub(in crate::analytics::tuner) locked: HashSet<String>,
+    /// The ticked rows, on an axis that does not tick every field by itself: a field in neither
+    /// set has not been met and takes the axis' default ([`Self::settle_ticks`]). `None` where
+    /// every field outside `locked` is ticked. Persisted.
+    pub(in crate::analytics::tuner) ticked: Option<HashSet<String>>,
     /// The search ranges typed over the automatic ones, by field key; a field absent is fully
     /// automatic. Persisted.
     pub(in crate::analytics::tuner) ranges: BTreeMap<String, TickRange>,
@@ -756,6 +768,13 @@ pub(in crate::analytics) struct TicksState {
     pub(in crate::analytics::tuner) sugg_seq: u64,
     /// What the last completed search found, for the holdout caption.
     pub(in crate::analytics::tuner) last_result: Option<SearchResult>,
+    /// What `last_result` rests on, where the axis' search checks it; read only through
+    /// [`Self::current_checks`].
+    last_checks: Option<moon_core::db::tuner::ticks::batch_search::Checks>,
+    /// How many of the tapes the store let go while that search ran; none on "Entry/Exit".
+    pub(super) last_lost: usize,
+    /// What `last_result` was found on, where candles that come to it later make it old.
+    last_sample: Option<super::tapes::Sample>,
     /// Wall-clock duration of the last successful search; retired with its result.
     pub(in crate::analytics::tuner) last_search_elapsed: Option<Duration>,
     /// The variant's changes as the last search landed them: its verdict speaks for that
@@ -869,8 +888,11 @@ pub(in crate::analytics) struct TicksState {
     /// every row and may shrink their coverage (`load.rs`, `start_tape_stage`). Cleared by a
     /// stage's fold, never by its start, so a superseded stage hands it on.
     pub(in crate::analytics::tuner) entry_tape_moved: bool,
-    /// The trade pane under the table (`trade_pane.rs`).
+    /// The trade pane under the table (`trade_pane.rs`); of it "Backtest" uses only whether it is
+    /// open.
     pub(in crate::analytics::tuner) trade: super::trade_pane::TradePane,
+    /// "Backtest" alone: the tapes and what the strategies make on them (`tapes`).
+    pub(in crate::analytics::tuner) tapes: super::tapes::state::TapesState,
     /// The variant's result per core and deal, as `(money in the sample's unit, per cent)`
     /// — what the column counted for that deal (`variant_tally_by_deal`). A deal absent is one
     /// the variant makes no trade of, or one outside the replayed sample. Scored with the
@@ -947,10 +969,42 @@ impl TicksState {
     }
 }
 
+#[cfg(test)]
 impl Default for TicksState {
-    /// Start with an idle search and no scored variant.
+    /// The "Entry/Exit" axis as it opens.
     fn default() -> Self {
+        Self::new(TicksAxis::Model)
+    }
+}
+
+impl super::axis::PerAxis<TicksState> {
+    /// The scope changed: both pages are of the previous one ([`TicksState::invalidate`]).
+    pub(in crate::analytics) fn invalidate(&mut self) {
+        for state in self.iter_mut() {
+            state.invalidate();
+        }
+    }
+
+    /// The report axis moved ([`TicksState::invalidate_for_axis`]). The tapes stay where they are;
+    /// the trades on them may have moved, which is news like any other of the report's.
+    pub(in crate::analytics) fn invalidate_for_axis(&mut self) {
+        self[TicksAxis::Model].invalidate_for_axis();
+        self[TicksAxis::Backtest].report_behind = true;
+    }
+
+    /// The report moved ([`TicksState::mark_report_stale`]). The tapes on screen are read again on
+    /// request only (`tapes::load`).
+    pub(in crate::analytics) fn mark_report_stale(&mut self) {
+        self[TicksAxis::Model].mark_report_stale();
+        self[TicksAxis::Backtest].report_behind = true;
+    }
+}
+
+impl TicksState {
+    /// Start with an idle search and no scored variant.
+    pub(in crate::analytics) fn new(axis: TicksAxis) -> Self {
         Self {
+            axis,
             data: LoadState::default(),
             formula_identity: None,
             loaded_period: None,
@@ -969,6 +1023,7 @@ impl Default for TicksState {
             inputs: HashMap::new(),
             placeholders: HashMap::new(),
             locked: HashSet::new(),
+            ticked: (axis == TicksAxis::Backtest).then(HashSet::new),
             ranges: BTreeMap::new(),
             steps: String::new(),
             selected_field: None,
@@ -992,6 +1047,9 @@ impl Default for TicksState {
             sugg: SuggState::Idle,
             sugg_seq: 0,
             last_result: None,
+            last_checks: None,
+            last_lost: 0,
+            last_sample: None,
             last_search_elapsed: None,
             result_variant: Vec::new(),
             sugg_note: None,
@@ -1029,7 +1087,8 @@ impl Default for TicksState {
             judged_under: None,
             tape_rev: 0,
             tape_seq: 0,
-            trade: Default::default(),
+            trade: super::trade_pane::TradePane::new(axis),
+            tapes: Default::default(),
             plan: HashMap::new(),
             keys_sig: None,
             schema_reload: None,
@@ -1098,7 +1157,7 @@ impl TicksState {
         f64::from(pct) / 100.0
     }
 
-    /// Take the persisted settings of the axis (`WindowLayout::analytics_ticks`).
+    /// Take the persisted settings of the axis ([`TicksAxis::layout_slot`]).
     pub(in crate::analytics) fn restore(&mut self, saved: &moon_core::config::TicksAxisLayout) {
         self.iters = saved.iters.map(|n| n.to_string()).unwrap_or_default();
         // A layout written before the 70 % default holds the old 100 % for everyone: it is
@@ -1121,11 +1180,16 @@ impl TicksState {
             .map(|n| n.to_string())
             .unwrap_or_default();
         self.locked = saved.locked.iter().cloned().collect();
+        if let Some(ticked) = &saved.ticked {
+            self.ticked = Some(ticked.iter().cloned().collect());
+        }
         self.selected_field.clone_from(&saved.selected_field);
         self.trade.open = saved.trade_open;
         self.keep_corridor = !saved.allow_closer_corridor;
         self.screen_entry = !saved.exit_under_every_entry;
         self.manual_refresh = saved.manual_refresh;
+        self.tapes.restore_exchanges(saved.exchanges.as_ref());
+        self.tapes.restore_listings(&saved.listings);
         self.steps = saved
             .steps_per_param
             .map(|n| n.to_string())
@@ -1140,8 +1204,28 @@ impl TicksState {
         data.grid
             .iter()
             .flat_map(super::sections::GridSection::knobs)
-            .find(|knob| knob.key == key && super::grid::knob_ticks(knob, data.entry_modelled()))
+            .find(|knob| {
+                knob.key == key && super::grid::knob_ticks(self.axis, knob, data.entry_modelled())
+            })
             .map(|knob| knob.key)
+    }
+
+    /// Every parameter the axis can search: the model's own table, or on "Backtest" the knobs of
+    /// the grid the live schema laid out.
+    pub(super) fn params(&self) -> Vec<&'static TickParam> {
+        match self.axis {
+            TicksAxis::Model => TICK_PARAMS.iter().collect(),
+            TicksAxis::Backtest => self
+                .data
+                .data()
+                .map(|data| {
+                    data.grid
+                        .iter()
+                        .flat_map(super::sections::GridSection::knobs)
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
     }
 
     /// Only change the requested rows. Hidden fields keep their saved checkbox state.
@@ -1152,6 +1236,37 @@ impl TicksState {
             } else {
                 self.locked.insert(key.to_owned());
             }
+            if let Some(ticked) = &mut self.ticked {
+                if on {
+                    ticked.insert(key.to_owned());
+                } else {
+                    ticked.remove(key);
+                }
+            }
+        }
+    }
+
+    /// Give every field of the grid the user has not met yet its axis' own tick
+    /// ([`TicksAxis::ticked_by_default`]): the fields come with the schema of the scope's kind, so
+    /// there is no list to start from.
+    fn settle_ticks(&mut self) {
+        let (Some(ticked), Some(data)) = (&mut self.ticked, self.data.data()) else {
+            return;
+        };
+        for field in data
+            .grid
+            .iter()
+            .flat_map(super::sections::GridSection::knobs)
+        {
+            if self.locked.contains(field.key) || ticked.contains(field.key) {
+                continue;
+            }
+            let side = if self.axis.ticked_by_default(field) {
+                &mut *ticked
+            } else {
+                &mut self.locked
+            };
+            side.insert(field.key.to_owned());
         }
     }
 
@@ -1174,11 +1289,16 @@ impl TicksState {
     }
 
     /// The axis' settings as the layout persists them, the model's from their process-wide
-    /// store.
+    /// store. The model's and the shortest tail belong to "Entry/Exit" alone.
     pub(in crate::analytics::tuner) fn saved(&self) -> moon_core::config::TicksAxisLayout {
         let number = |text: &str| text.trim().parse::<u32>().ok();
         let mut locked: Vec<String> = self.locked.iter().cloned().collect();
         locked.sort();
+        let ticked = self.ticked.as_ref().map(|ticked| {
+            let mut ticked: Vec<String> = ticked.iter().cloned().collect();
+            ticked.sort();
+            ticked
+        });
         moon_core::config::TicksAxisLayout {
             iters: number(&self.iters),
             train: Some(self.train_pct as u32),
@@ -1189,15 +1309,18 @@ impl TicksState {
             dd_worse_pct: super::risk::typed_pct(&self.dd_worse_pct),
             wr_worse_pct: super::risk::typed_pct(&self.wr_worse_pct),
             locked,
+            ticked,
             selected_field: self.selected_field.clone(),
-            model: super::model_cfg::current(),
+            model: self.axis.settings(),
             trade_open: self.trade.open,
             allow_closer_corridor: !self.keep_corridor,
             exit_under_every_entry: !self.screen_entry,
-            min_tail_s: Some(super::tail::current_s()),
+            min_tail_s: (self.axis == TicksAxis::Model).then(super::tail::current_s),
             steps_per_param: number(&self.steps),
             ranges: self.ranges.clone(),
             manual_refresh: self.manual_refresh,
+            exchanges: self.tapes.saved_exchanges(),
+            listings: self.tapes.saved_listings(),
         }
     }
 
@@ -1255,9 +1378,13 @@ impl TicksState {
         // rows are published and judged (`write_scope_settled`).
         self.scope_rev = self.scope_rev.wrapping_add(1);
         self.trade.clear_selection();
+        self.tapes.invalidate();
         self.write_confirm = None;
-        // What the previous scope was behind on, and a search asked for over it, go with it.
-        self.report_behind = false;
+        // What the previous scope was behind on, and a search asked for over it, go with it. The
+        // tapes are read by the period and not by the strategies: only their own read catches up.
+        if self.axis == TicksAxis::Model {
+            self.report_behind = false;
+        }
         self.tape_behind = false;
         self.pending_search = None;
         // The new scope's load reads the strategies' values as they stand, whichever path it
@@ -1408,9 +1535,38 @@ impl TicksState {
     }
 
     /// The variant's changes over the base as `(key, value)` pairs, sorted — what Save writes
-    /// and what the KPI is computed for.
+    /// and what the KPI is computed for. The backtest runs every field a strategy has, so there
+    /// only those the scope's strategies do have: a value set for a strategy of another kind waits
+    /// in the column for one of its own.
     pub(in crate::analytics::tuner) fn variant_changes(&self) -> Vec<(String, String)> {
-        changes_of(&self.variant)
+        let mut changes = changes_of(&self.variant);
+        if self.axis == TicksAxis::Backtest
+            && let Some(data) = self.data.data()
+        {
+            let mut rows = (data.grid.iter())
+                .flat_map(|section| &section.rows)
+                .map(|row| row.key.as_str())
+                .peekable();
+            if rows.peek().is_some() {
+                let known: HashSet<&str> = rows.collect();
+                changes.retain(|(key, _)| known.contains(key.as_str()));
+            }
+        }
+        changes
+    }
+
+    /// Empty the variant column of the scope's changes; what waits for another strategy stays, a
+    /// threshold aside: it belongs to one formula ([`Self::capture_formula_identity`]).
+    pub(super) fn forget_changes(&mut self) {
+        if self.axis == TicksAxis::Model {
+            self.variant.clear();
+            return;
+        }
+        for (key, _) in self.variant_changes() {
+            self.variant.remove(&key);
+        }
+        self.variant
+            .retain(|key, _| moon_core::db::tuner::ticks::params::formula_slot(key).is_none());
     }
 
     /// The last search's answer while the variant column still is its point — a hand edit since
@@ -1419,6 +1575,36 @@ impl TicksState {
         self.last_result
             .as_ref()
             .filter(|_| self.variant_changes() == self.result_variant)
+    }
+
+    /// Take a finished search's answer with what it rests on, how many of the tapes it was over the
+    /// store let go meanwhile, and what those tapes were.
+    pub(super) fn land_result(
+        &mut self,
+        result: SearchResult,
+        checks: Option<moon_core::db::tuner::ticks::batch_search::Checks>,
+        lost: usize,
+        sample: Option<super::tapes::Sample>,
+    ) {
+        self.last_result = Some(result);
+        self.last_checks = checks;
+        self.last_lost = lost;
+        self.last_sample = sample;
+    }
+
+    /// Whether the last search's answer, while the variant column still is its point, was found on
+    /// other candles than its tapes have now.
+    pub(super) fn is_result_outdated(&self) -> bool {
+        self.current_result().is_some()
+            && (self.last_sample.as_ref()).is_some_and(|sample| self.tapes.is_outdated(sample))
+    }
+
+    /// What the last search's answer rests on, while the variant column still is its point.
+    pub(in crate::analytics::tuner) fn current_checks(
+        &self,
+    ) -> Option<&moon_core::db::tuner::ticks::batch_search::Checks> {
+        self.current_result()?;
+        self.last_checks.as_ref()
     }
 
     /// Whether the variant holds anything to write.
@@ -1522,11 +1708,18 @@ impl TicksState {
         self.rows_scope == Some(self.scope_rev) && self.judged_scope == Some(self.scope_rev)
     }
 
+    /// Whether what a search or a count runs over is there: the rows judged for the scope, and on
+    /// "Backtest" the tapes with the trades laid on them, which tell what a trade costs.
+    pub(in crate::analytics::tuner) fn sample_ready(&self) -> bool {
+        self.rows_judged_for_scope() && (self.axis == TicksAxis::Model || self.tapes.settled())
+    }
+
     /// Whether the rows in force are being judged afresh, so the warnings a write builds from
     /// them can miss what the re-replay has not reached: rows republished without a verdict
     /// under the current model (`judged_under`), or a tape stage still reading.
     pub(in crate::analytics::tuner) fn rows_unjudged(&self) -> bool {
-        self.judged_under.is_none() || self.tape_reading || self.station_recheck_pending
+        self.axis == TicksAxis::Model
+            && (self.judged_under.is_none() || self.tape_reading || self.station_recheck_pending)
     }
 
     /// The replayable rows while they are too few to search ([`search::sample_floor`]): the
@@ -1534,7 +1727,21 @@ impl TicksState {
     /// while nothing is loaded.
     pub(in crate::analytics::tuner) fn search_too_few(&self) -> Option<usize> {
         self.data.data()?;
-        self.population().readiness.too_few()
+        match self.axis {
+            TicksAxis::Model => self.population().readiness.too_few(),
+            TicksAxis::Backtest => {
+                let tapes = self.tapes.played();
+                search::sample_floor(tapes).is_err().then_some(tapes)
+            }
+        }
+    }
+
+    /// How many items a search has to learn on: the trades fit for it, or the tapes it is run over.
+    pub(in crate::analytics::tuner) fn sample(&self) -> usize {
+        match self.axis {
+            TicksAxis::Model => self.population().fit,
+            TicksAxis::Backtest => self.tapes.runs(),
+        }
     }
 
     /// Resolve display counts on one clock, reusing them across the whole render tree.
@@ -1761,6 +1968,7 @@ impl TicksState {
         let kpi = result.as_ref().map(|d| d.kpi.clone()).map_err(Clone::clone);
         self.kpi.apply_or_keep(kpi, keep_on_failure);
         self.data.apply_or_keep(result, keep_on_failure);
+        self.settle_ticks();
         if self.trade.selected.is_some() && self.data.data().is_none() {
             self.trade.clear_selection();
         }

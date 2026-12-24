@@ -408,3 +408,39 @@ fn trim_walk_memory_over_a_million_rows() {
         grown / ROWS as u64
     );
 }
+
+/// Every market's stretches, off both tables: spans that touch or overlap are one, a hole of a
+/// millisecond parts two, and an empty span is held ground like any other.
+#[test]
+fn coverage_joins_what_touches_across_both_tables() {
+    let conn = conn();
+    let (a, b) = (("x", "XALPHA"), ("y", "XALPHA"));
+    file(&conn, a, 0, 99, &ticks(0, 99, 10));
+    file(&conn, a, 100, 199, &[]);
+    file(&conn, a, 201, 300, &ticks(201, 300, 10));
+    file(&conn, b, 50, 60, &[]);
+    file_legacy(&conn, a, 301, 400, &ticks(301, 400, 10));
+    file_legacy(&conn, a, 250, 350, &[]);
+    file_legacy(&conn, ("a", "XBETA"), 7, 7, &[]);
+    let key = |(exchange, market): (&str, &str)| (exchange.to_string(), market.to_string());
+    let want = KeepMap::from([
+        (key(a), Coverage::from_spans([(0, 199), (201, 400)])),
+        (key(b), Coverage::one((50, 60))),
+        (key(("a", "XBETA")), Coverage::one((7, 7))),
+    ]);
+    assert_eq!(coverage(&conn).expect("read"), want);
+}
+
+/// The bounds come off the indexes: a page of the table itself is a row and its blob.
+#[test]
+fn coverage_reads_no_row() {
+    let conn = conn();
+    for table in Table::ALL {
+        for bound in ["from_ms", "to_ms"] {
+            let sql = format!("EXPLAIN QUERY PLAN {}", bounds_sql(table, bound));
+            let mut plan = conn.prepare(&sql).unwrap();
+            let plan: String = plan.query_row([], |row| row.get(3)).unwrap();
+            assert!(plan.contains("USING COVERING INDEX"), "{plan}");
+        }
+    }
+}

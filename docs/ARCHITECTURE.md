@@ -12,8 +12,14 @@ experimental migration plans.
 - `moon-report-model` — report row decoding, valuation, filtering and aggregation over supplied facts.
   `moon-core` owns SQLite reads and supplies offsets and rate sources.
 - `moon-tape-model` — trade replay, verification, and strategy fitting from caller-supplied market data.
-- `moon-market-record` — shared trade tape, quote and candle stores, public venue routes and a
-  headless recorder using caller-supplied paths and market types.
+- `moon-backtest` — Moonbot's closed `MoonBacktest` library: its signed download, one loaded build
+  per process, typed requests and replies, a strategy over whole stretches of stored tape
+  (`tuner::tapes`; `moon-core` lists them, `db::tuner::ticks::tapes`), and the check of the
+  library against real trades (`tuner::Backtest::trust`). The terminal alone links it; the station's static musl binary could
+  not load it.
+- `moon-market-record` — shared trade tape, quote and candle stores, public venue routes, a
+  headless recorder using caller-supplied paths and market types, and stretches of tape as files
+  (`share`, below).
 - `moon-strategy-ops` — strategy-set planning, MoonProto submissions, snapshot transfer, and cross-core copies.
 - `moon-app` — GUI-free app rules: the Detects feed's admission rule (`moon_app::detects`) and
   manual trading (`moon_app::manual_trading` — order sizing and terms, exits, per-order stops,
@@ -596,6 +602,90 @@ field keys) and its single-field search target in `analytics_ticks.selected_fiel
 survive restarts. A group toggle affects only its available fields. The single-field action
 uses the saved key only when the current grid and entry method support it.
 
+The Backtest tuner (`analytics/tuner/ticks/tapes`) runs the selected strategies over the recorded
+tapes with Moonbot's library, kept in `<data_dir>/backtest/<build>/`. A tape is an unbroken stretch
+of a market's stored prints; the report's trades on it are its badges and decide nothing. The
+parameters, V1, the ranges, the search and the write are the ones of Entry/Exit, over a second state
+(`PerAxis<TicksState>`, `analytics_backtest`); the list, the figures and the reads are its own.
+
+- Nothing is downloaded until the user presses Install on the page. An installed library is
+  checked for a newer build at the start and every six hours; one that is found is loaded by the
+  next start, a loaded library is never replaced. The page lists the tape that is on disk and
+  downloads none.
+- "Download 5m" (`tapes::fives`) is the one thing it asks of an exchange, at the user's press: the
+  candles the checked tapes lack, through the charts' own top-up (`kline_fill`) with its share of
+  each exchange's limit. What cannot be had is told by its reason, and a stop keeps what has come.
+  A coin that came to Binance or Bybit less than 25 hours before a tape lacks nothing: the same
+  press asks for the 90 daily bars before its first candle, and where there are none the moment of
+  the listing is kept (`analytics_backtest.listings`) and shown in place of the share.
+- The tapes (`tapes::load`) and the selected strategies are two reads that know nothing of each
+  other. The rows appear off the store's indexes, their badges when the report has been read. A
+  report that moves reloads neither: the page offers a refresh.
+- The list is a tree (`tapes::tree`): a coin of an exchange, and in it its stretches inside the
+  period of the header. The calculation knows nothing of it. After a count the stretches nobody
+  entered on are hidden, and stay checked and played. A highlight is apart from the boxes: a box says
+  "is played", the highlighted rows are what an action takes (`TapesState::meant`).
+- The list is of the selected strategies' exchanges; with none selected, of those the cores in the
+  window's filter are on; with neither, of every one (`TapesState::own`). Exchanges ticked by hand are
+  kept in the layout together with the ones the list was of then (`analytics_backtest.exchanges`),
+  and are in force while it is of the same ones, or while neither a strategy nor a core is picked: a
+  tick made beside one core is no word on a core of another exchange. It waits there and under a
+  saved set until another tick replaces it or "All" is pressed.
+- A set (`tapes::sets`, `moon_core::db::backtest_sets`) never moves the period. A condition
+  (exchanges, kinds, coins) fills up by itself; a collection is a list of stretches, each of which may
+  be a part of a tape: the strategy trades in the part (`TapeTask::trade`) and is run up to it over
+  what the tape holds before. The page reads the period's list once (`TapesState::base`), and a set
+  is a view of it.
+- A list the filters emptied offers a reset only where one brings rows back
+  (`TapesState::reset_filter`); a strategy whose exchange has no tape in the period is told so.
+- Tapes leave and come in as files (`tapes::files` over `moon_core::market::share`): highlighted rows,
+  a set or a cut are written as a `.bin` or a `.zip`, and files come in by the button, a drop or
+  Ctrl+V. A look writes nothing; the dialog (`files::insert`) then asks once per group of
+  alike files what they do not say themselves, the exchange and the clock, with the library's guess
+  marked as one. Prints and candles that are already stored are not written twice. What the put
+  returns holds the store's cleaning off, and is dropped only when the collection names the tapes;
+  where the asked one cannot be written they go into a new one, and the line says so. A condition is
+  written only off a list that is read (`TapesState::rule_stretches`).
+- A cut (`tapes::pane::cut`) is marked in a mode of its own, on the chart or on the strip under it,
+  so a plain drag and the wheel keep moving the chart and Shift keeps the ruler. It takes only what
+  the store holds inside it: over a gap it is several stretches.
+- "All+" and the candles' column ask `moon_backtest::tuner::history::lacking_candles`, which reads
+  the rows a run is given: 300 closed five-minute candles of the coin before the tape, and BTC's
+  before and along it.
+- Nothing is run until Count is pressed or a search leaves its answer in V1 (`count_found`); a count
+  that waits (`count_owed`) is of the set and V1, and starts once the list and the strategies are
+  read. The verdict of a search stands as one line of a steady height above the fields
+  (`is_verdict_pinned`), so typing a value moves nothing. An answer is kept by tape, strategy and settings
+  (`tapes::state::Cell`), so a press runs only what has none for the settings on screen; an answer
+  for other settings stays, pale. The tapes go to the library in pieces, and a stop keeps the
+  finished ones. Both columns of the figures are always over the same tapes.
+- The library fills an order by the quantities of the prints, so a tape is run in coins
+  (`moon_market_record::units`), and on Binance COIN-M in contracts. What a contract is worth is
+  told by a connected core of the exchange, and for a Gate coin no core lists by the market's own
+  tapes (`tapes::worth_of`), once per market of a run. A tape nobody can size is refused
+  (`Missing::ContractSize`), never run on a guess; the exchanges that count coins need no core.
+- A run waits its turn for the prints and the candles (`trade_replay::held_waiting`,
+  `KlineCache::read_range_waiting`), so a refusal means a store that cannot be read or a tape that is
+  gone, never a busy one.
+- The store may let tapes go under the page: the cleaning of a start, and a store at its size limit
+  with every new tape. `trade_cache::cleanings` counts it and `let_go_since` tells which rows went, so
+  the page reads its list again only for a tape that is on it, and not more often than every five
+  minutes. A count that was whole, was under way or found itself behind follows once
+  (`TapesState::count_owed`), off the answers there are; one the user stopped does not. A search the
+  store took tapes from says how many and advises nothing (`Unchecked::Lost`).
+- After the figures, the strategies' own trades that lie whole on the counted tapes are run under the
+  settings of their day: the line of trust. It holds nothing back.
+- The library runs on threads of its own, so no worker of the tuner's pool waits on it.
+- `analytics_backtest.ticked` lists the ticked fields beside the unticked ones in `locked`: this
+  axis ticks only what Entry/Exit searches and the fields of the strategy's kind, and a field in
+  neither list takes that default.
+
+A search on either tape axis and a count read no report and are not counted among the report reads
+(`ReadLane::reads_reports`): other pages load while they run, and a reload of the table they run over
+waits for their end.
+A V1 value of a field the selected strategies do not have stays in the column, but is neither run
+nor saved (`TicksState::variant_changes`).
+
 `ReportPanel` is a lightweight GPUI entity: its SQLite connection/schema, core list, columns, and
 saved display preferences load on the background executor and publish only into a still-live panel.
 Independent revision counters prevent a late result from replacing a value the user changed and
@@ -849,6 +939,57 @@ market, never its display caption. Its core is the only source of past prints wi
 48-hour archive retention, shared by recorder catch-up and trade replay. Coverage beyond
 that retention is final and is never retried.
 
+### Stretches of tape as files (`moon_market_record::share`)
+
+One stretch is written as a Moonbot `.bin`, several as a `.zip` of them; both are read back, whoever
+made them. Three calls, all of them off the UI thread:
+
+- `save` — the store's prints of a stretch, in coins (`fetch::venue_caps::TickValue` turns the
+  contracts some public routes report), with the recorded mark price. A stretch the store does not
+  hold whole is named and left out. A `.zip` carries `tapes.json` too, which says what each file is,
+  and the candles a run reads around its tapes, once for an exchange.
+- `look` — what is inside given files, without writing. A bare `.bin` names neither its exchange nor
+  the clock its times are on, so both come as known, guessed or unknown; a file the terminal wrote
+  says them itself, in a record after the last field, with a checksum.
+- `put` — the only way in. It takes the user's answers, holds every file against the terminal's own
+  prints and candles (`share/fit.rs`: a tape on a wrong clock is refused, with the clock that fits),
+  weighs what is missing against the room under the store's ceiling, and refuses the whole of it
+  rather than let the ceiling drop an older tape. Then a stretch at a time: the parts the store does
+  not cover (`TileSource::File`), in one transaction, and the candles it has no row for. Its answer
+  lists the stretches as they now stand and holds the store's cleaning off (`TradeCache::hold_cleaning`)
+  for as long as it is kept: the collection made of them is saved first, the answer let go of after.
+
+What a file covers is the stretch it states, or, of a file that states none, from its first print to
+the last millisecond before its last, less any silence nobody can vouch for. The five-second buckets
+Moonbot folds old prints into are no cover. The layout of a `.bin` is in `share/bin.rs`, that of the
+archive in `share/pack.rs`.
+
+### What the cleaning of the market stores leaves
+
+Prints (`trades.sqlite`) are kept for years, candles (`klines.sqlite`) by retention: 30 days for
+minutes, 15 for both five-minute kinds. The stores spare what is needed themselves, whoever asks them
+to delete; `moon_core::market::keep` is where the terminal tells them what that is.
+
+- **A saved collection keeps its prints.** `keep::saved_stretches` names every stretch of every
+  collection, and the cache's worker asks it at the moment it deletes: in the start's cleaning
+  around report trades, which cuts to the union of both, and under the size ceiling, which walks past
+  a collection's rows to the next oldest. With nothing else left the ceiling is not met, and the log
+  says so. A list that cannot be read stops the deletion and not the store. The collections are the
+  Backtest page's (`db::backtest_sets`).
+- **Prints first, their collection a moment later** is an insertion's order, and in between nothing
+  claims them. It holds the cleaning off for that time (`TradeCache::hold_cleaning`): taken before the
+  insertion asks what is already held, dropped once the collection is saved.
+- **Where prints are held, the candles a run over them reads are held too**, whether the tape is
+  there for a trade or for a collection: the coin's minutes and five-minute candles, the core's ring
+  among them, and BTC's on the same exchange, from 25 hours and 10 minutes before the stretch through
+  its end. The prune at the cache's opening asks for the stretches (`keep::TAPES_HELD`) and reads them
+  off the prints' own index, with no core connected and past the worker of that file. It runs before
+  the same start's cleaning of the prints, so the candles of a tape that goes now go one start later.
+  Tapes that cannot be read spare every candle of those kinds in that start.
+- **And the prices recorded over them** (`market_prices.sqlite`), which a run takes for the ticker the
+  core's stops watch. A terminal's file has no age limit; the disk reserve is all that deletes from it,
+  and it passes by every segment over a held tape and, beside tapes, by the last two days.
+
 ### The order-trace archive (`order_traces.sqlite`)
 
 The core serves traces of closed trades on `request_traces(ReportUID)` from an archive
@@ -902,6 +1043,19 @@ incomplete so the chart uses the report average.
 
 Storage groups these orders with traces for counting and deletion. The two archives have
 independent daily `VACUUM INTO` backups with the same seven UTC-noon slots.
+
+### The Backtest page's saved sets (`backtest_sets.sqlite`)
+
+A WAL database of its own (schema_version 1): `sets` holds a name and, for a condition, its rule as
+JSON; `stretches` holds what the collections point at, by set, exchange, market and first moment. The
+prints and the candles stay once in the common stores. Adding to a collection is a union: what it
+holds is not added again, and what overlaps or touches becomes one stretch. A deleted set is hidden
+until the next start and can be brought back until then.
+
+What cleans the tapes and the candles must leave alone everything `backtest_sets::stretches()`
+answers, each stretch from ten minutes before its start. It errs where the sets cannot be read, and
+an error is never "nothing is held". The database is backed up in the seven UTC-noon slots of the
+other archives.
 
 ### The core's saved trade chart (Moonbot core 7.73 N12)
 
@@ -967,7 +1121,7 @@ station builds its clients without the periodic list and records nothing).
 - **Segments** (`store.rs`, `codec.rs`): one row per stretch the lists vouch for, flushed every
   30 seconds; a gap ends a segment, and the file holds nothing across it. Values are `f64` as sent.
   Retention follows the tape's settings: a station drops what is past its tape's age, either host
-  drops the oldest end first only at the disk reserve, and emulator trades are recorded only while
+  drops the oldest end first only at the disk reserve (a terminal around what its tapes need), and emulator trades are recorded only while
   the tape records them. When the emulator or tuner-only switch narrows, the station's tape
   retention hands its keep map to the recorder on every whole pass, and the price history of the trades the tape
   drops goes too.

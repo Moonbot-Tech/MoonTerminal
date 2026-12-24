@@ -300,6 +300,45 @@ fn concurrent_eviction_keeps_the_answer_whole() {
     assert!(raced.settled);
 }
 
+/// A tape past either ceiling of the shared store is answered whole, asked cold and asked again
+/// with only its tail still held; the shared store itself keeps to its ceilings.
+#[test]
+fn a_tape_past_the_store_ceilings_is_answered_whole() {
+    use super::super::super::tick_tiles::{TILE_STORE_MAX_TICKS, TILE_STORE_MAX_TILES};
+    let many_prints = (3, TILE_STORE_MAX_TICKS as i64 / 2);
+    let many_pieces = (TILE_STORE_MAX_TILES as i64 + 40, 2);
+    for (pieces, prints) in [many_prints, many_pieces] {
+        let tiles = Mutex::new(TickTileStore::default());
+        let key: TileKey = ("VENUE_A".into(), "XLAMBDA".into());
+        let disk = |from: i64, to: i64| {
+            let rows = (0..pieces).map(|at| (at * prints, at * prints + prints - 1));
+            let asked = rows.filter(|row| row.1 >= from && row.0 <= to);
+            Some(
+                asked
+                    .map(|(from_ms, to_ms)| trade_cache::StoredSpan {
+                        ticks: (from_ms..=to_ms)
+                            .map(|time| span(time, time).ticks[0])
+                            .collect(),
+                        ..span(from_ms, to_ms)
+                    })
+                    .collect(),
+            )
+        };
+        let whole = (0, pieces * prints - 1);
+        for _ in 0..2 {
+            let focus = Coverage::one(whole);
+            let value = venue_caps::TickValue::Base;
+            let answer = answer_with(&tiles, &key, &focus, value, || 1, disk);
+            assert_eq!(answer.covered, focus);
+            let times = answer.ticks.iter().map(|tick| tick.time_ms as i64);
+            assert!(times.eq(whole.0..=whole.1), "every print once, in order");
+            let shared = lock_tiles(&tiles).read(&key, whole.0, whole.1).len();
+            let ceiling = TILE_STORE_MAX_TICKS.min(TILE_STORE_MAX_TILES * prints as usize);
+            assert_eq!(shared, ceiling);
+        }
+    }
+}
+
 /// A tape with the core's coins beside the exchange's contracts reads in one unit, and its band is
 /// the turnover of both. With the contract's size unknown the bars take the whole band: a slot for
 /// the core's part alone would show the rest as untraded.

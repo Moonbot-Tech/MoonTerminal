@@ -3,9 +3,9 @@
 use std::sync::OnceLock;
 
 pub use moon_market_record::store::trade::{
-    Compact, CompactFail, FilingChanges, Inventory, KeepMap, StoredSpan, TRADES_MAX_MB, TapeFile,
-    TradeCache, TrimReport, decode_prints, encode_prints, filed_since, filing_changes_since,
-    station_filing_revision,
+    CleaningHold, Compact, CompactFail, FilingChanges, Inventory, KeepMap, StoredSpan,
+    TRADES_MAX_MB, TapeFile, TradeCache, TrimReport, cleanings, decode_prints, encode_prints,
+    filed_since, filing_changes_since, join_stretches, let_go_since, station_filing_revision,
 };
 pub(super) use moon_market_record::store::trade::{market_revision, note_filed};
 
@@ -17,7 +17,7 @@ pub fn handle() -> Option<TradeCache> {
     CACHE
         .get_or_init(|| {
             let path = crate::config::paths::trades_db_path();
-            TradeCache::open(path.clone())
+            TradeCache::open_sparing(path.clone(), crate::market::keep::saved_stretches)
                 .inspect_err(|error| {
                     log::warn!("trade cache startup failed {}: {error}", path.display())
                 })

@@ -160,6 +160,8 @@ pub struct StratColsByMode {
     /// value here: `None` is "never chosen" and the UI substitutes the axis default, while a
     /// saved `Some(0)` is the deliberate all-hidden mask the other three slots also allow.
     pub ticks: Option<u16>,
+    /// The "Backtest" axis, absent the same way in a file saved before it.
+    pub backtest: Option<u16>,
 }
 
 impl Default for StratColsByMode {
@@ -171,6 +173,7 @@ impl Default for StratColsByMode {
             coins: 0,
             time: 0,
             ticks: None,
+            backtest: None,
         }
     }
 }

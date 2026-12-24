@@ -17,6 +17,7 @@
 //! connection (WAL).
 
 pub mod analytics;
+pub mod backtest_sets;
 pub mod coin_lists;
 mod core_names;
 mod dates;

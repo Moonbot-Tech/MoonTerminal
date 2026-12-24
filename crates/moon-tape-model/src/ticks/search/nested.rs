@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use super::screen::{Screen, Screened};
-use super::{Point, Walked, better_score, coupled, descend};
+use super::{Evaluate, Hinted, Point, Walked, better_score, coupled, descend};
 use crate::metrics::Tally;
 use crate::threshold_search::SearchHandle;
 use crate::ticks::params::TickParam;
@@ -115,8 +115,8 @@ pub(super) struct Nested<'a, 'c> {
 pub(super) fn descend_nested(
     point: Point,
     nested: &Nested<'_, '_>,
-    inner: &(dyn Fn(&Point) -> Option<Tally> + Sync),
-    outer: &(dyn Fn(&Point) -> Option<Tally> + Sync),
+    inner: &(dyn Evaluate + Sync),
+    outer: &(dyn Evaluate + Sync),
 ) -> Option<Walked> {
     let is_exit = |key: &str| nested.exit.iter().any(|f| f.key == key);
     let (exit, entry): (Point, Point) = point.into_iter().partition(|(key, _)| is_exit(key));
@@ -135,6 +135,16 @@ pub(super) fn descend_nested(
             *stands.lock().unwrap_or_else(PoisonError::into_inner) = entry.clone();
         }
     };
+    // An entry point under the exit of the best entry point so far.
+    let under_warm = |entry: &Point| -> Point {
+        let mut full = warm
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .1
+            .clone();
+        full.extend(entry.iter().map(|(k, v)| (*k, v.clone())));
+        full
+    };
     let score_entry = |entry: &Point| -> Option<Tally> {
         if (nested.refused)(entry) {
             return None;
@@ -144,12 +154,7 @@ pub(super) fn descend_nested(
         if let Some((score, _)) = cache.get(&key) {
             return score;
         }
-        let mut start = warm
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .1
-            .clone();
-        start.extend(entry.iter().map(|(k, v)| (*k, v.clone())));
+        let start = under_warm(entry);
         // A stop inside reads here as a refused point; the outer descent notices the stop at its
         // next field and answers nothing.
         let walked = descend(
@@ -169,7 +174,7 @@ pub(super) fn descend_nested(
         nested.handle.record_point();
         // The entry is ranked by the whole point the exit descent stopped on, read the outer way:
         // the inner score is a walk's, not a result.
-        let score = outer(&walked.point);
+        let score = outer.score(&walked.point);
         let found: Point = walked
             .point
             .into_iter()
@@ -195,15 +200,23 @@ pub(super) fn descend_nested(
         if (nested.refused)(entry) || cache.get(&key_of(entry)).is_some() || unmoved() {
             return Screened::Skip;
         }
-        let mut start = warm
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .1
-            .clone();
-        start.extend(entry.iter().map(|(k, v)| (*k, v.clone())));
-        Screened::Scored(outer(&start))
+        Screened::Scored(outer.score(&under_warm(entry)))
     };
     let screen: Option<&Screen<'_>> = nested.screen.then_some(&quick_entry);
+    // The entry points a step of the outer descent asks for are read under the exit found so far,
+    // by the screen and as the start of each one's own exit descent.
+    let score_entry = Hinted {
+        score: score_entry,
+        ahead: |groups: &mut dyn Iterator<Item = Vec<Point>>| {
+            outer.ahead(&mut groups.map(|entries| {
+                entries
+                    .iter()
+                    .filter(|entry| cache.get(&key_of(entry)).is_none())
+                    .map(under_warm)
+                    .collect()
+            }));
+        },
+    };
     let walked = descend(
         entry,
         nested.grids,

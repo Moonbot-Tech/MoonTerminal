@@ -56,9 +56,9 @@ fn cfg_input_id(kind: TunerKind, which: CfgInput) -> &'static str {
         (TunerKind::Coins, CfgInput::Restarts) => "c-cfg-it",
         (TunerKind::Coins, CfgInput::MinTrades) => "c-cfg-mn",
         (TunerKind::Coins, CfgInput::Seed) => "c-cfg-seed",
-        (TunerKind::Ticks, CfgInput::Restarts) => "x-cfg-it",
-        (TunerKind::Ticks, CfgInput::MinTrades) => "x-cfg-mn",
-        (TunerKind::Ticks, CfgInput::Seed) => "x-cfg-seed",
+        (TunerKind::Ticks(_), CfgInput::Restarts) => "x-cfg-it",
+        (TunerKind::Ticks(_), CfgInput::MinTrades) => "x-cfg-mn",
+        (TunerKind::Ticks(_), CfgInput::Seed) => "x-cfg-seed",
     }
 }
 
@@ -139,7 +139,7 @@ pub(super) fn toolbar_el(
         TunerKind::Filter => "f",
         TunerKind::Time => "t",
         TunerKind::Coins => "c",
-        TunerKind::Ticks => "x",
+        TunerKind::Ticks(_) => "x",
     };
     let mut header = h_flex()
         .w_full()
@@ -382,7 +382,7 @@ impl AnalyticsView {
                 // the coin table's "changed" badge and its Revert button read.
                 TunerKind::Coins => self.coins.has_changes(),
                 // Entry/Exit supplies its guarded callbacks through parameters_header.
-                TunerKind::Ticks => false,
+                TunerKind::Ticks(_) => false,
             },
         });
         let view = cx.entity();
@@ -396,7 +396,7 @@ impl AnalyticsView {
                             TunerKind::Filter => this.open_copy_dialog(window, cx),
                             TunerKind::Time => this.time_open_copy_dialog(window, cx),
                             TunerKind::Coins => this.coins_open_copy_dialog(window, cx),
-                            TunerKind::Ticks => {} // Entry/Exit supplies its own inline-consent callbacks.
+                            TunerKind::Ticks(_) => {} // The tape-replay axes supply their own inline-consent callbacks.
                         }
                         cx.notify();
                     });
@@ -408,7 +408,7 @@ impl AnalyticsView {
                         TunerKind::Filter => this.open_save_dialog(cx),
                         TunerKind::Time => this.time_open_save_dialog(cx),
                         TunerKind::Coins => this.coins_open_save_dialog(cx),
-                        TunerKind::Ticks => {} // Entry/Exit supplies its own inline-consent callbacks.
+                        TunerKind::Ticks(_) => {} // The tape-replay axes supply their own inline-consent callbacks.
                     }
                     cx.notify();
                 });
@@ -422,7 +422,7 @@ impl AnalyticsView {
         let (id, checked) = match kind {
             TunerKind::Filter => ("tun-round-f", self.tuner.round_results),
             TunerKind::Time => ("tun-round-t", self.time_tuner.round_results),
-            TunerKind::Coins | TunerKind::Ticks => return div().into_any_element(),
+            TunerKind::Coins | TunerKind::Ticks(_) => return div().into_any_element(),
         };
         let view = cx.entity();
         div()
@@ -442,7 +442,7 @@ impl AnalyticsView {
                                     this.time_tuner.round_results = *on;
                                     this.time_tuner.invalidate_suggest();
                                 }
-                                TunerKind::Coins | TunerKind::Ticks => {}
+                                TunerKind::Coins | TunerKind::Ticks(_) => {}
                             }
                             cx.notify();
                         });
@@ -469,7 +469,7 @@ impl AnalyticsView {
             // The coin axis does not draw this row yet — its own controls arrive with the
             // selection metrics. Answering here keeps the match exhaustive rather than letting a
             // fourth axis compile into a silent default.
-            TunerKind::Ticks => self.ticks_config_row(p, window, cx),
+            TunerKind::Ticks(axis) => self.ticks_config_row(axis, p, window, cx),
             TunerKind::Coins => div().into_any_element(),
         }
     }
@@ -988,7 +988,7 @@ impl AnalyticsView {
         let cached = match kind {
             TunerKind::Filter => self.tuner.inputs.get(id),
             TunerKind::Time => self.time_tuner.inputs.get(id),
-            TunerKind::Ticks => self.ticks.inputs.get(id),
+            TunerKind::Ticks(axis) => self.ticks[axis].inputs.get(id),
             TunerKind::Coins => None,
         };
         if let Some(state) = cached.cloned() {
@@ -1004,9 +1004,9 @@ impl AnalyticsView {
             (TunerKind::Filter, CfgInput::Seed) => self.tuner.seed.clone(),
             (TunerKind::Filter, CfgInput::Restarts) => self.tuner.iters.clone(),
             (TunerKind::Time, CfgInput::MinTrades) => self.time_tuner.min_trades.clone(),
-            (TunerKind::Ticks, CfgInput::Restarts) => self.ticks.iters.clone(),
-            (TunerKind::Ticks, CfgInput::MinTrades) => self.ticks.min_trades.clone(),
-            (TunerKind::Ticks, CfgInput::Seed) => self.ticks.seed.clone(),
+            (TunerKind::Ticks(axis), CfgInput::Restarts) => self.ticks[axis].iters.clone(),
+            (TunerKind::Ticks(axis), CfgInput::MinTrades) => self.ticks[axis].min_trades.clone(),
+            (TunerKind::Ticks(axis), CfgInput::Seed) => self.ticks[axis].seed.clone(),
             // The time row draws only the minimum-trades box and the coin axis no row at all,
             // so neither has a value for the rest.
             (TunerKind::Time, _) | (TunerKind::Coins, _) => String::new(),
@@ -1062,16 +1062,16 @@ impl AnalyticsView {
                         (TunerKind::Time, CfgInput::MinTrades) => {
                             this.time_tuner.set_min_trades(value);
                         }
-                        (TunerKind::Ticks, CfgInput::Restarts) => {
-                            this.ticks.iters = value;
-                            this.persist_ticks_settings(cx);
+                        (TunerKind::Ticks(axis), CfgInput::Restarts) => {
+                            this.ticks[axis].iters = value;
+                            this.persist_axis_settings(axis, cx);
                         }
-                        (TunerKind::Ticks, CfgInput::MinTrades) => {
-                            this.ticks.min_trades = value;
+                        (TunerKind::Ticks(axis), CfgInput::MinTrades) => {
+                            this.ticks[axis].min_trades = value;
                         }
-                        (TunerKind::Ticks, CfgInput::Seed) => {
-                            this.ticks.seed = value;
-                            this.persist_ticks_settings(cx);
+                        (TunerKind::Ticks(axis), CfgInput::Seed) => {
+                            this.ticks[axis].seed = value;
+                            this.persist_axis_settings(axis, cx);
                         }
                         (TunerKind::Time, _) | (TunerKind::Coins, _) => {}
                     }
@@ -1085,7 +1085,9 @@ impl AnalyticsView {
         match kind {
             TunerKind::Filter => self.tuner.inputs.insert(id.to_string(), state.clone()),
             TunerKind::Time => self.time_tuner.inputs.insert(id.to_string(), state.clone()),
-            TunerKind::Ticks => self.ticks.inputs.insert(id.to_string(), state.clone()),
+            TunerKind::Ticks(axis) => self.ticks[axis]
+                .inputs
+                .insert(id.to_string(), state.clone()),
             TunerKind::Coins => None,
         };
         state
@@ -1098,7 +1100,7 @@ impl AnalyticsView {
         match kind {
             TunerKind::Filter => self.tuner.inputs.remove(id),
             TunerKind::Time => self.time_tuner.inputs.remove(id),
-            TunerKind::Ticks => self.ticks.inputs.remove(id),
+            TunerKind::Ticks(axis) => self.ticks[axis].inputs.remove(id),
             TunerKind::Coins => None,
         };
     }

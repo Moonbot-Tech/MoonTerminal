@@ -3,7 +3,8 @@
 use super::*;
 
 /// One replay result, retaining its simulated close for chronological risk aggregation.
-pub(super) struct ReplayedDeal {
+#[derive(Clone, Debug, Default)]
+pub struct ReplayedDeal {
     /// The variant lacks the inputs needed to judge this deal's take or SellLevel history.
     pub(super) unjudged: bool,
     /// Closed result in the scope's metric and the entry spend.
@@ -14,6 +15,83 @@ pub(super) struct ReplayedDeal {
     pub(super) at_tape_end: Option<f64>,
     /// Simulated exit time; stable sorting preserves input order for equal times.
     pub(super) exit_ms: Option<i64>,
+}
+
+impl ReplayedDeal {
+    /// The variant bought nothing.
+    pub fn not_entered() -> Self {
+        Self::default()
+    }
+
+    /// Bought and closed.
+    ///
+    /// Args:
+    ///     value: The result in the scope's metric, net of cost.
+    ///     spent: The entry size, as `Deal::spent` holds it.
+    ///     exit_ms: When it was over, Unix ms.
+    pub fn closed(value: f64, spent: f64, exit_ms: i64) -> Self {
+        Self {
+            result: Some((value, spent)),
+            exit_ms: Some(exit_ms),
+            ..Self::default()
+        }
+    }
+
+    /// Bought and still open where the tape ends, with what it would make closed there.
+    pub fn open(at_tape_end: Option<f64>) -> Self {
+        Self {
+            left_open: true,
+            at_tape_end,
+            ..Self::default()
+        }
+    }
+
+    /// No answer for this deal: the variant is refused rather than scored without it.
+    pub fn failed() -> Self {
+        Self {
+            unjudged: true,
+            ..Self::default()
+        }
+    }
+
+    /// What an outcome on `deal` comes to: the one reading a model's replay and an outside
+    /// engine's run share, so that both are counted alike.
+    pub fn of(deal: &PreparedDeal, outcome: &Outcome) -> Self {
+        Self {
+            unjudged: outcome_unjudged(outcome),
+            result: outcome
+                .profit_metric(&deal.deal)
+                .map(|value| (value, deal.deal.spent)),
+            left_open: outcome.left_open(),
+            at_tape_end: outcome.open_metric_at_tape_end(&deal.deal, &deal.ticks),
+            exit_ms: outcome.exit.map(|exit| exit.t_ms),
+        }
+    }
+
+    /// Whether there is no answer for the deal.
+    pub(in crate::ticks) fn is_failed(&self) -> bool {
+        self.unjudged
+    }
+
+    /// Whether the deal was bought and left open.
+    pub(in crate::ticks) fn is_open(&self) -> bool {
+        self.left_open
+    }
+
+    /// Whether the deal was bought and closed.
+    pub(in crate::ticks) fn is_closed(&self) -> bool {
+        self.result.is_some()
+    }
+
+    /// Whether the deal was bought and has no result: left open, or without an answer.
+    pub(in crate::ticks) fn is_unknown(&self) -> bool {
+        self.unjudged || self.left_open
+    }
+
+    /// The closed result in the scope's metric; zero where the variant made no trade.
+    pub(in crate::ticks) fn made(&self) -> f64 {
+        self.result.map_or(0.0, |(profit, _)| profit)
+    }
 }
 
 /// Every deal's result under one point, in order — `(result, spent)`, the result in the scope's
@@ -41,29 +119,13 @@ pub(super) fn results(
         .map(|((i, d), &base)| {
             let (entry, exit) = &params[base];
             if take_unknown(&d.deal, exit) {
-                return ReplayedDeal {
-                    unjudged: true,
-                    result: None,
-                    left_open: false,
-                    at_tape_end: None,
-                    exit_ms: None,
-                };
+                return ReplayedDeal::failed();
             }
             let outcome = super::super::custom_ema::with_series_tape(&d.ticks, || match fills {
                 Some(fills) => simulate_from(&d.deal, &d.ticks, fills[i], exit),
                 None => simulate(&d.deal, &d.ticks, entry, exit, d.entry_line.as_deref()),
             });
-            let result = outcome
-                .profit_metric(&d.deal)
-                .map(|value| (value, d.deal.spent));
-            let at_tape_end = outcome.open_metric_at_tape_end(&d.deal, &d.ticks);
-            ReplayedDeal {
-                unjudged: outcome_unjudged(&outcome),
-                result,
-                left_open: outcome.left_open(),
-                at_tape_end,
-                exit_ms: outcome.exit.map(|exit| exit.t_ms),
-            }
+            ReplayedDeal::of(d, &outcome)
         })
         .collect()
 }
@@ -147,9 +209,13 @@ pub(super) fn score(
     of_deal: &[usize],
     params: &[(EntryParams, ExitParams)],
 ) -> VariantScore {
+    fold(results(deals, of_deal, params, None))
+}
+
+/// Per-deal results as one score, the trades in simulated close order.
+pub fn fold(mut replayed: Vec<ReplayedDeal>) -> VariantScore {
     // Only the fold changes order: per-deal callers retain their input indices.
     let mut score = VariantScore::default();
-    let mut replayed = results(deals, of_deal, params, None);
     replayed.retain(|deal| {
         if deal.unjudged {
             score.unjudged += 1;
@@ -178,16 +244,12 @@ pub(super) struct CorridorGuard {
 }
 
 impl CorridorGuard {
-    pub(super) fn of(deals: &[PreparedDeal]) -> Self {
+    pub(super) fn of<D: SampleItem>(deals: &[D]) -> Self {
         Self {
-            deals: deals
-                .iter()
-                .enumerate()
-                .filter_map(|(i, d)| match &d.deal.own_entry {
-                    Some(EntryParams::MoonShot(own)) => {
-                        Some((i, own.clone(), d.deal.entry_deltas()))
-                    }
-                    _ => None,
+            deals: (deals.iter().enumerate())
+                .filter_map(|(i, d)| {
+                    let (own, deltas) = d.own_corridor()?;
+                    Some((i, own, deltas))
                 })
                 .collect(),
         }
@@ -350,7 +412,7 @@ pub(super) fn drop_passengers(
     point: Point,
     score: Option<Tally>,
     pinned: &Point,
-    evaluate: &dyn Fn(&Point) -> Option<Tally>,
+    evaluate: &dyn Evaluate,
     min_n: i64,
     cancelled: &dyn Fn() -> bool,
 ) -> (Point, Option<Tally>) {
@@ -364,13 +426,18 @@ pub(super) fn drop_passengers(
         .collect();
     keys.sort_unstable();
     let (mut point, mut score) = (point, score);
-    for key in keys {
+    let less = |point: &Point, key: &str| {
+        let mut without = point.clone();
+        without.remove(key);
+        without
+    };
+    for (at, key) in keys.iter().enumerate() {
         if cancelled() {
             break;
         }
-        let mut without = point.clone();
-        without.remove(key);
-        let trial = evaluate(&without);
+        evaluate.ahead(&mut keys[at..].iter().map(|key| vec![less(&point, key)]));
+        let without = less(&point, key);
+        let trial = evaluate.score(&without);
         let same_trades = matches!((&score, &trial), (Some(a), Some(b)) if a.n == b.n);
         let drop = better_score(&trial, &score, min_n)
             || (same_trades && !better_score(&score, &trial, min_n));
@@ -405,27 +472,9 @@ pub fn train_len(closes: &[i64], train_frac: f64) -> usize {
 
 /// Training indices retained by the purged walk-forward embargo: no replay reads holdout prices.
 /// Without a holdout every chronological training deal stays; equality at the embargo is safe.
-pub fn purged_train(deals: &[PreparedDeal], train_n: usize) -> Vec<usize> {
-    let embargo = deals[train_n..].iter().map(holdout_start).min();
+pub fn purged_train<D: SampleItem>(deals: &[D], train_n: usize) -> Vec<usize> {
+    let embargo = deals[train_n..].iter().map(SampleItem::reads_from).min();
     (0..train_n)
-        .filter(|&i| embargo.is_none_or(|start| window_end(&deals[i]) <= start))
+        .filter(|&i| embargo.is_none_or(|start| deals[i].reads_to() <= start))
         .collect()
-}
-
-/// The furthest a training replay can read, including quiet held coverage past its close.
-fn window_end(deal: &PreparedDeal) -> i64 {
-    deal.deal.close_ms.saturating_add(deal.trail_ms.max(0)).max(
-        deal.ticks
-            .last()
-            .map_or(i64::MIN, |tick| tick.time_ms.ceil() as i64),
-    )
-}
-
-/// The earliest a holdout replay can trade or decide: its first print or delta evaluation start.
-/// Earlier look-back history (SellLevel bars) is deliberately not purged: it was known at decision time.
-fn holdout_start(deal: &PreparedDeal) -> i64 {
-    deal.ticks
-        .first()
-        .map_or(i64::MAX, |tick| tick.time_ms.floor() as i64)
-        .min(super::super::deltas::eval_span(&deal.deal).0)
 }

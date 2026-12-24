@@ -36,33 +36,49 @@ pub fn comparable(
 /// The sample's bases, their completion, and the sample less the deals the strategies as they
 /// stand leave open inside the tape or, under the corridor switch, come nearer than — the one cut
 /// both the search and the variant columns ([`comparable`]) make.
-pub(super) struct Cut<'a> {
+pub(in crate::ticks) struct Cut<'a, D = PreparedDeal> {
     /// The strategies of the whole sample, the dropped deals' among them.
-    pub(super) whole: Bases<'a>,
+    pub(in crate::ticks) whole: Bases<'a>,
     /// Where each number field starts on its grid ([`deps::dependents_of`]).
-    pub(super) start: HashMap<&'static str, usize>,
+    pub(in crate::ticks) start: HashMap<&'static str, usize>,
     /// What completes a point over `whole`.
-    pub(super) deps: deps::Dependents,
+    pub(in crate::ticks) deps: deps::Dependents,
     /// The kept deals, in order.
-    pub(super) kept: Vec<PreparedDeal>,
+    pub(in crate::ticks) kept: Vec<D>,
     /// Each kept deal's index into `whole.owns`.
-    pub(super) of_kept: Vec<usize>,
+    pub(in crate::ticks) of_kept: Vec<usize>,
     /// The dropped deals' ids.
-    pub(super) left_open: Vec<i64>,
+    pub(in crate::ticks) left_open: Vec<i64>,
     /// Deals excluded under held edits that close with the current strategy settings.
-    pub(super) left_open_by_held: usize,
+    pub(in crate::ticks) left_open_by_held: usize,
     /// The ids of the kept-closable deals whose strategy as stored places the entry nearer the
     /// price than the trade's own corridor did — taken out under
     /// [`SearchParams::keep_corridor`] ([`nearer_at_base`]).
-    pub(super) nearer: Vec<i64>,
+    pub(in crate::ticks) nearer: Vec<i64>,
 }
 
 /// Make the [`Cut`] of `deals` under `params` (`closing::closable_at_base`).
 pub(super) fn cut<'a>(deals: &'a [PreparedDeal], params: &SearchParams<'_>) -> Cut<'a> {
+    cut_with(
+        deals,
+        params,
+        |owns| deps::dependents_of(params, owns),
+        |whole, deps| closing::closable_at_base(deals, whole, params, deps),
+    )
+}
+
+/// The [`Cut`] by what completes a point and by which deals the base closes.
+pub(in crate::ticks) fn cut_with<'a, D: SampleItem>(
+    deals: &'a [D],
+    params: &SearchParams<'_>,
+    dependents: impl FnOnce(
+        &[&HashMap<String, String>],
+    ) -> (HashMap<&'static str, usize>, deps::Dependents),
+    closable: impl FnOnce(&Bases<'a>, &deps::Dependents) -> closing::Closable<D>,
+) -> Cut<'a, D> {
     let whole = Bases::of(deals);
-    let (start, deps) = deps::dependents_of(params, &whole.owns);
-    let (kept, of_kept, left_open, left_open_by_held) =
-        closing::closable_at_base(deals, &whole, params, &deps);
+    let (start, deps) = dependents(&whole.owns);
+    let (kept, of_kept, left_open, left_open_by_held) = closable(&whole, &deps);
     let (kept, of_kept, nearer) = if params.keep_corridor {
         nearer_at_base(kept, of_kept, &whole, params, &deps)
     } else {
@@ -91,13 +107,13 @@ pub(super) fn cut<'a>(deals: &'a [PreparedDeal], params: &SearchParams<'_>) -> C
 ///
 /// Returns:
 ///     The kept deals, each one's index into `whole.owns`, and the ids of the deals taken out.
-pub(super) fn nearer_at_base(
-    kept: Vec<PreparedDeal>,
+pub(super) fn nearer_at_base<D: SampleItem>(
+    kept: Vec<D>,
     of_kept: Vec<usize>,
     whole: &Bases<'_>,
     params: &SearchParams<'_>,
     deps: &deps::Dependents,
-) -> (Vec<PreparedDeal>, Vec<usize>, Vec<i64>) {
+) -> (Vec<D>, Vec<usize>, Vec<i64>) {
     // The strategies as stored, without the held edits: the sample is what they traded, and an
     // edit of the user's that comes nearer is a point the corridor rule refuses in the search,
     // not a reason to drop the deals it would be judged on.
@@ -116,14 +132,10 @@ pub(super) fn nearer_at_base(
         Vec::with_capacity(kept.len()),
     );
     for (deal, base_of) in kept.into_iter().zip(of_kept) {
-        let breaks = match &deal.deal.own_entry {
-            Some(EntryParams::MoonShot(own)) => {
-                !keeps_corridor(&base[base_of].0, own, &deal.deal.entry_deltas())
-            }
-            _ => false,
-        };
+        let breaks = (deal.own_corridor())
+            .is_some_and(|(own, deltas)| !keeps_corridor(&base[base_of].0, &own, &deltas));
         if breaks {
-            nearer.push(deal.deal.report_uid);
+            nearer.push(deal.id());
         } else {
             kept_out.push(deal);
             of_out.push(base_of);
@@ -329,58 +341,46 @@ pub fn variant_tally_by_deal(
         kind,
         model.sanitized(),
     );
-    install_column(|| {
-        let scored: Vec<_> = deals
+    let outcomes: Vec<_> = install_column(|| {
+        deals
             .par_iter()
             .zip(bases.of_deal.par_iter())
             .map(|(d, &base)| {
                 let (entry, exit) = &per_base[base];
-                if scoring::take_unknown(&d.deal, exit) {
-                    return (d.deal.report_uid, None, None, false, None, None, true);
-                }
-                let outcome = simulate(&d.deal, &d.ticks, entry, exit, d.entry_line.as_deref());
-                // A deal that spent nothing has no per cent. The percent projection admits only
-                // `spentbtc > 0`, so the zero is never a percent-metric cell or tally value.
-                let result = outcome.profit_money(&d.deal).map(|money| {
-                    let on_spent = outcome.profit_on_spent(&d.deal).unwrap_or(0.0);
-                    (money, on_spent)
-                });
-                let metric = outcome
-                    .profit_metric(&d.deal)
-                    .map(|value| (value, d.deal.spent));
-                let at_tape_end = outcome.open_metric_at_tape_end(&d.deal, &d.ticks);
-                (
-                    d.deal.report_uid,
-                    result,
-                    metric,
-                    outcome.left_open(),
-                    at_tape_end,
-                    outcome.exit.map(|exit| exit.t_ms),
-                    scoring::outcome_unjudged(&outcome),
-                )
+                (!scoring::take_unknown(&d.deal, exit))
+                    .then(|| simulate(&d.deal, &d.ticks, entry, exit, d.entry_line.as_deref()))
             })
-            .collect();
-        let mut score = VariantScore::default();
-        for (_, _, metric, left_open, at_tape_end, _, unjudged) in
-            scored.iter().filter(|deal| deal.2.is_none())
-        {
-            if *unjudged {
-                score.unjudged += 1;
-            } else {
-                score.push(*metric, *left_open, *at_tape_end);
-            }
-        }
-        let mut chronological: Vec<_> = scored.iter().filter(|deal| deal.2.is_some()).collect();
-        chronological.sort_by_key(|deal| deal.5);
-        for (_, _, metric, left_open, at_tape_end, _, _) in chronological {
-            score.push(*metric, *left_open, *at_tape_end);
-        }
-        let money = scored
-            .into_iter()
-            .map(|(uid, result, _, _, _, _, _)| (uid, result))
-            .collect();
-        (score, money)
-    })
+            .collect()
+    });
+    tally_by_deal(deals, &outcomes)
+}
+
+/// The score of one variant and each deal's result, off its outcomes.
+///
+/// Args:
+///     deals: The deals.
+///     outcomes: What the variant came to on each, in their order; `None` where there is no
+///         answer.
+///
+/// Returns:
+///     As [`variant_tally_by_deal`].
+fn tally_by_deal(
+    deals: &[PreparedDeal],
+    outcomes: &[Option<Outcome>],
+) -> (VariantScore, DealResults) {
+    let (replayed, made) = (deals.iter().zip(outcomes))
+        .map(|(d, outcome)| {
+            let Some(outcome) = outcome else {
+                return (ReplayedDeal::failed(), (d.deal.report_uid, None));
+            };
+            // A deal that spent nothing has no per cent. The percent projection admits only
+            // `spentbtc > 0`, so the zero is never a percent-metric cell or tally value.
+            let made = (outcome.profit_money(&d.deal))
+                .map(|money| (money, outcome.profit_on_spent(&d.deal).unwrap_or(0.0)));
+            (ReplayedDeal::of(d, outcome), (d.deal.report_uid, made))
+        })
+        .unzip();
+    (scoring::fold(replayed), made)
 }
 
 /// A variant's changes as a point — the one reading [`variant_tally`],

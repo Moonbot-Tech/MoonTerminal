@@ -340,7 +340,7 @@ fn retention_removes_expired_rows_from_both_cache_tables() {
             .expect("seed retention row");
         }
     }
-    prune_expired(&conn);
+    prune_expired(&conn, None);
     for table in ["chunks", "chunks_v2"] {
         let expired_count: i64 = conn
             .query_row(
@@ -639,7 +639,7 @@ fn kline_expired_read_runs_no_query() {
     let worker_pruned = Arc::clone(&pruned);
     let worker = std::thread::spawn(move || {
         COUNT_READ_QUERIES.with(|count| count.set(true));
-        run(conn, rx, worker_pruned, None);
+        run(conn, rx, worker_pruned, None, None);
     });
     let cache = KlineCache { tx, pruned };
     let before = READ_QUERIES.load(Ordering::Relaxed);
@@ -653,7 +653,7 @@ fn kline_expired_read_runs_no_query() {
             from_ms: day,
             to_ms: day + DAY_MS,
             selected: None,
-            deadline: Instant::now() - Duration::from_secs(1),
+            deadline: Some(Instant::now() - Duration::from_secs(1)),
             reply,
         })
         .expect("expired request");
@@ -776,7 +776,7 @@ fn direct_batches_and_chart_merges_keep_fifo_order() {
         let (tx, rx) = mpsc::sync_channel(OP_QUEUE_CAP);
         let pruned = Arc::new((Mutex::new(false), Condvar::new()));
         let worker_pruned = Arc::clone(&pruned);
-        let worker = std::thread::spawn(move || run(conn, rx, worker_pruned, None));
+        let worker = std::thread::spawn(move || run(conn, rx, worker_pruned, None, None));
         let cache = KlineCache { tx, pruned };
         let day = now_unix_ms() / DAY_MS * DAY_MS;
         let direct = || MergeItem {
@@ -850,6 +850,45 @@ fn full_queue_read_returns_without_waiting_for_recv_timeout() {
     let rows = cache.read_range("synx", "COIN_A", 1, day, day);
     assert!(rows.is_none());
     assert!(started.elapsed() < Duration::from_millis(200));
+}
+
+/// A waiting read outlasts both a full queue and a worker busy past [`READ_TIMEOUT`], and only a
+/// worker that is gone leaves it without rows.
+///
+/// Mutation: give the read a deadline or a `try_send`, and a backtest refuses tapes of a busy cache.
+#[test]
+fn a_waiting_read_outlasts_a_busy_cache() {
+    let (cache, ops) = KlineCache::stalled_for_tests();
+    let day = now_unix_ms() / DAY_MS * DAY_MS;
+    for index in 0..OP_QUEUE_CAP {
+        let _ = cache.merge(
+            "synx".into(),
+            "COIN_A".into(),
+            1,
+            vec![candle(day as f64, 10.0 + index as f32)],
+        );
+    }
+    let asker = cache.clone();
+    let asked = std::thread::spawn(move || asker.read_range_waiting("synx", "COIN_A", 1, day, day));
+    std::thread::sleep(READ_TIMEOUT * 2);
+    assert!(!asked.is_finished());
+    let expected = candle(day as f64, 42.0);
+    for op in &ops {
+        if let Op::Read {
+            deadline, reply, ..
+        } = op
+        {
+            assert!(deadline.is_none());
+            reply.send(vec![expected]).expect("the asker is there");
+            break;
+        }
+    }
+    assert_eq!(asked.join().expect("the asker"), Some(vec![expected]));
+    drop(ops);
+    assert_eq!(
+        cache.read_range_waiting("synx", "COIN_A", 1, day, day),
+        None
+    );
 }
 
 /// Starting the reply timeout before startup retention completes loses a valid first-read answer.
@@ -969,7 +1008,7 @@ fn the_ring_kind_is_pruned_like_kind_5() {
         )
         .expect("seed ring chunk");
     }
-    prune_expired(&conn);
+    prune_expired(&conn, None);
     let days: Vec<i64> = conn
         .prepare("SELECT day FROM chunks_v2 WHERE kind=?1 ORDER BY day")
         .expect("query")
@@ -1141,7 +1180,7 @@ fn a_kept_minute_day_outlives_its_retention() {
         true,
     )
     .expect("replace back");
-    prune_expired(&conn);
+    prune_expired(&conn, None);
     let left = |table: &str| -> Vec<(String, i64)> {
         conn.prepare(&format!(
             "SELECT market, day FROM {table} WHERE kind = 1 ORDER BY market, day"
@@ -1155,8 +1194,108 @@ fn a_kept_minute_day_outlives_its_retention() {
     assert_eq!(left("chunks_v2"), vec![("KEPT".to_string(), old)]);
     assert_eq!(left("chunks"), vec![("KEPT".to_string(), old)]);
     assert_eq!(kept::replace_kept(&conn, &[], true).expect("clear"), 0);
-    prune_expired(&conn);
+    prune_expired(&conn, None);
     assert!(left("chunks_v2").is_empty(), "a day no longer claimed goes");
+}
+
+/// The tapes of the test below: one of two hours, a hundred days ago, on one exchange.
+const TAPE_DAY: i64 = 20_000;
+fn tape() -> anyhow::Result<crate::ids::KeepMap> {
+    let from_ms = TAPE_DAY * DAY_MS + 60 * 60_000;
+    let held = moon_tape_model::coverage::Coverage::one((from_ms, from_ms + 2 * 60 * 60_000));
+    Ok([(("x".to_string(), "COIN".to_string()), held)].into())
+}
+
+fn no_tapes() -> anyhow::Result<crate::ids::KeepMap> {
+    Ok(crate::ids::KeepMap::new())
+}
+
+fn tapes_unknown() -> anyhow::Result<crate::ids::KeepMap> {
+    anyhow::bail!("fixture: the prints cannot be read")
+}
+
+/// What a run over a tape reads outlives every retention, for the tape's coin and for BTC of its
+/// exchange; without the tape it goes, and with the tapes unknown nothing a run could read does.
+///
+/// A tape at one in the morning reads 25 hours and 10 minutes before it: the day before, and ten
+/// minutes of the one before that.
+///
+/// Breakage: a kind of the run's left out (minutes and the ring fill the holes of kind 5), BTC
+/// kept on another exchange or lost on this one, the day before the tape forgotten, or a failed
+/// read taken for "no tapes".
+#[test]
+fn the_candles_of_a_tape_outlive_their_retention() {
+    let prune = |stretches| {
+        let conn = rusqlite::Connection::open_in_memory().expect("in-memory db");
+        init_schema(&conn).expect("v2 schema");
+        let seed = |table: &str, exchange: &str, market: &str, kind: u32, day: i64| {
+            conn.execute(
+                &format!("INSERT INTO {table} VALUES(?1, ?2, ?3, ?4, x'00', 0)"),
+                rusqlite::params![exchange, market, kind, day],
+            )
+            .expect("seed");
+        };
+        for day in TAPE_DAY - 3..=TAPE_DAY + 1 {
+            for kind in [1, 5, RING_5M_KIND] {
+                seed("chunks_v2", "x", "COIN", kind, day);
+                seed("chunks_v2", "x", "BTC-A", kind, day);
+            }
+            seed("chunks", "x", "COIN", 5, day);
+            seed("chunks_v2", "x", "OTHER", 5, day);
+            seed("chunks_v2", "y", "BTC-A", 5, day);
+        }
+        seed("chunks_v2", "x", "COIN", 60, 10_000);
+        let tapes = kept::TapesHeld {
+            stretches,
+            is_btc: |market| market.starts_with("BTC"),
+        };
+        prune_expired(&conn, Some(tapes));
+        let mut left: Vec<(String, String, u32, i64)> = Vec::new();
+        for table in ["chunks", "chunks_v2"] {
+            let sql = format!("SELECT exchange, market, kind, day - {TAPE_DAY} FROM {table}");
+            let mut rows = conn.prepare(&sql).expect("query");
+            let rows = rows
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .expect("rows");
+            left.extend(rows.map(|row| row.expect("row")));
+        }
+        left.sort();
+        left
+    };
+    let read = |market: &str, kind: u32| -> Vec<(String, String, u32, i64)> {
+        (-2..=0)
+            .map(|day| ("x".into(), market.into(), kind, day))
+            .collect()
+    };
+    let mut expected = read("COIN", 5);
+    for kind in [1, 5, RING_5M_KIND] {
+        expected.extend(read("COIN", kind));
+        expected.extend(read("BTC-A", kind));
+    }
+    expected.sort();
+    assert_eq!(prune(tape as fn() -> _), expected);
+    assert!(prune(no_tapes).is_empty());
+    let unknown = prune(tapes_unknown);
+    assert_eq!(unknown.len(), 5 * 9, "all but the hour bar");
+    assert!(unknown.iter().all(|row| row.2 != 60));
+}
+
+/// The expired chunks are named off the key's index: reading the table for them costs a start
+/// twenty times as much.
+#[test]
+fn the_prune_names_its_rows_off_the_key_index() {
+    let conn = rusqlite::Connection::open_in_memory().expect("in-memory db");
+    init_schema(&conn).expect("v2 schema");
+    for table in ["chunks", "chunks_v2"] {
+        let plan: String = conn
+            .query_row(
+                &format!("EXPLAIN QUERY PLAN {}", expired_sql(table)),
+                [1, 1, 1, 1],
+                |row| row.get(3),
+            )
+            .expect("plan");
+        assert!(plan.contains("COVERING INDEX"), "{plan}");
+    }
 }
 
 /// A sparse chart read must not materialize unrelated minutes, including intervening days.
@@ -1176,7 +1315,7 @@ fn sparse_close_range_preserves_only_requested_minutes() {
     let (tx, rx) = mpsc::sync_channel(OP_QUEUE_CAP);
     let pruned = Arc::new((Mutex::new(false), Condvar::new()));
     let ready = pruned.clone();
-    let worker = std::thread::spawn(move || run(conn, rx, ready, None));
+    let worker = std::thread::spawn(move || run(conn, rx, ready, None, None));
     let cache = KlineCache { tx, pruned };
     let selected = cache
         .read_minute_range("x", "XALPHA", day, last, [day, last].into_iter().collect())

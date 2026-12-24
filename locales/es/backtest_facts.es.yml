@@ -1,0 +1,10 @@
+_version: 1
+# The tuner's Backtest page: what is to be known of the figures, and why a trade has no result.
+backtest_facts.repeated: "entradas repetidas: %{n} de %{m}"
+backtest_facts.other: "Las operaciones propias se hicieron con otros ajustes:"
+backtest_facts.more: "y más campos: %{n}"
+backtest_facts.changed: "cambiado"
+backtest_facts.ignored: "Campos no tenidos en cuenta: %{fields}."
+backtest_facts.about: "Sobre las cifras"
+backtest_facts.unselected: "la estrategia no está seleccionada"
+backtest_facts.uncounted: "aún sin calcular"

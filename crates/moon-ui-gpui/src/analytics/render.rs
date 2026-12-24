@@ -81,6 +81,7 @@ impl Render for AnalyticsView {
             .line_height(design::line_px(cx, 14.0))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event, _, cx| this.save_dialog_key(event, cx)))
+            .on_key_down(cx.listener(|this, event, window, cx| this.paste_files(event, window, cx)))
             .child(analytics_header(p, cx))
             .child(self.tabs_bar(p, cx))
             // Calendar has its OWN month navigation, so hide the from/to period bar there; its

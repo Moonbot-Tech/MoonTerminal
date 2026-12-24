@@ -1,0 +1,6 @@
+_version: 1
+# The tuner's Backtest page with its chart large: the button and the folded parameters.
+backtest_big.on_tip: "Large chart: the coins take less room, the parameter fields are folded."
+backtest_big.off_tip: "Back to the ordinary view of the page"
+backtest_big.fields: "The fields and the search result are folded while the chart is large"
+backtest_big.fields_tip: "Show the fields: the page goes back to its ordinary view"

@@ -164,6 +164,7 @@ static STRATEGY_JOB_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Prevent overlapping order-trace jobs while one archive copy is still running.
 static ORDER_TRACES_JOB_ACTIVE: AtomicBool = AtomicBool::new(false);
 static EXIT_FILLS_JOB_ACTIVE: AtomicBool = AtomicBool::new(false);
+static BACKTEST_SETS_JOB_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Prevent overlapping daily compaction attempts.
 static COMPACTION_JOB_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Exclude strategy snapshot assembly from database compaction in either launch order.
@@ -284,6 +285,13 @@ fn launch_due_jobs() {
             false,
             crate::db::order_traces::backup::exit_fills_due_at,
         ),
+        DailyDomain::BacktestSets => launch_domain_job(
+            "backtest-sets-backup",
+            "backtest sets",
+            &BACKTEST_SETS_JOB_ACTIVE,
+            false,
+            crate::db::order_traces::backup::backtest_sets_due_at,
+        ),
         DailyDomain::Strategy(generation) => launch_strategy_job(generation),
         DailyDomain::Compaction => launch_compaction_job(),
     });
@@ -295,6 +303,7 @@ enum DailyDomain {
     Settings,
     OrderTraces,
     ExitFills,
+    BacktestSets,
     Strategy(u64),
     Compaction,
 }
@@ -304,6 +313,7 @@ fn launch_due_jobs_with(generation: Option<u64>, mut launch: impl FnMut(DailyDom
     launch(DailyDomain::Settings);
     launch(DailyDomain::OrderTraces);
     launch(DailyDomain::ExitFills);
+    launch(DailyDomain::BacktestSets);
     if let Some(generation) = generation {
         launch(DailyDomain::Strategy(generation));
     }

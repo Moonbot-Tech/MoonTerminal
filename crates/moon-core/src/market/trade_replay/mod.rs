@@ -52,7 +52,7 @@ pub use coverage::Coverage;
 #[cfg(test)]
 use moon_market_record::fetch::paging::TickPlan;
 pub(crate) use moon_market_record::fetch::paging::tick_plan;
-pub use moon_market_record::fetch::paging::{ReplayIntent, page_spans, time_slices};
+pub use moon_market_record::fetch::paging::{ReplayIntent, TICK_BUDGET, page_spans, time_slices};
 use moon_tape_model::window::{KEEP_RAW_MS, replay_window_with};
 pub use moon_tape_model::window::{MODEL_PAD_MS, ReplayWindow};
 pub use settings::{
@@ -62,7 +62,7 @@ pub use settings::{
 pub(in crate::market) use settings::{live_window, window_settings};
 pub use span_volume::{ReplayVolume, ReplayVolumeFit};
 pub use tick_tiles::TileSource;
-pub use worker::{TickAnswer, TickQuery, query_held};
+pub use worker::{TickAnswer, TickQuery, held_waiting, query_held};
 
 // A position held longer than `[trade_replay] long_position_min` ([`long_position_ms`]) asks
 // for ticks only around its entry and its exit ([`ReplayWindow::focus_spans`]), each end
@@ -663,6 +663,7 @@ impl TradeReplaySeries {
             &self.side_slots,
             covered,
             &self.candles,
+            self.tf_ms,
             tf_ms,
             step_ms,
             window.0,

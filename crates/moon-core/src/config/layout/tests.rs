@@ -1281,6 +1281,7 @@ fn current_strategy_column_masks_cannot_discard_the_saved_layout() {
             coins: 7,
             time: 11,
             ticks: Some(13),
+            backtest: Some(17),
         }),
         ..WindowLayout::default()
     };
@@ -3249,6 +3250,50 @@ fn the_coins_axis_settings_round_trip_and_never_cost_the_layout() {
     .expect("a malformed block must not cost the layout");
     assert_eq!(broken.analytics_coins, None);
     assert_eq!(broken.analytics_period.as_deref(), Some("p-cur-month"));
+}
+
+/// The Backtest axis keeps its settings in a slot of its own: a layout written before it opens
+/// that axis on the defaults and leaves the first axis as it was, and neither writes the other's.
+///
+/// Mutation: read both axes out of one key — the old file's restarts would show on both.
+#[test]
+fn the_backtest_axis_has_its_own_slot_and_an_old_layout_keeps_the_first() {
+    let old: WindowLayout = toml::from_str(
+        "[analytics_ticks]\niters = 40\nlocked = ['SellPrice']\n\
+         [analytics_strat_cols_modes4]\nfilter = 1\ncoins = 2\ntime = 3\nticks = 4\n",
+    )
+    .expect("a layout written before the axis");
+    assert_eq!(old.analytics_ticks.as_ref().unwrap().iters, Some(40));
+    assert_eq!(old.analytics_backtest, None);
+    let cols = old.analytics_strat_cols_modes4.expect("the masks");
+    assert_eq!((cols.ticks, cols.backtest), (Some(4), None));
+
+    let both = WindowLayout {
+        analytics_backtest: Some(TicksAxisLayout {
+            exchanges: Some(ExchangePick {
+                picked: vec!["2:00000000".into(), "4:00000000".into()],
+                beside: vec!["2:00000000".into()],
+            }),
+            iters: Some(7),
+            listings: [(
+                "4:00000000".to_string(),
+                [("IVVUSDT".to_string(), 1_797_500_400_000)].into(),
+            )]
+            .into(),
+            ..TicksAxisLayout::default()
+        }),
+        ..old
+    };
+    let encoded = toml::to_string(&both).expect("the layout must serialize");
+    let decoded: WindowLayout = toml::from_str(&encoded).expect("its own output must load back");
+    assert_eq!(decoded.analytics_ticks, both.analytics_ticks);
+    assert_eq!(decoded.analytics_backtest, both.analytics_backtest);
+    let broken: WindowLayout = toml::from_str(
+        "[analytics_backtest]\niters = 7\n[analytics_backtest.listings]\n\"4:0\" = \"soon\"\n",
+    )
+    .expect("a map written wrong costs only itself");
+    let broken = broken.analytics_backtest.expect("the block");
+    assert_eq!((broken.iters, broken.listings.len()), (Some(7), 0));
 }
 
 /// The Entry/Exit axis' settings survive their own round trip, a config without them opens on

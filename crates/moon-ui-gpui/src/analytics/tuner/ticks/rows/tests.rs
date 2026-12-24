@@ -930,7 +930,13 @@ fn parameter_selection_survives_restart_and_scope_changes() {
             .find(|knob| knob.key == key)
             .unwrap();
         TicksData {
-            grid: super::super::sections::layout(&[], &[knob], &Default::default()).into(),
+            grid: super::super::sections::layout(
+                &moon_core::db::tuner::ticks::params::ParamSection::GRID_ORDER,
+                &[],
+                &[knob],
+                &Default::default(),
+            )
+            .into(),
             ..Default::default()
         }
     };
