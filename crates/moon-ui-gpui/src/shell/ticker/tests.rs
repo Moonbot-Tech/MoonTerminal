@@ -5,7 +5,7 @@ use gpui::{AppContext, Focusable as _, Modifiers, VisualTestContext, px, size};
 use crate::shell::Shell;
 use crate::test_support::{coin_list, fixtures};
 
-/// A full-window layer that swallows the press, or no Escape at all, must fail.
+/// A closing press that also works on what is under the list, or no Escape at all, must fail.
 #[test]
 fn the_header_list_closes_from_another_panel() {
     fixtures::in_own_data_dir(
@@ -20,6 +20,7 @@ fn the_header_list_closes_from_another_panel() {
                 let asked = coin_list::check(
                     &mut app,
                     &backend.clone(),
+                    coin_list::Host::Header,
                     |window, cx| {
                         cx.new(|cx| {
                             Shell::new(
@@ -46,7 +47,7 @@ fn the_header_list_closes_from_another_panel() {
 }
 
 /// With no rate source one click opens the list and the next one closes it. The press alone closes
-/// it, so a click that only toggles opens it again.
+/// it, so a click that still reaches the ticker opens it again.
 #[test]
 fn a_click_on_the_ticker_closes_its_open_list() {
     fixtures::in_own_data_dir(

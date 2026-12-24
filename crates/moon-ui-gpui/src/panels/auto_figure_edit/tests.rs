@@ -308,8 +308,7 @@ fn switching_kinds_caps_a_pinned_timeframe() {
 /// The user's name wins over the preset's, which wins over the detector's.
 #[test]
 fn a_row_is_titled_by_its_own_name_first() {
-    // The dictionary's first lookup needs a deep stack; warm it on a thread that has one.
-    crate::test_locale::warm();
+    let _locale = crate::test_locale::force("en");
     let mut row = AutoFigurePreset::Levels4h.row();
     assert_eq!(
         row_title(&row),

@@ -14,7 +14,7 @@ use super::{
     view,
 };
 use crate::display_text::flatten_lines;
-use crate::panels::chart::click_series::{ClickSeries, press_is_close_residue};
+use crate::panels::chart::click_series::{ClickSeries, CloseMarks};
 use crate::panels::chart::{
     BookOrderSent, ChartPanel, TradeMouseButton, placement_intent, send_book_order,
 };
@@ -335,7 +335,7 @@ impl ExchangeBooksPanel {
                     event,
                     moon_chart::paint::now_unix_ms(),
                     screen,
-                    &mut b.last_chart_close,
+                    &mut b.close_marks,
                 )?;
                 let cfg = b.preview.as_ref().unwrap_or(&b.config);
                 book_placement(&cfg.hotkeys, button, event.modifiers, clicks)
@@ -488,7 +488,7 @@ pub(super) fn book_placement(
 }
 
 /// A window-wide second click must not extend a press on a different market or row.
-/// Track a drifting close gesture's position without extending the original deadline.
+/// A press left over from closing a chart or a coin list is no part of a trade.
 pub(super) fn press_count(
     click: &mut ClickSeries,
     last: &mut Option<RowBinding>,
@@ -496,7 +496,7 @@ pub(super) fn press_count(
     event: &MouseDownEvent,
     now: f64,
     screen: (f32, f32),
-    closed: &mut Option<(f64, (f32, f32))>,
+    closed: &mut CloseMarks,
 ) -> Option<usize> {
     // The axis validates the current order price, but a repaint alone does not
     // change the clicked cell. Only normalize the private history copy.
@@ -509,14 +509,7 @@ pub(super) fn press_count(
         click.reset();
         *last = Some(binding.clone());
     }
-    let count = click.observe(event.button, event.click_count, now, screen);
-    if press_is_close_residue(*closed, now, screen) {
-        if let Some((_, pos)) = closed {
-            *pos = screen;
-        }
-        return None;
-    }
-    Some(count)
+    click.count(event.button, event.click_count, now, screen, closed)
 }
 
 impl EventEmitter<PanelEvent> for ExchangeBooksPanel {}
@@ -677,7 +670,20 @@ impl Render for ExchangeBooksPanel {
             cx,
         );
         let body = self.areas.body.clone();
+        // A row that waits for fresh data takes no press, and a gap or a price never does. The clicks
+        // that follow a closed coin list are still seen here, or the next one on a live row trades.
+        let marks = self.backend.clone();
+        let see_press = crate::window::input_hook::window_mouse_hook(
+            move |event: &MouseDownEvent, phase, window: &mut Window, cx| {
+                if phase == DispatchPhase::Capture {
+                    let now = moon_chart::paint::now_unix_ms();
+                    let pos = crate::panels::chart::screen_pos(window, event.position);
+                    let _ = marks.update(cx, |b, _| b.close_marks.refuse(now, pos));
+                }
+            },
+        );
         root.track_focus(&self.focus)
+            .child(see_press)
             .child(div().flex_1().min_h_0().w_full().child(content))
             // Last, so that no control of the panel itself hides it from the pointer.
             .child(

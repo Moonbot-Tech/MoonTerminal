@@ -368,6 +368,44 @@ fn a_detached_panels_place_survives_a_restart() {
     });
 }
 
+/// A partial flush can leave a dock file the preset journal does not know. The first detach after
+/// that start is still the user's edit: the slot it leaves must be on record.
+#[test]
+fn a_first_detach_over_a_mismatched_dock_keeps_the_slot() {
+    isolated(
+        "a_first_detach_over_a_mismatched_dock_keeps_the_slot",
+        || {
+            let mut terminal = Terminal::start();
+            // A tab the ready preset does not have: only the dock itself knows its slot.
+            terminal.backend.update(&mut terminal.cx, |b, cx| {
+                b.request_add_dock_tab(GROUP, "Alerts", vec!["Log".into()], cx);
+            });
+            terminal.settle();
+            assert!(terminal.docked("Alerts"));
+            let before = terminal.topology();
+            let skips = |terminal: &Terminal| {
+                terminal.backend.read_with(&terminal.cx, |b, _| {
+                    b.presets.groups[GROUP].skip_manual_capture
+                })
+            };
+            terminal.backend.update(&mut terminal.cx, |b, _| {
+                let entry = b.presets.group_mut(GROUP);
+                entry.applied_manual = entry.applied_manual.map(|hash| hash ^ 1);
+                assert!(entry.applied_manual.is_some());
+            });
+            let mut terminal = terminal.restart();
+            assert!(skips(&terminal), "the start must see the mismatch");
+            terminal.detach("Alerts");
+            let kept = terminal.capture().0.panel_names();
+            assert!(kept.iter().any(|name| name == "Alerts"), "{kept:?}");
+            terminal.choose(&PresetId::builtin("scalping"));
+            terminal.choose(&PresetId::builtin(CLASSIC));
+            terminal.close("Alerts");
+            assert_same(&terminal.topology(), &before, "after the first detach");
+        },
+    );
+}
+
 /// A copy saved while the panel is away holds the panel too.
 #[test]
 fn save_as_keeps_a_detached_panel() {

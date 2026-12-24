@@ -29,14 +29,23 @@ impl FieldSpot {
     }
 }
 
+/// What the press that closes a list does to the thing under it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClosingPress {
+    /// It still does its own work there, except on a chart.
+    Passes,
+    /// It only closes the list.
+    Swallowed,
+}
+
 /// Keeps the Escape interceptor alive for as long as the list is drawn.
 struct EscapeWatch(#[allow(dead_code)] Subscription);
 
 /// Close `list` on a press outside it and its field, and on Escape wherever the focus is.
 ///
-/// The press still does its own work, except where a click is an order: there it only closes the
-/// list. A press on a chart goes no further. A press on a book of the Exchange books panel leaves
-/// the mark both surfaces refuse to trade on (`Backend::last_chart_close`).
+/// `press` says whether the press goes on to what is under it. It never does on a chart, and
+/// wherever it lands it leaves the mark on which charts and the rows of the Exchange books panel
+/// refuse to trade (`Backend::close_marks`), so the clicks that follow it at once are no order.
 ///
 /// Presses are seen in the capture phase, before a popover trigger can stop them, and Escape is
 /// intercepted before the hotkeys, where it would close the active chart. An armed Sells-to-zone
@@ -45,6 +54,7 @@ struct EscapeWatch(#[allow(dead_code)] Subscription);
 /// Args:
 ///     list: The drawn list, or the box that holds both the list and its field.
 ///     field: Where the field stands; its default when the field is inside `list`.
+///     press: What the closing press does under the list.
 ///     backend: Shared state naming the chart under the pointer and the armed drawing mode.
 ///     window: Window the list is drawn in; only its keys close the list.
 ///     cx: Application context.
@@ -55,6 +65,7 @@ struct EscapeWatch(#[allow(dead_code)] Subscription);
 pub(crate) fn dismissible(
     list: Stateful<Div>,
     field: &FieldSpot,
+    press: ClosingPress,
     backend: &Entity<Backend>,
     window: &mut Window,
     cx: &mut App,
@@ -68,9 +79,15 @@ pub(crate) fn dismissible(
             if window.window_handle() != owner {
                 return;
             }
+            // One press ends one thing: the repeats of the Escape that left the mode below do not
+            // go on to the list.
+            if ev.is_held && ev.keystroke.key == "escape" {
+                cx.stop_propagation();
+                return;
+            }
             let key = KeyDownEvent {
                 keystroke: ev.keystroke.clone(),
-                is_held: false,
+                is_held: ev.is_held,
                 prefer_character_input: false,
             };
             if crate::hotkeys::escape_leaves_sells_zone(&key, &armed, cx) {
@@ -90,18 +107,14 @@ pub(crate) fn dismissible(
             return;
         }
         close(window, cx);
-        if crate::hotkeys::chart_hovered(&backend, cx) {
-            swallow.set(true);
-        } else {
-            let mark = crate::panels::chart::click_series::list_close_mark(
-                moon_chart::paint::now_unix_ms(),
-                crate::panels::chart::screen_pos(window, ev.position),
-            );
-            backend.update(cx, |b, _| b.last_chart_close = Some(mark));
-        }
+        swallow
+            .set(press == ClosingPress::Swallowed || crate::hotkeys::chart_hovered(&backend, cx));
+        let now = moon_chart::paint::now_unix_ms();
+        let pos = crate::panels::chart::screen_pos(window, ev.position);
+        backend.update(cx, |b, _| b.close_marks.list_closed(now, pos));
     })
     // Stopped in the bubble phase: every capture listener of the window still sees the press. The
-    // list is painted over the charts, so this runs before theirs.
+    // list is painted over what it covers, so this runs before the listeners there.
     .child(crate::window::input_hook::window_mouse_hook(
         move |_: &MouseDownEvent, phase, _: &mut Window, cx| {
             if phase == DispatchPhase::Bubble && swallowed.take() {

@@ -612,6 +612,9 @@ impl HotkeyAction {
                 | Self::StepChartTab { .. }
                 | Self::ChartShot
                 | Self::ToggleLive
+                // One press closes one thing: the press that closed a coin list is spent there, and
+                // its repeats would go on to the chart, then to the next one that took its place.
+                | Self::CloseActiveChart
         )
     }
 }

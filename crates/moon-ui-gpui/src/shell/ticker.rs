@@ -18,8 +18,7 @@ use super::Shell;
 impl Shell {
     /// Toggle the ticker-source popup and clear its search query when opening it.
     pub(crate) fn toggle_ticker_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let closed = std::mem::take(&mut self.ticker_press_closed);
-        if self.ticker_popup_open || closed {
+        if self.ticker_popup_open {
             self.ticker_popup_open = false;
         } else {
             self.ticker_popup_open = true;
@@ -31,11 +30,6 @@ impl Shell {
                 .update(cx, |st, c| st.set_value(String::new(), window, c));
         }
         cx.notify();
-    }
-
-    /// Note, before the popup sees it, whether a press on the ticker is the one that closes it.
-    pub(crate) fn note_ticker_press(&mut self) {
-        self.ticker_press_closed = self.ticker_popup_open;
     }
 
     pub(super) fn close_ticker_popup(&mut self, cx: &mut Context<Self>) {
@@ -246,6 +240,7 @@ impl Shell {
             overlay,
             // The field is inside the box.
             &Default::default(),
+            crate::controls::coin_search::ClosingPress::Swallowed,
             &self.backend,
             window,
             cx,

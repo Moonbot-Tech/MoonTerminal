@@ -1,4 +1,6 @@
 use super::*;
+use crate::panels::chart::TradeMouseButton;
+use moon_core::config::MouseGestureBinding;
 
 /// A press position every test that does not care about travel reuses.
 const SPOT: (f32, f32) = (400.0, 300.0);
@@ -8,6 +10,25 @@ const SOON_MS: f64 = 60.0;
 
 /// Well outside it, so these presses can never read as one series.
 const LATER_MS: f64 = 60_000.0;
+
+/// [`press_is_close_residue`] for as long as a closed chart holds its spot.
+fn residue(close: Option<(f64, (f32, f32))>, now_ms: f64, pos: (f32, f32)) -> bool {
+    press_is_close_residue(close, CLOSE_RESIDUE_MS, now_ms, pos)
+}
+
+impl CloseMarks {
+    /// When and where the chain that closed a coin list was last seen.
+    pub(crate) fn list_mark(&self) -> Option<(f64, (f32, f32))> {
+        self.list
+    }
+}
+
+impl ClickSeries {
+    /// The count of the last press, for the panel tests.
+    pub(in crate::panels) fn last_count(&self) -> Option<usize> {
+        self.last.map(|last| last.own)
+    }
+}
 
 #[test]
 fn a_first_press_is_a_single_click() {
@@ -91,7 +112,7 @@ fn another_button_starts_its_own_series() {
 
 #[test]
 fn no_close_yet_leaves_every_press_alone() {
-    assert!(!press_is_close_residue(None, LATER_MS, SPOT));
+    assert!(!residue(None, LATER_MS, SPOT));
 }
 
 /// The chain the per-panel count cannot see: presses three, four and five of a closing spree are
@@ -101,30 +122,28 @@ fn presses_parked_on_the_close_spot_stay_residue() {
     let close = Some((1_000.0, SPOT));
     for after in [200.0, 800.0, 1_600.0, 2_800.0] {
         assert!(
-            press_is_close_residue(close, 1_000.0 + after, SPOT),
+            residue(close, 1_000.0 + after, SPOT),
             "a press {after} ms after the close, still on its pixel, is part of that closing"
         );
     }
 }
 
-/// A hand stabbing the same button drifts a few pixels per press. `render_input::press_count` moves
-/// the mark's POSITION onto every press it rejects — but not its clock, so the sequence still ends.
+/// A hand stabbing the same button drifts a few pixels per press. The mark's POSITION moves onto
+/// every press it rejects, but not its clock, so the sequence still ends.
 #[test]
 fn a_drifting_stab_sequence_stays_residue_while_the_mark_follows() {
-    let mut mark = Some((0.0, SPOT));
+    let mut marks = CloseMarks::default();
+    marks.chart_closed(0.0, SPOT);
     let mut pos = SPOT;
     for step in 1..=6 {
-        let at = f64::from(step) * 300.0;
         pos = (pos.0 + 5.0, pos.1 + 3.0);
         assert!(
-            press_is_close_residue(mark, at, pos),
+            marks.refuse(f64::from(step) * 300.0, pos),
             "press {step} of the sequence escaped the mark"
         );
-        // What press_count stores back: the new position against the ORIGINAL close time.
-        mark = mark.map(|(at_ms, _)| (at_ms, pos));
     }
     assert!(
-        !press_is_close_residue(mark, CLOSE_RESIDUE_MS + 1.0, pos),
+        !marks.refuse(CLOSE_RESIDUE_MS + 1.0, pos),
         "following the presses must not keep the spot untradeable for as long as the user clicks"
     );
 }
@@ -132,7 +151,7 @@ fn a_drifting_stab_sequence_stays_residue_while_the_mark_follows() {
 /// The same sequence against a mark left where the first × was: this is what moving it prevents.
 #[test]
 fn a_mark_left_behind_would_lose_that_sequence() {
-    assert!(!press_is_close_residue(
+    assert!(!residue(
         Some((0.0, SPOT)),
         900.0,
         (SPOT.0 + 15.0, SPOT.1 + 9.0)
@@ -142,17 +161,13 @@ fn a_mark_left_behind_would_lose_that_sequence() {
 #[test]
 fn a_press_that_moved_off_the_close_spot_trades() {
     let close = Some((1_000.0, SPOT));
-    assert!(!press_is_close_residue(
-        close,
-        1_000.0 + SOON_MS,
-        (SPOT.0 + 40.0, SPOT.1)
-    ));
+    assert!(!residue(close, 1_000.0 + SOON_MS, (SPOT.0 + 40.0, SPOT.1)));
 }
 
 #[test]
 fn the_close_spot_frees_up_again() {
     assert!(
-        !press_is_close_residue(Some((1_000.0, SPOT)), 1_000.0 + LATER_MS, SPOT),
+        !residue(Some((1_000.0, SPOT)), 1_000.0 + LATER_MS, SPOT),
         "the mark must not hold one pixel hostage for the rest of the session"
     );
 }
@@ -160,11 +175,7 @@ fn the_close_spot_frees_up_again() {
 /// A backwards wall-clock step (NTP, resume from sleep) must not latch the mark on.
 #[test]
 fn a_clock_step_backwards_does_not_latch_the_mark() {
-    assert!(!press_is_close_residue(
-        Some((1_000.0, SPOT)),
-        1_000.0 - SOON_MS,
-        SPOT
-    ));
+    assert!(!residue(Some((1_000.0, SPOT)), 1_000.0 - SOON_MS, SPOT));
 }
 
 #[test]
@@ -238,4 +249,87 @@ fn another_button_clears_a_claim() {
         "a press of another button starts that button's own series"
     );
     assert!(!series.claimed());
+}
+
+/// The gestures a chart may place an order with: a pair and a lone press.
+const TRADES: [(MouseButton, TradeMouseButton, MouseGestureBinding); 2] = [
+    (
+        MouseButton::Left,
+        TradeMouseButton::Left,
+        MouseGestureBinding::LeftDouble,
+    ),
+    (
+        MouseButton::Middle,
+        TradeMouseButton::Middle,
+        MouseGestureBinding::Middle,
+    ),
+];
+
+/// A press at 0 closes a coin list, and the hand goes on at the same spot: 300 and 600 ms with the
+/// usual interval of 500. Without the renewed mark the third press is a lone-press order; with a
+/// mark that only refuses, the second is the first half of a pair. A pause ends the chain.
+#[test]
+fn a_chain_that_closed_a_coin_list_never_trades_on_a_chart() {
+    for (button, trade, binding) in TRADES {
+        let mut series = ClickSeries::default();
+        let mut marks = CloseMarks::default();
+        marks.list_closed(0.0, SPOT);
+        let mut trades = |native, at_ms| {
+            series
+                .count(button, native, at_ms, SPOT, &mut marks)
+                .is_some_and(|count| {
+                    crate::panels::ChartPanel::gesture_matches(
+                        binding,
+                        trade,
+                        gpui::Modifiers::default(),
+                        count,
+                    )
+                })
+        };
+        let step = double_click_ms() * 0.6;
+        assert!(!trades(2, step), "{binding:?}: the second press");
+        assert!(!trades(3, step * 2.0), "{binding:?}: the third press");
+
+        let later = step * 2.0 + double_click_ms() + 1.0;
+        let first = trades(1, later);
+        let second = trades(2, later + SOON_MS);
+        assert!(second, "{binding:?}: a deliberate click after the pause");
+        assert_eq!(first, binding == MouseGestureBinding::Middle);
+    }
+}
+
+/// The press that ran into a × is no half of a pair once the mark has run out.
+#[test]
+fn a_refused_press_starts_the_series_over() {
+    let mut series = ClickSeries::default();
+    let mut marks = CloseMarks::default();
+    marks.chart_closed(0.0, SPOT);
+    let end = CLOSE_RESIDUE_MS;
+    let mut count =
+        |native, at_ms| series.count(MouseButton::Left, native, at_ms, SPOT, &mut marks);
+    assert_eq!(count(1, end - SOON_MS), None);
+    assert_eq!(count(2, end), Some(1));
+    assert_eq!(count(3, end + SOON_MS), Some(2));
+}
+
+/// Charts closed one after another by the × at one spot: each closing press is refused as a trade,
+/// and must still name the place of its own mark.
+#[test]
+fn a_refused_press_still_marks_the_next_closed_chart() {
+    let mut series = ClickSeries::default();
+    let mut marks = CloseMarks::default();
+    marks.chart_closed(0.0, SPOT);
+    let count = series.count(MouseButton::Left, 2, SOON_MS, SPOT, &mut marks);
+    assert_eq!(count, None);
+    assert_eq!(series.fresh_press_pos(SOON_MS), Some(SPOT));
+}
+
+/// One mark for both closings would let a coin list free the spot of a × early.
+#[test]
+fn a_closed_list_does_not_shorten_the_mark_of_a_closed_chart() {
+    let mut marks = CloseMarks::default();
+    marks.chart_closed(0.0, SPOT);
+    marks.list_closed(SOON_MS, SPOT);
+    assert!(marks.refuse(CLOSE_RESIDUE_MS - 1.0, SPOT));
+    assert!(!marks.refuse(CLOSE_RESIDUE_MS + double_click_ms(), SPOT));
 }

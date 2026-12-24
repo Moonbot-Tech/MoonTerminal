@@ -158,7 +158,9 @@ per exchange and market type (spot, futures) where a core shown in this window t
 the same quote currency; an exchange gets no column while the window's active chart tab already draws
 its book of that coin, Main's chart or any other; docked beside the chart, the rows line up with its
 prices; as a ladder or as depth; the gear picks the exchanges and their
-order. A click places an order on that exchange's core with the gestures of the chart's own book. A
+order. A click places an order on that exchange's core with the gestures of the chart's own book. The New
+Long and New Short keys place a limit order on the exchange and row under the pointer, and nothing
+while the pointer is on the panel but off a row. A
 market that only this group's AUTO cores trade gets a column too, marked with an eye: it is for
 viewing and takes no orders. The panel comes with the Arbitrage and Scalping presets, or from
 Settings → Theme and colors → Open "Exchange books".

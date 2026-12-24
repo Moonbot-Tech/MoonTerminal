@@ -141,7 +141,7 @@ pub(super) fn coin_item(label: SharedString, selected: bool) -> MoonTabItem {
 /// Args:
 ///     keys: Identities of the drawn charts, in row order.
 ///     close: Closes the chart with this identity. Its second argument is the time and screen
-///         position of the click, for `Backend::last_chart_close`: the row goes away with the
+///         position of the click, for `Backend::close_marks`: the row goes away with the
 ///         second-last chart, and a repeated click then lands on the chart that moved up.
 ///
 /// Returns:
@@ -245,7 +245,7 @@ impl MainChartStack {
                     if let Some(at) = this.index_of(key) {
                         this.close_at(at, cx);
                         this.backend
-                            .update(cx, |b, _| b.last_chart_close = Some(mark));
+                            .update(cx, |b, _| b.close_marks.chart_closed(mark.0, mark.1));
                     }
                 });
             }));

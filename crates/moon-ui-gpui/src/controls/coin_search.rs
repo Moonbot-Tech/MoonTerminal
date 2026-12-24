@@ -45,7 +45,7 @@ mod search;
 mod sections;
 mod suggest;
 
-pub(crate) use dismiss::{FieldSpot, dismissible};
+pub(crate) use dismiss::{ClosingPress, FieldSpot, dismissible};
 pub(crate) use group::*;
 pub(crate) use popup::*;
 pub(crate) use search::*;

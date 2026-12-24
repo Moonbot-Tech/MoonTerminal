@@ -7,29 +7,6 @@ use super::*;
 const IDLE_RETURN_SLACK_MS: u64 = 50;
 
 impl ChartPanel {
-    /// Where and when a click last closed a chart anywhere in the process, for `render_input`.
-    pub(in crate::panels) fn backend_close_mark(&self, cx: &App) -> Option<(f64, (f32, f32))> {
-        self.backend.read(cx).last_chart_close
-    }
-
-    /// Move the close mark onto a press that turned out to belong to that closing.
-    ///
-    /// Keeps a drifting stab sequence anchored where it actually is now rather than at the pixel
-    /// the first × sat at. The mark's TIME is deliberately left alone: refreshing it on every
-    /// rejected press would restart the window each time and make a spot the user keeps clicking
-    /// untradeable for as long as they keep trying.
-    pub(in crate::panels) fn mark_close_residue(
-        &mut self,
-        pos: (f32, f32),
-        cx: &mut Context<Self>,
-    ) {
-        self.backend.update(cx, |b, _| {
-            if let Some((at_ms, _)) = b.last_chart_close {
-                b.last_chart_close = Some((at_ms, pos));
-            }
-        });
-    }
-
     /// Mark on the shared backend where a click just closed a chart, so no panel trades on the rest
     /// of the presses that click belongs to.
     ///
@@ -43,9 +20,8 @@ impl ChartPanel {
         let Some(pos) = self.click_series.fresh_press_pos(now) else {
             return;
         };
-        self.backend.update(cx, |b, _| {
-            b.last_chart_close = Some((now, pos));
-        });
+        self.backend
+            .update(cx, |b, _| b.close_marks.chart_closed(now, pos));
     }
 
     /// Closes a pane through its close button. When no remaining pane uses its market, release this

@@ -4824,7 +4824,7 @@ async function shortOrderErrors(p, t) {
     const issues = [];
     const order = { ...CHART_ORDER, coin: "1000000BABYDOGE", core_name: "CORE_" + "X".repeat(48) };
     const feed = liveFeed({ trail: 2.427 });
-    let timeout = true, status = 504;
+    let timeout = true, status = 503;
     await p.route("**/api/orders", r => r.fulfill({ json: { orders: [order], can_control: true } }));
     await p.route("**/api/order/ticks", r => timeout ? r.fulfill({ status: 504, json: {} })
         : r.fulfill({ json: feed(r.request().postData()).body }));
@@ -4845,15 +4845,18 @@ async function shortOrderErrors(p, t) {
     await shellShot(p, "short-stale");
     if (!(await p.innerText("#sheet .chart-provenance")).includes(t.mini_error_timeout)) issues.push("stale reason");
     await checkMessage(p, "#sheet .chart-provenance", issues);
-    for (status of [504, 503]) {
+    // A busy answer is a refusal, and the next command clears it. A late one is a sent command:
+    // its line stays until a read of the orders settles it.
+    for (status of [503, 504]) {
         await p.click("#sheet .cmd-cancel");
-        const line = "#sheet .sheet-outcomes .neg";
+        const line = "#sheet .sheet-outcomes " + (status === 504 ? ".warn" : ".neg");
         await p.waitForSelector(line);
         await settle(p);
         await shellShot(p, "short-cancel-" + status);
         const text = await p.innerText(line);
-        if (![status === 504 ? t.mini_error_timeout : t.mini_error_busy, t.mini_cmd_cancel_order,
-            order.coin, order.core_name.slice(0, 12) + "…"].every(s => text.includes(s))) issues.push(text);
+        const parts = status === 504 ? [t.mini_cmd_sent, t.mini_cmd_wait_orders]
+            : [t.mini_error_busy, order.coin, order.core_name.slice(0, 12) + "…"];
+        if (![...parts, t.mini_cmd_cancel_order].every(s => text.includes(s))) issues.push(text);
         await checkMessage(p, line, issues);
         await checkMessage(p, "#sheet .chart-provenance", issues);
         for (const button of await p.locator("#sheet .order-actions .cmd").all()) {

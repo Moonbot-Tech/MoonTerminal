@@ -26,6 +26,7 @@ fn the_tab_strip_list_closes_from_another_panel() {
                 coin_list::check(
                     &mut app,
                     &backend.clone(),
+                    coin_list::Host::BesideField,
                     |window, cx| {
                         cx.new(|cx| {
                             ChartTabs::new(
@@ -63,6 +64,7 @@ fn the_detached_window_list_closes_from_another_panel() {
                 coin_list::check(
                     &mut app,
                     &backend.clone(),
+                    coin_list::Host::BesideField,
                     |window, cx| {
                         let shared = ChartBucket::Shared;
                         let stack = cx.new(|_| {
