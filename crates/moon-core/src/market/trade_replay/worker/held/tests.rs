@@ -327,3 +327,30 @@ fn a_mixed_tape_reads_in_coins() {
     assert_eq!(ticks.iter().map(|t| t.qty).collect::<Vec<_>>(), [0.5, 5.0]);
     assert!(slots.is_empty());
 }
+
+/// With no core to ask, an exchange whose route counts coins is read as ever, and one that counts
+/// contracts says that its sizes are not coins.
+#[test]
+fn a_missing_core_leaves_only_contract_exchanges_unsized() {
+    let focus = Coverage::one((0, 30_000));
+    let sized = |exchange: &str| {
+        let tiles = Mutex::new(TickTileStore::default());
+        let key: TileKey = (exchange.into(), "XIOTA".into());
+        let fetched = |from: i64, to: i64| {
+            Some(vec![trade_cache::StoredSpan {
+                source: TileSource::Venue,
+                ticks: vec![Tick {
+                    time_ms: from as f64,
+                    price: 1.0,
+                    qty: 3.0,
+                    side: Side::Buy,
+                }],
+                ..span(from, to)
+            }])
+        };
+        let unknown = venue_caps::TickValue::Unknown;
+        answer_with(&tiles, &key, &focus, unknown, || 1, fetched).sized
+    };
+    assert!(sized("4:00000000"));
+    assert!(!sized("9:00000000"));
+}

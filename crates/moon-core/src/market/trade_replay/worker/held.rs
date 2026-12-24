@@ -219,6 +219,7 @@ fn compose_answer(
     settled: bool,
 ) -> TickAnswer {
     let covered = held_coverage(mirror, key, focus, Coverage::none());
+    let value = units::worth_on(&key.0, value);
     let mut sized = true;
     let mut ticks: Vec<Tick> = read_coverage(mirror, key, &covered)
         .into_iter()

@@ -209,6 +209,14 @@ pub const fn venue(code: u8) -> Option<Venue> {
     }
 }
 
+/// The venue an exchange key names; `None` for one the directory does not know.
+///
+/// The key is `"{code}:{dex:08x}"`: a HIP-3 DEX is its brand's venue, only its rows are apart.
+pub fn venue_of_key(exchange_key: &str) -> Option<Venue> {
+    let (code, _) = exchange_key.split_once(':')?;
+    venue(code.parse().ok()?)
+}
+
 /// Whether a deep-history row (CoinCard candles and the live timeframe bars that extend them) from
 /// the core reporting this platform code carries its wire `volume` in quote money rather than base
 /// coins.

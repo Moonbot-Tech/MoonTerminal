@@ -13,8 +13,9 @@
 
 use moon_tape_model::tape::Tick;
 
-use crate::fetch::venue_caps::TickValue;
+use crate::fetch::venue_caps::{TickValue, tick_value};
 use crate::store::tiles::TileSource;
+use crate::venue::venue_of_key;
 
 /// Fewest prints that show a count of contracts when a contract is a fraction of a coin: coins
 /// happen to be whole contracts too in one print of twelve, in 0.2 % of runs of three (3 000 draws
@@ -72,6 +73,19 @@ fn reads_as_coins(ticks: &[Tick], value: TickValue) -> Option<bool> {
                 Some(false)
             }
         }
+    }
+}
+
+/// What a contract is worth on an exchange, when the core may not have said: an exchange whose
+/// public route counts coins needs no core to tell so.
+///
+/// Args:
+///     exchange_key: The exchange as the stores spell it (`"{code}:{dex:08x}"`).
+///     told: What a core said, [`TickValue::Unknown`] when none did.
+pub fn worth_on(exchange_key: &str, told: TickValue) -> TickValue {
+    match told {
+        TickValue::Unknown => tick_value(venue_of_key(exchange_key), None),
+        told => told,
     }
 }
 

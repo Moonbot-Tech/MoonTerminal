@@ -40,7 +40,6 @@ use crate::market::kline_cache::KlineCache;
 use crate::market::kline_fill::{self, FillWindow, holes_in};
 use crate::market::trade_replay::venue_caps::kline_route;
 use crate::session::SessionManager;
-use crate::venue::Venue;
 
 #[cfg(test)]
 mod tests;
@@ -224,14 +223,8 @@ pub fn fill_window(rows: &[ChartCandle], plan: &Plan) -> Option<FillWindow> {
     })
 }
 
-/// The venue an exchange key names.
-///
-/// The key is `"{code}:{dex:08x}"`, spelt by `MarketDataSource::replay_address`, whose venue is
-/// `venue(code)` as well — a HIP-3 DEX is its brand's venue, only its cache rows are apart.
-pub fn venue_of_key(exchange_key: &str) -> Option<Venue> {
-    let (code, _) = exchange_key.split_once(':')?;
-    crate::venue::venue(code.parse().ok()?)
-}
+/// Spelt by `MarketDataSource::replay_address`, whose venue is this one.
+pub use moon_market_record::venue::venue_of_key;
 
 /// Whether the data disk can take `bytes` more and still keep its reserve — the rule the station
 /// keeps its tape and archive downloads by ([`crate::disk_reserve`]). An unmeasurable disk has no

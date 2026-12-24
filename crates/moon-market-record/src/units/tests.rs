@@ -168,3 +168,18 @@ fn an_unnamed_stations_coin_margined_prints_are_told_by_their_worth() {
     // Both readings are whole at a price of ten.
     assert!(!read(station, COIN_M, 10.0, &[7.0, 0.0]).0);
 }
+
+/// An exchange that counts coins needs no core to say so, and only there.
+#[test]
+fn a_coin_counting_exchange_needs_no_core() {
+    assert_eq!(worth_on("4:00000000", TickValue::Unknown), TickValue::Base);
+    assert_eq!(
+        worth_on("221:00000000", TickValue::Unknown),
+        TickValue::Base
+    );
+    assert_eq!(
+        worth_on("15:00000000", TickValue::Unknown),
+        TickValue::Unknown
+    );
+    assert_eq!(worth_on("15:00000000", linear(10.0)), linear(10.0));
+}

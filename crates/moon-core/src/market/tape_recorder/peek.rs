@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use super::{Cmd, INSTANCE, Key, Recorder, TickValue, TradeId};
 use moon_market_record::tape::peek::{Buffered, SETTLE_LAG_MS, read_window};
 pub use moon_market_record::tape::peek::{ClosedTrades, RecorderSpan, TapeMiss, TradeTape};
+use moon_market_record::units::worth_on;
 
 /// What a contract of a market's public route is worth, asked once the trade's market is known.
 pub(super) type MarketValue = Box<dyn FnOnce(&str) -> TickValue + Send>;
@@ -90,7 +91,7 @@ impl Recorder {
         read_window(
             from_ms,
             to_ms,
-            value,
+            worth_on(&key.0, value),
             || self.cache.read(&key.0, &key.1, from_ms, to_ms),
             || {
                 let task = self.tasks.get(key)?;
