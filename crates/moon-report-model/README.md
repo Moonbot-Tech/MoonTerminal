@@ -28,7 +28,7 @@ moon-report-model = { git = "https://github.com/Moonbot-Tech/MoonTerminal", pack
 | `report_axis` | Pass core clock offsets and a time zone to interpret report timestamps. |
 | `rounding` | Round report figures at the presentation boundary. |
 | `stats` | Fold close-ordered trades into metrics, including ordered group statistics. |
-| `strategy_query` | Parse strategy-name queries and match names using Unicode case folding. |
+| `strategy_query` | Parse strategy-name queries (`,` is OR, a space is AND, `!word` excludes, `?` and `*` are wildcards) and match names using Unicode case folding. |
 | `trade` | Supply `TradeFacts` or implement `ClosedTrade` for the caller's row type. |
 | `trade_meta` | Extract report metadata, including detect text from a stored comment. |
 | `valuation` | Supply a `SpotRateSource` to resolve rates and value settled report amounts. |
