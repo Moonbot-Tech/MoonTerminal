@@ -45,15 +45,6 @@ fn take_group_edit(
         .flatten()
 }
 
-/// Prefer a hovered chart target only when it belongs to the hotkey receiver's window group.
-fn select_hotkey_target(
-    hovered: Option<(moon_core::session::CoreId, String)>,
-    hovered_belongs_to_group: bool,
-    main: Option<(moon_core::session::CoreId, String)>,
-) -> Option<(moon_core::session::CoreId, String)> {
-    hovered.filter(|_| hovered_belongs_to_group).or(main)
-}
-
 impl Shell {
     /// Open, focus, and select this group's F1-F6 number without consuming another group's request.
     pub(super) fn drain_order_size_edit_request(&mut self, cx: &mut Context<Self>) {
@@ -608,8 +599,8 @@ impl Shell {
             }
             // The globally hovered chart places at the pointer when the pointer is in its book and
             // is bought through the spread when it is elsewhere on it, whichever window has focus;
-            // with the pointer on no chart, this group's Main chart is. The Exchange books panel
-            // under the pointer comes before all of them.
+            // with the pointer on no chart, the one chart the tab stands for is. The Exchange books
+            // panel under the pointer comes before all of them.
             HotkeyAction::NewLong | HotkeyAction::NewShort => {
                 let target = self.chart_fallback(window, cx);
                 crate::hotkeys::new_long(
@@ -664,7 +655,12 @@ impl Shell {
                 true
             }
             other => {
-                let target = self.aimed_target(window, cx);
+                let own = self.chart_fallback(window, cx);
+                let target = crate::hotkeys::aimed_target(&self.backend, &group, own, cx);
+                if crate::hotkeys::refuse_several_charts(other, &target, press.repeat, cx) {
+                    return true;
+                }
+                let target = target.market();
                 self.backend.update(cx, |b, bcx| {
                     let active_core = b.active_trade_core(&group);
                     crate::hotkeys::apply(other, b, bcx, &group, target, active_core)
@@ -674,37 +670,16 @@ impl Shell {
     }
 
     /// Both market entry and chart-targeted commands wait for a fresh hit after losing a book.
-    fn chart_fallback(
-        &self,
-        window: &Window,
-        cx: &App,
-    ) -> Option<(moon_core::session::CoreId, String)> {
+    fn chart_fallback(&self, window: &Window, cx: &App) -> crate::hotkeys::WindowTarget {
+        use crate::hotkeys::WindowTarget;
         let b = self.backend.read(cx);
-        b.chart_pointer_guard
-            .fallback(window.window_handle(), b.main_chart_target(&self.group))
-    }
-
-    /// The market a keyboard action aims at: the chart under the pointer when it belongs to this
-    /// group, otherwise the group's Main chart ([`select_hotkey_target`]).
-    fn aimed_target(
-        &self,
-        window: &Window,
-        cx: &App,
-    ) -> Option<(moon_core::session::CoreId, String)> {
-        let b = self.backend.read(cx);
-        let hovered_target = b
-            .hovered_chart
-            .clone()
-            .and_then(|weak| weak.upgrade())
-            .and_then(|chart| chart.read(cx).target_at_cursor());
-        let hovered_belongs_to_group = hovered_target
-            .as_ref()
-            .is_some_and(|(core, _)| b.core_belongs_to_group(&self.group, *core));
-        select_hotkey_target(
-            hovered_target,
-            hovered_belongs_to_group,
-            self.chart_fallback(window, cx),
-        )
+        match b.window_target(&self.group) {
+            WindowTarget::Market(market) => b
+                .chart_pointer_guard
+                .fallback(window.window_handle(), Some(market))
+                .into(),
+            other => other,
+        }
     }
 }
 

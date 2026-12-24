@@ -8,10 +8,11 @@ use moon_core::config::{ChartBucket, ChartTabKind};
 use moon_core::session::CoreId;
 
 use super::super::AddChartStack;
-use crate::chart_tabs::detached_host::stack_target;
+use crate::chart_tabs::screen_target::stack_target;
 use crate::chart_tabs::stack::{CompareRole, compare_role};
 use crate::chart_tabs::tests::host::{GROUP, with_tabs};
 use crate::chart_tabs::{ChartTabs, Tab};
+use crate::hotkeys::WindowTarget;
 use crate::persistence::chart_persist::{ChartTabSpec, StackLayoutMode, StackOrientation};
 use crate::test_support::fixtures::in_own_data_dir;
 
@@ -161,15 +162,16 @@ fn trading_keys_leave_a_closed_lead_chart_on_a_tab() {
                             t.add.push((1, ChartBucket::Shared, stack.clone()));
                             t.active = Tab::Add(1, ChartBucket::Shared);
                             t.watch_regular_stack_target(&stack, c);
-                            assert_eq!(t.main_chart_target(c), Some(key(LEAD)));
+                            assert_eq!(t.screen_target(c), WindowTarget::Market(key(LEAD)));
                         });
                         stack
                     });
                     lose_lead(way, &stack, visual);
                     visual.update(|_, cx| {
                         assert_ended(way, &stack, cx);
-                        let target = tabs.read(cx).main_chart_target(cx);
-                        assert_eq!(target, Some(key(MAIN)), "{way:?}");
+                        // Two or three charts are left and Main is covered: no key may guess.
+                        let target = tabs.read(cx).screen_target(cx);
+                        assert_eq!(target, WindowTarget::SeveralCharts, "{way:?}");
                     });
                 });
             }
@@ -191,13 +193,15 @@ fn trading_keys_leave_a_closed_lead_chart_in_a_detached_window() {
                     let stack = visual.update(|_, cx| {
                         let stack = comparison(way, tabs, cx);
                         stack.update(cx, |s, c| s.set_detached(true, c));
-                        assert_eq!(stack_target(stack.read(cx), cx), Some(key(LEAD)));
+                        let target = stack_target(stack.read(cx), cx);
+                        assert_eq!(target, WindowTarget::Market(key(LEAD)));
                         stack
                     });
                     lose_lead(way, &stack, visual);
                     visual.update(|_, cx| {
                         assert_ended(way, &stack, cx);
-                        assert_eq!(stack_target(stack.read(cx), cx), None, "{way:?}");
+                        let target = stack_target(stack.read(cx), cx);
+                        assert_eq!(target, WindowTarget::SeveralCharts, "{way:?}");
                     });
                 });
             }
@@ -262,7 +266,8 @@ fn a_saved_tab_keeps_no_anchor_without_its_chart() {
                     tabs.update(cx, |t, _| {
                         t.active = Tab::Custom(100_000, ChartBucket::Shared)
                     });
-                    assert_eq!(tabs.read(cx).main_chart_target(cx), None);
+                    let target = tabs.read(cx).screen_target(cx);
+                    assert_eq!(target, WindowTarget::SeveralCharts);
                     sound
                 });
                 lose_lead(Way::Closed, &sound, visual);

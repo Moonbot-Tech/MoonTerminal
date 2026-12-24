@@ -235,9 +235,12 @@ struct Backend {
     desired_orderbook: Vec<(CoreId, String)>,
     desired_open_dirty: bool,
     last_open_sync: Instant,
-    /// Main fullscreen chart target by group. Panels such as Orders use this for
-    /// "current market"; AddToChart stacks are deliberately not part of that filter.
+    /// The last chart that led the group: Main's active one or a comparison anchor. It stays while
+    /// an ordinary tab covers it, because the header's core follows it and nothing else.
     main_chart_targets: HashMap<String, (CoreId, String)>,
+    /// What an ordinary chart tab on screen offers in its place, by group. Absent while Main or a
+    /// comparison is on screen.
+    tab_charts: HashMap<String, backend::TabCharts>,
     /// Markets open in each group's Main-tab stack: `group -> [(core, market)]`.
     /// The Orders view highlights one row for each pair the user opened on Main.
     main_open_markets: HashMap<String, Vec<(CoreId, String)>>,

@@ -222,7 +222,7 @@ impl Stand {
         let backend = self.backend.clone();
         WARNED.take();
         let spent = self.visual.update(|window, cx| {
-            let main = Some((MAIN.0, MAIN.1.to_string()));
+            let main = crate::hotkeys::WindowTarget::Market((MAIN.0, MAIN.1.to_string()));
             crate::hotkeys::new_long(&backend, short, main, GROUP, window, cx)
         });
         assert!(spent, "the press went on to other bindings");
@@ -852,6 +852,54 @@ fn a_quiet_row_still_sees_the_clicks_after_a_closed_list() {
                     assert!(marks.refuse(now, (x - 6., y)), "the × lost the chain");
                 });
                 assert_eq!(stand.orders.take(), []);
+            });
+        },
+    );
+}
+
+/// Reading the covered Main chart instead of the tab on screen must fail: the panel would show, and
+/// take orders for, a coin nobody sees.
+#[test]
+fn the_panel_shows_the_coin_of_the_tab_on_screen() {
+    in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::the_panel_shows_the_coin_of_the_tab_on_screen"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let app = fixtures::visual_app();
+                let backend = app.update(|cx| fixtures::backend_with_cores(3, cx));
+                let main = Some((MAIN.0, MAIN.1.to_string()));
+                let panel = app.update(|cx| {
+                    backend.update(cx, |b, _| b.initialize_main_chart_target(GROUP, main));
+                    let kind = cx.new(|_| None);
+                    cx.new(|cx| {
+                        ExchangeBooksPanel::reader(backend.downgrade(), GROUP.into(), kind, cx)
+                    })
+                });
+                let shows = |chart: (CoreId, &str)| {
+                    app.update(|cx| {
+                        panel.update(cx, |panel, cx| {
+                            panel.poll(cx);
+                            !panel.catalog.target_changed(Some(chart))
+                        })
+                    })
+                };
+                assert!(shows(MAIN));
+                for rested in [(2, "XALPHAUSDT"), (3, "XBETAUSDT")] {
+                    app.update(|cx| {
+                        backend.update(cx, |b, _| {
+                            let tab = crate::backend::TabCharts {
+                                keys: crate::hotkeys::WindowTarget::SeveralCharts,
+                                books: Some((rested.0, rested.1.to_string())),
+                            };
+                            b.set_tab_charts(GROUP, tab);
+                        })
+                    });
+                    assert!(shows(rested), "{rested:?}");
+                    assert!(!shows(MAIN), "{rested:?}");
+                }
             });
         },
     );

@@ -13,6 +13,7 @@ use moon_ui::MoonVirtualListScrollHandle;
 
 mod arrival_color;
 pub(in crate::chart_tabs) mod detect_cap;
+mod rested;
 
 #[cfg(test)]
 mod tests;
@@ -125,6 +126,8 @@ pub(crate) struct AddChartStack {
     /// Comparison anchor `(core, market)`: the price-leading chart, locked and positioned left.
     /// `None` disables comparison. Active only in horizontal orientation.
     compare_anchor: Option<(CoreId, String)>,
+    /// The chart the pointer last rested on, for the Exchange books panel. See [`rested`].
+    rested: Option<(CoreId, String)>,
     /// Shared comparison Y window `(center, range)`, tracking the comparison anchor's Y window.
     compare_y: Option<(f32, f32)>,
     /// Broom mode: anchor neighbors show only the order book, hiding chart and price axis.
@@ -216,6 +219,7 @@ impl AddChartStack {
             pushed_kind: None,
             detached: false,
             compare_anchor: None,
+            rested: None,
             compare_y: None,
             compare_orderbook_only: false,
             hold_vacated: true,

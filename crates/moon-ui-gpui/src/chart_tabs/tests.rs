@@ -94,6 +94,7 @@ mod coin_list;
 mod coin_tabs;
 pub(super) mod host;
 mod navigation;
+mod pointer_target;
 mod preset_tabs;
 pub(super) mod tab_close;
 

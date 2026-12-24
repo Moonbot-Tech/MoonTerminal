@@ -14,7 +14,7 @@
 //! chart. A repeat detect counts as a fresh arrival for it, as it does for the lifetime.
 //!
 //! An arrival on an EMPTY Main becomes its selected chart, and so the group's trading target
-//! (`ChartTabs::main_chart_target`): there is no other chart for it to stand behind, and a Main
+//! (`ChartTabs::screen_target`): there is no other chart for it to stand behind, and a Main
 //! holding charts always has one selected.
 //!
 //! The cap ([`admit`]) counts DETECT charts only. A chart the reader opened by hand is their

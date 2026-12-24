@@ -17,12 +17,15 @@
 //! modifier is used on both Windows and macOS, as Moonbot does; bindings that need no modifier keep
 //! their bare function-key or Delete forms.
 
+mod aim;
 pub(crate) mod cancel_hold;
 pub(crate) mod fig_target;
 mod layout;
 pub mod meta;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use aim::{WindowTarget, aimed_target, refuse_several_charts};
 
 use std::time::Instant;
 
@@ -995,7 +998,8 @@ const HOTKEYS_TRACE: &str = moon_core::diagnostics::HOTKEYS_TARGET;
 /// whichever window — authorised by that chart's own workspace group, exactly as a placement in
 /// its book would be. Only with the pointer on no pane that names a market (on no chart, or on a
 /// chart's strip outside every pane) does it fall back to `fallback`, the keyboard window's market,
-/// authorised by `group`, that window's workspace group. One rule for both halves, so the key
+/// authorised by `group`, that window's workspace group. A window of several charts has no such
+/// market: the press is refused and says why. One rule for both halves, so the key
 /// never buys one market while the pointer shows another.
 ///
 /// Returns whether the press was spent; the market entry always is, because every way it sends
@@ -1003,7 +1007,7 @@ const HOTKEYS_TRACE: &str = moon_core::diagnostics::HOTKEYS_TARGET;
 pub fn new_long(
     backend: &Entity<Backend>,
     short: bool,
-    fallback: Option<(CoreId, String)>,
+    fallback: WindowTarget,
     group: &str,
     window: &Window,
     cx: &mut App,
@@ -1022,10 +1026,15 @@ pub fn new_long(
             return chart.update(cx, |panel, pcx| panel.place_order_at_cursor(short, pcx));
         }
         if let Some((aimed, aimed_group)) = aim {
-            target = Some(aimed);
+            target = WindowTarget::Market(aimed);
             workspace_group = aimed_group;
         }
     }
+    if target == WindowTarget::SeveralCharts {
+        aim::say_several_charts(cx);
+        return true;
+    }
+    let target = target.market();
     log::debug!(
         target: CHART_TRADE_TRACE,
         "new-{} key: the pointer is in no order book, market entry on {target:?}",
@@ -1185,7 +1194,13 @@ pub fn dispatch_from_chart(
             .ok()
             .map(|host| {
                 host.update(cx, |host, hcx| {
-                    host.dispatch_hotkey_at(action, clicked, HotkeyPress::POINTER, window, hcx)
+                    host.dispatch_hotkey_at(
+                        action,
+                        clicked.into(),
+                        HotkeyPress::POINTER,
+                        window,
+                        hcx,
+                    )
                 })
             }),
     });
@@ -1252,8 +1267,8 @@ fn lite_silences_drawing(b: &Backend, group: &str, action: HotkeyAction) -> bool
 
 /// Execute a shared backend action against the caller's trading context.
 ///
-/// `target` is the calling window's active chart market as `(core, market)`, and `active_core` is
-/// its active trading core. `group` owns size and exit hotkeys even when no core is live. `true`
+/// `target` is the market the press acts on ([`aimed_target`]) as `(core, market)`, and
+/// `active_core` is the calling window's active trading core. `group` owns size and exit hotkeys even when no core is live. `true`
 /// means the action was handled and the caller should stop key propagation; for command-sending
 /// actions it does not guarantee remote success. Actions that require caller-level window,
 /// hovered-chart, group-revision, or application context return `false` for caller routing.
@@ -1266,6 +1281,12 @@ pub fn apply(
     active_core: Option<CoreId>,
 ) -> bool {
     use HotkeyAction as A;
+    #[cfg(test)]
+    if action.addresses_market()
+        && let Some(target) = &target
+    {
+        AIMED.with_borrow_mut(|aimed| aimed.push((action, target.clone())));
+    }
     match action {
         // In silencing groups a hidden drawing picker consumes an arming key and does
         // nothing; see `lite_silences_drawing`.
@@ -1739,6 +1760,9 @@ pub(crate) fn market_entry(
 thread_local! {
     /// The toasts of this test: MoonUI does not give the text of a notification back.
     pub(crate) static WARNED: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// The market commands [`apply`] addressed to a core in this test.
+    pub(crate) static AIMED: std::cell::RefCell<Vec<(HotkeyAction, (CoreId, String))>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 

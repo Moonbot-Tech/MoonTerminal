@@ -23,6 +23,7 @@ mod geom;
 mod in_use;
 mod market_actions;
 mod news;
+mod pointer_rest;
 mod refs;
 mod render;
 mod render_input;
@@ -69,6 +70,7 @@ mod introspect;
 // Named by the private filming overlay, which keeps what the probe answered between frames.
 #[cfg(uidoc)]
 pub(crate) use introspect::ScreenAutoLine;
+pub(crate) use pointer_rest::ChartRested;
 mod lifecycle;
 mod settings_sig;
 
@@ -238,6 +240,8 @@ pub struct ChartPanel {
     entry_range_armed: Option<Instant>,
     /// Whether the reader is using this chart, which holds back its automatic closes.
     use_track: in_use::UseTrack,
+    /// The wait that tells a stop of the pointer over this chart from a crossing.
+    pointer_rest: pointer_rest::PointerRest,
     order_drag: Option<OrderDrag>,
     pending_order_drag: Option<PendingOrderDrag>,
     /// A left press in the book zone that has not yet become a chart pan or an order click.

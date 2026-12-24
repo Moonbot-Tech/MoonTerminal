@@ -350,7 +350,7 @@ impl MainChartStack {
 
     /// Make one chart the active one without changing presentation mode.
     ///
-    /// The active chart is also the group's trading target — `ChartTabs::main_chart_target` reads
+    /// The active chart is also the group's trading target — `ChartTabs::screen_target` reads
     /// it — so picking a tab redirects the F1-F6 / S1-S6 hotkeys and cancel-buy to that market.
     /// That is the point of the row, but it means a stray click moves where an order would land.
     ///

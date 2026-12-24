@@ -138,7 +138,8 @@ fn active_trade_core_selection_is_layout_backed_and_sticky() {
         .expect("Main open-market setter must follow the target getter");
     let target_getter = &backend[target_getter_start..target_getter_end];
     assert!(
-        target_getter.contains(".filter(|(core, _)| self.core_belongs_to_group(group, *core))"),
+        target_getter.contains(".filter(|(core, _)| self.core_belongs_to_group(group, *core))")
+            && target_getter.matches("self.live_target(").count() == 3,
         "every direct Main-target consumer must receive None after a core leaves the group"
     );
 
@@ -153,7 +154,7 @@ fn active_trade_core_selection_is_layout_backed_and_sticky() {
     assert!(
         active_resolver.contains("self.layout.active_trade_core_by_group.get(group)")
             && active_resolver.contains("self.core_belongs_to_group(group, core)")
-            && active_resolver.contains("self.main_chart_target(group)"),
+            && active_resolver.contains("self.leading_chart_target(group)"),
         "saved cores must be used only while a live session still belongs to the same group"
     );
 

@@ -2,8 +2,7 @@
 
 // NOT `use super::*`: the parent imports `gpui::*`, whose `test` macro shadows `#[test]`.
 use super::{
-    engine_error_text, missing_sound_copy, select_hotkey_target, select_preset_editor_after_render,
-    take_group_edit,
+    engine_error_text, missing_sound_copy, select_preset_editor_after_render, take_group_edit,
 };
 use gpui::{
     AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div, px,
@@ -210,23 +209,6 @@ fn another_group_cannot_consume_an_inline_edit_request() {
         Some(("desk-a".to_string(), 3))
     );
     assert_eq!(request, None);
-}
-
-/// Regression target: removing the hovered preference routes a docked AddToChart hotkey to hidden
-/// Main, so Cancel Buy or Panic Sell can execute on another core and market than the cursor shows.
-#[test]
-fn hovered_group_chart_wins_over_hidden_main_for_market_hotkeys() {
-    let hovered = (7, "ETHUSDT".to_string());
-    let main = (9, "BTCUSDT".to_string());
-
-    assert_eq!(
-        select_hotkey_target(Some(hovered.clone()), true, Some(main.clone())),
-        Some(hovered)
-    );
-    assert_eq!(
-        select_hotkey_target(Some((11, "SOLUSDT".to_string())), false, Some(main.clone())),
-        Some(main)
-    );
 }
 
 /// A core that masks the exchange's reason as `*` must not leave the toast saying only "*";

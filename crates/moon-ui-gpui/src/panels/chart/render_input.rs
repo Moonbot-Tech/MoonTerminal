@@ -1150,6 +1150,9 @@ pub(super) fn mouse_move(
         return;
     };
     crate::diag::bump(&crate::diag::CHART_MOUSE_MOVE);
+    if within {
+        this.note_pointer_move(cx);
+    }
     if e.pressed_button.is_none() {
         this.book_zone_press = None;
         if this.order_drag.take().is_some() {
@@ -1437,6 +1440,7 @@ pub(super) fn hide(this: &mut ChartPanel, cx: &mut Context<ChartPanel>) {
 /// A chart hidden under a stationary pointer gets no leave event. Retire its trading target
 /// and local interaction just as on a real leave, without disturbing another window's hover.
 fn leave(this: &mut ChartPanel, hidden: bool, cx: &mut Context<ChartPanel>) {
+    this.pointer_rest.cancel();
     this.use_track.pointer_over = false;
     this.use_track.note_input(Instant::now());
     let self_id = cx.entity_id();

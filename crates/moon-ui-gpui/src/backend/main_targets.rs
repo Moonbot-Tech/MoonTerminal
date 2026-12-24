@@ -2,11 +2,22 @@
 
 use super::ChartHistoryScope;
 use crate::Backend;
+use crate::hotkeys::WindowTarget;
 use gpui::Context;
 use moon_core::config::WorkspaceMode;
 use moon_core::config::auto_figures::TfId;
 use moon_core::market::MarketLimits;
 use moon_core::session::CoreId;
+
+/// What an ordinary chart tab, neither Main nor a comparison, lends to the group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TabCharts {
+    /// What a trading key acts on with the pointer on no chart.
+    pub(crate) keys: WindowTarget,
+    /// The coin of the Exchange books panel. On a tab of several charts it is the one the pointer
+    /// last rested on, which must never aim a key.
+    pub(crate) books: Option<(CoreId, String)>,
+}
 
 impl Backend {
     /// Return whether a live core currently belongs to a Main window group.
@@ -147,6 +158,7 @@ impl Backend {
         target: Option<(CoreId, String)>,
     ) {
         let target = target.filter(|(core, _)| self.core_belongs_to_group(group, *core));
+        self.tab_charts.remove(group);
         self.store_main_chart_target(group, target);
     }
 
@@ -165,6 +177,7 @@ impl Backend {
     /// Returns:
     ///     Nothing; runtime target state and, only for a Classic core change, layout state update.
     pub(crate) fn set_main_chart_target(&mut self, group: &str, target: Option<(CoreId, String)>) {
+        self.tab_charts.remove(group);
         let target = target.filter(|(core, _)| self.core_belongs_to_group(group, *core));
         if self.main_chart_targets.get(group) == target.as_ref() {
             return;
@@ -226,7 +239,8 @@ impl Backend {
         }
     }
 
-    /// Return the group's current Main trading target while it still belongs to that live group.
+    /// Return the one market the group's window stands for now, while it still belongs to that live
+    /// group. A tab of several charts stands for none.
     ///
     /// Args:
     ///     group: Window group whose target is requested.
@@ -238,10 +252,55 @@ impl Backend {
             .map(|(core, market)| (core, market.to_owned()))
     }
 
-    /// Borrow the Main target only while its live core remains in the owning group.
+    /// Borrow that target only while its live core remains in the owning group.
     pub(crate) fn main_chart_target_ref(&self, group: &str) -> Option<(CoreId, &str)> {
-        self.main_chart_targets
-            .get(group)
+        let shown = match self.tab_charts.get(group) {
+            Some(TabCharts { keys, .. }) => match keys {
+                WindowTarget::Market(market) => Some(market),
+                WindowTarget::SeveralCharts | WindowTarget::NoChart => None,
+            },
+            None => self.main_chart_targets.get(group),
+        };
+        self.live_target(group, shown)
+    }
+
+    /// The last chart that led the group, even while an ordinary tab covers it. Only the header's
+    /// fallback core reads it: a covered chart takes no key and is shown by no panel.
+    pub(super) fn leading_chart_target(&self, group: &str) -> Option<(CoreId, &str)> {
+        self.live_target(group, self.main_chart_targets.get(group))
+    }
+
+    /// Borrow the coin the Exchange books panel shows: the window's own target, or on a tab of
+    /// several charts the one the pointer last rested on.
+    pub(crate) fn books_target_ref(&self, group: &str) -> Option<(CoreId, &str)> {
+        match self.tab_charts.get(group) {
+            Some(tab) => self.live_target(group, tab.books.as_ref()),
+            None => self.main_chart_target_ref(group),
+        }
+    }
+
+    /// What a trading key pressed in the group's window acts on with the pointer on no chart.
+    pub(crate) fn window_target(&self, group: &str) -> WindowTarget {
+        match self.tab_charts.get(group).map(|tab| &tab.keys) {
+            Some(WindowTarget::SeveralCharts) => WindowTarget::SeveralCharts,
+            _ => self.main_chart_target(group).into(),
+        }
+    }
+
+    /// Publish an ordinary chart tab that is on screen. It moves no core in the header.
+    pub(crate) fn set_tab_charts(&mut self, group: &str, tab: TabCharts) {
+        if self.tab_charts.get(group) != Some(&tab) {
+            self.tab_charts.insert(group.to_string(), tab);
+        }
+    }
+
+    /// Drop a target whose core has left the group.
+    fn live_target<'a>(
+        &self,
+        group: &str,
+        target: Option<&'a (CoreId, String)>,
+    ) -> Option<(CoreId, &'a str)> {
+        target
             .filter(|(core, _)| self.core_belongs_to_group(group, *core))
             .map(|(core, market)| (*core, market.as_str()))
     }

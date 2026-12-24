@@ -1,4 +1,4 @@
-//! Resolve Main and the eligible venues, own their subscriptions and sample the retained books.
+//! Resolve the chart shown and the eligible venues, own their subscriptions and sample the retained books.
 
 use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
@@ -192,7 +192,9 @@ impl Catalog {
         source: &MarketDataSource,
         group: &str,
     ) -> Result<Instrument, PanelState> {
-        let target = b.main_chart_target(group);
+        let target = b
+            .books_target_ref(group)
+            .map(|(core, market)| (core, market.to_owned()));
         if self.target != target {
             *self = Self {
                 target: target.clone(),
