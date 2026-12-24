@@ -81,7 +81,7 @@ pub(crate) fn screen_pos(window: &Window, position: Point<Pixels>) -> (f32, f32)
 ///
 /// Returns:
 ///     Whether a trading gesture must refuse this press.
-pub(in crate::panels) fn press_is_close_residue(
+pub(crate) fn press_is_close_residue(
     close: Option<(f64, (f32, f32))>,
     now_ms: f64,
     pos: (f32, f32),
@@ -92,6 +92,14 @@ pub(in crate::panels) fn press_is_close_residue(
     // A range test, not `< CLOSE_RESIDUE_MS`: both stamps are wall clock, and a backwards step
     // (NTP, a resume from sleep) would otherwise latch this on until the clock caught up.
     (0.0..CLOSE_RESIDUE_MS).contains(&(now_ms - at_ms)) && same_spot(pos, close_pos)
+}
+
+/// The mark a press leaves when it closed a coin list instead of a chart.
+///
+/// It is dated so that it runs out with the platform's double-click time: that press and the pair
+/// it may start trade nothing, and the next deliberate press on the same spot does.
+pub(crate) fn list_close_mark(now_ms: f64, pos: (f32, f32)) -> (f64, (f32, f32)) {
+    (now_ms - CLOSE_RESIDUE_MS + double_click_ms(), pos)
 }
 
 /// Whether two window positions are close enough to count as the same spot.

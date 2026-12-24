@@ -1,6 +1,7 @@
 //! Shared test fixtures, timing, and isolation for the process-wide tape window.
 
 pub(crate) mod bench;
+pub(crate) mod coin_list;
 pub(crate) mod fixtures;
 
 /// All tests reading or mutating the shared trade window hold this lock through restoration.

@@ -359,7 +359,7 @@ impl Render for Shell {
             self.header_market_open = false;
             window.blur();
         }
-        let (ticker_overlay, ticker_dismiss) = self.ticker_popup_layers(fit, p, cx);
+        let (ticker_overlay, ticker_dismiss) = self.ticker_popup_layers(fit, p, window, cx);
 
         // Track Main activity with a window-level listener so movement over widgets, panels, and
         // the chart still counts even when they block the root hitbox. Record activity only for an

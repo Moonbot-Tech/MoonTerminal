@@ -1177,13 +1177,12 @@ fn every_coin_search_exit_releases_the_keyboard() {
         (
             "chart tab strip and detached window",
             "chart_tabs/common.rs",
-            // Pick, the shared end-of-search funnel, and coin_escape_ends_search each need a
-            // focus release.
-            3,
+            // Pick, and the one body behind every other way out.
+            2,
         ),
         ("open selection in a new tab", "chart_tabs/strip.rs", 1),
-        ("report coin filter", "panels/report/render.rs", 2), // pick, dismiss
-        ("header ticker picker", "shell/ticker.rs", 3),       // pick, hover-out, dismiss
+        ("report coin filter", "panels/report/render.rs", 2), // pick, outside or Escape
+        ("header ticker picker", "shell/ticker.rs", 3),       // pick, hover-out, outside or Escape
     ] {
         let raw = read_src(path);
         let src = code_only(&raw);
@@ -1433,7 +1432,9 @@ fn every_window_root_is_framed_in_windowing() {
     let mut roots = 0;
     for path in files {
         let rel = path.strip_prefix(&src).unwrap_or(&path);
-        if rel.components().any(|part| part.as_os_str() == "tests")
+        if rel
+            .components()
+            .any(|part| part.as_os_str() == "tests" || part.as_os_str() == "test_support")
             || file_name(&path) == "tests.rs"
         {
             continue;

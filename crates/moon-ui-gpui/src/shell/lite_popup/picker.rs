@@ -79,6 +79,8 @@ pub(crate) fn heading(
         .flex_none()
         .w_full()
         .items_center()
+        // Named here, so neither picker's title takes the face its popup happens to inherit.
+        .font_family(design::ui_font())
         .child(
             div()
                 .debug_selector(|| "picker-title".into())

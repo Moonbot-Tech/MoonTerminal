@@ -18,7 +18,8 @@ use super::Shell;
 impl Shell {
     /// Toggle the ticker-source popup and clear its search query when opening it.
     pub(crate) fn toggle_ticker_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ticker_popup_open {
+        let closed = std::mem::take(&mut self.ticker_press_closed);
+        if self.ticker_popup_open || closed {
             self.ticker_popup_open = false;
         } else {
             self.ticker_popup_open = true;
@@ -30,6 +31,11 @@ impl Shell {
                 .update(cx, |st, c| st.set_value(String::new(), window, c));
         }
         cx.notify();
+    }
+
+    /// Note, before the popup sees it, whether a press on the ticker is the one that closes it.
+    pub(crate) fn note_ticker_press(&mut self) {
+        self.ticker_press_closed = self.ticker_popup_open;
     }
 
     pub(super) fn close_ticker_popup(&mut self, cx: &mut Context<Self>) {
@@ -53,7 +59,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Build the right-anchored ticker popup and its full-window dismiss layer.
+    /// Build the right-anchored ticker popup and the full-window layer that sees the pointer leave it.
     ///
     /// The box is a flat `panel_high` frame under the Flat skin and MoonUI's popup surface under
     /// Facet, where the result list inside it gives up its own frame.
@@ -64,11 +70,12 @@ impl Shell {
         &mut self,
         shown: crate::chrome::terminal_chrome::HeaderFit,
         p: MoonPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, Option<AnyElement>) {
         // Narrowing past the threshold takes the trigger away, so the open state has to go with it:
         // returning the layers as `None` while leaving the flag set means widening the window later
-        // resurrects the popup — full-window dismiss layer and all — with no user action.
+        // resurrects the popup with no user action.
         // No `notify` needed: this frame renders nothing either way, and the flag only decides
         // subsequent frames.
         // Lite hiding the ticker (or a flash that drew it ending) takes the trigger away the same
@@ -233,8 +240,23 @@ impl Shell {
                             .size(design::INPUT_SIZE),
                     )
                     .child(list),
-            )
-            .into_any_element();
+            );
+        let shell = cx.weak_entity();
+        let overlay = coin_search::dismissible(
+            overlay,
+            // The field is inside the box.
+            &Default::default(),
+            &self.backend,
+            window,
+            cx,
+            move |window, app| {
+                let _ = shell.update(app, |this, cx| {
+                    this.close_ticker_popup(cx);
+                    crate::controls::coin_search::release_focus(&this.ticker_input, window, cx);
+                });
+            },
+        )
+        .into_any_element();
         // The dismiss layer spans the window beneath the popup, and both the popup box and its
         // result list occlude it, so this layer is hovered exactly when the pointer is over neither:
         // that is the real leave, wherever inside the popup the pointer was before.
@@ -248,15 +270,10 @@ impl Shell {
                     crate::controls::coin_search::release_focus(&this.ticker_input, window, cx);
                 }
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _ev, window, cx| {
-                    this.close_ticker_popup(cx);
-                    crate::controls::coin_search::release_focus(&this.ticker_input, window, cx);
-                    cx.stop_propagation();
-                }),
-            )
             .into_any_element();
         (Some(overlay), Some(dismiss))
     }
 }
+
+#[cfg(test)]
+mod tests;

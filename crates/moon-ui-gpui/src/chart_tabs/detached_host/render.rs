@@ -103,8 +103,10 @@ impl Render for DetachedChartHost {
         // Header market-search input and matches. Render the list at the `v_flex` level after the
         // body; otherwise the later-painted window body covers the header dropdown.
         // Built only when Lite draws it.
+        let coin_spot = crate::controls::coin_search::FieldSpot::default();
         let coin_search_el = lite.shows(LiteControl::ChartCoinSearch).then(|| {
             let field = div()
+                .relative()
                 .w(design::font_w_px(cx, 80.0))
                 // Reopen on a click into an already-focused field; see the tab strip's twin.
                 .on_mouse_down(
@@ -120,17 +122,12 @@ impl Render for DetachedChartHost {
                         .placeholder(rust_i18n::t!("chart.coin.search").to_string())
                         .cleanable(true)
                         .size(design::INPUT_SIZE),
-                );
+                )
+                .child(coin_spot.probe());
             lite.mark(LiteControl::ChartCoinSearch, field, cx)
         });
-        // A press on either control group beside the field ends an open search, and only while
-        // there is one to end; see `common::coin_toolbar_press_handler`. The all-cores section
-        // between the field and the icon run is not one of those two groups. Coverage here is the
-        // groups themselves, so the row's own gaps are not in it — the dividers, the padding, and
-        // the band above and below the centred sections — and this window's dismiss layer starts
-        // BELOW the header, so a press there leaves the list up. The title cluster cannot be
-        // covered at all: it answers `WM_NCHITTEST` with `HTCAPTION`, so dragging the window never
-        // enters the element tree and no listener here can see the press.
+        // A press on either control group beside the field takes the keyboard off it, and only while
+        // there is a search to end; see `common::coin_toolbar_press_handler`.
         let coin_search_live = self.popup_shows(ChartPopup::Coin)
             || self.coin_input.read(cx).focus_handle(cx).is_focused(window);
         let ends_search = coin_search_live.then(|| common::coin_toolbar_press_handler(cx));
@@ -164,9 +161,9 @@ impl Render for DetachedChartHost {
                 close_all_panel.update(app, |p, cx| p.close_all_panes(cx));
             })
             .render();
-        // Both layers hang off the header's ACTUAL height rather than the 34 it is built from: that
-        // height is scaled, so raw constants drift under a non-default UI or font scale and leave
-        // the popup overlapping the header or the dismiss layer covering the input.
+        // The popup hangs off the header's ACTUAL height rather than the 34 it is built from: that
+        // height is scaled, so a raw constant drifts under a non-default UI or font scale and leaves
+        // the popup overlapping the header.
         let header_h = design::fit_h_px(cx, 34.0, 13.0, 10.5);
         let coin_popup = self.popup_shows(ChartPopup::Coin).then(|| {
             let results = self.coin_results(cx);
@@ -175,7 +172,7 @@ impl Render for DetachedChartHost {
             // falls through to the first in-scope member.
             let active_core = common::CoinPopupHost::coin_active_core(self, cx);
             let view_expand = cx.entity();
-            coin_search::render_popup(
+            let list = coin_search::render_popup(
                 "detached-coin",
                 results,
                 &std::collections::HashSet::new(),
@@ -198,18 +195,8 @@ impl Render for DetachedChartHost {
             )
             .absolute()
             .right(design::ui_px(cx, 6.0))
-            .top(header_h + design::ui_px(cx, 4.0))
-        });
-        // Catch outside clicks only below the header so the search field remains interactive.
-        let coin_dismiss = self.popup_shows(ChartPopup::Coin).then(|| {
-            div()
-                .id("detached-coin-dismiss")
-                .absolute()
-                .top(header_h)
-                .left(px(0.0))
-                .right(px(0.0))
-                .bottom(px(0.0))
-                .on_mouse_down(MouseButton::Left, common::coin_dismiss_handler(cx))
+            .top(header_h + design::ui_px(cx, 4.0));
+            common::dismissible_coin_list(self, list, &coin_spot, window, cx)
         });
         // The tool-settings panel and the layer that closes it, as in the docked strip.
         let fig_style_panel = fig_tools::render_fig_style_panel(self, header_h, cx);
@@ -458,7 +445,6 @@ impl Render for DetachedChartHost {
                     // the MoonUI fork fills beneath and between charts without a white background.
                     .child(self.panel.clone()),
             )
-            .children(coin_dismiss)
             .children(coin_popup)
             .children(fig_dismiss)
             .children(fig_style_panel)

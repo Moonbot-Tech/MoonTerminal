@@ -103,6 +103,7 @@ pub(crate) fn app_icon(icon_id: u32) -> Option<Arc<image::RgbaImage>> {
         .map(|img| Arc::new(img.to_rgba8()))
 }
 
+/// The window's HWND as an integer, safe to hand to a worker thread.
 #[cfg(all(target_os = "windows", not(test)))]
 pub(crate) fn window_hwnd(window: &Window) -> Option<isize> {
     use raw_window_handle::RawWindowHandle;
@@ -115,7 +116,7 @@ pub(crate) fn window_hwnd(window: &Window) -> Option<isize> {
     Some(handle.hwnd.get())
 }
 
-/// A test window has no native handle, and asking it for one panics.
+/// GPUI's test windows have no native window and panic when asked for one.
 #[cfg(any(not(target_os = "windows"), test))]
 pub(crate) fn window_hwnd(_window: &Window) -> Option<isize> {
     None
@@ -1351,24 +1352,6 @@ impl Drop for TaskbarHideTask {
     }
 }
 
-/// Copy a Win32 HWND value while the GPUI window is leased on the application thread.
-///
-/// Args:
-///     window: Live independent window whose taskbar item should be suppressed.
-///
-/// Returns:
-///     Integer HWND safe to move to the dedicated native worker, or `None` off Win32.
-#[cfg(target_os = "windows")]
-fn taskbar_hwnd(window: &Window) -> Option<isize> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-    let handle = HasWindowHandle::window_handle(window).ok()?;
-    let RawWindowHandle::Win32(h) = handle.as_raw() else {
-        return None;
-    };
-    Some(h.hwnd.get())
-}
-
 /// Maximum deletion attempts in one bounded taskbar-suppression burst.
 #[cfg(target_os = "windows")]
 const TASKBAR_HIDE_ATTEMPTS: u32 = 20;
@@ -1451,7 +1434,7 @@ pub(crate) fn hide_window_from_taskbar_soon(window: &Window) -> TaskbarHideTask 
     let task = TaskbarHideTask {
         cancelled: Arc::new(AtomicBool::new(false)),
     };
-    if let Some(hwnd) = taskbar_hwnd(window) {
+    if let Some(hwnd) = window_hwnd(window) {
         let cancelled = task.cancelled.clone();
         let _ = std::thread::Builder::new()
             .name("moon-taskbar-hide".to_string())
@@ -1490,7 +1473,7 @@ pub(crate) fn hide_window_from_taskbar_soon(_: &Window) -> TaskbarHideTask {
 ///     Nothing; failure is cosmetic and silent.
 #[cfg(target_os = "windows")]
 pub(crate) fn show_window_in_taskbar(window: &Window) {
-    if let Some(hwnd) = taskbar_hwnd(window) {
+    if let Some(hwnd) = window_hwnd(window) {
         let _ = std::thread::Builder::new()
             .name("moon-taskbar-show".to_string())
             .spawn(move || run_taskbar_show_worker(hwnd));

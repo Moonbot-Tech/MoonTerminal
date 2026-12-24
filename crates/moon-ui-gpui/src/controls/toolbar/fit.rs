@@ -127,7 +127,7 @@ pub(super) fn label_ladder(available: f32, widths: LabelWidths) -> LabelLadder {
 /// the always-visible overflow button, fits. Nothing folds while the icon-only row fits, so the
 /// overflow button exists only when something is in it. If every launcher is folded and the row
 /// still does not fit, the fold stops there — trading controls are not folded into the menu —
-/// and `pinned` is set. [`resolve_row`] reads that flag, tightens gaps, and may omit whole tail
+/// and `pinned` is set. [`resolve_row`] reads that flag, tightens the row, and may omit whole tail
 /// controls before the button is laid over the row.
 ///
 /// Args:
@@ -172,8 +172,28 @@ pub(super) fn launcher_fold_among(
         };
     }
     let candidates = visible.iter().filter(|&&v| v).count();
-    let width_at =
-        |folded: usize| widths.icon_only - widths.launcher * folded as f32 + widths.overflow;
+    // The Settings section never empties: the overflow button takes its place.
+    let emptied = |folded: usize| {
+        let fold = LauncherFold {
+            folded,
+            visible,
+            width: 0.0,
+            pinned: false,
+        };
+        [
+            [Launcher::ProfitMonitor, Launcher::Screener],
+            [Launcher::Strategies, Launcher::Analytics],
+        ]
+        .iter()
+        .filter(|pair| {
+            pair.iter().any(|l| visible[l.rung()]) && !pair.iter().any(|&l| fold.shows(l))
+        })
+        .count()
+    };
+    let width_at = |folded: usize| {
+        widths.icon_only - widths.launcher * folded as f32 + widths.overflow
+            - widths.section * emptied(folded) as f32
+    };
     let folded = (1..=candidates)
         .find(|&folded| available >= width_at(folded))
         .unwrap_or(candidates);
@@ -364,8 +384,6 @@ pub(super) struct RowBudget {
     /// Design-unit gap between the row's root children.
     pub(super) rule_gap: f32,
     /// Design-unit gap inside a section and before a strip caption.
-    ///
-    /// Stays at [`design::CHROME_GAP`] until the root gap is already at [`RULE_GAP_COMPACT`].
     pub(super) inner_gap: f32,
     /// Whole trading controls left off the tail.
     pub(super) hide: TailHide,
@@ -532,8 +550,7 @@ impl RowResolve {
 ///     max_order_caption: Localized caption naming the exchange max-order readout.
 ///     max_order_value: The max-order figure as it will actually be rendered, measured verbatim.
 ///     shape: Which controls the row draws this frame; a control Lite hides is not budgeted.
-///     budget: Root gap, in-section gap, and the tail controls already omitted. The in-section
-///         gap stays at [`design::CHROME_GAP`] until the root gap is at [`RULE_GAP_COMPACT`].
+///     budget: Root gap, in-section gap and the tail controls already omitted.
 ///
 /// Returns:
 ///     Optional captions and complete launcher widths for the current row.
@@ -612,10 +629,8 @@ pub(super) fn row_fit(
     // button there. That gap is counted HERE rather than on the ladder because the value never
     // sheds; the max-order CAPTION does shed, and its own preceding gap travels inside its ladder
     // width (see `caption_w`), so counting it again here would double it.
-    // Root gaps tighten with `budget.rule_gap`. In-section gaps use `budget.inner_gap`, which
-    // stays at CHROME_GAP until the root gap is already at its floor. With both at the full gap
-    // and nothing omitted the two sums equal `21 - dropped_gaps`, so a wide window sheds labels
-    // at the same widths as before the split.
+    // Root gaps use `budget.rule_gap`, in-section gaps `budget.inner_gap`. With both at the full
+    // gap and nothing omitted the two sums equal `21 - dropped_gaps`.
     let (root_gaps, inner_gaps) = gap_counts(shape, hide, budget.size_n, budget.sell_n);
     let gaps = root_px * root_gaps + inner_px * inner_gaps;
     let base = design::ui_value(cx, design::HEADER_PAD_X) * 2.0 + controls + rules + gaps;
@@ -678,17 +693,17 @@ pub(super) fn row_fit(
         ladder.size_unit.then(|| SharedString::from(SIZE_UNIT))
     };
     // Past the last label rung the launchers themselves fold into the overflow button. Each one
-    // costs its glyph and the gap in front of it; a section a fold empties also frees its rule and
-    // root gap, which this deliberately does not credit — the budget errs wide, never short.
-    // Credit the smaller of the two gaps. Using the inner gap while the root gap is already
-    // tighter subtracts space the row did not free, and the overflow button then runs past the edge.
-    let launcher_w = design::glyph_btn_w(cx) + root_px.min(inner_px);
+    // costs its glyph and an in-section gap. A section a fold empties also frees its rule and the
+    // two root gaps beside it, and has one in-section gap less than it had launchers. Count exactly:
+    // less leaves the gaps tighter than they need to be, more runs the overflow button past the edge.
+    let launcher_w = design::glyph_btn_w(cx) + inner_px;
     let launchers = launcher_fold_among(
         chrome_width,
         LauncherFoldWidths {
             icon_only: base,
             launcher: launcher_w,
             overflow: launcher_w,
+            section: root_px * 2.0 + 1.0 - inner_px,
         },
         shape.launchers,
     );
@@ -705,13 +720,33 @@ pub(super) fn row_fit(
     }
 }
 
-/// Choose the tightest row that still fits, tightening gaps before omitting a whole control.
+/// Widest gap in `lo..=hi` that `fits`, or `None` when even `lo` does not.
+fn widest_gap(lo: f32, hi: f32, fits: impl Fn(f32) -> bool) -> Option<f32> {
+    if fits(hi) {
+        return Some(hi);
+    }
+    if !fits(lo) {
+        return None;
+    }
+    let (mut lo, mut hi) = (lo, hi);
+    for _ in 0..8 {
+        let mid = (lo + hi) * 0.5;
+        if fits(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Some(lo)
+}
+
+/// Choose the row that fits, giving way in steps and dropping a control only as the last one.
 ///
 /// A row that fits at regular density and [`design::CHROME_GAP`] is returned as-is, so a wide
-/// window does not pay for a search. A pinned row tries compact preset cells, then the largest
-/// root gap in `[`[`RULE_GAP_COMPACT`]`, `[`design::CHROME_GAP`]`]` that fits. If the rules are
-/// already touching and the row is still pinned, it shrinks the gaps inside sections the same
-/// way, and only then omits whole controls from the tail.
+/// window does not pay for a search. A pinned row takes compact preset cells; then the gaps INSIDE
+/// its sections tighten, down to [`INNER_GAP_MIN`]; then the gaps BETWEEN sections do. A row
+/// starved past both closes what is left of the inner gaps too, and only when that is not enough
+/// omits a whole control from the tail, opening the gaps back up after each one.
 ///
 /// Args:
 ///     cx: Application context supplying theme-aware scale and text measurements.
@@ -740,14 +775,7 @@ pub(super) fn resolve_row(
     max_order_value: &str,
     shape: RowShape,
 ) -> RowResolve {
-    let budget_of = |rule_gap: f32, inner_gap: f32, hide: TailHide| RowBudget {
-        rule_gap,
-        inner_gap,
-        hide,
-        size_n,
-        sell_n,
-    };
-    let pack = |size, sell, rule_gap, inner_gap, hide, fit| RowResolve {
+    let pack = |size, sell, (rule_gap, inner_gap), hide, fit| RowResolve {
         fit,
         size,
         sell,
@@ -759,8 +787,7 @@ pub(super) fn resolve_row(
     };
     let measure = |size: &strips::FittedCells,
                    sell: &strips::FittedCells,
-                   rule_gap: f32,
-                   inner_gap: f32,
+                   (rule_gap, inner_gap): (f32, f32),
                    hide: TailHide| {
         row_fit(
             cx,
@@ -771,155 +798,52 @@ pub(super) fn resolve_row(
             max_order_caption,
             max_order_value,
             shape,
-            budget_of(rule_gap, inner_gap, hide),
+            RowBudget {
+                rule_gap,
+                inner_gap,
+                hide,
+                size_n,
+                sell_n,
+            },
         )
     };
 
     let full = design::CHROME_GAP;
-    let size_reg = strips::FittedCells::fit(cx, size_labels.clone(), size_n);
-    let sell_reg = strips::FittedCells::fit(cx, sell_labels.clone(), sell_n);
-    let fit = measure(&size_reg, &sell_reg, full, full, TailHide::none());
+    let size = strips::FittedCells::fit(cx, size_labels.clone(), size_n);
+    let sell = strips::FittedCells::fit(cx, sell_labels.clone(), sell_n);
+    let fit = measure(&size, &sell, (full, full), TailHide::none());
     if !fit.launchers.pinned {
-        return pack(size_reg, sell_reg, full, full, TailHide::none(), fit);
+        return pack(size, sell, (full, full), TailHide::none(), fit);
     }
 
-    let size_c = strips::FittedCells::fit_density(
-        cx,
-        size_labels,
-        size_n,
-        moon_ui::MoonSegmentDensity::Compact,
-    );
-    let sell_c = strips::FittedCells::fit_density(
-        cx,
-        sell_labels,
-        sell_n,
-        moon_ui::MoonSegmentDensity::Compact,
-    );
-    let fit = measure(&size_c, &sell_c, full, full, TailHide::none());
-    if !fit.launchers.pinned {
-        return pack(size_c, sell_c, full, full, TailHide::none(), fit);
-    }
-
-    let best_gap = if !measure(&size_c, &sell_c, RULE_GAP_COMPACT, full, TailHide::none())
-        .launchers
-        .pinned
-    {
-        let mut lo = RULE_GAP_COMPACT;
-        let mut hi = full;
-        let mut best = RULE_GAP_COMPACT;
-        for _ in 0..8 {
-            let mid = (lo + hi) * 0.5;
-            let pinned = measure(&size_c, &sell_c, mid, full, TailHide::none())
-                .launchers
-                .pinned;
-            if !pinned {
-                best = mid;
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        Some(best)
-    } else {
-        None
-    };
-    if let Some(best) = best_gap {
-        let fit = measure(&size_c, &sell_c, best, full, TailHide::none());
-        return pack(size_c, sell_c, best, full, TailHide::none(), fit);
-    }
-
-    // The rules are already touching. Shrink the gaps inside sections before omitting a control.
-    let best_inner = if !measure(&size_c, &sell_c, RULE_GAP_COMPACT, 0.0, TailHide::none())
-        .launchers
-        .pinned
-    {
-        let mut lo = 0.0;
-        let mut hi = full;
-        let mut best = 0.0;
-        for _ in 0..8 {
-            let mid = (lo + hi) * 0.5;
-            let pinned = measure(&size_c, &sell_c, RULE_GAP_COMPACT, mid, TailHide::none())
-                .launchers
-                .pinned;
-            if !pinned {
-                best = mid;
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        Some(best)
-    } else {
-        None
-    };
-    if let Some(inner) = best_inner {
-        let fit = measure(&size_c, &sell_c, RULE_GAP_COMPACT, inner, TailHide::none());
-        return pack(
-            size_c,
-            sell_c,
-            RULE_GAP_COMPACT,
-            inner,
-            TailHide::none(),
-            fit,
-        );
-    }
-
+    let compact = moon_ui::MoonSegmentDensity::Compact;
+    let size_c = strips::FittedCells::fit_density(cx, size_labels, size_n, compact);
+    let sell_c = strips::FittedCells::fit_density(cx, sell_labels, sell_n, compact);
     let mut hide = TailHide::none();
-    let mut size = size_c.with_count(size_n);
-    let mut sell = sell_c.with_count(sell_n);
-    let mut fit = measure(&size, &sell, RULE_GAP_COMPACT, 0.0, hide);
-    while fit.launchers.pinned {
-        let Some(next) = hide.omit_next(shape, size_n, sell_n) else {
-            break;
-        };
-        hide = next;
-        size = size_c.with_count(size_n.saturating_sub(hide.size_drop));
-        sell = sell_c.with_count(sell_n.saturating_sub(hide.sell_drop));
-        fit = measure(&size, &sell, RULE_GAP_COMPACT, 0.0, hide);
-    }
-    // The zeros above only discover which whole control has to go. Open the gaps back up as far
-    // as that omission still fits, so a row that dropped one control does not stay cramped.
-    if !fit.launchers.pinned {
-        let fits_root = |gap: f32| !measure(&size, &sell, gap, full, hide).launchers.pinned;
-        if fits_root(full) {
-            let mut lo = RULE_GAP_COMPACT;
-            let mut hi = full;
-            let mut best = full;
-            for _ in 0..8 {
-                let mid = (lo + hi) * 0.5;
-                if fits_root(mid) {
-                    best = mid;
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
+    loop {
+        let size = size_c.with_count(size_n.saturating_sub(hide.size_drop));
+        let sell = sell_c.with_count(sell_n.saturating_sub(hide.sell_drop));
+        let fits =
+            |rule: f32, inner: f32| !measure(&size, &sell, (rule, inner), hide).launchers.pinned;
+        let gaps = widest_gap(INNER_GAP_MIN, full, |inner| fits(full, inner))
+            .map(|inner| (full, inner))
+            .or_else(|| {
+                widest_gap(0.0, full, |rule| fits(rule, INNER_GAP_MIN))
+                    .map(|rule| (rule, INNER_GAP_MIN))
+            })
+            .or_else(|| {
+                widest_gap(0.0, INNER_GAP_MIN, |inner| fits(0.0, inner)).map(|inner| (0.0, inner))
+            });
+        let next = hide.omit_next(shape, size_n, sell_n);
+        match (gaps, next) {
+            (None, Some(next)) => hide = next,
+            (gaps, _) => {
+                let gaps = gaps.unwrap_or((0.0, 0.0));
+                let fit = measure(&size, &sell, gaps, hide);
+                return pack(size, sell, gaps, hide, fit);
             }
-            let fit = measure(&size, &sell, best, full, hide);
-            return pack(size, sell, best, full, hide, fit);
-        }
-        let fits_inner = |gap: f32| {
-            !measure(&size, &sell, RULE_GAP_COMPACT, gap, hide)
-                .launchers
-                .pinned
-        };
-        if fits_inner(0.0) {
-            let mut lo = 0.0;
-            let mut hi = full;
-            let mut best = 0.0;
-            for _ in 0..8 {
-                let mid = (lo + hi) * 0.5;
-                if fits_inner(mid) {
-                    best = mid;
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
-            let fit = measure(&size, &sell, RULE_GAP_COMPACT, best, hide);
-            return pack(size, sell, RULE_GAP_COMPACT, best, hide, fit);
         }
     }
-    pack(size, sell, RULE_GAP_COMPACT, 0.0, hide, fit)
 }
 
 /// Caption of the order-size group together with its unit.

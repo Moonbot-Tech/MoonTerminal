@@ -1529,7 +1529,11 @@ fn header_ticker_picker_closes_on_the_dismiss_layer_hover_not_the_box_leave() {
         box_at < dismiss_at,
         "the box is built before its dismiss layer"
     );
-    let popup_box = &layers[box_at..dismiss_at];
+    // The box is armed against outside presses after it is built; that close is not its leave.
+    let armed_at = layers
+        .find("coin_search::dismissible(")
+        .expect("the box must close on a press outside it");
+    let popup_box = &layers[box_at..armed_at];
     let dismiss = &layers[dismiss_at..];
     assert!(
         !popup_box.contains("close_ticker_popup"),
@@ -1668,8 +1672,8 @@ fn chart_tab_strips_are_in_flow_and_yield_to_chrome() {
         "the strip must yield remaining width to the cluster"
     );
     assert!(
-        strip.contains(".children(coin_dismiss)") && strip.contains(".children(fig_dismiss)"),
-        "dismiss layers must stay on the chart body so they cannot cover the in-row cluster"
+        strip.contains(".children(fig_dismiss)"),
+        "the dismiss layer must stay on the chart body so it cannot cover the in-row cluster"
     );
     let tab_row = chain_between(
         &strip,

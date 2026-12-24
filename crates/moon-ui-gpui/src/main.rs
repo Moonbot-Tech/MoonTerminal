@@ -395,6 +395,7 @@ struct Backend {
     /// The addressed group's `ChartTabs` closes its active Main chart when this grows.
     close_active_chart_rev: u64,
     /// Time and SCREEN position of the last chart close a click caused, shared by every chart panel.
+    /// A press that closed the coin list leaves it too (`controls/coin_search/dismiss.rs`).
     ///
     /// Closing charts one after another walks a fresh chart under the cursor after each ×, and the
     /// presses that keep arriving at that same pixel belong to the closing, not to the chart that
