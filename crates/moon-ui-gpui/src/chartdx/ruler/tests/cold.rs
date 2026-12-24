@@ -337,4 +337,8 @@ const COLD_LOOKUPS: &[&str] = &[
     "workspace::scope_marker::tests::line_joins_the_footer_facts_without_a_leading_separator",
     "workspace::scope_marker::tests::the_footer_head_never_joins_the_clipping_tail",
     "workspace::tests::roster_groups_reported_exchanges_and_keeps_unavailable_rows",
+    "panels::orders::table::tests::a_first_start_fits_the_columns_to_the_tab",
+    "panels::orders::table::tests::a_first_start_keeps_the_widths_set_by_hand",
+    "panels::assets::table::tests::a_first_start_fits_the_columns_to_the_tab",
+    "panels::coins::tests::a_first_start_fits_the_columns_to_the_tab",
 ];

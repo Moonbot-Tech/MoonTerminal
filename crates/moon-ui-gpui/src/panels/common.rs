@@ -816,9 +816,36 @@ pub(crate) fn emulator_empty_action(
         .into_any_element()
 }
 
+/// Repaint the view that hosts a table once its width is known or has changed.
+///
+/// A `MoonDataTable` fits its columns to the width measured in the PREVIOUS frame and announces a new
+/// one on its state only. A dock tab is a cached view: that notification schedules a frame but leaves
+/// the view itself clean, so its columns stay fitted to the old width until something else repaints
+/// the panel. On a first start nothing else does. Retained column widths are not touched here.
+fn refit_on_resize() -> impl IntoElement {
+    canvas(
+        |bounds, window, cx| {
+            // A keyed state notifies the view being drawn, which is the cached one.
+            let fitted = window.use_keyed_state("fitted-width", cx, |_, _| px(0.0));
+            let width = bounds.size.width;
+            // MoonUI ignores a change of its viewport up to the same half pixel.
+            if (*fitted.read(cx) - width).abs() > px(0.5) {
+                fitted.update(cx, |fitted, cx| {
+                    *fitted = width;
+                    cx.notify();
+                });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
 /// Hosts a caller-built data table in the shared table-body surface. The container fills available
 /// flex space and clips overflow; when `empty` is true, it adds an absolute placeholder row below
-/// the table header. `empty_msg` must already be localized by the caller.
+/// the table header. `empty_msg` must already be localized by the caller. The columns follow the
+/// host's own width, see [`refit_on_resize`].
 ///
 /// Under the Facet skin the host adds no fill of its own; the table and the surface the panel
 /// sits on are what shows.
@@ -839,6 +866,7 @@ pub(crate) fn data_table_host(
         .overflow_hidden()
         // Facet skin: the host adds no fill of its own behind the table.
         .when(!design::is_facet(cx), |this| this.bg(rgb(p.table_body)))
+        .child(refit_on_resize())
         .child(table)
         .when(empty, |this| {
             this.child(
