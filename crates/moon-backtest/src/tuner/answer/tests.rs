@@ -27,6 +27,7 @@ pub(in crate::tuner) fn run(id: u64, entry: (i64, f64), exit: Option<(i64, f64)>
         realized: 0.0,
         mark_price: 98.0,
         unrealized: 0.0,
+        exit_code: None,
     }
 }
 

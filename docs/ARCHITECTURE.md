@@ -15,8 +15,9 @@ experimental migration plans.
 - `moon-backtest` — Moonbot's closed `MoonBacktest` library: its signed download, one loaded build
   per process, typed requests and replies, a strategy over whole stretches of stored tape
   (`tuner::tapes`; `moon-core` lists them, `db::tuner::ticks::tapes`), and the check of the
-  library against real trades (`tuner::Backtest::trust`). The terminal alone links it; the station's static musl binary could
-  not load it.
+  library against real trades (`tuner::Backtest::trust`). The terminal alone loads the
+  library. The station's static musl binary cannot, so there a connected core calculates
+  (`remote`; "Backtests for AI clients" below).
 - `moon-market-record` — shared trade tape, quote and candle stores, public venue routes, a
   headless recorder using caller-supplied paths and market types, and stretches of tape as files
   (`share`, below).
@@ -2007,7 +2008,7 @@ Linux alone (`moon-station/src/local_agent.rs`); its clients are built on every 
 HTTP workers never own a SessionManager or raw MoonClient. A bounded queue transfers semantic
 reads and commands to the Station owner. Only `mcp/bridge.rs` reaches the `automation_*` session
 API, besides the two ticket readers `mcp/chart.rs` (`automation_report_chart`) and
-`mcp/history.rs` (`automation_strategy_history`), and only `mcp/capture.rs` controls log delivery;
+`mcp/history.rs` (`automation_strategy_history`) and the backtest (`mcp/backtest.rs`), and only `mcp/capture.rs` controls log delivery;
 source-contract tests keep that boundary. Market stats and chart text start in the bridge and use
 the existing Station feed command/event owner. The receipt helper holds a bounded scoped channel
 and opaque connection evidence. Stats keep one in-flight SDK request per client and settle it
@@ -2075,6 +2076,25 @@ search/read tools; a guide section rides on an answer only where an edit is bein
 never changes permissions or writes settings. Cursor events require client polling; an absent
 AI chat is not awakened by MCP. Reports use the existing replica, clock correction and currency
 coverage instead of a parallel accounting implementation.
+
+**Backtests for AI clients** (`mcp/backtest.rs`): `backtest_tapes`, `backtest_run`, `backtest_read`
+and `backtest_stop` run saved strategies and variants of them over the tapes the host recorded. They
+need read access alone: no order, strategy or setting is touched.
+- `Host::backtest` says who calculates. The terminal opens the Backtest page's library; the station
+  asks a connected core over MoonProto (`automation/backtest.rs`, `Calculator`), by default the
+  strategies' own, or the one `calculate_on` names. It needs Moonbot core 7.77 A2 with MoonBacktest build
+  20261224191211 or later. The bytes are the same either way (`moon_backtest::remote`).
+- A tape's run is put together as the page's is (`TapeRun`, `CoreTerms`, `History`, `trade_of`), but
+  its prints are read off the host's tape FILE, read-only: the station's recorder keeps another one
+  than the terminal's store. Tapes of markets in another currency than the core's are left out.
+- Strategies named together share one account and its trigger keys on each tape; the page runs each
+  alone, so its figures match a call that names one strategy.
+- A run is a thread; the call answers a handle. One calculation at a time for the host, the last four
+  runs are kept in memory, each for the caller that began it. A run follows the caller's grant, not
+  the ten-minute token its call came with, and ends when the grant does.
+- Deals carry what closed them by the library's own word (run flag 128). Events are calculated again
+  for the one tape and variant asked for, with the same seed and clock phase, and the answer says so
+  if the inputs have changed since.
 
 Saved chart requests still use one correlated core request for the selected wire section.
 `report_chart` applies inclusive UTC bounds to samples after decoding and pages in saved order.

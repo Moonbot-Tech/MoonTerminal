@@ -291,6 +291,7 @@ fn run(
         trade: period,
         events: true,
         delay_prints: false,
+        exit_reasons: false,
         fixed_phase: true,
         timezone_minutes: 0,
         balance: 1e6,

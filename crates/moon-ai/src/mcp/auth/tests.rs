@@ -50,6 +50,25 @@ fn a_change_of_access_applies_to_the_tokens_already_issued() {
     assert!(f.0.check(&who, Scope::Read, &[11], 1008).is_ok());
 }
 
+/// Work a call began outlives the call's token, which a client replaces every ten minutes, and ends
+/// with the grant.
+#[test]
+fn work_under_way_follows_the_grant_and_not_the_token() {
+    let mut f = Fixture::new();
+    let (client, verifier, code) = f.consent();
+    let tokens =
+        f.0.exchange(&client.id, &code, &client.redirects[0], &verifier, 1003)
+            .expect("exchange");
+    let who = f.0.bearer(&tokens.access_token, 1004).expect("bearer");
+    let later = 1004 + ACCESS_MS;
+    assert!(f.0.check(&who, Scope::Read, &[11], later).is_err());
+    let granted = |f: &Fixture, core| f.0.granted(&who.grant_id, Scope::Read, &[core]).is_ok();
+    assert!(granted(&f, 11));
+    assert!(!granted(&f, 99));
+    f.0.revoke(&who.grant_id).expect("revoke");
+    assert!(!granted(&f, 11));
+}
+
 /// Two Terminals can hold one Station. One owner's form must not silently undo what another applied
 /// since it was drawn: applying blind could hand back a permission that was just taken away.
 #[test]

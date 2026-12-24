@@ -1,0 +1,286 @@
+//! The backtest for AI clients: saved strategies and variants of them over the host's own recorded
+//! tapes, on an account of its own.
+//!
+//! Four tools. `backtest_tapes` lists what is recorded, `backtest_run` starts a calculation and
+//! answers its handle at once, `backtest_read` tells how far it is and what it found, and
+//! `backtest_stop` ends it. Nothing of it reaches the market: no order, no strategy and no setting
+//! of a core is touched, so read access is what it asks for.
+//!
+//! Where it is calculated is the host's ([`Calculated`]): the terminal loads Moonbot's library
+//! itself, and the station, a static musl binary that cannot, asks a connected core. The request
+//! and the reading of the answer are the same bytes either way (`moon_backtest`).
+//!
+//! One calculation at a time for the whole host, and its runs one after another: the library works
+//! on one thread, and what it takes of the machine or of a core stays bounded. The last few runs
+//! are kept in memory, for the caller that started them alone.
+
+mod inputs;
+mod plan;
+mod run;
+mod view;
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use anyhow::{Context, Result, ensure};
+use moon_backtest::library::{InstallError, Library};
+use moon_core::automation::ids;
+use moon_core::config::AppConfig;
+use moon_core::session::SessionManager;
+use moon_core::station_api::mcp::Scope;
+use serde_json::{Value, json};
+use tokio::sync::Semaphore;
+
+use super::{Caller, OwnerReply, Shared, tools::ReportReadersBusy};
+use plan::{Ask, Listing};
+use run::{Engine, Run};
+
+pub(super) const TAPES: &str = "backtest_tapes";
+pub(super) const RUN: &str = "backtest_run";
+pub(super) const READ: &str = "backtest_read";
+pub(super) const STOP: &str = "backtest_stop";
+
+/// Runs kept to be read, the one under way among them.
+const KEPT: usize = 4;
+
+/// Opens the calculator's library, on a worker thread.
+pub type OpenLibrary = dyn Fn() -> Result<Library, InstallError> + Send + Sync;
+
+/// Where a host's backtests are calculated.
+pub enum Calculated {
+    /// In this process, by the installed library.
+    Here(Box<OpenLibrary>),
+    /// By a connected core.
+    ByCore,
+}
+
+/// The host's runs.
+pub(super) struct Backtests {
+    runs: Mutex<VecDeque<Arc<Run>>>,
+    /// Held by whatever calculates.
+    calculator: Arc<Semaphore>,
+}
+
+impl Default for Backtests {
+    fn default() -> Self {
+        Self {
+            runs: Mutex::default(),
+            calculator: Arc::new(Semaphore::new(1)),
+        }
+    }
+}
+
+impl Backtests {
+    /// The caller's own run by its handle; another's is not told apart from none.
+    fn find(&self, who: &Caller, id: &str) -> Result<Arc<Run>> {
+        let runs = self.runs.lock().unwrap_or_else(PoisonError::into_inner);
+        (runs.iter())
+            .find(|run| run.id == id && run.who == who.identity())
+            .cloned()
+            .context("no such backtest; the last few are kept until the host restarts")
+    }
+
+    fn keep(&self, run: Arc<Run>) {
+        let mut runs = self.runs.lock().unwrap_or_else(PoisonError::into_inner);
+        runs.push_back(run);
+        while runs.len() > KEPT {
+            runs.pop_front();
+        }
+    }
+}
+
+/// Whether this module answers a tool.
+pub(super) fn answers(name: &str) -> bool {
+    [TAPES, RUN, READ, STOP].contains(&name)
+}
+
+/// Take what a call needs of the sessions, on the thread that owns them, and answer it off that
+/// thread.
+pub(super) fn request(
+    session: &SessionManager,
+    cfg: &AppConfig,
+    shared: &Arc<Shared>,
+    who: &Caller,
+    name: &str,
+    args: Value,
+    runtime: &tokio::runtime::Handle,
+) -> Result<OwnerReply> {
+    if name == READ || name == STOP {
+        let id = args["run"].as_str().context("run must be a string")?;
+        let run = shared.backtests.find(who, id)?;
+        who.check(shared, Scope::Read, &run.cores)?;
+        if name == STOP {
+            run.stop();
+        }
+        let asked: view::Ask = serde_json::from_value(args)?;
+        let calculator = shared.backtests.calculator.clone();
+        let core = run.cores[0];
+        let events = asked.is_events();
+        let work = move || view::read(&run, &asked, &calculator);
+        // What is told from memory waits behind no other read: a poll and a stop are not refused.
+        let result = match events {
+            true => blocking(shared, runtime, work)?,
+            false => runtime.spawn_blocking(work),
+        };
+        return Ok(OwnerReply::ScopedRead { core, result });
+    }
+    let core = ids::parse(&args["core"])?;
+    who.check(shared, Scope::Read, &[core])?;
+    let server = (cfg.servers.iter())
+        .find(|server| server.id == core)
+        .context("unknown configured core")?;
+    let scope = session.automation_backtest_scope(core, &server.market)?;
+    let file = shared.host.tape.clone();
+    if name == TAPES {
+        let asked: Listing = serde_json::from_value(args)?;
+        let result = blocking(shared, runtime, move || plan::list(&file, &scope, &asked))?;
+        return Ok(OwnerReply::ScopedRead { core, result });
+    }
+    let asked: Ask = serde_json::from_value(args)?;
+    let calculated_on = asked.calculate_on.as_ref().map(ids::parse).transpose()?;
+    let by_core = match (&shared.host.backtest, calculated_on) {
+        (Calculated::Here(_), None) => None,
+        (Calculated::Here(_), Some(_)) => {
+            anyhow::bail!("this host calculates by itself; omit calculate_on")
+        }
+        (Calculated::ByCore, on) => {
+            let on = on.unwrap_or(core);
+            who.check(shared, Scope::Read, &[on])?;
+            Some((on, session.automation_calculator(on)?))
+        }
+    };
+    let before = (asked.same_tapes_as.as_deref())
+        .map(|id| shared.backtests.find(who, id))
+        .transpose()?;
+    if let Some(before) = &before {
+        let earlier = (&before.scope.exchange_key, &before.scope.currency);
+        ensure!(
+            earlier == (&scope.exchange_key, &scope.currency),
+            "the tapes of that run are of another exchange or currency than this core's"
+        );
+    }
+    let readable: Vec<u64> = (who.access(shared, Scope::Read, &[])?.iter())
+        .map(|access| access.core)
+        .collect();
+    let peers = session.automation_backtest_peers(&scope, &readable);
+    let calculator = shared.backtests.calculator.clone().try_acquire_owned();
+    let calculator = calculator.map_err(|_| {
+        anyhow::anyhow!("another backtest is being calculated; read or stop it, or retry later")
+    })?;
+    let (who, shared_by_run) = (who.clone(), Arc::downgrade(shared));
+    let host = shared.clone();
+    let result = blocking(shared, runtime, move || {
+        let plan = plan::make(
+            &file,
+            &scope,
+            &asked,
+            before.as_deref().map(|run| &run.plan),
+        )?;
+        let (engine, cores) = match (by_core, &host.host.backtest) {
+            (Some((on, core)), _) => (Engine::Core(on, core), vec![scope.core, on]),
+            (None, Calculated::Here(open)) => {
+                let library = open().map_err(|cause| no_library(&cause))?;
+                (Engine::Here(library), vec![scope.core])
+            }
+            (None, Calculated::ByCore) => unreachable!("a core was taken for it above"),
+        };
+        let run = Arc::new(Run::new(who.identity(), cores, plan, scope, engine)?);
+        let ground = inputs::Ground::new(file, peers, (host.host.candles)());
+        host.backtests.keep(run.clone());
+        run::start(run.clone(), ground, calculator, who, shared_by_run)?;
+        Ok(view::started(&run))
+    })?;
+    Ok(OwnerReply::ScopedRead { core, result })
+}
+
+/// What to do about a library that is not there, in words for the user.
+fn no_library(cause: &InstallError) -> anyhow::Error {
+    match cause {
+        InstallError::NotInstalled => anyhow::anyhow!(
+            "the backtest library is not installed. The user installs it once in MoonTerminal: \
+             Analytics, the strategy tuner, page Backtest, button Install"
+        ),
+        cause => anyhow::anyhow!("the backtest library did not load: {cause}"),
+    }
+}
+
+/// Run a bounded read of the host's stores on a worker thread.
+fn blocking(
+    shared: &Arc<Shared>,
+    runtime: &tokio::runtime::Handle,
+    work: impl FnOnce() -> Result<Value> + Send + 'static,
+) -> Result<tokio::task::JoinHandle<Result<Value>>> {
+    let slot = (shared.report_slots.clone().try_acquire_owned()).map_err(|_| ReportReadersBusy)?;
+    Ok(runtime.spawn_blocking(move || {
+        let _slot = slot;
+        work()
+    }))
+}
+
+/// The tools' descriptions and argument schemas.
+///
+/// Args:
+///     core: The schema of a core's identity.
+///     offset: That of a page's start.
+pub(super) fn schemas(
+    core: &Value,
+    offset: &Value,
+) -> [(&'static str, &'static str, Value, &'static [&'static str]); 4] {
+    let ms = json!({"type":"integer","minimum":0,"maximum":9007199254740991_i64});
+    let market = json!({"type":"string","minLength":1,"maxLength":128});
+    let run = json!({"type":"string","pattern":"^[A-Za-z0-9_-]{16}$"});
+    let place = json!({"type":"integer","minimum":0,"maximum":9999});
+    let limit = json!({"type":"integer","minimum":1,"maximum":view::MAX_ROWS});
+    let select = json!({"type":"array","minItems":1,"maxItems":100,"items":{"type":"object",
+        "properties":{"market":market,"from_ms":ms,"to_ms":ms},
+        "required":["from_ms","to_ms"],"additionalProperties":false}});
+    let changes = json!({"type":"array","minItems":1,"maxItems":plan::MAX_STRATEGIES,"items":{"type":"object",
+        "properties":{"strategy_id":core,"fields":{"type":"object","minProperties":1,"maxProperties":64,
+            "additionalProperties":{"type":["string","number","boolean"]}}},
+        "required":["strategy_id","fields"],"additionalProperties":false}});
+    let variants = json!({"type":"array","maxItems":plan::MAX_VARIANTS,"items":{"type":"object",
+        "properties":{"name":{"type":"string","minLength":1,"maxLength":64},"changes":changes},
+        "required":["name","changes"],"additionalProperties":false}});
+    [
+        (
+            TAPES,
+            "List the recorded market tapes a backtest can run over: unbroken stretches of the exchange's trades this host keeps for the core's exchange, latest first, with inclusive UTC bounds. The host records around the user's own trades, about ten minutes on each side, so this is not a continuous history. Markets quoted in another currency than the core trades in are left out. Narrow by market and period, and follow next_offset. total_minutes covers every match.",
+            json!({"core":core,"market":market,"from_ms":ms,"to_ms":ms,"offset":offset,"limit":limit}),
+            &["core"],
+        ),
+        (
+            RUN,
+            "Calculate saved strategies over recorded tapes with Moonbot's own MoonBacktest on a virtual account. Sends no orders and changes no strategy or core. Choose 1-20 strategies of one core: they share the account and trigger keys on each tape, so test one alone by naming it alone. Choose tapes by select (each entry takes every recorded stretch of its market, or of all markets, inside inclusive UTC bounds, up to 1000 in all), or by same_tapes_as, the run whose tapes to repeat on. The strategies as saved are always variant 0; variants add changed fields by exact strategy_schema names, booleans as true/false. Each tape starts a fresh account with balance (default 1000000, more than strategies ask for). Missing five-minute candles are fetched from the exchange first. Returns a run handle at once; poll backtest_read. One calculation runs at a time. On MoonStation a connected core with MoonBacktest calculates, by default the strategies' own; calculate_on names another, for example one that does not trade. Elsewhere omit calculate_on.",
+            json!({"core":core,"strategies":{"type":"array","minItems":1,"maxItems":plan::MAX_STRATEGIES,"uniqueItems":true,"items":core},
+                "select":select,"same_tapes_as":run,"variants":variants,
+                "balance":{"type":"number","exclusiveMinimum":0,"maximum":1e12},"calculate_on":core}),
+            &["core", "strategies"],
+        ),
+        (
+            READ,
+            "Read a backtest. view=summary (default) gives state, progress and, per variant, closed deals, wins, net result after fees, drawdown and positions left open, with the library's notes and the reasons tapes failed; it can be read while the run goes on, and figures then cover the tapes done. view=tapes gives each tape's result per variant. view=deals lists a variant's deals; qty is in coins, or in contracts on coin-settled markets. view=events recalculates one tape and variant and lists its signals, orders, moves, fills and stops in time order. Read the notes: a skipped field name or missing data changes the result. Compare variants on many tapes and on a later period before recommending one: settings fitted to few deals rarely hold, and a result says nothing certain about future trading. The order book is modelled from trades and liquidation is not modelled.",
+            json!({"run":run,"view":{"enum":["summary","tapes","deals","events"]},"variant":place,"tape":place,"offset":offset,"limit":limit}),
+            &["run"],
+        ),
+        (
+            STOP,
+            "Stop a backtest under way. What it has calculated can still be read.",
+            json!({"run":run}),
+            &["run"],
+        ),
+    ]
+}
+
+/// Refuse an argument that is not there, where the schema cannot say it.
+fn needed<T>(value: Option<T>, what: &str) -> Result<T> {
+    value.with_context(|| format!("supply {what}"))
+}
+
+/// Ordered inclusive bounds.
+fn ordered(from_ms: i64, to_ms: i64) -> Result<()> {
+    ensure!(from_ms < to_ms, "from_ms must be before to_ms");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

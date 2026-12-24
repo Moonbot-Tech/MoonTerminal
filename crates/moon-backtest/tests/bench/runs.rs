@@ -61,6 +61,36 @@ fn installs_from_the_channel() {
     assert!(matches!(again, Ok(Update::Current(same)) if same == build));
 }
 
+/// What closed a trade by the library's own word and by the events: one report tells both.
+#[test]
+#[ignore = "needs MOON_BACKTEST_DIR and MOON_BACKTEST_BENCH"]
+fn exit_reasons_are_those_of_the_events() {
+    let library = library();
+    let (mut same, mut other) = (0, std::collections::BTreeMap::new());
+    for (name, bytes) in requests("a.bin") {
+        let mut body = Body::decode(&bytes);
+        (body.setup.events, body.setup.exit_reasons) = (true, true);
+        let mut report = alone(library, &body).unwrap_or_else(|cause| panic!("{name}: {cause}"));
+        let told: Vec<_> = report.deals.iter().map(|d| report.exit_reason(d)).collect();
+        assert!(report.deals.iter().all(|deal| deal.exit_code.is_some()));
+        report
+            .deals
+            .iter_mut()
+            .for_each(|deal| deal.exit_code = None);
+        for (deal, told) in report.deals.iter().zip(told) {
+            let read = report.exit_reason(deal);
+            if read == told {
+                same += 1;
+            } else {
+                *other
+                    .entry(format!("events {read:?}, library {told:?}"))
+                    .or_insert(0) += 1;
+            }
+        }
+    }
+    println!("{same} the same, other: {other:#?}");
+}
+
 /// Every request of the bench, its reports written for a comparison with the reference script.
 #[test]
 #[ignore = "needs MOON_BACKTEST_DIR, MOON_BACKTEST_BENCH and MOON_BACKTEST_OUT"]

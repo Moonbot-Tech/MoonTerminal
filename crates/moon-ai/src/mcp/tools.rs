@@ -912,6 +912,9 @@ const SERDE_READERS: &[&str] = &[
     super::recorded_archive::TOOL,
     super::chart::TOOL,
     "market_catalogue",
+    super::backtest::TAPES,
+    super::backtest::RUN,
+    super::backtest::READ,
 ];
 
 /// Hand a serde reader every member its tool's schema types `integer` (nested objects and array
@@ -970,7 +973,10 @@ fn tool(
         read_only
             && !matches!(
                 name,
-                "market_stats_refresh" | "market_chart_text" | super::book_observation::TOOL
+                "market_stats_refresh"
+                    | "market_chart_text"
+                    | super::book_observation::TOOL
+                    | super::backtest::RUN
             ),
     );
     annotations.open_world_hint = Some(false);
@@ -1180,7 +1186,8 @@ fn build_catalog() -> Vec<Tool> {
     let market_columns: Vec<_> = std::iter::once("market")
         .chain(markets::STAT_COLUMNS.iter().copied())
         .collect();
-    vec![
+    let backtest = super::backtest::schemas(&core, &offset);
+    let mut tools = vec![
         tool(
             "station_overview",
             "Read all authorized bots: connection, trading and problems, plus stale, runtime_started false, report_catch_up, or compact true (the core runs extreme RAM savings and loads only its checked strategies' whitelisted markets) only on a core where they depart from normal. Start here; no log capture or commands are started. problems counts what the core's own detectors confirmed (null: the core sent no list, which is not healthy); core_state section problems has the details, section status the load, latencies and version.",
@@ -1455,7 +1462,17 @@ fn build_catalog() -> Vec<Tool> {
                 .cloned()
                 .unwrap_or_default(),
         )),
-    ]
+    ];
+    tools.extend(backtest.map(|(name, description, properties, required)| {
+        // They send nothing to the market, but candles a run lacks come from the exchange.
+        let tool = tool(name, description, properties, required, true);
+        if name == super::backtest::RUN {
+            open_world(tool)
+        } else {
+            tool
+        }
+    }));
+    tools
 }
 
 #[cfg(test)]

@@ -73,7 +73,7 @@ const POLL: Duration = Duration::from_millis(200);
 
 /// Bytes one stored bar may cost on disk: a 28-byte row, doubled for the WAL and the rewrite of
 /// its day's chunk. An estimate for the disk-reserve check, not an accounting.
-const STORED_BAR_BYTES: u64 = 56;
+pub const STORED_BAR_BYTES: u64 = 56;
 
 /// The column order of every row in the answer.
 ///

@@ -12,6 +12,12 @@ use crate::request::UnixUs;
 /// Bytes of one deal.
 const DEAL_BYTES: usize = 124;
 
+/// Bytes of one deal with what closed it after it ([`crate::request::Setup::exit_reasons`]).
+const DEAL_REASON_BYTES: usize = DEAL_BYTES + 1;
+
+/// [`RunDeal::exit_code`] of an exit that was filled where it was first placed.
+const FIRST_TAKE_PROFIT: u8 = 19;
+
 /// Bytes of one event.
 const EVENT_BYTES: usize = 88;
 
@@ -146,6 +152,10 @@ pub struct RunDeal {
     pub mark_price: f64,
     /// The result of the open part at that price.
     pub unrealized: f64,
+    /// What the last fill of the exit was of, where the run was asked for it
+    /// ([`Report::exit_reason`] reads it): zero before any, an [`ExitReason`], or 19 for an exit
+    /// nothing had moved.
+    pub exit_code: Option<u8>,
 }
 
 /// Something that happened in the run.
@@ -438,9 +448,12 @@ impl Report {
     ///
     /// Returns:
     ///     `None` for a deal that is still open, one that closed at the price its exit was placed
-    ///     at, and any deal of a run without events.
+    ///     at, and any deal of a run without events that was not asked for the reasons either.
     pub fn exit_reason(&self, deal: &RunDeal) -> Option<ExitReason> {
         let exit = deal.exit.filter(|_| deal.closed)?;
+        if let Some(code) = deal.exit_code {
+            return ExitReason::from_code(code.into()).filter(|_| code != FIRST_TAKE_PROFIT);
+        }
         let mut moved_by = None;
         let mut late = false;
         for event in self.events.iter().rev().filter(|e| e.at <= exit.at) {
@@ -490,9 +503,15 @@ pub(crate) fn state(reply: &[u8]) -> Result<State<'_>, Malformed> {
 
 /// Read the three sections of an ordinary run.
 pub(crate) fn report([summary, deals, events]: [&[u8]; 3]) -> Result<Report, Malformed> {
+    let (summary, count) = read_summary(summary)?;
+    // The row is as long as the run was asked to make it; the count tells which it is.
+    let size = match count.checked_mul(DEAL_REASON_BYTES) {
+        Some(whole) if whole == deals.len() => DEAL_REASON_BYTES,
+        _ => DEAL_BYTES,
+    };
     Ok(Report {
-        summary: read_summary(summary)?,
-        deals: rows(deals, DEAL_BYTES, read_deal)?,
+        summary,
+        deals: rows(deals, size, |row| read_deal(row, size == DEAL_REASON_BYTES))?,
         events: rows(events, EVENT_BYTES, read_event)?,
     })
 }
@@ -517,6 +536,18 @@ pub(crate) fn batch(section: &[u8]) -> Result<Vec<Result<Report, Refusal>>, Malf
     Ok(answers)
 }
 
+/// [`batch`] of a request with so many variants.
+pub(crate) fn batch_of(
+    section: &[u8],
+    variants: usize,
+) -> Result<Vec<Result<Report, Refusal>>, Malformed> {
+    let answers = batch(section)?;
+    if answers.len() != variants {
+        return Err(Malformed("it answers another number of variants"));
+    }
+    Ok(answers)
+}
+
 /// Read a section of rows of one size.
 fn rows<T>(
     section: &[u8],
@@ -530,15 +561,16 @@ fn rows<T>(
     chunks.map(|row| read(&mut Bytes(row))).collect()
 }
 
-/// Read the summary section.
-fn read_summary(section: &[u8]) -> Result<Summary, Malformed> {
+/// Read the summary section, and how many deals it says there are.
+fn read_summary(section: &[u8]) -> Result<(Summary, usize), Malformed> {
     let mut b = Bytes(section);
     if b.u8()? != 1 {
         return Err(Malformed("the summary's version"));
     }
     let (seed, from, to, prints) = (b.u64()?, b.moment()?, b.moment()?, b.u64()?);
-    // The numbers of deals and events: the sections' own lengths say the same.
-    b.take(16)?;
+    let deals = usize::try_from(b.u64()?).map_err(|_| Malformed("the number of deals"))?;
+    // The number of events: the section's own length says the same.
+    b.take(8)?;
     let summary = Summary {
         seed,
         from,
@@ -561,11 +593,11 @@ fn read_summary(section: &[u8]) -> Result<Summary, Malformed> {
             .collect::<Result<_, _>>()?,
     };
     b.end()?;
-    Ok(summary)
+    Ok((summary, deals))
 }
 
 /// Read one deal's row.
-fn read_deal(b: &mut Bytes<'_>) -> Result<RunDeal, Malformed> {
+fn read_deal(b: &mut Bytes<'_>, reasoned: bool) -> Result<RunDeal, Malformed> {
     let (id, strategy_id, tape_id) = (b.u64()?, b.u64()?, b.u64()?);
     let (entry_order, exit_order) = (b.u64()?, b.u64()?);
     let (market, short, closed) = (b.u16()?, b.flag()?, b.flag()?);
@@ -593,6 +625,7 @@ fn read_deal(b: &mut Bytes<'_>) -> Result<RunDeal, Malformed> {
         realized: b.f64()?,
         mark_price: b.f64()?,
         unrealized: b.f64()?,
+        exit_code: if reasoned { Some(b.u8()?) } else { None },
     })
 }
 

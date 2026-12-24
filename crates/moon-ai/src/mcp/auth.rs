@@ -724,10 +724,20 @@ impl Auth {
             self.disk.enabled && token.expires_ms > at && token.grant == who.grant_id,
             Denied("authorization expired or revoked".into())
         );
+        self.granted(&who.grant_id, scope, cores)
+    }
+
+    /// What a grant still allows, whatever became of the token a call came with: tokens live for
+    /// minutes, and work the call began may go on for longer.
+    pub fn granted(&self, grant_id: &str, scope: Scope, cores: &[u64]) -> Result<GrantInfo> {
+        ensure!(
+            self.disk.enabled,
+            Denied("authorization expired or revoked".into())
+        );
         let grant = &self
             .disk
             .grants
-            .get(&who.grant_id)
+            .get(grant_id)
             .context(Denied("authorization revoked".into()))?
             .info;
         ensure!(

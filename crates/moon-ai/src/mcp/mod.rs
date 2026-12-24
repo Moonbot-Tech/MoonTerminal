@@ -6,6 +6,8 @@
 //! host's own computer, AI clients that start one over stdio among them.
 
 mod auth;
+mod backtest;
+pub use backtest::Calculated;
 mod book_observation;
 mod bridge;
 pub use auth::Denied;
@@ -139,6 +141,16 @@ impl Caller {
         self.access(shared, scope, cores).map(drop)
     }
 
+    /// Whether work this caller began may go on: as [`Self::check`], but for the life of its access
+    /// token, which ends long before the client's grant does.
+    fn still(&self, shared: &Shared, scope: Scope, cores: &[u64]) -> bool {
+        match self {
+            Self::Mcp(who) => (shared.auth.lock())
+                .is_ok_and(|auth| auth.granted(&who.grant_id, scope, cores).is_ok()),
+            Self::Local(binding) => binding.access(scope, cores).is_ok(),
+        }
+    }
+
     /// Persistent across requests from the same grant or local user.
     fn identity(&self) -> bridge::ActionIdentity {
         match self {
@@ -212,6 +224,8 @@ pub struct Host {
     pub candles: Box<dyn Fn() -> Option<moon_core::market::kline_cache::KlineCache> + Send + Sync>,
     /// Where the host files trade prints. Only read, and never created by a read.
     pub tape: std::path::PathBuf,
+    /// Where a backtest is calculated.
+    pub backtest: Calculated,
     pub words: Words,
 }
 
@@ -243,6 +257,7 @@ impl Host {
             wake: Box::new(move || owner.unpark()),
             candles: Box::new(candle_cache),
             tape: moon_core::config::paths::tape_recorder_db_path_no_create(),
+            backtest: Calculated::ByCore,
             words: Words::STATION,
         }
     }
@@ -276,6 +291,8 @@ struct Shared {
     /// exchange's own few fill workers anyway, so more callers would only wait longer, not fetch
     /// faster.
     candle_slots: Arc<Semaphore>,
+    /// The backtests clients started.
+    backtests: backtest::Backtests,
 }
 
 /// The station's candle copy (`klines.sqlite`), opened on first use and kept for the process.
@@ -330,6 +347,7 @@ impl Shared {
             site: Arc::new(site::Client::new()),
             site_slots: Arc::new(Semaphore::new(4)),
             candle_slots: Arc::new(Semaphore::new(2)),
+            backtests: backtest::Backtests::default(),
         });
         (shared, calls)
     }
@@ -385,6 +403,16 @@ fn drain_calls(
                     result: call.runtime.spawn(read.finish()),
                 }
             })
+        } else if backtest::answers(&call.name) {
+            backtest::request(
+                session,
+                cfg,
+                shared,
+                &call.who,
+                &call.name,
+                call.arguments,
+                &call.runtime,
+            )
         } else {
             bridge.call(
                 session,

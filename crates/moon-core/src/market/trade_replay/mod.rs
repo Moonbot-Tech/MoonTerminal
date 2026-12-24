@@ -62,7 +62,7 @@ pub use settings::{
 pub(in crate::market) use settings::{live_window, window_settings};
 pub use span_volume::{ReplayVolume, ReplayVolumeFit};
 pub use tick_tiles::TileSource;
-pub use worker::{TickAnswer, TickQuery, held_waiting, query_held};
+pub use worker::{TickAnswer, TickQuery, held_in_file, held_waiting, query_held};
 
 // A position held longer than `[trade_replay] long_position_min` ([`long_position_ms`]) asks
 // for ticks only around its entry and its exit ([`ReplayWindow::focus_spans`]), each end

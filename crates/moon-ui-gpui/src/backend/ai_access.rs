@@ -15,8 +15,9 @@ use std::sync::{Arc, RwLock};
 use anyhow::{Context as _, Result, bail, ensure};
 use moon_ai::mcp::local::{ClientSeen, LocalServer, Peer, Program};
 use moon_ai::mcp::{
-    ActionAccess, ActionIdentity, Denied, Host, LocalAccess, LocalTools, Owner, Words,
+    ActionAccess, ActionIdentity, Calculated, Denied, Host, LocalAccess, LocalTools, Owner, Words,
 };
+use moon_backtest::library::Installer;
 use moon_core::ai_clients::{self, ServerCommand};
 use moon_core::config::{AiAccessConfig, AppConfig, paths};
 use moon_core::diagnostics::AI_ACCESS_TARGET;
@@ -190,6 +191,10 @@ impl Service {
             }),
             candles: Box::new(move || candles.clone()),
             tape: paths::trades_db_path_no_create(),
+            // The Backtest page's library: one is loaded per process, whoever asks first.
+            backtest: Calculated::Here(Box::new(|| {
+                Installer::new(paths::backtest_library_dir()).open()
+            })),
             words: WORDS,
         })?;
         let grant = Grant::new(&peer, config);

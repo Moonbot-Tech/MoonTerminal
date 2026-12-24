@@ -206,6 +206,37 @@ pub(super) fn held_answer_waiting(
     held_by(tiles, key, spans, value, TradeCache::read_waiting)
 }
 
+/// What a tape file of a process that does not own it holds of some stretches of a market: the
+/// answer [`super::held_waiting`] gives of this process's own store, put together by the same rules.
+/// The station's recorder has its file open and no store of the terminal's kind. Blocks.
+///
+/// Args:
+///     file: The file.
+///     key: Exchange key and market, as the file spells them.
+///     spans: The stretches asked for.
+///     value: What a contract of the market's public route is worth.
+pub fn held_in_file(
+    file: &trade_cache::TapeFile,
+    key: &TileKey,
+    spans: &Coverage,
+    value: venue_caps::TickValue,
+) -> rusqlite::Result<TickAnswer> {
+    let mut held = TickTileStore::default();
+    for &(from, to) in spans.spans() {
+        for span in file.spans(&key.0, &key.1, from, to)? {
+            let span = span?;
+            held.insert_uncapped(
+                key.clone(),
+                span.from_ms,
+                span.to_ms,
+                span.ticks,
+                span.source,
+            );
+        }
+    }
+    Ok(compose_answer(&held, key, spans, value, true))
+}
+
 /// The answer over the stretches, the file asked by `read`.
 fn held_by(
     tiles: &Mutex<TickTileStore>,

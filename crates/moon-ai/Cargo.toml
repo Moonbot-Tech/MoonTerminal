@@ -11,6 +11,8 @@ publish = false
 # Without `desktop`: the station links this crate, and the desktop feature would bring the OS
 # keyring and, on Linux, D-Bus into its static musl build.
 moon-core = { path = "../moon-core", default-features = false }
+# The backtest: requests, answers and the readers of the tapes; the library itself where the host has it.
+moon-backtest = { path = "../moon-backtest" }
 anyhow = "1"
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
