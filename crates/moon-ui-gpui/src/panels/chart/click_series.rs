@@ -100,6 +100,9 @@ impl CloseMarks {
     /// so there each press of the chain renews it ([`watch_presses`]), and the chain ends with the
     /// first pause. Two calls for one press are as good as one.
     ///
+    /// Known limit: MoonUI stamps a press when it is handled, so clicks queued during a stall longer
+    /// than a double click in any frame after the one that took the list away outlive the mark.
+    ///
     /// Args:
     ///     now_ms: Unix-millisecond time of the press.
     ///     pos: Press position in screen logical pixels.

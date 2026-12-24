@@ -17,7 +17,8 @@ use crate::test_support::fixtures;
 /// A chart that fills the window, with a coin list over it.
 struct Host {
     backend: Entity<Backend>,
-    chart: Entity<ChartPanel>,
+    /// `None` leaves the list alone in the window: a chart asks for frames of its own.
+    chart: Option<Entity<ChartPanel>>,
     open: bool,
 }
 
@@ -66,7 +67,7 @@ impl Render for Host {
         div()
             .size_full()
             .relative()
-            .child(self.chart.clone())
+            .children(self.chart.clone())
             .children(list)
     }
 }
@@ -80,8 +81,8 @@ fn draw(visual: &mut VisualTestContext) {
     });
 }
 
-/// The `count`-th fast click on one spot, with the frame it asks for.
-fn click(visual: &mut VisualTestContext, position: Point<Pixels>, count: usize) {
+/// The press of the `count`-th fast click on one spot, with only the frames it asks for itself.
+fn press(visual: &mut VisualTestContext, position: Point<Pixels>, count: usize) {
     visual.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
         position,
@@ -89,12 +90,22 @@ fn click(visual: &mut VisualTestContext, position: Point<Pixels>, count: usize) 
         click_count: count,
         first_mouse: false,
     });
+}
+
+/// The release of that click.
+fn release(visual: &mut VisualTestContext, position: Point<Pixels>, count: usize) {
     visual.simulate_event(MouseUpEvent {
         button: MouseButton::Left,
         position,
         modifiers: Modifiers::none(),
         click_count: count,
     });
+}
+
+/// The whole click, with a frame after it.
+fn click(visual: &mut VisualTestContext, position: Point<Pixels>, count: usize) {
+    press(visual, position, count);
+    release(visual, position, count);
     draw(visual);
 }
 
@@ -121,7 +132,7 @@ fn a_fast_series_on_a_coin_never_trades_on_the_chart_below() {
                         cx.new(|cx| ChartPanel::new(state.clone(), None, 0., theme, window, cx));
                     let host = cx.new(|_| Host {
                         backend: state,
-                        chart,
+                        chart: Some(chart),
                         open: false,
                     });
                     built = Some(host.clone());
@@ -142,7 +153,10 @@ fn a_fast_series_on_a_coin_never_trades_on_the_chart_below() {
                 let shown =
                     |visual: &mut VisualTestContext| visual.update(|_, cx| host.read(cx).open);
                 let seen = |visual: &mut VisualTestContext| {
-                    visual.update(|_, cx| host.read(cx).chart.read(cx).last_press_count())
+                    visual.update(|_, cx| {
+                        let chart = host.read(cx).chart.as_ref().expect("chart");
+                        chart.read(cx).last_press_count()
+                    })
                 };
                 let mark = |visual: &mut VisualTestContext| {
                     visual.update(|_, cx| backend.read(cx).close_marks.list_mark())
@@ -155,6 +169,11 @@ fn a_fast_series_on_a_coin_never_trades_on_the_chart_below() {
                     click(&mut visual, at, 1);
                     assert!(!shown(&mut visual), "{target} closes the list");
                     for count in [2, 3] {
+                        // Dated anew: drawing a chart may outlast a double click here.
+                        visual.update(|_, cx| {
+                            let now = moon_chart::paint::now_unix_ms();
+                            backend.update(cx, |b, _| b.close_marks.date_list(now));
+                        });
                         click(&mut visual, at, count);
                         assert_eq!(seen(&mut visual), Some(0), "{target}, click {count}");
                     }
@@ -196,14 +215,39 @@ fn a_fast_series_on_a_coin_never_trades_on_the_chart_below() {
                 assert!(!shown(&mut visual), "the pick closes the list");
                 assert!(mark(&mut visual).is_some(), "Escape took the mark");
 
-                open(&mut visual);
-                let row = visual.debug_bounds("coin-row").expect("row");
-                click(&mut visual, row.origin - gpui::point(px(0.), px(8.)), 1);
-                assert!(shown(&mut visual), "the hint is no button");
-                visual.simulate_keystrokes("escape");
-                draw(&mut visual);
-                assert!(!shown(&mut visual), "Escape closes the list");
-                assert_eq!(mark(&mut visual), None, "no press closed it");
+                visual.update(|_, cx| {
+                    host.update(cx, |host, cx| {
+                        host.chart = None;
+                        cx.notify();
+                    })
+                });
+                // A press on a caption changes nothing, so a list that closes later was not closed by
+                // it. No frame is forced here: GPUI draws one after a press on any element with an
+                // id, and the list relies on it.
+                for (released, key) in [(false, false), (true, false), (true, true)] {
+                    let case = format!("released: {released}, by Escape: {key}");
+                    open(&mut visual);
+                    let row = visual.debug_bounds("coin-row").expect("row");
+                    let caption = row.origin - gpui::point(px(0.), px(8.));
+                    press(&mut visual, caption, 1);
+                    if released {
+                        release(&mut visual, caption, 1);
+                    }
+                    assert!(shown(&mut visual), "the caption is no button");
+                    if key {
+                        visual.simulate_keystrokes("escape");
+                    } else {
+                        visual.update(|_, cx| {
+                            host.update(cx, |host, cx| {
+                                host.open = false;
+                                cx.notify();
+                            })
+                        });
+                    }
+                    visual.run_until_parked();
+                    assert!(!shown(&mut visual), "{case}");
+                    assert_eq!(mark(&mut visual), None, "no press closed it, {case}");
+                }
                 visual.update(|window, _| window.remove_window());
             });
         },

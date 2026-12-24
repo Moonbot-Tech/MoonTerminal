@@ -360,15 +360,26 @@ pub(crate) fn check<V: Render>(
     });
     // The frame that takes the list away outlasts a double click; the next press was made before it.
     visual.update(|_, cx| beside.update(cx, |beside, _| beside.stall = true));
+    let pressed_ms = moon_chart::paint::now_unix_ms();
     press(&mut visual, at);
     closed(&mut visual, "a press on a chart");
     assert_eq!(seen(&mut visual), None, "the press reached the chart");
     visual.update(|window, cx| {
         let pos = screen_pos(window, at);
-        let marked = backend.read(cx).close_marks.list_mark().map(|(_, at)| at);
-        assert_eq!(marked, Some(pos), "the press left no mark here");
+        let mark = backend.read(cx).close_marks.list_mark();
+        let (at_ms, marked) = mark.expect("the press left no mark");
+        assert_eq!(marked, pos, "the mark is elsewhere");
         assert!(!beside.read(cx).stall, "no frame was slow");
+        assert!(
+            at_ms >= pressed_ms + double_click_ms(),
+            "the slow frame used up the mark"
+        );
     });
+    // Dated anew before a click, a mark does not depend on how fast this machine draws.
+    let date = |visual: &mut VisualTestContext, at_ms: f64| {
+        visual.update(|_, cx| backend.update(cx, |b, _| b.close_marks.date_list(at_ms)));
+    };
+    date(&mut visual, moon_chart::paint::now_unix_ms());
     press(&mut visual, at);
     assert_eq!(seen(&mut visual), Some(0), "the chart must refuse it");
     visual.update(|_, cx| {
@@ -384,9 +395,6 @@ pub(crate) fn check<V: Render>(
     press(&mut visual, button);
     closed(&mut visual, "a press on a chart button");
     let part = double_click_ms() * 0.6;
-    let date = |visual: &mut VisualTestContext, at_ms: f64| {
-        visual.update(|_, cx| backend.update(cx, |b, _| b.close_marks.date_list(at_ms)));
-    };
     date(&mut visual, moon_chart::paint::now_unix_ms() - part);
     visual.simulate_click(button, Modifiers::none());
     assert_eq!(seen(&mut visual), Some(1), "the button keeps its press");

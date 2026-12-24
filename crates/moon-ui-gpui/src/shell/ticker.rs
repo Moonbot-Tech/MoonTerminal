@@ -131,7 +131,8 @@ impl Shell {
                 .shadow(Vec::new())
         } else {
             list
-        };
+        }
+        .debug_selector(|| "header-ticker-list".into());
 
         // Anchored to the window's RIGHT edge and offset inward past everything that stands to the
         // ticker's right in the header cluster (see `terminal_chrome`): the dividers, the gaps, the
@@ -198,13 +199,14 @@ impl Shell {
                 }
             }))
             .child(
-                // `render_popup` font-scales the shared nominal width, while this outer box keeps
-                // it as a raw pixel base and adds scaled horizontal padding plus two raw border
-                // pixels. The dimensions align at the default font scale but do not scale together.
+                // The width `render_popup` gives the list, plus this box's own padding and border.
                 v_flex()
-                    .w(px(crate::controls::coin_search::COIN_POPUP_W
-                        + 2.0 * f32::from(design::ui_px(cx, 6.0))
-                        + 2.0))
+                    .debug_selector(|| "header-ticker-frame".into())
+                    .w(
+                        design::font_w_px(cx, crate::controls::coin_search::COIN_POPUP_W)
+                            + design::ui_px(cx, 6.0) * 2.0
+                            + px(2.0),
+                    )
                     .gap(design::ui_px(cx, 4.0))
                     .p(design::ui_px(cx, 6.0))
                     // `panel_high`, NOT the `shell_high` a `MoonPopover` paints: this popup opens

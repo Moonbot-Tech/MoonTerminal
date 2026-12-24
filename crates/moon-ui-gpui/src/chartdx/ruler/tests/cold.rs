@@ -47,6 +47,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "shell::ticker::tests::the_header_list_closes_from_another_panel",
     "controls::coin_search::tests::chain::a_fast_series_on_a_coin_never_trades_on_the_chart_below",
     "shell::ticker::tests::a_click_on_the_ticker_closes_its_open_list",
+    "shell::ticker::tests::the_list_stands_inside_its_frame_at_every_scale",
     "chart_tabs::tests::coin_list::the_tab_strip_list_closes_from_another_panel",
     "chart_tabs::tests::coin_list::the_detached_window_list_closes_from_another_panel",
     "panels::report::render::tests::the_report_list_closes_from_another_panel",
