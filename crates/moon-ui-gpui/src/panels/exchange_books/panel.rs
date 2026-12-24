@@ -91,6 +91,10 @@ impl ExchangeBooksPanel {
                 {
                     spec.book_kind = kind;
                     b.detached_dirty = true;
+                    if b.presets_writable {
+                        b.presets_dirty |=
+                            crate::shell::presets::remember_book(&mut b.presets, &self.group, kind);
+                    }
                 }
             });
         }

@@ -103,7 +103,7 @@ pub(crate) fn app_icon(icon_id: u32) -> Option<Arc<image::RgbaImage>> {
         .map(|img| Arc::new(img.to_rgba8()))
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(test)))]
 pub(crate) fn window_hwnd(window: &Window) -> Option<isize> {
     use raw_window_handle::RawWindowHandle;
     let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(window) else {
@@ -115,7 +115,8 @@ pub(crate) fn window_hwnd(window: &Window) -> Option<isize> {
     Some(handle.hwnd.get())
 }
 
-#[cfg(not(target_os = "windows"))]
+/// A test window has no native handle, and asking it for one panics.
+#[cfg(any(not(target_os = "windows"), test))]
 pub(crate) fn window_hwnd(_window: &Window) -> Option<isize> {
     None
 }

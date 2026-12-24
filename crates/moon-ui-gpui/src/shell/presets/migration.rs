@@ -11,7 +11,7 @@ use serde_json::json;
 
 use super::{
     sections::{auto_dock, chart_tabs, chart_view, columns},
-    topology,
+    slots, topology,
 };
 use crate::persistence::dock_persist::DockMap;
 
@@ -326,6 +326,51 @@ pub(crate) fn seed_charts(
                     changed = true;
                 }
             }
+        }
+    }
+    changed
+}
+
+/// Give the panels that stood in their own windows at the upgrade a place in "Mine", whose
+/// snapshot was taken from the dock alone. Every older dock held all the home tabs, so one the
+/// snapshot lacks can only have been detached. Panels are returned in reverse, each to the
+/// neighbours it was taken from.
+pub(crate) fn seed_detached(
+    state: &mut PresetState,
+    layout: &WindowLayout,
+    detached: &[crate::window::detached::DetachedSpec],
+) -> bool {
+    let id = MINE_MANUAL.into();
+    let mut changed = false;
+    for spec in detached.iter().rev() {
+        if !crate::panels::registry::home_ordered_names().contains(&spec.panel.as_str()) {
+            continue;
+        }
+        let Some(baseline) = state
+            .baselines
+            .get_mut(&spec.group)
+            .and_then(|items| items.get_mut(&id))
+        else {
+            continue;
+        };
+        let memory = state
+            .groups
+            .get_mut(&spec.group)
+            .and_then(|group| group.memory.get_mut(&id));
+        // The snapshot decides: a panel it holds was taken out of "Mine" by the user.
+        for sections in std::iter::once(baseline).chain(memory) {
+            let Some(value) = sections.get_mut("manual_dock") else {
+                continue;
+            };
+            let Ok(mut tree) = serde_json::from_value::<PresetTopology>(value.clone()) else {
+                break;
+            };
+            if tree.panel_names().contains(&spec.panel) {
+                break;
+            }
+            slots::from_layout(&mut tree, &spec.group, &spec.panel, layout);
+            *value = json!(tree);
+            changed = true;
         }
     }
     changed

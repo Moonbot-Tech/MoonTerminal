@@ -66,7 +66,7 @@ dock.tab.generic: "Panel"
 dock.stub_soon: "%{name} — yakında"
 dock.ctl.zoom_in: "Paneli şeridi dolduracak şekilde büyüt"
 dock.ctl.zoom_out: "Olağan yerleşimi geri getir"
-dock.ctl.close: "Kapat: paneli kendi şeridine geri koy"
+dock.ctl.close: "Kapat: paneli kendi şeridine geri koy. %{coins}, %{btc} ve %{books} kaldırılır"
 dock.ctl.overflow: "Diğer sekmeler"
 dock.ctl.add_tab: "Sekme ekle"
 

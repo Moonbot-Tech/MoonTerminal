@@ -19,6 +19,7 @@ use super::sections::{columns, manual_dock};
 use super::{OrderGuards, boot_state, topology};
 use crate::persistence::{dock_persist::DOCK_VERSION, table_persist};
 
+mod detached;
 mod keep_choice;
 mod restart;
 mod strip;

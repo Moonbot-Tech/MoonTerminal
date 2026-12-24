@@ -66,7 +66,7 @@ dock.tab.generic: "Bảng"
 dock.stub_soon: "%{name} — sắp có"
 dock.ctl.zoom_in: "Phóng bảng cho đầy dock"
 dock.ctl.zoom_out: "Trở lại bố cục thường"
-dock.ctl.close: "Đóng: trả bảng về dải gốc"
+dock.ctl.close: "Đóng: trả bảng về dải gốc. %{coins}, %{btc} và %{books} sẽ bị gỡ"
 dock.ctl.overflow: "Thêm tab"
 dock.ctl.add_tab: "Thêm một tab"
 

@@ -2,7 +2,8 @@
 
 use include_dir::{Dir, include_dir};
 use moon_core::config::presets::{
-    BUILTIN_FULL_AUTO, Preset, PresetId, PresetMode, parse_local_preset,
+    Axis, BUILTIN_FULL_AUTO, Preset, PresetId, PresetMode, PresetNode, PresetTopology,
+    parse_local_preset,
 };
 use std::sync::LazyLock;
 
@@ -44,6 +45,38 @@ pub(crate) fn find(mode: PresetMode, id: &PresetId) -> Option<&'static Preset> {
     BUILTINS
         .iter()
         .find(|preset| preset.mode == mode && preset.id == *id)
+}
+
+/// Width of the column a ready MANUAL preset gives to `name`, for a panel opened outside any
+/// remembered place.
+pub(crate) fn column_width(name: &str) -> Option<f32> {
+    /// Carry down the nearest fixed column, since a height inside it is not a width.
+    fn find(node: &PresetNode, name: &str, width: Option<f32>) -> Option<f32> {
+        match node {
+            PresetNode::Panel { name: own, .. } => width.filter(|_| own == name),
+            PresetNode::Tabs { panels, .. } => width.filter(|_| panels.iter().any(|n| n == name)),
+            PresetNode::Split { axis, children, .. } => children.iter().find_map(|(child, _)| {
+                let own = match child {
+                    PresetNode::Panel { fixed_px, .. } | PresetNode::Split { fixed_px, .. } => {
+                        *fixed_px
+                    }
+                    PresetNode::Tabs { .. } | PresetNode::Empty => None,
+                };
+                let width = if *axis == Axis::Horizontal {
+                    own
+                } else {
+                    width
+                };
+                find(child, name, width)
+            }),
+            PresetNode::Empty => None,
+        }
+    }
+    BUILTINS.iter().find_map(|preset| {
+        let dock = preset.sections.get("manual_dock")?;
+        let tree: PresetTopology = serde_json::from_value(dock.clone()).ok()?;
+        find(&tree.center, name, None)
+    })
 }
 
 #[cfg(test)]

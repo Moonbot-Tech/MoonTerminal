@@ -108,6 +108,7 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         auto_dock_startup.topology.as_ref().map(|s| &s.topology),
         &detects_view,
         &saved_chart_specs,
+        &detached,
         firetest_config.is_none(),
     );
 
@@ -220,6 +221,7 @@ pub(crate) struct StartupPresets {
 ///     auto: Saved shared AUTO dock.
 ///     detects: Saved detect card settings.
 ///     charts: Saved chart tabs.
+///     detached: Saved windows of detached panels.
 ///     persist: Whether the journal may be written. FireTest runs on a throwaway state.
 pub(crate) fn load_presets(
     groups: &[String],
@@ -228,6 +230,7 @@ pub(crate) fn load_presets(
     auto: Option<&moon_ui::DockTopologyByName>,
     detects: &moon_core::config::DetectViewFile,
     charts: &[chart_persist::ChartTabSpec],
+    detached: &[detached::DetachedSpec],
     persist: bool,
 ) -> StartupPresets {
     let (mut presets, dirty, writable) = crate::shell::presets::boot_state(
@@ -242,8 +245,13 @@ pub(crate) fn load_presets(
     let reconciled = writable && presets.load_users(&moon_core::config::paths::user_presets_dir());
     let charts_migrated =
         writable && crate::shell::presets::seed_charts(&mut presets, layout, charts);
+    let detached_migrated =
+        writable && crate::shell::presets::seed_detached(&mut presets, layout, detached);
     // Freeze original dock data before building any Shell. The worker retries a failed save.
-    let dirty = (dirty || charts_migrated || reconciled) && writable && persist && !presets.save();
+    let dirty = (dirty || charts_migrated || detached_migrated || reconciled)
+        && writable
+        && persist
+        && !presets.save();
     let policy_changed = writable && crate::shell::presets::seed_policies(&presets, layout);
     StartupPresets {
         state: presets,

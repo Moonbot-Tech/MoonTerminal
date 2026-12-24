@@ -148,7 +148,7 @@ type Loaded = (
 fn load() -> Loaded {
     let mut layout = WindowLayout::load(moon_core::config::profile_age());
     let specs = chart_persist::load_all();
-    let (docks, _) = window_state_persist::load_all();
+    let (docks, windows) = window_state_persist::load_all();
     let shared = auto_dock_persist::load().into_startup_state().topology;
     let detects = DetectViewFile::load();
     let presets = load_presets(
@@ -158,6 +158,7 @@ fn load() -> Loaded {
         shared.as_ref().map(|s| &s.topology),
         &detects,
         &specs,
+        &windows,
         true,
     );
     assert!(presets.writable && !presets.dirty, "the journal is on disk");

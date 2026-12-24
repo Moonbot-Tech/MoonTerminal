@@ -106,6 +106,34 @@ pub(in crate::shell) fn install(
     Some(fit)
 }
 
+/// Bring `panel` back from its own window to its slot in `tree`, the capture that kept it. The
+/// other `detached` panels stay in their windows. Returns `None`, leaving the dock alone, when the
+/// layout has no such slot.
+pub(in crate::shell) fn redock(
+    dock: &mut DockArea,
+    cx: &mut Context<DockArea>,
+    window: &mut Window,
+    mut tree: PresetTopology,
+    panel: Rc<dyn PanelView>,
+    detached: &[String],
+    extent: topology::Extent,
+    hidden: &mut Vec<Rc<dyn PanelView>>,
+    before: &DockFit,
+    restore: impl Fn(&str) -> PanelState,
+) -> Option<DockFit> {
+    let name = panel.panel_name(cx);
+    if !tree.panel_names().iter().any(|own| *own == name.as_ref()) {
+        return None;
+    }
+    let mut others = detached.to_vec();
+    others.retain(|other| *other != name.as_ref());
+    available(&mut tree, &others, false);
+    crate::shell::docks::park_panel(hidden, panel, cx);
+    let mut fit = install(dock, cx, window, &tree, extent, hidden, restore)?;
+    fit.panel_returned(before, &name);
+    Some(fit)
+}
+
 /// Rebudget only split bases. MoonUI retains the current panel instances, tabs and zoom.
 pub(in crate::shell) fn refit(
     fit: &mut DockFit,
