@@ -208,6 +208,8 @@ fn a_foreign_value_waits_in_the_column() {
 /// would blame the sample.
 #[test]
 fn the_card_blames_the_missing_engine_and_not_the_sample() {
+    // The verdict carries translated text, and the dictionary does not fit a test thread's stack.
+    let _locale = crate::test_locale::force("en");
     let mut state = TicksState::new(TicksAxis::Backtest);
     state.set_variant("SellPrice", "2".into());
     let model = SummaryModel::from_state(&state, "S1".into(), false);
