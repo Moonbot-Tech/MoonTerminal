@@ -36,6 +36,8 @@ use std::collections::HashMap;
 use moon_tape_model::coverage::Coverage;
 
 use crate::fetch::paging::TickPlan;
+use crate::fetch::venue_caps::TickValue;
+use crate::units;
 use moon_tape_model::tape::Tick;
 
 /// Ceiling on raw ticks held across every tile.
@@ -277,35 +279,24 @@ impl TickTileStore {
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn read(&self, key: &TileKey, from_ms: i64, to_ms: i64) -> Vec<Tick> {
-        self.read_by_source(key, from_ms, to_ms)
+        self.read_in_coins(key, (from_ms, to_ms), TickValue::Base)
             .into_iter()
-            .flat_map(|(_, ticks)| ticks)
+            .flat_map(|(ticks, _)| ticks)
             .collect()
     }
 
-    /// Every print held inside `[from_ms, to_ms]`, one run per tile in ascending tile order,
-    /// each with the source that answered it — a run per tile so the band's slots are summed
-    /// whole per tile, and the source for whoever wants to know who answered.
-    pub fn read_by_source(
+    /// Every print held inside `[from_ms, to_ms]` in coins, one run per tile in ascending tile order,
+    /// each with whether its quantities could be read as coins ([`units::part_in_coins`]). A run per
+    /// tile so the band's slots are summed whole per tile.
+    pub fn read_in_coins(
         &self,
         key: &TileKey,
-        from_ms: i64,
-        to_ms: i64,
-    ) -> Vec<(TileSource, Vec<Tick>)> {
-        let mut out = Vec::new();
-        for tile in self.overlapping(key, from_ms, to_ms) {
-            let ticks: Vec<Tick> = tile
-                .ticks
-                .iter()
-                .filter(|t| {
-                    let time_ms = t.time_ms as i64;
-                    time_ms >= from_ms && time_ms <= to_ms
-                })
-                .copied()
-                .collect();
-            out.push((tile.source, ticks));
-        }
-        out
+        (from_ms, to_ms): (i64, i64),
+        value: TickValue,
+    ) -> Vec<(Vec<Tick>, bool)> {
+        self.overlapping(key, from_ms, to_ms)
+            .map(|tile| units::part_in_coins(&tile.ticks, tile.source, value, (from_ms, to_ms)))
+            .collect()
     }
 
     /// Widen `span` over every tile that overlaps or abuts it, repeatedly, until no tile touches

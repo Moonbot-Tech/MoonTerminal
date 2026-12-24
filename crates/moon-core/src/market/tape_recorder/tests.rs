@@ -20,6 +20,7 @@ fn shutdown_does_not_open_a_store_for_a_pending_peek() {
                     exchange: "CORE_A".into(),
                     market: "XALPHA".into(),
                     file: Coverage::one((1000, 2000)),
+                    core: Coverage::none(),
                     ticks: vec![],
                 })
                 .unwrap();
@@ -68,6 +69,7 @@ fn shutdown_files_backfill_before_the_first_tick() {
             exchange: "CORE_A".into(),
             market: "XALPHA".into(),
             file: Coverage::one((1000, 2000)),
+            core: Coverage::none(),
             ticks: vec![],
         })
         .unwrap();
@@ -109,6 +111,7 @@ fn shutdown_drains_pending_backfill_after_writer_releases_lease() {
             exchange: "CORE_A".into(),
             market: "XALPHA".into(),
             file: Coverage::one((1000, 2000)),
+            core: Coverage::none(),
             ticks: vec![],
         })
         .unwrap();
@@ -220,6 +223,42 @@ fn chart_recorder() -> Recorder {
         live: HashMap::new(),
         live_revisions: HashMap::new(),
     }
+}
+
+/// Catch-up completes an exchange's walk with the core's own archive. On an exchange that counts
+/// contracts the two halves are in different units, and one label for both would multiply the core's
+/// coins by the contract.
+#[test]
+fn a_cores_tail_is_filed_beside_the_fetched_prints_in_its_own_unit() {
+    let mut recorder = chart_recorder();
+    let key = ("9:00000000".to_string(), "XKAPPA".to_string());
+    let print = |stamp: i64, qty| Tick {
+        time_ms: stamp as f64,
+        price: 2.0,
+        qty,
+        side: crate::feed::Side::Buy,
+    };
+    recorder.apply(
+        Cmd::Backfilled {
+            exchange: key.0.clone(),
+            market: key.1.clone(),
+            file: Coverage::one((1000, 2999)),
+            core: Coverage::one((2000, 2999)),
+            ticks: vec![print(1500, 3.0), print(2500, 300.0)],
+        },
+        3000,
+    );
+    let hundred = TickValue::LinearContracts {
+        coins_per_contract: 100.0,
+        step: 100.0,
+    };
+    let tape = recorder.read_key(&key, 1000, 2999, hundred).unwrap();
+    assert!(tape.sized);
+    assert_eq!(tape.covered, vec![(1000, 2999)]);
+    assert_eq!(
+        tape.ticks.iter().map(|tick| tick.qty).collect::<Vec<_>>(),
+        [300.0, 300.0]
+    );
 }
 
 /// The key hook must read both filed and unfiled prints exactly like the closed-trade hook.

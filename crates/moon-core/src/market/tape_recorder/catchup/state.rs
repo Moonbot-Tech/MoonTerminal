@@ -44,6 +44,7 @@ fn start_worker() -> Option<Sender<Pass>> {
                                 exchange: job.trade.exchange.clone(),
                                 market: job.trade.market.clone(),
                                 file: outcome.file.clone(),
+                                core: outcome.core.clone(),
                                 ticks: outcome.ticks.clone(),
                             });
                         }

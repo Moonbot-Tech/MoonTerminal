@@ -138,10 +138,10 @@ pub(super) fn serve_ticks_with(
             if covered.is_empty() {
                 return Err(Some(none));
             }
-            let runs = read_coverage(&store, &key, &covered);
+            let runs = read_coverage(&store, &key, &covered, request.tick_value);
             (covered, runs)
         };
-        let (ticks, side_slots) = flatten_runs(runs, request.tick_value);
+        let (ticks, side_slots) = flatten_runs(runs);
         if ticks.is_empty() {
             let status = if chart_archive && none == TickStatus::Failed && covered.covers(&focus) {
                 TickStatus::NoTrades
@@ -360,14 +360,13 @@ pub(super) fn serve_ticks_with(
             let (run, mut runs) = {
                 let store = lock_tiles(tiles);
                 let run = held_coverage(&store, &progress_key, &focus, covered.clone());
-                let held = read_coverage(&store, &progress_key, &run);
+                let held = read_coverage(&store, &progress_key, &run, request.tick_value);
                 (run, held)
             };
             if !preserves_coverage(&run, &published_coverage.borrow()) {
                 return;
             }
-            runs.push((
-                TileSource::Venue,
+            runs.push(fetched_run(
                 ticks
                     .iter()
                     .copied()
@@ -376,8 +375,9 @@ pub(super) fn serve_ticks_with(
                         covered.contains_ms(time_ms) && run.contains_ms(time_ms)
                     })
                     .collect(),
+                request.tick_value,
             ));
-            let (points, side_slots) = flatten_runs(runs, request.tick_value);
+            let (points, side_slots) = flatten_runs(runs);
             if points.is_empty() {
                 return;
             }
@@ -522,20 +522,20 @@ pub(super) fn serve_ticks_with(
             // here, and its reason is what the window prints.
             return Err(Some(abandon_status(gate, route, abandoned)));
         }
-        let runs = read_coverage(&store, &key, &covered);
+        let runs = read_coverage(&store, &key, &covered, request.tick_value);
         (covered, runs)
     };
     // The store held nothing inside the harvest's own stretches — that is what made them
     // residual — so the two sets are disjoint and their union double-counts no print.
-    runs.push((
-        TileSource::Venue,
+    runs.push(fetched_run(
         harvest_ticks
             .iter()
             .copied()
             .filter(|tick| covered.contains_ms(tick.time_ms as i64))
             .collect(),
+        request.tick_value,
     ));
-    let (ticks, side_slots) = flatten_runs(runs, request.tick_value);
+    let (ticks, side_slots) = flatten_runs(runs);
     if let Some(harvest) = harvest_coverage {
         // One insert per stretch, each with its own prints: the disk files only the parts it
         // does not hold, by the same gap rule as the memory, so a print never lands twice — and

@@ -37,18 +37,30 @@ pub(super) fn held_coverage(
     runs.clip(focus)
 }
 
-/// Every held run of prints inside `covered`, one entry per tile with its source, in ascending
-/// order across the stretches.
+/// A run of prints in coins, and whether its quantities could be read as such.
+pub(super) type Run = (Vec<Tick>, bool);
+
+/// Every held run of prints inside `covered`, one per tile, in ascending order across the stretches.
+///
+/// Args:
+///     value: What a contract of the market's public route is worth.
 pub(super) fn read_coverage(
     store: &TickTileStore,
     key: &TileKey,
     covered: &Coverage,
-) -> Vec<(TileSource, Vec<Tick>)> {
-    let mut runs = Vec::new();
-    for &(from_ms, to_ms) in covered.spans() {
-        runs.extend(store.read_by_source(key, from_ms, to_ms));
-    }
-    runs
+    value: super::venue_caps::TickValue,
+) -> Vec<Run> {
+    let value = units::worth_on(&key.0, value);
+    let spans = covered.spans().iter();
+    spans
+        .flat_map(|&span| store.read_in_coins(key, span, value))
+        .collect()
+}
+
+/// Prints a walk just fetched from the venue, as a run beside the held ones.
+pub(super) fn fetched_run(mut ticks: Vec<Tick>, value: super::venue_caps::TickValue) -> Run {
+    let sized = units::to_coins(&mut ticks, TileSource::Venue, value);
+    (ticks, sized)
 }
 
 /// One ascending run of prints in coins for the chart, and the band's per-second slots summed over
@@ -60,20 +72,16 @@ pub(super) fn read_coverage(
 /// and hand over to the bars only when no slot exists. Its prints are still drawn.
 ///
 /// Args:
-///     runs: Tile runs in any order, each with its source.
-///     value: What a contract of the market's public route is worth.
+///     runs: The runs in any order.
 ///
 /// Returns:
 ///     Every print ascending by time, and the merged slots.
-pub(super) fn flatten_runs(
-    runs: Vec<(TileSource, Vec<Tick>)>,
-    value: super::venue_caps::TickValue,
-) -> (Vec<Tick>, Vec<crate::market::source::SideSlot>) {
+pub(super) fn flatten_runs(runs: Vec<Run>) -> (Vec<Tick>, Vec<crate::market::source::SideSlot>) {
     let mut ticks = Vec::new();
     let mut slots = Vec::new();
     let mut sized = true;
-    for (source, mut run) in runs {
-        sized &= units::to_coins(&mut run, source, value);
+    for (run, coins) in runs {
+        sized &= coins;
         slots.extend(crate::market::source::side_slots_of_ticks(&run));
         ticks.extend(run);
     }
@@ -219,15 +227,9 @@ fn compose_answer(
     settled: bool,
 ) -> TickAnswer {
     let covered = held_coverage(mirror, key, focus, Coverage::none());
-    let value = units::worth_on(&key.0, value);
-    let mut sized = true;
-    let mut ticks: Vec<Tick> = read_coverage(mirror, key, &covered)
-        .into_iter()
-        .flat_map(|(source, mut run)| {
-            sized &= units::to_coins(&mut run, source, value);
-            run
-        })
-        .collect();
+    let runs = read_coverage(mirror, key, &covered, value);
+    let sized = runs.iter().all(|(_, coins)| *coins);
+    let mut ticks: Vec<Tick> = runs.into_iter().flat_map(|(run, _)| run).collect();
     ticks.sort_by(|a, b| a.time_ms.total_cmp(&b.time_ms));
     TickAnswer {
         ticks,

@@ -98,6 +98,18 @@ fn an_unnamed_stations_prints_are_told_by_their_lot() {
     );
 }
 
+/// A thousandth of a contract off is off. Ten contracts at 0.999 a coin, read as coins, are worth
+/// 0.999 of a contract: taken for a whole one, they left a FIL span of the archive without a size.
+#[test]
+fn a_near_miss_is_not_a_whole_contract() {
+    let (sized, coins) = read(TileSource::Station, COIN_M, 0.999, &[10.0, 10.0]);
+    assert!(sized);
+    assert!(
+        coins.iter().all(|qty| (qty - 100.1).abs() < 0.01),
+        "{coins:?}"
+    );
+}
+
 /// Coins far below one contract are no count of contracts, however close to zero contracts they are.
 #[test]
 fn dust_is_not_a_whole_number_of_contracts() {
@@ -167,6 +179,18 @@ fn an_unnamed_stations_coin_margined_prints_are_told_by_their_worth() {
     assert!((coins[0] - 70.0 / 3_001.5).abs() < 1e-7);
     // Both readings are whole at a price of ten.
     assert!(!read(station, COIN_M, 10.0, &[7.0, 0.0]).0);
+}
+
+/// A part of a span reads as the whole does: cut to its round prints alone it would turn into coins.
+#[test]
+fn a_cut_span_keeps_its_unit() {
+    let span = prints(2.0, &[3.0, 20.0, 10.0]);
+    let (part, sized) = part_in_coins(&span, TileSource::Station, linear(100.0), (1, 2));
+    assert!(sized);
+    assert_eq!(
+        part.iter().map(|t| t.qty).collect::<Vec<_>>(),
+        [2_000.0, 1_000.0]
+    );
 }
 
 /// An exchange that counts coins needs no core to say so, and only there.

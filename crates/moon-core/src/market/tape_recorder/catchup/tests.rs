@@ -520,6 +520,7 @@ fn core_archive_tail_files_only_reported_coverage() {
     job.tail_start_ms = NOW - 100_000;
     job.missing = Coverage::one((NOW - 90_000, NOW - 60_000));
     job.trade.core = Some(test_archive("synthetic"));
+    let mut core = Coverage::none();
     let result = executor::run_pass_with_core(
         vec![job],
         || NOW,
@@ -540,12 +541,13 @@ fn core_archive_tail_files_only_reported_coverage() {
         ),
         0,
         executor::run_job_at,
-        |_, _| {},
+        |_, outcome| core = outcome.core.clone(),
     );
     assert_eq!(
         result.finished[0].filed.spans(),
         &[(NOW - 85_000, NOW - 70_000)]
     );
+    assert_eq!(core, result.finished[0].filed, "said to be the core's");
 }
 
 /// A retained margin-only deal must backfill the extra floor from daily archives beyond REST.

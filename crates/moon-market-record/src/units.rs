@@ -27,7 +27,7 @@ const ENOUGH_PRINTS: usize = 3;
 /// can tell.
 fn whole(value: f64, lot: f64) -> bool {
     let lots = value / lot;
-    lots.round() >= 1.0 && (lots - lots.round()).abs() <= 1e-3 + lots * 2e-7
+    lots.round() >= 1.0 && (lots - lots.round()).abs() <= 1e-6 + lots * 2e-7
 }
 
 /// Whether the quantities of a span nobody named the unit of are coins; `None` when they do not
@@ -100,14 +100,41 @@ pub fn worth_on(exchange_key: &str, told: TickValue) -> TickValue {
 ///     Whether the quantities are coins now. `false` leaves them as they were: their proportions
 ///     hold inside the span, and no absolute figure may be stated from them ([`clear_sizes`]).
 pub fn to_coins(ticks: &mut [Tick], source: TileSource, value: TickValue) -> bool {
+    let coins = are_coins(ticks, source, value);
+    convert(ticks, coins, value)
+}
+
+/// [`to_coins`] for a part of a span: the whole of it tells the unit, so that no cut of it reads
+/// otherwise.
+///
+/// Returns:
+///     The prints of the part, and whether they are coins.
+pub fn part_in_coins(
+    span: &[Tick],
+    source: TileSource,
+    value: TickValue,
+    (from_ms, to_ms): (i64, i64),
+) -> (Vec<Tick>, bool) {
+    let inside = |tick: &&Tick| (from_ms..=to_ms).contains(&(tick.time_ms as i64));
+    let mut part: Vec<Tick> = span.iter().filter(inside).copied().collect();
+    let sized = convert(&mut part, are_coins(span, source, value), value);
+    (part, sized)
+}
+
+/// Whether a span's quantities are coins; `None` when nothing tells.
+fn are_coins(span: &[Tick], source: TileSource, value: TickValue) -> Option<bool> {
+    match source {
+        TileSource::Core => Some(true),
+        TileSource::Venue => Some(value == TickValue::Base),
+        TileSource::Station | TileSource::Unknown(_) => reads_as_coins(span, value),
+    }
+}
+
+/// Turn quantities into coins, given what they are. Nothing is sized as well as anything.
+fn convert(ticks: &mut [Tick], coins: Option<bool>, value: TickValue) -> bool {
     if ticks.is_empty() {
         return true;
     }
-    let coins = match source {
-        TileSource::Core => Some(true),
-        TileSource::Venue => Some(value == TickValue::Base),
-        TileSource::Station | TileSource::Unknown(_) => reads_as_coins(ticks, value),
-    };
     match (coins, value) {
         (Some(true), _) => true,
         (None, _) | (_, TickValue::Base | TickValue::Unknown) => false,

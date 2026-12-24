@@ -53,8 +53,14 @@ fn gap_hydration_matches_full_read_answers() {
             covered
         );
         assert_eq!(
-            format!("{:?}", read_coverage(&previous, &key, &covered)),
-            format!("{:?}", read_coverage(&current, &key, &covered))
+            format!(
+                "{:?}",
+                read_coverage(&previous, &key, &covered, venue_caps::TickValue::Base)
+            ),
+            format!(
+                "{:?}",
+                read_coverage(&current, &key, &covered, venue_caps::TickValue::Base)
+            )
         );
     }
 }
@@ -306,24 +312,27 @@ fn a_mixed_tape_reads_in_coins() {
         side: Side::Buy,
     };
     // Five coins each: a contract is ten of them.
-    let runs = || {
-        vec![
-            (TileSource::Venue, vec![print(1_000.0, 0.5)]),
-            (TileSource::Core, vec![print(2_000.0, 5.0)]),
-        ]
+    let runs = |value| {
+        let mut store = TickTileStore::default();
+        let key: TileKey = ("9:00000000".into(), "XKAPPA".into());
+        let core = vec![print(2_000.0, 5.0)];
+        store.insert(key.clone(), 2_000, 2_999, core, TileSource::Core);
+        let mut runs = read_coverage(&store, &key, &Coverage::one((2_000, 2_999)), value);
+        runs.push(fetched_run(vec![print(1_000.0, 0.5)], value));
+        runs
     };
     let value = venue_caps::TickValue::LinearContracts {
         coins_per_contract: 10.0,
         step: 1.0,
     };
-    let (ticks, slots) = flatten_runs(runs(), value);
+    let (ticks, slots) = flatten_runs(runs(value));
     assert_eq!(ticks.iter().map(|t| t.qty).collect::<Vec<_>>(), [5.0, 5.0]);
     assert_eq!(
         slots.iter().map(|s| s.buy).collect::<Vec<_>>(),
         [10.0, 10.0]
     );
 
-    let (ticks, slots) = flatten_runs(runs(), venue_caps::TickValue::Unknown);
+    let (ticks, slots) = flatten_runs(runs(venue_caps::TickValue::Unknown));
     assert_eq!(ticks.iter().map(|t| t.qty).collect::<Vec<_>>(), [0.5, 5.0]);
     assert!(slots.is_empty());
 }

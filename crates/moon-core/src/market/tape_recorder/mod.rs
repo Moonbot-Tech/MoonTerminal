@@ -235,6 +235,8 @@ enum Cmd {
         exchange: String,
         market: String,
         file: Coverage,
+        /// The part of `file` a core answered: coins, where the exchange may count contracts.
+        core: Coverage,
         ticks: Vec<Tick>,
     },
     /// Settlement follows every backfilled command on the recorder's queue.
@@ -822,6 +824,7 @@ impl Recorder {
                 exchange,
                 market,
                 file,
+                core,
                 ticks,
             } => {
                 let bytes = (ticks.len() as u64)
@@ -839,15 +842,15 @@ impl Recorder {
                     return;
                 };
                 // Coverage already merges every overlapping or adjacent span; keep holes intact.
-                for &(from, to) in file.spans() {
-                    self.cache.insert(
-                        &exchange,
-                        &market,
-                        from,
-                        to,
-                        slice(&ticks, from, to),
-                        TileSource::Venue,
-                    );
+                for (part, source) in [
+                    (file.minus(&core), TileSource::Venue),
+                    (core, TileSource::Core),
+                ] {
+                    for &(from, to) in part.spans() {
+                        let inside = slice(&ticks, from, to);
+                        self.cache
+                            .insert(&exchange, &market, from, to, inside, source);
+                    }
                 }
                 self.cache.release_after_writes(reservation);
                 self.catchup.filed(&self.cache, &exchange, &market);

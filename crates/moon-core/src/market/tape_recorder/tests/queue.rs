@@ -6,6 +6,7 @@ fn backfill() -> Cmd {
         exchange: "CORE_A".into(),
         market: "XALPHA".into(),
         file: Coverage::none(),
+        core: Coverage::none(),
         ticks: Vec::new(),
     }
 }

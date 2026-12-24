@@ -188,18 +188,22 @@ fn one_insert_over_a_hull_files_every_gap_and_eviction_spares_them_all() {
     );
 }
 
-/// A tile of each source reads back with its own source, in tile order.
+/// Each tile reads back in tile order and by its own source: fetched contracts beside a core's coins.
 #[test]
-fn read_by_source_keeps_each_tile_with_its_source() {
+fn each_tile_reads_by_its_own_source() {
     let mut store = TickTileStore::default();
     store.insert(key(), 100, 199, ticks(&[150]), TileSource::Venue);
     store.insert(key(), 200, 299, ticks(&[250]), TileSource::Core);
-    let runs = store.read_by_source(&key(), 0, 300);
+    let ten = TickValue::LinearContracts {
+        coins_per_contract: 10.0,
+        step: 10.0,
+    };
+    let runs = store.read_in_coins(&key(), (0, 300), ten);
     assert_eq!(runs.len(), 2);
-    assert_eq!(runs[0].0, TileSource::Venue);
-    assert_eq!(times(&runs[0].1), vec![150]);
-    assert_eq!(runs[1].0, TileSource::Core);
-    assert_eq!(times(&runs[1].1), vec![250]);
+    assert!(runs.iter().all(|(_, sized)| *sized));
+    assert_eq!(times(&runs[0].0), vec![150]);
+    assert_eq!(times(&runs[1].0), vec![250]);
+    assert_eq!(runs[0].0[0].qty, 10.0 * runs[1].0[0].qty);
     for source in [TileSource::Venue, TileSource::Core, TileSource::Station] {
         assert_eq!(TileSource::from_code(source.code()), source);
     }
