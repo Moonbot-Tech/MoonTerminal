@@ -184,16 +184,29 @@ impl TapeFacts {
         ticker: bool,
         value: TickValue,
     ) -> Result<Self, Unheld> {
+        let ticks = prints_of(tape, value)?;
+        Ok(Self::beside(ticks, list, tape, core_uid, ticker))
+    }
+
+    /// The rest of the facts beside prints already read, off whichever file holds the tape. Blocks:
+    /// off the UI thread only.
+    pub fn beside(
+        ticks: Vec<Tick>,
+        list: &TapeList,
+        tape: &Tape,
+        core_uid: u64,
+        ticker: bool,
+    ) -> Self {
         let span = (tape.from_ms, tape.to_ms);
         let known = list.market_deltas(tape).iter();
-        Ok(Self {
-            ticks: prints_of(tape, value)?,
+        Self {
+            ticks,
             market_deltas: known.map(|at| (at.at_ms, at.h1, at.h24)).collect(),
             quotes: ticker
                 .then(|| quotes::read_over(&tape.exchange_key, &tape.market, span))
                 .flatten(),
             timezone_minutes: zone_minutes_at(&list.deals.axis, core_uid, tape.from_ms),
-        })
+        }
     }
 }
 
@@ -218,13 +231,22 @@ pub enum Unheld {
 /// Returns:
 ///     [`Unheld::Silent`] when the tapes were needed and could not be read.
 pub fn worth_of(exchange_key: &str, market: &str, told: TickValue) -> Result<TickValue, Unheld> {
+    worth_among(exchange_key, told, || {
+        trade_cache::handle()?.read_waiting(exchange_key, market, 0, i64::MAX)
+    })
+}
+
+/// [`worth_of`] by the tapes `held` reads, every one of the market; `None` where it could not.
+pub fn worth_among(
+    exchange_key: &str,
+    told: TickValue,
+    held: impl FnOnce() -> Option<Vec<trade_cache::StoredSpan>>,
+) -> Result<TickValue, Unheld> {
     let told = units::worth_on(exchange_key, told);
     if units::tells_all(told) || !units::tapes_tell(exchange_key) {
         return Ok(told);
     }
-    let held = trade_cache::handle()
-        .and_then(|cache| cache.read_waiting(exchange_key, market, 0, i64::MAX));
-    let held = held.ok_or(Unheld::Silent)?;
+    let held = held().ok_or(Unheld::Silent)?;
     let spans = held.iter().map(|span| (span.source, &span.ticks[..]));
     Ok(match (told, units::worth_by_tapes(spans)) {
         (
@@ -448,8 +470,9 @@ pub fn mark_tapes(
     Ok(list)
 }
 
-/// The stretches of `held` that reach into a period, latest first, with no trade on them yet.
-fn tapes_of(
+/// The stretches of `held` that reach into a period, latest first, with no trade on them yet:
+/// [`read_tapes`] of a coverage already read.
+pub fn tapes_of(
     held: &KeepMap,
     (from_ms, to_ms): (i64, i64),
     coin_of: impl Fn(&str, &str) -> Option<String>,

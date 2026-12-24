@@ -49,6 +49,8 @@ mod flag {
     pub(super) const BATCH: u32 = 16;
     /// Five-minute candles before the tape.
     pub(super) const CANDLES: u32 = 32;
+    /// What closed it after each deal.
+    pub(super) const EXIT_REASONS: u32 = 128;
 }
 
 /// Why a request could not be written.
@@ -190,6 +192,12 @@ impl Source {
         }
         Self { kind: 3, bytes }
     }
+
+    /// Its kind in the protocol and its bytes, for a run that is not this process's own
+    /// ([`crate::remote`]).
+    pub fn wire(&self) -> (u8, &[u8]) {
+        (self.kind, &self.bytes)
+    }
 }
 
 /// What a tape's rows are to its market.
@@ -304,8 +312,12 @@ pub struct Setup {
     pub warmup: UnixUs,
     /// The stretch traded in. Nothing trades between `warmup` and its start.
     pub trade: Period,
-    /// Answer with the annotated events; without them a run is cheaper and an exit has no reason.
+    /// Answer with the annotated events; without them a run is cheaper and an exit has no reason
+    /// but by [`Self::exit_reasons`].
     pub events: bool,
+    /// Answer with what closed each deal ([`crate::reply::RunDeal::exit_code`]). The library knows
+    /// how from build 20261224191211 on.
+    pub exit_reasons: bool,
     /// Apply [`Delays::market`] to prints instead of the delay the library picks by exchange:
     /// for tape stamped when it was received.
     pub delay_prints: bool,
@@ -462,7 +474,8 @@ fn head(out: &mut Vec<u8>, setup: &Setup, variant: &Variant, batch: u32) -> Resu
             matches!(variant.strategies, Strategies::Text(_)),
             flag::TEXT,
         )
-        | when(has_candles(setup), flag::CANDLES);
+        | when(has_candles(setup), flag::CANDLES)
+        | when(setup.exit_reasons, flag::EXIT_REASONS);
     out.extend(flags.to_le_bytes());
     out.extend(setup.timezone_minutes.to_le_bytes());
     for value in [setup.balance, setup.maker_fee, setup.taker_fee] {

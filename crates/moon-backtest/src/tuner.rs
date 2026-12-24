@@ -42,12 +42,14 @@ mod engine;
 pub mod history;
 pub mod input;
 mod pace;
-mod strategy;
+pub mod strategy;
 pub mod tapes;
 
 pub use answer::Trust;
 pub use history::History;
-pub use input::{DealRun, Inputs, Missing, Note, Profile, Remark, TapeInputs, TapeRun};
+pub use input::{
+    DealRun, Inputs, Missing, Note, Profile, Remark, TapeInputs, TapeRun, runs_from_tape,
+};
 pub use tapes::{TapeBacktest, TapeTask};
 
 use answer::Place;

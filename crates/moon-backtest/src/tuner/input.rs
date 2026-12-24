@@ -53,6 +53,11 @@ const NOT_FROM_A_TAPE: [&str; 6] = [
     "UDP",
 ];
 
+/// Whether a strategy of this kind can be run from a tape alone.
+pub fn runs_from_tape(kind: &str) -> bool {
+    !NOT_FROM_A_TAPE.contains(&kind)
+}
+
 /// The size of the print added at the boundary: a price, and no volume to speak of.
 const ADDED_QTY: f32 = 1e-3;
 
@@ -240,7 +245,7 @@ pub struct TapeRun {
     sources: Vec<Source>,
     setup: Setup,
     /// What the run goes without.
-    pub(super) remarks: Vec<Remark>,
+    remarks: Vec<Remark>,
 }
 
 /// One deal ready to be run for any variants.
@@ -254,7 +259,7 @@ impl DealRun {
     pub fn new(inputs: &Inputs<'_>) -> Result<Self, Missing> {
         let deal = inputs.deal;
         let venue = inputs.venue.ok_or(Missing::Exchange)?;
-        if NOT_FROM_A_TAPE.contains(&&*deal.kind) {
+        if !runs_from_tape(&deal.kind) {
             return Err(Missing::Kind);
         }
         let tape = tape_of(deal, inputs.covered)?;
@@ -322,7 +327,7 @@ impl TapeRun {
             ..
         } = *inputs;
         let venue = inputs.venue.ok_or(Missing::Exchange)?;
-        if NOT_FROM_A_TAPE.contains(&inputs.kind) {
+        if !runs_from_tape(inputs.kind) {
             return Err(Missing::Kind);
         }
         let span = (inputs.tape.0, inputs.tape.1.min(inputs.trade.1));
@@ -449,6 +454,7 @@ impl TapeRun {
                 warmup,
                 trade,
                 events: false,
+                exit_reasons: false,
                 delay_prints: false,
                 fixed_phase: true,
                 timezone_minutes: profile.timezone_minutes,
@@ -465,13 +471,18 @@ impl TapeRun {
     }
 
     /// What one contract is worth, on a market counted in contracts.
-    pub(super) fn contract(&self) -> Option<f64> {
+    pub fn contract(&self) -> Option<f64> {
         let market = self.setup.markets.first().filter(|market| market.inverse)?;
         Some(market.contract_size)
     }
 
+    /// What the run goes without.
+    pub fn remarks(&self) -> &[Remark] {
+        &self.remarks
+    }
+
     /// The run for these variants.
-    pub(super) fn job(mut self, events: bool, variants: Vec<Variant>) -> Job {
+    pub fn job(mut self, events: bool, variants: Vec<Variant>) -> Job {
         self.setup.events = events;
         Job {
             sources: self.sources,

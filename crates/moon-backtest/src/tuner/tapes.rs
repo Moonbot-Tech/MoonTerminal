@@ -569,7 +569,7 @@ struct Known {
 
 impl Known {
     fn of(task: &TapeTask, run: &TapeRun, told: bool) -> Self {
-        let mut remarks = run.remarks.clone();
+        let mut remarks = run.remarks().to_vec();
         if !task.terms.known {
             remarks.push(Remark::UsualTerms);
         }
@@ -600,9 +600,12 @@ fn answer_of(task: &TapeTask, report: &Report, known: &Known) -> TapeAnswer {
 /// One trade of a run, sized as a real one ([`Sizing`]): its move on the position it had less what
 /// both its sides cost. One left open pays for a sale it did not make yet, as closing it would.
 ///
+/// Args:
+///     contract: What one contract is worth, on a market counted in contracts ([`TapeRun::contract`]).
+///
 /// Returns:
 ///     `None` for a trade without a price, which the library does not make.
-fn trade_of(
+pub fn trade_of(
     terms: &Terms,
     report: &Report,
     run: &RunDeal,

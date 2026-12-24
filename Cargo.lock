@@ -4426,6 +4426,7 @@ dependencies = [
  "jsonschema",
  "libc",
  "log",
+ "moon-backtest",
  "moon-core",
  "rmcp",
  "serde",

@@ -147,11 +147,7 @@ impl Session {
     ) -> Result<Vec<Result<Report, Refusal>>, RunError> {
         let conditions = request::encode_batch(setup, variants);
         self.finish(history, conditions, watch, |[answers, _, _]| {
-            let answers = reply::batch(answers)?;
-            if answers.len() != variants.len() {
-                return Err(Malformed("it answers another number of variants").into());
-            }
-            Ok(answers)
+            Ok(reply::batch_of(answers, variants.len())?)
         })
     }
 

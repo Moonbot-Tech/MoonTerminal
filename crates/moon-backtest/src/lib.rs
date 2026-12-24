@@ -8,6 +8,7 @@
 //!   loads one build per process;
 //! - [`request`] is what goes in: the tape, the markets, the profile, the strategies;
 //! - [`session`] owns one library context and runs one request at a time;
+//! - [`remote`] is the same request and reply for a run a connected core makes;
 //! - [`reply`] is what comes out: the summary, the deals, the annotated events;
 //! - [`pool`] spreads many tapes, each with its own variants of settings, over a bounded number of
 //!   threads;
@@ -22,6 +23,7 @@
 
 pub mod library;
 pub mod pool;
+pub mod remote;
 pub mod reply;
 pub mod request;
 pub mod session;

@@ -124,6 +124,27 @@ fn a_finished_run_is_read_field_by_field() {
 }
 
 #[test]
+fn a_reason_after_each_deal_is_read_without_events() {
+    let two = |second: u8| {
+        let mut summary = summary();
+        // The number of deals, after the version, the seed, two moments and the prints.
+        summary[33..41].copy_from_slice(&2_u64.to_le_bytes());
+        let deals = [deal(1, 1, 300), vec![15], deal(2, 1, 400), vec![second]].concat();
+        report([&summary, &deals, &[]]).unwrap()
+    };
+    let read = two(19);
+    let reasons = read.deals.iter().map(|deal| read.exit_reason(deal));
+    // 19 is the take profit filled where it was first placed: nothing drove it there.
+    assert_eq!(
+        reasons.collect::<Vec<_>>(),
+        [Some(ExitReason::PriceDown), None]
+    );
+    assert_eq!(read.deals[1].entered_qty, 3.0);
+    let newer = two(200);
+    assert_eq!(newer.exit_reason(&newer.deals[1]), None);
+}
+
+#[test]
 fn a_run_under_way_and_a_stopped_one_are_told_apart() {
     assert_eq!(state(&[0, 0x10, 0x27]), Ok(State::Running(10_000)));
     assert_eq!(state(&[2]), Ok(State::Stopped));

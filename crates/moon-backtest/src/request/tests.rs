@@ -13,6 +13,7 @@ fn setup() -> Setup {
         trade: Period { from, to },
         events: true,
         delay_prints: false,
+        exit_reasons: false,
         fixed_phase: false,
         timezone_minutes: 180,
         balance: 1000.0,

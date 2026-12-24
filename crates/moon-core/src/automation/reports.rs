@@ -240,7 +240,7 @@ pub fn filter_cores(args: &Value) -> Result<Vec<u64>> {
 }
 
 /// Preserve the report layer's classified failure in the model-visible tool error.
-fn read_error(error: crate::db::ReadFail) -> anyhow::Error {
+pub(super) fn read_error(error: crate::db::ReadFail) -> anyhow::Error {
     anyhow::anyhow!("report read failed: {error}")
 }
 

@@ -221,6 +221,7 @@ fn the_station_calls_only_its_share_of_the_session() {
     let mcp_capture = workspace().join("crates/moon-ai/src/mcp/capture.rs");
     let mcp_chart = workspace().join("crates/moon-ai/src/mcp/chart.rs");
     let mcp_history = workspace().join("crates/moon-ai/src/mcp/history.rs");
+    let mcp_backtest = workspace().join("crates/moon-ai/src/mcp/backtest.rs");
     let mcp_book = workspace().join("crates/moon-ai/src/mcp/book_observation.rs");
     for (path, code) in station_sources() {
         let mut allowed: BTreeSet<String> = SESSION_CALLS.iter().map(|s| s.to_string()).collect();
@@ -307,6 +308,18 @@ fn the_station_calls_only_its_share_of_the_session() {
                 [
                     "automation_strategy_history",
                     "automation_core_read_unsupported",
+                ]
+                .map(str::to_string),
+            );
+        }
+        if path == mcp_backtest {
+            // The core's exchange, whose recorded tapes are played, and the calculator inside a
+            // core: it sends no order and changes nothing.
+            allowed.extend(
+                [
+                    "automation_backtest_scope",
+                    "automation_backtest_peers",
+                    "automation_calculator",
                 ]
                 .map(str::to_string),
             );

@@ -1,4 +1,4 @@
-//! A deal's strategy with a variant laid over it, as the text the library reads.
+//! Strategies with a variant laid over them, as the text the library reads.
 
 use std::collections::HashMap;
 
@@ -8,24 +8,45 @@ use moon_tape_model::ticks::params::fold_formula_edits;
 use super::Missing;
 use crate::request::Variant;
 
-/// One strategy, alone and switched on.
+/// One strategy, alone and switched on: [`together`] of one.
+pub(super) fn variant(
+    own: &HashMap<String, String>,
+    changes: &[(String, String)],
+) -> Result<Variant, Missing> {
+    together([(own, changes)])
+}
+
+/// Strategies that share one account and one set of trigger keys, all switched on. The library
+/// numbers them by their place, from one ([`crate::reply::RunDeal::strategy_id`]).
 ///
 /// The form is text and not MoonProto's snapshot: the values of the day are kept as text, no core
 /// has to be connected for a schema, and the two forms trade alike. A field the library does not
 /// know it names in its notes and passes over; a value it cannot read it refuses in words.
 ///
 /// Args:
-///     own: Every field of the strategy, in strategy spelling.
-///     changes: The variant's fields. A threshold of a custom EMA formula (`SellByCustomEMA#1`)
-///         is folded into this strategy's own formula.
+///     strategies: Of each, every field it holds, in strategy spelling, and the variant's fields. A
+///         threshold of a custom EMA formula (`SellByCustomEMA#1`) is folded into the strategy's own
+///         formula.
 ///
 /// Returns:
 ///     [`Missing::Settings`] for a strategy nothing is known of: it would run at the library's
 ///     defaults, which nobody traded.
-pub(super) fn variant(
+pub fn together<'a>(
+    strategies: impl IntoIterator<Item = (&'a HashMap<String, String>, &'a [(String, String)])>,
+) -> Result<Variant, Missing> {
+    let mut text = String::new();
+    for (own, changes) in strategies {
+        push(&mut text, own, changes)?;
+    }
+    Ok(Variant::text(text, Vec::new()))
+}
+
+/// Append one strategy's block.
+fn push(
+    text: &mut String,
     own: &HashMap<String, String>,
     changes: &[(String, String)],
-) -> Result<Variant, Missing> {
+) -> Result<(), Missing> {
     if own.is_empty() {
         return Err(Missing::Settings);
     }
@@ -44,9 +65,8 @@ pub(super) fn variant(
         .collect();
     // The map's order changes from run to run; the same variant must be the same text.
     fields.sort_unstable();
-    let mut text = String::new();
-    push_strategy(&mut text, true, fields);
-    Ok(Variant::text(text, Vec::new()))
+    push_strategy(text, true, fields);
+    Ok(())
 }
 
 /// A whole number without its empty fraction: the library refuses `2.0` for a whole field, and a
