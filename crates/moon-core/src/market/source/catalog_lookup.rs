@@ -15,29 +15,36 @@ use crate::symbol::Exchange;
 
 /// The catalog of one core's market-data provider, frozen at one snapshot.
 pub struct CatalogLookup {
-    snapshot: moonproto::MoonClientSnapshot,
+    catalog: Catalog,
     exchange: Exchange,
+}
+
+/// Where a lookup reads its markets.
+enum Catalog {
+    /// A live client's snapshot.
+    Live(moonproto::MoonClientSnapshot),
+    /// The sample catalog of a capture run (`fixture::sample`), carrying its version.
+    Sample(u64),
 }
 
 impl MarketDataSource {
     /// Freeze the catalog `core` reads its markets from, for lookups that must agree.
     ///
     /// Returns:
-    ///     The lookup, or `None` while the core has no provider, client or snapshot yet.
+    ///     The lookup, or `None` while the core has no provider, client or snapshot yet; a synthetic
+    ///     core in a capture run looks up in `fixture::sample`.
     pub fn catalog_lookup(&self, core: CoreId) -> Option<CatalogLookup> {
         let (client, exchange) = {
             let inner = self.inner.read().expect("market source poisoned");
             let provider = inner.core_provider.get(&core).copied()?;
-            let client = inner
-                .clients
-                .get(&provider)
-                .and_then(SharedMoonClient::get)?;
+            let client = inner.clients.get(&provider).and_then(SharedMoonClient::get);
             (client, inner.exchange_of_provider(provider))
         };
-        Some(CatalogLookup {
-            snapshot: client.snapshot_versioned()?,
-            exchange,
-        })
+        let catalog = match client {
+            Some(client) => Catalog::Live(client.snapshot_versioned()?),
+            None => Catalog::Sample(crate::fixture::sample::catalog_version()?),
+        };
+        Some(CatalogLookup { catalog, exchange })
     }
 }
 
@@ -47,13 +54,19 @@ impl CatalogLookup {
     /// It moves when new names become visible and may move on a full-list apply; it does not
     /// move on prices, tags or trading status. Comparable only within one provider client.
     pub fn markets_version(&self) -> u64 {
-        self.snapshot.markets().markets_version()
+        match &self.catalog {
+            Catalog::Live(snapshot) => snapshot.markets().markets_version(),
+            Catalog::Sample(version) => *version,
+        }
     }
 
     /// Resolve a raw coin and quote together in this catalog, independent of the account quote
     /// and of any autocomplete limit. An indexed or folded market can have an unrelated name.
     pub fn exact_pair(&self, coin: &str, quote: &str) -> Option<String> {
-        let catalog = self.snapshot.markets();
+        let Catalog::Live(snapshot) = &self.catalog else {
+            return crate::fixture::sample::exact_pair(coin, quote);
+        };
+        let catalog = snapshot.markets();
         let aliases = catalog.iter().filter_map(|handle| {
             let possible = handle.with(|market| {
                 let raw = market.market_currency.trim();
@@ -85,6 +98,9 @@ impl CatalogLookup {
         traded_quote: Option<String>,
         coin: &str,
     ) -> Option<String> {
+        let Catalog::Live(snapshot) = &self.catalog else {
+            return crate::fixture::sample::resolve(coin);
+        };
         let exchange = self.exchange;
         let quote = crate::symbol::resolve_quote_on(quote, exchange);
         // A complete market is one carrying a HIP-3 DEX prefix or THIS CORE'S quote. Deliberately
@@ -101,7 +117,7 @@ impl CatalogLookup {
                 .next()
                 .unwrap_or_else(|| coin.to_string())
         };
-        let catalog = self.snapshot.markets();
+        let catalog = snapshot.markets();
         let universe: Vec<String> = catalog
             .search(coin, 32)
             .into_iter()
@@ -146,7 +162,11 @@ impl CatalogLookup {
         traded_quote: Option<String>,
         coin: &str,
     ) -> Vec<String> {
-        if self.snapshot.markets().market_count() == 0 {
+        // The sample catalog has no delisted coin to spell.
+        let Catalog::Live(snapshot) = &self.catalog else {
+            return Vec::new();
+        };
+        if snapshot.markets().market_count() == 0 {
             return Vec::new();
         }
         spellings_on(self.exchange, quote, traded_quote, coin)
