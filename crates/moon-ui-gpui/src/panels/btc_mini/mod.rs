@@ -218,12 +218,14 @@ impl BtcMiniPanel {
             return;
         }
         self.line_read_ms = now;
+        // The line's own "now", on the clock a scene run holds; the refresh above asks for time past.
+        let at = crate::chartdx::now_unix_ms() as i64;
         let source = self.backend.read(cx).session.market_source();
         let mut history = self.history.take().unwrap_or_default();
         self.line_task = Some(cx.spawn(async move |this, cx| {
             let (key, history, line) = cx
                 .background_spawn(async move {
-                    let line = history.read(&source, &key, now as i64);
+                    let line = history.read(&source, &key, at);
                     (key, history, line)
                 })
                 .await;

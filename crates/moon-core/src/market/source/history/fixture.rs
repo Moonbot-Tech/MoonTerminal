@@ -115,6 +115,47 @@ pub(super) fn read_fixture_history(
     read
 }
 
+/// Serve the prints of a sample market to a synthetic core of a capture run.
+///
+/// Whole every time: the market stands still, so there is no delta to send. For a reader of prints
+/// alone, which the BTC panel is. A chart that draws candles stays without a tape: the bench has no
+/// candles of these markets to put it on.
+///
+/// Args:
+///     provider: The market's provider, which the caller checks its read against.
+///     market: The market's name.
+///     epoch_ms: Epoch the relative bounds are measured from.
+///     window: The window's start and end relative to it.
+///     candles: Whether the reader wants candles as well.
+///     out: Buffers to fill.
+///
+/// Returns:
+///     A read of the window; `None` for a reader of candles and for a market with no sample prints.
+pub(super) fn read_sample_prints(
+    provider: CoreId,
+    market: &str,
+    epoch_ms: f64,
+    window: (f32, f32),
+    candles: bool,
+    out: &mut ChartHistoryBuffers,
+) -> Option<ChartHistoryRead> {
+    if candles {
+        return None;
+    }
+    let at = |rel_ms: f32| (epoch_ms + f64::from(rel_ms)) as i64;
+    out.ticks = crate::fixture::sample::prints(market, at(window.0), at(window.1))?;
+    let mut read = ChartHistoryRead {
+        provider,
+        combo_capacity: out.ticks.len(),
+        combo_reset: true,
+        caught_up: true,
+        last_price: out.ticks.last().map(|tick| tick.price),
+        ..ChartHistoryRead::default()
+    };
+    read.replace_price_lines();
+    Some(read)
+}
+
 /// Revision identifying one served bench window: timeframe plus the bucket-aligned bounds.
 ///
 /// Aligning to the timeframe keeps the revision stable while a drag moves the window by less than

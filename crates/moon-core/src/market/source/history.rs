@@ -113,11 +113,24 @@ impl MarketDataSource {
         // The client's epoch is read HERE, under the guard that already resolves the client, and
         // carried down to the archive request: taking it again there would mean a second source
         // lock, a second client lookup and a third lock inside the slot, on the frame path.
-        let (provider, client, client_epoch, archive) = {
+        let (provider, client, archive) = {
             let inner = self.inner.read().expect("market source poisoned");
             let provider = inner.market_provider(core, market)?;
-            let (client, epoch) = inner.clients.get(&provider)?.get_with_epoch()?;
-            (provider, client, epoch, inner.archive.clone())
+            let client = inner
+                .clients
+                .get(&provider)
+                .and_then(crate::feed::SharedMoonClient::get_with_epoch);
+            (provider, client, inner.archive.clone())
+        };
+        let Some((client, client_epoch)) = client else {
+            return read_sample_prints(
+                provider,
+                market,
+                epoch_ms,
+                (from_rel_ms, to_rel_ms),
+                candle_params.is_some(),
+                out,
+            );
         };
         let snapshot = client.snapshot_versioned()?;
         let revision = client.snapshot_revision().unwrap_or(0);

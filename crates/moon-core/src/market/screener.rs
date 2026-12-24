@@ -443,22 +443,19 @@ impl MarketDataSource {
     /// Rows one core can open: its provider's market rows, narrowed to its own Compact catalog
     /// and stated for that core.
     ///
-    /// Unlike [`Self::screener_market_rows`] this never answers with fixture sample rows: a core
-    /// with no live client gets an empty list, so a caller cannot show sample data as real.
+    /// Only for a core with a catalog ([`Self::catalog_revision`]): one with no live client gets an
+    /// empty list, except in a capture run, whose catalog is the sample one.
     ///
     /// Args:
     ///     core: The core whose openable markets are wanted (a chart core).
     ///
     /// Returns:
     ///     Rows in the provider's market order with `core` set to `core`; empty when the core has
-    ///     no provider, its provider no live client, or no snapshot yet.
+    ///     no provider, its provider no catalog, or no snapshot yet.
     pub fn openable_market_rows(&self, core: CoreId) -> Vec<ScreenerRow> {
-        let Some(provider) = self.provider_of(core) else {
+        let Some((provider, ..)) = self.catalog_revision(core) else {
             return Vec::new();
         };
-        if self.core_client(provider).is_none() {
-            return Vec::new();
-        }
         let own = self.compact_catalog(core);
         narrow_to_catalog(
             self.screener_market_rows(provider),

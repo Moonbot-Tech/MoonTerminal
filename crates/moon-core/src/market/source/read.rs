@@ -220,11 +220,17 @@ impl MarketDataSource {
     /// updates, so a consumer of [`Self::tradable_coins`] can key a cache on it.
     ///
     /// Returns:
-    ///     `(provider, client epoch, catalog count)`, or `None` while there is no provider client.
+    ///     `(provider, client epoch, catalog count)`, or `None` while there is no provider client;
+    ///     a synthetic core in a capture run answers with the version of `fixture::sample`, under
+    ///     epoch 0, which no installed client has.
     pub fn catalog_revision(&self, core: CoreId) -> Option<(CoreId, u64, u64)> {
         let inner = self.inner.read().expect("market source poisoned");
         let provider = inner.core_provider.get(&core).copied()?;
-        let (epoch, catalog) = inner.clients.get(&provider)?.catalog_revision()?;
+        let (epoch, catalog) = inner
+            .clients
+            .get(&provider)
+            .and_then(SharedMoonClient::catalog_revision)
+            .or_else(|| Some((0, crate::fixture::sample::catalog_version()?)))?;
         Some((provider, epoch, catalog))
     }
 
@@ -561,10 +567,8 @@ impl MarketDataSource {
     ///     Catalog-verified market, or `None` while the core cannot resolve it.
     pub fn resolve_market(&self, core: CoreId, quote: &str, coin: &str) -> Option<String> {
         // One snapshot answers the search and the labels: `CatalogLookup` holds it.
-        let Some(lookup) = self.catalog_lookup(core) else {
-            return crate::fixture::sample::resolve(coin);
-        };
-        lookup.resolve_market(quote, self.traded_quote(core), coin)
+        self.catalog_lookup(core)?
+            .resolve_market(quote, self.traded_quote(core), coin)
     }
 
     /// The unverified names a report row's `coin` would carry on `core`'s exchange, for a coin
@@ -771,15 +775,16 @@ impl MarketDataSource {
     /// (`tick_or_precision`), so a placeholder far finer than that price is not taken for the
     /// grid. `None` means the provider, snapshot, market or price is unavailable, or neither
     /// figure is usable; the ladder then keeps the glass instead of inventing a grid, and the
-    /// labels print at the price's magnitude.
+    /// labels print at the price's magnitude. A synthetic core in a capture run has no client and
+    /// answers from `fixture::sample`.
     pub fn price_tick(&self, core: CoreId, market: &str) -> Option<f64> {
         let client = {
             let inner = self.inner.read().expect("market source poisoned");
             let provider = inner.order_rule_provider(core)?;
-            inner
-                .clients
-                .get(&provider)
-                .and_then(SharedMoonClient::get)?
+            inner.clients.get(&provider).and_then(SharedMoonClient::get)
+        };
+        let Some(client) = client else {
+            return crate::fixture::sample::price_tick(market);
         };
         let snapshot = client.snapshot_versioned()?;
         let markets = snapshot.markets();
@@ -810,7 +815,8 @@ impl MarketDataSource {
     ///
     /// Returns:
     ///     The last price and the delta state (`None` while the market has none); `None` when the
-    ///     provider, its snapshot or a positive price is unavailable.
+    ///     provider, its snapshot or a positive price is unavailable. A synthetic core in a capture
+    ///     run has no client and answers from `fixture::sample`.
     pub(crate) fn market_ticker_state(
         &self,
         core: CoreId,
@@ -819,10 +825,10 @@ impl MarketDataSource {
         let client = {
             let inner = self.inner.read().expect("market source poisoned");
             let provider = inner.market_provider(core, market)?;
-            inner
-                .clients
-                .get(&provider)
-                .and_then(SharedMoonClient::get)?
+            inner.clients.get(&provider).and_then(SharedMoonClient::get)
+        };
+        let Some(client) = client else {
+            return crate::fixture::sample::ticker(market).map(|(last, delta)| (last, Some(delta)));
         };
         let snapshot = client.snapshot_versioned()?;
         let last = snapshot

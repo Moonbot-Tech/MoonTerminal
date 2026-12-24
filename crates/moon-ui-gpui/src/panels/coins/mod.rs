@@ -203,8 +203,8 @@ impl CoinsPanel {
             let (rows, order) = cx
                 .background_spawn(async move {
                     let markets = if detailed {
-                        // Only a live provider may supply member rows. Otherwise the Screener
-                        // fixture fallback could leak sample markets into the chart picker.
+                        // Only a provider with a catalog may supply member rows, as in
+                        // `openable_market_rows`.
                         source
                             .catalog_revision(core)
                             .map_or_else(Vec::new, |revision| {
