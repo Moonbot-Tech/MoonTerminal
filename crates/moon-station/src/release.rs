@@ -92,20 +92,30 @@ fn request_update_file(data_root: &Path) -> Result<(), UpdateRefusal> {
             Ok(())
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let age = std::fs::metadata(&request)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|at| SystemTime::now().duration_since(at).ok());
-            // A watcher that runs takes the file at once: one this old was never taken.
-            match age.is_some_and(|age| age >= STALE_REQUEST) {
-                true => Err(UpdateRefusal::RequestStale),
-                false => Err(UpdateRefusal::AlreadyRunning),
-            }
+            Err(waiting_request_refusal(&request))
         }
         Err(e) => Err(UpdateRefusal::WriteFailed(format!(
             "{}: {e}",
             request.display()
         ))),
+    }
+}
+
+/// Why a new request is refused while the one at `request` still waits, for this updater's file and
+/// the Linux packages' ([`crate::linux`]).
+///
+/// Returns:
+///     `RequestStale` once the file is [`STALE_REQUEST`] old; `AlreadyRunning` for a younger one,
+///     and for one whose age cannot be told (it was taken meanwhile, or its time is ahead).
+pub(crate) fn waiting_request_refusal(request: &Path) -> UpdateRefusal {
+    let age = std::fs::metadata(request)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|at| SystemTime::now().duration_since(at).ok());
+    // A watcher that runs takes the file at once: one this old was never taken.
+    match age.is_some_and(|age| age >= STALE_REQUEST) {
+        true => UpdateRefusal::RequestStale,
+        false => UpdateRefusal::AlreadyRunning,
     }
 }
 
