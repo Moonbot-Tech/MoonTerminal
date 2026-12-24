@@ -299,6 +299,7 @@ where
             t!("chart.coin.open_new_tab").to_string()
         };
         div()
+            .debug_selector(|| "coin-open-new".into())
             .w_full()
             .px(design::ui_px(cx, 6.0))
             .py(design::ui_px(cx, 6.0))

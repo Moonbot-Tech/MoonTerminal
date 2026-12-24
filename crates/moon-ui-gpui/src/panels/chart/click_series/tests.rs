@@ -21,6 +21,13 @@ impl CloseMarks {
     pub(crate) fn list_mark(&self) -> Option<(f64, (f32, f32))> {
         self.list
     }
+
+    /// Move the last press of that chain to `at_ms`.
+    pub(crate) fn date_list(&mut self, at_ms: f64) {
+        if let Some((was_ms, _)) = &mut self.list {
+            *was_ms = at_ms;
+        }
+    }
 }
 
 impl ClickSeries {

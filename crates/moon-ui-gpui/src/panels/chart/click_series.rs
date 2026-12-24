@@ -15,7 +15,11 @@
 //! previous observation identifiable as the pair's first press — a panel clicked once minutes ago
 //! also sits at native 1, and the native count alone would let a stranger's press chain onto it.
 
-use gpui::{MouseButton, Pixels, Point, Window};
+use gpui::{
+    DispatchPhase, Entity, IntoElement, MouseButton, MouseDownEvent, Pixels, Point, Window,
+};
+
+use crate::Backend;
 
 /// Cursor travel still counted as the same spot, in the screen-space logical pixels every position
 /// here is expressed in — see [`screen_pos`], the only producer of them.
@@ -36,13 +40,13 @@ const SAME_SPOT_PX: f32 = 8.0;
 /// Read per press rather than cached: it changes from Control Panel at any time, and the call is a
 /// user32 lookup, not a computation.
 #[cfg(windows)]
-pub(in crate::panels) fn double_click_ms() -> f64 {
+pub(crate) fn double_click_ms() -> f64 {
     f64::from(unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() })
 }
 
 /// Windows' own default, used where the platform's value is not readable.
 #[cfg(not(windows))]
-pub(in crate::panels) fn double_click_ms() -> f64 {
+pub(crate) fn double_click_ms() -> f64 {
     500.0
 }
 
@@ -93,9 +97,8 @@ impl CloseMarks {
     ///
     /// The clock of a × stays: refreshing it would make one stubborn spot unreachable for as long
     /// as the user keeps trying. The mark of a list is only as long as the platform's double click,
-    /// so there each refused press renews it, and the chain ends with the first pause. That needs
-    /// every press of the chain to come here, those that no element under them takes included. Two
-    /// calls for one press are as good as one.
+    /// so there each press of the chain renews it ([`watch_presses`]), and the chain ends with the
+    /// first pause. Two calls for one press are as good as one.
     ///
     /// Args:
     ///     now_ms: Unix-millisecond time of the press.
@@ -114,6 +117,30 @@ impl CloseMarks {
         }
         by_chart || by_list
     }
+}
+
+/// An invisible element that shows every press of its window to the marks of the last closings.
+///
+/// Every window with charts or book rows carries one at its root. A surface asks the marks only about
+/// the presses it receives, while a button over a chart, or a book row that waits for fresh data,
+/// keeps a press to itself. Unseen, such a press breaks the chain, and the next one trades.
+///
+/// Args:
+///     backend: Shared state that holds the marks.
+///
+/// Returns:
+///     An element to add as a child of the window's root view.
+pub(crate) fn watch_presses(backend: &Entity<Backend>) -> impl IntoElement + use<> {
+    let backend = backend.clone();
+    crate::window::input_hook::window_mouse_hook(
+        move |event: &MouseDownEvent, phase, window: &mut Window, cx| {
+            if phase == DispatchPhase::Capture {
+                let now = moon_chart::paint::now_unix_ms();
+                let pos = screen_pos(window, event.position);
+                backend.update(cx, |b, _| b.close_marks.refuse(now, pos));
+            }
+        },
+    )
 }
 
 /// Whether this press is left over from a closing rather than aimed at the chart under it.

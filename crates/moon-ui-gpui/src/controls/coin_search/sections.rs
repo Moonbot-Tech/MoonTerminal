@@ -173,6 +173,7 @@ where
                                     .min_w_0()
                                     .gap(design::ui_px(cx, 6.0))
                                     .items_baseline()
+                                    .debug_selector(|| "coin-row".into())
                                     .on_mouse_down(MouseButton::Left, move |_, window, app| {
                                         on_pick_row(pick_core_id, market_pick.clone(), window, app);
                                         app.stop_propagation();

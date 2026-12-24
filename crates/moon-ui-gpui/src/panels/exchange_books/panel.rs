@@ -16,7 +16,7 @@ use super::{
 use crate::display_text::flatten_lines;
 use crate::panels::chart::click_series::{ClickSeries, CloseMarks};
 use crate::panels::chart::{
-    BookOrderSent, ChartPanel, TradeMouseButton, placement_intent, send_book_order,
+    BookOrderSent, ChartPanel, TradeMouseButton, placement_intent, screen_pos, send_book_order,
 };
 use crate::persistence::{dock_persist, panel_meta};
 
@@ -317,13 +317,8 @@ impl ExchangeBooksPanel {
             MouseButton::Navigate(NavigationDirection::Back) => TradeMouseButton::Back,
             MouseButton::Navigate(NavigationDirection::Forward) => TradeMouseButton::Forward,
         };
-        let origin = window.bounds().origin;
-        let zoom = window.content_zoom();
         let pos = (f32::from(event.position.x), f32::from(event.position.y));
-        let screen = (
-            f32::from(origin.x) + pos.0 * zoom,
-            f32::from(origin.y) + pos.1 * zoom,
-        );
+        let screen = screen_pos(window, event.position);
         self.submit(
             binding,
             pos,
@@ -670,20 +665,7 @@ impl Render for ExchangeBooksPanel {
             cx,
         );
         let body = self.areas.body.clone();
-        // A row that waits for fresh data takes no press, and a gap or a price never does. The clicks
-        // that follow a closed coin list are still seen here, or the next one on a live row trades.
-        let marks = self.backend.clone();
-        let see_press = crate::window::input_hook::window_mouse_hook(
-            move |event: &MouseDownEvent, phase, window: &mut Window, cx| {
-                if phase == DispatchPhase::Capture {
-                    let now = moon_chart::paint::now_unix_ms();
-                    let pos = crate::panels::chart::screen_pos(window, event.position);
-                    let _ = marks.update(cx, |b, _| b.close_marks.refuse(now, pos));
-                }
-            },
-        );
         root.track_focus(&self.focus)
-            .child(see_press)
             .child(div().flex_1().min_h_0().w_full().child(content))
             // Last, so that no control of the panel itself hides it from the pointer.
             .child(

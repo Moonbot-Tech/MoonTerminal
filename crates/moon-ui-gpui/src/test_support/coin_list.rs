@@ -2,20 +2,23 @@
 
 use gpui::{
     AnyView, App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, Keystroke, Modifiers, MouseDownEvent, ParentElement, Pixels, Point, Render,
-    StatefulInteractiveElement, Styled, TestAppContext, VisualTestContext, Window, div, point, px,
-    size,
+    KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
+    Render, StatefulInteractiveElement, Styled, TestAppContext, VisualTestContext, Window, div,
+    point, px, size,
 };
 
 use crate::Backend;
 use crate::panels::ChartPanel;
-use crate::panels::chart::screen_pos;
+use crate::panels::chart::click_series::double_click_ms;
+use crate::panels::chart::{screen_pos, watch_presses};
 
 /// What kind of host the list under test belongs to.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Host {
     /// The field stands beside the list, and the closing press still does its own work.
     BesideField,
+    /// The same in the root view of a window of its own.
+    Window,
     /// The header's box holds its field, and the closing press does nothing else.
     Header,
 }
@@ -24,6 +27,11 @@ pub(crate) enum Host {
 struct Beside {
     host: AnyView,
     backend: Entity<Backend>,
+    /// Whether this view stands in for the root of the host's window. A host that is such a root
+    /// itself has to see the presses on its own.
+    root: bool,
+    /// Make the next frame outlast a double click.
+    stall: bool,
     focus: FocusHandle,
     /// A chart that takes the panel's place.
     chart: Option<Entity<ChartPanel>>,
@@ -42,14 +50,20 @@ struct Beside {
 impl Render for Beside {
     /// Lay the panel and the host side by side, as the dock does.
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.stall) {
+            let ms = double_click_ms() as u64 + 50;
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
         moon_ui::h_flex()
             .size_full()
+            .children(self.root.then(|| watch_presses(&self.backend)))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, _| {
                 this.escapes += usize::from(ev.keystroke.key == "escape");
             }))
             .child(
                 div()
                     .id("beside")
+                    .relative()
                     .debug_selector(|| "beside".into())
                     .track_focus(&self.focus)
                     .flex_none()
@@ -65,7 +79,18 @@ impl Render for Beside {
                         this.orders += usize::from(!residue);
                     }))
                     .on_click(cx.listener(|this, _, _, _| this.clicks += 1))
-                    .children(self.chart.clone()),
+                    .children(self.chart.clone())
+                    // A button over the chart keeps its presses, as those of `market_actions` do.
+                    .children(self.chart.is_some().then(|| {
+                        div()
+                            .absolute()
+                            .left(px(60.))
+                            .top(px(580.))
+                            .w(px(43.))
+                            .h(px(40.))
+                            .occlude()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    })),
             )
             .child(
                 div()
@@ -120,6 +145,8 @@ pub(crate) fn check<V: Render>(
         let beside = cx.new(|cx| Beside {
             host: host.clone().into(),
             backend: state,
+            root: kind == Host::BesideField,
+            stall: false,
             focus: cx.focus_handle(),
             chart: None,
             presses: 0,
@@ -159,13 +186,13 @@ pub(crate) fn check<V: Render>(
     };
     let clicks = |visual: &mut VisualTestContext| visual.update(|_, cx| beside.read(cx).clicks);
     // How many of the closing presses go on to what is under the list.
-    let passed = usize::from(kind == Host::BesideField);
+    let passed = usize::from(kind != Host::Header);
     let area = visual.debug_bounds("beside").expect("the other panel");
     let spot = |down: f32| area.origin + point(px(100.), px(down));
 
     // A press on the field is not outside.
     open_list(&mut visual);
-    if kind == Host::BesideField {
+    if kind != Host::Header {
         let field = visual
             .debug_bounds("coin-field")
             .expect("the field is drawn");
@@ -331,6 +358,8 @@ pub(crate) fn check<V: Render>(
         assert!(crate::hotkeys::chart_hovered(backend, cx), "a drawn chart");
         assert!(shown(host.read(cx)), "the pointer alone closes nothing");
     });
+    // The frame that takes the list away outlasts a double click; the next press was made before it.
+    visual.update(|_, cx| beside.update(cx, |beside, _| beside.stall = true));
     press(&mut visual, at);
     closed(&mut visual, "a press on a chart");
     assert_eq!(seen(&mut visual), None, "the press reached the chart");
@@ -338,11 +367,7 @@ pub(crate) fn check<V: Render>(
         let pos = screen_pos(window, at);
         let marked = backend.read(cx).close_marks.list_mark().map(|(_, at)| at);
         assert_eq!(marked, Some(pos), "the press left no mark here");
-        // Drawing may have outlasted a double click, so the mark is dated anew.
-        backend.update(cx, |b, _| {
-            b.close_marks
-                .list_closed(moon_chart::paint::now_unix_ms(), pos);
-        });
+        assert!(!beside.read(cx).stall, "no frame was slow");
     });
     press(&mut visual, at);
     assert_eq!(seen(&mut visual), Some(0), "the chart must refuse it");
@@ -351,6 +376,30 @@ pub(crate) fn check<V: Render>(
     });
     press(&mut visual, at);
     assert_eq!(seen(&mut visual), Some(1), "a deliberate press counts");
+
+    // A chain that goes over a button of the chart is still one chain. Its presses are 0.6 of a
+    // double click apart, and the last one slips off the button.
+    let button = area.origin + point(px(100.), px(600.));
+    open_list(&mut visual);
+    press(&mut visual, button);
+    closed(&mut visual, "a press on a chart button");
+    let part = double_click_ms() * 0.6;
+    let date = |visual: &mut VisualTestContext, at_ms: f64| {
+        visual.update(|_, cx| backend.update(cx, |b, _| b.close_marks.date_list(at_ms)));
+    };
+    date(&mut visual, moon_chart::paint::now_unix_ms() - part);
+    visual.simulate_click(button, Modifiers::none());
+    assert_eq!(seen(&mut visual), Some(1), "the button keeps its press");
+    let (last_ms, _) = visual
+        .update(|_, cx| backend.read(cx).close_marks.list_mark())
+        .expect("the closing press left a mark");
+    date(&mut visual, last_ms - part);
+    visual.simulate_click(button + point(px(6.), px(0.)), Modifiers::none());
+    assert_eq!(
+        seen(&mut visual),
+        Some(0),
+        "the chain went on over a button"
+    );
     visual.update(|window, _| window.remove_window());
     asked
 }

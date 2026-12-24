@@ -802,7 +802,8 @@ fn a_quiet_row_still_sees_the_clicks_after_a_closed_list() {
         ),
         || {
             with_app(|app, backend| {
-                let mut stand = Stand::open(app, backend, BooksViewModel::routed_fixture(14));
+                let books = BooksViewModel::routed_fixture(14);
+                let mut stand = Stand::open_in(Place::Window, app, backend, books);
                 let row = bounds(&mut stand.visual, "books-row-2-629").center();
                 let panel = stand.panel.upgrade().expect("panel");
                 stand.visual.update(|_, cx| {
@@ -831,6 +832,24 @@ fn a_quiet_row_still_sees_the_clicks_after_a_closed_list() {
                     let (at_ms, at) = backend.read(cx).close_marks.list_mark().expect("a mark");
                     assert!(at_ms > closed, "the click went unseen");
                     assert_eq!(at, crate::panels::chart::screen_pos(window, row));
+                });
+
+                // The mark of a chart's × follows such a click as well.
+                stand.visual.update(|window, cx| {
+                    let (x, y) = crate::panels::chart::screen_pos(window, row);
+                    backend.update(cx, |b, _| {
+                        b.close_marks = Default::default();
+                        b.close_marks.chart_closed(closed, (x + 6., y));
+                    });
+                });
+                stand
+                    .visual
+                    .simulate_mouse_down(row, MouseButton::Middle, gpui::Modifiers::none());
+                stand.visual.update(|window, cx| {
+                    let (x, y) = crate::panels::chart::screen_pos(window, row);
+                    let mut marks = backend.read(cx).close_marks;
+                    let now = moon_chart::paint::now_unix_ms();
+                    assert!(marks.refuse(now, (x - 6., y)), "the × lost the chain");
                 });
                 assert_eq!(stand.orders.take(), []);
             });

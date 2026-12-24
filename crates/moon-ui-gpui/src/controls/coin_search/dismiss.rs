@@ -38,14 +38,31 @@ pub(crate) enum ClosingPress {
     Swallowed,
 }
 
-/// Keeps the Escape interceptor alive for as long as the list is drawn.
-struct EscapeWatch(#[allow(dead_code)] Subscription);
+/// The last press in the window of an open list.
+#[derive(Clone, Copy, Default)]
+struct LastPress {
+    /// Its screen position.
+    at: Option<(f32, f32)>,
+    /// Whether the list has not been drawn since the button went down or up. A key changes nothing
+    /// here: it may come after the press that closed the list and before the frame that shows it.
+    undrawn: bool,
+}
+
+/// Lives for as long as the list is drawn: released with the first frame that has no list.
+struct ListWatch {
+    _escape: Subscription,
+    press: Rc<Cell<LastPress>>,
+}
 
 /// Close `list` on a press outside it and its field, and on Escape wherever the focus is.
 ///
 /// `press` says whether the press goes on to what is under it. It never does on a chart, and
 /// wherever it lands it leaves the mark on which charts and the rows of the Exchange books panel
 /// refuse to trade (`Backend::close_marks`), so the clicks that follow it at once are no order.
+///
+/// Any other press that ends the list, such as one that picks a coin, leaves that mark as well. It is
+/// known by its result: the list was not drawn again after the press. The mark is set with the frame
+/// that has no list, so a slow frame does not use up its time.
 ///
 /// Presses are seen in the capture phase, before a popover trigger can stop them, and Escape is
 /// intercepted before the hotkeys, where it would close the active chart. An armed Sells-to-zone
@@ -74,8 +91,21 @@ pub(crate) fn dismissible(
     let owner = window.window_handle();
     let on_escape = close.clone();
     let armed = backend.clone();
-    window.use_keyed_state("coin-search-escape", cx, move |_, cx| {
-        EscapeWatch(cx.intercept_keystrokes(move |ev, window, cx| {
+    let marks = backend.clone();
+    let watch = window.use_keyed_state("coin-search-watch", cx, move |_, cx| {
+        let press = Rc::<Cell<LastPress>>::default();
+        cx.on_release(move |watch: &mut ListWatch, cx| {
+            if let LastPress {
+                at: Some(at),
+                undrawn: true,
+            } = watch.press.get()
+            {
+                let now = moon_chart::paint::now_unix_ms();
+                marks.update(cx, |b, _| b.close_marks.list_closed(now, at));
+            }
+        })
+        .detach();
+        let escape = cx.intercept_keystrokes(move |ev, window, cx| {
             if window.window_handle() != owner {
                 return;
             }
@@ -96,8 +126,18 @@ pub(crate) fn dismissible(
                 on_escape(window, cx);
                 cx.stop_propagation();
             }
-        }))
+        });
+        ListWatch {
+            _escape: escape,
+            press,
+        }
     });
+    let pressed = watch.read(cx).press.clone();
+    pressed.set(LastPress {
+        undrawn: false,
+        ..pressed.get()
+    });
+    let released = pressed.clone();
     let field = field.clone();
     let backend = backend.clone();
     let swallow = Rc::new(Cell::new(false));
@@ -116,9 +156,25 @@ pub(crate) fn dismissible(
     // Stopped in the bubble phase: every capture listener of the window still sees the press. The
     // list is painted over what it covers, so this runs before the listeners there.
     .child(crate::window::input_hook::window_mouse_hook(
-        move |_: &MouseDownEvent, phase, _: &mut Window, cx| {
-            if phase == DispatchPhase::Bubble && swallowed.take() {
+        move |ev: &MouseDownEvent, phase, window: &mut Window, cx| {
+            if phase == DispatchPhase::Capture {
+                pressed.set(LastPress {
+                    at: Some(crate::panels::chart::screen_pos(window, ev.position)),
+                    undrawn: true,
+                });
+            } else if swallowed.take() {
                 cx.stop_propagation();
+            }
+        },
+    ))
+    // A button works on the release, and the list may have been drawn while it was held.
+    .child(crate::window::input_hook::window_mouse_hook(
+        move |_: &MouseUpEvent, phase, _: &mut Window, _| {
+            if phase == DispatchPhase::Capture {
+                released.set(LastPress {
+                    undrawn: true,
+                    ..released.get()
+                });
             }
         },
     ))

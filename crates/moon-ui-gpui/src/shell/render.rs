@@ -496,6 +496,7 @@ impl Render for Shell {
             .child(activity_hook)
             .child(dock_drag_hook(self.dock_dragging.clone()))
             .child(modifier_hook)
+            .child(crate::panels::chart::watch_presses(&self.backend))
     }
 }
 

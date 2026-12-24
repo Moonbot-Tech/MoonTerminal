@@ -54,7 +54,7 @@ use moon_core::config::{ChartBucket, ChartTheme, OrdersStyleSet};
 use moon_core::session::CoreId;
 
 use click_series::ClickSeries;
-pub(crate) use click_series::screen_pos;
+pub(crate) use click_series::{screen_pos, watch_presses};
 use trade::{OrderDrag, OrderHoverKey, PendingOrderDrag};
 
 pub(crate) use auto_figures::card as line_card;
