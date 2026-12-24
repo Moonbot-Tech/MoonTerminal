@@ -25,6 +25,7 @@ use super::{eligibility_fingerprint, header, menu::Menu, observe_eligibility, ve
 use crate::design;
 use crate::test_support::fixtures::PanelFixture;
 
+pub(super) mod keys;
 #[cfg(windows)]
 mod snapshot;
 
@@ -479,6 +480,7 @@ impl moon_ui::Panel for Probe {
             &self.books.pair,
             header::switch(kind, selected),
             menu.clone(),
+            &Default::default(),
             cx,
         ))
     }
@@ -534,6 +536,7 @@ impl Render for Probe {
         let body = view::books(
             &self.books,
             (&self.scroll, width, detached),
+            &Default::default(),
             move |binding, _, _, _| pressed.set(Some((binding.target.core, binding.price_ticks))),
             move |core, _, _, _| picked.set(Some(core)),
             move |_, window, cx| {

@@ -436,6 +436,7 @@ pub(crate) fn new_backend(
         preset_switch_pending: false,
         preset_charts: Default::default(),
         preset_books: Default::default(),
+        book_panels: Default::default(),
         presets_writable,
         preset_guards: Default::default(),
         detects_view_dirty: false,

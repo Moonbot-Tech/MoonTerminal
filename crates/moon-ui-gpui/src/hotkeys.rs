@@ -973,7 +973,13 @@ const CHART_TRADE_TRACE: &str = moon_core::diagnostics::CHART_INPUT_TARGET;
 const HOTKEYS_TRACE: &str = moon_core::diagnostics::HOTKEYS_TARGET;
 
 /// New Long / New Short: a limit at the pointer's price while the pointer is in a chart's
-/// order-book zone, and Moonbot's own New Long — [`market_entry`] — anywhere else.
+/// order-book zone or on a row of the Exchange books panel, and Moonbot's own New Long —
+/// [`market_entry`] — anywhere else.
+///
+/// The Exchange books panel under the pointer owns the press whole. On a price row of a column
+/// that takes orders it places what a click on that row places, on that column's core and market;
+/// anywhere else on the panel it sends nothing and says why. It never hands the press on to the
+/// Main chart (`panels::place_in_hovered_book`).
 ///
 /// Shared by every window's `on_hotkey`. The pointer decides, not focus: the chart it rests on owns
 /// the pane-Y-to-price conversion whichever window holds the keyboard. Only a pointer OUTSIDE the
@@ -996,8 +1002,12 @@ pub fn new_long(
     short: bool,
     fallback: Option<(CoreId, String)>,
     group: &str,
+    window: &Window,
     cx: &mut App,
 ) -> bool {
+    if crate::panels::place_in_hovered_book(backend, short, window, cx) {
+        return true;
+    }
     let mut target = fallback;
     let mut workspace_group = Some(group.to_string());
     if let Some(chart) = hovered_chart(backend, cx) {
@@ -1722,6 +1732,13 @@ pub(crate) fn market_entry(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The toasts of this test: MoonUI does not give the text of a notification back.
+    pub(crate) static WARNED: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Show a warning toast in the window that holds the input — the one the key was pressed or the
 /// chart clicked in. The one copy of this step: the market-entry refusals and the chart's
 /// placement refusal both come through here.
@@ -1729,6 +1746,8 @@ pub(crate) fn market_entry(
 /// Deferred, because the callers run inside an entity update (the backend's, the chart panel's)
 /// whose window may be mid-update too.
 pub(crate) fn warn_in_active_window(cx: &mut App, text: String) {
+    #[cfg(test)]
+    WARNED.with_borrow_mut(|said| said.push(text.clone()));
     let Some(handle) = cx.active_window() else {
         return;
     };

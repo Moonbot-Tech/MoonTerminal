@@ -7,7 +7,7 @@ use moon_core::util::fmt;
 use moon_ui::{MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonPalette, MoonSize, h_flex};
 use rust_i18n::t;
 
-use super::{BooksViewModel, ExchangeBooksPanel, view};
+use super::{BooksViewModel, ExchangeBooksPanel, pointer::Areas, view};
 use crate::{design, panels::common::text_tooltip};
 
 const GAP: f32 = 6.;
@@ -148,12 +148,14 @@ impl Header {
         pair: &str,
         selector: Div,
         gear: Entity<super::menu::Menu>,
+        areas: &Areas,
         cx: &App,
     ) -> Vec<AnyElement> {
         let mut items = Vec::new();
         if self.pair {
             items.push(self.facts(pair, cx).into_any_element());
         }
+        let selector = selector.relative().child(areas.slot.mark_slot());
         items.push(selector.into_any_element());
         items.push(gear.into_any_element());
         items

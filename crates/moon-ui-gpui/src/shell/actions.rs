@@ -608,7 +608,8 @@ impl Shell {
             }
             // The globally hovered chart places at the pointer when the pointer is in its book and
             // is bought through the spread when it is elsewhere on it, whichever window has focus;
-            // with the pointer on no chart, this group's Main chart is.
+            // with the pointer on no chart, this group's Main chart is. The Exchange books panel
+            // under the pointer comes before all of them.
             HotkeyAction::NewLong | HotkeyAction::NewShort => {
                 let target = self.chart_fallback(window, cx);
                 crate::hotkeys::new_long(
@@ -616,6 +617,7 @@ impl Shell {
                     matches!(action, HotkeyAction::NewShort),
                     target,
                     &group,
+                    window,
                     cx,
                 )
             }

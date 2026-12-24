@@ -9,7 +9,7 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::venues::{Availability, Chooser, Edit, VenueRow, after_midpoint};
-use super::{VenueKey, view};
+use super::{VenueKey, pointer::Areas, view};
 use crate::design;
 use crate::panels::common::{
     popup_close_button, popup_gear_trigger_dense, popup_title, text_tooltip,
@@ -31,6 +31,7 @@ pub(super) struct Menu {
     pub failed: bool,
     pub pair: String,
     pub size: Option<f64>,
+    pub areas: Areas,
     gear: FocusHandle,
     focus: FocusHandle,
     scroll: ScrollHandle,
@@ -172,6 +173,7 @@ impl Menu {
             failed: false,
             pair: String::new(),
             size: None,
+            areas: Areas::default(),
             gear: cx.focus_handle().tab_stop(true),
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -557,9 +559,12 @@ impl Render for Menu {
                 cx.emit(Edit::Reset);
             }))
             .render();
+        // MoonPopover puts its own padding and border around the content.
+        let frame = px(moon_ui::MoonTheme::active_tokens(cx).ui(6.) + 1.);
         popover.width(width).content(
             v_flex()
                 .id("book-chooser")
+                .relative()
                 .debug_selector(|| "book-chooser".into())
                 .w_full()
                 .gap(px(6.))
@@ -590,7 +595,8 @@ impl Render for Menu {
                         .when_some(count, |footer, text| {
                             footer.child(div().text_color(rgb(p.text_muted)).child(text))
                         }),
-                ),
+                )
+                .child(self.areas.chooser.mark_around(frame)),
         )
     }
 }

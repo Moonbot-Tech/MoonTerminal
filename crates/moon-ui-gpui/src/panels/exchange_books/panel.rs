@@ -250,7 +250,7 @@ impl ExchangeBooksPanel {
         let panel = cx.weak_entity();
         let instrument = self.model.instrument.clone();
         let venue = column.selected.venue.clone();
-        super::picker::open(
+        self.picker = super::picker::open(
             items,
             selected,
             event.position(),
@@ -320,17 +320,44 @@ impl ExchangeBooksPanel {
             f32::from(origin.x) + pos.0 * zoom,
             f32::from(origin.y) + pos.1 * zoom,
         );
+        self.submit(
+            binding,
+            pos,
+            |this, b| {
+                let clicks = press_count(
+                    &mut this.click,
+                    &mut this.last_press,
+                    binding,
+                    event,
+                    moon_chart::paint::now_unix_ms(),
+                    screen,
+                    &mut b.last_chart_close,
+                )?;
+                let cfg = b.preview.as_ref().unwrap_or(&b.config);
+                book_placement(&cfg.hotkeys, button, event.modifiers, clicks)
+            },
+            cx,
+        );
+    }
+
+    /// Place on a row, for a click and for a trading key alike: re-read the destination, compare
+    /// it with the painted one, send, and show the result in the column.
+    ///
+    /// Returns:
+    ///     The outcome, or `None` when the press was not an order at all.
+    pub(super) fn submit(
+        &mut self,
+        binding: &RowBinding,
+        pos: (f32, f32),
+        intent: impl FnOnce(&mut Self, &mut crate::Backend) -> Option<Placement>,
+        cx: &mut Context<Self>,
+    ) -> Option<BookOrderSent> {
         let target = &binding.target;
         // A retained chart can pan between repaints. Read before borrowing the backend
         // for dispatch, and compare the resulting axis with the actual rendered target.
         let current_band = self.current_band(cx);
-        let Some(backend) = self.backend.upgrade() else {
-            return;
-        };
-        let Some(BookOrderSent {
-            placed,
-            quote_refusal,
-        }) = backend.update(cx, |b, bcx| {
+        let backend = self.backend.upgrade()?;
+        let sent = backend.update(cx, |b, bcx| {
             if !crate::workspace::should_persist_normal_dock(b.workspace_mode(&self.group))
                 || self
                     .status
@@ -339,17 +366,7 @@ impl ExchangeBooksPanel {
             {
                 return None;
             }
-            let clicks = press_count(
-                &mut self.click,
-                &mut self.last_press,
-                binding,
-                event,
-                moon_chart::paint::now_unix_ms(),
-                screen,
-                &mut b.last_chart_close,
-            )?;
-            let cfg = b.preview.as_ref().unwrap_or(&b.config);
-            let intent = book_placement(&cfg.hotkeys, button, event.modifiers, clicks)?;
+            let intent = intent(self, b)?;
             let source = b.session.market_source();
             // Dispatch reads current facts even before their observer fires. Reconcile this
             // uncached result on the next poll even if the previous binding is now invalid.
@@ -357,6 +374,11 @@ impl ExchangeBooksPanel {
             let live = self.catalog.resolve(b, &source, &self.group);
             let current =
                 live.current_target(b, &source, self.last_grid.as_ref(), binding, current_band);
+            #[cfg(test)]
+            let current = match &self.bench {
+                Some(bench) => bench.current.borrow().clone(),
+                None => current,
+            };
             if binding.stale_target(current.as_ref()) {
                 self.click.reset();
                 self.last_press = None;
@@ -389,8 +411,15 @@ impl ExchangeBooksPanel {
                 }
                 Placement::AtPrice { short, pending } => {
                     let price = binding.price(current.as_ref(), short)?;
-                    let sent =
-                        send_book_order(b, Some(&self.group), core, market, price, intent, pos);
+                    let mut send =
+                        || send_book_order(b, Some(&self.group), core, market, price, intent, pos);
+                    #[cfg(test)]
+                    let sent = match &self.bench {
+                        Some(bench) => bench.record(target, price, intent),
+                        None => send(),
+                    };
+                    #[cfg(not(test))]
+                    let sent = send();
                     (short, pending, price, sent)
                 }
             };
@@ -409,14 +438,11 @@ impl ExchangeBooksPanel {
                 );
             }
             Some(sent)
-        })
-        else {
-            return;
-        };
-        if let Some(reason) = quote_refusal {
+        })?;
+        if let Some(reason) = sent.quote_refusal.clone() {
             crate::hotkeys::warn_in_active_window(cx, reason);
         }
-        if placed {
+        if sent.placed {
             self.click.reset();
             if let Some(column) = self
                 .model
@@ -429,6 +455,7 @@ impl ExchangeBooksPanel {
             cx.notify();
         }
         cx.stop_propagation();
+        Some(sent)
     }
 }
 
@@ -569,6 +596,7 @@ impl Panel for ExchangeBooksPanel {
         self.menu
             .update(cx, |menu, cx| menu.close(false, window, cx));
         self.stop_tracking(cx);
+        self.areas.body.clear();
         self.dock = None;
     }
 
@@ -583,6 +611,7 @@ impl Panel for ExchangeBooksPanel {
             &self.model.pair,
             header::switch(&self.kind, self.effective_kind(cx)),
             self.menu.clone(),
+            &self.areas,
             cx,
         ))
     }
@@ -614,6 +643,7 @@ impl Render for ExchangeBooksPanel {
         let content = view::books(
             &self.model,
             (&self.scroll, width, detached),
+            &self.rows,
             move |binding, event, window, cx| {
                 let _ = panel.update(cx, |this, cx| this.press(binding, event, window, cx));
             },
@@ -642,11 +672,13 @@ impl Render for ExchangeBooksPanel {
             window,
             cx,
         );
+        let body = self.areas.body.clone();
         root.track_focus(&self.focus)
             .child(div().flex_1().min_h_0().w_full().child(content))
+            // Last, so that no control of the panel itself hides it from the pointer.
             .child(
                 canvas(
-                    |_, _, _| (),
+                    move |bounds, window, _| body.set(bounds, window),
                     move |bounds, _, window, _| {
                         let next = f32::from(bounds.size.width);
                         if width != next {
