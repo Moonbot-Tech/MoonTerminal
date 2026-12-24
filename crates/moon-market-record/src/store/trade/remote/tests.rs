@@ -265,7 +265,8 @@ fn bounded_archive_tape_preserves_quantity_side_and_source_in_both_layouts() {
 #[test]
 fn a_station_piece_keeps_the_source_it_was_named_with() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = TradeCache::open(dir.path().join("trades.sqlite")).unwrap();
+    // The terminal's own ceiling follows the free disk, and on a full one keeps nothing.
+    let cache = TradeCache::open_with_ceiling(dir.path().join("trades.sqlite"), || None).unwrap();
     let exchange = "test-ex:named";
     let before = super::super::station_filing_revision();
     for (from, source) in [
