@@ -411,16 +411,15 @@ impl ExchangeBooksPanel {
                 }
                 Placement::AtPrice { short, pending } => {
                     let price = binding.price(current.as_ref(), short)?;
+                    let mut send =
+                        || send_book_order(b, Some(&self.group), core, market, price, intent, pos);
                     #[cfg(test)]
-                    let send = self
-                        .bench
-                        .as_ref()
-                        .map(|bench| bench.record(target, price, intent));
+                    let sent = match &self.bench {
+                        Some(bench) => bench.record(target, price, intent),
+                        None => send(),
+                    };
                     #[cfg(not(test))]
-                    let send = None;
-                    let sent = send.unwrap_or_else(|| {
-                        send_book_order(b, Some(&self.group), core, market, price, intent, pos)
-                    });
+                    let sent = send();
                     (short, pending, price, sent)
                 }
             };
