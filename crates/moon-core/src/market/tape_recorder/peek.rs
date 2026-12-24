@@ -10,15 +10,20 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use super::{Cmd, INSTANCE, Key, Recorder, TradeId};
+use super::{Cmd, INSTANCE, Key, Recorder, TickValue, TradeId};
 use moon_market_record::tape::peek::{Buffered, SETTLE_LAG_MS, read_window};
 pub use moon_market_record::tape::peek::{ClosedTrades, RecorderSpan, TapeMiss, TradeTape};
 
-/// The prints of `trade` from `lead_ms` before its entry to `tail_ms` after its exit.
+/// What a contract of a market's public route is worth, asked once the trade's market is known.
+pub(super) type MarketValue = Box<dyn FnOnce(&str) -> TickValue + Send>;
+
+/// The prints of `trade` from `lead_ms` before its entry to `tail_ms` after its exit. `value`
+/// says what a contract of the trade's market is worth, for prints catch-up fetched in contracts.
 pub fn trade_tape(
     trade: TradeId,
     lead_ms: i64,
     tail_ms: i64,
+    value: impl FnOnce(&str) -> TickValue + Send + 'static,
     timeout: Duration,
 ) -> Result<TradeTape, TapeMiss> {
     let Some(Some(tx)) = INSTANCE.tx.get() else {
@@ -29,6 +34,7 @@ pub fn trade_tape(
         trade,
         lead_ms,
         tail_ms,
+        value: Box::new(value),
         reply,
     })
     .map_err(|_| TapeMiss::Unknown)?;
@@ -42,11 +48,13 @@ pub fn trade_tape(
 
 /// Read a market's filed and buffered prints, settlement and contiguous coverage inside inclusive
 /// UTC bounds without starting the recorder. Returns `Unknown` when absent and `Busy` on timeout.
+/// `value` is what a contract of the market's public route is worth.
 pub fn market_tape(
     exchange_key: &str,
     market: &str,
     from_ms: i64,
     to_ms: i64,
+    value: TickValue,
     timeout: Duration,
 ) -> Result<RecorderSpan, TapeMiss> {
     let Some(Some(tx)) = INSTANCE.tx.get() else {
@@ -57,6 +65,7 @@ pub fn market_tape(
         key: (exchange_key.to_owned(), market.to_owned()),
         from_ms,
         to_ms,
+        value,
         reply,
     })
     .map_err(|_| TapeMiss::Unknown)?;
@@ -76,10 +85,12 @@ impl Recorder {
         key: &Key,
         from_ms: i64,
         to_ms: i64,
+        value: TickValue,
     ) -> Result<RecorderSpan, TapeMiss> {
         read_window(
             from_ms,
             to_ms,
+            value,
             || self.cache.read(&key.0, &key.1, from_ms, to_ms),
             || {
                 let task = self.tasks.get(key)?;
@@ -106,6 +117,7 @@ impl Recorder {
         trade: TradeId,
         lead_ms: i64,
         tail_ms: i64,
+        value: MarketValue,
     ) -> Result<TradeTape, TapeMiss> {
         let (key, open_ms, close_ms) = self
             .closed
@@ -113,7 +125,7 @@ impl Recorder {
             .ok_or(TapeMiss::Unknown)?;
         let from_ms = open_ms.saturating_sub(lead_ms.max(0));
         let to_ms = close_ms.saturating_add(tail_ms.max(0));
-        let span = self.read_key(&key, from_ms, to_ms)?;
+        let span = self.read_key(&key, from_ms, to_ms, value(&key.1))?;
         Ok(TradeTape {
             exchange: key.0,
             market: key.1,
@@ -122,6 +134,7 @@ impl Recorder {
             ticks: span.ticks,
             settled: span.settled,
             covered: span.covered,
+            sized: span.sized,
         })
     }
 }

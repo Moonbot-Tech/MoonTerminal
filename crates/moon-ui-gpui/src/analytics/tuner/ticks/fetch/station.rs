@@ -723,10 +723,10 @@ pub(super) fn fill<T>(
             return filled;
         }
     };
-    let pulled = pull.tape(wants, stop, |want, from_ms, to_ms, ticks| {
+    let pulled = pull.tape(wants, stop, |want, from_ms, to_ms, ticks, source| {
         filled.pieces += 1;
         filled.prints += ticks.len();
-        cache.insert_from_station(&want.exchange, &want.market, from_ms, to_ms, ticks);
+        cache.insert_from_station(&want.exchange, &want.market, from_ms, to_ms, ticks, source);
         unfillable().filed(&want.exchange, &want.market);
     });
     // Whatever came before an error or a stop is filed too: the pass judges the rows by the file

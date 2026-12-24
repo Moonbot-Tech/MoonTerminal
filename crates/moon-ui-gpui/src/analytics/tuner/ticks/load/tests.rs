@@ -138,6 +138,7 @@ fn unlisted_load_reach_is_core_aware() {
         exchange_key: moon_core::fixture::unlisted::EXCHANGE_KEY.into(),
         market: "XALPHA".into(),
         btc_market: None,
+        tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
     };
     assert_eq!(
         unservable_status(&address, &deal, deal.close_ms + 3_600_000),

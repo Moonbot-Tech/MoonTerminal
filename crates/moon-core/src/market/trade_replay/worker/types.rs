@@ -160,8 +160,7 @@ pub(crate) enum Job {
 /// once it has, by a timed second pass. A terminal closed between the two loses only the trail,
 /// which the next window fetches from the venue as a residual.
 ///
-/// Filed with [`TileSource::Core`] — provenance only: the core reports the same wire quantity
-/// the venue's route does, and the band values every tile through the market's own terms.
+/// Filed with [`TileSource::Core`], which also says the quantities are coins.
 pub struct CaptureRequest {
     /// Exchange addressing of the core that closed the trade.
     pub address: ReplayAddress,
@@ -198,6 +197,8 @@ pub struct TickQuery {
     pub market: String,
     /// The stretches asked for, ascending and disjoint.
     pub spans: Coverage,
+    /// What a contract of the market's public route is worth, for prints held in contracts.
+    pub tick_value: super::venue_caps::TickValue,
     /// Where the answer goes. A dead receiver is normal and is not an error.
     pub reply: Sender<TickAnswer>,
 }
@@ -205,7 +206,7 @@ pub struct TickQuery {
 /// What the terminal holds for a [`TickQuery`].
 #[derive(Clone, Debug, Default)]
 pub struct TickAnswer {
-    /// Every held print inside the covered stretches, ascending by time.
+    /// Every held print inside the covered stretches, ascending by time, sized in coins.
     pub ticks: Vec<Tick>,
     /// The parts of the asked stretches the held prints are exhaustive over. `contains` on it
     /// answers whether a window is covered; a hole inside a span means a fetch would be needed.
@@ -214,6 +215,9 @@ pub struct TickAnswer {
     /// leaves its stretch out of `covered` without proving it empty, so a caller that keeps a
     /// miss across reloads keeps only a settled one and asks again for the rest.
     pub settled: bool,
+    /// Whether every quantity is in coins. `false`: some stretch was held in contracts, or in an
+    /// unnamed unit, whose worth is not known, so no turnover may be summed from the prints.
+    pub sized: bool,
 }
 
 /// What reaches the coordinator's one inbound channel.
@@ -394,8 +398,9 @@ pub struct TradeReplayRequest {
     pub window: ReplayWindow,
     /// Stable discriminator for the series this produces, so two open windows never collide.
     pub identity: u64,
-    /// How the venue's prints are valued for the band — see [`super::venue_caps::TickValue`].
-    /// Decided by the requester from the core's market terms; the worker only applies it.
+    /// What a contract of the market's public route is worth — see
+    /// [`super::venue_caps::TickValue`]. Decided by the requester from the core's market terms;
+    /// the worker only applies it.
     pub tick_value: super::venue_caps::TickValue,
     /// Whether the tick stage may run at all. `false` asks for the bars alone: no exchange
     /// trade pages and no core archive read — the reader's switch for a slow venue. A tick

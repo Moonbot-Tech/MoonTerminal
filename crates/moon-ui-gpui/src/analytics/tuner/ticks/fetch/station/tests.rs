@@ -389,6 +389,7 @@ fn a_fill_evicted_by_the_injected_cap_is_not_requested_again() {
                             qty: 1.0,
                             side: Side::Buy,
                         }],
+                        None,
                     );
                 }
             }
@@ -836,6 +837,7 @@ fn an_unservable_row_is_not_offered_or_counted_again() {
             exchange_key: "synthetic".into(),
             market: "XALPHAUSDT".into(),
             btc_market: None,
+            tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
         })),
         ticks: None,
         entry_line: None,
@@ -976,6 +978,7 @@ fn queued_unservable(report_uid: i64) -> super::super::job::QueuedRow {
             exchange_key: "synthetic".into(),
             market: "XALPHAUSDT".into(),
             btc_market: None,
+            tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
         })),
         ticks: None,
         entry_line: None,

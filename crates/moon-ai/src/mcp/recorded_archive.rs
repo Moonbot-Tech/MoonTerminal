@@ -318,6 +318,8 @@ impl Window {
                         Side::Sell => "sell",
                     };
                     let unit = match source {
+                        // A core counts coins on every exchange, the contract ones included.
+                        TileSource::Core => Some("base_asset"),
                         TileSource::Venue => venue_quantity_unit,
                         _ => None,
                     };
@@ -341,7 +343,7 @@ impl Window {
                 "Unknown(code)":"Unrecognized source code preserved from the file.",
             });
             value["units"] = json!(
-                "Price is the recorded native market price. Quantity is the stored wire size. Quantity units are supplied for known Venue trade routes; the source tag can leave units unknown for other records. Side is the stored trade direction, independent of quantity sign. Quote notional, contract multipliers and account executions are unavailable."
+                "Price is the recorded native market price. Quantity is the stored wire size, and quantity_unit says what it counts: a core's prints count the base asset on every exchange, a venue's public route counts contracts on some. One tape can hold both, so never sum quantities across units; null means the unit is unknown. Side is the stored trade direction, independent of quantity sign. Quote notional, contract multipliers and account executions are unavailable."
             );
         }
         Ok(value)

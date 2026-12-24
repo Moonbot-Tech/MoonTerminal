@@ -303,11 +303,8 @@ pub(super) fn parse_agg_trades(
 /// base-currency amount — `aggTrades` exposes no `baseQty` alternative for COIN-M, the same fact
 /// [`COIN_M_BASE_VOLUME_CELL`] already states for klines. `Tick::qty` therefore holds contracts
 /// rather than base currency for that one route; no base-asset amount is available from this
-/// endpoint. The chart's volume bars stay shape-correct regardless: the chart normalises the
-/// visible window against its own maximum `qty`, and a per-instrument contract multiplier is a
-/// constant that cancels out of that normalisation — only an ABSOLUTE volume figure would be
-/// wrong, and a tick series' aggregated candles never reach the shared SQLite kline cache where
-/// one could be read. See `venue_caps.rs`'s trade-route table for the same note.
+/// endpoint; [`crate::units::to_coins`] turns them into coins when the archive is read.
+/// See `venue_caps.rs`'s trade-route table for the same note.
 ///
 /// Args:
 ///     row: One element of the response array.

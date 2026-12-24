@@ -68,6 +68,7 @@ fn row(uid: i64, market: &str, tape: TapeStatus) -> DealRow {
             exchange_key: "2:00000000".into(),
             market: market.into(),
             btc_market: None,
+            tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
         })),
         ticks: None,
         entry_line: None,

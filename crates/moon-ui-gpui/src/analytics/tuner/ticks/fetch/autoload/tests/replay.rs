@@ -230,6 +230,7 @@ fn replay_over_data_copy() {
                     exchange_key: exchange.clone(),
                     market: market.clone(),
                     btc_market: None,
+                    tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
                 },
             )),
         );
@@ -248,7 +249,7 @@ fn replay_over_data_copy() {
                         * 3
                         / 4;
                     if seed {
-                        cache.insert_from_station(exchange, market, lo, hi, ticks);
+                        cache.insert_from_station(exchange, market, lo, hi, ticks, None);
                     }
                 }
             }
@@ -338,6 +339,7 @@ fn replay_over_data_copy() {
                                     from.max(span.from_ms),
                                     to.min(span.to_ms),
                                     span.ticks,
+                                    None,
                                 );
                                 pieces += 1;
                             }

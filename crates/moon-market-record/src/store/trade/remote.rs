@@ -157,7 +157,8 @@ impl TapeFile {
 
 impl TradeCache {
     /// Queue a span the station answered: `[from_ms, to_ms]` covered, with these prints. Filed
-    /// like any source — only the stretches not yet held — under [`TileSource::Station`].
+    /// like any source — only the stretches not yet held — under the one the station named, which
+    /// says what the quantities count; a station that names none leaves [`TileSource::Station`].
     pub fn insert_from_station(
         &self,
         exchange: &str,
@@ -165,8 +166,10 @@ impl TradeCache {
         from_ms: i64,
         to_ms: i64,
         ticks: Vec<Tick>,
+        source: Option<TileSource>,
     ) {
-        self.insert(exchange, market, from_ms, to_ms, ticks, TileSource::Station);
+        let source = source.unwrap_or(TileSource::Station);
+        self.queue(exchange, market, (from_ms, to_ms), ticks, source, true);
     }
 }
 

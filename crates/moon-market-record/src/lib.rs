@@ -14,6 +14,7 @@ pub mod sqlite;
 pub mod store;
 pub mod symbol;
 pub mod tape;
+pub mod units;
 #[doc(hidden)]
 pub mod varint;
 pub mod venue;

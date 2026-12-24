@@ -172,12 +172,14 @@ impl FetchResolver {
                         }
                         market
                     })?;
+                let tick_value = source.replay_tick_value(deal.core_uid, &market);
                 Some(Arc::new(RowAddress {
                     core_uid: deal.core_uid,
                     venue: address.venue,
                     exchange_key: address.exchange_key,
                     market,
                     btc_market,
+                    tick_value,
                 }))
             });
         self.addresses.insert(key, address.clone());

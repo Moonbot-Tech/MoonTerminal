@@ -467,13 +467,14 @@ fn an_unknown_venue_resolves_without_a_venue() {
         Err(ReplayAddressError::NotConnected)
     ));
 }
-/// Missing catalog terms must never guess base valuation for an unlisted core.
+/// An exchange outside the directory has no public route to count contracts, so its tape is the
+/// core's coins; a core that is not connected cannot name its exchange, let alone its contracts.
 #[test]
-fn venue_caps_unlisted_replay_without_terms_is_unknown() {
+fn venue_caps_replay_value_needs_an_exchange_not_its_terms() {
     let source = crate::fixture::unlisted::source(42);
     assert_eq!(
         source.replay_tick_value(42, "XALPHA"),
-        crate::market::trade_replay::venue_caps::TickValue::Unknown,
+        crate::market::trade_replay::venue_caps::TickValue::Base,
     );
     assert_eq!(
         source.replay_tick_value(99, "XALPHA"),

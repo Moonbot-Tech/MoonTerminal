@@ -41,6 +41,7 @@ mod span_volume;
 pub(crate) use moon_market_record::store::tiles as tick_tiles;
 pub mod trade_cache;
 pub use moon_market_record::fetch::venue_caps;
+pub use moon_market_record::units;
 pub mod worker;
 
 use crate::feed::types::Tick;

@@ -322,7 +322,10 @@ fn tape_prints_keep_equal_stamps_file_order_side_signed_quantity_and_coverage() 
         panic!()
     };
     let third = w.tape("6:00000000", spans.clone()).unwrap();
-    assert_eq!(third["rows"], json!([[20, 3.5, 4.0, "sell", "Core", null]]));
+    assert_eq!(
+        third["rows"],
+        json!([[20, 3.5, 4.0, "sell", "Core", "base_asset"]])
+    );
     let Selection::Tape(w) = Selection::parse(&third["next_page"]["arguments"]).unwrap() else {
         panic!()
     };

@@ -946,7 +946,6 @@ fn unlisted_stored_trade_uses_recorder_then_terminal() {
     use moon_core::fixture::unlisted;
     use moon_core::market::{tape_recorder, trade_replay};
     use moon_core::telegram::web::dto::ChartStateDto;
-    let source = unlisted::source(200);
     let trade = crate::report::MiniTrade {
         new_rec_id: 901,
         report_uid: None,
@@ -976,16 +975,14 @@ fn unlisted_stored_trade_uses_recorder_then_terminal() {
         qty: 2.0,
         side: moon_core::feed::Side::Buy,
     }];
-    let value = source.replay_tick_value(200, "XALPHA");
-    assert_eq!(value, trade_replay::venue_caps::TickValue::Unknown);
     let (recorded, stage) = super::charts::stored_trade(
         &trade,
         unlisted::CAPTION,
-        value,
         Ok(tape_recorder::RecorderSpan {
             ticks: ticks.clone(),
             covered: vec![(100_000, 150_000)],
             settled: true,
+            sized: false,
         }),
         || panic!("recorder hit must not query terminal tiles"),
     )
@@ -995,13 +992,13 @@ fn unlisted_stored_trade_uses_recorder_then_terminal() {
     let (held, stage) = super::charts::stored_trade(
         &trade,
         unlisted::CAPTION,
-        value,
         Err(tape_recorder::TapeMiss::Unknown),
         || {
             Some(trade_replay::TickAnswer {
                 ticks,
                 covered: trade_replay::Coverage::one((100_000, 150_000)),
                 settled: true,
+                sized: false,
             })
         },
     )
@@ -1020,7 +1017,6 @@ fn unlisted_stored_trade_uses_recorder_then_terminal() {
 fn closed_trade_sheet_marks_use_millisecond_fills() {
     use moon_core::fixture::unlisted;
     use moon_core::market::tape_recorder;
-    let source = unlisted::source(200);
     let trade = crate::report::MiniTrade {
         new_rec_id: 901,
         report_uid: None,
@@ -1053,11 +1049,11 @@ fn closed_trade_sheet_marks_use_millisecond_fills() {
     let (dto, _) = super::charts::stored_trade(
         &trade,
         unlisted::CAPTION,
-        source.replay_tick_value(200, "XALPHA"),
         Ok(tape_recorder::RecorderSpan {
             ticks,
             covered: vec![(100_000, 150_000)],
             settled: true,
+            sized: false,
         }),
         || panic!("recorder hit must not query terminal tiles"),
     )
@@ -1065,38 +1061,31 @@ fn closed_trade_sheet_marks_use_millisecond_fills() {
     assert_eq!((dto.open_ms, dto.close_ms), (100_420, 149_870));
 }
 
-/// Recorder and replay paths must send quote turnover with the same contract multiplier.
+/// Recorder and replay paths must send the same quote turnover for the same prints.
 #[test]
 fn chart_quote_volume_matches_replay_slots() {
     use moon_core::feed::{Side, Tick};
-    use moon_core::market::trade_replay::venue_caps::TickValue;
     let ticks = [
         Tick {
             time_ms: 1001.0,
             price: 10.0,
-            qty: 2.0,
+            qty: 10.0,
             side: Side::Buy,
         },
         Tick {
             time_ms: 1999.0,
             price: 12.0,
-            qty: 3.0,
+            qty: 15.0,
             side: Side::Sell,
         },
     ];
-    let recorder = super::charts::quote_slots(
-        &ticks,
-        TickValue::LinearContracts {
-            coins_per_contract: 5.0,
-        },
-    );
+    let recorder = super::charts::quote_slots(&ticks);
     let replay = vec![(1000, 100.0, 180.0)];
     assert_eq!(recorder, replay);
     assert_eq!(
         super::charts::volume(Some(&recorder)),
         super::charts::volume(Some(&replay))
     );
-    assert!(super::charts::quote_slots(&ticks, TickValue::Unknown).is_empty());
 }
 
 /// Accepting candle-only Ready or treating ContextUnavailable as failure hides native tape.
@@ -1262,10 +1251,7 @@ fn chart_volume_sums_raw_prints_and_keeps_bucket_bound() {
             side: if i % 2 == 0 { Side::Buy } else { Side::Sell },
         })
         .collect();
-    let slots = super::charts::quote_slots(
-        &ticks,
-        moon_core::market::trade_replay::venue_caps::TickValue::Base,
-    );
+    let slots = super::charts::quote_slots(&ticks);
     let (_, buckets) = super::charts::volume(Some(&slots));
     assert!(buckets.len() <= 600);
     assert_eq!(buckets.iter().map(|(_, buy, _)| buy).sum::<f64>(), 100000.0);

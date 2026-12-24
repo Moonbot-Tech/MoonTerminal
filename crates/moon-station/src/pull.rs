@@ -150,6 +150,7 @@ pub(crate) fn answer_tape<I: Iterator<Item = Result<StoredSpan, String>>>(
                 if a > b {
                     continue;
                 }
+                let source = Some(span.source.code());
                 let ticks: Vec<_> = span
                     .ticks
                     .into_iter()
@@ -163,6 +164,7 @@ pub(crate) fn answer_tape<I: Iterator<Item = Result<StoredSpan, String>>>(
                         from_ms: a,
                         to_ms: b,
                         prints,
+                        source,
                     });
                     continue;
                 }
@@ -174,6 +176,7 @@ pub(crate) fn answer_tape<I: Iterator<Item = Result<StoredSpan, String>>>(
                             from_ms: a,
                             to_ms: cut_ms,
                             prints,
+                            source,
                         });
                         tape.resume = Some(TapeResume {
                             item,

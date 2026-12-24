@@ -69,6 +69,7 @@ fn unlisted_address() -> Arc<RowAddress> {
         exchange_key: moon_core::fixture::unlisted::EXCHANGE_KEY.into(),
         market: "XALPHA".into(),
         btc_market: None,
+        tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
     })
 }
 

@@ -258,13 +258,21 @@ fn concurrent_eviction_keeps_the_answer_whole() {
     let disk = |from: i64, to: i64| Some(vec![span(from, to)]);
     hydrate_with(&tiles, &key, &Coverage::one((0, 30_000)), || 1, disk);
     let focus = Coverage::one((0, 60_000));
-    let serial = answer_with(&tiles, &key, &focus, || 1, disk);
+    let serial = answer_with(
+        &tiles,
+        &key,
+        &focus,
+        venue_caps::TickValue::Base,
+        || 1,
+        disk,
+    );
     let tiles = Mutex::new(TickTileStore::default());
     hydrate_with(&tiles, &key, &Coverage::one((0, 30_000)), || 1, disk);
     let raced = answer_with(
         &tiles,
         &key,
         &focus,
+        venue_caps::TickValue::Base,
         || 1,
         |from, to| {
             // A second held reader fills the store past its tile ceiling between plan and answer.
@@ -284,4 +292,38 @@ fn concurrent_eviction_keeps_the_answer_whole() {
     assert_eq!(raced.covered, serial.covered);
     assert_eq!(format!("{:?}", raced.ticks), format!("{:?}", serial.ticks));
     assert!(raced.settled);
+}
+
+/// A tape with the core's coins beside the exchange's contracts reads in one unit, and its band is
+/// the turnover of both. With the contract's size unknown the bars take the whole band: a slot for
+/// the core's part alone would show the rest as untraded.
+#[test]
+fn a_mixed_tape_reads_in_coins() {
+    let print = |time_ms: f64, qty: f32| Tick {
+        time_ms,
+        price: 2.0,
+        qty,
+        side: Side::Buy,
+    };
+    // Five coins each: a contract is ten of them.
+    let runs = || {
+        vec![
+            (TileSource::Venue, vec![print(1_000.0, 0.5)]),
+            (TileSource::Core, vec![print(2_000.0, 5.0)]),
+        ]
+    };
+    let value = venue_caps::TickValue::LinearContracts {
+        coins_per_contract: 10.0,
+        step: 1.0,
+    };
+    let (ticks, slots) = flatten_runs(runs(), value);
+    assert_eq!(ticks.iter().map(|t| t.qty).collect::<Vec<_>>(), [5.0, 5.0]);
+    assert_eq!(
+        slots.iter().map(|s| s.buy).collect::<Vec<_>>(),
+        [10.0, 10.0]
+    );
+
+    let (ticks, slots) = flatten_runs(runs(), venue_caps::TickValue::Unknown);
+    assert_eq!(ticks.iter().map(|t| t.qty).collect::<Vec<_>>(), [0.5, 5.0]);
+    assert!(slots.is_empty());
 }

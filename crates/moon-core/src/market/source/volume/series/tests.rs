@@ -1,5 +1,4 @@
 use super::*;
-use crate::market::trade_replay::venue_caps::TickValue;
 
 /// Measure the seed's fold separately from its retained-reader copies.
 #[test]
@@ -416,7 +415,7 @@ fn replay_sides_take_ticks_where_covered_and_candles_elsewhere() {
     };
     // The covered minute's bar must be ignored; the next minute's bar stands in for its prints.
     let candles = [candle(60_000.0, 1000.0), candle(120_000.0, 100.0)];
-    let slots = super::side_slots_of_ticks(&ticks, TickValue::Base);
+    let slots = super::side_slots_of_ticks(&ticks);
     let out = super::replay_sides(
         &slots,
         &[(60_000, 119_999)],
@@ -494,13 +493,13 @@ fn side_slots_come_from_the_raw_prints_not_the_thinned_ones() {
             side: if i % 2 == 0 { Side::Buy } else { Side::Sell },
         })
         .collect();
-    let slots = super::side_slots_of_ticks(&raw, TickValue::Base);
+    let slots = super::side_slots_of_ticks(&raw);
     assert_eq!(slots.len(), 1);
     assert!((slots[0].buy - 30.0).abs() < 1e-9);
     assert!((slots[0].sell - 30.0).abs() < 1e-9);
     // Thinned to four representatives, the run would have kept a fifteenth of the turnover.
     let (thinned, _) = crate::market::trade_replay::fit_ticks(raw.clone(), 4);
-    let from_thinned = super::side_slots_of_ticks(&thinned, TickValue::Base);
+    let from_thinned = super::side_slots_of_ticks(&thinned);
     assert!(from_thinned[0].buy + from_thinned[0].sell < 60.0);
     // The band, drawn from the raw slots, reads the whole second.
     let out = super::replay_sides(
@@ -514,38 +513,6 @@ fn side_slots_come_from_the_raw_prints_not_the_thinned_ones() {
     );
     let sample = out.iter().find(|b| b.t_open_ms == 60_000).expect("sample");
     assert!((sample.buy_quote + sample.sell_quote - 60.0).abs() < 1e-3);
-}
-
-/// A contract count becomes a quote value through the contract's size — by the fixed dollar
-/// value on an inverse contract, by the coin size and the price on a linear one — and stays out
-/// of the band altogether when the size is unknown.
-#[test]
-fn side_slots_value_contracts_by_their_size_or_not_at_all() {
-    use crate::feed::{Side, Tick};
-    let print = Tick {
-        time_ms: 1_000.0,
-        price: 50_000.0,
-        qty: 3.0,
-        side: Side::Buy,
-    };
-    let inverse = super::side_slots_of_ticks(
-        &[print],
-        TickValue::InverseContracts {
-            usd_per_contract: 100.0,
-        },
-    );
-    assert!((inverse[0].buy - 300.0).abs() < 1e-9, "3 contracts × $100");
-    let linear = super::side_slots_of_ticks(
-        &[print],
-        TickValue::LinearContracts {
-            coins_per_contract: 0.01,
-        },
-    );
-    assert!(
-        (linear[0].buy - 1_500.0).abs() < 1e-6,
-        "3 × 0.01 coins × 50 000"
-    );
-    assert!(super::side_slots_of_ticks(&[print], TickValue::Unknown).is_empty());
 }
 
 /// Split coverage: bars stand in only between the two covered stretches, never inside either.

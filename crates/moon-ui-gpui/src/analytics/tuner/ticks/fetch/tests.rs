@@ -19,6 +19,7 @@ fn unlisted_resolved_row_can_be_queued_without_a_directory_venue() {
         exchange_key: moon_core::fixture::unlisted::EXCHANGE_KEY.into(),
         market: "XALPHA".into(),
         btc_market: None,
+        tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
     });
     let deal = moon_core::db::tuner::ticks::Deal {
         report_uid: 200,
@@ -67,7 +68,7 @@ fn unlisted_resolved_row_can_be_queued_without_a_directory_venue() {
     assert_eq!(row.replay_address.venue, None);
     assert_eq!(
         row.tick_value,
-        moon_core::market::trade_replay::venue_caps::TickValue::Unknown
+        moon_core::market::trade_replay::venue_caps::TickValue::Base
     );
 }
 

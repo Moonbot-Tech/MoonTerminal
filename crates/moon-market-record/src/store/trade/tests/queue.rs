@@ -44,6 +44,7 @@ fn insert_op() -> Op {
         to_ms: 1,
         ticks: Vec::new(),
         source: TileSource::Core,
+        station: false,
     }
 }
 

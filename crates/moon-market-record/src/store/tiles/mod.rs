@@ -27,9 +27,9 @@
 //!   the insert in progress, so one wide harvest is held rather than discarded on arrival.
 //! - Keyed by exchange and market, never by core: the prints are public, and a trade on another
 //!   core over the same market is served from the same tiles.
-//! - Every tile names its SOURCE — the venue's REST route or a core's retained archive. Both
-//!   report the same wire quantity, so both are valued through the market's own terms; the
-//!   source is provenance: it says who answered, on disk and in a log, not how to value it.
+//! - Every tile names its SOURCE, and the source says what its quantities count: a core sends
+//!   coins, a venue's route may send contracts. The tile keeps them as answered; a reader turns
+//!   them into coins with [`crate::units::to_coins`].
 
 use std::collections::HashMap;
 
@@ -63,15 +63,15 @@ pub const TILE_STORE_MAX_TILES: usize = 256;
 #[doc(hidden)]
 pub type TileKey = (String, String);
 
-/// Where a tile's prints came from. Provenance, not a unit: both sources report the wire
-/// quantity, and the band values every tile through the market's own terms.
+/// Where a tile's prints came from, which is also what their quantities count: a core sends coins,
+/// the venue's route may send contracts ([`crate::units`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileSource {
     /// The venue's public trade route.
     Venue,
     /// A core's retained trade archive, copied when the trade closed.
     Core,
-    /// The station's recording of the live stream around the trade (STATION.md §4.9).
+    /// A station that did not say which of its own sources answered (STATION.md §4.9).
     Station,
     /// A code this build does not know — a newer build's source. Kept as its code, so a row this
     /// build moves or rewrites keeps the provenance it was filed with.

@@ -374,6 +374,7 @@ fn a_damaged_count_leaves_a_gap_and_a_late_report_spares_the_refill() {
         to_ms: 9,
         ticks: vec![print],
         source: TileSource::Venue,
+        station: false,
     };
     serve(&conn, refill, &mut held, || None);
     assert_eq!(held, original_bytes);
@@ -985,6 +986,7 @@ fn trade_trim_same_survivors() {
             to_ms: 649,
             ticks: vec![tick(605, Side::Buy)],
             source: TileSource::Core,
+            station: false,
         },
         &mut carried,
         || Some(0),

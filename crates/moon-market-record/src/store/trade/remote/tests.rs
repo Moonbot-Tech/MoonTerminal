@@ -259,3 +259,34 @@ fn bounded_archive_tape_preserves_quantity_side_and_source_in_both_layouts() {
     assert_eq!(spans[1].ticks[1].time_ms, 150.0);
     assert_eq!(spans[1].ticks[1].side, Side::Sell);
 }
+
+/// The source a station names is what the row keeps, since it says what the quantities count; a
+/// station that names none leaves its own mark. Either way readers waiting for a station wake.
+#[test]
+fn a_station_piece_keeps_the_source_it_was_named_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = TradeCache::open(dir.path().join("trades.sqlite")).unwrap();
+    let exchange = "test-ex:named";
+    let before = super::super::station_filing_revision();
+    for (from, source) in [
+        (0, None),
+        (10, Some(TileSource::Venue)),
+        (20, Some(TileSource::Core)),
+    ] {
+        cache.insert_from_station(
+            exchange,
+            "XALPHA",
+            from,
+            from + 9,
+            vec![tick(from, 1.0, Side::Buy)],
+            source,
+        );
+    }
+    cache.sync(std::time::Duration::from_secs(5)).unwrap();
+    let held = cache.read(exchange, "XALPHA", 0, 29).unwrap();
+    assert_eq!(
+        held.iter().map(|span| span.source).collect::<Vec<_>>(),
+        [TileSource::Station, TileSource::Venue, TileSource::Core]
+    );
+    assert!(super::super::station_filing_revision() >= before + 3);
+}

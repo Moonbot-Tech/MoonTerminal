@@ -171,12 +171,8 @@ pub(super) fn read_core(request: &TradeReplayRequest) -> Option<TradeReplaySerie
         &request.market,
         request.window.tick_window(),
     )?;
-    // The core's prints are valued through the SAME terms as the venue's route: the ring's
-    // quantity is the wire quantity — contracts on a contract market, exactly what the route
-    // reports — so one window reads the same whichever source answered it. (The live chart's
-    // own band values `price × qty` unconverted; that is its inconsistency to keep, not this
-    // window's.)
-    let side_slots = crate::market::source::side_slots_of_ticks(&native.ticks, request.tick_value);
+    // A core counts its prints in coins on every market, contract ones included.
+    let side_slots = crate::market::source::side_slots_of_ticks(&native.ticks);
     let (ticks, thinning) =
         fit_ticks_around(native.ticks, TICK_BUDGET, &request.window.raw_spans());
     if ticks.is_empty() {

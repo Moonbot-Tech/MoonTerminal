@@ -22,6 +22,7 @@ use moon_core::db::tuner::ticks::params::{ParamGroup, ParamSection};
 use moon_core::db::tuner::ticks::search::{self, SearchResult};
 use moon_core::db::tuner::ticks::{Deal, Verdict, fit_for_search, fit_on_fact_stop};
 use moon_core::market::trade_replay::TickStatus;
+use moon_core::market::trade_replay::venue_caps::TickValue;
 
 /// Share of hits under which a group is flagged, per cent, when the search settings do not say.
 /// A warning, not a lock (LinKvo, 2026-09-26): the search learns on the reproduced trades alone
@@ -274,7 +275,7 @@ impl DealRow {
 }
 
 /// Where a deal's prints live, as the replay worker keys them, plus what a fetch needs.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq)]
 pub(in crate::analytics::tuner) struct RowAddress {
     pub(in crate::analytics::tuner) core_uid: u64,
     /// The directory venue, when known; cores also serve exchanges without public routes.
@@ -284,6 +285,8 @@ pub(in crate::analytics::tuner) struct RowAddress {
     /// BTC's market on the same exchange, as the catalog spells it — the BTC deltas are read off
     /// its bars; `None` when the catalog names none, and those deltas keep the snapshot.
     pub(in crate::analytics::tuner) btc_market: Option<String>,
+    /// What a contract of the market's public route is worth, for prints held in contracts.
+    pub(in crate::analytics::tuner) tick_value: TickValue,
 }
 
 /// One "now" cell of the parameter grid over the selected strategies.

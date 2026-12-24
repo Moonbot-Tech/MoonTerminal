@@ -1234,6 +1234,7 @@ fn ask_held(
                 margin_ms(),
             ),
         ),
+        tick_value: address.tick_value,
         reply,
     });
     Some((rx, window))

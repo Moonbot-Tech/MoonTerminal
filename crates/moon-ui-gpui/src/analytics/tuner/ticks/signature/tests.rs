@@ -200,6 +200,7 @@ fn clock_edges_defeat_the_fast_path() {
             exchange_key: moon_core::fixture::unlisted::EXCHANGE_KEY.into(),
             market: "XALPHA".into(),
             btc_market: None,
+            tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
         })),
         ticks: None,
         entry_line: None,

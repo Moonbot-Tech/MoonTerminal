@@ -93,6 +93,7 @@ use crate::feed::Tick;
 use crate::market::trade_replay::Coverage;
 use crate::market::trade_replay::tick_tiles::TileSource;
 use crate::market::trade_replay::trade_cache::TradeCache;
+use crate::market::trade_replay::venue_caps::TickValue;
 use crate::session::CoreId;
 
 /// The recorder's undated base name, rotated by diagnostics into dated purgeable log files.
@@ -222,6 +223,7 @@ enum Cmd {
         key: Key,
         from_ms: i64,
         to_ms: i64,
+        value: TickValue,
         reply: Sender<Result<RecorderSpan, TapeMiss>>,
     },
     /// Resolved closed rows whose tape may still be recovered from public sources.
@@ -269,6 +271,7 @@ enum Cmd {
         trade: TradeId,
         lead_ms: i64,
         tail_ms: i64,
+        value: peek::MarketValue,
         reply: Sender<Result<TradeTape, TapeMiss>>,
     },
 }
@@ -942,17 +945,19 @@ impl Recorder {
                 trade,
                 lead_ms,
                 tail_ms,
+                value,
                 reply,
             } => {
-                let _ = reply.send(self.peek(trade, lead_ms, tail_ms));
+                let _ = reply.send(self.peek(trade, lead_ms, tail_ms, value));
             }
             Cmd::PeekKey {
                 key,
                 from_ms,
                 to_ms,
+                value,
                 reply,
             } => {
-                let _ = reply.send(self.read_key(&key, from_ms, to_ms));
+                let _ = reply.send(self.read_key(&key, from_ms, to_ms, value));
             }
             Cmd::FreeDisk(bytes) => {
                 line(&format!(

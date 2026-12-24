@@ -48,6 +48,7 @@ fn short_tail_reach_uses_both_source_legs() {
         exchange_key: "EX-XX".into(),
         market: "XALPHAUSDT".into(),
         btc_market: None,
+        tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
     };
     let now = 100 * 86_400_000;
     let old = now - 49 * 3_600_000;
@@ -143,6 +144,7 @@ fn station_tail_is_the_rows_exit_horizon_and_clears_the_footer() {
             exchange_key: "synthetic".into(),
             market: "XALPHAUSDT".into(),
             btc_market: None,
+            tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
         })),
         ticks: None,
         entry_line: None,

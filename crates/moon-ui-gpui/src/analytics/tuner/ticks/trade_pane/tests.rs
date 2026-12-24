@@ -29,6 +29,7 @@ fn snapshot(cores: &[u64]) -> TicksData {
                     exchange_key: "UNIT_01".into(),
                     market: format!("X{core}USDT"),
                     btc_market: None,
+                    tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
                 })),
                 verdict: None,
                 ticks: None,

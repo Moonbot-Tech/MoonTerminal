@@ -1,0 +1,170 @@
+use super::*;
+use moon_tape_model::tape::Side;
+
+/// Prints of these quantities at one price.
+fn prints(price: f32, quantities: &[f32]) -> Vec<Tick> {
+    quantities
+        .iter()
+        .enumerate()
+        .map(|(i, &qty)| Tick {
+            time_ms: i as f64,
+            price,
+            qty,
+            side: Side::Buy,
+        })
+        .collect()
+}
+
+/// `to_coins` over these quantities: whether it read them, and what it left.
+fn read(source: TileSource, value: TickValue, price: f32, quantities: &[f32]) -> (bool, Vec<f32>) {
+    let mut ticks = prints(price, quantities);
+    let sized = to_coins(&mut ticks, source, value);
+    (sized, ticks.iter().map(|t| t.qty).collect())
+}
+
+/// A contract of so many coins, ordered by the whole contract.
+fn linear(coins_per_contract: f64) -> TickValue {
+    TickValue::LinearContracts {
+        coins_per_contract,
+        step: coins_per_contract,
+    }
+}
+
+const COIN_M: TickValue = TickValue::InverseContracts {
+    usd_per_contract: 10.0,
+};
+
+/// Multiplying a core's coins by the contract's size is what made the volume of a saved OKX, Gate
+/// or COIN-M trade wrong by that size.
+#[test]
+fn a_cores_prints_are_coins_whatever_a_contract_is_worth() {
+    for value in [linear(100.0), COIN_M, TickValue::Unknown] {
+        assert_eq!(
+            read(TileSource::Core, value, 2.0, &[300.0, 4.0]),
+            (true, vec![300.0, 4.0])
+        );
+    }
+}
+
+#[test]
+fn a_public_routes_contracts_become_coins_or_stay_unsized() {
+    let venue = TileSource::Venue;
+    assert_eq!(read(venue, linear(100.0), 2.0, &[3.0]), (true, vec![300.0]));
+    // Three contracts of ten dollars at two dollars a coin.
+    assert_eq!(read(venue, COIN_M, 2.0, &[3.0]), (true, vec![15.0]));
+    assert_eq!(read(venue, TickValue::Base, 2.0, &[3.0]), (true, vec![3.0]));
+    assert_eq!(
+        read(venue, TickValue::Unknown, 2.0, &[3.0]),
+        (false, vec![3.0])
+    );
+    // A quiet stretch holds nothing to misread.
+    assert_eq!(read(venue, TickValue::Unknown, 2.0, &[]), (true, vec![]));
+}
+
+/// What a station sent without naming its source is told by the lot the quantities are whole
+/// numbers of, and by nothing when they fit both.
+#[test]
+fn an_unnamed_stations_prints_are_told_by_their_lot() {
+    let station = TileSource::Station;
+    let tenths = [4.0, 17.0, 200.0, 3.0, 51.0];
+    // A contract of 0.1 coin: a coin quantity has tenths, a count of contracts has none.
+    assert_eq!(
+        read(station, linear(0.1), 2.0, &[4.0, 1.7]),
+        (true, vec![4.0, 1.7])
+    );
+    assert_eq!(
+        read(station, linear(0.1), 2.0, &tenths),
+        (true, vec![0.4, 1.7, 20.0, 0.3, 5.1])
+    );
+    assert_eq!(
+        read(station, linear(0.1), 2.0, &tenths[..2]),
+        (false, tenths[..2].to_vec())
+    );
+    // A contract of 100 coins: coins come in hundreds, contracts do not.
+    assert_eq!(
+        read(station, linear(100.0), 2.0, &[500.0, 7.0]),
+        (true, vec![50_000.0, 700.0])
+    );
+    let hundreds = [500.0, 700.0, 100.0, 1_200.0, 300.0];
+    assert_eq!(
+        read(station, linear(100.0), 2.0, &hundreds),
+        (true, hundreds.to_vec())
+    );
+    // Recorded while the contract was ten coins: whole tens are no count of contracts.
+    let tens = [50.0, 170.0, 120.0, 2_030.0, 10.0];
+    assert_eq!(
+        read(station, linear(100.0), 2.0, &tens),
+        (true, tens.to_vec())
+    );
+}
+
+/// Coins far below one contract are no count of contracts, however close to zero contracts they are.
+#[test]
+fn dust_is_not_a_whole_number_of_contracts() {
+    let value = TickValue::LinearContracts {
+        coins_per_contract: 0.0001,
+        step: 0.0001,
+    };
+    let dust = [0.0001, 0.0002, 0.0009, 0.0003, 0.0005];
+    assert_eq!(
+        read(TileSource::Station, value, 90_000.0, &dust),
+        (true, dust.to_vec())
+    );
+}
+
+/// Where a tenth of a contract can be ordered, whole contracts are still contracts, and quantities
+/// that are whole in both lots tell nothing.
+#[test]
+fn whole_contracts_of_a_divisible_contract_are_not_coins() {
+    let tenths = |coins_per_contract: f64| TickValue::LinearContracts {
+        coins_per_contract,
+        step: coins_per_contract / 10.0,
+    };
+    let whole = [3.0, 1.0, 7.0, 2.0, 5.0];
+    assert_eq!(
+        read(TileSource::Station, tenths(1_000.0), 2.0, &whole),
+        (true, vec![3_000.0, 1_000.0, 7_000.0, 2_000.0, 5_000.0])
+    );
+    assert_eq!(
+        read(TileSource::Station, tenths(10.0), 2.0, &whole),
+        (false, whole.to_vec())
+    );
+}
+
+/// The lot is the market's own, not one contract: OKX trades hundredths of a BTC contract.
+#[test]
+fn a_fractional_contract_lot_is_not_taken_for_coins() {
+    let btc = TickValue::LinearContracts {
+        coins_per_contract: 0.01,
+        step: 0.0001,
+    };
+    let contracts = [0.05, 1.25, 3.0, 0.11, 0.4];
+    let (sized, coins) = read(TileSource::Station, btc, 90_000.0, &contracts);
+    assert!(sized);
+    assert!((coins[1] - 0.0125).abs() < 1e-7, "{coins:?}");
+    let coins = [0.0005, 0.0125, 0.03, 0.0011, 0.004];
+    assert_eq!(
+        read(TileSource::Station, btc, 90_000.0, &coins),
+        (true, coins.to_vec())
+    );
+    let no_lot = TickValue::LinearContracts {
+        coins_per_contract: 0.01,
+        step: 0.0,
+    };
+    assert!(!read(TileSource::Station, no_lot, 90_000.0, &contracts).0);
+}
+
+#[test]
+fn an_unnamed_stations_coin_margined_prints_are_told_by_their_worth() {
+    let station = TileSource::Station;
+    // At 3 001.5 a contract of ten dollars is 0.00333 of the coin.
+    assert_eq!(
+        read(station, COIN_M, 3_001.5, &[0.01, 0.02]),
+        (true, vec![0.01, 0.02])
+    );
+    let (sized, coins) = read(station, COIN_M, 3_001.5, &[7.0]);
+    assert!(sized);
+    assert!((coins[0] - 70.0 / 3_001.5).abs() < 1e-7);
+    // Both readings are whole at a price of ten.
+    assert!(!read(station, COIN_M, 10.0, &[7.0, 0.0]).0);
+}

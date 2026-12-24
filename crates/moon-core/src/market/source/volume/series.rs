@@ -393,30 +393,14 @@ pub fn synthetic_sides(
 /// band collapsed exactly where the ticks were.
 ///
 /// Args:
-///     ticks: The prints, any order.
-///     value: How a print's `qty` becomes a quote value on this market — a contract count needs
-///         the contract's size, and a size this build does not know yields NO slots, so the band
-///         falls back to the bars rather than print a figure that is off by the multiplier.
+///     ticks: The prints, any order, their quantities in coins.
 ///
 /// Returns:
 ///     The slots ascending by id, one per second that traded.
-pub fn side_slots_of_ticks(
-    ticks: &[crate::feed::Tick],
-    value: crate::market::trade_replay::venue_caps::TickValue,
-) -> Vec<SideSlot> {
-    use crate::market::trade_replay::venue_caps::TickValue;
+pub fn side_slots_of_ticks(ticks: &[crate::feed::Tick]) -> Vec<SideSlot> {
     let mut slots: Vec<Slot> = Vec::with_capacity(ticks.len().min(4096));
     for tick in ticks {
-        let value = match value {
-            TickValue::Base => f64::from(tick.price) * f64::from(tick.qty),
-            TickValue::InverseContracts { usd_per_contract } => {
-                f64::from(tick.qty) * usd_per_contract
-            }
-            TickValue::LinearContracts { coins_per_contract } => {
-                f64::from(tick.price) * f64::from(tick.qty) * coins_per_contract
-            }
-            TickValue::Unknown => return Vec::new(),
-        };
+        let value = f64::from(tick.price) * f64::from(tick.qty);
         if !value.is_finite() || value <= 0.0 || !tick.time_ms.is_finite() {
             continue;
         }

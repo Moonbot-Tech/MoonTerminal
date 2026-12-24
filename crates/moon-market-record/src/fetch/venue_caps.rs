@@ -124,13 +124,9 @@
 //! quantity**, and this is deliberate rather than an oversight: `OkxHistoryTrades`
 //! (SWAP instruments only — `sz` is base currency for SPOT), `BinanceCoinMAggTrades` (`q` on a
 //! dapi row, with no `baseQty` alternative), and `GateFuturesTrades` (`size`, whose base amount
-//! depends on the contract's `quanto_multiplier`). The DRAWN prints need no compensation: their
-//! scale is window-relative and a per-instrument multiplier is a constant that cancels out of it,
-//! and a tick series' aggregated candles never reach the shared kline cache where an absolute
-//! figure could be read as genuine history. The volume band's SUMS do, since they are printed as
-//! absolute figures: [`tick_value`] values those three routes' prints through the core's own
-//! contract terms, and states no value at all while the core has not described the market. See
-//! each route's own parser for the fact restated in the vendor's own terms.
+//! depends on the contract's `quanto_multiplier`). The archive files them as answered, under the
+//! venue's own source, and [`crate::units::to_coins`] turns them into coins on the way out through
+//! the contract terms [`tick_value`] states. A core's tape needs none of it: it is in coins.
 
 use crate::venue::{Brand, MarketKind, Venue};
 
@@ -920,31 +916,30 @@ pub(crate) const BINANCE_SPOT_BOOK_TICKER_WEIGHT: u32 = 2;
 #[cfg(test)]
 mod tests;
 
-/// How a print's `qty` becomes a quote-currency VALUE, decided per market by the requester and
-/// carried on the request for the band's sums.
+/// What one contract of a market's public trade route is worth, decided per market by the
+/// requester and applied by [`crate::units::to_coins`].
 ///
-/// Three trade routes report a CONTRACT count in `qty` (see the module doc), and the drawn
-/// prints never needed the multiplier — their scale is window-relative. The band's sums do: they
-/// are printed as absolute quote figures. The multiplier is the core's own `contract_size` for
-/// the market, read the way `feed/live/convert/orders.rs` and `market_quantity_unit` read it: an EMPTY
-/// quote beside a contract size other than one is a coin-margined contract worth that many
-/// dollars, anything else is a linear contract of that many coins (Gate's quanto contracts, OKX
-/// swaps). A contract route whose market the core has not described yet states no value at all.
+/// Three trade routes report a CONTRACT count in `qty` (see the module doc). Its worth is the
+/// core's own `contract_size` for the market, read the way `feed/live/convert/orders.rs` and
+/// `market_quantity_unit` read it: an EMPTY quote beside a contract size other than one is a
+/// coin-margined contract worth that many dollars, anything else is a linear contract of that
+/// many coins (Gate's quanto contracts, OKX swaps).
 ///
-/// The rule is not part of the worker's outcome key: a tick series remembered while the terms
-/// were unknown keeps its bars-only band on a reopen until the entry is evicted. A window is
+/// The rule is not part of the replay worker's outcome key: a tick series remembered while the
+/// terms were unknown keeps its bars-only band, and contracts for sizes, on a reopen until the entry is evicted. A window is
 /// opened from the Report on a connected core whose markets have arrived, so that is a corner the
 /// key is not widened for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TickValue {
-    /// `qty` is base currency: `value = price × qty`.
+    /// The route counts base currency, or the market has no such route.
     Base,
-    /// `qty` counts contracts each worth a fixed quote amount: `value = qty × usd`.
+    /// A contract is worth a fixed quote amount: `coins = qty × usd / price`.
     InverseContracts { usd_per_contract: f64 },
-    /// `qty` counts contracts of a fixed coin size: `value = price × qty × coins`.
-    LinearContracts { coins_per_contract: f64 },
-    /// `qty` counts contracts of a size this build does not know: no absolute value can be
-    /// stated, and the band takes the bars' turnover instead.
+    /// A contract is a fixed number of coins. `step` is the market's quantity step in coins, zero
+    /// when the core states none.
+    LinearContracts { coins_per_contract: f64, step: f64 },
+    /// The core has not described the contract: what the route printed cannot be turned into
+    /// coins.
     Unknown,
 }
 
@@ -961,38 +956,37 @@ pub const fn tick_qty_is_contracts(venue: Venue) -> bool {
     )
 }
 
-/// The value rule for one market's prints.
+/// The worth of one market's contracts.
 ///
 /// Args:
 ///     venue: The market's venue, which names the trade route.
-///     terms: The market's `(quote currency, contract_size)` as the core reports them, or `None`
-///         while the core has not described the market.
+///     terms: The market's `(quote currency, contract size, quantity step)` as the core reports
+///         them, or `None` while the core has not described the market.
 ///
 /// Returns:
-///     See [`TickValue`].
-///     An unlisted venue needs terms: positive non-unit sizes select contract valuation,
-///     exactly unit size selects base quantity; invalid or missing terms leave it unknown.
-pub fn tick_value(venue: Option<Venue>, terms: Option<(&str, f64)>) -> TickValue {
-    if venue.is_some_and(|venue| !tick_qty_is_contracts(venue)) {
+///     See [`TickValue`]. An unlisted venue has no route to count contracts, only a core's coins.
+pub fn tick_value(venue: Option<Venue>, terms: Option<(&str, f64, f64)>) -> TickValue {
+    if !venue.is_some_and(tick_qty_is_contracts) {
         return TickValue::Base;
     }
-    let Some((quote, contract_size)) = terms else {
+    let Some((quote, contract_size, step)) = terms else {
         return TickValue::Unknown;
     };
-    if venue.is_none() && contract_size == 1.0 {
-        return TickValue::Base;
-    }
     if !contract_size.is_finite() || contract_size <= 0.0 {
         return TickValue::Unknown;
     }
-    // The same pair `market_quantity_unit` reads, with the same line drawn: an empty quote alone
-    // is how a linear Hyperliquid market presents itself, so the size has to differ from one too.
-    match quote.trim().is_empty() && contract_size != 1.0 {
+    if contract_size == 1.0 {
+        return TickValue::Base;
+    }
+    // The same pair `market_quantity_unit` reads: an empty quote alone is how a linear
+    // Hyperliquid market presents itself, and its size of one is already answered above.
+    match quote.trim().is_empty() {
         true => TickValue::InverseContracts {
             usd_per_contract: contract_size,
         },
         false => TickValue::LinearContracts {
             coins_per_contract: contract_size,
+            step,
         },
     }
 }

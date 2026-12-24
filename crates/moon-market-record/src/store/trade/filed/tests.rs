@@ -11,7 +11,7 @@ fn station_coverage_survives_local_writes_only_until_the_reader_advances() {
     let station = ("test-ex:source".to_string(), "XALPHA".to_string());
     let other = ("test-ex:other".to_string(), station.1.clone());
     let start = filed_since(u64::MAX).0;
-    cache.insert_from_station(&station.0, &station.1, 0, 9, vec![]);
+    cache.insert_from_station(&station.0, &station.1, 0, 9, vec![], None);
     cache.sync(Duration::from_secs(5)).unwrap();
     assert!(station_filing_revision() > start);
     assert!(station_filing_revision() >= market_revision(&station));
@@ -25,7 +25,7 @@ fn station_coverage_survives_local_writes_only_until_the_reader_advances() {
     assert!(!changes.station.contains(&other));
 
     // Both spans are already complete, so this import commits no new coverage.
-    cache.insert_from_station(&station.0, &station.1, 0, 19, vec![]);
+    cache.insert_from_station(&station.0, &station.1, 0, 19, vec![], None);
     cache.sync(Duration::from_secs(5)).unwrap();
     let unchanged = filing_changes_since(changes.revision);
     assert!(!unchanged.markets.contains(&station));
@@ -55,6 +55,7 @@ fn station_batch_reports_only_committed_markets() {
         to_ms: 9,
         ticks: vec![],
         source: TileSource::Station,
+        station: true,
     };
     let start = filed_since(u64::MAX).0;
     let mut held = 0;

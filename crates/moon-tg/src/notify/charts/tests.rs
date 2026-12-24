@@ -64,6 +64,7 @@ fn unlisted_tape_draws_a_deal_picture() {
         close_ms: 150_000,
         settled: true,
         covered: vec![(90_000, 153_000)],
+        sized: true,
         ticks: vec![
             Tick {
                 time_ms: 100_000.0,
@@ -358,6 +359,7 @@ fn tape_of(prints: &[f64], covered: Vec<(i64, i64)>, settled: bool) -> TradeTape
         close_ms: 150_000,
         settled,
         covered,
+        sized: true,
         ticks: prints
             .iter()
             .map(|&time_ms| Tick {

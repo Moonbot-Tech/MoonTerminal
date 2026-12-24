@@ -1,9 +1,16 @@
 use super::*;
+use crate::store::tiles::TileSource;
 
 /// An unanswered cache read must yield Busy even when the live recorder has prints.
 #[test]
 fn a_busy_store_does_not_consult_the_buffer() {
-    let result = read_window(1000, 2000, || None, || panic!("buffer read after Busy"));
+    let result = read_window(
+        1000,
+        2000,
+        TickValue::Base,
+        || None,
+        || panic!("buffer read after Busy"),
+    );
     assert!(matches!(result, Err(TapeMiss::Busy)));
 }
 
@@ -13,6 +20,7 @@ fn an_inverted_window_does_not_read_tape() {
     let span = read_window(
         2000,
         1000,
+        TickValue::Base,
         || panic!("store read for an inverted window"),
         || panic!("buffer read for an inverted window"),
     )
@@ -20,6 +28,55 @@ fn an_inverted_window_does_not_read_tape() {
     assert!(span.ticks.is_empty());
     assert!(span.covered.is_empty());
     assert!(span.settled);
+}
+
+/// What catch-up fetched in contracts reads in coins beside the recording it completes; with the
+/// contract's size unknown the prints stay and the window says its sizes are not coins.
+#[test]
+fn a_window_reads_fetched_and_recorded_prints_in_coins() {
+    let print = |time_ms: f64, qty: f32| Tick {
+        time_ms,
+        price: 1.0,
+        qty,
+        side: moon_tape_model::tape::Side::Buy,
+    };
+    let span = |from_ms: i64, qty: f32, source: TileSource| StoredSpan {
+        from_ms,
+        to_ms: from_ms + 999,
+        ticks: vec![print(from_ms as f64, qty)],
+        source,
+    };
+    let read = |value: TickValue| {
+        read_window(
+            1000,
+            3999,
+            value,
+            || {
+                Some(vec![
+                    span(1000, 3.0, TileSource::Venue),
+                    span(2000, 300.0, TileSource::Core),
+                ])
+            },
+            || {
+                Some(Buffered {
+                    ticks: vec![print(3000.0, 300.0)],
+                    covered: Coverage::one((3000, 3999)),
+                    alive_ms: None,
+                    wants_pair: false,
+                })
+            },
+        )
+        .unwrap()
+    };
+    let known = read(TickValue::LinearContracts {
+        coins_per_contract: 100.0,
+        step: 100.0,
+    });
+    assert!(known.sized);
+    assert!(known.ticks.iter().all(|t| t.qty == 300.0));
+    let unknown = read(TickValue::Unknown);
+    assert!(!unknown.sized);
+    assert_eq!(unknown.ticks.len(), 3);
 }
 
 fn key() -> Key {

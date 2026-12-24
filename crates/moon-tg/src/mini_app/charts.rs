@@ -14,7 +14,7 @@ use moon_core::config::telegram_access::TelegramReportAccess;
 use moon_core::db::CoreNames;
 use moon_core::feed::{OrderRow, Side, Tick};
 use moon_core::market::MarketDataSource;
-use moon_core::market::trade_replay::venue_caps::TickValue;
+use moon_core::market::trade_replay::units::clear_sizes;
 use moon_core::market::trade_replay::worker::TradeReplayRequest;
 use moon_core::market::trade_replay::{
     Coverage, ReplayIntent, ReplayWindow, TickStatus, TickThinning, TradeReplayEmpty,
@@ -299,10 +299,12 @@ fn read_trade(
         dto.state = ChartStateDto::NoTape;
         return (dto, "window");
     }
+    let contracts = source.clone();
     let recorder = tape_recorder::trade_tape(
         recorder_id(&trade),
         300_000,
         300_000,
+        move |market| contracts.replay_tick_value(trade.core_uid, market),
         remaining(deadline, Duration::from_millis(1500)),
     );
     // A busy recorder answers neither question in time; asking twice only burns the budget.
@@ -312,21 +314,19 @@ fn read_trade(
     if let Ok(tape) = recorder
         && !tape.ticks.is_empty()
         && covers_trade(&tape.covered, open, close)
-    {
-        let value = source.replay_tick_value(trade.core_uid, &tape.market);
-        if let Some(answer) = stored_trade(
+        && let Some(answer) = stored_trade(
             &trade,
             &exchange,
-            value,
             Ok(tape_recorder::RecorderSpan {
                 ticks: tape.ticks,
                 settled: tape.settled,
                 covered: tape.covered,
+                sized: tape.sized,
             }),
             || None,
-        ) {
-            return answer;
-        }
+        )
+    {
+        return answer;
     }
     let now = moon_core::util::now_unix_ms_i64();
     // The core is not connected yet (a restart) or its catalog is not loaded: both recover on
@@ -350,17 +350,19 @@ fn read_trade(
             &market,
             from,
             to,
+            tick_value,
             remaining(deadline, Duration::from_millis(1000)),
         )
     } else {
         Err(tape_recorder::TapeMiss::Busy)
     };
-    if let Some(answer) = stored_trade(&trade, &exchange, tick_value, recorder, || {
+    if let Some(answer) = stored_trade(&trade, &exchange, recorder, || {
         let (reply, answer) = mpsc::channel();
         trade_replay::query_held(trade_replay::TickQuery {
             exchange_key: address.exchange_key.clone(),
             market: market.clone(),
             spans: Coverage::one((from, to)),
+            tick_value,
             reply,
         });
         answer
@@ -424,7 +426,7 @@ fn read_trade(
     let age = job.at.elapsed();
     drop(jobs);
     let (state, retry_at) = replay_state(outcome.as_ref());
-    if let Some(TradeReplayOutcome::Ready(series)) = outcome
+    if let Some(TradeReplayOutcome::Ready(mut series)) = outcome
         && state == ChartStateDto::Ok
     {
         let origin = if series.source == TradeReplaySource::CoreTicks {
@@ -432,6 +434,11 @@ fn read_trade(
         } else {
             "exchange"
         };
+        // Prints without a turnover: some of them count contracts nobody described, and the page
+        // would sum them.
+        if series.side_slots.is_empty() {
+            clear_sizes(&mut series.ticks);
+        }
         let dto = trade_ok(
             dto,
             &trade,
@@ -460,24 +467,27 @@ fn read_trade(
 pub(super) fn stored_trade(
     trade: &MiniTrade,
     exchange: &str,
-    value: TickValue,
     recorder: Result<tape_recorder::RecorderSpan, tape_recorder::TapeMiss>,
     terminal: impl FnOnce() -> Option<trade_replay::TickAnswer>,
 ) -> Option<(TradeTicksDto, &'static str)> {
     let dto = trade_base(trade);
-    let (ticks, stage) = if let Ok(span) = recorder
+    let (mut ticks, sized, stage) = if let Ok(span) = recorder
         && !span.ticks.is_empty()
         && covers_trade(&span.covered, dto.open_ms, dto.close_ms)
     {
-        (span.ticks, "recorder")
+        (span.ticks, span.sized, "recorder")
     } else {
         let held = terminal()?;
         if held.ticks.is_empty() || !held.covered.contains((dto.open_ms, dto.close_ms)) {
             return None;
         }
-        (held.ticks, "terminal")
+        (held.ticks, held.sized, "terminal")
     };
-    let slots = quote_slots(&ticks, value);
+    // Prints whose contracts nobody described state no turnover, here or on the page.
+    if !sized {
+        clear_sizes(&mut ticks);
+    }
+    let slots = quote_slots(&ticks);
     Some((
         trade_ok(
             dto,
@@ -600,9 +610,9 @@ pub(super) fn covers_trade(covered: &[(i64, i64)], open: i64, close: i64) -> boo
         .any(|&(from, to)| from <= open && to >= close)
 }
 
-/// Sum raw quote turnover before thinning, using replay's contract terms and bucket clock.
-pub(super) fn quote_slots(ticks: &[Tick], value: TickValue) -> Vec<(i64, f64, f64)> {
-    side_slots_of_ticks(ticks, value)
+/// Sum raw quote turnover before thinning, on replay's bucket clock.
+pub(super) fn quote_slots(ticks: &[Tick]) -> Vec<(i64, f64, f64)> {
+    side_slots_of_ticks(ticks)
         .into_iter()
         .map(|slot| (slot.id.saturating_mul(SIDE_BUCKET_MS), slot.buy, slot.sell))
         .collect()
@@ -1812,14 +1822,18 @@ fn read_market_span(
             used = "recorder";
             let address = source.replay_address(core).ok()?;
             watch(&address.exchange_key, market, now.saturating_add(30_000));
-            let span = tape_recorder::market_tape(
+            let mut span = tape_recorder::market_tape(
                 &address.exchange_key,
                 market,
                 from,
                 now,
+                source.replay_tick_value(core, market),
                 Duration::from_millis(1500),
             )
             .ok()?;
+            if !span.sized {
+                clear_sizes(&mut span.ticks);
+            }
             covered = span.covered.last().map(|&(start, _)| start);
             let start = recorder_start(since, &span.covered, from);
             let mut delta = recorder_delta(span.ticks, start, now, limit);

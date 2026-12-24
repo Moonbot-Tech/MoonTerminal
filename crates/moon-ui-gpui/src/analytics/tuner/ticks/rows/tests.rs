@@ -25,6 +25,7 @@ fn known_routeless_offers_keep_the_original_rule() {
                 exchange_key: "synthetic".into(),
                 market: "XALPHA".into(),
                 btc_market: None,
+                tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
             })),
             ticks: None,
             entry_line: None,
@@ -54,6 +55,7 @@ fn unlisted_manual_fetch_includes_recent_empty_and_short_tail_rows() {
             exchange_key: moon_core::fixture::unlisted::EXCHANGE_KEY.into(),
             market: "XALPHA".into(),
             btc_market: None,
+            tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
         })),
         ticks: None,
         entry_line: None,
@@ -90,6 +92,7 @@ fn unpublished_rows_are_offered_by_reload_and_marked_fetching() {
         exchange_key: "UNIT_01".into(),
         market: "XALPHAUSDT".into(),
         btc_market: None,
+        tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
     }));
     row.tape = TapeStatus::Refused(TickStatus::ArchivePending {
         retry_at_ms: 216_000_000,
@@ -133,6 +136,7 @@ fn covered_short_tails_are_fetchable_only_while_a_source_can_extend_them() {
             exchange_key: "EX-XX".into(),
             market: "XALPHAUSDT".into(),
             btc_market: None,
+            tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
         })),
         ticks: None,
         entry_line: None,
@@ -517,6 +521,7 @@ fn population_cache_tracks_retention_edges_and_clock_reversal() {
         exchange_key: "EX-XX".into(),
         market: "XALPHA".into(),
         btc_market: None,
+        tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
     }));
     row.held = Some((30_000, 30_000));
     let edge = row.deal.close_ms + 30_000 + moon_core::market::CORE_ARCHIVE_RETENTION_MS;
@@ -540,6 +545,7 @@ fn short_tail_cache_expires_at_the_core_retention_edge() {
         exchange_key: "EX-XX".into(),
         market: "XALPHA".into(),
         btc_market: None,
+        tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
     }));
     row.held = Some((30_000, 30_000));
     let edge = row.deal.close_ms + 30_000 + 48 * 3_600_000;
@@ -1301,6 +1307,7 @@ fn heavy_rows(n: usize) -> Vec<DealRow> {
                 exchange_key: "EX-XX".into(),
                 market: "XALPHAUSDT".into(),
                 btc_market: None,
+                tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
             })
         })
         .collect();
