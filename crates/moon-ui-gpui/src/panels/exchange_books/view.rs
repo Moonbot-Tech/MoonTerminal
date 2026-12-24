@@ -18,6 +18,7 @@ use rust_i18n::t;
 use super::adapter::{BookColumn, BookState, BooksViewModel, Feedback, Grid, RowBinding};
 use super::columns::{Exclusion, Listing, PanelState};
 use super::grid::GridRow;
+use super::pointer::Rows;
 use crate::design;
 use crate::display_text::flatten_lines;
 use crate::panels::common::text_tooltip;
@@ -576,19 +577,27 @@ fn depth_cell(
         })
 }
 
-/// Say on one line why there is no depth to draw.
-fn empty_book(column: &BookColumn, cx: &App) -> Div {
-    let core = column.selected.core;
-    let state = column.state();
-    let absent =
-        state != BookState::Offline && matches!(column.selected.listing, Listing::NotListed);
-    let label = match state {
-        _ if absent => t!("exchange_books.unlisted"),
+/// The coin is missing from a connected exchange.
+fn absent(column: &BookColumn) -> bool {
+    column.state() != BookState::Offline && matches!(column.selected.listing, Listing::NotListed)
+}
+
+/// Name what a book without usable rows waits for.
+fn state_text(column: &BookColumn) -> Cow<'static, str> {
+    match column.state() {
+        _ if absent(column) => t!("exchange_books.unlisted"),
         BookState::Offline | BookState::Quiet => frozen_text(column),
         BookState::Empty => t!("exchange_books.no_orders"),
         // A live book without a price grid is waiting for the chart's price.
         BookState::Loading | BookState::Live => t!("exchange_books.loading"),
-    };
+    }
+}
+
+/// Say on one line why there is no depth to draw.
+fn empty_book(column: &BookColumn, cx: &App) -> Div {
+    let core = column.selected.core;
+    let absent = absent(column);
+    let label = state_text(column);
     rows()
         .items_center()
         .text_center()
@@ -617,6 +626,7 @@ fn book(
     viewport_height: Pixels,
     press: impl Fn(&RowBinding, &MouseDownEvent, &mut Window, &mut App) + Clone + 'static,
     pick: impl Fn(CoreId, &ClickEvent, &mut Window, &mut App) + 'static,
+    aim: impl FnOnce(Box<dyn Fn(Pixels) -> Option<RowBinding>>),
     cx: &App,
 ) -> Div {
     let core = column.selected.core;
@@ -663,6 +673,10 @@ fn book(
         let whole = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let painted = whole.clone();
         let depth = model.depth_theme.is_some();
+        let drawn: Vec<&GridRow> = visible
+            .iter()
+            .filter(|row| depth || grid.full_row(row.price_ticks))
+            .collect();
         let continuous = grid.band.filter(|_| depth);
         let body = body.when(continuous.is_none(), |body| {
             body.on_children_prepainted(move |mut rows, window, _| {
@@ -670,19 +684,20 @@ fn book(
                 if depth && !rows.is_empty() {
                     rows.remove(0); // Full-height canvas, never a row.
                 }
-                rows.retain(|row| row.top() >= clip.top() && row.bottom() <= clip.bottom());
-                *painted.borrow_mut() = rows;
+                *painted.borrow_mut() = rows
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, row)| row.top() >= clip.top() && row.bottom() <= clip.bottom())
+                    .collect();
             })
         });
-        let press = move |binding: &RowBinding,
-                          event: &MouseDownEvent,
-                          window: &mut Window,
-                          cx: &mut App| {
+        // A click and a key take a row only while the whole of it is on screen.
+        let on_screen = whole.clone();
+        let certified = std::rc::Rc::new(move |binding: &RowBinding, y: Pixels| {
             let Some(clip) = identity.get() else {
-                return;
+                return false;
             };
-            let y = event.position.y;
-            let visible = if let Some(band) = continuous {
+            if let Some(band) = continuous {
                 // Continuous depth trades native ticks even at a coarser ladder zoom.
                 let center = band
                     .axis
@@ -691,12 +706,33 @@ fn book(
                 center - half >= band.axis.top.max(f32::from(clip.top()) * band.scale)
                     && center + half <= band.axis.bottom.min(f32::from(clip.bottom()) * band.scale)
             } else {
-                whole
+                on_screen
                     .borrow()
                     .iter()
-                    .any(|row| y >= row.top() && y < row.bottom())
+                    .any(|(_, row): &(usize, Bounds<Pixels>)| y >= row.top() && y < row.bottom())
+            }
+        });
+        let bindings: Vec<_> = drawn.iter().map(|row| column.bind(row)).collect();
+        let native = continuous.zip(column.depth_binding());
+        let check = certified.clone();
+        aim(Box::new(move |y| {
+            let binding = if continuous.is_some() {
+                let (band, target) = native.as_ref()?;
+                RowBinding::at_y(target, *band, f32::from(y))?
+            } else {
+                let whole = whole.borrow();
+                let (index, _) = whole
+                    .iter()
+                    .find(|(_, row)| y >= row.top() && y < row.bottom())?;
+                bindings.get(*index)?.clone()?
             };
-            if visible {
+            check(&binding, y).then_some(binding)
+        }));
+        let press = move |binding: &RowBinding,
+                          event: &MouseDownEvent,
+                          window: &mut Window,
+                          cx: &mut App| {
+            if certified(binding, event.position.y) {
                 press(binding, event, window, cx);
             }
         };
@@ -716,7 +752,7 @@ fn book(
                         })
                 })
             } else {
-                body.children(visible.iter().map(|row| {
+                body.children(drawn.iter().map(|row| {
                     let press = press.clone();
                     let line = cell(cx)
                         .debug_selector(|| format!("books-depth-row-{core}-{}", row.price_ticks))
@@ -730,28 +766,23 @@ fn book(
                 }))
             }
         } else {
-            body.children(
-                visible
-                    .iter()
-                    .filter(|row| grid.full_row(row.price_ticks))
-                    .map(|row| {
-                        let line = depth_cell(
-                            column,
-                            row,
-                            &instrument.chart.quote,
-                            peak,
-                            mid,
-                            press.clone(),
-                            cx,
-                        );
-                        price_on_hover(
-                            place(line, grid, row.price_ticks),
-                            grid,
-                            row.price_ticks,
-                            core,
-                        )
-                    }),
-            )
+            body.children(drawn.iter().map(|row| {
+                let line = depth_cell(
+                    column,
+                    row,
+                    &instrument.chart.quote,
+                    peak,
+                    mid,
+                    press.clone(),
+                    cx,
+                );
+                price_on_hover(
+                    place(line, grid, row.price_ticks),
+                    grid,
+                    row.price_ticks,
+                    core,
+                )
+            }))
         }
     } else {
         empty_book(column, cx)
@@ -805,6 +836,36 @@ fn visible_book(scroll: &ScrollHandle, index: usize, x: Pixels, scale: f32) -> b
         && x < right
 }
 
+/// Say why a trading key over this panel has no row to take its price from.
+pub(super) fn refusal(
+    model: &BooksViewModel,
+    scroll: &ScrollHandle,
+    position: Point<Pixels>,
+) -> String {
+    if let Some((title, _)) = empty_message(model) {
+        return title.into_owned();
+    }
+    let x = position.x - scroll.offset().x;
+    let column = scroll
+        .bounds()
+        .contains(&position)
+        .then(|| {
+            model.visible().enumerate().find_map(|(index, column)| {
+                let book = scroll.bounds_for_item(index)?;
+                (x >= book.left() && x < book.right()).then_some(column)
+            })
+        })
+        .flatten();
+    let reason = match column {
+        Some(column) if column.view_only() => t!("exchange_books.view_only"),
+        Some(column) if column.feedback.locked() => t!("exchange_books.placing"),
+        Some(column) if column.rows.is_empty() || column.frozen() => state_text(column),
+        _ => return t!("exchange_books.no_row").into_owned(),
+    };
+    let venue = column.map(|column| caption::venue_label(&column.venue, &market_kind));
+    format!("{}: {reason}", venue.unwrap_or_default())
+}
+
 /// The localized title and optional remedy displayed as a single empty state.
 type EmptyMessage = (Cow<'static, str>, Option<Cow<'static, str>>);
 
@@ -833,6 +894,7 @@ pub(super) fn empty_message(model: &BooksViewModel) -> Option<EmptyMessage> {
 pub(super) fn books(
     model: &BooksViewModel,
     strip: (&ScrollHandle, f32, bool),
+    rows: &Rows,
     press: impl Fn(&RowBinding, &MouseDownEvent, &mut Window, &mut App) + Clone + 'static,
     pick: impl Fn(CoreId, &ClickEvent, &mut Window, &mut App) + Clone + 'static,
     connect: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -840,6 +902,7 @@ pub(super) fn books(
     cx: &mut App,
 ) -> Div {
     let (scroll, width, detached) = strip;
+    rows.clear();
     let p = MoonPalette::active(cx);
     let root = h_flex()
         .debug_selector(|| "books-root".into())
@@ -872,6 +935,7 @@ pub(super) fn books(
             .track_scroll(scroll)
             .children(model.visible().enumerate().map(|(index, column)| {
                 let scroll = scroll.clone();
+                let shown = scroll.clone();
                 let press = press.clone();
                 book(
                     column,
@@ -885,6 +949,13 @@ pub(super) fn books(
                         }
                     },
                     pick.clone(),
+                    |row| {
+                        rows.push(move |at, scale| {
+                            visible_book(&shown, index, at.x, scale)
+                                .then(|| row(at.y))
+                                .flatten()
+                        });
+                    },
                     cx,
                 )
             }))

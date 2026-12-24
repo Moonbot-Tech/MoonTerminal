@@ -652,6 +652,7 @@ impl DetachedChartHost {
                 matches!(action, HotkeyAction::NewShort),
                 target,
                 &self.group,
+                window,
                 cx,
             ),
             other => {

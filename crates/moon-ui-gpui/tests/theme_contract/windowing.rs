@@ -1095,6 +1095,10 @@ fn every_window_root_restores_focus_when_nothing_holds_it() {
             "analytics/profit_monitor/render.rs",
         ),
         ("report panel and its own window", "panels/report/render.rs"),
+        (
+            "detached panel window, for the exchange books",
+            "window/detached.rs",
+        ),
     ] {
         let raw = read_src(path);
         let src = code_only(&raw);

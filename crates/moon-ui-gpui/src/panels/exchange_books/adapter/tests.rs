@@ -55,6 +55,13 @@ impl BookColumn {
     }
 }
 
+impl OrderTarget {
+    /// The amount the trader saw, as the order dispatch would check it.
+    pub(in crate::panels::exchange_books) fn size_fixture(&self) -> Option<f64> {
+        self.size
+    }
+}
+
 /// Two venues with distinct canonical keys on each consumer expose accidental market reuse.
 fn model(chart: CoreId, coin: &str, pick: Option<CoreId>) -> BooksViewModel {
     let venue = venue_key(&CoreVenue::from_id(ExchangeId::new(2)));

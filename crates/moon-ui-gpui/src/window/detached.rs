@@ -378,6 +378,8 @@ pub struct DetachedWindow {
     /// Linux native close messages and MoonUI's client-drawn frame both consult the same policy.
     /// Forced removal and owner teardown skip it, preserving the detached specification.
     user_close: std::rc::Rc<std::cell::Cell<bool>>,
+    /// Window-root focus, used only by the exchange books: the one panel here that takes hotkeys.
+    focus: FocusHandle,
 }
 
 impl DetachedWindow {
@@ -394,7 +396,7 @@ impl DetachedWindow {
     ///
     /// Returns:
     ///     Fully initialized host that repins only while it still owns its registry entry.
-    fn new(
+    pub(crate) fn new(
         backend: Entity<Backend>,
         group: String,
         panel: String,
@@ -468,6 +470,7 @@ impl DetachedWindow {
             window_id,
             widths_reset,
             user_close,
+            focus: cx.focus_handle(),
         }
     }
 
@@ -592,6 +595,14 @@ impl Render for DetachedWindow {
             .clone()
             .downcast::<crate::panels::BtcMiniPanel>()
             .ok();
+        let books = self
+            .content
+            .clone()
+            .downcast::<crate::panels::ExchangeBooksPanel>()
+            .ok();
+        if books.is_some() {
+            crate::hotkeys::restore_root_focus(&self.focus, window, cx);
+        }
         let title = if mini.is_some() {
             self.group.clone()
         } else {
@@ -658,6 +669,11 @@ impl Render for DetachedWindow {
             )
             // The window-level activity hook, installed when this is painted.
             .child(activity_hook)
+            // Last, so that nothing in the title hides the window from the pointer.
+            .when_some(books, |root, panel| {
+                let root = root.track_focus(&self.focus);
+                crate::panels::ExchangeBooksPanel::own_window_keys(&panel, root, cx)
+            })
     }
 }
 

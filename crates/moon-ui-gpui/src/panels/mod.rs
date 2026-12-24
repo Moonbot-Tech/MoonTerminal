@@ -89,6 +89,7 @@ pub(crate) use detects::{
     newest_per_market as detect_newest_per_market,
 };
 pub use exchange_books::ExchangeBooksPanel;
+pub(crate) use exchange_books::place_in_hovered_book;
 pub use log::LogPanel;
 pub use news::NewsView;
 pub(crate) use news::{coin_news, coin_news_sig, news_row};

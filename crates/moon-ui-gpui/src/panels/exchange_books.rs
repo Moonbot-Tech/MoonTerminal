@@ -28,9 +28,12 @@ mod lifecycle;
 mod menu;
 mod panel;
 mod picker;
+mod pointer;
 mod strip;
 mod venues;
 mod view;
+
+pub(crate) use pointer::place_in_hovered_book;
 
 #[cfg(test)]
 mod tests;
@@ -106,6 +109,12 @@ pub struct ExchangeBooksPanel {
     dock: Option<WeakEntity<DockArea>>,
     scroll: ScrollHandle,
     menu: Entity<menu::Menu>,
+    picker: Option<picker::Opened>,
+    /// What a trading key finds under the pointer.
+    areas: pointer::Areas,
+    rows: pointer::Rows,
+    /// Lone-modifier bindings in the panel's own window.
+    modifier_watch: moon_ui::MoonHotkeyModifierWatch,
     kind: Entity<Option<BookKind>>,
     width: f32,
     band: Option<alignment::Band>,
@@ -121,6 +130,8 @@ pub struct ExchangeBooksPanel {
     started: Instant,
     catalog_dirty: bool,
     market_dirty: bool,
+    #[cfg(test)]
+    bench: Option<tests::keys::Bench>,
 }
 
 impl ExchangeBooksPanel {
@@ -132,7 +143,7 @@ impl ExchangeBooksPanel {
         backend: Entity<Backend>,
         group: String,
         info: Option<&moon_ui::PanelInfo>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let b = backend.read(cx);
@@ -148,6 +159,13 @@ impl ExchangeBooksPanel {
         cx.observe(&kind, |this, _, cx| this.style_changed(cx))
             .detach();
         let mut panel = Self::reader(backend.downgrade(), group, kind, cx);
+        // The modifier state a returning window is told again is not a press.
+        cx.observe_window_activation(window, |this, window, _| {
+            if !window.is_window_active() {
+                this.modifier_watch.forget();
+            }
+        })
+        .detach();
         cx.subscribe(&panel.menu, |this, _, edit: &venues::Edit, cx| {
             let _ = this.backend.update(cx, |b, _| {
                 let prefs = b
@@ -235,6 +253,12 @@ impl ExchangeBooksPanel {
                 .update(cx, |b, _| this.ledger.sync(b, Default::default()));
         })
         .detach();
+        let this = cx.weak_entity();
+        let _ = backend.update(cx, |b, _| {
+            b.book_panels.retain(|panel| panel.upgrade().is_some());
+            b.book_panels.push(this);
+        });
+        let areas = pointer::Areas::default();
         Self {
             backend,
             group,
@@ -242,7 +266,15 @@ impl ExchangeBooksPanel {
             focus: cx.focus_handle(),
             dock: None,
             scroll: ScrollHandle::new(),
-            menu: cx.new(|cx| menu::Menu::new(cx)),
+            menu: cx.new(|cx| {
+                let mut menu = menu::Menu::new(cx);
+                menu.areas = areas.clone();
+                menu
+            }),
+            picker: None,
+            areas,
+            rows: Default::default(),
+            modifier_watch: Default::default(),
             kind,
             width: 0.,
             band: None,
@@ -258,6 +290,8 @@ impl ExchangeBooksPanel {
             started: Instant::now(),
             catalog_dirty: true,
             market_dirty: true,
+            #[cfg(test)]
+            bench: None,
         }
     }
 }
