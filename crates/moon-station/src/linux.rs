@@ -6,10 +6,11 @@
 //! it to the helper, which refuses it once the state moved on.
 
 use std::path::Path;
-use std::time::{Duration, SystemTime};
 
 use moon_core::station_api::linux::LinuxUpdate;
 use moon_tg::UpdateRefusal;
+
+use crate::release::waiting_request_refusal;
 
 /// The helper's published state, in the data root.
 const STATE: &str = "linux-update.state";
@@ -19,8 +20,6 @@ const REQUEST: &str = "linux-update.request";
 /// installs it puts it there.
 const REQUEST_PATH_ENABLED: &str =
     "/etc/systemd/system/paths.target.wants/moon-station-linux-request.path";
-/// A request older than this was never taken: the path unit that takes it at once has stopped.
-const STALE_REQUEST: Duration = Duration::from_secs(15 * 60);
 
 /// The packages' state as the helper last published it; `None` before it published anything
 /// (a helper older than it), or where it cannot be read.
@@ -58,15 +57,7 @@ fn request_file(data_root: &Path, revision: u64) -> Result<(), UpdateRefusal> {
             Ok(())
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let age = std::fs::metadata(&path)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|at| SystemTime::now().duration_since(at).ok());
-            // The path unit takes the file at once: one this old was never taken.
-            match age.is_some_and(|age| age >= STALE_REQUEST) {
-                true => Err(UpdateRefusal::RequestStale),
-                false => Err(UpdateRefusal::AlreadyRunning),
-            }
+            Err(waiting_request_refusal(&path))
         }
         Err(e) => Err(UpdateRefusal::WriteFailed(format!(
             "{}: {e}",
