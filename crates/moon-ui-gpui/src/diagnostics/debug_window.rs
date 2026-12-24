@@ -32,6 +32,7 @@ struct DebugPerfWindow {
 
 #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
 struct DebugChartHost {
+    backend: Entity<Backend>,
     panel: Entity<ChartPanel>,
     title: String,
     focus: FocusHandle,
@@ -39,8 +40,14 @@ struct DebugChartHost {
 
 #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
 impl DebugChartHost {
-    fn new(panel: Entity<ChartPanel>, title: String, cx: &mut Context<Self>) -> Self {
+    fn new(
+        backend: Entity<Backend>,
+        panel: Entity<ChartPanel>,
+        title: String,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
+            backend,
             panel,
             title,
             focus: cx.focus_handle(),
@@ -114,6 +121,7 @@ impl Render for DebugChartHost {
                     .overflow_hidden()
                     .child(self.panel.clone()),
             )
+            .child(crate::panels::chart::watch_presses(&self.backend))
     }
 }
 
@@ -602,7 +610,7 @@ pub(crate) fn spawn_debug_chart_windows(cx: &mut App, backend: Entity<Backend>) 
             windowing::configure_chart_clear_color(window, cx);
             let panel = cx.new(|cx| {
                 ChartPanel::new(
-                    backend_for_panel,
+                    backend_for_panel.clone(),
                     Some((core, market)),
                     epoch,
                     theme,
@@ -610,7 +618,7 @@ pub(crate) fn spawn_debug_chart_windows(cx: &mut App, backend: Entity<Backend>) 
                     cx,
                 )
             });
-            let host = cx.new(|cx| DebugChartHost::new(panel, title, cx));
+            let host = cx.new(|cx| DebugChartHost::new(backend_for_panel, panel, title, cx));
             cx.new(|cx| {
                 windowing::frame(
                     Root::new(host, window, cx).background_policy(MoonBackgroundPolicy::NoFill),

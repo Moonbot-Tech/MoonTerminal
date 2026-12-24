@@ -20,6 +20,7 @@ use moon_core::config::presets::{
 pub(crate) use fit::DockFit;
 pub(super) use migration::migrate_group;
 pub(crate) use migration::{boot_state, seed_charts, seed_detached, seed_policies};
+pub(crate) use slots::remember_book;
 pub(crate) use topology::{auto_fingerprint, fingerprint};
 
 use super::Shell;
@@ -103,39 +104,6 @@ pub(super) fn factory(mode: PresetMode, id: &PresetId) -> Sections {
         .collect()
 }
 
-/// The Manual layout this group's preset was last remembered with, or its definition.
-fn manual_reference(state: &PresetState, group: &str) -> Option<PresetTopology> {
-    let mode = PresetMode::Manual;
-    let id = state.active(group, mode);
-    let mut sections = state.resolved(group, &id, |id| factory(mode, id));
-    serde_json::from_value(sections.remove("manual_dock")?).ok()
-}
-
-/// Remember the dock just before a panel leaves it for a window of its own. Every later capture
-/// reads the panel's slot from here, after a restart too.
-pub(super) fn remember_dock(state: &mut PresetState, group: &str, dock: serde_json::Value) {
-    let id = state.active(group, PresetMode::Manual);
-    state.remember(group, &id, Sections::from([("manual_dock".into(), dock)]));
-}
-
-/// Record the book style picked in the panel's own window as an edit of the active preset, as
-/// the same pick in the dock is. Returns whether anything changed.
-pub(crate) fn remember_book(
-    state: &mut PresetState,
-    group: &str,
-    kind: Option<moon_core::config::BookKind>,
-) -> bool {
-    let Some(mut tree) = manual_reference(state, group) else {
-        return false;
-    };
-    if tree.exchange_books == kind || !tree.panel_names().iter().any(|n| n == "ExchangeBooks") {
-        return false;
-    }
-    tree.exchange_books = kind;
-    remember_dock(state, group, serde_json::json!(tree));
-    true
-}
-
 /// Drop the edits of the active preset's layout and return the layout itself, `None` when the
 /// preset does not describe one.
 pub(super) fn reset_dock(
@@ -213,7 +181,7 @@ impl PresetCx<'_, '_> {
         let mut tree = topology::snapshot(&dump, extent, state, group, mode, detached, fit);
         if mode == PresetMode::Manual
             && !detached.is_empty()
-            && let Some(reference) = manual_reference(state, group)
+            && let Some(reference) = slots::manual_reference(state, group)
         {
             tree = slots::keep(tree, reference, detached, extent);
         }
@@ -528,82 +496,6 @@ impl Shell {
         self.applied_workspace_mode == WorkspaceMode::Classic
             && b.presets_writable
             && b.presets.groups.contains_key(&self.group)
-    }
-
-    /// Record the dock while the panel about to be detached still stands in it.
-    pub(super) fn remember_before_detach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.manual_preset(cx) {
-            return;
-        }
-        let mode = PresetMode::Manual;
-        let Some(dock) = self.lease(mode, window, cx).capture_live_dock(mode) else {
-            return;
-        };
-        self.backend.update(cx, |b, _| {
-            remember_dock(&mut b.presets, &self.group, dock);
-            b.presets_dirty = true;
-        });
-    }
-
-    /// Return a detached panel to its slot in the active preset.
-    ///
-    /// Returns:
-    ///     `false`, leaving the dock alone, when the preset has no place for the panel.
-    pub(super) fn redock_in_preset(
-        &mut self,
-        name: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.manual_preset(cx) {
-            return false;
-        }
-        let mode = PresetMode::Manual;
-        let detached = self.preset_detached(cx);
-        let ctx = self.lease(mode, window, cx);
-        let extent = ctx.extent();
-        let Some(tree) = ctx
-            .capture_live_dock(mode)
-            .and_then(|dock| serde_json::from_value::<PresetTopology>(dock).ok())
-            .filter(|tree| tree.panel_names().iter().any(|own| own == name))
-        else {
-            return false;
-        };
-        let group = self.group.clone();
-        let Some(panel) =
-            crate::window::detached::build_panel(name, &group, &self.backend, window, cx)
-        else {
-            return false;
-        };
-        let before = self.backend.read(cx).manual_fits.get(&group).cloned();
-        let book = tree.clone();
-        let hidden = &mut self.preset_hidden;
-        let fit = self.dock.update(cx, |dock, app| {
-            sections::manual_dock::redock(
-                dock,
-                app,
-                window,
-                tree,
-                panel,
-                &detached,
-                extent,
-                hidden,
-                &before.unwrap_or_default(),
-                |name| crate::persistence::dock_persist::panel_state_with_group(name, &group),
-            )
-        });
-        let Some(fit) = fit else { return false };
-        // The window may carry the style of the preset it was detached under.
-        if name == "ExchangeBooks"
-            && let Some(style) = self.backend.read(cx).preset_books.get(&group)
-            && let Some(style) = style.upgrade()
-        {
-            sections::manual_dock::apply_book(&book, &style, cx);
-        }
-        self.backend.update(cx, |b, _| {
-            b.manual_fits.insert(group, fit);
-        });
-        true
     }
 
     /// Install the layout of the active preset and forget its edits, leaving the preset's other

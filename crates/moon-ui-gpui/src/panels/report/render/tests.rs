@@ -20,6 +20,7 @@ fn the_report_list_closes_from_another_panel() {
                 coin_list::check(
                     &mut app,
                     &backend.clone(),
+                    coin_list::Host::BesideField,
                     |window, cx| {
                         cx.new(|cx| ReportPanel::new(backend, "UNIT_01".into(), window, cx))
                     },

@@ -669,6 +669,7 @@ impl Render for DetachedWindow {
             )
             // The window-level activity hook, installed when this is painted.
             .child(activity_hook)
+            .child(crate::panels::chart::watch_presses(&self.backend))
             // Last, so that nothing in the title hides the window from the pointer.
             .when_some(books, |root, panel| {
                 let root = root.track_focus(&self.focus);

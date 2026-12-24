@@ -39,6 +39,13 @@ fn chart_tab_keys_are_opt_in_and_each_press_steps_once() {
     );
 }
 
+/// A held Escape closes one chart. Its repeats also follow the press that closed a coin list, and
+/// would close the chart under it.
+#[test]
+fn a_held_escape_closes_one_thing() {
+    assert!(super::HotkeyAction::CloseActiveChart.suppress_on_repeat());
+}
+
 /// Pins what the layout translation must NOT touch.
 ///
 /// Plausible breakage: translating an ASCII name round-trips a letter through the active layout and

@@ -20,7 +20,7 @@ use super::{
     OrderTarget, RowBinding, fresh_midpoint, read_levels, select_columns, venue_key, venue_pending,
 };
 use crate::panels::chart::TradeMouseButton;
-use crate::panels::chart::click_series::ClickSeries;
+use crate::panels::chart::click_series::{ClickSeries, CloseMarks};
 
 impl BookColumn {
     /// Freeze or empty a synthetic column as the live sampler would.
@@ -277,7 +277,7 @@ fn aligned_press_is_invalid_after_a_pan() {
                 &event,
                 50.,
                 (10., 20.),
-                &mut None
+                &mut Default::default()
             ),
             Some(count)
         );
@@ -1590,7 +1590,7 @@ fn a_press_elsewhere_cannot_supply_the_first_half_of_a_trade() {
     let mut series = ClickSeries::default();
     let mut previous = None;
     let spot = (10.0, 20.0);
-    let mut press = |row: &RowBinding, native, closed: &mut Option<_>| {
+    let mut press = |row: &RowBinding, native, closed: &mut CloseMarks| {
         let event = MouseDownEvent {
             button: MouseButton::Left,
             click_count: native,
@@ -1605,18 +1605,81 @@ fn a_press_elsewhere_cannot_supply_the_first_half_of_a_trade() {
         )
     };
     let mut cell = binding();
-    assert!(press(&cell, 2, &mut None).is_none());
-    assert!(press(&cell, 1, &mut None).is_none());
+    assert!(press(&cell, 2, &mut Default::default()).is_none());
+    assert!(press(&cell, 1, &mut Default::default()).is_none());
     cell.price_ticks += 1;
-    assert!(press(&cell, 2, &mut None).is_none());
+    assert!(press(&cell, 2, &mut Default::default()).is_none());
     Rc::make_mut(&mut cell.target).core = 3;
-    assert!(press(&cell, 3, &mut None).is_none());
+    assert!(press(&cell, 3, &mut Default::default()).is_none());
     Rc::make_mut(&mut cell.target).market = "Y-3".into();
-    assert!(press(&cell, 4, &mut None).is_none());
-    assert!(press(&cell, 5, &mut None).is_some());
-    let mut closed = Some((10.0, (12.0, 19.0)));
+    assert!(press(&cell, 4, &mut Default::default()).is_none());
+    assert!(press(&cell, 5, &mut Default::default()).is_some());
+    let mut closed = CloseMarks::default();
+    closed.chart_closed(10.0, (12.0, 19.0));
     assert!(press(&cell, 6, &mut closed).is_none());
-    assert_eq!(closed, Some((10.0, spot)));
+    let mut followed = CloseMarks::default();
+    followed.chart_closed(10.0, spot);
+    assert_eq!(closed, followed);
+}
+
+/// The chain that closed a coin list places nothing on a row either: presses at 0, 300 and 600 ms
+/// with the usual interval of 500. A deliberate click after the pause does.
+#[test]
+fn a_chain_that_closed_a_coin_list_never_trades_on_a_row() {
+    let interval = crate::panels::chart::click_series::double_click_ms();
+    let cell = binding();
+    let spot = (10.0, 20.0);
+    for (gesture, button, trade) in [
+        (
+            MouseGestureBinding::LeftDouble,
+            MouseButton::Left,
+            TradeMouseButton::Left,
+        ),
+        (
+            MouseGestureBinding::Middle,
+            MouseButton::Middle,
+            TradeMouseButton::Middle,
+        ),
+    ] {
+        let hotkeys = HotkeysConfig {
+            buy_set_click: gesture,
+            ..Default::default()
+        };
+        let mut series = ClickSeries::default();
+        let mut previous = None;
+        let mut closed = CloseMarks::default();
+        closed.list_closed(0.0, spot);
+        let mut press = |native, now| {
+            let event = MouseDownEvent {
+                button,
+                click_count: native,
+                ..Default::default()
+            };
+            let clicks = press_count(
+                &mut series,
+                &mut previous,
+                &cell,
+                &event,
+                now,
+                spot,
+                &mut closed,
+            )?;
+            book_placement(&hotkeys, trade, Modifiers::default(), clicks)
+        };
+        let step = interval * 0.6;
+        assert!(press(2, step).is_none(), "{gesture:?}: the second press");
+        assert!(press(3, step * 2.0).is_none(), "{gesture:?}: the third");
+        let later = step * 2.0 + interval + 1.0;
+        assert_eq!(
+            press(1, later).is_some(),
+            gesture == MouseGestureBinding::Middle,
+            "{gesture:?}: the first press after the pause"
+        );
+        assert!(
+            press(2, later + 60.0).is_some(),
+            "{gesture:?}: a deliberate click after the pause"
+        );
+    }
 }
 
 /// Market gestures use the selected consumer and workspace, independent of the Main chart,

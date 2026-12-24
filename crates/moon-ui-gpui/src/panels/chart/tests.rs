@@ -8,6 +8,14 @@ use moon_core::{
     market::CandleViewCfg,
 };
 
+impl super::ChartPanel {
+    /// How the last press this chart received counts for its trading gestures: `Some(0)` is one it
+    /// refused, `None` means that no press reached it.
+    pub(crate) fn last_press_count(&self) -> Option<usize> {
+        self.click_series.last_count()
+    }
+}
+
 /// Removing a dispatch-time `workspace_action_allows_core` guard from `trade.rs`, `render.rs`, or
 /// `render_input.rs` must fail: a stale chart could trade or navigate a core other than the Auto
 /// rail selection.

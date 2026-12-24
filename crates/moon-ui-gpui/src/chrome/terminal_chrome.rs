@@ -937,11 +937,6 @@ fn ticker_trigger(
         cx.new(|_| moon_ui::MoonTooltipView::new(t!("header.ticker_tip").to_string()))
             .into()
     })
-    // The ticker is painted before the popup, so this capture listener runs before the popup's own.
-    .capture_any_mouse_down({
-        let shell = shell.clone();
-        move |_, _, cx| shell.update(cx, |s, _| s.note_ticker_press())
-    })
     // A single click opens the ticker coin's chart on Main, matching ticker clicks in Orders and
     // Assets; a double-click opens the coin/core picker. The first click of a double-click may
     // already queue a chart request, but it does not raise the window because `activate` is false.

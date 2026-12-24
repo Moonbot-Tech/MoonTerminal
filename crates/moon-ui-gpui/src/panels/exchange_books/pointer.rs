@@ -67,7 +67,8 @@ impl Spot {
     }
 
     /// Whether the pointer is on this area with nothing over it. `Hitbox::is_hovered` answers
-    /// `false` for every key press, so the scroll test stands in: it differs only by that rule.
+    /// `false` for every key press, so the scroll test stands in. It also looks through a cover
+    /// made with `block_mouse_except_scroll`: whatever is drawn over the books must use `occlude`.
     pub(super) fn hit(&self, window: &Window) -> bool {
         self.0.borrow().as_ref().is_some_and(|(owner, hitbox)| {
             *owner == window.window_handle() && hitbox.should_handle_scroll(window)

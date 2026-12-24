@@ -14,9 +14,9 @@ use super::{
     view,
 };
 use crate::display_text::flatten_lines;
-use crate::panels::chart::click_series::{ClickSeries, press_is_close_residue};
+use crate::panels::chart::click_series::{ClickSeries, CloseMarks};
 use crate::panels::chart::{
-    BookOrderSent, ChartPanel, TradeMouseButton, placement_intent, send_book_order,
+    BookOrderSent, ChartPanel, TradeMouseButton, placement_intent, screen_pos, send_book_order,
 };
 use crate::persistence::{dock_persist, panel_meta};
 
@@ -317,13 +317,8 @@ impl ExchangeBooksPanel {
             MouseButton::Navigate(NavigationDirection::Back) => TradeMouseButton::Back,
             MouseButton::Navigate(NavigationDirection::Forward) => TradeMouseButton::Forward,
         };
-        let origin = window.bounds().origin;
-        let zoom = window.content_zoom();
         let pos = (f32::from(event.position.x), f32::from(event.position.y));
-        let screen = (
-            f32::from(origin.x) + pos.0 * zoom,
-            f32::from(origin.y) + pos.1 * zoom,
-        );
+        let screen = screen_pos(window, event.position);
         self.submit(
             binding,
             pos,
@@ -335,7 +330,7 @@ impl ExchangeBooksPanel {
                     event,
                     moon_chart::paint::now_unix_ms(),
                     screen,
-                    &mut b.last_chart_close,
+                    &mut b.close_marks,
                 )?;
                 let cfg = b.preview.as_ref().unwrap_or(&b.config);
                 book_placement(&cfg.hotkeys, button, event.modifiers, clicks)
@@ -488,7 +483,7 @@ pub(super) fn book_placement(
 }
 
 /// A window-wide second click must not extend a press on a different market or row.
-/// Track a drifting close gesture's position without extending the original deadline.
+/// A press left over from closing a chart or a coin list is no part of a trade.
 pub(super) fn press_count(
     click: &mut ClickSeries,
     last: &mut Option<RowBinding>,
@@ -496,7 +491,7 @@ pub(super) fn press_count(
     event: &MouseDownEvent,
     now: f64,
     screen: (f32, f32),
-    closed: &mut Option<(f64, (f32, f32))>,
+    closed: &mut CloseMarks,
 ) -> Option<usize> {
     // The axis validates the current order price, but a repaint alone does not
     // change the clicked cell. Only normalize the private history copy.
@@ -509,14 +504,7 @@ pub(super) fn press_count(
         click.reset();
         *last = Some(binding.clone());
     }
-    let count = click.observe(event.button, event.click_count, now, screen);
-    if press_is_close_residue(*closed, now, screen) {
-        if let Some((_, pos)) = closed {
-            *pos = screen;
-        }
-        return None;
-    }
-    Some(count)
+    click.count(event.button, event.click_count, now, screen, closed)
 }
 
 impl EventEmitter<PanelEvent> for ExchangeBooksPanel {}

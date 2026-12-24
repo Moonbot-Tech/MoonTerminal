@@ -12,6 +12,8 @@ use moon_core::market::MarketLabel;
 use moon_core::venue::CoreVenue;
 use std::collections::HashSet;
 
+mod chain;
+
 /// Build one coin hit with a stable full instrument label for grouped-search assertions.
 fn coin_hit(core: u64, venue: u8, coin: &str) -> CoinHit {
     CoinHit {

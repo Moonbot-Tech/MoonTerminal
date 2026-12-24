@@ -38,7 +38,7 @@ use super::trade::TradeMouseButton;
 ///
 /// Returns:
 ///     The click count belonging to this panel (see [`super::ClickSeries`]), or `None` when the
-///     press is left over from closing a chart and must not trade at all.
+///     press is left over from closing a chart or a coin list and must not trade at all.
 fn press_count(
     this: &mut ChartPanel,
     button: MouseButton,
@@ -49,18 +49,14 @@ fn press_count(
 ) -> Option<usize> {
     let now = moon_chart::paint::now_unix_ms();
     let pos = super::screen_pos(window, position);
-    let count = this.click_series.observe(button, native, now, pos);
     // A press still parked where a × was clicked belongs to that closing, however many charts the
     // reflow has walked under it since, so no gesture may trade on it — not only the double ones,
     // since a single-press binding placed on the middle button or a modifier would sail past a
-    // count check. The mark's POSITION follows the press: a hand stabbing one button drifts a few
-    // pixels per press, and an anchor left behind would let the chain walk out of range and trade.
-    // Its clock does not: refreshing that too would make one stubborn spot unreachable forever.
-    if super::click_series::press_is_close_residue(this.backend_close_mark(cx), now, pos) {
-        this.mark_close_residue(pos, cx);
-        return None;
-    }
-    Some(count)
+    // count check.
+    let series = &mut this.click_series;
+    this.backend.update(cx, |b, _| {
+        series.count(button, native, now, pos, &mut b.close_marks)
+    })
 }
 
 /// Offers a press to the figure-delete gesture, one call per button.

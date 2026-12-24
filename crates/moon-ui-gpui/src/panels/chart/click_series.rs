@@ -15,10 +15,14 @@
 //! previous observation identifiable as the pair's first press — a panel clicked once minutes ago
 //! also sits at native 1, and the native count alone would let a stranger's press chain onto it.
 
-use gpui::{MouseButton, Pixels, Point, Window};
+use gpui::{
+    DispatchPhase, Entity, IntoElement, MouseButton, MouseDownEvent, Pixels, Point, Window,
+};
+
+use crate::Backend;
 
 /// Cursor travel still counted as the same spot, in the screen-space logical pixels every position
-/// here is expressed in — see `render_input::press_count`, the only producer of them.
+/// here is expressed in — see [`screen_pos`], the only producer of them.
 ///
 /// Known limit: those pixels come from each window's own scale factor, so across monitors of
 /// DIFFERENT DPI the spaces do not line up. The cost is bounded and one-sided — two chart windows
@@ -36,13 +40,13 @@ const SAME_SPOT_PX: f32 = 8.0;
 /// Read per press rather than cached: it changes from Control Panel at any time, and the call is a
 /// user32 lookup, not a computation.
 #[cfg(windows)]
-fn double_click_ms() -> f64 {
+pub(crate) fn double_click_ms() -> f64 {
     f64::from(unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() })
 }
 
 /// Windows' own default, used where the platform's value is not readable.
 #[cfg(not(windows))]
-fn double_click_ms() -> f64 {
+pub(crate) fn double_click_ms() -> f64 {
     500.0
 }
 
@@ -66,7 +70,83 @@ pub(crate) fn screen_pos(window: &Window, position: Point<Pixels>) -> (f32, f32)
     )
 }
 
-/// Whether this press is left over from closing a chart rather than aimed at the chart under it.
+/// Where and when a press last closed a chart, and where and when one last closed a coin list.
+///
+/// Two marks and not one: a list closed over the spot of a × must not shorten what the × holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct CloseMarks {
+    chart: Option<(f64, (f32, f32))>,
+    list: Option<(f64, (f32, f32))>,
+}
+
+impl CloseMarks {
+    /// A click at `pos` closed a chart.
+    pub(crate) fn chart_closed(&mut self, now_ms: f64, pos: (f32, f32)) {
+        self.chart = Some((now_ms, pos));
+    }
+
+    /// A press at `pos` closed a coin list.
+    pub(crate) fn list_closed(&mut self, now_ms: f64, pos: (f32, f32)) {
+        self.list = Some((now_ms, pos));
+    }
+
+    /// Whether a press belongs to a closing, so that no gesture may trade on it.
+    ///
+    /// A mark follows the presses it refuses: a hand stabbing one button drifts a few pixels per
+    /// press, and an anchor left behind would let the chain walk out of range and trade.
+    ///
+    /// The clock of a × stays: refreshing it would make one stubborn spot unreachable for as long
+    /// as the user keeps trying. The mark of a list is only as long as the platform's double click,
+    /// so there each press of the chain renews it ([`watch_presses`]), and the chain ends with the
+    /// first pause. Two calls for one press are as good as one.
+    ///
+    /// Known limit: MoonUI stamps a press when it is handled, so clicks queued during a stall longer
+    /// than a double click in any frame after the one that took the list away outlive the mark.
+    ///
+    /// Args:
+    ///     now_ms: Unix-millisecond time of the press.
+    ///     pos: Press position in screen logical pixels.
+    ///
+    /// Returns:
+    ///     Whether a trading gesture must refuse this press.
+    pub(crate) fn refuse(&mut self, now_ms: f64, pos: (f32, f32)) -> bool {
+        let by_chart = press_is_close_residue(self.chart, CLOSE_RESIDUE_MS, now_ms, pos);
+        if by_chart && let Some((_, at)) = &mut self.chart {
+            *at = pos;
+        }
+        let by_list = press_is_close_residue(self.list, double_click_ms(), now_ms, pos);
+        if by_list {
+            self.list_closed(now_ms, pos);
+        }
+        by_chart || by_list
+    }
+}
+
+/// An invisible element that shows every press of its window to the marks of the last closings.
+///
+/// Every window with charts or book rows carries one at its root. A surface asks the marks only about
+/// the presses it receives, while a button over a chart, or a book row that waits for fresh data,
+/// keeps a press to itself. Unseen, such a press breaks the chain, and the next one trades.
+///
+/// Args:
+///     backend: Shared state that holds the marks.
+///
+/// Returns:
+///     An element to add as a child of the window's root view.
+pub(crate) fn watch_presses(backend: &Entity<Backend>) -> impl IntoElement + use<> {
+    let backend = backend.clone();
+    crate::window::input_hook::window_mouse_hook(
+        move |event: &MouseDownEvent, phase, window: &mut Window, cx| {
+            if phase == DispatchPhase::Capture {
+                let now = moon_chart::paint::now_unix_ms();
+                let pos = screen_pos(window, event.position);
+                backend.update(cx, |b, _| b.close_marks.refuse(now, pos));
+            }
+        },
+    )
+}
+
+/// Whether this press is left over from a closing rather than aimed at the chart under it.
 ///
 /// Per-panel counting rejects the press that lands right after a close — the panel the reflow moved
 /// under the cursor never saw press one. It cannot reject the press AFTER that: two presses on one
@@ -75,31 +155,25 @@ pub(crate) fn screen_pos(window: &Window, position: Point<Pixels>) -> (f32, f32)
 /// was aimed at, which no single panel can know — hence the mark on the shared backend.
 ///
 /// Args:
-///     close: Time and screen position of the last chart close, if a click caused one.
+///     close: Time and screen position of the closing, if a press caused one.
+///     lasts_ms: How long that closing holds its spot.
 ///     now_ms: Unix-millisecond time of this press.
 ///     pos: This press's position in screen logical pixels.
 ///
 /// Returns:
 ///     Whether a trading gesture must refuse this press.
-pub(crate) fn press_is_close_residue(
+fn press_is_close_residue(
     close: Option<(f64, (f32, f32))>,
+    lasts_ms: f64,
     now_ms: f64,
     pos: (f32, f32),
 ) -> bool {
     let Some((at_ms, close_pos)) = close else {
         return false;
     };
-    // A range test, not `< CLOSE_RESIDUE_MS`: both stamps are wall clock, and a backwards step
+    // A range test, not `< lasts_ms`: both stamps are wall clock, and a backwards step
     // (NTP, a resume from sleep) would otherwise latch this on until the clock caught up.
-    (0.0..CLOSE_RESIDUE_MS).contains(&(now_ms - at_ms)) && same_spot(pos, close_pos)
-}
-
-/// The mark a press leaves when it closed a coin list instead of a chart.
-///
-/// It is dated so that it runs out with the platform's double-click time: that press and the pair
-/// it may start trade nothing, and the next deliberate press on the same spot does.
-pub(crate) fn list_close_mark(now_ms: f64, pos: (f32, f32)) -> (f64, (f32, f32)) {
-    (now_ms - CLOSE_RESIDUE_MS + double_click_ms(), pos)
+    (0.0..lasts_ms).contains(&(now_ms - at_ms)) && same_spot(pos, close_pos)
 }
 
 /// Whether two window positions are close enough to count as the same spot.
@@ -126,6 +200,38 @@ pub(in crate::panels) struct ClickSeries {
 }
 
 impl ClickSeries {
+    /// Count one press for the trading gestures, on a chart and on a book row alike.
+    ///
+    /// Args:
+    ///     button: Mouse button of the press.
+    ///     native: Click count the platform reported, counted per window.
+    ///     at_ms: Unix-millisecond time of the press.
+    ///     pos: Press position in screen logical pixels.
+    ///     closed: The marks of the last closings.
+    ///
+    /// Returns:
+    ///     The count of [`Self::observe`], or `None` when the press is left over from closing a
+    ///     chart or a coin list and must not trade at all. Such a press is not a half of a pair
+    ///     either: the next one starts the series over.
+    pub(in crate::panels) fn count(
+        &mut self,
+        button: MouseButton,
+        native: usize,
+        at_ms: f64,
+        pos: (f32, f32),
+        closed: &mut CloseMarks,
+    ) -> Option<usize> {
+        let own = self.observe(button, native, at_ms, pos);
+        if !closed.refuse(at_ms, pos) {
+            return Some(own);
+        }
+        // Not `reset`: a × under this press still reads its position (`fresh_press_pos`).
+        if let Some(last) = &mut self.last {
+            last.own = 0;
+        }
+        None
+    }
+
     /// Record a press and return the click count that belongs to THIS panel.
     ///
     /// Args:
@@ -137,7 +243,7 @@ impl ClickSeries {
     /// Returns:
     ///     1 for a press that starts a series here, or one more than the previous press this panel
     ///     saw when this press continues that same series.
-    pub(in crate::panels) fn observe(
+    fn observe(
         &mut self,
         button: MouseButton,
         native: usize,
@@ -150,7 +256,7 @@ impl ClickSeries {
         };
         // A press that OPENS a series opens it unclaimed, whoever owned the last one. Set here
         // rather than at a call site so it also clears for the two presses no gesture ever sees:
-        // one rejected as close residue (`press_is_close_residue` runs after this) and one arriving
+        // one rejected as close residue ([`Self::count`] judges it after this) and one arriving
         // in a panel whose slot was vacated.
         if own == 1 {
             self.claimed = false;

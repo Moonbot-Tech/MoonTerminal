@@ -769,13 +769,89 @@ fn the_bound_key_works_in_the_panels_own_window() {
                 assert_eq!(stand.orders.take(), []);
                 assert_eq!(WARNED.take().len(), 1);
 
-                // A click on the window's title does not end the keys.
-                let beside = point(px(100.), px(17.));
-                stand.visual.simulate_click(beside, gpui::Modifiers::none());
+                // The keys do not end when the focus leaves the panel, as a click on the title makes
+                // it do. Elsewhere than on Windows that click starts a window move, which a test
+                // window does not have.
+                stand.visual.update(|window, _| window.blur());
                 draw(&mut stand.visual);
                 stand.point_at_element("books-row-2-629");
                 stand.visual.simulate_keystrokes("f9");
-                assert_eq!(stand.orders.take().len(), 1);
+                assert_eq!(stand.orders.take().len(), 1, "without the focus");
+                if cfg!(target_os = "windows") {
+                    stand.settle();
+                    let title = point(px(100.), px(17.));
+                    stand.visual.simulate_click(title, gpui::Modifiers::none());
+                    draw(&mut stand.visual);
+                    stand.point_at_element("books-row-2-629");
+                    stand.visual.simulate_keystrokes("f9");
+                    assert_eq!(stand.orders.take().len(), 1, "after the title");
+                }
+            });
+        },
+    );
+}
+
+/// The clicks that follow a closed coin list may land while the row waits for fresh data and takes no
+/// press. Leaving them unseen dates the chain by its first press, and the next click trades.
+#[test]
+fn a_quiet_row_still_sees_the_clicks_after_a_closed_list() {
+    in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::a_quiet_row_still_sees_the_clicks_after_a_closed_list"
+        ),
+        || {
+            with_app(|app, backend| {
+                let books = BooksViewModel::routed_fixture(14);
+                let mut stand = Stand::open_in(Place::Window, app, backend, books);
+                let row = bounds(&mut stand.visual, "books-row-2-629").center();
+                let panel = stand.panel.upgrade().expect("panel");
+                stand.visual.update(|_, cx| {
+                    panel.update(cx, |panel, cx| {
+                        for column in &mut panel.model.columns {
+                            column.state_fixture(BookState::Quiet);
+                        }
+                        cx.notify();
+                    })
+                });
+                draw(&mut stand.visual);
+                // Recent enough for any double-click interval, whose Windows minimum is 200 ms.
+                let closed = moon_chart::paint::now_unix_ms() - 20.;
+                let near = |window: &Window| {
+                    let (x, y) = crate::panels::chart::screen_pos(window, row);
+                    (x + 3., y)
+                };
+                stand.visual.update(|window, cx| {
+                    let pos = near(window);
+                    backend.update(cx, |b, _| b.close_marks.list_closed(closed, pos));
+                });
+                stand
+                    .visual
+                    .simulate_mouse_down(row, MouseButton::Middle, gpui::Modifiers::none());
+                stand.visual.update(|window, cx| {
+                    let (at_ms, at) = backend.read(cx).close_marks.list_mark().expect("a mark");
+                    assert!(at_ms > closed, "the click went unseen");
+                    assert_eq!(at, crate::panels::chart::screen_pos(window, row));
+                });
+
+                // The mark of a chart's × follows such a click as well.
+                stand.visual.update(|window, cx| {
+                    let (x, y) = crate::panels::chart::screen_pos(window, row);
+                    backend.update(cx, |b, _| {
+                        b.close_marks = Default::default();
+                        b.close_marks.chart_closed(closed, (x + 6., y));
+                    });
+                });
+                stand
+                    .visual
+                    .simulate_mouse_down(row, MouseButton::Middle, gpui::Modifiers::none());
+                stand.visual.update(|window, cx| {
+                    let (x, y) = crate::panels::chart::screen_pos(window, row);
+                    let mut marks = backend.read(cx).close_marks;
+                    let now = moon_chart::paint::now_unix_ms();
+                    assert!(marks.refuse(now, (x - 6., y)), "the × lost the chain");
+                });
+                assert_eq!(stand.orders.take(), []);
             });
         },
     );

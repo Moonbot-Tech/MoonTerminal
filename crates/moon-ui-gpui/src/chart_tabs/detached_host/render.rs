@@ -450,5 +450,6 @@ impl Render for DetachedChartHost {
             .children(fig_style_panel)
             // The window-level modifier watch, installed when this is painted.
             .child(modifier_hook)
+            .child(crate::panels::chart::watch_presses(&self.backend))
     }
 }

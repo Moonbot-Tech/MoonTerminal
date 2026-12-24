@@ -371,6 +371,7 @@ impl Render for ReportPanel {
             coin_popup_layer(crate::controls::coin_search::dismissible(
                 popup,
                 &coin_spot,
+                crate::controls::coin_search::ClosingPress::Passes,
                 &self.backend,
                 window,
                 cx,

@@ -477,7 +477,7 @@ pub(crate) fn new_backend(
         market_switch_seq: 0,
         close_active_chart_group: None,
         close_active_chart_rev: 0,
-        last_chart_close: None,
+        close_marks: Default::default(),
         follow: true,
         follow_persistent: false,
         live_resume_gen: 0,

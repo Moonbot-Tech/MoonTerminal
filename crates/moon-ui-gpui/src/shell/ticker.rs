@@ -18,8 +18,7 @@ use super::Shell;
 impl Shell {
     /// Toggle the ticker-source popup and clear its search query when opening it.
     pub(crate) fn toggle_ticker_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let closed = std::mem::take(&mut self.ticker_press_closed);
-        if self.ticker_popup_open || closed {
+        if self.ticker_popup_open {
             self.ticker_popup_open = false;
         } else {
             self.ticker_popup_open = true;
@@ -31,11 +30,6 @@ impl Shell {
                 .update(cx, |st, c| st.set_value(String::new(), window, c));
         }
         cx.notify();
-    }
-
-    /// Note, before the popup sees it, whether a press on the ticker is the one that closes it.
-    pub(crate) fn note_ticker_press(&mut self) {
-        self.ticker_press_closed = self.ticker_popup_open;
     }
 
     pub(super) fn close_ticker_popup(&mut self, cx: &mut Context<Self>) {
@@ -137,7 +131,8 @@ impl Shell {
                 .shadow(Vec::new())
         } else {
             list
-        };
+        }
+        .debug_selector(|| "header-ticker-list".into());
 
         // Anchored to the window's RIGHT edge and offset inward past everything that stands to the
         // ticker's right in the header cluster (see `terminal_chrome`): the dividers, the gaps, the
@@ -204,13 +199,14 @@ impl Shell {
                 }
             }))
             .child(
-                // `render_popup` font-scales the shared nominal width, while this outer box keeps
-                // it as a raw pixel base and adds scaled horizontal padding plus two raw border
-                // pixels. The dimensions align at the default font scale but do not scale together.
+                // The width `render_popup` gives the list, plus this box's own padding and border.
                 v_flex()
-                    .w(px(crate::controls::coin_search::COIN_POPUP_W
-                        + 2.0 * f32::from(design::ui_px(cx, 6.0))
-                        + 2.0))
+                    .debug_selector(|| "header-ticker-frame".into())
+                    .w(
+                        design::font_w_px(cx, crate::controls::coin_search::COIN_POPUP_W)
+                            + design::ui_px(cx, 6.0) * 2.0
+                            + px(2.0),
+                    )
                     .gap(design::ui_px(cx, 4.0))
                     .p(design::ui_px(cx, 6.0))
                     // `panel_high`, NOT the `shell_high` a `MoonPopover` paints: this popup opens
@@ -246,6 +242,7 @@ impl Shell {
             overlay,
             // The field is inside the box.
             &Default::default(),
+            crate::controls::coin_search::ClosingPress::Swallowed,
             &self.backend,
             window,
             cx,

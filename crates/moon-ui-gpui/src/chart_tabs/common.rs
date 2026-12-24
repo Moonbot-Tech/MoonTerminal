@@ -1306,6 +1306,7 @@ pub(super) fn dismissible_coin_list<T: CoinPopupHost + LayoutPopupHost>(
     crate::controls::coin_search::dismissible(
         list,
         field,
+        crate::controls::coin_search::ClosingPress::Passes,
         &this.coin_backend(),
         window,
         cx,
