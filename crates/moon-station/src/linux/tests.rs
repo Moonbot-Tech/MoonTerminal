@@ -36,6 +36,33 @@ fn a_waiting_request_is_not_replaced() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A waiting request tells the owner which of two things to do: wait for the install, or bring the
+/// stopped path unit back. The switch is at 15 minutes by the file's age, and either answer keeps
+/// the request. A time ahead of the clock (the server's clock was set back) reads as fresh.
+#[test]
+fn a_waiting_request_turns_stale_after_fifteen_minutes() {
+    let root = data_root("stale");
+    request_file(&root, 7).expect("filed");
+    let path = root.join(REQUEST);
+    let minute = std::time::Duration::from_secs(60);
+    let now = std::time::SystemTime::now();
+    for (modified, refusal) in [
+        (now - 14 * minute, UpdateRefusal::AlreadyRunning),
+        (now - 16 * minute, UpdateRefusal::RequestStale),
+        (now + 60 * minute, UpdateRefusal::AlreadyRunning),
+    ] {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("request")
+            .set_modified(modified)
+            .expect("request time");
+        assert_eq!(request_file(&root, 8), Err(refusal));
+        assert_eq!(std::fs::read_to_string(&path).expect("request"), "7");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The bot reads the helper's published copy: the same lines the terminal reads over SSH.
 #[test]
 fn the_published_state_is_read() {
