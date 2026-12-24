@@ -500,7 +500,6 @@ fn layout_close_commits_custom_name_on_both_hosts() {
 fn chart_tab_replay() -> std::rc::Rc<moon_core::market::trade_replay::TradeReplaySeries> {
     use moon_core::feed::{Side, Tick};
     use moon_core::market::side_slots_of_ticks;
-    use moon_core::market::trade_replay::venue_caps::TickValue;
     use moon_core::market::trade_replay::{
         Coverage, TickStatus, TickThinning, TradeReplaySeries, TradeReplaySource, replay_window_ms,
     };
@@ -520,7 +519,7 @@ fn chart_tab_replay() -> std::rc::Rc<moon_core::market::trade_replay::TradeRepla
         .collect();
     let from_ms = candles.first().expect("candles").t_open_ms as i64;
     let to_ms = candles.last().expect("candles").t_open_ms as i64 + 60_000;
-    let side_slots = side_slots_of_ticks(&ticks, TickValue::Base);
+    let side_slots = side_slots_of_ticks(&ticks);
     std::rc::Rc::new(TradeReplaySeries {
         source: TradeReplaySource::CoreTicks,
         venue: None,

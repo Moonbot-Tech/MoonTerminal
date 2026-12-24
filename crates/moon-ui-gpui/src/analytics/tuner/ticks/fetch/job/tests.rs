@@ -332,6 +332,7 @@ fn tape_activity_skips_dormant_venues_and_resumes_with_the_queue() {
         exchange_key: moon_core::fixture::unlisted::EXCHANGE_KEY.into(),
         market: "XALPHA".into(),
         btc_market: None,
+        tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
     });
     let row = resolver
         .queued_row(super::super::tests::synthetic_deal(), address)
@@ -559,6 +560,7 @@ fn one_walk_per_version_of_a_report_record() {
         exchange_key: "EX-XX".into(),
         market: "XALPHA".into(),
         btc_market: None,
+        tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
     };
     assert!(state.admit(&deal, &address));
     deal.pnl_pct = !deal.pnl_pct;

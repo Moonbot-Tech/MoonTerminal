@@ -523,6 +523,7 @@ fn address() -> Arc<RowAddress> {
         exchange_key: "2:00000000".into(),
         market: "XALPHAUSDT".into(),
         btc_market: None,
+        tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
     })
 }
 

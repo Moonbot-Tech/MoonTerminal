@@ -482,20 +482,23 @@ impl MarketDataSource {
         })
     }
 
-    /// Resolve replay quantity valuation from the core's address and market contract terms.
+    /// What a contract of the market's public trade route is worth, from the core's address and
+    /// contract terms. A core that is not connected cannot say.
     pub fn replay_tick_value(
         &self,
         core: CoreId,
         market: &str,
     ) -> crate::market::trade_replay::venue_caps::TickValue {
-        let venue = self
-            .replay_address(core)
-            .ok()
-            .and_then(|address| address.venue);
+        use crate::market::trade_replay::venue_caps::{TickValue, tick_value};
+        let Ok(address) = self.replay_address(core) else {
+            return TickValue::Unknown;
+        };
         let terms = self.market_contract_terms(core, market);
-        crate::market::trade_replay::venue_caps::tick_value(
-            venue,
-            terms.as_ref().map(|(quote, size)| (quote.as_str(), *size)),
+        tick_value(
+            address.venue,
+            terms
+                .as_ref()
+                .map(|(quote, size, step)| (quote.as_str(), *size, *step)),
         )
     }
 
@@ -1239,10 +1242,11 @@ impl MarketDataSource {
         Some(limits)
     }
 
-    /// The market's contract terms as the core reports them: `(quote currency, contract_size)`.
+    /// The market's contract terms as the core reports them: `(quote currency, contract size,
+    /// quantity step)`.
     ///
-    /// For the trade replay's band, which values a contract route's prints by them — see
-    /// `trade_replay::venue_caps::tick_value`. The same two figures `order_size_rules` reads
+    /// For stored prints, which a contract route counts in contracts — see
+    /// `trade_replay::venue_caps::tick_value`. The first two are what `order_size_rules` reads
     /// below, handed out raw because that rule draws its own line between inverse and linear.
     ///
     /// Args:
@@ -1250,8 +1254,8 @@ impl MarketDataSource {
     ///     market: Canonical market name from `MarketHandle::name()`.
     ///
     /// Returns:
-    ///     The pair, or `None` while the market has not arrived.
-    pub fn market_contract_terms(&self, core: CoreId, market: &str) -> Option<(String, f64)> {
+    ///     The figures, or `None` while the market has not arrived.
+    pub fn market_contract_terms(&self, core: CoreId, market: &str) -> Option<(String, f64, f64)> {
         let client = {
             let inner = self.inner.read().expect("market source poisoned");
             let provider = inner.order_rule_provider(core)?;
@@ -1262,7 +1266,7 @@ impl MarketDataSource {
         };
         let snapshot = client.snapshot_versioned()?;
         let handle = snapshot.markets().get(market)?;
-        Some(handle.with(|m| (m.base_currency.clone(), m.contract_size())))
+        Some(handle.with(|m| (m.base_currency.clone(), m.contract_size(), m.step_size())))
     }
 
     /// What the market's quantities count, coins or contracts, by the one rule every reader shares
@@ -1283,7 +1287,7 @@ impl MarketDataSource {
         core: CoreId,
         market: &str,
     ) -> Option<super::MarketQuantityUnit> {
-        let (quote, contract_size) = self.market_contract_terms(core, market)?;
+        let (quote, contract_size, _) = self.market_contract_terms(core, market)?;
         market_quantity_unit(&quote, contract_size)
     }
 

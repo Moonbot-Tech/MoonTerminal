@@ -4,6 +4,7 @@
 //! on the shared administrator session; an idle pull does not keep its login open.
 
 use moon_core::feed::types::Tick;
+use moon_core::market::trade_replay::TileSource;
 use moon_core::market::trade_replay::trade_cache::decode_prints;
 use moon_core::station_api::{
     Answer, MAX_TAPE_ITEMS, MAX_TAPE_SPANS, MAX_TRACE_UIDS, PriceHeld, PriceKey, PricePiece,
@@ -42,7 +43,8 @@ impl Pull {
     }
 
     /// Ask the station for `wants` and hand every covered stretch it holds to `file`:
-    /// `(want, from_ms, to_ms, prints)` — the stretch is covered, the prints are all of it.
+    /// `(want, from_ms, to_ms, prints, source)` — the stretch is covered, the prints are all of
+    /// it, and the source is the one the station filed them under, `None` when it does not say.
     ///
     /// Args:
     ///     wants: Stretches of markets the terminal lacks; split here to the API's bounds.
@@ -52,7 +54,7 @@ impl Pull {
         &self,
         wants: Vec<TapeWant>,
         stop: impl Fn() -> bool,
-        mut file: impl FnMut(&TapeWant, i64, i64, Vec<Tick>),
+        mut file: impl FnMut(&TapeWant, i64, i64, Vec<Tick>, Option<TileSource>),
     ) -> anyhow::Result<TapeCount> {
         let mut count = TapeCount::default();
         for chunk in bounded(wants).chunks(MAX_TAPE_ITEMS) {
@@ -80,7 +82,8 @@ impl Pull {
                         .ok_or_else(|| anyhow::anyhow!("undecodable prints of {}", want.market))?;
                     count.pieces += 1;
                     count.prints += prints.len();
-                    file(want, piece.from_ms, piece.to_ms, prints);
+                    let source = piece.source.map(TileSource::from_code);
+                    file(want, piece.from_ms, piece.to_ms, prints, source);
                 }
                 let Some(resume) = tape.resume else {
                     break;

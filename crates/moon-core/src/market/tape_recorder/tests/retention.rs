@@ -100,7 +100,9 @@ fn review_terminal_closes_do_not_accumulate_retention_rows() {
         );
         assert_eq!(recorder.catchup.knows(trade.id), enabled);
         assert!(
-            recorder.peek(trade.id, 0, 0).is_ok(),
+            recorder
+                .peek(trade.id, 0, 0, Box::new(|_: &str| TickValue::Base))
+                .is_ok(),
             "terminal peek tracking must survive"
         );
     }

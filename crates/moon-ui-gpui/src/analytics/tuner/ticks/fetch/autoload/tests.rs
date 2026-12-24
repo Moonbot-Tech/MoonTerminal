@@ -175,6 +175,7 @@ fn resolver() -> FetchResolver {
                     exchange_key: moon_core::fixture::unlisted::EXCHANGE_KEY.into(),
                     market: "XALPHA".into(),
                     btc_market: None,
+                    tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
                 },
             )),
         )]),
@@ -409,6 +410,7 @@ fn scheduled_growth_fills_both_gaps_without_a_tuner_and_resumes_without_requests
         820_000,
         1_190_000,
         vec![tick(820_000), tick(1_190_000)],
+        None,
     );
     cache.sync(Duration::from_secs(5)).unwrap();
     assert_eq!(
@@ -502,6 +504,7 @@ fn scheduled_growth_fills_both_gaps_without_a_tuner_and_resumes_without_requests
                                     from,
                                     to,
                                     vec![tick(from), tick(to)],
+                                    None,
                                 );
                             }
                         }
@@ -693,6 +696,7 @@ fn old_short_tape_is_held_while_a_fresh_tail_stays_queued() {
         exchange_key: "EX-XX".into(),
         market: "XALPHA".into(),
         btc_market: None,
+        tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
     };
     let (queued, held) = drop_held(
         vec![

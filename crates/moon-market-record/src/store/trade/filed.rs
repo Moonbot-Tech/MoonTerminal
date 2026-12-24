@@ -53,8 +53,8 @@ pub fn note(exchange: &str, market: &str) {
 }
 
 /// Mark a committed disk write. A rolled-back batch or a fully held span has no new coverage.
-pub(super) fn note_write(exchange: &str, market: &str, source: super::TileSource) {
-    record(exchange, market, source == super::TileSource::Station);
+pub(super) fn note_write(exchange: &str, market: &str, station: bool) {
+    record(exchange, market, station);
 }
 
 /// A later local write must not erase a station mark that a reader has yet to see.

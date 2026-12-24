@@ -1075,7 +1075,16 @@ fn with_record_tail(window: ReplayWindow, tail_ms: i64) -> ReplayWindow {
 fn request_version(deal: &Deal, address: &RowAddress) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hash = DefaultHasher::new();
-    address.hash(&mut hash);
+    // What a contract is worth sizes the prints; it does not change which trade is walked.
+    let RowAddress {
+        core_uid,
+        venue,
+        exchange_key,
+        market,
+        btc_market,
+        tick_value: _,
+    } = address;
+    (core_uid, venue, exchange_key, market, btc_market).hash(&mut hash);
     super::super::load::trade_inputs(deal).hash(&mut hash);
     deal.hook_depth_pct.map(f64::to_bits).hash(&mut hash);
     hash.finish()

@@ -181,6 +181,9 @@ pub fn archive_fault(error: &archive::ArchiveError) -> Fault {
 #[derive(Clone, Debug, Default)]
 pub struct JobOutcome {
     pub file: Coverage,
+    /// The part of `file` a core answered. Its prints count coins where the exchange's own route
+    /// counts contracts, so the two are never filed under one source.
+    pub core: Coverage,
     pub ticks: Vec<Tick>,
     pub failure: Option<Failure>,
     /// Why `failure` happened; set whenever it is.
@@ -425,6 +428,7 @@ fn failure_from_stop(reason: TickAbandon) -> Option<Failure> {
 /// Keep only exhaustive missing stretches and their finite prints, never the whole returned hull.
 fn clip(outcome: &mut JobOutcome, missing: &Coverage) {
     outcome.file = outcome.file.clip(missing);
+    outcome.core = outcome.core.clip(missing);
     outcome
         .ticks
         .retain(|tick| tick.time_ms.is_finite() && outcome.file.contains_ms(tick.time_ms as i64));
@@ -789,6 +793,7 @@ pub fn run_pass_with_core(
                     }
                     let mut part = JobOutcome {
                         file: Coverage::one(answer.covered),
+                        core: Coverage::one(answer.covered),
                         ticks: answer.ticks,
                         failure: (!answer.archive_answered).then_some(Failure::Retry),
                         fault: (!answer.archive_answered).then(|| {
@@ -864,6 +869,9 @@ fn merge(into: &mut JobOutcome, mut part: JobOutcome) {
     for &span in part.file.spans() {
         into.file.add(span);
     }
+    for &span in part.core.spans() {
+        into.core.add(span);
+    }
     if into.ticks.is_empty() {
         into.ticks = part.ticks;
     } else {
@@ -892,6 +900,7 @@ fn clipped_answer(answer: &JobOutcome, spans: &Coverage) -> JobOutcome {
         .collect();
     JobOutcome {
         file,
+        core: answer.core.clip(spans),
         ticks,
         failure: answer.failure,
         fault: answer.fault.clone(),

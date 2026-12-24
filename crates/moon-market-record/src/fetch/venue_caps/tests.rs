@@ -15,30 +15,14 @@ fn unlisted_fetchable_has_no_public_route() {
     }
 }
 
-/// Unknown exchanges need contract terms before replay can value their prints.
+/// An unlisted exchange has no public route that could count contracts, whatever its terms say.
 #[test]
-fn unlisted_tick_value_uses_only_explicit_contract_terms() {
-    assert_eq!(tick_value(None, None), TickValue::Unknown);
-    for (quote, expected) in [
-        (
-            "",
-            TickValue::InverseContracts {
-                usd_per_contract: 10.0,
-            },
-        ),
-        (
-            "USDT",
-            TickValue::LinearContracts {
-                coins_per_contract: 10.0,
-            },
-        ),
-    ] {
-        assert_eq!(tick_value(None, Some((quote, 10.0))), expected);
-    }
-    assert_eq!(tick_value(None, Some(("", 1.0))), TickValue::Base);
-    for size in [0.0, -10.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert_eq!(tick_value(None, Some(("", size))), TickValue::Unknown);
-    }
+fn an_unlisted_exchange_has_no_contracts_to_convert() {
+    assert_eq!(tick_value(None, None), TickValue::Base);
+    assert_eq!(
+        tick_value(None, Some(("USDT", 10.0, 10.0))),
+        TickValue::Base
+    );
 }
 
 /// Freeze directory behavior so Option support cannot change existing exchange replay rules.
@@ -94,11 +78,12 @@ fn known_directory_fetchable_and_tick_value_golden() {
                 "USDT",
                 TickValue::LinearContracts {
                     coins_per_contract: 10.0,
+                    step: 1.0,
                 },
             ),
         ] {
             assert_eq!(
-                tick_value(venue, Some((quote, 10.0))),
+                tick_value(venue, Some((quote, 10.0, 1.0))),
                 if contracts { expected } else { TickValue::Base },
                 "code {code}"
             );
@@ -276,7 +261,10 @@ fn kline_route_is_exact_for_reachable_and_synthetic_venue_pairs() {
 fn tick_value_follows_the_route_and_the_cores_contract_terms() {
     let v = |brand: Brand, kind: MarketKind| Venue { brand, kind };
     assert_eq!(
-        tick_value(Some(v(Brand::Binance, MarketKind::Spot)), Some(("", 100.0))),
+        tick_value(
+            Some(v(Brand::Binance, MarketKind::Spot)),
+            Some(("", 100.0, 1.0))
+        ),
         TickValue::Base
     );
     assert_eq!(
@@ -286,7 +274,7 @@ fn tick_value_follows_the_route_and_the_cores_contract_terms() {
     assert_eq!(
         tick_value(
             Some(v(Brand::Binance, MarketKind::Quarterly)),
-            Some(("", 100.0))
+            Some(("", 100.0, 1.0))
         ),
         TickValue::InverseContracts {
             usd_per_contract: 100.0
@@ -295,10 +283,11 @@ fn tick_value_follows_the_route_and_the_cores_contract_terms() {
     assert_eq!(
         tick_value(
             Some(v(Brand::Gate, MarketKind::Futures)),
-            Some(("USDT", 10_000.0))
+            Some(("USDT", 10_000.0, 10_000.0))
         ),
         TickValue::LinearContracts {
-            coins_per_contract: 10_000.0
+            coins_per_contract: 10_000.0,
+            step: 10_000.0
         }
     );
     assert_eq!(
@@ -308,16 +297,17 @@ fn tick_value_follows_the_route_and_the_cores_contract_terms() {
     assert_eq!(
         tick_value(
             Some(v(Brand::Okx, MarketKind::Futures)),
-            Some(("USDT", 0.0))
+            Some(("USDT", 0.0, 1.0))
         ),
         TickValue::Unknown
     );
-    // An empty quote beside a size of one is linear, as `market_quantity_unit` reads it.
+    // A contract of one coin is the coin, whatever the quote says.
     assert_eq!(
-        tick_value(Some(v(Brand::Gate, MarketKind::Futures)), Some(("", 1.0))),
-        TickValue::LinearContracts {
-            coins_per_contract: 1.0
-        }
+        tick_value(
+            Some(v(Brand::Gate, MarketKind::Futures)),
+            Some(("", 1.0, 1.0))
+        ),
+        TickValue::Base
     );
 }
 

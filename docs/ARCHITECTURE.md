@@ -1936,9 +1936,11 @@ status, decided by the terminal's own gates (`saved_chart::askable`, `build_aska
 `recorded_archive` reads the existing Station stores under the report reader limit. Tape and price
 windows use the current core's checked venue and exact native market, and each decoded time page is
 at most 15 minutes. The default `spans` view reports coverage, gaps, and summaries. `tape/prints`
-lays out stored print time, price, quantity, side and source. Follow row continuation before
-advancing the time page. Quantity uses recorder units and can represent contracts. Tape files do
-not retain the donor, upstream event ID, multiplier, or source-specific sub-millisecond time
+lays out stored print time, price, quantity, side, source and quantity unit. Follow row
+continuation before advancing the time page. A stored quantity is what its source sent: a core
+counts coins on every exchange, the public trade routes of OKX swaps, Gate futures and Binance
+COIN-M count contracts. The application's own readers get coins (`moon_market_record::units`);
+this tool hands out the file as it is and names the unit per row. Tape files do not retain the donor, upstream event ID, multiplier, or source-specific sub-millisecond time
 needed for stronger attribution. `prices/states` gives clipped effective bid/ask/mark intervals
 inside decoded spans, including a state carried within its span across the requested boundary.
 Traces retain saved point order, and a time filter selects the geometry by its point timestamps.

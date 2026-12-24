@@ -2,6 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(doc)]
+use crate::store::tiles::TileSource;
+
 /// Stretches of one market a client lacks: of its tape (`tape.fetch`) or of its
 /// market-list prices (`prices.fetch`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +28,10 @@ pub struct TapePiece {
     /// The prints, packed as the tape file packs them, in base64
     /// (`market::trade_replay::trade_cache::encode_prints`).
     pub prints: String,
+    /// Which source the station filed them under, as [`TileSource::code`] writes it; it says what
+    /// the quantities count. `None` from a station that predates the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<i64>,
 }
 
 /// Where an answer that hit the tape reply budget stopped: ask again from `item`, its spans cut

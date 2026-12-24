@@ -41,8 +41,10 @@ also blocks startup. The leases are process-local.
   stretch. A gap in coverage remains a gap.
 - Trade prices, quote values and candle OHLC use the market's quote currency per base unit.
   Trade quantity is absolute, with a separate side. Most venue routes express size in base
-  units. For routes that report contract counts, consult
-  [`venue_caps::tick_value`](src/fetch/venue_caps.rs) before valuing a print.
+  units; the OKX swap, Gate futures and Binance COIN-M routes report contract counts. The store
+  keeps a print as it was answered: before valuing a read span, turn it into coins with
+  [`units::to_coins`](src/units.rs), which takes the span's own source and the market's
+  [`venue_caps::tick_value`](src/fetch/venue_caps.rs).
 - Quote samples carry bid, ask and mark, with optional funding as a fractional rate
   (`0.0001` is 0.01%) and the next charge in UTC milliseconds. Headless snapshots cover their
   observed milliseconds. They do not fill the gaps between polls.

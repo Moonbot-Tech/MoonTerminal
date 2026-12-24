@@ -21,6 +21,7 @@ fn insert_batch_matches_independent_commits_and_preserves_order() {
                     tick(95, Side::Sell),
                 ],
                 source: TileSource::Core,
+                station: false,
             },
             Op::Insert {
                 exchange: "x".into(),
@@ -29,6 +30,7 @@ fn insert_batch_matches_independent_commits_and_preserves_order() {
                 to_ms: 199,
                 ticks: vec![tick(105, Side::Sell)],
                 source: TileSource::Venue,
+                station: false,
             },
             Op::Insert {
                 exchange: "x".into(),
@@ -37,6 +39,7 @@ fn insert_batch_matches_independent_commits_and_preserves_order() {
                 to_ms: 249,
                 ticks: vec![tick(155, Side::Buy), tick(205, Side::Buy)],
                 source: TileSource::Core,
+                station: false,
             },
         ]
     };
@@ -94,6 +97,7 @@ fn insert_batch_preserves_per_insert_eviction_order() {
                     to_ms: 19,
                     ticks: vec![tick(5, Side::Buy), tick(15, Side::Sell)],
                     source: TileSource::Core,
+                    station: false,
                 },
                 Op::Insert {
                     exchange: "x".into(),
@@ -102,6 +106,7 @@ fn insert_batch_preserves_per_insert_eviction_order() {
                     to_ms: 29,
                     ticks: vec![tick(15, Side::Sell), tick(25, Side::Buy)],
                     source: TileSource::Venue,
+                    station: false,
                 },
                 Op::Insert {
                     exchange: "x".into(),
@@ -110,6 +115,7 @@ fn insert_batch_preserves_per_insert_eviction_order() {
                     to_ms: 39,
                     ticks: vec![tick(35, Side::Buy)],
                     source: TileSource::Core,
+                    station: false,
                 },
             ]
         };

@@ -1,6 +1,7 @@
 //! Held tick coverage, hydration and answers.
 
 use super::*;
+use moon_market_record::units;
 
 /// What the store proves exhaustive inside `focus`, seeded by a walk's own `harvest`: every
 /// harvest stretch widened over the tiles abutting it, plus every run of tiles the store holds
@@ -36,41 +37,56 @@ pub(super) fn held_coverage(
     runs.clip(focus)
 }
 
-/// Every held run of prints inside `covered`, one entry per tile with its source, in ascending
-/// order across the stretches.
+/// A run of prints in coins, and whether its quantities could be read as such.
+pub(super) type Run = (Vec<Tick>, bool);
+
+/// Every held run of prints inside `covered`, one per tile, in ascending order across the stretches.
+///
+/// Args:
+///     value: What a contract of the market's public route is worth.
 pub(super) fn read_coverage(
     store: &TickTileStore,
     key: &TileKey,
     covered: &Coverage,
-) -> Vec<(TileSource, Vec<Tick>)> {
-    let mut runs = Vec::new();
-    for &(from_ms, to_ms) in covered.spans() {
-        runs.extend(store.read_by_source(key, from_ms, to_ms));
-    }
-    runs
+    value: super::venue_caps::TickValue,
+) -> Vec<Run> {
+    let value = units::worth_on(&key.0, value);
+    let spans = covered.spans().iter();
+    spans
+        .flat_map(|&span| store.read_in_coins(key, span, value))
+        .collect()
 }
 
-/// One ascending run of prints for the chart, and the band's per-second slots summed over every
-/// tile through ONE valuation — the market's own terms (`tick_value`): a core's ring reports the
-/// same wire quantity as the venue's route (contracts on a contract market), so a tile's source
-/// is provenance, never a different unit. Summing per tile and merging keeps a tile's slots
-/// whole when the run is later thinned for drawing.
+/// Prints a walk just fetched from the venue, as a run beside the held ones.
+pub(super) fn fetched_run(mut ticks: Vec<Tick>, value: super::venue_caps::TickValue) -> Run {
+    let sized = units::to_coins(&mut ticks, TileSource::Venue, value);
+    (ticks, sized)
+}
+
+/// One ascending run of prints in coins for the chart, and the band's per-second slots summed over
+/// every tile. Summing per tile and merging keeps a tile's slots whole when the run is later
+/// thinned for drawing.
+///
+/// When some tile's quantities could not be read as coins ([`units::to_coins`]) there are no slots
+/// at all: the band and the ruler take a covered second without a slot for one that traded nothing,
+/// and hand over to the bars only when no slot exists. Its prints are still drawn.
 ///
 /// Args:
-///     runs: Tile runs in any order, each with its source.
-///     value: How this market's prints are valued.
+///     runs: The runs in any order.
 ///
 /// Returns:
 ///     Every print ascending by time, and the merged slots.
-pub(super) fn flatten_runs(
-    runs: Vec<(TileSource, Vec<Tick>)>,
-    value: super::venue_caps::TickValue,
-) -> (Vec<Tick>, Vec<crate::market::source::SideSlot>) {
+pub(super) fn flatten_runs(runs: Vec<Run>) -> (Vec<Tick>, Vec<crate::market::source::SideSlot>) {
     let mut ticks = Vec::new();
     let mut slots = Vec::new();
-    for (_, run) in runs {
-        slots.extend(crate::market::source::side_slots_of_ticks(&run, value));
+    let mut sized = true;
+    for (run, coins) in runs {
+        sized &= coins;
+        slots.extend(crate::market::source::side_slots_of_ticks(&run));
         ticks.extend(run);
+    }
+    if !sized {
+        slots.clear();
     }
     ticks.sort_by(|a, b| a.time_ms.total_cmp(&b.time_ms));
     (ticks, crate::market::source::merge_side_slots(slots))
@@ -175,12 +191,13 @@ pub(super) fn held_answer(tiles: &Mutex<TickTileStore>, query: &TickQuery) -> Ti
             tiles,
             &key,
             &query.spans,
+            query.tick_value,
             || trade_cache::market_revision(&key),
             |from, to| cache.read(&key.0, &key.1, from, to),
         ),
         None => {
             let mirror = lock_tiles(tiles).snapshot(&key, &query.spans);
-            compose_answer(&mirror, &key, &query.spans, true)
+            compose_answer(&mirror, &key, &query.spans, query.tick_value, true)
         }
     }
 }
@@ -192,31 +209,33 @@ fn answer_with(
     tiles: &Mutex<TickTileStore>,
     key: &TileKey,
     focus: &Coverage,
+    value: super::venue_caps::TickValue,
     revision: impl Fn() -> u64,
     read: impl FnMut(i64, i64) -> Option<Vec<trade_cache::StoredSpan>>,
 ) -> TickAnswer {
     let mut mirror = TickTileStore::default();
     let settled = hydrate_into(tiles, key, focus, revision, read, Some(&mut mirror));
-    compose_answer(&mirror, key, focus, settled)
+    compose_answer(&mirror, key, focus, value, settled)
 }
 
-/// The held coverage of `focus` and every print inside it, ascending.
+/// The held coverage of `focus` and every print inside it, ascending, in coins.
 fn compose_answer(
     mirror: &TickTileStore,
     key: &TileKey,
     focus: &Coverage,
+    value: super::venue_caps::TickValue,
     settled: bool,
 ) -> TickAnswer {
     let covered = held_coverage(mirror, key, focus, Coverage::none());
-    let mut ticks: Vec<Tick> = read_coverage(mirror, key, &covered)
-        .into_iter()
-        .flat_map(|(_, run)| run)
-        .collect();
+    let runs = read_coverage(mirror, key, &covered, value);
+    let sized = runs.iter().all(|(_, coins)| *coins);
+    let mut ticks: Vec<Tick> = runs.into_iter().flat_map(|(run, _)| run).collect();
     ticks.sort_by(|a, b| a.time_ms.total_cmp(&b.time_ms));
     TickAnswer {
         ticks,
         covered,
         settled,
+        sized,
     }
 }
 

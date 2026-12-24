@@ -27,15 +27,17 @@
 //!   the insert in progress, so one wide harvest is held rather than discarded on arrival.
 //! - Keyed by exchange and market, never by core: the prints are public, and a trade on another
 //!   core over the same market is served from the same tiles.
-//! - Every tile names its SOURCE — the venue's REST route or a core's retained archive. Both
-//!   report the same wire quantity, so both are valued through the market's own terms; the
-//!   source is provenance: it says who answered, on disk and in a log, not how to value it.
+//! - Every tile names its SOURCE, and the source says what its quantities count: a core sends
+//!   coins, a venue's route may send contracts. The tile keeps them as answered; a reader turns
+//!   them into coins with [`crate::units::to_coins`].
 
 use std::collections::HashMap;
 
 use moon_tape_model::coverage::Coverage;
 
 use crate::fetch::paging::TickPlan;
+use crate::fetch::venue_caps::TickValue;
+use crate::units;
 use moon_tape_model::tape::Tick;
 
 /// Ceiling on raw ticks held across every tile.
@@ -63,15 +65,15 @@ pub const TILE_STORE_MAX_TILES: usize = 256;
 #[doc(hidden)]
 pub type TileKey = (String, String);
 
-/// Where a tile's prints came from. Provenance, not a unit: both sources report the wire
-/// quantity, and the band values every tile through the market's own terms.
+/// Where a tile's prints came from, which is also what their quantities count: a core sends coins,
+/// the venue's route may send contracts ([`crate::units`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileSource {
     /// The venue's public trade route.
     Venue,
     /// A core's retained trade archive, copied when the trade closed.
     Core,
-    /// The station's recording of the live stream around the trade (STATION.md §4.9).
+    /// A station that did not say which of its own sources answered (STATION.md §4.9).
     Station,
     /// A code this build does not know — a newer build's source. Kept as its code, so a row this
     /// build moves or rewrites keeps the provenance it was filed with.
@@ -277,35 +279,24 @@ impl TickTileStore {
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn read(&self, key: &TileKey, from_ms: i64, to_ms: i64) -> Vec<Tick> {
-        self.read_by_source(key, from_ms, to_ms)
+        self.read_in_coins(key, (from_ms, to_ms), TickValue::Base)
             .into_iter()
-            .flat_map(|(_, ticks)| ticks)
+            .flat_map(|(ticks, _)| ticks)
             .collect()
     }
 
-    /// Every print held inside `[from_ms, to_ms]`, one run per tile in ascending tile order,
-    /// each with the source that answered it — a run per tile so the band's slots are summed
-    /// whole per tile, and the source for whoever wants to know who answered.
-    pub fn read_by_source(
+    /// Every print held inside `[from_ms, to_ms]` in coins, one run per tile in ascending tile order,
+    /// each with whether its quantities could be read as coins ([`units::part_in_coins`]). A run per
+    /// tile so the band's slots are summed whole per tile.
+    pub fn read_in_coins(
         &self,
         key: &TileKey,
-        from_ms: i64,
-        to_ms: i64,
-    ) -> Vec<(TileSource, Vec<Tick>)> {
-        let mut out = Vec::new();
-        for tile in self.overlapping(key, from_ms, to_ms) {
-            let ticks: Vec<Tick> = tile
-                .ticks
-                .iter()
-                .filter(|t| {
-                    let time_ms = t.time_ms as i64;
-                    time_ms >= from_ms && time_ms <= to_ms
-                })
-                .copied()
-                .collect();
-            out.push((tile.source, ticks));
-        }
-        out
+        (from_ms, to_ms): (i64, i64),
+        value: TickValue,
+    ) -> Vec<(Vec<Tick>, bool)> {
+        self.overlapping(key, from_ms, to_ms)
+            .map(|tile| units::part_in_coins(&tile.ticks, tile.source, value, (from_ms, to_ms)))
+            .collect()
     }
 
     /// Widen `span` over every tile that overlaps or abuts it, repeatedly, until no tile touches

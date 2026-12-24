@@ -53,8 +53,14 @@ fn gap_hydration_matches_full_read_answers() {
             covered
         );
         assert_eq!(
-            format!("{:?}", read_coverage(&previous, &key, &covered)),
-            format!("{:?}", read_coverage(&current, &key, &covered))
+            format!(
+                "{:?}",
+                read_coverage(&previous, &key, &covered, venue_caps::TickValue::Base)
+            ),
+            format!(
+                "{:?}",
+                read_coverage(&current, &key, &covered, venue_caps::TickValue::Base)
+            )
         );
     }
 }
@@ -258,13 +264,21 @@ fn concurrent_eviction_keeps_the_answer_whole() {
     let disk = |from: i64, to: i64| Some(vec![span(from, to)]);
     hydrate_with(&tiles, &key, &Coverage::one((0, 30_000)), || 1, disk);
     let focus = Coverage::one((0, 60_000));
-    let serial = answer_with(&tiles, &key, &focus, || 1, disk);
+    let serial = answer_with(
+        &tiles,
+        &key,
+        &focus,
+        venue_caps::TickValue::Base,
+        || 1,
+        disk,
+    );
     let tiles = Mutex::new(TickTileStore::default());
     hydrate_with(&tiles, &key, &Coverage::one((0, 30_000)), || 1, disk);
     let raced = answer_with(
         &tiles,
         &key,
         &focus,
+        venue_caps::TickValue::Base,
         || 1,
         |from, to| {
             // A second held reader fills the store past its tile ceiling between plan and answer.
@@ -284,4 +298,68 @@ fn concurrent_eviction_keeps_the_answer_whole() {
     assert_eq!(raced.covered, serial.covered);
     assert_eq!(format!("{:?}", raced.ticks), format!("{:?}", serial.ticks));
     assert!(raced.settled);
+}
+
+/// A tape with the core's coins beside the exchange's contracts reads in one unit, and its band is
+/// the turnover of both. With the contract's size unknown the bars take the whole band: a slot for
+/// the core's part alone would show the rest as untraded.
+#[test]
+fn a_mixed_tape_reads_in_coins() {
+    let print = |time_ms: f64, qty: f32| Tick {
+        time_ms,
+        price: 2.0,
+        qty,
+        side: Side::Buy,
+    };
+    // Five coins each: a contract is ten of them.
+    let runs = |value| {
+        let mut store = TickTileStore::default();
+        let key: TileKey = ("9:00000000".into(), "XKAPPA".into());
+        let core = vec![print(2_000.0, 5.0)];
+        store.insert(key.clone(), 2_000, 2_999, core, TileSource::Core);
+        let mut runs = read_coverage(&store, &key, &Coverage::one((2_000, 2_999)), value);
+        runs.push(fetched_run(vec![print(1_000.0, 0.5)], value));
+        runs
+    };
+    let value = venue_caps::TickValue::LinearContracts {
+        coins_per_contract: 10.0,
+        step: 1.0,
+    };
+    let (ticks, slots) = flatten_runs(runs(value));
+    assert_eq!(ticks.iter().map(|t| t.qty).collect::<Vec<_>>(), [5.0, 5.0]);
+    assert_eq!(
+        slots.iter().map(|s| s.buy).collect::<Vec<_>>(),
+        [10.0, 10.0]
+    );
+
+    let (ticks, slots) = flatten_runs(runs(venue_caps::TickValue::Unknown));
+    assert_eq!(ticks.iter().map(|t| t.qty).collect::<Vec<_>>(), [0.5, 5.0]);
+    assert!(slots.is_empty());
+}
+
+/// With no core to ask, an exchange whose route counts coins is read as ever, and one that counts
+/// contracts says that its sizes are not coins.
+#[test]
+fn a_missing_core_leaves_only_contract_exchanges_unsized() {
+    let focus = Coverage::one((0, 30_000));
+    let sized = |exchange: &str| {
+        let tiles = Mutex::new(TickTileStore::default());
+        let key: TileKey = (exchange.into(), "XIOTA".into());
+        let fetched = |from: i64, to: i64| {
+            Some(vec![trade_cache::StoredSpan {
+                source: TileSource::Venue,
+                ticks: vec![Tick {
+                    time_ms: from as f64,
+                    price: 1.0,
+                    qty: 3.0,
+                    side: Side::Buy,
+                }],
+                ..span(from, to)
+            }])
+        };
+        let unknown = venue_caps::TickValue::Unknown;
+        answer_with(&tiles, &key, &focus, unknown, || 1, fetched).sized
+    };
+    assert!(sized("4:00000000"));
+    assert!(!sized("9:00000000"));
 }

@@ -282,6 +282,7 @@ fn held_ticks(exchange_key: &str, market: &str, spans: &Coverage) -> (Vec<Tick>,
         exchange_key: exchange_key.to_string(),
         market: market.to_string(),
         spans: spans.clone(),
+        tick_value: crate::market::trade_replay::venue_caps::TickValue::Unknown,
         reply,
     });
     rx.recv_timeout(Duration::from_secs(10))

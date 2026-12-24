@@ -298,6 +298,8 @@ enum Op {
         to_ms: i64,
         ticks: Vec<Tick>,
         source: TileSource,
+        /// A station's tape, whichever of its sources answered.
+        station: bool,
     },
     /// Consecutive inserts drained from one worker wake and committed together.
     InsertBatch(Vec<Op>),
@@ -590,6 +592,19 @@ impl TradeCache {
         ticks: Vec<Tick>,
         source: TileSource,
     ) {
+        self.queue(exchange, market, (from_ms, to_ms), ticks, source, false);
+    }
+
+    /// Queue one span, saying whether a station answered it.
+    fn queue(
+        &self,
+        exchange: &str,
+        market: &str,
+        (from_ms, to_ms): (i64, i64),
+        ticks: Vec<Tick>,
+        source: TileSource,
+        station: bool,
+    ) {
         if from_ms > to_ms {
             return;
         }
@@ -600,6 +615,7 @@ impl TradeCache {
             to_ms,
             ticks,
             source,
+            station,
         });
     }
 
@@ -1396,6 +1412,7 @@ fn serve(
                         to_ms,
                         ticks,
                         source,
+                        ..
                     } = op
                     else {
                         unreachable!("insert batch contains only inserts")
@@ -1425,14 +1442,14 @@ fn serve(
                         let Op::Insert {
                             exchange,
                             market,
-                            source,
+                            station,
                             ..
                         } = op
                         else {
                             unreachable!()
                         };
                         if wrote > 0 {
-                            filed::note_write(exchange, market, *source);
+                            filed::note_write(exchange, market, *station);
                         }
                     }
                 }
@@ -1584,6 +1601,7 @@ fn serve_insert(
         to_ms,
         ticks,
         source,
+        station,
     } = op
     else {
         unreachable!("single-insert helper received another operation")
@@ -1598,7 +1616,7 @@ fn serve_insert(
         Ok(wrote) => {
             // A reader that judged this market's rows unservable asks again once new tape lands.
             if wrote > 0 {
-                filed::note_write(&exchange, &market, source);
+                filed::note_write(&exchange, &market, station);
             }
             *held += wrote;
             match trim_in_chunks(conn, *held, limit) {

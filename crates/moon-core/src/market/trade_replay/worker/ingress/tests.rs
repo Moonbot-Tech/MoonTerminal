@@ -18,6 +18,7 @@ fn held_readers_answer_while_another_read_waits() {
             ticks: Vec::new(),
             covered: query.spans.clone(),
             settled: true,
+            sized: true,
         }
     });
     let (first_reply, first) = mpsc::channel();
@@ -25,6 +26,7 @@ fn held_readers_answer_while_another_read_waits() {
         exchange_key: "VENUE_A".into(),
         market: "XWAIT".into(),
         spans: Coverage::one((0, 9)),
+        tick_value: venue_caps::TickValue::Base,
         reply: first_reply,
     })
     .unwrap();
@@ -34,6 +36,7 @@ fn held_readers_answer_while_another_read_waits() {
         exchange_key: "VENUE_A".into(),
         market: "XREADY".into(),
         spans: Coverage::one((20, 29)),
+        tick_value: venue_caps::TickValue::Base,
         reply: second_reply,
     })
     .unwrap();
@@ -69,6 +72,7 @@ fn held_query_after_forget_never_sees_forgotten_tiles() {
             ticks: lock_tiles(&readers).read(&key, 0, 9),
             covered: query.spans.clone(),
             settled: true,
+            sized: true,
         }
     });
     forget_stores(&tiles, &cache);
@@ -77,6 +81,7 @@ fn held_query_after_forget_never_sees_forgotten_tiles() {
         exchange_key: key.0.clone(),
         market: key.1.clone(),
         spans: Coverage::one((0, 9)),
+        tick_value: venue_caps::TickValue::Base,
         reply,
     })
     .unwrap();

@@ -4,8 +4,10 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use super::{Key, catchup::CatchupTrade};
+use crate::fetch::venue_caps::TickValue;
 use crate::ids::TradeId;
 use crate::store::trade::StoredSpan;
+use crate::units::to_coins;
 use moon_tape_model::coverage::Coverage;
 use moon_tape_model::tape::Tick;
 
@@ -150,13 +152,16 @@ pub struct TradeTape {
     /// Entry and exit, true-UTC milliseconds.
     pub open_ms: i64,
     pub close_ms: i64,
-    /// Every print held inside the asked window, ascending by time.
+    /// Every print held inside the asked window, ascending by time, sized in coins.
     pub ticks: Vec<Tick>,
     /// Nothing more will come for the window: the stream was seen past its end, or the key's
     /// recording is over and everything it had is filed.
     pub settled: bool,
     /// Every contiguous recorded stretch in the requested window, ascending by time.
     pub covered: Vec<(i64, i64)>,
+    /// Whether every quantity is in coins; `false` where prints counted in contracts came from a
+    /// market whose contract is not described, so no turnover may be summed.
+    pub sized: bool,
 }
 
 /// What one requested market window holds, without treating an empty or partial tape as full.
@@ -167,6 +172,9 @@ pub struct RecorderSpan {
     pub settled: bool,
     /// Every clipped contiguous recorded stretch, ascending and excluding known stream gaps.
     pub covered: Vec<(i64, i64)>,
+    /// Whether every quantity is in coins; `false` where prints counted in contracts came from a
+    /// market whose contract is not described, so no turnover may be summed.
+    pub sized: bool,
 }
 
 /// Why a trade-tape read has no tape to give.
@@ -188,10 +196,12 @@ pub struct Buffered {
 }
 
 /// Resolve filed prints before inspecting the buffer. A failed store read cannot yield a
-/// partial answer, and an inverted window never consults either source.
+/// partial answer, and an inverted window never consults either source. `value` is what a
+/// contract of the market's public route is worth: the store holds what catch-up fetched in it.
 pub fn read_window(
     from_ms: i64,
     to_ms: i64,
+    value: TickValue,
     read: impl FnOnce() -> Option<Vec<StoredSpan>>,
     buffered: impl FnOnce() -> Option<Buffered>,
 ) -> Result<RecorderSpan, TapeMiss> {
@@ -200,14 +210,22 @@ pub fn read_window(
             ticks: Vec::new(),
             settled: true,
             covered: Vec::new(),
+            sized: true,
         });
     }
     let spans = read().ok_or(TapeMiss::Busy)?;
     let mut covered = Coverage::from_spans(spans.iter().map(|span| (span.from_ms, span.to_ms)));
+    let mut sized = true;
     let mut ticks: Vec<Tick> = spans
         .into_iter()
-        .flat_map(|span| span.ticks)
-        .filter(|t| (from_ms..=to_ms).contains(&(t.time_ms as i64)))
+        .flat_map(|mut span| {
+            // The whole span tells its unit; only what the window shows decides the answer.
+            let coins = to_coins(&mut span.ticks, span.source, value);
+            span.ticks
+                .retain(|t| (from_ms..=to_ms).contains(&(t.time_ms as i64)));
+            sized &= coins || span.ticks.is_empty();
+            span.ticks
+        })
         .collect();
     let mut settled = true;
     if let Some(buffered) = buffered() {
@@ -229,6 +247,7 @@ pub fn read_window(
         ticks,
         settled,
         covered,
+        sized,
     })
 }
 

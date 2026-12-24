@@ -322,11 +322,8 @@ pub(super) fn parse_history_trades(
 /// [`TradeRoute::OkxHistoryTrades`] serves both markets through this one parser, unlike the
 /// kline sibling, which is deliberately split into `OkxSpot`/`OkxSwap` for exactly this reason
 /// (see `venue_caps.rs`'s doc on `OkxSwap`). No base-asset amount is available from this endpoint
-/// for a swap instrument, so `Tick::qty` holds contracts there. The chart's volume bars stay
-/// shape-correct regardless: the chart normalises the visible window against its own maximum
-/// `qty`, and a per-instrument contract multiplier is a constant that cancels out of that
-/// normalisation — only an ABSOLUTE volume figure would be wrong, and a tick series' aggregated
-/// candles never reach the shared SQLite kline cache where one could be read. See
+/// for a swap instrument, so `Tick::qty` holds contracts there; [`crate::units::to_coins`] turns
+/// them into coins when the archive is read. See
 /// `venue_caps.rs`'s trade-route table for the same note.
 ///
 /// Args:

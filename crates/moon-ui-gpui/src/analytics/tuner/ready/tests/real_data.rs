@@ -167,6 +167,7 @@ fn addresses(
                     core_uid: deal.core_uid,
                     venue,
                     btc_market: btc.get(&exchange_key).cloned(),
+                    tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
                     exchange_key,
                     market,
                 }))

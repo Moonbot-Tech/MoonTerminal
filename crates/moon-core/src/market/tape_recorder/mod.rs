@@ -93,6 +93,7 @@ use crate::feed::Tick;
 use crate::market::trade_replay::Coverage;
 use crate::market::trade_replay::tick_tiles::TileSource;
 use crate::market::trade_replay::trade_cache::TradeCache;
+use crate::market::trade_replay::venue_caps::TickValue;
 use crate::session::CoreId;
 
 /// The recorder's undated base name, rotated by diagnostics into dated purgeable log files.
@@ -222,6 +223,7 @@ enum Cmd {
         key: Key,
         from_ms: i64,
         to_ms: i64,
+        value: TickValue,
         reply: Sender<Result<RecorderSpan, TapeMiss>>,
     },
     /// Resolved closed rows whose tape may still be recovered from public sources.
@@ -233,6 +235,8 @@ enum Cmd {
         exchange: String,
         market: String,
         file: Coverage,
+        /// The part of `file` a core answered: coins, where the exchange may count contracts.
+        core: Coverage,
         ticks: Vec<Tick>,
     },
     /// Settlement follows every backfilled command on the recorder's queue.
@@ -269,6 +273,7 @@ enum Cmd {
         trade: TradeId,
         lead_ms: i64,
         tail_ms: i64,
+        value: peek::MarketValue,
         reply: Sender<Result<TradeTape, TapeMiss>>,
     },
 }
@@ -819,6 +824,7 @@ impl Recorder {
                 exchange,
                 market,
                 file,
+                core,
                 ticks,
             } => {
                 let bytes = (ticks.len() as u64)
@@ -836,15 +842,15 @@ impl Recorder {
                     return;
                 };
                 // Coverage already merges every overlapping or adjacent span; keep holes intact.
-                for &(from, to) in file.spans() {
-                    self.cache.insert(
-                        &exchange,
-                        &market,
-                        from,
-                        to,
-                        slice(&ticks, from, to),
-                        TileSource::Venue,
-                    );
+                for (part, source) in [
+                    (file.minus(&core), TileSource::Venue),
+                    (core, TileSource::Core),
+                ] {
+                    for &(from, to) in part.spans() {
+                        let inside = slice(&ticks, from, to);
+                        self.cache
+                            .insert(&exchange, &market, from, to, inside, source);
+                    }
                 }
                 self.cache.release_after_writes(reservation);
                 self.catchup.filed(&self.cache, &exchange, &market);
@@ -942,17 +948,19 @@ impl Recorder {
                 trade,
                 lead_ms,
                 tail_ms,
+                value,
                 reply,
             } => {
-                let _ = reply.send(self.peek(trade, lead_ms, tail_ms));
+                let _ = reply.send(self.peek(trade, lead_ms, tail_ms, value));
             }
             Cmd::PeekKey {
                 key,
                 from_ms,
                 to_ms,
+                value,
                 reply,
             } => {
-                let _ = reply.send(self.read_key(&key, from_ms, to_ms));
+                let _ = reply.send(self.read_key(&key, from_ms, to_ms, value));
             }
             Cmd::FreeDisk(bytes) => {
                 line(&format!(

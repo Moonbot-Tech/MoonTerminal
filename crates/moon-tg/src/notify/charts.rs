@@ -30,7 +30,9 @@ use moon_core::config::telegram_layout::CardLayout;
 use moon_core::db::CoreNames;
 use moon_core::db::order_traces::{self, TraceEntry};
 use moon_core::feed::ArchivedLineKind;
+use moon_core::market::MarketDataSource;
 use moon_core::market::tape_recorder::{self, TapeMiss, TradeId, TradeTape};
+use moon_core::market::trade_replay::units::clear_sizes;
 use moon_core::telegram::runtime::{NotifyStore, chart_spool_dir, push_photo};
 
 use crate::deal_chart::{DealChart, Money, drawable, render};
@@ -106,6 +108,7 @@ pub(crate) fn run(host: &mut dyn TgHost, store: &Arc<Mutex<NotifyStore>>, now_ut
     let layout = host.config().telegram.bot.message_layout.card.sanitized();
     let spool = chart_spool_dir(&host.notifications_path());
     let store = Arc::clone(store);
+    let source = host.session().market_source();
     let state = host.state_mut();
     let due = std::mem::take(&mut state.chart_queue);
     state.charts_busy = true;
@@ -114,7 +117,7 @@ pub(crate) fn run(host: &mut dyn TgHost, store: &Arc<Mutex<NotifyStore>>, now_ut
         // A picture that panics costs this job's pictures, never the busy flag: the finish
         // always comes back.
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            draw_all(due, &zone, names, &spool, &layout)
+            draw_all(due, &source, &zone, names, &spool, &layout)
         }))
         .unwrap_or_else(|_| {
             log::error!("telegram charts: drawing panicked, this job's pictures are lost");
@@ -186,6 +189,7 @@ fn finish(host: &mut dyn TgHost, store: &Mutex<NotifyStore>, outcome: Outcome, n
 /// Draw ready pictures once per trade, using the owner's captured layout for captions.
 fn draw_all(
     due: Vec<Due>,
+    source: &MarketDataSource,
     zone: &TimeZone,
     names: CoreNames,
     spool: &Path,
@@ -214,8 +218,16 @@ fn draw_all(
         let id = TradeId { core, rec_id };
         // Asked for the longest run-up a picture may show; [`window`] cuts it to this trade's.
         let lead = run_up_ms();
-        let tape = match tape_recorder::trade_tape(id, lead, TAIL_MS, PEEK_TIMEOUT) {
-            Ok(tape) => tape,
+        let contracts = source.clone();
+        let value = move |market: &str| contracts.replay_tick_value(core, market);
+        let tape = match tape_recorder::trade_tape(id, lead, TAIL_MS, value, PEEK_TIMEOUT) {
+            Ok(mut tape) => {
+                // The picture names its volume in the coin: contracts nobody described get none.
+                if !tape.sized {
+                    clear_sizes(&mut tape.ticks);
+                }
+                tape
+            }
             // The recorder may not have its close yet — the replica can land first — or be busy:
             // asked again until the wait runs out.
             Err(_) if waited < WAIT => {

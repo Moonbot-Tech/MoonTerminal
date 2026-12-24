@@ -440,6 +440,7 @@ fn missing_tape_offers_fetch_only_with_a_resolved_source() {
         exchange_key: "synthetic".into(),
         market: "XALPHAUSDT".into(),
         btc_market: None,
+        tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
     }));
     assert!(row.fetchable_with(&Admission::at(60, 0)));
     assert_eq!(
@@ -471,6 +472,7 @@ fn unfillable_short_tail_is_in_the_sample_but_fresh_tape_waits() {
         exchange_key: "EX-XX".into(),
         market: "XALPHA".into(),
         btc_market: None,
+        tick_value: moon_core::market::trade_replay::venue_caps::TickValue::Base,
     }));
     row.held = Some((30_000, 30_000));
     let old_now = row.deal.close_ms + 49 * 3_600_000;

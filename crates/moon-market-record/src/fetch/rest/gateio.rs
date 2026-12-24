@@ -580,11 +580,8 @@ fn futures_row_time_ms(row: &Value) -> Option<i64> {
 ///
 /// **Unit note**: `size` is a signed CONTRACT count, not a base-currency amount — its base
 /// amount depends on the contract's `quanto_multiplier`, served by a different endpoint, so no
-/// base-asset amount is available here and `Tick::qty` holds contracts for this route. The
-/// chart's volume bars stay shape-correct regardless: the chart normalises the visible window
-/// against its own maximum `qty`, and a per-instrument contract multiplier is a constant that
-/// cancels out of that normalisation — only an ABSOLUTE volume figure would be wrong, and a tick
-/// series' aggregated candles never reach the shared SQLite kline cache where one could be read.
+/// base-asset amount is available here and `Tick::qty` holds contracts for this route;
+/// [`crate::units::to_coins`] turns them into coins when the archive is read.
 /// See `venue_caps.rs`'s trade-route table for the same note.
 ///
 /// `size` is checked for finiteness and sign on the NARROWED `f32`, not the `f64` behind it,
