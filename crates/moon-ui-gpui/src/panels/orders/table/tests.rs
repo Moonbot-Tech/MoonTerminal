@@ -116,3 +116,37 @@ fn dock_orders_core_fits_a_full_name(cx: &mut gpui::TestAppContext) {
         },
     );
 }
+
+/// Dropping `common.rs:refit_on_resize` must fail: on a first start the Orders columns stay fitted
+/// to the window's width while the tab is narrower, and the last ones stand past its edge.
+#[gpui::test]
+fn a_first_start_fits_the_columns_to_the_tab(cx: &mut gpui::TestAppContext) {
+    let _locale = crate::test_locale::force("en");
+    let columns = OrdCol::ALL.map(column_def).to_vec();
+    crate::panels::common::tests::assert_first_start(
+        cx,
+        columns,
+        &Default::default(),
+        &[1_902.0, 1_552.0, 1_700.0],
+    );
+}
+
+/// Widths set by hand are drawn and kept as they are through the same first frames.
+#[gpui::test]
+fn a_first_start_keeps_the_widths_set_by_hand(cx: &mut gpui::TestAppContext) {
+    let _locale = crate::test_locale::force("en");
+    let mut columns = OrdCol::ALL.map(column_def).to_vec();
+    // The fill column takes what is left by design; the others are the user's.
+    columns.pop();
+    let set = columns
+        .iter()
+        .enumerate()
+        .map(|(ix, column)| (column.key.to_string(), 60.0 + ix as f32))
+        .collect();
+    crate::panels::common::tests::assert_first_start(
+        cx,
+        columns,
+        &set,
+        &[1_902.0, 1_552.0, 1_700.0],
+    );
+}

@@ -408,3 +408,20 @@ fn route_click_notifies_backend_when_routed() {
     assert!(!woke);
     assert_eq!(refused.asked.len(), 1);
 }
+
+/// Dropping `common.rs:refit_on_resize` must fail: see the Orders test of the same name.
+#[gpui::test]
+fn a_first_start_fits_the_columns_to_the_tab(cx: &mut TestAppContext) {
+    let _locale = crate::test_locale::force("en");
+    let visible = facts::visible_columns(None);
+    let columns = facts::columns()
+        .filter(|def| visible.contains(def.0))
+        .map(super::column_def)
+        .collect();
+    crate::panels::common::tests::assert_first_start(
+        cx,
+        columns,
+        &Default::default(),
+        &[1_902.0, 330.0, 500.0],
+    );
+}

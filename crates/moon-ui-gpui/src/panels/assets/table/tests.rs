@@ -400,3 +400,15 @@ fn the_order_button_carries_the_positions_stop_onto_the_cores_close() {
         "a close that never left takes back every stop it queued, and only those"
     );
 }
+
+/// Dropping `common.rs:refit_on_resize` must fail: see the Orders test of the same name.
+#[gpui::test]
+fn a_first_start_fits_the_columns_to_the_tab(cx: &mut gpui::TestAppContext) {
+    let _locale = crate::test_locale::force("en");
+    crate::panels::common::tests::assert_first_start(
+        cx,
+        assets_columns(&AssetCol::ALL),
+        &Default::default(),
+        &[1_902.0, 1_552.0, 1_700.0],
+    );
+}
