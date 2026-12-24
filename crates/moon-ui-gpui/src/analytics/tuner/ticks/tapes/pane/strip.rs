@@ -7,7 +7,7 @@
 //! here. An interval picked for some purpose would be another
 //! field beside it.
 //!
-//! What stands still is built once per size, theme and content ([`Picture`]); a repaint of the page
+//! What stands still is built once per size, theme, language and content ([`Picture`]); a repaint of the page
 //! only paints it, and the pointer over the strip repaints nothing until it enters or leaves a
 //! notch.
 
@@ -128,6 +128,8 @@ struct PictureKey {
     bounds: Bounds<Pixels>,
     palette: MoonPalette,
     text: Pixels,
+    /// The language of the lanes' names, which are shaped into the picture.
+    locale: String,
     model: Rc<Model>,
     closes: Rc<(Vec<(i64, f32)>, i64)>,
 }
@@ -137,6 +139,7 @@ impl PictureKey {
         self.bounds == other.bounds
             && self.palette == other.palette
             && self.text == other.text
+            && self.locale == other.locale
             && Rc::ptr_eq(&self.model, &other.model)
             && Rc::ptr_eq(&self.closes, &other.closes)
     }
@@ -560,6 +563,7 @@ impl Render for Strip {
                     bounds,
                     palette: p,
                     text: design::t_caption(cx),
+                    locale: rust_i18n::locale().to_string(),
                     model,
                     closes,
                 };
