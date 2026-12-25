@@ -348,8 +348,14 @@ impl Detector {
         }
         // A coin that has left the window is forgotten — unless it fired recently, because the gap
         // that keeps it from being announced twice is the one thing about it still worth knowing.
-        self.watch
-            .retain(|coin, watch| minute.get(coin).is_some() || recently(watch.fired_ms, now_ms));
+        // Only the gap: a coin with no trades left has fallen back, so its next crossing is a real one.
+        self.watch.retain(|coin, watch| {
+            if minute.get(coin).is_some() {
+                return true;
+            }
+            watch.firing = false;
+            recently(watch.fired_ms, now_ms)
+        });
         fired
     }
 
