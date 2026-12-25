@@ -104,7 +104,8 @@ pub struct CandleViewCfg {
     /// Mode: 0 = filled, 1 = outlines, 2 = outlines in the trade zone, 3 = off.
     pub mode: u8,
     /// Number of MOST RECENT candles redrawn with trades in the trade zone; crosses are
-    /// drawn only inside those buckets. A value of 0 disables trades entirely.
+    /// drawn only inside those buckets. A value of 0 disables trades entirely, and with them the
+    /// finer price path inside the open candle.
     /// [`CANDLE_ZONE_MAX`] extends the zone to the oldest retained trade.
     pub trade_candles: u16,
     /// Number of MOST RECENT candles not drawn at all, leaving only trades in those

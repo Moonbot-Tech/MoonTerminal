@@ -107,12 +107,14 @@ pub fn ready_minis(minis: &[PathMini], dots_left_ms: f64) -> usize {
 }
 
 /// Places cached ranges up to the first mini-candle or raw dot. One-minute data wins every
-/// overlap over five-minute fallback; partial seams clip time width rather than overlap.
+/// overlap over the cached five-minute rows, and those over the core's `ring` rows, which stand off
+/// the clock grid; partial seams clip time width rather than overlap.
 /// `minutes == None` is unavailable, while `Some(&[])` is authoritative empty. Both may use
 /// fallback without inventing prices. Timeframes at or below one minute have no cache prefix.
 pub fn place_prefix(
     minutes: Option<&[ChartCandle]>,
     five: &[ChartCandle],
+    ring: &[ChartCandle],
     window: (f64, f64),
     tf_ms: i64,
     epoch_ms: f64,
@@ -134,28 +136,31 @@ pub fn place_prefix(
         }
     }
     ranges.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // Keep the uncovered parts of a five-minute bucket even if only one minute is cached.
-    let finer = ranges.clone();
-    for row in five {
-        if !row.t_open_ms.is_finite() || !valid_range(row.low, row.high) {
-            continue;
-        }
-        let mut left = row.t_open_ms.max(start);
-        let right = (row.t_open_ms + 300_000.0).min(end);
-        for &(a, b, _, _) in &finer {
-            if b <= left || a >= right {
+    // Each fallback keeps the parts of its rows no better layer covers, even if only one minute is
+    // cached.
+    for fallback in [five, ring] {
+        let finer = ranges.clone();
+        for row in fallback {
+            if !row.t_open_ms.is_finite() || !valid_range(row.low, row.high) {
                 continue;
             }
-            if a > left {
-                ranges.push((left, a.min(right), row.low, row.high));
+            let mut left = row.t_open_ms.max(start);
+            let right = (row.t_open_ms + 300_000.0).min(end);
+            for &(a, b, _, _) in &finer {
+                if b <= left || a >= right {
+                    continue;
+                }
+                if a > left {
+                    ranges.push((left, a.min(right), row.low, row.high));
+                }
+                left = left.max(b);
             }
-            left = left.max(b);
+            if left < right {
+                ranges.push((left, right, row.low, row.high));
+            }
         }
-        if left < right {
-            ranges.push((left, right, row.low, row.high));
-        }
+        ranges.sort_by(|a, b| a.0.total_cmp(&b.0));
     }
-    ranges.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut prev = None;
     for (left, right, low, high) in ranges {
         let mid = (low + high) * 0.5;
