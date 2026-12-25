@@ -308,11 +308,11 @@ fn dock_orders_shows_viewport_and_filtered_total(cx: &mut gpui::TestAppContext) 
             assert_eq!(shown_orders(&scroll, row_h, 2), Some(2));
             if frame.at.starts_with("ru ") {
                 let (head, tip) = footer_counts(OrderKind::Real, 684, 0, shown);
-                assert_eq!(head, "показано 4 из 684");
+                assert_eq!(head, "показано 4 из 684 · Реальные: 684");
                 assert_eq!(tip, "Реальные: 684");
                 assert_eq!(
                     footer_counts(OrderKind::All, 684, 89, shown).0,
-                    "показано 4 из 773"
+                    "показано 4 из 773 · Реальные: 684 · Эмуляторные: 89"
                 );
                 assert_eq!(
                     footer_counts(OrderKind::Emu, 0, 2, Some(2)).0,
