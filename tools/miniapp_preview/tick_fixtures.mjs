@@ -137,6 +137,7 @@ export const CHART_ORDER = {
     core_name: "CORE_B",
     exchange: "Bybit Futures",
     uid: "18446744073709551001",
+    phase: "SellSet",
     coin: "XBETA",
     market: "XBETAUSDT",
     side: "buy",
@@ -291,7 +292,8 @@ export const COIN_HELD = COIN_POSITIONS[0];
 function coinLevelsOf(positions) {
     const out = [];
     for (const p of positions) {
-        const base = { core: p.core, core_name: p.core_name, is_short: p.is_short, pending: p.pending };
+        const phase = p.placed ? "BuySet" : p.pending ? "None" : "SellSet";
+        const base = { core: p.core, core_name: p.core_name, is_short: p.is_short, pending: p.pending, phase };
         // Each line names its order (decimal uid), as a chat that may manage it receives it.
         const uid = String(70000 + Number(p.core) % 100 * 10);
         // `movable`: the host offers the line for dragging; this fixture's stops are not. An

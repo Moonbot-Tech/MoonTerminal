@@ -260,7 +260,8 @@ pub enum MiniAppApiRequest {
         /// One-shot typed reply for the HTTP handler.
         reply: SyncSender<Result<OrdersDto, MiniAppApiError>>,
     },
-    /// Cancel one open order. Nothing is sent when that uid is not on the core.
+    /// Cancel one open order. Nothing is sent when that uid is not on the core, or has left the
+    /// phase the page showed.
     CancelOrder {
         /// Signed identity that passed pairing.
         identity: SignedInitData,
@@ -270,6 +271,8 @@ pub enum MiniAppApiRequest {
         core: u64,
         /// Order uid from the same list the orders route returns.
         uid: u64,
+        /// The order's phase in that list ([`dto::OrderDto::phase`]).
+        phase: String,
         /// One-shot typed reply for the HTTP handler.
         reply: SyncSender<Result<CommandResultDto, MiniAppApiError>>,
     },
@@ -607,12 +610,18 @@ struct ReportPeriodBody {
 }
 
 /// Body of `POST /api/order/cancel`. Unknown fields are rejected.
+///
+/// `phase` is required. The host serves the page it answers, so the only page without it is one left
+/// open across an update: its cancel is a `400`, which that page shows as a failed command, until it
+/// is reopened. Taking the phase from the host's own row instead would cancel a take in the entry's
+/// place.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CancelOrderBody {
     core: u64,
     #[serde(deserialize_with = "dto::id_text::deserialize")]
     uid: u64,
+    phase: String,
 }
 
 /// Closed-trade chart request; unknown fields never reach the owner thread.
@@ -868,13 +877,14 @@ struct ChartOrderBody {
 }
 
 /// Body of `POST /api/chart/move`. Unknown fields, and a `line` other than `buy`, `take` or
-/// `stop`, are rejected.
+/// `stop`, are rejected. `phase` is required, as in [`CancelOrderBody`].
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChartMoveBody {
     core: u64,
     #[serde(deserialize_with = "dto::id_text::deserialize")]
     uid: u64,
+    phase: String,
     line: OrderLineDto,
     price: String,
     intent: String,
@@ -962,6 +972,7 @@ fn chart_trade_command(path: &str, body: Value) -> Option<(String, ChartTradeDto
                 ChartTradeDto::Move {
                     core: b.core,
                     uid: b.uid,
+                    phase: b.phase,
                     line: b.line,
                     price: dto::parse_price(&b.price)?,
                 },
@@ -1124,6 +1135,7 @@ impl App {
                         chat_id,
                         core: parsed.core,
                         uid: parsed.uid,
+                        phase: parsed.phase,
                         reply,
                     })
                 })

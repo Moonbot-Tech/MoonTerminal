@@ -99,6 +99,7 @@ fn row(uid: u64, closed: bool) -> OrderRow {
         strat_id: 0,
         status: if closed { "SellDone" } else { "SellSet" }.into(),
         uid,
+        target: uid.into(),
         emulator: false,
         job_is_done: closed,
         pending: false,

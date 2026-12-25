@@ -179,6 +179,7 @@ fn ended_row() -> OrderRow {
         strat_id: 0,
         status: "BuyCancel".into(),
         uid: UID,
+        target: UID.into(),
         emulator: true,
         job_is_done: true,
         pending: false,

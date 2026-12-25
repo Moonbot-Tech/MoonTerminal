@@ -181,10 +181,10 @@ fn mini_owner_rejects_viewer_and_absent_grant() {
 }
 
 /// `moon-tg control.rs:cancel_order` — the Mini App's cancel and the chat's alike — must refuse
-/// an unlisted uid before `session.cancel_order`.
+/// an unlisted uid before `session.cancel_order`, and send the leg that answered.
 ///
-/// Mutation: delete the `order.uid == uid` miss. The uid is then sent to the
-/// core even though the open-order list the page showed did not contain it.
+/// Mutation: ignore the `shown_leg` miss and send the uid. It then goes to the core even though the
+/// open-order list the page showed did not contain it, or held it as an entry that is a take now.
 #[test]
 fn mini_cancel_unlisted_uid_is_not_sent() {
     let commands = read_tg_src("mini_app/commands.rs");
@@ -195,12 +195,12 @@ fn mini_cancel_unlisted_uid_is_not_sent() {
     let source = read_tg_src("control.rs");
     let body = braced_body(&source, "fn cancel_order(");
     let listed = body
-        .find("order.uid == uid")
-        .expect("cancel must decide from the open-order uid");
+        .find("= shown_leg(host.session().store(), core, uid, phase) else")
+        .expect("cancel must decide from the open order in the phase the page showed");
     let miss = body[listed..]
         .find("return Err(Refusal::NotFound)")
         .map(|offset| listed + offset);
-    let send = body.find(".cancel_order(core, uid)");
+    let send = body.find(".cancel_order(core, order)");
     assert!(
         miss.is_some() && send.is_some() && miss.unwrap() < send.unwrap(),
         "an unlisted uid must return NotFound before session.cancel_order, so nothing is sent"
@@ -310,14 +310,14 @@ fn visible_cores_empty_viewer_grant_matches_nothing() {
 
 /// `moon-tg control.rs:cancel_order` must send through `session.cancel_order`.
 ///
-/// Mutation: replace the `cancel_order(core, uid)` call with `Ok(())`. The
+/// Mutation: replace the `cancel_order(core, order)` call with `Ok(())`. The
 /// page reports the order cancelled and the core never receives the cancel.
 #[test]
 fn mini_cancel_goes_through_session_cancel_order() {
     let source = read_tg_src("control.rs");
     let body = braced_body(&source, "fn cancel_order(");
     assert!(
-        body.contains("host.session_mut()") && body.contains(".cancel_order(core, uid)"),
+        body.contains("host.session_mut()") && body.contains(".cancel_order(core, order)"),
         "the owner's cancel must call session.cancel_order"
     );
 }

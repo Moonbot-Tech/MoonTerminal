@@ -170,6 +170,38 @@ fn coin_chart_two_core_overlays_exclude_other_markets_and_venues() {
     );
 }
 
+/// `control.rs:shown_leg` — an order is cancelled or moved only while it is in the phase the page
+/// showed: the uid of a bought entry already names its take, that of a triggered one a live limit.
+///
+/// Mutation: drop the phase comparison. The cancel a phone sent for an entry then takes down the
+/// take of the position it filled into.
+#[test]
+fn an_order_answers_only_in_the_phase_the_page_showed() {
+    let leg = |now: &moon_core::feed::OrderRow, shown: &str| {
+        let mut store = moon_core::session::CoreStore::default();
+        store.ensure(1);
+        store.core_mut(1).unwrap().orders.push(now.clone());
+        crate::control::shown_leg(&store, 1, 1, shown).map(|order| order.uid())
+    };
+    let mut row = resting_order(100.0, 110.0);
+    row.status = "BuySet".into();
+    // Repriced and partly filled is still the entry the page showed.
+    row.buy_price = 101.0;
+    row.fill_pct = 40.0;
+    assert_eq!(leg(&row, "BuySet"), Some(1));
+    // It waited for its condition when the page read it.
+    assert_eq!(leg(&row, "None"), None);
+    row.status = "SellSet".into();
+    assert_eq!(leg(&row, "BuySet"), None, "the entry filled into its take");
+    assert_eq!(
+        leg(&row, "SellSet"),
+        Some(1),
+        "the take itself can be acted on"
+    );
+    row.uid = 2;
+    assert_eq!(leg(&row, "SellSet"), None, "the order is gone");
+}
+
 /// Frozen pre-projection overlay mapping catches omitted levels, quantity gates and quote fields.
 /// The level kinds come from `live_levels` as they are (the entry's state is already in its kind
 /// there, pinned by `a_pending_entry_is_the_buy_level_until_it_fills` and
@@ -194,6 +226,7 @@ fn frozen_coin_overlays(
                 is_short: row.is_short,
                 pending: row.pending,
                 uid: Some(row.uid.to_string()),
+                phase: row.status.clone(),
                 movable: crate::control::line_open(
                     row.filled,
                     row.fill_pct,
@@ -1729,6 +1762,7 @@ pub(super) fn resting_order(entry: f64, mark: f32) -> OrderRow {
         strat_id: 1,
         status: String::new(),
         uid: 1,
+        target: 1u64.into(),
         emulator: false,
         job_is_done: false,
         pending: true,

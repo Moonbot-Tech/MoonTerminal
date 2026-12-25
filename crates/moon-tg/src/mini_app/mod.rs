@@ -122,10 +122,13 @@ pub(crate) fn dispatch(host: &mut dyn TgHost, request: MiniAppApiRequest) {
             chat_id,
             core,
             uid,
+            phase,
             reply,
             ..
         } => {
-            let _ = reply.try_send(commands::mini_cancel_order(host, chat_id, core, uid));
+            let _ = reply.try_send(commands::mini_cancel_order(
+                host, chat_id, core, uid, &phase,
+            ));
         }
         MiniAppApiRequest::PanicSell {
             chat_id,

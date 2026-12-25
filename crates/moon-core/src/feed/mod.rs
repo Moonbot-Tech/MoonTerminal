@@ -748,24 +748,25 @@ pub enum CoreCmd {
         /// Whether the pending waits for the core to confirm `exit` before it is sent.
         sync_exit: bool,
     },
-    /// Move or replace an existing core order by `uid` at a new price, as when dragging its line.
-    /// This becomes moonproto `orders().move_order`.
+    /// Move or replace an existing core order at a new price, as when dragging its line.
+    /// This becomes moonproto `orders().move_order`, which skips an order that has left the phase
+    /// it was selected in; see [`OrderRow::target`].
     MoveOrder {
-        uid: u64,
+        order: OrderTarget,
         new_price: f64,
     },
-    /// Cancel a core order by `uid` through moonproto `orders().cancel`.
+    /// Cancel a core order through moonproto `orders().cancel`, in the selected phase only.
     CancelOrder {
-        uid: u64,
+        order: OrderTarget,
     },
-    /// Force the cancellation of a stuck order by `uid` through moonproto `orders().force_cancel`
+    /// Force the cancellation of a stuck order through moonproto `orders().force_cancel`
     /// (MoonBot 7.73 N2+). A sibling of [`Self::CancelOrder`], never a flag on it: the core stops
     /// tracking the order after three unconfirmed checks and keeps cancelling in the background,
     /// so the order may stay open on the exchange — a different promise from an ordinary cancel.
-    /// The runtime picks the active BUY or SELL leg and sends nothing for any other status; an
-    /// older core ignores the request. Offer it only where `CoreFeatures::force_cancel_gate` does.
+    /// The runtime forces the selected BUY or SELL leg and sends nothing once the order has left it;
+    /// an older core ignores the request. Offer it only where `CoreFeatures::force_cancel_gate` does.
     ForceCancelOrder {
-        uid: u64,
+        order: OrderTarget,
     },
     /// Toggle the SL, TS, or VStop flag of one core order by `uid`, as triggered by a cell click in
     /// the Orders table. The feed reads the retained order snapshot and flips the requested flag
@@ -928,7 +929,7 @@ pub enum CoreCmd {
     },
     /// Cancel pending buy orders for a market from the Cancel Buy button. The feed reads the
     /// retained snapshot, selects the market's pre-fill buy-phase orders in `OS_None` or `BuySet`,
-    /// and sends `orders().cancel(uid)` for each. This is a live action.
+    /// and sends `orders().cancel` for each, aimed at that phase. This is a live action.
     CancelMarketBuys {
         market: String,
     },

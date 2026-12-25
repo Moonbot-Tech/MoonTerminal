@@ -314,7 +314,7 @@ chart.order_menu.force_cancel_body: "%{market} на %{core}. Ядро спроб
 chart.order_menu.force_cancel_keep: "Залишити ордер"
 chart.order_menu.force_cancel_send: "Скасувати примусово"
 chart.order_menu.force_cancel_sent: "Примусове скасування надіслано на %{core}. Що зробило ядро, покаже список ордерів."
-chart.order_menu.force_cancel_stale: "Ордер змінився після відкриття меню. Нічого не надіслано."
+chart.order_menu.force_cancel_stale: "Ордер змінився. Нічого не надіслано."
 chart.order_menu.force_cancel_failed: "Примусове скасування не надіслано: ядро %{core} недоступне."
 chart.order_menu.immune: "Імунітет"
 chart.order_menu.immune_head: "Не зсунеться при перенесенні всіх кліком"

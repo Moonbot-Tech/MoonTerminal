@@ -431,7 +431,7 @@ pub(super) fn row_coin_menu_ctx(
         selected_cores,
         strat_id,
         strat_name,
-        order_uid: None,
+        order: None,
         workspace_group,
         side: None,
         short: false,

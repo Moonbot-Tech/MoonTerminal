@@ -402,19 +402,25 @@ fn chart_trade_live_over_a_synthetic_core() {
     }
 
     // One own order: a filled one's entry is history, its exit moves.
-    let (uid, filled, stop) = {
+    let (uid, phase, filled, stop) = {
         let core = host.session.store().core(1).expect("core");
         let row = core
             .orders
             .iter()
             .find(|row| !row.job_is_done)
             .expect("a recorded open order");
-        (row.uid, row.filled, row.stop_loss.is_some())
+        (
+            row.uid,
+            row.status.clone(),
+            row.filled,
+            row.stop_loss.is_some(),
+        )
     };
     println!("[live] order uid={uid} filled={filled} stop={stop}");
     let mv = |line| ChartTradeDto::Move {
         core: 1,
         uid,
+        phase: phase.clone(),
         line,
         price: 64500.0,
     };
@@ -434,12 +440,39 @@ fn chart_trade_live_over_a_synthetic_core() {
         ChartTradeDto::Move {
             core: 1,
             uid: u64::MAX,
+            phase: phase.clone(),
             line: OrderLineDto::Take,
             price: 1.0,
         },
     )
     .expect("owner");
     assert_eq!(missing.error, Some(CommandErrorDto::NotFound));
+
+    // The same order asked about in the phase of a page that still showed the other leg.
+    let other = if filled { "BuySet" } else { "SellSet" };
+    let stale = trade(
+        &mut host,
+        7,
+        "tap-move-stale",
+        ChartTradeDto::Move {
+            core: 1,
+            uid,
+            phase: other.into(),
+            line: if filled {
+                OrderLineDto::Take
+            } else {
+                OrderLineDto::Buy
+            },
+            price: 64500.0,
+        },
+    )
+    .expect("owner");
+    assert_eq!(stale.refusal, Some(TradeRefusalDto::NoSuchLine));
+    assert_eq!(
+        control::cancel_order(&mut host, 7, 1, uid, other),
+        Err(control::Refusal::NotFound)
+    );
+    assert_eq!(control::cancel_order(&mut host, 7, 1, uid, &phase), Ok(()));
 
     // The same tap again gets the same answer and sends nothing: the take of a filled order is
     // the one write here that went out, and its repeat is answered from the ledger.

@@ -218,6 +218,7 @@ pub(super) fn fixture() -> Vec<(u64, String, Vec<OrderRow>)> {
                     strat_id: 1,
                     status: "BuyDone".to_string(),
                     uid,
+                    target: uid.into(),
                     emulator: uid % 2 == 0,
                     job_is_done: false,
                     pending: false,

@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+use moon_core::feed::OrderTarget;
 use moon_core::session::CoreId;
 
 /// The physical key a hold is bound to — only keys with an OS probe. Anything else is press-only.
@@ -226,18 +227,21 @@ pub(crate) fn is_cancellable_status(status: &str) -> bool {
 
 /// Classify a cancel attempt. Authorization outranks status: a disallowed core is
 /// `CoreNotAllowed` even when the row looks cancellable.
+///
+/// `row` is the addressed order's status and target from one row, so the leg that is sent is the
+/// leg that was judged.
 pub(crate) fn classify_cancel(
     target: Option<(CoreId, u64)>,
     core_allowed: bool,
-    status: Option<&str>,
-) -> Result<(CoreId, u64), CancelRefusal> {
+    row: Option<(&str, OrderTarget)>,
+) -> Result<(CoreId, OrderTarget), CancelRefusal> {
     let Some((core, uid)) = target else {
         return Err(CancelRefusal::NoTarget);
     };
     if !core_allowed {
         return Err(CancelRefusal::CoreNotAllowed { core, uid });
     }
-    let Some(status) = status else {
+    let Some((status, order)) = row else {
         return Err(CancelRefusal::NoOrderRow { core, uid });
     };
     if !is_cancellable_status(status) {
@@ -247,7 +251,7 @@ pub(crate) fn classify_cancel(
             status: status.to_string(),
         });
     }
-    Ok((core, uid))
+    Ok((core, order))
 }
 
 /// Which refusals are reported for this press kind: `NoTarget` only on an explicit fresh press;

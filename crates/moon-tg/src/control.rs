@@ -22,8 +22,8 @@ use moon_core::config::telegram_access::TelegramReportAccess;
 use moon_core::config::{
     GroupExitSettings, MoveGestureCommand, MoveKind, MoveSide, SPLIT_ORDER_PARTS,
 };
-use moon_core::feed::{ClientSettingsEdit, OrderLinePriceKind, OrderRow};
-use moon_core::session::{CoreId, RunDispatch, RunSwitch};
+use moon_core::feed::{ClientSettingsEdit, OrderLinePriceKind, OrderRow, OrderTarget};
+use moon_core::session::{CoreId, CoreStore, RunDispatch, RunSwitch};
 use moon_core::telegram::menu_action::OrderBan;
 use moon_core::telegram::web::dto::{OrderLineDto, StrategyPendingDto, TradeRefusalDto};
 use moon_core::venue::MarketKind;
@@ -185,27 +185,45 @@ fn pending_buy_markets(host: &dyn TgHost, core: CoreId) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Cancel one open order.
+/// The leg of open order `uid` a page showed in `phase`, to be cancelled or moved.
+///
+/// The page speaks JSON and cannot carry an [`OrderTarget`], so it sends back the phase it showed.
 ///
 /// Returns:
-///     `NotFound` when the order is not on the core's open orders; nothing is sent then.
+///     The host's own target of the order while it is still in `phase`. `None` once the order left
+///     it (an entry that filled is its take from then on) or is gone.
+pub(crate) fn shown_leg(
+    store: &CoreStore,
+    core: CoreId,
+    uid: u64,
+    phase: &str,
+) -> Option<OrderTarget> {
+    let order = store
+        .core(core)?
+        .orders
+        .iter()
+        .find(|order| order.uid == uid)?;
+    (order.status == phase).then_some(order.target)
+}
+
+/// Cancel one open order in the phase the page showed it in.
+///
+/// Returns:
+///     `NotFound` when the order is not on the core's open orders or has left that phase; nothing
+///     is sent then.
 pub(crate) fn cancel_order(
     host: &mut dyn TgHost,
     chat: i64,
     core: CoreId,
     uid: u64,
+    phase: &str,
 ) -> Result<(), Refusal> {
     owner(host, chat)?;
-    let listed = host
-        .session()
-        .store()
-        .core(core)
-        .is_some_and(|data| data.orders.iter().any(|order| order.uid == uid));
-    if !listed {
+    let Some(order) = shown_leg(host.session().store(), core, uid, phase) else {
         return Err(Refusal::NotFound);
-    }
+    };
     host.session_mut()
-        .cancel_order(core, uid)
+        .cancel_order(core, order)
         .map_err(|_| Refusal::Unavailable)
 }
 
@@ -852,12 +870,14 @@ pub(crate) fn line_open(filled: bool, fill_pct: f32, has_stop: bool, line: Order
 ///
 /// Returns:
 ///     `NotFound` for an order the core does not hold open; `NoSuchLine` for a line the order
-///     does not have now — an entry already (partly) filled, an exit or a stop not yet placed.
+///     does not have now — an entry already (partly) filled, an exit or a stop not yet placed, an
+///     entry or an exit of an order that has left `phase`, the one the page showed.
 pub(crate) fn chart_move(
     host: &mut dyn TgHost,
     chat: i64,
     core: CoreId,
     uid: u64,
+    phase: &str,
     line: OrderLineDto,
     price: f64,
 ) -> Result<(), TradeError> {
@@ -878,9 +898,12 @@ pub(crate) fn chart_move(
     ) {
         return Err(TradeError::Rule(TradeRefusalDto::NoSuchLine));
     }
+    let leg = shown_leg(host.session().store(), core, uid, phase)
+        .ok_or(TradeError::Rule(TradeRefusalDto::NoSuchLine));
     let sent = match line {
-        OrderLineDto::Buy => host.session().move_order(core, uid, price),
+        OrderLineDto::Buy => host.session().move_order(core, leg?, price),
         OrderLineDto::Take => {
+            let leg = leg?;
             let panicking = host
                 .session()
                 .store()
@@ -891,7 +914,7 @@ pub(crate) fn chart_move(
                     .turn_order_panic_sell(core, uid, false)
                     .map_err(|_| Refusal::Unavailable)?;
             }
-            host.session().move_order(core, uid, price)
+            host.session().move_order(core, leg, price)
         }
         OrderLineDto::Stop => {
             host.session()

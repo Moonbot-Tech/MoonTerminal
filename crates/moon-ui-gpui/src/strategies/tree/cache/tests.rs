@@ -69,6 +69,7 @@ fn order(strat_id: u64, job_is_done: bool, price: f32) -> OrderRow {
         strat_id,
         status: String::new(),
         uid: strat_id,
+        target: strat_id.into(),
         emulator: false,
         job_is_done,
         pending: false,

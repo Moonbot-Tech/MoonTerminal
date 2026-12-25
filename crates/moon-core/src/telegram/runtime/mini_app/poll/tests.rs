@@ -193,6 +193,7 @@ fn commands_are_never_coalesced() {
                 chat_id: 7,
                 core: 1,
                 uid: 2,
+                phase: "BuySet".into(),
                 reply,
             },
         );
@@ -217,6 +218,7 @@ fn writes_split_identical_poll_generations() {
             chat_id: 7,
             core: 1,
             uid: 2,
+            phase: "BuySet".into(),
             reply,
         },
     );
@@ -250,6 +252,7 @@ fn failed_write_does_not_split_an_inflight_poll() {
             chat_id: 7,
             core: 1,
             uid: 2,
+            phase: "BuySet".into(),
             reply,
         },
     );

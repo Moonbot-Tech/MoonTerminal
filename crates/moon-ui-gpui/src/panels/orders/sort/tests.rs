@@ -41,6 +41,7 @@ fn entry(core: u64, uid: u64, coin: &str, size: f64) -> OrderEntry {
             strat_id: 1,
             status: "BuyDone".to_string(),
             uid,
+            target: uid.into(),
             emulator: false,
             job_is_done: false,
             pending: false,

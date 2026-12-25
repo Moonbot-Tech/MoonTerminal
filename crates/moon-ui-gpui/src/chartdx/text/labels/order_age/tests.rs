@@ -39,6 +39,7 @@ fn holder(uid: u64, fill_ms: f64) -> OrderRow {
         strat_id: 0,
         status: String::new(),
         uid,
+        target: uid.into(),
         emulator: false,
         job_is_done: false,
         pending: false,

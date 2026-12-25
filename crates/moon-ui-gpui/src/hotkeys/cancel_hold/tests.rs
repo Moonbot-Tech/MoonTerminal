@@ -189,11 +189,11 @@ fn no_target_is_reported_only_on_an_explicit_press() {
 #[test]
 fn a_refused_core_outranks_the_status_check() {
     assert_eq!(
-        classify_cancel(Some((11, 42)), false, Some("BuySet")),
+        classify_cancel(Some((11, 42)), false, Some(("BuySet", 42u64.into()))),
         Err(CancelRefusal::CoreNotAllowed { core: 11, uid: 42 })
     );
     assert_eq!(
-        classify_cancel(None, true, Some("BuySet")),
+        classify_cancel(None, true, Some(("BuySet", 42u64.into()))),
         Err(CancelRefusal::NoTarget)
     );
 }
@@ -217,7 +217,7 @@ fn every_per_order_refusal_is_always_reported() {
         assert!(reports(refusal, PressKind::Repeat));
     }
     assert_eq!(
-        classify_cancel(Some((11, 42)), true, Some("BuyDone")),
+        classify_cancel(Some((11, 42)), true, Some(("BuyDone", 42u64.into()))),
         Err(CancelRefusal::NotCancellable {
             core: 11,
             uid: 42,
@@ -229,7 +229,7 @@ fn every_per_order_refusal_is_always_reported() {
         Err(CancelRefusal::NoOrderRow { core: 11, uid: 42 })
     );
     assert_eq!(
-        classify_cancel(Some((11, 42)), true, Some("BuySet")),
-        Ok((11, 42))
+        classify_cancel(Some((11, 42)), true, Some(("BuySet", 42u64.into()))),
+        Ok((11, 42u64.into()))
     );
 }

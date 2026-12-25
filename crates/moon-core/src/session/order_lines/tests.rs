@@ -809,6 +809,7 @@ fn order(uid: u64) -> OrderRow {
         strat_id: 0,
         status: String::new(),
         uid,
+        target: uid.into(),
         emulator: false,
         job_is_done: false,
         pending: false,

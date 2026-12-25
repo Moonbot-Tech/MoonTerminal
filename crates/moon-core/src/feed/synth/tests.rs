@@ -168,8 +168,8 @@ fn a_forced_cancellation_leaves_the_stream_running() {
     let (sent, before) = sent_by_a_commanded_feed(
         None,
         vec![
-            CoreCmd::ForceCancelOrder { uid: 1 },
-            CoreCmd::CancelOrder { uid: 1 },
+            CoreCmd::ForceCancelOrder { order: 1u64.into() },
+            CoreCmd::CancelOrder { order: 1u64.into() },
         ],
     );
     assert!(reports_of(&sent[before..], MarketDirtyFlags::HISTORY) > 1);

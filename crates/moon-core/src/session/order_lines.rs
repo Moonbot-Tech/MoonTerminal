@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::automation::order_trace::OrderFinal;
-use crate::feed::{OrderRow, OrderTrace};
+use crate::feed::{OrderRow, OrderTarget, OrderTrace};
 use crate::util::now_unix_ms;
 
 /// Number of traced line kinds, each with its own start, knots, and end.
@@ -402,6 +402,10 @@ pub struct RetainedOrder {
     /// Order UID used as the store key and for line hit testing and dragging.
     #[allow(dead_code)]
     pub uid: u64,
+    /// The leg these lines show, mirrored from [`OrderRow::target`]: what a click or a drag on them
+    /// acts on. The table's rows are published up to 250 ms behind the lines, so a drag that took
+    /// its leg from there could hold the entry under a take already on screen.
+    pub target: OrderTarget,
     pub market: String,
     /// Core-local strategy identity retained after the live order disappears.
     pub strat_id: u64,
@@ -558,6 +562,7 @@ impl RetainedOrder {
         };
         Self {
             uid: r.uid,
+            target: r.target,
             market: r.market.clone(),
             strat_id: r.strat_id,
             strat_name: r.strat_name.clone(),
@@ -763,6 +768,7 @@ impl OrderLineStore {
                     (entry.insert(ro), false)
                 }
             };
+            order.target = r.target;
             order.last_seen_ms = now_ms;
             order.seen_generation = generation;
             // Correction-generation catch-up: this order's `create_ms` may have been derived under

@@ -314,7 +314,7 @@ chart.order_menu.force_cancel_body: "%{core} üzerinde %{market}. Çekirdek bu e
 chart.order_menu.force_cancel_keep: "Emri koru"
 chart.order_menu.force_cancel_send: "Zorla iptal et"
 chart.order_menu.force_cancel_sent: "Zorla iptal %{core} çekirdeğine gönderildi. Çekirdeğin ne yaptığını emir listesi gösterir."
-chart.order_menu.force_cancel_stale: "Menü açıldıktan sonra emir değişti. Hiçbir şey gönderilmedi."
+chart.order_menu.force_cancel_stale: "Emir değişti. Hiçbir şey gönderilmedi."
 chart.order_menu.force_cancel_failed: "Zorla iptal gönderilmedi: %{core} kullanılamıyor."
 chart.order_menu.immune: "Bağışıklık"
 chart.order_menu.immune_head: "Tıklama hepsini taşırken yerinde kalır"

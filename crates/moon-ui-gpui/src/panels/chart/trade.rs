@@ -7,7 +7,7 @@ use gpui::*;
 use std::time::{Duration, Instant};
 
 use moon_core::config::{MouseGestureBinding, Placement};
-use moon_core::feed::OrderLinePriceKind;
+use moon_core::feed::{OrderLinePriceKind, OrderRow, OrderTarget};
 use moon_core::session::CoreId;
 use moon_core::session::order_lines::LineKind;
 
@@ -51,11 +51,23 @@ pub(crate) enum TradeMouseButton {
     Forward,
 }
 
+/// The order's current row in the core's open orders.
+fn order_row(b: &Backend, core: CoreId, uid: u64) -> Option<&OrderRow> {
+    b.session
+        .store()
+        .core(core)?
+        .orders
+        .iter()
+        .find(|order| order.uid == uid)
+}
+
 /// Held line and the lifetime of its workspace switch guard.
 pub(super) struct OrderDrag {
     _preset_guard: std::rc::Rc<()>,
     core: CoreId,
     uid: u64,
+    /// The leg whose line was grabbed: a Buy or Sell drag moves that one or nothing.
+    order: OrderTarget,
     kind: LineKind,
     pane: usize,
     /// Button that started the drag, so only ITS release commits the move. Every button has its
@@ -107,6 +119,8 @@ pub(super) struct OrderHoverKey {
 struct OrderHit {
     core: CoreId,
     uid: u64,
+    /// The leg the hit line shows.
+    order: OrderTarget,
     kind: LineKind,
     pane: usize,
     price: f32,
@@ -684,7 +698,7 @@ impl ChartPanel {
                         continue;
                     }
                     let candidate = OrderCandidate {
-                        uid: order.uid,
+                        order: order.target,
                         kind,
                         price,
                         short: order.is_short,
@@ -706,7 +720,7 @@ impl ChartPanel {
             }
         }
         let OrderCandidate {
-            uid,
+            order,
             kind,
             price,
             short,
@@ -726,7 +740,8 @@ impl ChartPanel {
             && dist <= threshold;
         Some(OrderHit {
             core,
-            uid,
+            uid: order.uid(),
+            order,
             kind,
             pane,
             price,
@@ -772,13 +787,13 @@ impl ChartPanel {
         if !hit.on_start_cross {
             return false;
         }
-        let (core, uid) = (hit.core, hit.uid);
+        let (core, uid, order) = (hit.core, hit.uid, hit.order);
         let workspace_group = self.workspace_group.clone();
         self.backend.update(cx, |b, _| {
             if !b.workspace_action_allows_core(workspace_group.as_deref(), core) {
                 return;
             }
-            match b.session.cancel_order(core, uid) {
+            match b.session.cancel_order(core, order) {
                 Ok(()) => log::info!(
                     "chart start-cross cancel: core={} uid={uid}",
                     moon_core::feed::core_label(core)
@@ -843,11 +858,7 @@ impl ChartPanel {
         if !self.workspace_action_allowed(b, core) {
             return false;
         }
-        let order = b
-            .session
-            .store()
-            .core(core)
-            .and_then(|cd| cd.orders.iter().find(|o| o.uid == uid));
+        let order = order_row(b, core, uid);
         let strat_id = order.map(|o| o.strat_id).filter(|id| *id != 0);
         let coin = order.map(|o| o.coin.clone());
         let strat_name = strat_id.and_then(|sid| {
@@ -876,7 +887,7 @@ impl ChartPanel {
             selected_cores: vec![core],
             strat_id,
             strat_name,
-            order_uid: Some(uid),
+            order: Some(hit.order),
             workspace_group: self.workspace_group.clone(),
             side: Some(side),
             short,
@@ -925,19 +936,15 @@ impl ChartPanel {
                 Some((core, uid)) => {
                     let core_allowed =
                         b.workspace_action_allows_core(workspace_group.as_deref(), core);
-                    let status = b
-                        .session
-                        .store()
-                        .core(core)
-                        .and_then(|cd| cd.orders.iter().find(|o| o.uid == uid))
-                        .map(|o| o.status.as_str());
-                    cancel_hold::classify_cancel(target, core_allowed, status)
+                    let row = order_row(b, core, uid).map(|o| (o.status.as_str(), o.target));
+                    cancel_hold::classify_cancel(target, core_allowed, row)
                 }
                 None => cancel_hold::classify_cancel(None, true, None),
             }
         };
         match classified {
-            Ok((core, uid)) => {
+            Ok((core, order)) => {
+                let uid = order.uid();
                 if !self
                     .backend
                     .update(cx, |b, _| b.cancel_hold.address((core, uid)))
@@ -945,7 +952,7 @@ impl ChartPanel {
                     return true;
                 }
                 self.backend
-                    .update(cx, |b, _| match b.session.cancel_order(core, uid) {
+                    .update(cx, |b, _| match b.session.cancel_order(core, order) {
                         Ok(()) => log::info!(
                             "hotkey cancel entry order: core={} uid={uid}",
                             moon_core::feed::core_label(core)
@@ -1268,6 +1275,7 @@ impl ChartPanel {
             _preset_guard: guard,
             core: hit.core,
             uid: hit.uid,
+            order: hit.order,
             kind: hit.kind,
             pane: hit.pane,
             button,
@@ -1343,7 +1351,19 @@ impl ChartPanel {
         //   reserve-limit orphan that a separate `DoSellOrder` path would create.
         // - Stop/Trailing/TakeProfit uses `move_order_stop_price` with an absolute price.
         let workspace_group = self.workspace_group.clone();
-        let sent = self.backend.update(cx, |b, _| {
+        // An entry that filled under the drag is not moved, and its line springs back. Until its row
+        // says so, MoonProto skips the move by the grabbed leg.
+        let entry_gone = drag.kind == LineKind::Buy
+            && order_row(self.backend.read(cx), drag.core, drag.uid)
+                .is_some_and(|row| !cancel_hold::is_cancellable_status(&row.status));
+        if entry_gone {
+            log::warn!(
+                "chart entry drag dropped: core={} uid={} is no longer an open entry, nothing sent",
+                drag.core,
+                drag.uid
+            );
+        }
+        let sent = !entry_gone && self.backend.update(cx, |b, _| {
             if !b.workspace_action_allows_core(workspace_group.as_deref(), drag.core) {
                 return false;
             }
@@ -1391,7 +1411,8 @@ impl ChartPanel {
                     OrderLinePriceKind::TakeProfit,
                     price,
                 ),
-                _ => b.session.move_order(drag.core, drag.uid, price),
+
+                _ => b.session.move_order(drag.core, drag.order, price),
             };
             match result {
                 Ok(()) => {

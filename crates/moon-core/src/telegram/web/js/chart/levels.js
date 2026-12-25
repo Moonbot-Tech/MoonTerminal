@@ -43,12 +43,14 @@ export const levelsMethods = {
     },
 
     // The level now drawn for the same order line as `level` (a poll replaces the objects and
-    // may have moved the order), or null once the host no longer offers it.
+    // may have moved the order), or null once the host no longer offers it. An entry or a take whose
+    // order changed phase is no longer the line that was grabbed; a stop outlives the change.
     currentLine: function (level) {
         var i;
         for (i = 0; i < this.levels.length; i++) {
             var l = this.levels[i];
-            if (l.uid === level.uid && l.kind === level.kind && l.core === level.core && l.movable) return l;
+            if (l.uid === level.uid && l.kind === level.kind && l.core === level.core && l.movable
+                && (l.kind === "stop" || l.phase === level.phase)) return l;
         }
         return null;
     },

@@ -76,7 +76,7 @@ fn open_asset_coin_menu(
         selected_cores,
         strat_id: None,
         strat_name: None,
-        order_uid: None,
+        order: None,
         workspace_group,
         side: None,
         short: false,

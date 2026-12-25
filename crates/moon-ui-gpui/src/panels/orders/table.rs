@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::controls::{CoinMenuCtx, CoinMenuOrigin};
-use moon_core::feed::OrderStopKind;
 use moon_core::feed::order_math::{self, MONEY_DECIMALS};
+use moon_core::feed::{OrderRow, OrderStopKind};
 use moon_core::session::CoreId;
 use moon_core::util::fmt;
 use rust_i18n::t;
@@ -18,7 +18,7 @@ use std::collections::HashSet;
 ///     core: Core that owns the clicked order.
 ///     market: Order market used by navigation and sell actions.
 ///     coin: Core-native token spelling used by blacklist actions.
-///     uid: Stable order identity on `core`.
+///     row: The painted row, naming the order and the phase it shows.
 ///     strat_id: Optional strategy identity for strategy actions.
 ///     strat_name: Optional strategy display name.
 ///     short: Whether the order represents a short position.
@@ -34,7 +34,7 @@ fn open_row_coin_menu(
     core: CoreId,
     market: String,
     coin: String,
-    uid: u64,
+    row: &OrderRow,
     strat_id: Option<u64>,
     strat_name: Option<String>,
     short: bool,
@@ -48,7 +48,7 @@ fn open_row_coin_menu(
         let panel = view.read(app);
         (panel.backend.clone(), panel.group.clone())
     };
-    let (selected_cores, core_name) = {
+    let (selected_cores, core_name, order) = {
         let b = backend.read(app);
         let sessions = b.session.sessions();
         let selected = view.read(app).effective_scope(b).ids().to_vec();
@@ -57,7 +57,16 @@ fn open_row_coin_menu(
             .find(|s| s.id == core)
             .map(|s| s.name.clone())
             .unwrap_or_default();
-        (selected, name)
+        // The table shares a row across publications while its fields hold still, so the target is
+        // the stored order's — but only for the phase this row shows; otherwise the menu opens
+        // without the order's own actions.
+        let order = b.session.store().core(core).and_then(|data| {
+            data.orders
+                .iter()
+                .find(|stored| stored.uid == row.uid && stored.status == row.status)
+                .map(|stored| stored.target)
+        });
+        (selected, name, order)
     };
     let ctx = CoinMenuCtx {
         core,
@@ -67,7 +76,7 @@ fn open_row_coin_menu(
         selected_cores,
         strat_id,
         strat_name,
-        order_uid: Some(uid),
+        order,
         workspace_group: Some(workspace_group),
         // A table row is not a specific chart leg, so its order section offers Edit and Cancel.
         side: None,
@@ -668,6 +677,7 @@ fn strat_cell(e: &OrderEntry, view: &Entity<OrdersPanel>, p: MoonPalette) -> Moo
     }
     let core = e.core;
     let uid = r.uid;
+    let row = e.row.clone();
     let strat_id = r.strat_id;
     // The strategy KIND, passed to the coin menu as its strategy label. Named to disambiguate from
     // the order's user-assigned `strat_name` field rendered by `strat_name_cell`.
@@ -698,7 +708,7 @@ fn strat_cell(e: &OrderEntry, view: &Entity<OrdersPanel>, p: MoonPalette) -> Moo
                     core,
                     market_menu.clone(),
                     coin_menu.clone(),
-                    uid,
+                    &row,
                     Some(strat_id),
                     Some(strat_kind.clone()),
                     short,
@@ -755,6 +765,7 @@ fn token_cell(
     let core = e.core;
     let market = e.row.market.clone();
     let uid = e.row.uid;
+    let row = e.row.clone();
     let strat_id = (e.row.strat_id != 0).then_some(e.row.strat_id);
     // The strategy KIND label for the coin menu; see the note in `strat_cell`.
     let strat_kind = strat_id.map(|_| e.row.strat.clone());
@@ -795,7 +806,7 @@ fn token_cell(
                     core,
                     market_menu.clone(),
                     coin.clone(),
-                    uid,
+                    &row,
                     strat_id,
                     strat_kind.clone(),
                     short,

@@ -504,7 +504,7 @@ fn open_lock_coin_menu(
             selected_cores,
             strat_id: None,
             strat_name: None,
-            order_uid: None,
+            order: None,
             workspace_group: group,
             side: None,
             short: false,

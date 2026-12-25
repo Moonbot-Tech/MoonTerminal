@@ -197,7 +197,8 @@ use crate::config::{MoveGestureCommand, MoveKind};
 use crate::data::OrderBookModel;
 use crate::feed::{
     ClientSettingsEdit, CoreCmd, FeedWakeTx, NewStrategySpec, OrderLinePriceKind, OrderStopKind,
-    OrderStopsForm, ResetProfitKind, TelegramCmd, UpdateTarget, WalletKind, WatchdogCmd,
+    OrderStopsForm, OrderTarget, ResetProfitKind, TelegramCmd, UpdateTarget, WalletKind,
+    WatchdogCmd,
 };
 use crate::market::{MarketDataMode, MarketDataSource};
 use crate::venue::{AccountMergeKey, CoreVenue};
@@ -803,31 +804,36 @@ impl SessionManager {
         )
     }
 
-    /// Move or replace a core order by `uid` at a new price, as when dragging its line.
+    /// Move or replace a core order at a new price, as when dragging its line.
     /// A non-positive `new_price` is ignored.
-    pub fn move_order(&self, core: CoreId, uid: u64, new_price: f64) -> Result<()> {
+    ///
+    /// `order` is [`OrderRow::target`](crate::feed::OrderRow::target) of the row the user acted on,
+    /// captured at that moment, here and in the two cancels below. An order that has left that phase
+    /// is skipped at the send, which `Ok` does not report.
+    pub fn move_order(&self, core: CoreId, order: OrderTarget, new_price: f64) -> Result<()> {
         if !(new_price > 0.0) {
             return Ok(());
         }
-        self.send_core_cmd(core, CoreCmd::MoveOrder { uid, new_price }, "move order")
+        self.send_core_cmd(core, CoreCmd::MoveOrder { order, new_price }, "move order")
     }
 
-    /// Cancel a core order by `uid`.
-    pub fn cancel_order(&self, core: CoreId, uid: u64) -> Result<()> {
-        self.send_core_cmd(core, CoreCmd::CancelOrder { uid }, "cancel order")
+    /// Cancel a core order in the phase it was selected in; see [`Self::move_order`].
+    pub fn cancel_order(&self, core: CoreId, order: OrderTarget) -> Result<()> {
+        self.send_core_cmd(core, CoreCmd::CancelOrder { order }, "cancel order")
     }
 
-    /// Force the cancellation of a stuck core order by `uid` (MoonBot 7.73 N2+).
+    /// Force the cancellation of a stuck core order (MoonBot 7.73 N2+), in the phase it was selected
+    /// in; see [`Self::move_order`].
     ///
     /// Not a stronger [`Self::cancel_order`]: after three unconfirmed checks the core stops
     /// tracking the order and keeps cancelling it in the background, so it may stay open on the
     /// exchange. Callers ask the user first and offer it only where
     /// `CoreFeatures::force_cancel_gate` returns `Offered`. `Ok` means the command was queued for
     /// the core, not that anything was cancelled.
-    pub fn force_cancel_order(&self, core: CoreId, uid: u64) -> Result<()> {
+    pub fn force_cancel_order(&self, core: CoreId, order: OrderTarget) -> Result<()> {
         self.send_core_cmd(
             core,
-            CoreCmd::ForceCancelOrder { uid },
+            CoreCmd::ForceCancelOrder { order },
             "force cancel order",
         )
     }

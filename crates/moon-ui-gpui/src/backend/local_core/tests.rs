@@ -37,6 +37,7 @@ fn order(coin: &str, fill_pct: f32, filled: bool) -> OrderRow {
         strat_id: 0,
         status: String::new(),
         uid: 1,
+        target: 1u64.into(),
         emulator: false,
         job_is_done: false,
         pending: false,

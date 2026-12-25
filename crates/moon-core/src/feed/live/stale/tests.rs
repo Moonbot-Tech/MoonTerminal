@@ -94,7 +94,9 @@ fn classification_separates_actions_from_state() {
 /// that has since been joined, split or filled would then force it after the reconnect.
 #[test]
 fn force_cancel_is_a_live_action() {
-    assert!(is_live_action(&CoreCmd::ForceCancelOrder { uid: 7 }));
+    assert!(is_live_action(&CoreCmd::ForceCancelOrder {
+        order: 7u64.into()
+    }));
 }
 
 /// The exchange-wide entry cancellation confirmed during an outage must not fire on reconnect.

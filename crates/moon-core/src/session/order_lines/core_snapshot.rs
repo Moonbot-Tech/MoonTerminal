@@ -169,6 +169,7 @@ fn closed_order(
 ) -> RetainedOrder {
     RetainedOrder {
         uid,
+        target: uid.into(),
         market: market.to_owned(),
         strat_id: 0,
         strat_name: String::new(),

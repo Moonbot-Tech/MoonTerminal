@@ -126,6 +126,7 @@ fn order_row(index: usize, strategies: &[StrategyRow]) -> OrderRow {
         strat_id: strategy.map_or(0, |row| row.id),
         status: "BuyDone".into(),
         uid: (index + 1) as u64,
+        target: ((index + 1) as u64).into(),
         emulator: index.is_multiple_of(2),
         job_is_done: false,
         pending: false,

@@ -459,6 +459,7 @@ fn archived_order(
 ) -> RetainedOrder {
     RetainedOrder {
         uid,
+        target: uid.into(),
         market: input.market.to_owned(),
         strat_id: if own { input.strategy_id } else { 0 },
         strat_name: String::new(),

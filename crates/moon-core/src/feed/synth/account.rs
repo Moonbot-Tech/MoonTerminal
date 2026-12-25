@@ -561,6 +561,7 @@ fn orders(
             trailing: Some(price * 0.972),
             take_profit: Some(price * 1.018),
             uid: base + 1,
+            target: (base + 1).into(),
             ..order_base(market, price, strategy)
         },
         OrderRow {
@@ -570,6 +571,7 @@ fn orders(
             status: "BuySet".to_string(),
             pending: true,
             uid: base + 2,
+            target: (base + 2).into(),
             ..order_base(market, price, strategy)
         },
         OrderRow {
@@ -588,6 +590,7 @@ fn orders(
             stop_loss: Some(price * 1.041),
             take_profit: Some(price * 0.984),
             uid: base + 3,
+            target: (base + 3).into(),
             ..order_base(market, price, strategy)
         },
     ]
@@ -626,6 +629,7 @@ fn order_base(market: &str, price: f64, strategy: &(u64, String)) -> OrderRow {
         strat_id: strategy.0,
         status: String::new(),
         uid: 0,
+        target: 0u64.into(),
         emulator: false,
         job_is_done: false,
         pending: false,

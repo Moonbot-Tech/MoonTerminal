@@ -1838,7 +1838,11 @@ returns `None` before a channel, thread, path, listener, or helper process.**
   `uid` (`CoinLevelDto::uid`, null for a viewer) and `movable` (`control::line_open`, on a
   connected core), which `/api/chart/move` names with `line` `buy` (an entry not filled at all),
   `take` (a filled order's exit; its Panic Sell dropped first, as the desktop drag does) or `stop`
-  (`move_order_stop_price`). The chart's reads answer a core the chat does not see, or a market
+  (`move_order_stop_price`). One uid is an entry first and its take after the fill, so the page
+  also sends back the `phase` it showed (`OrderDto::phase`, `CoinLevelDto::phase`): a move of an
+  entry or a take, and `/api/order/cancel`, are refused once the order has left it
+  (`control::shown_leg`), and the send carries the same order's `OrderRow::target`, which MoonProto
+  checks again. The chart's reads answer a core the chat does not see, or a market
   not in the catalog, with `404 {"error":"market_unavailable"}`; an unknown route keeps
   `404 {"error":"not_found"}`, as on every older host.
 - **Shutdown joins everything that was started.** A token or chat-list change is

@@ -5,7 +5,7 @@ use moon_core::session::order_lines::LineKind;
 
 fn candidate(dist: f32, overshoot: f32, size: f32, seq: u64) -> OrderCandidate {
     OrderCandidate {
-        uid: seq,
+        order: seq.into(),
         kind: LineKind::Sell,
         price: 100.0,
         short: false,

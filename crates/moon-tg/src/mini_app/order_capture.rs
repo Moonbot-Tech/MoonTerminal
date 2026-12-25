@@ -64,6 +64,8 @@ impl OrderCaptures {
 fn capture_row(row: &OrderRow) -> OrderRow {
     OrderRow {
         uid: row.uid,
+        target: row.target,
+        status: row.status.clone(),
         coin: row.coin.clone(),
         market: row.market.clone(),
         market_display: row.market_display.clone(),
@@ -98,7 +100,7 @@ fn capture_row(row: &OrderRow) -> OrderRow {
         exit_close_time_ms: 0.0,
         strat: String::new(),
         strat_id: 0,
-        status: String::new(),
+
         trailing: None,
         vstop: None,
         pending_cond: None,

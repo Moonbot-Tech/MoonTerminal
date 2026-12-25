@@ -206,20 +206,23 @@ impl Runtime {
                             && !run.before_uids.contains(&order.uid)
                             && !order.is_short
                             && !order.job_is_done
+                            // A cancel aimed at `None` is skipped once the limit rests.
+                            && order.status == "BuySet"
                             && (order.buy_price - run.price).abs()
                                 <= run.price.abs().mul_add(0.03, 1e-8)
                     })
                     .max_by_key(|order| order.uid)
-                    .map(|order| order.uid);
-                let Some(uid) = found else {
+                    .map(|order| order.target);
+                let Some(order) = found else {
                     self.wait_log("order_cancel_lag waiting for placed order snapshot");
                     self.order_cancel = Some(run);
                     return Ok(false);
                 };
+                let uid = order.uid();
                 let now = now_unix_ms_i64();
                 backend
                     .session
-                    .cancel_order(run.core, uid)
+                    .cancel_order(run.core, order)
                     .map_err(|error| {
                         format!("order_cancel_lag cancel order {uid} failed: {error:#}")
                     })?;

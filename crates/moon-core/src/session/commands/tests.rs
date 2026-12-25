@@ -304,7 +304,7 @@ fn temp_undo_skips_when_ban_refreshed_later() {
 #[test]
 fn force_cancel_queues_its_own_command() {
     let session = fixture(false, "");
-    session.force_cancel_order(CORE, 4242).unwrap();
+    session.force_cancel_order(CORE, 4242u64.into()).unwrap();
     let (_, queued, _) = session
         ._attempts
         .recv_timeout(Duration::from_secs(10))
@@ -313,7 +313,7 @@ fn force_cancel_queues_its_own_command() {
     assert!(
         kinds
             .iter()
-            .any(|cmd| matches!(cmd, crate::feed::CoreCmd::ForceCancelOrder { uid: 4242 })),
+            .any(|cmd| matches!(cmd, crate::feed::CoreCmd::ForceCancelOrder { order } if order.uid() == 4242)),
         "force cancel was not queued: {kinds:?}"
     );
     assert!(

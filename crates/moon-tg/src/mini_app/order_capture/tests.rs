@@ -50,6 +50,7 @@ fn compact_capture_preserves_all_order_display_inputs() {
         for filled in [false, true] {
             let mut row = super::super::tests::resting_order(100.0, 110.0);
             row.is_short = short;
+            row.status = if filled { "SellSet" } else { "BuySet" }.into();
             row.filled = filled;
             row.fill_pct = 30.0;
             row.remaining_size = 2.0;

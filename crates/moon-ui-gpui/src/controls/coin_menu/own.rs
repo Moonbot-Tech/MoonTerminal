@@ -5,7 +5,7 @@ use moon_ui::{MoonMenuItem, MoonTone, MoonWindowExt as _};
 use rust_i18n::t;
 
 use moon_core::config::SPLIT_ORDER_PARTS;
-use moon_core::feed::ImmunityTarget;
+use moon_core::feed::{ImmunityTarget, OrderTarget};
 use moon_core::session::CoreId;
 
 use super::{CoinMenuCtx, ReportRowMenu, with_hint, workspace_action_allows_cores};
@@ -149,8 +149,13 @@ pub(super) fn split_order(
     )
 }
 
-/// Cancel the whole order by UID after rechecking workspace authority.
-pub(super) fn cancel_order(ctx: &CoinMenuCtx, backend: &Entity<Backend>, uid: u64) -> MoonMenuItem {
+/// Cancel the order the menu was opened on, in the phase it had then, after rechecking workspace
+/// authority. A buy that filled under the open menu keeps its take.
+pub(super) fn cancel_order(
+    ctx: &CoinMenuCtx,
+    backend: &Entity<Backend>,
+    order: OrderTarget,
+) -> MoonMenuItem {
     let core = ctx.core;
     let backend_c = backend.clone();
     let workspace_group = ctx.workspace_group.clone();
@@ -163,7 +168,7 @@ pub(super) fn cancel_order(ctx: &CoinMenuCtx, backend: &Entity<Backend>, uid: u6
         window.close_context_menu(app);
         backend_c.update(app, |b, _| {
             if workspace_action_allows_cores(b, workspace_group.as_deref(), &[core]) {
-                let _ = b.session.cancel_order(core, uid);
+                let _ = b.session.cancel_order(core, order);
             }
         });
     })

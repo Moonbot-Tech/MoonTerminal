@@ -31,6 +31,7 @@ fn overlay_row(uid: u64, revision: u64) -> OrderRow {
         strat_id: 0,
         status: format!("revision-{revision}"),
         uid,
+        target: uid.into(),
         emulator: false,
         job_is_done: revision.is_multiple_of(3),
         pending: false,

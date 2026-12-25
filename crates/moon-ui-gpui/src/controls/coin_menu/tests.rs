@@ -772,8 +772,8 @@ fn force_cancel_sends_only_from_the_checked_answer() {
         .find("order_state(b, core, uid) != Some((ForceCancelGate::Offered, leg.clone()))")
         .expect("re-checks the order and its leg");
     let send = answer
-        .find("b.session.force_cancel_order(")
-        .expect("sends the forced cancellation");
+        .find("b.session.force_cancel_order(core, order)")
+        .expect("sends the forced cancellation for the order the menu was opened on");
     assert!(update < guard && guard < send && still < send);
     assert!(
         !source.contains(".cancel_order("),

@@ -1,7 +1,7 @@
 //! Shared right-click context menu for a market token. It is used wherever a token is shown,
 //! including chart order lines and the chart's ban lock, token or strategy cells in Orders, and token cells in Assets,
 //! Report and the Screener. The menu selects applicable entries from the context available in [`CoinMenuCtx`]: a
-//! strategy (`strat_id`), an order (`order_uid` and `side`), and the source panel filter's selected
+//! strategy (`strat_id`), an order (`order` and `side`), and the source panel filter's selected
 //! cores.
 //!
 //! MoonProto has no add-one-token command for any of these lists. The PERMANENT ones are therefore
@@ -25,6 +25,7 @@ use gpui::*;
 use moon_ui::{MoonContextMenuWindowExt as _, MoonMenuItem, MoonWindowExt as _};
 use rust_i18n::t;
 
+use moon_core::feed::OrderTarget;
 use moon_core::session::CoreId;
 use moon_core::symbol::coin_list::contains as blacklist_contains;
 
@@ -79,8 +80,9 @@ pub struct CoinMenuCtx {
     pub strat_id: Option<u64>,
     /// Strategy name used in labels and the scoped Report title. None falls back to the strategy ID.
     pub strat_name: Option<String>,
-    /// Order UID enabling the order section. None represents a token point without an order.
-    pub order_uid: Option<u64>,
+    /// The clicked order in the phase its row showed, enabling the order section; the cancels act
+    /// on that phase only. None represents a token point without an order.
+    pub order: Option<OrderTarget>,
     /// Group whose current workspace scope authorizes mutating actions. Group panels supply their
     /// owner; group-owned chart lines retain that group, while global windows and standalone
     /// reports supply `None`.
@@ -152,12 +154,13 @@ fn build_items(ctx: CoinMenuCtx, backend: &Entity<Backend>, cx: &App) -> Vec<Moo
     let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Open, "coin-menu");
     let b = backend.read(cx);
     let shown_coin = ctx.shown_coin().to_string();
+    let uid = ctx.order.map(OrderTarget::uid);
     let facts = MenuFacts {
         surface: ctx.origin,
         has_market: !ctx.market.is_empty(),
         coin_shown: !shown_coin.is_empty(),
         strategy: ctx.strat_id,
-        order: ctx.order_uid.map(|uid| match ctx.side {
+        order: uid.map(|uid| match ctx.side {
             Some(OrderSide::Sell) => Order::Sell(uid),
             Some(OrderSide::Buy) => Order::Buy(uid),
             None => Order::Table(uid),
@@ -176,8 +179,8 @@ fn build_items(ctx: CoinMenuCtx, backend: &Entity<Backend>, cx: &App) -> Vec<Moo
         }),
         screener_copy: !ctx.screener_copy.is_empty(),
         blacklist: !ctx.coin.is_empty(),
-        force_cancel: force_cancel::gate(b, ctx.core, ctx.order_uid),
-        immune: own::immune_state(b, ctx.core, ctx.order_uid),
+        force_cancel: force_cancel::gate(b, ctx.core, uid),
+        immune: own::immune_state(b, ctx.core, uid),
         // Only a chart's menu can show the row, so only a chart pays for reading the switch.
         server_auto: ctx.origin != CoinMenuOrigin::ChartLine
             || ctx.market.is_empty()
@@ -197,8 +200,14 @@ fn build_items(ctx: CoinMenuCtx, backend: &Entity<Backend>, cx: &App) -> Vec<Moo
             Slot::OrderEdit(uid) => own::order_edit(&ctx, backend, uid),
             Slot::JoinSells => own::join_sells(&ctx, backend),
             Slot::Split(uid, parts) => own::split_order(&ctx, backend, uid, parts),
-            Slot::Cancel(uid) => own::cancel_order(&ctx, backend, uid),
-            Slot::ForceCancel(uid) => force_cancel::item(&ctx, backend, b, uid),
+            Slot::Cancel(_) => match ctx.order {
+                Some(order) => own::cancel_order(&ctx, backend, order),
+                None => continue,
+            },
+            Slot::ForceCancel(_) => match ctx.order {
+                Some(order) => force_cancel::item(&ctx, backend, b, order),
+                None => continue,
+            },
             Slot::ForceCancelNeedsCore => force_cancel::needs_core_item(),
             Slot::Immunity(uid, immune) => own::immunity(&ctx, backend, uid, immune),
             Slot::ScreenerCopy => {

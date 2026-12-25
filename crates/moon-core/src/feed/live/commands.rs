@@ -1054,16 +1054,16 @@ pub(super) fn drain_commands(
                     sync_exit,
                 });
             }
-            Ok(CoreCmd::MoveOrder { uid, new_price }) => {
-                trade::move_order(client, server.id, uid, new_price);
+            Ok(CoreCmd::MoveOrder { order, new_price }) => {
+                trade::move_order(client, server.id, order, new_price);
                 *orders_mutated = true;
             }
-            Ok(CoreCmd::CancelOrder { uid }) => {
-                trade::cancel_order(client, server.id, uid);
+            Ok(CoreCmd::CancelOrder { order }) => {
+                trade::cancel_order(client, server.id, order);
                 *orders_mutated = true;
             }
-            Ok(CoreCmd::ForceCancelOrder { uid }) => {
-                trade::force_cancel_order(client, server.id, uid);
+            Ok(CoreCmd::ForceCancelOrder { order }) => {
+                trade::force_cancel_order(client, server.id, order);
                 *orders_mutated = true;
             }
             Ok(CoreCmd::SetOrderStop { uid, kind, on }) => {

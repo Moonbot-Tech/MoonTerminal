@@ -50,6 +50,7 @@ pub(super) fn order_draft(
         core_name: name,
         exchange,
         uid: order.uid,
+        phase: order.status.clone(),
         coin: order.coin.clone(),
         market: order.market.clone(),
         side: if order.is_short { "sell" } else { "buy" }.to_string(),

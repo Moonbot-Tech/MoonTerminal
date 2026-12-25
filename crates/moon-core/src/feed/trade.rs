@@ -17,7 +17,7 @@ use moonproto::{
 };
 
 use crate::config::{MoveGestureCommand, MoveKind, MoveSide};
-use crate::feed::{ImmunityTarget, OrderLinePriceKind, OrderStopKind};
+use crate::feed::{ImmunityTarget, OrderLinePriceKind, OrderStopKind, OrderTarget};
 
 mod stop_move;
 
@@ -214,36 +214,36 @@ fn pending_order_params(
     params
 }
 
-/// Moves/replaces an existing core order identified by `uid` to a new price, as when dragging
-/// its line. The runtime throttles repeats (`replace_sent_time`) and derives side/market from
-/// the local order.
-pub(super) fn move_order(client: &MoonClient, server_id: u64, uid: u64, new_price: f64) {
+/// Moves/replaces the selected leg of a core order to a new price, as when dragging its line. The
+/// runtime throttles repeats (`replace_sent_time`) and derives side/market from the local order;
+/// it sends nothing once the order has left the selected phase, and `Ok` still means only queued.
+pub(super) fn move_order(client: &MoonClient, server_id: u64, order: OrderTarget, new_price: f64) {
     report(
         server_id,
-        format!("move order {uid} -> {new_price}"),
-        client.orders().move_order(uid, new_price),
+        format!("move order {} -> {new_price}", order.uid()),
+        client.orders().move_order(order, new_price),
     );
 }
 
-/// Cancels a core order by `uid` (TOrderCancelCommand). The runtime derives the current status
-/// from the local order; for pending (OS_None), it repeats replace-then-cancel.
-pub(super) fn cancel_order(client: &MoonClient, server_id: u64, uid: u64) {
+/// Cancels the selected leg of a core order (TOrderCancelCommand). The runtime sends nothing once
+/// the order has left the selected phase; for pending (OS_None), it repeats replace-then-cancel.
+pub(super) fn cancel_order(client: &MoonClient, server_id: u64, order: OrderTarget) {
     report(
         server_id,
-        format!("cancel order {uid}"),
-        client.orders().cancel(uid),
+        format!("cancel order {}", order.uid()),
+        client.orders().cancel(order),
     );
 }
 
-/// Forces the cancellation of a stuck core order by `uid` (MoonBot 7.73 N2+). The runtime picks
-/// the active leg itself — `ForceCancelBuy` for `BuySet`, `ForceCancelSell` for `SellSet` — and
-/// sends nothing for any other status. `Ok` means queued: the order leaves the list only when the
-/// core's own updates say so, and it may stay open on the exchange.
-pub(super) fn force_cancel_order(client: &MoonClient, server_id: u64, uid: u64) {
+/// Forces the cancellation of the selected leg of a stuck core order (MoonBot 7.73 N2+):
+/// `ForceCancelBuy` for `BuySet`, `ForceCancelSell` for `SellSet`. The runtime sends nothing for
+/// any other status, nor once the order has left the selected one. `Ok` means queued: the order
+/// leaves the list only when the core's own updates say so, and it may stay open on the exchange.
+pub(super) fn force_cancel_order(client: &MoonClient, server_id: u64, order: OrderTarget) {
     report(
         server_id,
-        format!("force cancel order {uid}"),
-        client.orders().force_cancel(uid),
+        format!("force cancel order {}", order.uid()),
+        client.orders().force_cancel(order),
     );
 }
 
@@ -413,8 +413,9 @@ pub(super) fn limit_sell_token(
 
 /// Cancels a market's pending buy orders (`Cancel Buy`). Takes an OWNED snapshot, selects
 /// uncanceled orders for this market in a pre-fill buy phase (`OS_None` means not yet on the
-/// exchange; `BuySet` means a limit buy awaits a fill), and calls `orders().cancel(uid)` for each.
-/// Filled positions (`BuyDone`/sell phases) and terminal orders remain untouched.
+/// exchange; `BuySet` means a limit buy awaits a fill), and cancels each in that phase.
+/// Filled positions (`BuyDone`/sell phases) and terminal orders remain untouched, and so does a buy
+/// that fills between this snapshot and the send.
 pub(super) fn cancel_market_buys(client: &MoonClient, server_id: u64, market: &str) {
     let Some(snap) = client.snapshot() else {
         log::warn!(
@@ -423,7 +424,7 @@ pub(super) fn cancel_market_buys(client: &MoonClient, server_id: u64, market: &s
         );
         return;
     };
-    let uids: Vec<u64> = snap
+    let buys: Vec<_> = snap
         .orders()
         .iter()
         .filter(|o| {
@@ -431,18 +432,18 @@ pub(super) fn cancel_market_buys(client: &MoonClient, server_id: u64, market: &s
                 && !o.pending_cancel
                 && (o.status == OrderWorkerStatus::None || o.status == OrderWorkerStatus::BuySet)
         })
-        .map(|o| o.uid)
         .collect();
     log::info!(
         "core {} cancel market buys {market}: {} pending",
         crate::feed::core_label(server_id),
-        uids.len()
+        buys.len()
     );
-    for uid in uids {
-        if let Err(error) = client.orders().cancel(uid) {
+    for buy in buys {
+        if let Err(error) = client.orders().cancel(buy) {
             log::warn!(
-                "core {} cancel market buys {market} uid {uid} failed: {error}",
-                crate::feed::core_label(server_id)
+                "core {} cancel market buys {market} uid {} failed: {error}",
+                crate::feed::core_label(server_id),
+                buy.uid
             );
         }
     }

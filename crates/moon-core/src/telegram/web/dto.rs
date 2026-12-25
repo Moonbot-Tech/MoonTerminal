@@ -177,6 +177,8 @@ pub struct CoinLevelDto {
     /// The order's uid as a decimal string when the chat may manage it — the owner, whose
     /// `/api/chart/move` names the order by it — and `null` for a viewer. Always serialized.
     pub uid: Option<String>,
+    /// The order's phase, as [`OrderDto::phase`]; `/api/chart/move` sends it back.
+    pub phase: String,
     /// Whether `/api/chart/move` would accept moving this line of this order now: the owner, a
     /// connected core, and the order holding this line (`control::line_open`). Always `false`
     /// for a viewer.
@@ -569,6 +571,9 @@ pub struct OrderDto {
     /// Decimal string on the wire ([`id_text`]); moonproto types it as a full `u64`.
     #[serde(serialize_with = "id_text::serialize")]
     pub uid: u64,
+    /// The core's worker phase of this order (`OrderRow::status`). `/api/order/cancel` sends it back,
+    /// and the host refuses once the order has left it: one uid is an entry first, its take later.
+    pub phase: String,
     pub coin: String,
     pub market: String,
     pub side: String,
@@ -980,7 +985,7 @@ pub enum TradeRefusalDto {
     /// Leverage that is not whole, or outside 1..=the venue's maximum.
     LeverageOutOfRange,
     /// The order holds no such line now: an entry already filled (or partly), an exit not yet
-    /// placed.
+    /// placed, or an order that left the phase the page showed it in.
     NoSuchLine,
 }
 
@@ -1028,6 +1033,9 @@ pub enum ChartTradeDto {
     Move {
         core: u64,
         uid: u64,
+        /// [`CoinLevelDto::phase`] of the line the page showed. The entry and the exit move only
+        /// while the order is still in it; the stop belongs to the order in either phase.
+        phase: String,
         line: OrderLineDto,
         price: f64,
     },

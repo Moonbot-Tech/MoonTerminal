@@ -789,6 +789,7 @@ fn build_order_row(
         strat_id: o.strat_id,
         status: o.status.name().to_string(),
         uid: o.uid,
+        target: o.into(),
         emulator: o.emulator_mode,
         job_is_done: o.job_is_done,
         pending,
