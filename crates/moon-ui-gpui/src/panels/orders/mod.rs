@@ -364,7 +364,8 @@ pub struct OrdersPanel {
     /// Owning it here allows initialization from `docks.json` and persistence after header drag
     /// reordering instead of leaving it in anonymous window `use_keyed_state` storage.
     table_state: Entity<MoonDataTableState>,
-    /// Actual row viewport, excluding the table header and any horizontal scroll gutter.
+    /// Row scroll position. The panel owns it because the table's own copy lives in window state that
+    /// is dropped while another dock tab is drawn, and the list would come back at its top.
     row_scroll: moon_ui::MoonVirtualListScrollHandle,
     /// Last persisted column-order list, preventing selection or resize notifications from dumping
     /// the dock unless that list actually changed.

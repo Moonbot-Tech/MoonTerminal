@@ -270,63 +270,23 @@ fn measure<T>(name: &str, iterations: u32, mut work: impl FnMut() -> T) {
     );
 }
 
-/// Four rows fit in this Auto dock. The denominator follows the active filter, and a
-/// single-kind tooltip must not say there are no orders of the other kind.
-#[gpui::test]
-fn dock_orders_shows_viewport_and_filtered_total(cx: &mut gpui::TestAppContext) {
-    use super::{
-        OrderKind,
-        render::{footer_counts, shown_orders},
-    };
-    use gpui::{IntoElement as _, ParentElement as _, Styled as _, px};
-    use moon_ui::{MoonDataCell, MoonDataRow, MoonDataTable, MoonDataTableColumn};
-    let scroll = moon_ui::MoonVirtualListScrollHandle::new();
-    let list = scroll.clone();
-    crate::controls::trigger_fit::probe::at_width(
-        cx,
-        2131.0,
-        move |_, app| {
-            let height = crate::design::table_head_h(app) + 4.0 * crate::design::table_row_h(app);
-            gpui::div()
-                .w_full()
-                .h(px(height))
-                .child(
-                    MoonDataTable::new("order-count-probe", 684, |_, _, _| {
-                        MoonDataRow::new(vec![MoonDataCell::text("XALPHA")])
-                    })
-                    .columns(vec![MoonDataTableColumn::new("coin", "X", 120.0)])
-                    .track_scroll(&list)
-                    .style(crate::design::table_style(
-                        moon_ui::MoonPalette::active(app),
-                    )),
-                )
-                .into_any_element()
-        },
-        |frame| {
-            let row_h = frame.measure(crate::design::table_row_h);
-            let shown = shown_orders(&scroll, row_h, 684);
-            assert_eq!(shown, Some(4), "{}", frame.at);
-            assert_eq!(shown_orders(&scroll, row_h, 2), Some(2));
-            if frame.at.starts_with("ru ") {
-                let (head, tip) = footer_counts(OrderKind::Real, 684, 0, shown);
-                assert_eq!(head, "показано 4 из 684 · Реальные: 684");
-                assert_eq!(tip, "Реальные: 684");
-                assert_eq!(
-                    footer_counts(OrderKind::All, 684, 89, shown).0,
-                    "показано 4 из 773 · Реальные: 684 · Эмуляторные: 89"
-                );
-                assert_eq!(
-                    footer_counts(OrderKind::Emu, 0, 2, Some(2)).0,
-                    "Эмуляторные: 2"
-                );
-            }
-        },
+/// The line states the split by kind whatever the list height, and a single-kind filter must not say
+/// there are no orders of the other kind.
+#[test]
+fn dock_orders_footer_names_only_the_counted_kinds() {
+    use super::{OrderKind, render::footer_counts};
+    let _locale = crate::test_locale::force("ru");
+    assert_eq!(
+        footer_counts(OrderKind::All, 684, 89).0,
+        "Всего: 773 · реальные: 684 · эмуляторные: 89"
     );
+    let real = "Реальные: 684".to_string();
+    assert_eq!(footer_counts(OrderKind::Real, 684, 0), (real.clone(), real));
+    assert_eq!(footer_counts(OrderKind::Emu, 0, 2).0, "Эмуляторные: 2");
 }
 
 /// The footer states its counts in full wherever they fit, and one line cut with an ellipsis
-/// where they do not. Its text carries the visible-row count, which follows the list height, so
-/// a head that wraps makes that height follow the text and the panel repaints forever.
+/// where they do not.
 ///
 /// The rows sit in the shape of an uncached dock panel: an absolute host in a column nested in a
 /// flex item. Sizing that item lays the row out at zero width first, and a head with no width of
@@ -367,15 +327,14 @@ fn dock_orders_footer_states_its_counts_on_one_line(cx: &mut gpui::TestAppContex
                     frame_texts.borrow_mut().push((id, head, layout));
                     row
                 };
-                let counts = |shown| footer_counts(OrderKind::All, 684, 89, Some(shown)).0;
+                let counts = footer_counts(OrderKind::All, 684, 89).0;
                 let panel = moon_ui::v_flex()
                     .size_full()
                     .font_family(crate::design::mono())
                     // Five glyphs are 42 px exactly, 52.5 device px at this zoom.
                     .child(row("77777".into(), "short", Vec::new()))
-                    .child(row(counts(9), "one", Vec::new()))
-                    .child(row(counts(10), "two", Vec::new()))
-                    .child(row(counts(10), "scoped", vec!["· preset".to_string()]));
+                    .child(row(counts.clone(), "counts", Vec::new()))
+                    .child(row(counts, "scoped", vec!["· preset".to_string()]));
                 let host = gpui::div().absolute().inset_0().child(panel);
                 let body = gpui::div().relative().flex_1().w_full().child(host);
                 let column = moon_ui::v_flex().size_full().child(body);
@@ -392,13 +351,13 @@ fn dock_orders_footer_states_its_counts_on_one_line(cx: &mut gpui::TestAppContex
                     assert_eq!(frame.bounds(row).size.height, line, "{at}");
                     if width > 2000.0 || *row == "short" {
                         assert_eq!(&text, head, "{at}");
-                    } else {
+                    } else if &text != head {
                         let kept = text.strip_suffix('…').expect(&at);
                         // 204 px hold 24 glyphs; a tail that shared the room would leave 14.
                         assert!(kept.chars().count() > 18, "{text:?} {at}");
                         assert!(head.starts_with(kept), "{text:?} {at}");
-                        assert!(layout.bounds().right() <= frame.bounds(row).right(), "{at}");
                     }
+                    assert!(layout.bounds().right() <= frame.bounds(row).right(), "{at}");
                 }
             },
         );

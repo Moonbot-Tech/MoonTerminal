@@ -40,7 +40,6 @@ orders.only_current: "Chỉ lệnh của thị trường hiện tại"
 # labels are the order-kind filter's own words (`orders.kind.real` / `.emu`) so the footer and the
 # dropdown above it name the same two things identically.
 orders.footer_total: "Tổng: %{total} · thật: %{real} · giả lập: %{emu}"
-orders.footer_shown: "đang hiện %{shown} trong %{total}"
 # The footer counts the open orders left by all current filters.
 #
 # The real line says «real account, not the emulator» and deliberately NOT «placed on the
