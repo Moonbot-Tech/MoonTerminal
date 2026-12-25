@@ -32,12 +32,13 @@ use super::sections::MonitorEntry;
 use super::settings::MonitorPrefs;
 use super::{
     AVERAGE_ORDER_COLUMN_WIDTH, EXCHANGE_LOGO_SIZE, MonitorLayout, MonitorSort, MonitorSortColumn,
-    NAME_LOGO_GAP, PROFIT_MIN_COLUMN_WIDTH, ProfitMonitorView, TABLE_COLUMN_GAP,
-    TABLE_HORIZONTAL_PADDING, TRADES_COLUMN_WIDTH, WIN_RATE_COLUMN_WIDTH, name_min_width,
-    run_slots, sort_arrow,
+    NAME_LOGO_GAP, PROFIT_FACTOR_COLUMN_WIDTH, PROFIT_MIN_COLUMN_WIDTH, ProfitMonitorView,
+    TABLE_COLUMN_GAP, TABLE_HORIZONTAL_PADDING, TRADES_COLUMN_WIDTH, WIN_RATE_COLUMN_WIDTH,
+    name_min_width, run_slots, sort_arrow,
 };
 
 use crate::Backend;
+use crate::analytics::summary::kpi::ratio_text;
 use crate::controls::core_run::{RunKey, RunScope, RunSlots, reserved_cell, run_cell};
 use crate::design;
 use crate::design::{moon, moon_alpha};
@@ -271,6 +272,7 @@ fn available_width(
     for (shown, column) in [
         (layout.trades, trades_width(cx)),
         (layout.win_rate, win_rate_width(cx)),
+        (layout.win_rate, PROFIT_FACTOR_COLUMN_WIDTH),
         (layout.average_order, AVERAGE_ORDER_COLUMN_WIDTH),
     ] {
         if shown {
@@ -640,10 +642,18 @@ pub(super) fn table(
             let subtotal = matches!(entry, MonitorEntry::Subtotal { .. });
             let subtotal_tooltip = subtotal.then(|| name.clone());
             let row_unit = row.unit.or(unit);
-            let (profit, profit_sign) = if split && row_unit.is_none() {
+            let unpriced = split && row_unit.is_none();
+            let (profit, profit_sign) = if unpriced {
                 ("—".to_string(), moon_core::util::fmt::DeltaSign::Zero)
             } else {
                 format_profit(row.profit, row.last_profit, row_unit, form)
+            };
+            // Trades of an unknown currency have a factor nobody can state, like their profit; an
+            // idle core has no trade to state one about, so its cell stays empty like its win rate.
+            let factor = if unpriced && row.trades > 0 {
+                Some("—".to_string())
+            } else {
+                row.profit_factor().map(ratio_text)
             };
             table_row(
                 name,
@@ -653,6 +663,7 @@ pub(super) fn table(
                 // Empty, not `0.0%` and not `0.00 USDT`, when the ratio has no denominator: the
                 // one definition lives on the row itself.
                 row.win_rate().map(format_win_rate),
+                factor,
                 row.average_order()
                     .map(|value| format_amount(value, row_unit)),
                 show_trades,
@@ -729,6 +740,7 @@ pub(super) fn table(
         total_profit_sign,
         format_trade_count(total.trades),
         total.win_rate().map(format_win_rate),
+        total.profit_factor().map(ratio_text),
         total
             .average_order()
             .map(|value| format_amount(value, unit)),
@@ -936,13 +948,21 @@ fn table_header(
             ))
         })
         .when(layout.win_rate, |header| {
-            header.child(sortable(
-                "profit-monitor-heading-win-rate",
-                t!("profit_monitor.column.win_rate").to_string(),
-                MonitorSortColumn::WinRate,
-                Some(win_rate_width(cx)),
-                true,
-            ))
+            header
+                .child(sortable(
+                    "profit-monitor-heading-win-rate",
+                    t!("profit_monitor.column.win_rate").to_string(),
+                    MonitorSortColumn::WinRate,
+                    Some(win_rate_width(cx)),
+                    true,
+                ))
+                .child(sortable(
+                    "profit-monitor-heading-profit-factor",
+                    t!("analytics.col.pf").to_string(),
+                    MonitorSortColumn::ProfitFactor,
+                    Some(PROFIT_FACTOR_COLUMN_WIDTH),
+                    true,
+                ))
         })
         .when(layout.average_order, |header| {
             header.child(sortable(

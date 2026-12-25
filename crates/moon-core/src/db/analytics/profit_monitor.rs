@@ -88,6 +88,8 @@ fn snapshot_on(
             if currency.is_none() {
                 for core in &mut data.cores {
                     core.profit = 0.0;
+                    core.win_sum = 0.0;
+                    core.loss_sum = 0.0;
                     core.last_profit = None;
                     core.positive_spent = 0.0;
                     core.positive_orders = 0;
@@ -179,7 +181,9 @@ fn aggregate_on(conn: &Connection, q: &Query, source: &str) -> ReadResult<Profit
                     COALESCE(o.newrecid, o.db_id, o.reportuid),
                     o.pnl
                 ),
-                MAX(o.closedate)
+                MAX(o.closedate),
+                COALESCE(SUM(CASE WHEN o.pnl > 0.0 THEN o.pnl ELSE 0.0 END), 0.0),
+                COALESCE(SUM(CASE WHEN o.pnl > 0.0 THEN 0.0 ELSE -o.pnl END), 0.0)
          FROM {source}
          GROUP BY o.core_uid
          ORDER BY o.core_uid"
@@ -199,6 +203,8 @@ fn aggregate_on(conn: &Connection, q: &Query, source: &str) -> ReadResult<Profit
                 profit: row.get::<_, f64>(2)?,
                 trades: row.get::<_, i64>(3)?,
                 wins: row.get::<_, i64>(4)?,
+                win_sum: row.get::<_, f64>(9)?,
+                loss_sum: row.get::<_, f64>(10)?,
                 positive_spent: row.get::<_, f64>(5)?,
                 positive_orders: row.get::<_, i64>(6)?,
                 last_profit: row.get(7)?,

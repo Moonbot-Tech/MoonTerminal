@@ -129,6 +129,10 @@ pub(super) struct MonitorRow {
     pub(super) trades: i64,
     /// Profitable-trade count.
     pub(super) wins: i64,
+    /// Additive sum of profitable trades.
+    pub(super) win_sum: f64,
+    /// Additive absolute sum of the other trades.
+    pub(super) loss_sum: f64,
     /// Additive positive-spend total.
     pub(super) positive_spent: f64,
     /// Count contributing to `positive_spent`.
@@ -174,6 +178,8 @@ impl MonitorRow {
         self.profit += source.profit;
         self.trades += source.trades;
         self.wins += source.wins;
+        self.win_sum += source.win_sum;
+        self.loss_sum += source.loss_sum;
         self.positive_spent += source.positive_spent;
         self.positive_orders += source.positive_orders;
         self.cores.push(source.core_uid);
@@ -199,6 +205,18 @@ impl MonitorRow {
     ///     Profitable trades divided by all trades, or `None` for a row with no closed trade.
     pub(super) fn win_rate(&self) -> Option<f64> {
         (self.trades > 0).then(|| self.wins as f64 * 100.0 / self.trades as f64)
+    }
+
+    /// Return the profit factor of the grouped sums, by the definition Analytics shares.
+    ///
+    /// `None` when neither sum holds money, for the reason [`Self::win_rate`] states. A row that
+    /// only lost is a real `0.00`.
+    ///
+    /// Returns:
+    ///     Wins over losses, 99 for wins without a loss, or `None` with nothing to compare.
+    pub(super) fn profit_factor(&self) -> Option<f64> {
+        (self.win_sum > 0.0 || self.loss_sum > 0.0)
+            .then(|| moon_core::db::metrics::profit_factor(self.win_sum, self.loss_sum))
     }
 
     /// Return the exact average positive order spend after grouping.
@@ -323,6 +341,8 @@ pub(super) fn fold_total(rows: &[MonitorRow]) -> MonitorRow {
         total.profit += row.profit;
         total.trades += row.trades;
         total.wins += row.wins;
+        total.win_sum += row.win_sum;
+        total.loss_sum += row.loss_sum;
         total.positive_spent += row.positive_spent;
         total.positive_orders += row.positive_orders;
         if (row.last_close, row.last_core) > (total.last_close, total.last_core) {

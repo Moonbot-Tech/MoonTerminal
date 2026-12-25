@@ -33,6 +33,8 @@ pub(super) const EXCHANGE_LOGO_SIZE: f32 = 13.0;
 pub(super) const NAME_LOGO_GAP: f32 = 5.0;
 pub(super) const TRADES_COLUMN_WIDTH: f32 = 72.0;
 pub(super) const WIN_RATE_COLUMN_WIDTH: f32 = 76.0;
+/// Seven characters at the footer's larger type step, `9999.99`; the heading is shorter than that.
+pub(super) const PROFIT_FACTOR_COLUMN_WIDTH: f32 = 72.0;
 pub(super) const AVERAGE_ORDER_COLUMN_WIDTH: f32 = 116.0;
 pub(super) const TABLE_HORIZONTAL_PADDING: f32 = 10.0;
 pub(super) const TABLE_COLUMN_GAP: f32 = 8.0;

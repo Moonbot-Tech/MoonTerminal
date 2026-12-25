@@ -133,6 +133,8 @@ fn summary() -> ProfitMonitorSummary {
                 profit: 12.0,
                 trades: 3,
                 wins: 2,
+                win_sum: 16.0,
+                loss_sum: 4.0,
                 positive_spent: 300.0,
                 positive_orders: 2,
                 last_profit: Some(4.0),
@@ -144,6 +146,8 @@ fn summary() -> ProfitMonitorSummary {
                 profit: -2.0,
                 trades: 1,
                 wins: 0,
+                win_sum: 0.0,
+                loss_sum: 2.0,
                 positive_spent: 100.0,
                 positive_orders: 1,
                 last_profit: Some(-2.0),
@@ -168,6 +172,8 @@ fn core_mode_preserves_canonical_order_and_unknown_exchange_is_explicit() {
         profit: 50.0,
         trades: 2,
         wins: 2,
+        win_sum: 50.0,
+        loss_sum: 0.0,
         positive_spent: 75.0,
         positive_orders: 1,
         last_profit: Some(30.0),
@@ -217,6 +223,8 @@ fn exchange_rows_group_by_venue_identity_not_by_caption() {
         profit: 0.0,
         trades: 7,
         wins: 3,
+        win_sum: 0.0,
+        loss_sum: 0.0,
         positive_spent: 70.0,
         positive_orders: 2,
         last_profit: Some(0.0),
@@ -427,6 +435,8 @@ fn every_heading_sorts_its_own_value_and_repeated_click_reverses() {
             profit: 5.0,
             trades: 4,
             wins: 1,
+            win_sum: 6.0,
+            loss_sum: 1.0,
             positive_spent: 60.0,
             positive_orders: 2,
             primary_core: 1,
@@ -437,6 +447,8 @@ fn every_heading_sorts_its_own_value_and_repeated_click_reverses() {
             profit: 12.0,
             trades: 2,
             wins: 2,
+            win_sum: 24.0,
+            loss_sum: 12.0,
             positive_spent: 10.0,
             positive_orders: 1,
             primary_core: 2,
@@ -447,6 +459,8 @@ fn every_heading_sorts_its_own_value_and_repeated_click_reverses() {
             profit: -3.0,
             trades: 8,
             wins: 4,
+            win_sum: 3.0,
+            loss_sum: 6.0,
             positive_spent: 120.0,
             positive_orders: 3,
             primary_core: 3,
@@ -476,6 +490,10 @@ fn every_heading_sorts_its_own_value_and_repeated_click_reverses() {
         ["Beta", "Gamma", "Alpha"]
     );
     assert_eq!(
+        names_for(MonitorSortColumn::ProfitFactor),
+        ["Alpha", "Beta", "Gamma"]
+    );
+    assert_eq!(
         names_for(MonitorSortColumn::AverageOrder),
         ["Gamma", "Alpha", "Beta"]
     );
@@ -495,6 +513,47 @@ fn every_heading_sorts_its_own_value_and_repeated_click_reverses() {
             descending: false,
         }
     );
+}
+
+/// `profit_monitor/model.rs:MonitorSortColumn::from_id` must restore every id `id()` persists; an
+/// arm missing on the restore side drops the user's saved column at the next launch, silently.
+#[test]
+fn every_sort_column_survives_a_restart_and_an_unknown_one_is_ignored() {
+    for column in [
+        MonitorSortColumn::Name,
+        MonitorSortColumn::Profit,
+        MonitorSortColumn::Trades,
+        MonitorSortColumn::WinRate,
+        MonitorSortColumn::ProfitFactor,
+        MonitorSortColumn::AverageOrder,
+    ] {
+        assert_eq!(
+            MonitorSort::from_layout(column.id(), true),
+            Some(MonitorSort {
+                column,
+                descending: true,
+            })
+        );
+    }
+    assert_eq!(MonitorSort::from_layout("future-column", true), None);
+}
+
+/// `profit_monitor/rows.rs:MonitorRow::profit_factor` must divide the merged sums once. Averaging
+/// the cores' own ratios gives 2.0 for these two and hides how much each of them traded.
+#[test]
+fn merged_rows_divide_their_sums_instead_of_averaging_ratios() {
+    let live = LiveContext::default();
+    let cores = grouped_rows(&summary(), &live, GroupMode::Core, false, labels());
+    assert_eq!(cores[0].profit_factor(), Some(4.0));
+    // Only losses is a real ratio of zero, not a missing one.
+    assert_eq!(cores[1].profit_factor(), Some(0.0));
+
+    let merged = Some(16.0 / 6.0);
+    assert_eq!(fold_total(&cores).profit_factor(), merged);
+    let exchange = grouped_rows(&summary(), &live, GroupMode::Exchange, false, labels());
+    assert_eq!(exchange[0].profit_factor(), merged);
+
+    assert_eq!(MonitorRow::default().profit_factor(), None);
 }
 
 /// `profit_monitor/model.rs:MonitorPeriod::range_at` must derive Today from the selected header-clock

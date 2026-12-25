@@ -16,8 +16,8 @@ use std::time::Instant;
 use super::rows::MonitorRow;
 use super::sections::SectionHead;
 use super::{
-    AVERAGE_ORDER_COLUMN_WIDTH, EXCHANGE_LOGO_SIZE, NAME_LOGO_GAP, ProfitMonitorView,
-    TABLE_COLUMN_GAP, TABLE_HORIZONTAL_PADDING, name_min_width,
+    AVERAGE_ORDER_COLUMN_WIDTH, EXCHANGE_LOGO_SIZE, NAME_LOGO_GAP, PROFIT_FACTOR_COLUMN_WIDTH,
+    ProfitMonitorView, TABLE_COLUMN_GAP, TABLE_HORIZONTAL_PADDING, name_min_width,
 };
 use crate::controls::core_run::RunSlots;
 use crate::design;
@@ -263,10 +263,12 @@ pub(super) struct RowSelect {
 ///     profit_sign: Sign represented by the already-rounded profit text.
 ///     trades: Trade-count text.
 ///     win_rate: Optional win-rate text.
+///     profit_factor: Optional profit-factor text.
 ///     average_order: Optional average-order text.
 ///     show_trades: Whether the current width retains trade count.
 ///     trade_width: Room for the translated count heading and sort arrow.
-///     win_width: Room for the localized win-rate heading when this column is visible.
+///     win_width: Room for the localized win-rate heading when this column, and the profit factor
+///         beside it, are visible.
 ///     show_average: Whether the current width retains average order.
 ///     chrome: Hierarchy role, logo, arrival highlight, and profit-column width.
 ///     palette: Active MoonUI palette.
@@ -281,6 +283,7 @@ pub(super) fn table_row(
     profit_sign: DeltaSign,
     trades: String,
     win_rate: Option<String>,
+    profit_factor: Option<String>,
     average_order: Option<String>,
     show_trades: bool,
     trade_width: f32,
@@ -374,7 +377,13 @@ pub(super) fn table_row(
             element.child(numeric_cell(trades, trade_width, cx))
         })
         .when_some(win_width, |element, width| {
-            element.child(numeric_cell(win_rate.unwrap_or_default(), width, cx))
+            element
+                .child(numeric_cell(win_rate.unwrap_or_default(), width, cx))
+                .child(numeric_cell(
+                    profit_factor.unwrap_or_default(),
+                    PROFIT_FACTOR_COLUMN_WIDTH,
+                    cx,
+                ))
         })
         .when(show_average, |element| {
             element.child(numeric_cell(
