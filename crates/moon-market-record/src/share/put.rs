@@ -17,11 +17,12 @@ use moon_tape_model::tape::Tick;
 
 use super::bin::{BadFile, Chart, checksum};
 use super::fit::Check;
+use super::fold;
 use super::look::{Found, Hints, Look, chart_of, check, own_market, shifted};
 use super::pack::Given;
 use super::{Step, Stores, Stretch, Watch, patient};
 use crate::candles::ChartCandle;
-use crate::kline::cache::{KlineCache, MergeItem, RING_5M_KIND};
+use crate::kline::cache::{KIND_5M_MS, KlineCache, MergeItem, RING_5M_KIND};
 use crate::store::tiles::TileSource;
 use crate::store::trade::{AddError, CleaningHold, packed_bytes};
 
@@ -493,7 +494,8 @@ pub fn put(
     Ok(put)
 }
 
-/// One item: its prints, then its candles.
+/// One item: its prints, then its candles: those that came with it and, where neither they nor the
+/// store have one, those its prints make ([`fold`]).
 fn put_one(
     reader: &mut Reader<'_>,
     answer: &Answer,
@@ -502,6 +504,7 @@ fn put_one(
 ) -> Result<Placed, Why> {
     let (chart, found) = reader.chart(answer.item).map_err(Why::File)?;
     let place = Place::of(&chart, found, answer)?;
+    let lost = chart.lost;
     let mut ready = Ready::new(chart, place, reader.now_ms)?;
     let stretches = ready.stretches();
     let mut placed = Placed {
@@ -513,6 +516,12 @@ fn put_one(
     let covered = ready.covered.clone();
     let prints = std::mem::take(&mut ready.prints);
     let (exchange, market) = (&*ready.exchange, &*ready.market);
+    let folded = (stores.klines.as_ref()).map(|klines| {
+        let whole = fold::whole(found.origin, lost, exchange, &covered, &prints);
+        fold::fives(&prints, &whole, |ms| {
+            close_before(klines, exchange, market, ms)
+        })
+    });
     let added = (stores.trades).add(exchange, market, covered, prints, TileSource::File);
     let added = added.map_err(|error: AddError| Why::Store(error.to_string()))?;
     placed.outcome = ready.outcome(&added.covered);
@@ -522,13 +531,7 @@ fn put_one(
         let mut is_whole = true;
         for stretch in &stretches {
             for (market, kind_min, rows) in reader.candles(stretch) {
-                let told = are_known(klines, &stretch.exchange, &market, kind_min, &rows);
-                if told != Some(true) {
-                    let why = match told {
-                        Some(_) => "not its own",
-                        None => "not checked, the store did not answer",
-                    };
-                    log::warn!("tapes: the candles of {market} left out: {why}");
+                if !may_fill(klines, &stretch.exchange, &market, kind_min, &rows) {
                     is_whole = false;
                     continue;
                 }
@@ -540,15 +543,48 @@ fn put_one(
                 });
             }
         }
-        // The tape is in; without its candles it is a tape without candles, as many are.
-        let came = !items.is_empty();
-        let stored = !klines.fill_missing_confirmed(items).contains(&false);
-        if !stored {
+        let given = items.len();
+        let rows = folded.unwrap_or_default();
+        if !rows.is_empty() && may_fill(klines, exchange, market, 5, &rows) {
+            items.push(MergeItem {
+                exchange: exchange.to_owned(),
+                market: market.to_owned(),
+                kind_min: 5,
+                rows,
+            });
+        }
+        // The tape is in; without its candles it is a tape without candles, as many are. The given
+        // ones go first: what is there is not written over.
+        let stored = klines.fill_missing_confirmed(items);
+        if stored.contains(&false) {
             log::warn!("tapes: the candles around a stretch were not stored");
         }
-        placed.candles = came && is_whole && stored;
+        placed.candles = given > 0 && is_whole && !stored[..given].contains(&false);
     }
     Ok(placed)
+}
+
+/// The last price of the five minutes that end at a moment, where the store has their candle.
+fn close_before(klines: &KlineCache, exchange: &str, market: &str, ms: i64) -> Option<f32> {
+    let read = || klines.read_range(exchange, market, 5, ms - KIND_5M_MS, ms - 1);
+    patient(read)?.last().map(|row| row.close)
+}
+
+/// Whether candles may fill the store's holes ([`are_known`]). Why not goes to the log.
+fn may_fill(
+    klines: &KlineCache,
+    exchange: &str,
+    market: &str,
+    kind_min: u32,
+    rows: &[ChartCandle],
+) -> bool {
+    let why = match are_known(klines, exchange, market, kind_min, rows) {
+        Some(true) => return true,
+        Some(false) => "not its own",
+        None => "not checked, the store did not answer",
+    };
+    log::warn!("tapes: the candles of {market} left out: {why}");
+    false
 }
 
 /// Whether candles that came along are the market's, by those the store has at the same moments.

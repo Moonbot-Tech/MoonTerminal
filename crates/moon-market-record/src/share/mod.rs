@@ -65,6 +65,7 @@
 
 mod bin;
 mod fit;
+mod fold;
 mod look;
 mod name;
 mod pack;

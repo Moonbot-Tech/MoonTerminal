@@ -222,6 +222,9 @@ pub(super) fn chart_of(
     now_ms: i64,
 ) -> Result<Chart, BadFile> {
     let mut chart = read(bytes, now_ms)?;
+    if chart.market.is_empty() && is_named_by_exchange(&chart) {
+        chart.market.clone_from(&chart.name);
+    }
     if chart.tag.is_none() {
         chart.tag = described.filter(|tag| {
             // A description is of this file only when it is about these prints.
@@ -384,6 +387,23 @@ fn keys(code: Option<u8>, hints: &Hints<'_>) -> Vec<String> {
         // Nothing of that exchange was ever connected here; its main market list has no number.
         true => vec![format!("{code}:{:08x}", 0)],
         false => known,
+    }
+}
+
+/// Whether what stands for Moonbot's name of the market is the exchange's own: Moonbot's is quote
+/// first (`USDT-BTC`), but into a day it converts from an archive it writes the archive's name
+/// (`BTCUSDT`, `BTC_USDT`, `BTC-USDT-SWAP`). One whose quote the parser does not know is not told
+/// apart.
+fn is_named_by_exchange(chart: &Chart) -> bool {
+    if split_market(&chart.name, Exchange::Unknown)
+        .quote
+        .is_empty()
+    {
+        return false;
+    }
+    match chart.name.split_once('-') {
+        Some((first, _)) => !chart.coin.is_empty() && first == chart.coin,
+        None => true,
     }
 }
 
