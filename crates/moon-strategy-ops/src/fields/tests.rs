@@ -347,3 +347,12 @@ fn an_edit_sends_only_the_fields_the_schema_shows_for_the_kind() {
     assert_eq!(kept.len(), 2);
     assert_eq!(dropped, vec!["MaxLeverage", "MarkPriceMin"]);
 }
+
+/// The name table and the fallback search bound move together: a kind that is named but lies past
+/// the bound would be shown and then not recognised when its `SignalType` is typed or pasted.
+#[test]
+fn mini_spread_is_named_and_found_by_its_name() {
+    assert_eq!(strat_kind_name(24), "MiniSpread");
+    assert_eq!(signaltype_to_kind_ordinal(None, "minispread"), Some(24));
+    assert_eq!(signaltype_to_kind_ordinal(None, UNNAMED_KIND), None);
+}

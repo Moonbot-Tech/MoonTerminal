@@ -119,3 +119,22 @@ fn head_status_reports_the_deleted_flag() {
     assert!(!live.deleted);
     assert_eq!(head_status_on(&conn, 7, 44), None);
 }
+
+/// A strategy first saved by a build that had no name for its kind keeps `?` in the store, and a
+/// deleted one is never written again; read as stored it would be `?` in the tree for good.
+#[test]
+fn a_head_saved_without_a_kind_name_is_named_from_its_ordinal() {
+    let conn = db();
+    for (id, kind, ordinal) in [(1, "?", 24), (2, "?", 250), (3, "Spread", 18)] {
+        conn.execute(
+            "INSERT INTO strategies (core_uid, strategy_id, kind, kind_ordinal, deleted)
+             VALUES (7, ?1, ?2, ?3, 1)",
+            rusqlite::params![id, kind, ordinal],
+        )
+        .unwrap();
+    }
+    let kind = |id| head_status_on(&conn, 7, id).unwrap().head.kind;
+    assert_eq!(kind(1), "MiniSpread");
+    assert_eq!(kind(2), "?", "a kind this build does not know either");
+    assert_eq!(kind(3), "Spread");
+}
