@@ -1868,14 +1868,15 @@ including an unchanged reply, and the "Sent, waiting for the core…" banner is 
 A Telegram-domain `ServiceSettingsApplied` is read as a snapshot receipt too: MoonProto folds the state
 it carries into the retained snapshot without a `TelegramUpdated` of its own.
 
-The outgoing bot (#1174) — `TelegramCmd::SetOutgoingBot` / `GenerateChannelPin` / `ResetChannel`, the
+The outgoing bot (#1174, #1767) — `TelegramCmd::SetOutgoingBot` / `SetBotName` /
+`GenerateChannelPin` / `ResetChannel`, the
 Remote block of the expert window's Special page — is not observed that way. Each is a tracked service
 action: the feed reports the request id it left as (`FeedMsg::ServiceRequest`) and the core's
 acknowledgement (`FeedMsg::ServiceResult`, `feed/live/service.rs`), both settled on
 `CoreData.service.telegram` and repainted through `telegram_service_rev`. The request's own
 bookkeeping does not move `telegram_rev`; only the snapshot its acknowledgement carries does, exactly
 as any pushed snapshot clears the Settings tab's banner. The block's controls are disabled while one
-of its requests waits. The three are live actions
+of its requests waits. These are live actions
 (`feed/live/stale.rs`): dropped, and reported dropped, rather than delivered after a lost link, and a
 `TelegramStale` or a non-Ready status settles one in flight as lost. The hang watchdog's observer
 actions (`feed/live/watchdog.rs`, #1173) share the same tracking on `CoreData.service.watchdog`. The

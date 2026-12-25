@@ -3,11 +3,15 @@
 //!
 //! Moonbot's two ways, both here: `Generate PIN code` and send the PIN into the channel, after which
 //! `My Channel` shows its name; or `I have my own bot ID` with that bot's token, saved by its own
-//! button. Every control is disabled, with the reason above the block, unless the core sent a
-//! CURRENT snapshot that supports these actions — an older core lacks them altogether. The rows of
-//! the block the protocol does not carry (`Add @TMoonBot to your channel`, `This bot name`,
-//! `Слать отчёты о сделках`, the UDP command port) stay dead in `special.rs`. The window's side —
-//! the pending switch, the token box, the requests — lives in `core_expert::remote`.
+//! button. Beside them `This bot name`, the prefix of the core's messages, with a button of its own
+//! (#1767).
+//!
+//! Every control is disabled, with the reason beside it, unless the core sent a CURRENT snapshot that
+//! supports it and no request of this window is in flight. The channel and the own bot go by
+//! `settings_supported`; the name needs a newer core and goes by the reported name itself. The rows
+//! of the block the protocol does not carry (`Add @TMoonBot to your channel`, `Слать отчёты о
+//! сделках`, the UDP command port) stay dead in `special.rs`. The window's side — the pending switch,
+//! the boxes, the requests — lives in `core_expert::remote`.
 
 use gpui::*;
 use moon_ui::{
@@ -46,6 +50,14 @@ impl RemoteCtx<'_> {
     fn live(&self) -> bool {
         self.fresh
             && self.snapshot.is_some_and(|s| s.settings_supported)
+            && self.block.awaiting.is_none()
+    }
+
+    /// Whether `This bot name` may be edited right now. Its gate is the reported name itself, not
+    /// `settings_supported`: cores that take a token and a channel without a name exist.
+    fn name_live(&self) -> bool {
+        self.fresh
+            && self.snapshot.is_some_and(|s| s.bot_name.is_some())
             && self.block.awaiting.is_none()
     }
 }
@@ -230,6 +242,58 @@ pub(super) fn own_bot(view: &Entity<CoreExpertView>, rm: &RemoteCtx<'_>, cx: &Ap
                     |this, cx| this.remote_save_bot(cx),
                 )),
         )
+        .into_any_element()
+}
+
+/// `This bot name`: the prefix of the core's messages, and the button that saves it.
+pub(super) fn bot_name(
+    view: &Entity<CoreExpertView>,
+    rm: &RemoteCtx<'_>,
+    p: MoonPalette,
+    cx: &App,
+) -> AnyElement {
+    let live = rm.name_live();
+    // An empty box is either "no prefix" or "this core has no such setting". The first is said in
+    // the box; the second under it, where it wraps: the column is a third of a narrow window.
+    let (placeholder, unsupported) = match rm.snapshot {
+        Some(s) if s.bot_name.is_some() => (t!("core_expert.remote_name_none").to_string(), false),
+        Some(_) => (String::new(), true),
+        None => (String::new(), false),
+    };
+    let name = rm.block.name.as_ref().map(|state| {
+        div().flex_1().min_w_0().child(
+            MoonInput::new("exp-sp-bot-name")
+                .state(state)
+                .size(design::INPUT_SIZE)
+                .disabled(!live)
+                .placeholder(placeholder),
+        )
+    });
+    v_flex()
+        .gap(design::ui_px(cx, 2.0))
+        .child(hint(t!("core_expert.sp_this_bot_name").to_string(), p, cx))
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(design::ui_px(cx, 6.0))
+                .children(name)
+                .child(button(
+                    "exp-sp-save-bot-name",
+                    t!("core_expert.remote_save_name").to_string(),
+                    live,
+                    view,
+                    |this, cx| this.remote_save_name(cx),
+                )),
+        )
+        .children(unsupported.then(|| {
+            text_block(
+                t!("core_expert.remote_name_needs_core").to_string(),
+                p.text_soft,
+                false,
+                cx,
+            )
+        }))
         .into_any_element()
 }
 

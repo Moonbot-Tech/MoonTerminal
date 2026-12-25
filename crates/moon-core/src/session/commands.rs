@@ -1600,8 +1600,8 @@ impl SessionManager {
     ///
     /// A successful send means queued, never completed. The reader and login intents are answered
     /// with a new snapshot (`SettingsEvent::TelegramUpdated`) and carry no result ticket. The
-    /// outgoing-bot and channel actions (`SetOutgoingBot`, `GenerateChannelPin`, `ResetChannel`)
-    /// are tracked like the observer actions: the feed reports their request id and the core's
+    /// outgoing-bot and channel actions (`SetOutgoingBot`, `SetBotName`, `GenerateChannelPin`,
+    /// `ResetChannel`) are tracked like the observer actions: the feed reports their request id and the core's
     /// verdict on `CoreData::service.telegram`, and they are dropped rather than delivered late
     /// across a lost link.
     ///

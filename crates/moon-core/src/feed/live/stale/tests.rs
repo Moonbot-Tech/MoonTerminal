@@ -168,6 +168,9 @@ fn telegram_service_actions_are_live_and_reader_intents_are_not() {
     assert!(is_live_action(&CoreCmd::Telegram(
         TelegramCmd::GenerateChannelPin
     )));
+    assert!(is_live_action(&CoreCmd::Telegram(TelegramCmd::SetBotName(
+        "Desk".to_string()
+    ))));
     assert!(is_live_action(&CoreCmd::Telegram(
         TelegramCmd::SetOutgoingBot {
             own_bot: true,

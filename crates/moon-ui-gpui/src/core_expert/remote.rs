@@ -1,5 +1,5 @@
 //! The Remote block's outgoing Telegram bot (#1174): the window's side of it — the own-bot switch
-//! and its token, the channel PIN, the channel reset, and waiting on the core's verdict for each.
+//! and its token, the bot name (#1767), the channel PIN, the channel reset, and waiting on the core's verdict for each.
 //!
 //! All of it is moonproto's `client.telegram()` service API (MoonBot 7.72 L6 with service
 //! settings), never the safe-share page: the token and the channel binding are this core's own
@@ -15,6 +15,10 @@
 //! The token is write-only. The core never returns it (`token_set` says whether one is saved), so the
 //! box holds only what the trader types to replace it, is masked, and is emptied once the core took
 //! it. An empty box keeps the saved token.
+//!
+//! The bot name is the opposite: the core reports it, so its box shows the core's, and an empty box
+//! is a value — it clears the prefix. A name typed and not saved yet stays through a push from the
+//! core; see [`name_refill`].
 
 use gpui::*;
 use moon_ui::MoonInputState;
@@ -59,16 +63,19 @@ pub(crate) struct RemoteBlock {
     clear_token: bool,
     /// The masked token box, built while the block is on screen.
     pub(super) token: Option<Entity<MoonInputState>>,
+    /// The bot-name box, built while the block is on screen.
+    pub(super) name: Option<Entity<MoonInputState>>,
+    /// The core's name as the box last took it: text that differs from it was typed. `None` makes
+    /// the box take the core's name whatever it holds — a new box, a new anchor, a saved name.
+    name_taken: Option<String>,
 }
 
 impl RemoteBlock {
-    /// Forget everything about the previous anchor, keeping the box but emptying it.
+    /// Forget everything about the previous anchor, its boxes included: a kept one would replay the
+    /// other core's edits on Ctrl+Z.
     fn rebind(&mut self, core: Option<CoreId>) {
-        let token = self.token.take();
         *self = Self {
             core,
-            token,
-            clear_token: true,
             ..Self::default()
         };
     }
@@ -103,6 +110,33 @@ pub(super) fn bot_request(
     Ok(TelegramCmd::SetOutgoingBot { own_bot, token })
 }
 
+/// Whether the bot-name box holds text the trader typed and has not saved, which a push from the
+/// core must not overwrite. Arguments as for [`name_refill`].
+pub(super) fn name_edited(taken: Option<&str>, typed: &str, reported: Option<&str>) -> bool {
+    taken.is_some_and(|taken| taken != typed) && reported != Some(typed)
+}
+
+/// What the bot-name box should be set to, or `None` to leave it alone.
+///
+/// Args:
+///     taken: The core's name the box last took; `None` when it has to take one now.
+///     typed: The box's text.
+///     reported: The core's name, or `None` while the core reports none.
+pub(super) fn name_refill(
+    taken: Option<&str>,
+    typed: &str,
+    reported: Option<&str>,
+) -> Option<String> {
+    // A core that reports nothing for the moment (the snapshot is dropped on a reconnect) is not a
+    // core without a name: only a box that owes a value is emptied for it.
+    let target = match reported {
+        Some(name) => name,
+        None if taken.is_none() => "",
+        None => return None,
+    };
+    (!name_edited(taken, typed, reported) && typed != target).then(|| target.to_string())
+}
+
 impl CoreExpertView {
     /// Keep the Remote block in step with the store: rebind on a new anchor, settle what this
     /// window waited on, and ask for a snapshot when the block is on screen.
@@ -113,6 +147,7 @@ impl CoreExpertView {
         let anchor = self.anchor;
         let mut changed = false;
         if self.remote.core != anchor {
+            self.release_remote_inputs();
             self.remote.rebind(anchor);
             changed = true;
         }
@@ -135,14 +170,18 @@ impl CoreExpertView {
             && entry.service.telegram.settled_since(awaiting.sent_before)
         {
             self.remote.awaiting = None;
-            if let Some((ServiceAction::TelegramOutgoingBot, verdict)) =
-                &entry.service.telegram.outcome
-                && verdict_applied(verdict)
-            {
+            match &entry.service.telegram.outcome {
                 // The core holds the switch and the token now: show its state again, and do not
                 // leave a secret it already took sitting in the box.
-                self.remote.own_bot = None;
-                self.remote.clear_token = true;
+                Some((ServiceAction::TelegramOutgoingBot, verdict)) if verdict_applied(verdict) => {
+                    self.remote.own_bot = None;
+                    self.remote.clear_token = true;
+                }
+                // The core may have rewritten the name (`_` and `*` become `-`): show its own.
+                Some((ServiceAction::TelegramBotName, verdict)) if verdict_applied(verdict) => {
+                    self.remote.name_taken = None;
+                }
+                _ => {}
             }
             changed = true;
         }
@@ -182,14 +221,18 @@ impl CoreExpertView {
         }
     }
 
-    /// The anchor's Telegram snapshot, when the outgoing-bot actions may be used right now: a
-    /// current snapshot over a Ready link, from a core that supports them.
-    fn remote_live(&self, cx: &App) -> Option<(CoreId, std::sync::Arc<CoreTelegramState>)> {
+    /// The anchor's Telegram snapshot, when it is current and the link is Ready.
+    fn remote_current(&self, cx: &App) -> Option<(CoreId, std::sync::Arc<CoreTelegramState>)> {
         let core = self.seeded()?;
         let entry = self.backend.read(cx).session.store().core(core)?;
-        let live = entry.status == ConnStatus::Ready && entry.telegram_fresh;
-        let snapshot = entry.telegram.clone().filter(|s| s.settings_supported)?;
-        live.then_some((core, snapshot))
+        let current = entry.status == ConnStatus::Ready && entry.telegram_fresh;
+        current.then(|| entry.telegram.clone())?.map(|s| (core, s))
+    }
+
+    /// [`Self::remote_current`] of a core that supports the outgoing-bot actions.
+    fn remote_live(&self, cx: &App) -> Option<(CoreId, std::sync::Arc<CoreTelegramState>)> {
+        self.remote_current(cx)
+            .filter(|(_, s)| s.settings_supported)
     }
 
     /// Set the own-bot switch. Nothing is sent until the bot is saved.
@@ -224,6 +267,25 @@ impl CoreExpertView {
             }
             Err(invalid) => self.remote.invalid = Some(invalid),
         }
+        cx.notify();
+    }
+
+    /// Send the bot name as typed; an empty box clears the core's prefix.
+    pub(super) fn remote_save_name(&mut self, cx: &mut Context<Self>) {
+        if self.remote.awaiting.is_some() {
+            return;
+        }
+        let Some((core, _)) = self
+            .remote_current(cx)
+            .filter(|(_, s)| s.bot_name.is_some())
+        else {
+            return;
+        };
+        let Some(name) = &self.remote.name else {
+            return;
+        };
+        let name = name.read(cx).value().trim().to_string();
+        self.send_remote(core, TelegramCmd::SetBotName(name), cx);
         cx.notify();
     }
 
@@ -279,8 +341,8 @@ impl CoreExpertView {
         }
     }
 
-    /// Build the masked token box while the Remote block is on screen, and empty it when the core
-    /// took what it held.
+    /// Build the block's boxes while it is on screen, empty the token box when the core took what it
+    /// held, and keep the name box on the core's name unless the trader is editing it.
     pub(super) fn build_remote_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.tab == ExpertTab::Special
             && self.special_section == SpecialSection::Remote
@@ -296,13 +358,39 @@ impl CoreExpertView {
         if std::mem::take(&mut self.remote.clear_token) {
             token.update(cx, |s, c| s.sync_value("", c));
         }
+        let name = self
+            .remote
+            .name
+            .get_or_insert_with(|| cx.new(|c| MoonInputState::new(window, c)))
+            .clone();
+        let snapshot = self
+            .remote
+            .core
+            .and_then(|core| self.backend.read(cx).session.store().core(core))
+            .and_then(|entry| entry.telegram.clone());
+        let reported = snapshot.as_ref().and_then(|s| s.bot_name.as_deref());
+        let typed = name.read(cx).value().to_string();
+        let taken = self.remote.name_taken.as_deref();
+        let refill = name_refill(taken, &typed, reported);
+        // A box left alone because it is being edited keeps the name its edit started from.
+        if !name_edited(taken, &typed, reported)
+            && let Some(reported) = reported
+            && taken != Some(reported)
+        {
+            self.remote.name_taken = Some(reported.to_string());
+        }
+        if let Some(text) = refill {
+            name.update(cx, |s, c| s.sync_value(text, c));
+        }
     }
 
-    /// Drop the token box, e.g. when the block stops being drawn: a typed secret does not outlive
-    /// the block it was typed into.
+    /// Drop the boxes, e.g. when the block stops being drawn: a typed secret does not outlive the
+    /// block it was typed into.
     pub(super) fn release_remote_inputs(&mut self) {
-        self.needs_blur |= self.remote.token.is_some();
+        self.needs_blur |= self.remote.token.is_some() || self.remote.name.is_some();
         self.remote.token = None;
+        self.remote.name = None;
+        self.remote.name_taken = None;
     }
 }
 

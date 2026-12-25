@@ -40,8 +40,12 @@ pub struct CoreTelegramState {
     /// Absent when disabled or disconnected from the service.
     pub service: Option<CoreTelegramService>,
     /// The core accepts the outgoing-bot and channel actions (MoonBot 7.72 L6 with service
-    /// settings). False on an older core, whose snapshot simply lacks the fields below.
+    /// settings). False on an older core, whose snapshot simply lacks the fields below; `bot_name`
+    /// came later still and speaks for itself.
     pub settings_supported: bool,
+    /// The core's message prefix and the name a `BotName:` command addresses it by (MoonBot
+    /// 7.77 A4). `None` means the core cannot report or change it; `Some("")` means no prefix.
+    pub bot_name: Option<String>,
     /// Outgoing messages go through the trader's own bot rather than MoonBot's shared one.
     pub own_bot: bool,
     /// A token for the own bot is saved. The token itself never comes back.
@@ -212,6 +216,9 @@ pub enum TelegramCmd {
         own_bot: bool,
         token: Option<String>,
     },
+    /// Set the core's message prefix and command address; an empty name clears it. The core
+    /// replaces `_` and `*` with `-`, so the name it holds is the one its next snapshot reports.
+    SetBotName(String),
     /// Have the core generate the PIN that binds a channel; it arrives in the snapshot.
     GenerateChannelPin,
     /// Unbind the channel the outgoing bot posts to.
@@ -227,6 +234,7 @@ impl TelegramCmd {
     pub fn tracked_action(&self) -> Option<super::ServiceAction> {
         match self {
             Self::SetOutgoingBot { .. } => Some(super::ServiceAction::TelegramOutgoingBot),
+            Self::SetBotName(_) => Some(super::ServiceAction::TelegramBotName),
             Self::GenerateChannelPin => Some(super::ServiceAction::TelegramChannelPin),
             Self::ResetChannel => Some(super::ServiceAction::TelegramResetChannel),
             _ => None,
@@ -240,6 +248,7 @@ impl TelegramCmd {
     pub fn name(&self) -> &'static str {
         match self {
             Self::SetOutgoingBot { .. } => "set_outgoing_bot",
+            Self::SetBotName(_) => "set_bot_name",
             Self::GenerateChannelPin => "generate_channel_pin",
             Self::ResetChannel => "reset_channel",
             Self::Refresh => "refresh",

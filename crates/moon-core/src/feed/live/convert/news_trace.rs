@@ -184,6 +184,7 @@ pub(in crate::feed::live) fn telegram_from_proto(state: &TelegramState) -> CoreT
         client_error: state.client_error.clone(),
         service: state.service.as_ref().map(telegram_service_from_proto),
         settings_supported: state.settings_supported,
+        bot_name: state.bot_name.clone(),
         own_bot: state.own_bot,
         token_set: state.token_set,
         channel_id: state.channel_id,
