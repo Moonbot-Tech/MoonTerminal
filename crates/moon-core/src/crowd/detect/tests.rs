@@ -419,3 +419,51 @@ fn the_band_stays_below_a_negative_line() {
     assert_eq!(detector.scan(&window(&[("BTC", -700.0)]), 400_000), 0);
     assert_eq!(detector.scan(&over, 500_000), 1);
 }
+
+/// Leaving the window is falling back: a coin with no trades left holds no line.
+///
+/// By hand, for "over $100 on 2 trades": a $100 loss at 0 s and two $60 wins at 5 s net $20. Past
+/// 60 s the loss ages out and the net is $120, which is the first card. Past 65 s the wins age out
+/// too, so the coin is at nothing. Two $200 wins at 70 s are a fresh crossing, held back only by
+/// the one-minute gap, which ends just after 120 s while those wins are still in the window.
+///
+/// Mutation: keep the coin marked as firing after it left, and it is silent for as long as its new
+/// minute stays above the line, however long that is.
+#[test]
+fn a_coin_that_left_the_window_inside_its_gap_can_be_announced_again() {
+    let mut detector = watching(CrowdRule {
+        enabled: true,
+        profit: 100.0,
+        trades: 2,
+    });
+    let mut minute = Minute::new();
+    let win = |profit: f64, at_ms: u64| Trade {
+        coin: "BTC".to_string(),
+        profit,
+        at_ms,
+    };
+    minute.push(win(-100.0, 0));
+    minute.push(win(60.0, 5_000));
+    minute.push(win(60.0, 5_000));
+    minute.tick(5_000);
+    assert_eq!(detector.scan(&minute, 5_000), 0);
+    minute.tick(60_001);
+    assert_eq!(detector.scan(&minute, 60_001), 1);
+
+    minute.tick(65_001);
+    assert!(minute.get("BTC").is_none(), "the coin's minute is over");
+    assert_eq!(detector.scan(&minute, 65_001), 0);
+
+    minute.push(win(200.0, 70_000));
+    minute.push(win(200.0, 70_000));
+    minute.tick(70_000);
+    assert_eq!(detector.scan(&minute, 70_000), 0, "fired inside the gap");
+
+    minute.push(win(1.0, 121_000));
+    minute.tick(121_000);
+    assert_eq!(
+        detector.scan(&minute, 121_000),
+        1,
+        "a fresh crossing was never announced"
+    );
+}
