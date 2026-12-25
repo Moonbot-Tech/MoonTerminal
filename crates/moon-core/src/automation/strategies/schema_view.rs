@@ -2,10 +2,47 @@
 //! provides the index into exact-field reads for each kind.
 
 use anyhow::{Context, Result, ensure};
-use moonproto::{MoonStateSnapshot, StrategyFieldUiKind, StrategyKind, StrategySchema};
+use moon_strategy_ops::fields::{hidden_kind_name, strategy_kind_is_hidden};
+use moonproto::{
+    MoonStateSnapshot, StrategyFieldUiKind, StrategyKind, StrategySchema, StrategySchemaField,
+    StrategySchemaKind,
+};
 use serde_json::{Value, json};
 
 use super::value;
+
+/// The kinds a client may know of. An internal kind is answered as one the core never defined.
+fn kinds(schema: &StrategySchema) -> impl Iterator<Item = &StrategySchemaKind> {
+    schema
+        .kinds
+        .iter()
+        .filter(|kind| !strategy_kind_is_hidden(kind.ordinal()))
+}
+
+/// Whether a field is worth naming: one that only an internal kind uses gives that kind away.
+pub(super) fn field_is_shown(field: &StrategySchemaField) -> bool {
+    let mut used_by = field.visible_strategy_kinds().peekable();
+    used_by.peek().is_none() || used_by.any(|kind| !strategy_kind_is_hidden(kind.ordinal()))
+}
+
+/// The kinds a field applies to, as ordinals.
+pub(super) fn visible_kinds(field: &StrategySchemaField) -> Vec<u8> {
+    field
+        .visible_strategy_kinds()
+        .map(StrategyKind::ordinal)
+        .filter(|&kind| !strategy_kind_is_hidden(kind))
+        .collect()
+}
+
+/// A field's fixed choices; `SignalType` lists the kinds, so an internal one is left out.
+pub(super) fn static_choices(field: &StrategySchemaField) -> Vec<&str> {
+    field
+        .static_picklist
+        .iter()
+        .map(String::as_str)
+        .filter(|choice| field.name != "SignalType" || !hidden_kind_name(choice))
+        .collect()
+}
 
 fn offered(schema: &StrategySchema) -> Option<&[String]> {
     let field = schema.field("SignalType")?;
@@ -30,13 +67,15 @@ pub(super) fn pick_kind(
     kind: StrategyKind,
     current: bool,
 ) -> Result<Value> {
-    let name = schema
-        .kind_name_for_strategy_kind(kind)
+    let name = kinds(schema)
+        .find(|defined| defined.kind() == kind)
+        .map(|defined| defined.name.as_str())
         .context("unknown strategy kind")?;
     let status = availability(schema, name, current);
     ensure!(
         status != "unavailable",
-        "strategy kind {name} is unavailable on this core (live SignalType picklist excludes it; reason unknown)"
+        "strategy kind {name} is unavailable on this core (live SignalType picklist excludes it). {}",
+        unavailable_reason(kind)
     );
     ensure!(
         status == "offered",
@@ -50,7 +89,7 @@ pub(super) fn pick_kind(
 }
 
 pub(super) fn check_static_choice(
-    field: &moonproto::StrategySchemaField,
+    field: &StrategySchemaField,
     requested: &str,
     saved: Option<&moonproto::FieldValue>,
 ) -> Result<()> {
@@ -73,24 +112,44 @@ pub(super) fn check_static_choice(
     Ok(())
 }
 
-fn kind_status(id: u8, name: &str, status: &str) -> Value {
-    let mut row = json!({"id":id,"name":name,"availability":status});
-    if status != "offered" {
-        // The wire's kind table and picklist carry no reason or core INI values.
-        row["reason"] = json!("unknown");
+/// What a kind the core does not offer depends on. The wire carries no reason, so this names the
+/// kind's own condition and never claims which part of it this core fails.
+fn unavailable_reason(kind: StrategyKind) -> &'static str {
+    match kind {
+        StrategyKind::MOON_STRIKE => {
+            "MoonStrike is an individual permission granted by a Moonbot administrator."
+        }
+        StrategyKind::WATCHER => "Watcher works only on Hyperliquid.",
+        StrategyKind::NEW_LISTING => {
+            "NewListing depends on the consent to send trade results. Check that it is given in the core's login settings on all of the user's cores; it has to stay on for at least a week before the type appears."
+        }
+        StrategyKind::MOON_HOOK => {
+            "Automatic MoonHook comes with MoonBonus: the exchange account has to be registered through a Moonbot referral link."
+        }
+        StrategyKind::LIQUIDATIONS => {
+            "Liquidations works only on futures with a supported liquidation feed."
+        }
+        _ => "The core does not offer this type and does not report why.",
+    }
+}
+
+fn kind_status(kind: &StrategySchemaKind, status: &str) -> Value {
+    let mut row = json!({"id":kind.ordinal(),"name":kind.name,"availability":status});
+    match status {
+        "offered" => {}
+        "unavailable" => row["reason"] = json!(unavailable_reason(kind.kind())),
+        // Without a qualified picklist there is nothing to explain yet.
+        _ => row["reason"] = json!("unknown"),
     }
     row
 }
 
 pub(super) fn kind_list(schema: &StrategySchema, view: &str, current: bool) -> Value {
     json!(
-        schema
-            .kinds
-            .iter()
+        kinds(schema)
             .filter_map(|kind| {
                 let status = availability(schema, &kind.name, current);
-                (view == "defined" || view == status)
-                    .then(|| kind_status(kind.ordinal(), &kind.name, status))
+                (view == "defined" || view == status).then(|| kind_status(kind, status))
             })
             .collect::<Vec<_>>()
     )
@@ -99,9 +158,7 @@ pub(super) fn kind_list(schema: &StrategySchema, view: &str, current: bool) -> V
 /// Only claim a count when the core has supplied a qualified picklist.
 pub(super) fn add_unavailable_count(result: &mut Value, schema: &StrategySchema, current: bool) {
     if let Some(choices) = current.then(|| offered(schema)).flatten() {
-        let count = schema
-            .kinds
-            .iter()
+        let count = kinds(schema)
             .filter(|kind| !choices.contains(&kind.name))
             .count();
         if count > 0 {
@@ -161,7 +218,7 @@ fn compact_schema(
     kind_name: Option<&str>,
     names: &[String],
     current: bool,
-    dynamic_choices: impl Fn(&moonproto::StrategySchemaField) -> Value,
+    dynamic_choices: impl Fn(&StrategySchemaField) -> Value,
 ) -> Result<Value> {
     if matches!(view, "offered" | "defined" | "unavailable") {
         ensure!(
@@ -177,30 +234,26 @@ fn compact_schema(
     }
     ensure!(view == "kind", "unknown strategy schema view");
     let definition = match (kind, kind_name) {
-        (Some(id), None) => schema.kinds.iter().find(|kind| kind.ordinal() == id),
-        (None, Some(name)) => schema
-            .kinds
-            .iter()
-            .find(|kind| kind.name.eq_ignore_ascii_case(name)),
+        (Some(id), None) => kinds(schema).find(|kind| kind.ordinal() == id),
+        (None, Some(name)) => kinds(schema).find(|kind| kind.name.eq_ignore_ascii_case(name)),
         _ => {
             anyhow::bail!("view=kind requires exactly one of strategy_kind and strategy_kind_name")
         }
     }
     .context("strategy kind not defined in this core schema")?;
     let kind = definition.kind();
-    let name = definition.name.as_str();
-    let status = availability(schema, name, current);
-    let mut result = json!({"format_version":schema.format_version,"kind":kind_status(kind.ordinal(), name, status),
+    let status = availability(schema, &definition.name, current);
+    let mut result = json!({"format_version":schema.format_version,"kind":kind_status(definition, status),
         "offer_coverage":offer_coverage(schema, current)});
     let coverage = if current {
         "current_schema"
     } else {
         "retained_schema_unverified"
     };
-    let describe = |field: &moonproto::StrategySchemaField| {
+    let describe = |field: &StrategySchemaField| {
         json!({"name":field.name,
         "type":field.type_id.name(),"schema_default_candidate":field.default_value.as_ref().map(value),
-        "static_choices":field.static_picklist,"choice_coverage":coverage,
+        "static_choices":static_choices(field),"choice_coverage":coverage,
         "dynamic_choices":dynamic_choices(field)})
     };
     if !names.is_empty() {
@@ -208,11 +261,9 @@ fn compact_schema(
             names
                 .iter()
                 .map(|asked| {
-                    match schema
-                        .fields
-                        .iter()
-                        .find(|field| field.name.eq_ignore_ascii_case(asked))
-                    {
+                    match schema.fields.iter().find(|field| {
+                        field.name.eq_ignore_ascii_case(asked) && field_is_shown(field)
+                    }) {
                         Some(field) if field.visible_for_strategy_kind(kind) => describe(field),
                         Some(field) => json!({"name":field.name,"status":"inapplicable"}),
                         None => json!({"name":asked,"status":"unknown_field"}),
@@ -243,7 +294,6 @@ fn compact_schema(
 
     // Keep the shortcut array stable. The editor index covers kinds without shortcuts too.
     let detector_fields: &[&str] = match kind {
-        StrategyKind::CHART_WALL => &["WallSize", "WallSpread", "RedWall"],
         StrategyKind::WATCHER => &[
             "WatchAddress",
             "WatchDirection",
@@ -285,10 +335,6 @@ fn compact_schema(
             "action_kind":"order_place","strategy_selector":"strategy_id",
             "evidence":"Select the saved Manual strategy ID when preparing the explicit order. The preview evaluates that order's inputs and observed core state."});
         result["trigger_prerequisites"]["applies_to"] = json!("optional_trigger_key_activation");
-    }
-    if kind == StrategyKind::CHART_WALL {
-        result["detector_runtime"] = json!({"callback":null,"trigger":null,
-            "evidence":"Check native market_detects and independently attributable trigger evidence. A book update alone records neither."});
     }
     if kind == StrategyKind::WATCHER {
         result["detector_runtime"] = json!({"subscription":null,"address_capacity":null,

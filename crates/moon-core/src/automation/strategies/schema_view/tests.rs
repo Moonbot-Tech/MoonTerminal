@@ -9,10 +9,23 @@ fn str8(buffer: &mut Vec<u8>, value: &str) {
 }
 
 fn schema(offer: Option<&str>) -> StrategySchema {
-    let mut bytes = vec![1, 2, StrategyKind::CHART_WALL.ordinal()];
-    str8(&mut bytes, "ChartWall");
-    bytes.push(StrategyKind::WATCHER.ordinal());
-    str8(&mut bytes, "Watcher");
+    schema_of(
+        &[
+            (StrategyKind::MOON_STRIKE, "MoonStrike"),
+            (StrategyKind::WATCHER, "Watcher"),
+        ],
+        offer,
+    )
+}
+
+/// A schema of two kinds: the `Wall` fields belong to the first and the `Watch` fields to the
+/// second.
+fn schema_of(kinds: &[(StrategyKind, &str); 2], offer: Option<&str>) -> StrategySchema {
+    let mut bytes = vec![1, 2];
+    for (kind, name) in kinds {
+        bytes.push(kind.ordinal());
+        str8(&mut bytes, name);
+    }
     let fields = [
         ("StrategyName", 5, 3, None),
         ("SignalType", 5, 3, offer),
@@ -49,23 +62,16 @@ fn create(kind: StrategyKind, fields: &[(&str, Value)]) -> Action {
 
 #[test]
 fn offered_detail_and_admission_use_the_same_live_picklist() {
-    let a = schema(Some("ChartWall"));
+    let a = schema(Some("MoonStrike"));
     let b = schema(Some("Watcher"));
     let unknown = schema(None);
-    let kind = StrategyKind::CHART_WALL;
+    let kind = StrategyKind::MOON_STRIKE;
     let view = |schema: &StrategySchema, kind| {
         compact_schema(schema, "kind", Some(kind), None, &[], true, |_| Value::Null).unwrap()
     };
     assert_eq!(
         kind_list(&a, "offered", true),
-        json!([{"id":kind.ordinal(),"name":"ChartWall","availability":"offered"}])
-    );
-    assert_eq!(
-        view(&a, kind.ordinal())["detector_fields"]
-            .as_array()
-            .unwrap()
-            .len(),
-        3
+        json!([{"id":kind.ordinal(),"name":"MoonStrike","availability":"offered"}])
     );
     assert_eq!(
         view(&b, kind.ordinal())["kind"]["availability"],
@@ -107,13 +113,13 @@ fn offered_detail_and_admission_use_the_same_live_picklist() {
         assert!(
             error
                 .to_string()
-                .contains("availability of strategy kind ChartWall is unknown")
+                .contains("availability of strategy kind MoonStrike is unknown")
         );
     }
 }
 
 #[test]
-fn ordinary_discovery_counts_hidden_kinds_without_naming_them() {
+fn ordinary_discovery_counts_unavailable_kinds_without_naming_them() {
     let configured = schema(Some("Watcher"));
     let view = |schema: &StrategySchema, view, current| {
         compact_schema(schema, view, None, None, &[], current, |_| Value::Null).unwrap()
@@ -122,20 +128,20 @@ fn ordinary_discovery_counts_hidden_kinds_without_naming_them() {
     assert_eq!(ordinary["kinds"][0]["name"], "Watcher");
     assert_eq!(ordinary["kinds"].as_array().unwrap().len(), 1);
     assert_eq!(ordinary["unavailable_count"], 1);
-    assert!(!ordinary.to_string().contains("ChartWall"));
+    assert!(!ordinary.to_string().contains("MoonStrike"));
 
     let expanded = view(&configured, "unavailable", true);
     assert_eq!(expanded["kinds"].as_array().unwrap().len(), 1);
     assert_eq!(
         expanded["kinds"][0],
-        json!({"id":19,"name":"ChartWall",
-        "availability":"unavailable","reason":"unknown"})
+        json!({"id":13,"name":"MoonStrike","availability":"unavailable",
+        "reason":"MoonStrike is an individual permission granted by a Moonbot administrator."})
     );
     let named = compact_schema(
         &configured,
         "kind",
         None,
-        Some("chartwall"),
+        Some("moonstrike"),
         &[],
         true,
         |_| Value::Null,
@@ -146,17 +152,17 @@ fn ordinary_discovery_counts_hidden_kinds_without_naming_them() {
         transform(
             &mut vec![],
             &configured,
-            &create(StrategyKind::CHART_WALL, &[]),
+            &create(StrategyKind::MOON_STRIKE, &[]),
             None,
             true
         )
         .unwrap_err()
         .to_string()
-        .contains("reason unknown")
+        .contains("granted by a Moonbot administrator")
     );
 
-    let enabled = view(&schema(Some("ChartWall|Watcher")), "offered", true);
-    assert_eq!(enabled["kinds"][0]["name"], "ChartWall");
+    let enabled = view(&schema(Some("MoonStrike|Watcher")), "offered", true);
+    assert_eq!(enabled["kinds"][0]["name"], "MoonStrike");
     assert!(enabled.get("unavailable_count").is_none());
     for (schema, qualified) in [(&configured, false), (&schema(None), true)] {
         let ordinary = view(schema, "offered", qualified);
@@ -167,10 +173,57 @@ fn ordinary_discovery_counts_hidden_kinds_without_naming_them() {
     }
 }
 
+/// The internal kind leaves no trace in any reply, not even when the core offers it, and a client
+/// that knows its name or number is answered as for a kind the core never defined.
+#[test]
+fn an_internal_kind_is_answered_as_undefined() {
+    let kinds = [
+        (StrategyKind::CHART_WALL, "ChartWall"),
+        (StrategyKind::WATCHER, "Watcher"),
+    ];
+    for offer in [Some("Watcher"), Some("ChartWall|Watcher"), None] {
+        let schema = schema_of(&kinds, offer);
+        for view in ["offered", "defined", "unavailable"] {
+            let reply =
+                compact_schema(&schema, view, None, None, &[], true, |_| Value::Null).unwrap();
+            assert!(!reply.to_string().contains("ChartWall"), "{reply}");
+            assert!(reply.get("unavailable_count").is_none(), "{reply}");
+        }
+        for (id, name) in [(Some(19), None), (None, Some("chartwall"))] {
+            let error =
+                compact_schema(&schema, "kind", id, name, &[], true, |_| Value::Null).unwrap_err();
+            assert!(error.to_string().contains("not defined"), "{error}");
+        }
+        let error = transform(
+            &mut vec![],
+            &schema,
+            &create(StrategyKind::CHART_WALL, &[]),
+            None,
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "unknown strategy kind");
+    }
+
+    let schema = schema_of(&kinds, Some("ChartWall|Watcher"));
+    let asked = ["SignalType".into(), "WallSize".into()];
+    let fields = compact_schema(&schema, "kind", None, Some("Watcher"), &asked, true, |_| {
+        Value::Null
+    })
+    .unwrap();
+    assert_eq!(fields["fields"][0]["static_choices"], json!(["Watcher"]));
+    assert_eq!(fields["fields"][1]["status"], "unknown_field");
+    // The field listing without a view reads the same helpers.
+    let field = |name| schema.field(name).unwrap();
+    assert!(!field_is_shown(field("WallSize")));
+    assert!(field_is_shown(field("StrategyName")));
+    assert_eq!(visible_kinds(field("StrategyName")), [23]);
+}
+
 #[test]
 fn actual_choice_validation_preserves_a_legacy_value_and_same_kind_restatement() {
     let watcher = StrategyKind::WATCHER;
-    let a = schema(Some("ChartWall"));
+    let a = schema(Some("MoonStrike"));
     let b = schema(Some("Watcher"));
     assert!(
         transform(
@@ -229,7 +282,7 @@ fn actual_choice_validation_preserves_a_legacy_value_and_same_kind_restatement()
     let change = Action::StrategyEdit {
         edits: vec![StrategyFieldEdit {
             id: 1,
-            fields: [("SignalType".into(), json!("ChartWall"))].into(),
+            fields: [("SignalType".into(), json!("MoonStrike"))].into(),
             checked: None,
             path: None,
         }],
@@ -240,7 +293,7 @@ fn actual_choice_validation_preserves_a_legacy_value_and_same_kind_restatement()
     assert!(
         error
             .to_string()
-            .contains("availability of strategy kind ChartWall is unknown")
+            .contains("availability of strategy kind MoonStrike is unknown")
     );
     assert!(apply(&mut full.clone(), Some(&a), &change, &preview, 100, false).is_err());
     let mut changed = full;
@@ -299,7 +352,8 @@ fn kind_sections_cover_all_visible_fields_in_selector_sized_batches() {
     bytes.extend_from_slice(&field_bytes);
     let schema = StrategySchema::parse_plain(&bytes).unwrap();
 
-    for ordinal in 1..=23 {
+    // The internal kind has no card.
+    for ordinal in (1..=23).filter(|&ordinal| !strategy_kind_is_hidden(ordinal)) {
         let read = |fields: &[String]| {
             compact_schema(&schema, "kind", Some(ordinal), None, fields, false, |_| {
                 Value::Null

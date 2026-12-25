@@ -484,8 +484,8 @@ fn strategy_schema_optional_discovery_is_bounded_and_exclusive() {
         json!({"core":"79","view":"offered"}),
         json!({"core":"79","offset":1_000_000_000}),
         json!({"core":"79","view":"unavailable"}),
-        json!({"core":"79","view":"kind","strategy_kind_name":"ChartWall"}),
-        json!({"core":"79","view":"kind","strategy_kind":19.0,"fields":["RedWall","WallSize"]}),
+        json!({"core":"79","view":"kind","strategy_kind_name":"Watcher"}),
+        json!({"core":"79","view":"kind","strategy_kind":23.0,"fields":["WatchDirection","WatchMinVolume"]}),
         json!({"core":"79","strategy_kind":20,"field_prefix":"Hook","compact":true,"offset":50}),
     ] {
         assert!(validator.is_valid(&valid), "{valid}");
@@ -498,14 +498,14 @@ fn strategy_schema_optional_discovery_is_bounded_and_exclusive() {
         json!({"core":"79","offset":1_000_000_001}),
         json!({"core":"79","field_prefix":7}),
         json!({"core":"79","view":"kind"}),
-        json!({"core":"79","view":"offered","strategy_kind":19}),
+        json!({"core":"79","view":"offered","strategy_kind":23}),
         json!({"core":"79","view":"offered","compact":false}),
         json!({"core":"79","view":"defined","offset":0}),
-        json!({"core":"79","view":"unavailable","strategy_kind_name":"ChartWall"}),
-        json!({"core":"79","view":"kind","strategy_kind":19,"strategy_kind_name":"ChartWall"}),
-        json!({"core":"79","strategy_kind_name":"ChartWall"}),
+        json!({"core":"79","view":"unavailable","strategy_kind_name":"Watcher"}),
+        json!({"core":"79","view":"kind","strategy_kind":23,"strategy_kind_name":"Watcher"}),
+        json!({"core":"79","strategy_kind_name":"Watcher"}),
         json!({"core":"79","view":"kind","strategy_kind":12,"field":"IgnoreTime"}),
-        json!({"core":"79","strategy_kind":19,"fields":["RedWall"]}),
+        json!({"core":"79","strategy_kind":23,"fields":["WatchDirection"]}),
     ] {
         assert!(!validator.is_valid(&invalid), "{invalid}");
         assert!(!published.is_valid(&invalid), "{invalid}");

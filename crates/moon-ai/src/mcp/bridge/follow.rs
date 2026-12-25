@@ -58,6 +58,8 @@ pub(super) struct Follow {
     /// Retained core, order-table revision and connection the last search ran at: a search repeats
     /// only when one of them moved.
     searched: Option<(u64, u64, bool)>,
+    /// The last search found the order in the core's live list.
+    pub(super) listed: bool,
     /// Why the journal does not hold `order` as it now stands.
     pub(super) unsaved: Option<String>,
     /// The journal dropped the operation: nothing can ask about it any more.
@@ -69,6 +71,7 @@ impl Follow {
         Self {
             order,
             searched: None,
+            listed: false,
             unsaved: None,
             gone: false,
         }
@@ -104,7 +107,9 @@ impl Follow {
         let mut changed = self.unsaved.is_some();
         if self.order.end.is_none() {
             // An unreadable core keeps the last state; the search repeats once it moves.
-            if let Ok(Some(found)) = session.automation_order_follow(core, &self.order) {
+            let found = session.automation_order_follow(core, &self.order);
+            self.listed = matches!(&found, Ok(Some(found)) if found.end.is_none());
+            if let Ok(Some(found)) = found {
                 changed |= found != self.order;
                 self.order = found;
             }

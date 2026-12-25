@@ -2,8 +2,9 @@
 //!
 //! Three sources, in this order: the live order, the report row, and the final order state the
 //! Station recorded. A report row proves a fill, so it stands over a recorded cancel. Once an end
-//! is recorded the live list is not asked. An order that is merely absent proves nothing and is
-//! answered as unknown.
+//! is recorded the live list is not asked. An order that ended or just left the list is
+//! pending while its final state is on the way. An order that is merely absent proves nothing and
+//! is answered as unknown.
 
 use anyhow::Result;
 use moon_core::automation::order_trace::Located;
@@ -21,6 +22,13 @@ const QUANTITY_UNIT: &str = "the market's native order quantity: coins, or contr
 /// What to do while the outcome is not known.
 const UNKNOWN_INSTRUCTION: &str = "Do not treat the order as cancelled and do not place this entry again. Read core_state positions and orders and reports_query for this market first.";
 
+/// Why an order the core already ended has no outcome yet.
+const PENDING_REASON: &str =
+    "The order ended or has just left the core's list, and its final state is still arriving.";
+
+/// What to do until the final state is here.
+const PENDING_INSTRUCTION: &str = "Call operation_get again in a few seconds. Until it names the outcome, do not treat the order as cancelled and do not place this entry again. If it is still pending after a minute, read core_state positions and orders and reports_query for this market.";
+
 /// What `operation_get` answers about an order operation's trade.
 pub(super) enum DealStep {
     /// Answered from the live order list.
@@ -34,7 +42,7 @@ pub(super) enum DealStep {
 enum Absent {
     /// The core is connected and does not list the order.
     NotListed,
-    /// The core lists it as ended and its complete final state is still on the way.
+    /// It ended or just left the core's list, and its final state is still on the way.
     Finishing,
     /// The core is not connected or not read yet.
     Unreachable,
@@ -79,9 +87,9 @@ impl DealRead {
             Err(error) => (None, Some(format!("{error:#}"))),
         };
         let mut deal = match (row, self.order.end) {
-            (Some(row), end) => from_row(row, end, &self.order),
+            (Some(row), end) => from_row(row, end, &self.order, self.absent),
             (None, Some(end)) => from_end(end, &self.order),
-            (None, None) => self.unknown(),
+            (None, None) => self.undecided(),
         };
         if let Some(said) = said {
             deal["report"] = json!(said);
@@ -95,25 +103,36 @@ impl DealRead {
         with_order(deal, &self.order)
     }
 
-    /// The end was missed: say what is known instead of guessing it from the order's absence.
-    fn unknown(&self) -> Value {
-        json!({"status":"unknown",
-            "reason":match self.absent {
-                Absent::NotListed => "The core does not list this order, and the Station holds no final state for it: the Station or the core was stopped or disconnected when it ended, or the core re-placed the entry meanwhile. An absent order is not proof of a cancel, and a missing report row may still arrive.",
-                Absent::Finishing => "The core reports the order ended and its final state is still arriving. Call operation_get again in a few seconds.",
-                Absent::Unreachable => "The core is not connected or its orders are not read yet, so the Station cannot see whether the order still rests, and it holds no final state for it.",
-            },
-            "bought_quantity":null,"last_seen":last_seen(&self.order),"instruction":UNKNOWN_INSTRUCTION})
+    /// Neither a row nor a final state: the end is still arriving, or it was missed. Say what is
+    /// known instead of guessing it from the order's absence.
+    fn undecided(&self) -> Value {
+        let (status, reason, instruction) = match self.absent {
+            Absent::Finishing => ("pending", PENDING_REASON, PENDING_INSTRUCTION),
+            Absent::NotListed => (
+                "unknown",
+                "The core does not list this order, and the Station holds no final state for it: the Station or the core was stopped or disconnected when it ended, or the core re-placed the entry meanwhile. An absent order is not proof of a cancel, and a missing report row may still arrive.",
+                UNKNOWN_INSTRUCTION,
+            ),
+            Absent::Unreachable => (
+                "unknown",
+                "The core is not connected or its orders are not read yet, so the Station cannot see whether the order still rests, and it holds no final state for it.",
+                UNKNOWN_INSTRUCTION,
+            ),
+        };
+        json!({"status":status,"reason":reason,"bought_quantity":null,
+            "last_seen":last_seen(&self.order),"instruction":instruction})
     }
 }
 
 /// A deal the report holds a row for: the entry filled, whatever an earlier final state said.
-fn from_row(row: ReportTrade, end: Option<OrderEnd>, order: &TracedOrder) -> Value {
+/// While the final state is still arriving, a row that is not closed yet is the stale half.
+fn from_row(row: ReportTrade, end: Option<OrderEnd>, order: &TracedOrder, absent: Absent) -> Value {
     let how = end.map(|end| end.how);
     let exited = how.is_some_and(OrderEndKind::is_exit);
     let status = match (row.closed, exited) {
         (true, _) => "closed",
         (false, true) => "finished",
+        (false, false) if how.is_none() && absent == Absent::Finishing => "pending",
         (false, false) => "open",
     };
     let bought = row
@@ -128,6 +147,10 @@ fn from_row(row: ReportTrade, end: Option<OrderEnd>, order: &TracedOrder) -> Val
             );
         }
         deal["trade"] = json!(row.trade);
+    }
+    if status == "pending" {
+        deal["reason"] = json!(PENDING_REASON);
+        deal["instruction"] = json!(PENDING_INSTRUCTION);
     }
     match how {
         Some(OrderEndKind::Cancelled | OrderEndKind::Refused) => {
@@ -226,6 +249,9 @@ pub(super) fn step(session: &SessionManager, core: u64, follow: &Follow) -> Deal
                 &follow.order,
             ));
         }
+        // Its removal is not read yet: the order was listed when the order table last moved, and
+        // the table moves again with the removal, bringing the final state if there is one.
+        Ok(Located::Missing) if follow.listed => (follow.order.clone(), Absent::Finishing),
         Ok(Located::Missing) => (follow.order.clone(), Absent::NotListed),
         // A disconnected core still has its trades in the report replica.
         Err(_) => (follow.order.clone(), Absent::Unreachable),

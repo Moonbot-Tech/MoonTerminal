@@ -2056,8 +2056,9 @@ read-only local binding writes no journal, so an end it sees is known
 until that host stops, and the answer says so. `operation_get` weighs three sources
 (`mcp/bridge/deal.rs`): the live order, the report replica, where the core files the entry creation
 on its own clock as `buysetdatems` (`db/traced_entry.rs`, `automation/reports/deal.rs`), and the
-recorded end. A report row proves a fill and stands over a recorded cancel; a missed end or no
-unique match answers unknown with the reason.
+recorded end. A report row proves a fill and stands over a recorded cancel; an order
+that ended or just left the list answers pending until its final state is read; a missed end or no unique match answers
+unknown with the reason.
 
 Settings use the SDK's SharedConfig JSON catalog and exact-field patching, preserving unedited
 float bits and opaque tails. The feed's `LiveSharedConfig` adapter uses the same

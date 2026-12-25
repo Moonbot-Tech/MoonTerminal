@@ -161,15 +161,36 @@ fn a_missed_end_is_unknown_with_what_was_last_seen() {
         (&late["status"], &late["bought_quantity"]),
         (&json!("open"), &json!(40.0))
     );
-    // An unreachable core and an end still arriving say so.
-    for (absent, word) in [
-        (Absent::Unreachable, "not connected"),
-        (Absent::Finishing, "still arriving"),
+    // An unreachable core says so.
+    let deal = answer(
+        order(0.0, None),
+        Absent::Unreachable,
+        Ok(ReportDeal::NotFound),
+    );
+    assert_eq!(deal["status"], "unknown");
+    assert!(deal["reason"].as_str().unwrap().contains("not connected"));
+}
+
+/// The core ended the order and its final state is on the way: the client waits instead of being
+/// told the outcome is lost, and a row not closed yet does not make the order look working.
+#[test]
+fn an_end_still_arriving_is_pending() {
+    for (report, bought) in [
+        (Ok(ReportDeal::NotFound), Value::Null),
+        (Err(anyhow::anyhow!("replica unavailable")), Value::Null),
+        (row(false), json!(40.0)),
     ] {
-        let deal = answer(order(0.0, None), absent, Ok(ReportDeal::NotFound));
-        assert_eq!(deal["status"], "unknown");
-        assert!(deal["reason"].as_str().unwrap().contains(word));
+        let deal = answer(order(20.0, None), Absent::Finishing, report);
+        assert_eq!(deal["status"], "pending", "{deal}");
+        assert_eq!(deal["bought_quantity"], bought);
+        assert!(deal["reason"].as_str().unwrap().contains("still arriving"));
+        let instruction = deal["instruction"].as_str().unwrap();
+        assert!(instruction.contains("again in a few seconds"));
+        assert!(instruction.contains("do not place"));
     }
+    let closed = answer(order(20.0, None), Absent::Finishing, row(true));
+    assert_eq!(closed["status"], "closed");
+    assert!(closed.get("instruction").is_none());
 }
 
 /// What was refused bought nothing, and says it was never placed.
