@@ -29,7 +29,7 @@ use crate::ssh::Conn;
 /// How often [`wait_settled`] asks the core again.
 const POLL: Duration = Duration::from_secs(2);
 /// One status ask: the core answers it at once; the rest is the SSH round trip.
-const STATUS_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const STATUS_TIMEOUT: Duration = Duration::from_secs(20);
 /// Failed status asks in a row [`wait_settled`] lets pass — about ten seconds' worth.
 const STATUS_FAILURES: u32 = 5;
 /// How long a login usually takes to settle: the exchange login plus MoonBot's registration.

@@ -158,6 +158,7 @@ fn job(phase: NewPhase) -> Option<NewJob> {
         lines: Vec::new(),
         status: None,
         exchanges: Vec::new(),
+        running: Vec::new(),
         public_ip: String::new(),
         proto_port: 0,
         dir: None,

@@ -139,6 +139,14 @@ connect_wizard.check.static_ipv4_note: "Sunucu, Vultr'un DHCP'si yanıt vermeyi 
 connect_wizard.check.outside: "Dışarıdan erişim kurulumdan sonra, terminal bağlanarak kontrol edilir. Sağlayıcının güvenlik duvarı buradan görünmez."
 connect_wizard.check.install: "Çekirdeği kur"
 
+# Cores already running on the server a new one goes to, and their exchange API key.
+connect_wizard.running.title: "Bu sunucuda zaten Moonbot çekirdekleri çalışıyor: %{cores}"
+connect_wizard.running.beside: "Yenisi onların yanına kurulur. Bunlardan birini bağlamak için geri dönün ve «Çalışan bir çekirdeği bağla» seçeneğini seçin."
+connect_wizard.running.keys_unread: "Yeni çekirdeğin borsa anahtarının şu çekirdeğin kullandığıyla aynı olup olmadığı önceden bilinemez: %{cores}. Aynıysa iki çekirdek de aynı hesapta emir verir ve birini durdurmak diğerini durdurmaz."
+connect_wizard.running.same_key: "Bu API anahtarını bu sunucudaki bir çekirdek zaten kullanıyor: %{cores}. İkisi de aynı hesapta emir verir ve birini durdurmak diğerini durdurmaz."
+connect_wizard.running.same_key_ok: "Aynı anahtarla bağla"
+connect_wizard.running.same_key_need: "Bu API anahtarı sunucuda zaten kullanılıyor: onunla ikinci bir çekirdek istediğinizi işaretleyin."
+
 # --- The user agreement ---
 connect_wizard.eula.accept: "Moonbot kullanıcı sözleşmesini kabul ediyorum"
 connect_wizard.eula.read: "oku"

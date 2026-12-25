@@ -139,6 +139,14 @@ connect_wizard.check.static_ipv4_note: "Máy chủ giữ địa chỉ của mìn
 connect_wizard.check.outside: "Khả năng truy cập từ bên ngoài được kiểm tra sau khi cài, bằng cách terminal kết nối. Tường lửa của nhà cung cấp không thấy được từ đây."
 connect_wizard.check.install: "Cài lõi"
 
+# Cores already running on the server a new one goes to, and their exchange API key.
+connect_wizard.running.title: "Trên máy chủ này đã có lõi Moonbot đang chạy: %{cores}"
+connect_wizard.running.beside: "Lõi mới sẽ được cài bên cạnh. Để kết nối một trong các lõi đó, hãy quay lại và chọn «Kết nối lõi đang chạy»."
+connect_wizard.running.keys_unread: "Không thể biết trước khóa của sàn trên lõi mới có trùng với khóa mà %{cores} đang dùng hay không. Nếu trùng, cả hai lõi sẽ đặt lệnh trên cùng một tài khoản, và dừng lõi này không dừng lõi kia."
+connect_wizard.running.same_key: "Một lõi trên máy chủ này đã dùng khóa API này: %{cores}. Cả hai sẽ đặt lệnh trên cùng một tài khoản, và dừng lõi này không dừng lõi kia."
+connect_wizard.running.same_key_ok: "Kết nối với cùng khóa"
+connect_wizard.running.same_key_need: "Khóa API này đang được dùng trên máy chủ: hãy đánh dấu rằng bạn cần lõi thứ hai với khóa đó."
+
 # --- The user agreement ---
 connect_wizard.eula.accept: "Tôi chấp nhận thỏa thuận người dùng Moonbot"
 connect_wizard.eula.read: "đọc"
