@@ -1,9 +1,10 @@
 //! The parameter grid of the "Entry/Exit" axis, laid out as the "By filter" grid is: a tick per
 //! field that admits it to the search (the header's tick admits them all), the field's name —
 //! a click selects it for "Search" on one field — the value the selected strategies hold, which
-//! a click sends to В1, the variant column with its clear crosses, and the search range of each
-//! number field — from, to, step and the reset (`ranges.rs`) — where the second variant column
-//! stood until 2026-09-25.
+//! a click sends to В1, the variant column with its clear crosses (a box for a number, a dropdown
+//! of the field's own values for a switch or a list), and the search range of each number field —
+//! from, to, step and the reset (`ranges.rs`) — where the second variant column stood until
+//! 2026-09-25.
 //!
 //! The rows come by the strategy editor's sections (`sections.rs`) — Strategy settings, Stops,
 //! Sell order, SellShot, SellSpread, Delta Modifiers — each with every knob and every field a
@@ -24,7 +25,8 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
-    MoonCheckbox, MoonInput, MoonInputEvent, MoonInputState, MoonPalette, h_flex, v_flex,
+    MoonButtonVariant, MoonCheckbox, MoonDropdown, MoonInput, MoonInputEvent, MoonInputState,
+    MoonMenuItem, MoonPalette, MoonSize, h_flex, v_flex,
 };
 use rust_i18n::t;
 
@@ -39,6 +41,9 @@ use moon_core::db::tuner::ticks::params::{ParamGroup, ParamKind, ParamSection, T
 
 /// Width of the strategy and variant cells, font-scaled px.
 const CELL_W: f32 = 60.0;
+
+/// The tier of a variant cell's dropdown: the dense one, for a word to fit the numeric cell.
+const CHOICE_TIER: MoonSize = MoonSize::Xs;
 
 /// The localized current-value heading must fit the same slot as the strategy values below it.
 fn current_column_width(cx: &App) -> Pixels {
@@ -195,6 +200,73 @@ pub(super) fn variant_cell_el(key: &str, input: &Entity<MoonInputState>, cx: &Ap
                 .state(input)
                 .size(design::INPUT_SIZE),
         )
+}
+
+/// The values a field can only be one of; `None` for a number, which is typed.
+fn choices_of(kind: ParamKind) -> Option<&'static [&'static str]> {
+    match kind {
+        ParamKind::Num => None,
+        ParamKind::Bool => Some(&["YES", "NO"]),
+        ParamKind::Enum(options) => Some(options),
+    }
+}
+
+/// What the dropdown of a variant cell reads while closed: the value, cut to the cell with its
+/// caret kept, or a dash while the variant leaves the field as the strategy has it.
+///
+/// Fitted here and not by [`MoonDropdown::trigger_width_scaled`]: that one measures the label on
+/// the legacy font channel, three pixels larger than a tier's button draws it, and would cut
+/// "Trade" in a cell it fits.
+fn choice_label(value: &str, cx: &App) -> String {
+    const CARET: &str = " ▾";
+    let metrics = CHOICE_TIER.control_metrics();
+    let measure =
+        |text: &str| design::ui_text_width_zoomed(cx, text, metrics.font_size, 400.0, true);
+    let room = design::font_w(cx, CELL_W) - 2.0 * design::ui_value(cx, metrics.pad_x);
+    let value = if value.is_empty() { "—" } else { value };
+    let (value, _) = design::fit_text(value, room - measure(CARET), measure);
+    format!("{value}{CARET}")
+}
+
+/// Build the variant cell of a field that is one of a fixed set of values: a dropdown of them
+/// under a dash, which leaves the field as the strategy has it.
+///
+/// Args:
+///     options: The field's values, in strategy spelling ([`choices_of`]).
+///     value: The variant's value; empty when it changes nothing. One that is not among the
+///         options is still shown, with no row marked.
+///     on_pick: Takes the chosen value, empty for the dash.
+fn choice_cell_el(
+    key: &str,
+    options: &[&'static str],
+    value: &str,
+    on_pick: impl Fn(&'static str, &mut App) + Clone + 'static,
+    cx: &App,
+) -> AnyElement {
+    let value = value.trim();
+    // A list of the core's may hold a blank of its own, which is what the dash already says.
+    let named = options.iter().copied().filter(|one| !one.trim().is_empty());
+    let items = std::iter::once("").chain(named).map(|option| {
+        let on_pick = on_pick.clone();
+        let label = if option.is_empty() { "—" } else { option };
+        MoonMenuItem::with_key(format!("an-ticks-pick-{key}-{option}"), label)
+            .selected(option.eq_ignore_ascii_case(value))
+            .on_click(move |_, _, app| on_pick(option, app))
+    });
+    let menu = MoonDropdown::new(SharedString::from(format!("an-ticks-in-v-{key}")))
+        .label(choice_label(value, cx))
+        .trigger_variant(MoonButtonVariant::Soft)
+        .trigger_size(CHOICE_TIER.into())
+        .trigger_width(design::font_w(cx, CELL_W))
+        .fit_menu_width(CELL_W, 560.0)
+        .menu_max_height_ui(220.0)
+        .items(items);
+    let menu = if value.is_empty() {
+        menu
+    } else {
+        menu.trigger_tooltip(value.to_string())
+    };
+    menu.into_any_element()
 }
 
 /// Render production field slots and their optional range with a single numeric-width contract.
@@ -961,8 +1033,8 @@ impl AnalyticsView {
         )
     }
 
-    /// One field: its tick, its name, the strategies' value, the variant's input with its clear
-    /// cross, and its search range — a number's; a switch or a list has no range, and a blank
+    /// One field: its tick, its name, the strategies' value, the variant's box or dropdown with its
+    /// clear cross, and its search range — a number's; a switch or a list has no range, and a blank
     /// keeps the columns in line.
     fn ticks_field_row(
         &mut self,
@@ -982,7 +1054,26 @@ impl AnalyticsView {
         let key = knob.key;
         let read = axis.reads(key);
         let on = !self.ticks[axis].locked.contains(key);
-        let input = self.ticks_cell_input(axis, key, window, cx);
+        let variant = match choices_of(knob.kind) {
+            Some(options) => {
+                let value = self.ticks[axis].variant.get(key);
+                let view = cx.entity();
+                let on_pick = move |value: &'static str, app: &mut App| {
+                    view.update(app, |this, cx| {
+                        // The marked row again is no edit: it would retire a pending consent.
+                        let held = this.ticks[axis].variant.get(key);
+                        if held.map_or("", String::as_str) != value {
+                            this.ticks_set_cell(axis, key, value.to_string(), cx);
+                        }
+                    });
+                };
+                choice_cell_el(key, options, value.map_or("", String::as_str), on_pick, cx)
+            }
+            None => {
+                let input = self.ticks_cell_input(axis, key, window, cx);
+                variant_cell_el(key, &input, cx).into_any_element()
+            }
+        };
         let is_number = knob.kind == ParamKind::Num;
         let parts =
             FieldRowParts {
@@ -1025,7 +1116,7 @@ impl AnalyticsView {
                         )
                     })
                     .into_any_element(),
-                variant: variant_cell_el(key, &input, cx).into_any_element(),
+                variant,
                 clear: (glyph_btn(
                     SharedString::from(format!("an-ticks-clr-{key}")),
                     "✕",
@@ -1049,8 +1140,8 @@ impl AnalyticsView {
         field_row_el(key, selected, parts, range, p, cx)
     }
 
-    /// Set one variant cell from outside its box — the strategy chip, a row's cross — and have
-    /// the box show it.
+    /// Set one variant cell from outside its box — the strategy chip, a row's cross, a dropdown —
+    /// and have the box, where there is one, show it.
     fn ticks_set_cell(
         &mut self,
         axis: TicksAxis,
