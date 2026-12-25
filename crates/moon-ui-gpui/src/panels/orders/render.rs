@@ -172,6 +172,18 @@ pub(super) fn footer_counts(
     (head, tip)
 }
 
+/// The footer's head, held to one line and cut with an ellipsis where the dock is too narrow.
+///
+/// Its height must not depend on its text: the text carries the visible-row count, the count
+/// follows the list height, and a wrapping head lets the two flip each other on every frame.
+/// A scope tail has a zero flex basis, so it yields its space before the head is cut.
+pub(super) fn footer_head(head: String, p: MoonPalette, cx: &App) -> Div {
+    crate::panels::footer_text_style(div(), crate::panels::FooterWeight::Regular, p.text_soft, cx)
+        .min_w_0()
+        .truncate()
+        .child(head)
+}
+
 impl Render for OrdersPanel {
     /// Render the Orders panel: the control bar, the order table and the footer.
     ///
@@ -322,22 +334,13 @@ impl Render for OrdersPanel {
         let footer_tip = scope_marker::scope_footer_tooltip(&footer_split, Some(&marker));
         let footer = crate::panels::footer_row(cx)
             .child(
-                crate::panels::footer_text_style(
-                    div(),
-                    crate::panels::FooterWeight::Regular,
-                    p.text_soft,
-                    cx,
-                )
-                // The id is what lets the head carry a tooltip at all — GPUI hangs one off an
-                // interactive element only. It changes nothing about the layout.
-                .id("orders-footer-head")
-                // Wraps in a narrow dock instead of running off the panel edge. A scope tail has
-                // a zero flex basis, so it yields its space before the head has to shrink.
-                .min_w_0()
-                .tooltip(crate::panels::common::text_tooltip(SharedString::from(
-                    head_tip,
-                )))
-                .child(footer_split.head),
+                footer_head(footer_split.head, p, cx)
+                    // The id is what lets the head carry a tooltip at all — GPUI hangs one off an
+                    // interactive element only. It changes nothing about the layout.
+                    .id("orders-footer-head")
+                    .tooltip(crate::panels::common::text_tooltip(SharedString::from(
+                        head_tip,
+                    ))),
             )
             .children(scope_marker::scope_footer_tail(
                 "orders-footer-tail",
