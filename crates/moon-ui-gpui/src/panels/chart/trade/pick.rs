@@ -5,11 +5,12 @@
 //! them, and the choice has to be made from what the lines mean. That rule is worth stating and
 //! testing on its own rather than buried in the hit-test loop that feeds it.
 
+use moon_core::feed::OrderTarget;
 use moon_core::session::order_lines::LineKind;
 
 /// One order line the pointer is close enough to grab, and everything the ranking needs.
 pub(super) struct OrderCandidate {
-    pub uid: u64,
+    pub order: OrderTarget,
     pub kind: LineKind,
     pub price: f32,
     pub short: bool,

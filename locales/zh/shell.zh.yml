@@ -314,7 +314,7 @@ chart.order_menu.force_cancel_body: "%{core} 上的 %{market}。内核会尝试�
 chart.order_menu.force_cancel_keep: "保留订单"
 chart.order_menu.force_cancel_send: "确认强制撤单"
 chart.order_menu.force_cancel_sent: "强制撤单已发送到 %{core}。内核的处理结果见订单列表。"
-chart.order_menu.force_cancel_stale: "打开菜单后订单已变化，未发送任何内容。"
+chart.order_menu.force_cancel_stale: "订单已变化，未发送任何内容。"
 chart.order_menu.force_cancel_failed: "强制撤单未发送：%{core} 不可用。"
 chart.order_menu.immune: "免疫"
 chart.order_menu.immune_head: "点击批量移单时保持不动"

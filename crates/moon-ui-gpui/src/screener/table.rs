@@ -1143,7 +1143,7 @@ fn open_screener_coin_menu(
         selected_cores,
         strat_id: None,
         strat_name: None,
-        order_uid: None,
+        order: None,
         workspace_group: None,
         side: None,
         short: false,

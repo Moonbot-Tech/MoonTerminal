@@ -137,6 +137,7 @@ fn bench_goal_e_price_alert_scan() {
             strat_id: 0,
             status: String::new(),
             uid,
+            target: uid.into(),
             emulator: false,
             job_is_done: false,
             pending: false,

@@ -737,7 +737,10 @@ fn telegram_write_auth_date_past_one_hour_is_rejected() {
     let one_past = signed_at(now.saturating_sub(INIT_DATA_MAX_AGE_SECS + 1));
     let forged = with_forged_hash(&fresh);
     let routes = [
-        ("/api/order/cancel", r#"{"core":1,"uid":"2"}"#),
+        (
+            "/api/order/cancel",
+            r#"{"core":1,"uid":"2","phase":"BuySet"}"#,
+        ),
         ("/api/panic", r#"{"core":1,"market":"BTCUSDT","on":true}"#),
     ];
 
@@ -796,18 +799,31 @@ fn telegram_cancel_unknown_field_is_rejected() {
         &app,
         "/api/order/cancel",
         Some(&init_data),
-        r#"{"core":1,"uid":"2"}"#,
+        r#"{"core":1,"uid":"2","phase":"BuySet"}"#,
     );
     assert_eq!(
         status, 200,
         "a named cancel body must reach the command, body {text}"
     );
 
+    // A page left open across the update that added `phase` names no leg, so nothing is cancelled.
     let (status, text) = post(
         &app,
         "/api/order/cancel",
         Some(&init_data),
-        r#"{"core":1,"uid":"2","note":1}"#,
+        r#"{"core":1,"uid":"2"}"#,
+    );
+    assert_eq!(
+        (status, error_code(&text)),
+        (400, Some("json")),
+        "a cancel that does not say which phase it saw must be refused, body {text}"
+    );
+
+    let (status, text) = post(
+        &app,
+        "/api/order/cancel",
+        Some(&init_data),
+        r#"{"core":1,"uid":"2","phase":"BuySet","note":1}"#,
     );
     assert_eq!(
         status, 400,
@@ -995,7 +1011,7 @@ fn big_ids_round_trip_as_decimal_strings() {
         let body = format!(r#"{{"core":1,"id":"{text}","on":true}}"#);
         let toggle: StrategyToggleBody = serde_json::from_str(&body).expect("toggle body");
         assert_eq!(toggle.id, id);
-        let body = format!(r#"{{"core":1,"uid":"{text}"}}"#);
+        let body = format!(r#"{{"core":1,"uid":"{text}","phase":"BuySet"}}"#);
         let cancel: CancelOrderBody = serde_json::from_str(&body).expect("cancel body");
         assert_eq!(cancel.uid, id);
     }
@@ -1568,7 +1584,7 @@ const CHART_WRITES: [(&str, &str); 7] = [
     ),
     (
         "/api/chart/move",
-        r#"{"core":3,"uid":"18446744073709551615","price":"0.00012","line":"stop","intent":"tap-0002"}"#,
+        r#"{"core":3,"uid":"18446744073709551615","phase":"SellSet","price":"0.00012","line":"stop","intent":"tap-0002"}"#,
     ),
     (
         "/api/chart/take",
@@ -1615,6 +1631,7 @@ fn chart_trade_routes_build_the_command_they_name() {
         C::Move {
             core: 3,
             uid: u64::MAX,
+            phase: "SellSet".into(),
             line: OrderLineDto::Stop,
             price: 0.00012,
         },
@@ -1762,15 +1779,21 @@ fn chart_trade_routes_refuse_a_malformed_body_before_dispatch() {
         ),
         (
             "/api/chart/move",
-            r#"{"core":3,"uid":7,"line":"buy","price":"1","intent":"tap-0001"}"#.to_string(),
+            r#"{"core":3,"uid":7,"phase":"BuySet","line":"buy","price":"1","intent":"tap-0001"}"#
+                .to_string(),
         ),
         (
             "/api/chart/move",
-            r#"{"core":3,"uid":"7","line":"entry","price":"1","intent":"tap-0001"}"#.to_string(),
+            r#"{"core":3,"uid":"7","phase":"BuySet","line":"entry","price":"1","intent":"tap-0001"}"#
+                .to_string(),
         ),
         (
             "/api/chart/move",
-            r#"{"core":3,"uid":"7","price":"1","intent":"tap-0001"}"#.to_string(),
+            r#"{"core":3,"uid":"7","phase":"BuySet","price":"1","intent":"tap-0001"}"#.to_string(),
+        ),
+        (
+            "/api/chart/move",
+            r#"{"core":3,"uid":"7","line":"buy","price":"1","intent":"tap-0001"}"#.to_string(),
         ),
         (
             "/api/chart/take",

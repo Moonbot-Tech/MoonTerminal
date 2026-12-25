@@ -818,6 +818,7 @@ fn resting_buy(uid: u64, market: &str) -> OrderRow {
         strat_id: 0,
         status: String::new(),
         uid,
+        target: uid.into(),
         emulator: false,
         job_is_done: false,
         pending: false,

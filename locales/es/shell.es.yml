@@ -314,7 +314,7 @@ chart.order_menu.force_cancel_body: "%{market} en %{core}. El núcleo intentará
 chart.order_menu.force_cancel_keep: "Mantener la orden"
 chart.order_menu.force_cancel_send: "Forzar cancelación"
 chart.order_menu.force_cancel_sent: "Cancelación forzada enviada a %{core}. La lista de órdenes muestra lo que hizo el núcleo."
-chart.order_menu.force_cancel_stale: "La orden cambió después de abrir el menú. No se envió nada."
+chart.order_menu.force_cancel_stale: "La orden cambió. No se envió nada."
 chart.order_menu.force_cancel_failed: "No se envió la cancelación forzada: %{core} no está disponible."
 chart.order_menu.immune: "Inmunidad"
 chart.order_menu.immune_head: "No se mueve cuando un clic las mueve todas"

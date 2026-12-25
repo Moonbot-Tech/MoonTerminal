@@ -33,7 +33,8 @@ fn auto_order_editor_requires_its_origin_core_to_remain_effective() {
 /// `submit.rs:apply` must validate Auto authority inside the Backend update before its first command.
 ///
 /// Mutation: move validation between `move_order` and `update_order_stops`. A changed price would
-/// be queued before stale scope rejects the stop form, creating a partial user action.
+/// be queued before stale scope rejects the stop form, creating a partial user action. Or drop the
+/// phase check: the dialog would close as if a price typed for an entry had moved its take.
 #[test]
 fn order_editor_revalidates_before_the_first_command() {
     let source = include_str!("submit.rs");
@@ -47,14 +48,18 @@ fn order_editor_revalidates_before_the_first_command() {
     let validation = apply
         .find("order_edit_core_is_authorized(")
         .expect("Auto membership must be revalidated");
+    let same_leg = apply
+        .find("row.status == status")
+        .expect("the price must be refused once the order left the edited leg");
     let move_order = apply
-        .find("b.session.move_order(")
+        .find("b.session.move_order(core, order, price)")
         .expect("price move command must remain reachable");
     let update_stops = apply
         .find("b.session.update_order_stops(")
         .expect("stop update command must remain reachable");
 
-    assert!(backend_update < validation && validation < move_order && validation < update_stops);
+    assert!(backend_update < validation && validation < same_leg);
+    assert!(same_leg < move_order && move_order < update_stops);
 }
 
 /// Every order-editor constructor must retain its originating group authority.

@@ -173,7 +173,7 @@ export function sendChartWrite(path, body, lineCore) {
     body.intent = newIntent();
     var wire = body;
     if (path === "/api/chart/move") {
-        wire = { core: body.core, uid: body.uid, line: body.line, price: body.price, intent: body.intent };
+        wire = { core: body.core, uid: body.uid, phase: body.phase, line: body.line, price: body.price, intent: body.intent };
     }
     // A write must not wait behind a background read.
     cancelPending();

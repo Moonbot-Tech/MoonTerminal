@@ -366,6 +366,7 @@ fn frozen_order_dto(
         core_name: "CORE_A".into(),
         exchange: "EX-XX".into(),
         uid: row.uid,
+        phase: row.status.clone(),
         coin: row.coin.clone(),
         market: row.market.clone(),
         side: if row.is_short { "sell" } else { "buy" }.into(),

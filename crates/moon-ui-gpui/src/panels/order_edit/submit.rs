@@ -23,7 +23,8 @@ pub(super) fn order_edit_core_is_authorized(
 /// sent through `move_order`; each changed stop group is included in `OrderStopsForm`, while an
 /// untouched group remains `None`. `update_order_stops` treats an entirely empty form as a no-op.
 /// The move command is queued before the stop form; submission is not atomic, and the first error is
-/// returned so the OK handler can keep the dialog open and show a notification. Group-owned
+/// returned so the OK handler can keep the dialog open and show a notification. The price belongs to
+/// the leg the dialog was opened on: once the order has moved to another one, nothing is submitted. Group-owned
 /// editors revalidate current Auto membership once inside the Backend update before either command.
 ///
 /// Args:
@@ -36,7 +37,7 @@ pub(super) fn order_edit_core_is_authorized(
 /// Errors:
 ///     Returns a stale-scope refusal or the first session command error.
 pub(super) fn apply(state: &Entity<OrderEditState>, cx: &mut App) -> anyhow::Result<()> {
-    let (backend, authority_group, core, uid, form, new_price) = {
+    let (backend, authority_group, core, uid, leg, form, new_price) = {
         let s = state.read(cx);
         let init = s.init;
         let val = |input: &Entity<MoonInputState>| parse_num(&input.read(cx).value());
@@ -94,6 +95,7 @@ pub(super) fn apply(state: &Entity<OrderEditState>, cx: &mut App) -> anyhow::Res
             s.authority_group.clone(),
             s.core,
             s.uid,
+            (s.row.target, s.row.status.clone()),
             form,
             new_price,
         )
@@ -112,7 +114,16 @@ pub(super) fn apply(state: &Entity<OrderEditState>, cx: &mut App) -> anyhow::Res
             );
         }
         if let Some(price) = new_price {
-            b.session.move_order(core, uid, price)?;
+            let (order, status) = leg;
+            anyhow::ensure!(
+                b.session.store().core(core).is_some_and(|data| data
+                    .orders
+                    .iter()
+                    .any(|row| row.uid == uid && row.status == status)),
+                "{}",
+                t!("chart.order_menu.force_cancel_stale")
+            );
+            b.session.move_order(core, order, price)?;
         }
         b.session.update_order_stops(core, uid, form)?;
         Ok(())

@@ -1088,6 +1088,7 @@ impl CoinCapture {
 /// Only the fields consumed by a coin overlay; order traces never leave the owner with it.
 pub(super) struct CoinOrder {
     uid: u64,
+    phase: String,
     filled: bool,
     fill_pct: f32,
     coin: String,
@@ -1112,6 +1113,7 @@ impl CoinOrder {
     pub(super) fn new(row: &OrderRow) -> Self {
         Self {
             uid: row.uid,
+            phase: row.status.clone(),
             filled: row.filled,
             fill_pct: row.fill_pct,
             coin: row.coin.clone(),
@@ -1189,6 +1191,7 @@ pub(super) fn coin_overlays(
             is_short: row.is_short,
             pending: row.pending,
             uid: manage.then(|| row.uid.to_string()),
+            phase: row.phase.clone(),
             movable: manage
                 && online
                 && move_line(level.kind).is_some_and(|line| {

@@ -9,7 +9,7 @@
 //! and the toast after Yes says "sent", because nothing here knows the exchange's answer.
 
 use gpui::{App, Entity, ParentElement as _, Styled as _, Window, div};
-use moon_core::feed::ForceCancelGate;
+use moon_core::feed::{ForceCancelGate, OrderTarget};
 use moon_core::session::CoreId;
 use moon_ui::{
     MoonButton, MoonButtonVariant, MoonMenuItem, MoonNotification, MoonTone, MoonWindowExt as _,
@@ -42,12 +42,10 @@ pub(super) fn gate(b: &Backend, core: CoreId, uid: Option<u64>) -> ForceCancelGa
 
 /// The gate and the worker status of one order, or `None` when the store no longer holds it.
 ///
-/// The status is the leg MoonProto will force: the runtime picks it when it processes the
-/// request, not when the user was asked. The row captures it when the menu is built — the leg the
-/// user is looking at — and both the click and the answer refuse once the store reports another
-/// one, so a buy that filled into `SellSet` meanwhile does not have its new take-profit forced in
-/// its place. That narrows the race to the store's own lag behind MoonProto; it cannot close it,
-/// because `orders().force_cancel` has no guarded form that would carry the leg to the runtime.
+/// The status is the leg the user is looking at. The row captures it when the menu is built, and
+/// both the click and the answer refuse once the store reports another one, so the user is told
+/// that a buy which filled into `SellSet` meanwhile was not forced. The store lags MoonProto; what
+/// keeps the new take-profit safe through that lag is the [`OrderTarget`] the command carries.
 fn order_state(b: &Backend, core: CoreId, uid: u64) -> Option<(ForceCancelGate, String)> {
     let data = b.session.store().core(core)?;
     let order = data.orders.iter().find(|order| order.uid == uid)?;
@@ -63,15 +61,15 @@ fn order_state(b: &Backend, core: CoreId, uid: u64) -> Option<(ForceCancelGate, 
 ///     ctx: The clicked surface's context.
 ///     backend: Backend entity the click and the answer re-read.
 ///     b: The same backend, read while the menu is built, for the leg on screen.
-///     uid: The clicked order.
+///     order: The clicked order.
 pub(super) fn item(
     ctx: &CoinMenuCtx,
     backend: &Entity<Backend>,
     b: &Backend,
-    uid: u64,
+    order: OrderTarget,
 ) -> MoonMenuItem {
     // The leg the menu was opened on; an order the store lost reads as "" and never matches.
-    let leg = order_state(b, ctx.core, uid)
+    let leg = order_state(b, ctx.core, order.uid())
         .map(|(_, status)| status)
         .unwrap_or_default();
     let backend = backend.clone();
@@ -86,7 +84,7 @@ pub(super) fn item(
     .tone(MoonTone::Danger)
     .on_click(move |_, window, app| {
         window.close_context_menu(app);
-        if order_state(backend.read(app), core, uid)
+        if order_state(backend.read(app), core, order.uid())
             != Some((ForceCancelGate::Offered, leg.clone()))
         {
             window.push_notification(
@@ -99,7 +97,7 @@ pub(super) fn item(
             Target {
                 backend: backend.clone(),
                 core,
-                uid,
+                order,
                 leg: leg.clone(),
                 core_name: core_name.clone(),
                 market: market.clone(),
@@ -125,7 +123,8 @@ pub(super) fn needs_core_item() -> MoonMenuItem {
 struct Target {
     backend: Entity<Backend>,
     core: CoreId,
-    uid: u64,
+    /// The clicked order as its row showed it; what is sent.
+    order: OrderTarget,
     /// Worker status when the menu was built: `BuySet` or `SellSet`.
     leg: String,
     core_name: String,
@@ -187,13 +186,13 @@ fn confirm(target: &Target, window: &mut Window, app: &mut App) {
     let Target {
         backend,
         core,
-        uid,
+        order,
         leg,
         core_name,
         workspace_group,
         ..
     } = target;
-    let (core, uid) = (*core, *uid);
+    let (core, order, uid) = (*core, *order, order.uid());
     let outcome = backend.update(app, |b, _| {
         if !workspace_action_allows_cores(b, workspace_group.as_deref(), &[core]) {
             return Outcome::Stale;
@@ -201,7 +200,7 @@ fn confirm(target: &Target, window: &mut Window, app: &mut App) {
         if order_state(b, core, uid) != Some((ForceCancelGate::Offered, leg.clone())) {
             return Outcome::Stale;
         }
-        match b.session.force_cancel_order(core, uid) {
+        match b.session.force_cancel_order(core, order) {
             Ok(()) => Outcome::Sent,
             Err(err) => {
                 log::warn!("coin_menu: force cancel {uid}@{core} failed: {err:#}");

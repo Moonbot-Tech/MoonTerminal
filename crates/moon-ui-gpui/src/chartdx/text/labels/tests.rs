@@ -345,6 +345,7 @@ fn order(entry: f64, mark: f32) -> OrderRow {
         strat_id: 1,
         status: String::new(),
         uid: 1,
+        target: 1u64.into(),
         emulator: false,
         job_is_done: false,
         pending: false,

@@ -4,6 +4,48 @@ use std::path::Path;
 
 use super::support::*;
 
+/// Every cancel, forced cancel and price move sends the `OrderTarget` captured with the row the
+/// user acted on, from the click down to MoonProto.
+///
+/// Mutation: pass `uid.into()` at any of these calls. A bare uid follows the order into its next
+/// phase, so a cancel clicked on a buy that fills before the send takes down its take.
+#[test]
+fn order_actions_send_the_captured_leg_and_never_a_bare_uid() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    for name in ["moon-core", "moon-app", "moon-tg", "moon-ui-gpui"] {
+        rust_sources(&crates.join(name).join("src"), &mut files);
+    }
+    let sources: Vec<_> = files
+        .iter()
+        .filter(|path| !path.components().any(|part| part.as_os_str() == "tests"))
+        .filter(|path| path.file_name().is_some_and(|name| name != "tests.rs"))
+        .map(|path| (path, code_only(&fs::read_to_string(path).expect("source"))))
+        .collect();
+    for call in [
+        ".cancel_order(",
+        ".force_cancel_order(",
+        ".move_order(",
+        ".orders().cancel(",
+        ".orders().force_cancel(",
+    ] {
+        let mut found = 0;
+        for (path, text) in &sources {
+            for (at, _) in text.match_indices(call) {
+                found += 1;
+                let rest = &text[at..];
+                let args = &rest[..rest.find([';', '{']).unwrap_or(rest.len())];
+                assert!(
+                    !args.contains("uid") && !args.contains("into("),
+                    "{}: `{args}` must send the captured target",
+                    path.display()
+                );
+            }
+        }
+        assert!(found > 0, "no `{call}` left to check");
+    }
+}
+
 /// Exchange books leaves out the venues that `chart_tabs/books.rs` publishes. A tab, visibility or
 /// book toggle missing from that chain repeats a book or hides one nobody draws.
 #[test]

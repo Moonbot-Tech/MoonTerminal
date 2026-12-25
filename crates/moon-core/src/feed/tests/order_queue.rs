@@ -33,6 +33,7 @@ pub(crate) fn row(uid: u64) -> OrderRow {
         strat_id: 1,
         status: "SellSet".into(),
         uid,
+        target: uid.into(),
         emulator: true,
         job_is_done: false,
         pending: false,

@@ -181,9 +181,10 @@ fn run(host: &mut dyn TgHost, chat: i64, command: &ChartTradeDto) -> CommandResu
         ChartTradeDto::Move {
             core,
             uid,
+            phase,
             line,
             price,
-        } => control::chart_move(host, chat, *core, *uid, *line, *price),
+        } => control::chart_move(host, chat, *core, *uid, phase, *line, *price),
         ChartTradeDto::Take {
             core,
             market,

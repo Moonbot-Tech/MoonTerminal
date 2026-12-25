@@ -33,21 +33,25 @@ pub(super) fn miss(refusal: Refusal) -> CommandResultDto {
 ///     chat_id: Paired chat that sent the command.
 ///     core: Core id. `CoreId` is a `u64`.
 ///     uid: Order uid from the open-order list.
+///     phase: The order's phase in that list.
 ///
 /// Returns:
-///     `Ok` with `ok: false` and `NotFound` when the uid is absent, and nothing is sent.
-///     A refused send is `Unavailable`. `Err` is only the owner gate.
+///     `Ok` with `ok: false` and `NotFound` when the uid is absent or has left `phase`, and nothing
+///     is sent. A refused send is `Unavailable`. `Err` is only the owner gate.
 pub(super) fn mini_cancel_order(
     host: &mut dyn TgHost,
     chat_id: i64,
     core: u64,
     uid: u64,
+    phase: &str,
 ) -> Result<CommandResultDto, MiniAppApiError> {
     mini_owner(host, chat_id)?;
-    Ok(match control::cancel_order(host, chat_id, core, uid) {
-        Ok(()) => command_hit(None),
-        Err(refusal) => miss(refusal),
-    })
+    Ok(
+        match control::cancel_order(host, chat_id, core, uid, phase) {
+            Ok(()) => command_hit(None),
+            Err(refusal) => miss(refusal),
+        },
+    )
 }
 
 /// Arm or disarm Panic Sell only when the market is not already in the asked state.

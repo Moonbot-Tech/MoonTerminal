@@ -314,7 +314,7 @@ chart.order_menu.force_cancel_body: "%{market} на %{core}. Ядро попро
 chart.order_menu.force_cancel_keep: "Оставить ордер"
 chart.order_menu.force_cancel_send: "Отменить принудительно"
 chart.order_menu.force_cancel_sent: "Принудительная отмена отправлена на %{core}. Что сделало ядро, покажет список ордеров."
-chart.order_menu.force_cancel_stale: "Ордер изменился после открытия меню. Ничего не отправлено."
+chart.order_menu.force_cancel_stale: "Ордер изменился. Ничего не отправлено."
 chart.order_menu.force_cancel_failed: "Принудительная отмена не отправлена: ядро %{core} недоступно."
 chart.order_menu.immune: "Иммунитет"
 chart.order_menu.immune_head: "Не сдвинется при переносе всех кликом"

@@ -63,7 +63,8 @@ export function orderActions(host, order, owner, denied) {
         var target = coin + " " + sideLabel(order.side);
         if (same && order.entry_text) target = trf("mini_at_price", { coin: target, price: order.entry_text });
         var ask = withCoin(trf("mini_cancel_confirm", { core }), target + marker);
-        runCommand(ask, "/api/order/cancel", { core: order.core, uid: order.uid }, null, order, { denied });
+        // The phase the owner saw goes along: an entry that fills behind the question is not cancelled as a take.
+        runCommand(ask, "/api/order/cancel", { core: order.core, uid: order.uid, phase: order.phase }, null, order, { denied });
     });
     var panic = button("cmd cmd-danger", "", function () {
         // The core applies Panic to the whole market, even when opened from an emulator row.

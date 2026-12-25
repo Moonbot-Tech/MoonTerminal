@@ -314,7 +314,7 @@ chart.order_menu.force_cancel_body: "%{market} on %{core}. The core will try to 
 chart.order_menu.force_cancel_keep: "Keep the order"
 chart.order_menu.force_cancel_send: "Force cancel"
 chart.order_menu.force_cancel_sent: "Force cancel sent to %{core}. The order list shows what the core did."
-chart.order_menu.force_cancel_stale: "The order has changed since the menu opened. Nothing was sent."
+chart.order_menu.force_cancel_stale: "The order has changed. Nothing was sent."
 chart.order_menu.force_cancel_failed: "Force cancel not sent: %{core} is not available."
 chart.order_menu.immune: "Immunity"
 chart.order_menu.immune_head: "Stays put when a click moves them all"

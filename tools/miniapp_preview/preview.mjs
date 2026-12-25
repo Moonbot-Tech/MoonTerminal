@@ -896,7 +896,7 @@ function ownOrderLater(feed) {
         body.levels = (body.levels || []).filter((l) => l.core !== own);
         if (handler.placed) {
             body.positions = [{ core: own, core_name: "CORE_A", is_short: false, pending: false, entry, take: null, stop: null, strategy: "", volume_usd: 50, pnl_pct: null }, ...body.positions];
-            body.levels.push({ core: own, core_name: "CORE_A", is_short: false, pending: false, uid: "70010", kind: "buy_placed", price: entry, movable: true });
+            body.levels.push({ core: own, core_name: "CORE_A", is_short: false, pending: false, uid: "70010", phase: "BuySet", kind: "buy_placed", price: entry, movable: true });
         }
         return reply;
     };
@@ -921,7 +921,7 @@ function ownEntryStates(feed) {
         const reply = feed(raw);
         const body = reply.body;
         body.positions = [...(body.positions || []), ...orders.map((o) => ({ ...base, is_short: o.is_short, pending: o.pending, entry: o.entry, take: null, stop: null, strategy: "", volume_usd: 50, pnl_pct: null }))];
-        body.levels = [...(body.levels || []), ...orders.map((o) => ({ ...base, is_short: o.is_short, pending: o.pending, uid: o.uid, kind: o.kind, price: o.entry, movable: true }))];
+        body.levels = [...(body.levels || []), ...orders.map((o) => ({ ...base, is_short: o.is_short, pending: o.pending, uid: o.uid, phase: o.pending ? "None" : "BuySet", kind: o.kind, price: o.entry, movable: true }))];
         return reply;
     };
 }
@@ -7654,7 +7654,7 @@ async function interactions(browser, html, texts) {
     await page.click("#sheet .chart-actions .cmd-cancel:not([disabled])");
     await page.waitForTimeout(500);
     const cancels = log.sent.filter((s) => s.path === "/api/order/cancel");
-    const cancelWanted = `{"core":${order.core},"uid":"${order.uid}"}`;
+    const cancelWanted = `{"core":${order.core},"uid":"${order.uid}","phase":"${order.phase}"}`;
     expect(cancels.length === 1 && cancels[0].raw === cancelWanted,
         `order cancel sent ${JSON.stringify(cancels.map((c) => c.raw))}, expected [${cancelWanted}]`);
 
@@ -8320,7 +8320,7 @@ async function tradeInteractions(browser, html, texts) {
     expect(move.length === 1, `one release, one move: ${move.length}`);
     if (move.length) {
         const body = JSON.parse(move[0].raw);
-        expect(body.core === COIN.core && body.uid === "70010" && body.line === "take", `move body ${move[0].raw}`);
+        expect(body.core === COIN.core && body.uid === "70010" && body.phase === "SellSet" && body.line === "take", `move body ${move[0].raw}`);
         expect(Math.abs(Number(body.price) - wanted) <= 2e-6, `the line keeps its grab offset: sent ${body.price}, wanted ${wanted.toFixed(6)}`);
     }
     // The stop line arrives as not movable: a hold on it shows the crosshair and moves nothing.
@@ -8669,7 +8669,7 @@ async function tradeInteractions(browser, html, texts) {
         await page.waitForTimeout(500);
     }
     const placedMove = sent("/api/chart/move").map((x) => JSON.parse(x.raw));
-    expect(placedMove.length === 1 && placedMove[0].core === 2003 && placedMove[0].uid === "70030" && placedMove[0].line === "buy",
+    expect(placedMove.length === 1 && placedMove[0].core === 2003 && placedMove[0].uid === "70030" && placedMove[0].phase === "BuySet" && placedMove[0].line === "buy",
         `a placed entry moves once as the buy line: ${JSON.stringify(placedMove)}`);
     await context.close();
 
@@ -9255,7 +9255,7 @@ async function chartInteractions(browser, html, texts) {
     await page.waitForSelector("#sheet .chart-actions .cmd-cancel:not([disabled])");
     await page.click("#sheet .chart-actions .cmd-cancel"); await page.waitForTimeout(500);
     const sheetCancel = log.sent.filter((s) => s.path === "/api/order/cancel").pop();
-    expect(count("/api/order/cancel") === cancels + 1 && sheetCancel.raw === JSON.stringify({ core: CHART_ORDER.core, uid: CHART_ORDER.uid }), "sheet cancel must send the selected order");
+    expect(count("/api/order/cancel") === cancels + 1 && sheetCancel.raw === JSON.stringify({ core: CHART_ORDER.core, uid: CHART_ORDER.uid, phase: CHART_ORDER.phase }), "sheet cancel must send the selected order");
     await context.close();
 
     // A late live reply after the sheet changed is dropped.
@@ -9679,7 +9679,7 @@ async function pureChecks() {
     // The label module reads the page's injected labels from `window` when it loads.
     if (typeof globalThis.window === "undefined") globalThis.window = {};
     const load = (rel) => import(pathToFileURL(path.join(WEB, "js", rel)).href);
-    const [{ liveScale }, { tickRadius, relaxLabels }, { mergeRing, mergeSnapshot }, { viewMethods }, { mergeCandles, seriesBounds }] = await Promise.all([
+    const [{ levelsMethods, liveScale }, { tickRadius, relaxLabels }, { mergeRing, mergeSnapshot }, { viewMethods }, { mergeCandles, seriesBounds }] = await Promise.all([
         load("chart/levels.js"), load("chart/marks.js"), load("chart/data.js"), load("chart/view.js"), load("chart/history.js"),
     ]);
     const fns = { liveScale, tickRadius, relaxLabels, mergeRing };
@@ -9688,6 +9688,11 @@ async function pureChecks() {
         for (const [key, value] of Object.entries(labels(yaml, locale)).filter(([k]) => k.startsWith("mini_refusal_")))
             expect(value[0] === value[0].toLocaleLowerCase(locale), locale + " " + key + " must continue the refusal sentence");
     }
+    // A poll that finds the dragged order in another phase ends the drag; a stop belongs to both.
+    const drawn = (kind, phase) => ({ uid: "7", core: "1", kind, phase, movable: true });
+    const held = (kind, was, now) => !!levelsMethods.currentLine.call({ levels: [drawn(kind, now)] }, drawn(kind, was));
+    expect(held("buy", "BuySet", "BuySet") && !held("buy", "None", "BuySet") && !held("take", "BuySet", "SellSet") &&
+        held("stop", "BuySet", "SellSet"), "a dragged entry or take must follow its own phase only");
     const poll = { now_ms: 9900, last_tick_ms: 9800, mark_price: 100, state: "live" };
     mergeSnapshot({ data: { now_ms: 10000, last_tick_ms: 1000, mark_price: 80, state: "stale" } }, poll, 10100);
     expect(poll.mark_price === 100 && poll.now_ms === 10000 && poll.last_tick_ms === 9800 && poll.state === "live",

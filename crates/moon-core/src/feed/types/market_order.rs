@@ -1,6 +1,8 @@
 //! Market identity, price data and order-row types.
 
 pub use moon_tape_model::tape::{Side, Tick};
+/// The leg of an order an action was aimed at; see [`OrderRow::target`].
+pub use moonproto::OrderTarget;
 
 /// Core exchange identifier composed of moonproto's `ExchangeCode` byte and a HIP-3 DEX
 /// discriminator.
@@ -200,6 +202,13 @@ pub struct OrderRow {
     /// Order `uid`, or task ID, which increases with creation so larger values are newer. Used for
     /// creation-order sorting in either newest-first or oldest-first order.
     pub uid: u64,
+    /// This order in the phase the row shows, for a cancel, a forced cancel or a price move.
+    ///
+    /// A surface captures it when the user acts (click, drag start, dialog open) and hands it to the
+    /// session unchanged. MoonProto then skips an action whose order has left that phase: a cancel
+    /// aimed at an entry that filled meanwhile does not reach the take. Rebuilding it from
+    /// [`Self::uid`] loses that, because a bare uid follows whichever leg is active at the send.
+    pub target: OrderTarget,
     /// Whether this is an emulated rather than live order, used for filtering and the `(E)` marker.
     pub emulator: bool,
     /// Whether the core considers the order terminal through `job_is_done`: filled or cancelled
