@@ -323,54 +323,85 @@ fn dock_orders_shows_viewport_and_filtered_total(cx: &mut gpui::TestAppContext) 
     );
 }
 
-/// The footer text carries the visible-row count, which follows the list height. A head that
-/// wraps makes that height follow the text, and the panel repaints forever.
+/// The footer states its counts in full wherever they fit, and one line cut with an ellipsis
+/// where they do not. Its text carries the visible-row count, which follows the list height, so
+/// a head that wraps makes that height follow the text and the panel repaints forever.
+///
+/// The rows sit in the shape of an uncached dock panel: an absolute host in a column nested in a
+/// flex item. Sizing that item lays the row out at zero width first, and a head with no width of
+/// its own then keeps the lone ellipsis measured there.
 #[gpui::test]
-fn dock_orders_footer_stays_one_line_in_a_narrow_dock(cx: &mut gpui::TestAppContext) {
+fn dock_orders_footer_states_its_counts_on_one_line(cx: &mut gpui::TestAppContext) {
     use super::{
         OrderKind,
         render::{footer_counts, footer_head},
     };
     use gpui::{InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, px};
-    crate::controls::trigger_fit::probe::at_width(
-        cx,
-        220.0,
-        |_, app| {
-            let p = moon_ui::MoonPalette::active(app);
-            let row = |head: String, row_id: &'static str, head_id: &'static str, tail| {
-                crate::panels::footer_row(app)
-                    .debug_selector(move || row_id.into())
-                    .child(footer_head(head, p, app).debug_selector(move || head_id.into()))
-                    .children(crate::workspace::scope_marker::scope_footer_tail(
-                        row_id,
-                        tail,
-                        String::new(),
-                        crate::design::t_body(app),
-                        p.text_soft,
-                    ))
-            };
-            let counts = |shown| footer_counts(OrderKind::All, 684, 89, Some(shown)).0;
-            let tail = || vec!["hidden by preset".to_string()];
-            gpui::div()
-                .w(px(220.0))
-                .child(row("0".into(), "short", "short-head", Vec::new()))
-                .child(row(counts(9), "one", "one-head", Vec::new()))
-                .child(row(counts(10), "two", "two-head", Vec::new()))
-                .child(row(counts(10), "scoped", "scoped-head", tail()))
-                .into_any_element()
-        },
-        |frame| {
-            let line = frame.bounds("short").size.height;
-            for (row, head) in [
-                ("one", "one-head"),
-                ("two", "two-head"),
-                ("scoped", "scoped-head"),
-            ] {
-                assert_eq!(frame.bounds(row).size.height, line, "{row} {}", frame.at);
-                frame.assert_inside(head, row);
-            }
-        },
-    );
+    /// 125% on the test window's own 2x: explicit widths round to device pixels.
+    const ZOOM: f32 = 0.625;
+    type Drawn = Vec<(&'static str, String, gpui::TextLayout)>;
+    let drawn = std::rc::Rc::new(std::cell::RefCell::new(Drawn::new()));
+    for width in [2125.0, 220.0] {
+        let frame_texts = drawn.clone();
+        crate::controls::trigger_fit::probe::at_width(
+            cx,
+            width * ZOOM,
+            move |window, app| {
+                window.set_content_zoom(ZOOM, app);
+                frame_texts.borrow_mut().clear();
+                let p = moon_ui::MoonPalette::active(app);
+                let row = |head: String, id: &'static str, tail| {
+                    let text = gpui::StyledText::new(head.clone());
+                    let layout = text.layout().clone();
+                    let row = crate::panels::footer_row(app)
+                        .debug_selector(move || id.into())
+                        .child(footer_head(&head, p, app).child(text))
+                        .children(crate::workspace::scope_marker::scope_footer_tail(
+                            id,
+                            tail,
+                            String::new(),
+                            crate::design::t_body(app),
+                            p.text_soft,
+                        ));
+                    frame_texts.borrow_mut().push((id, head, layout));
+                    row
+                };
+                let counts = |shown| footer_counts(OrderKind::All, 684, 89, Some(shown)).0;
+                let panel = moon_ui::v_flex()
+                    .size_full()
+                    .font_family(crate::design::mono())
+                    // Five glyphs are 42 px exactly, 52.5 device px at this zoom.
+                    .child(row("77777".into(), "short", Vec::new()))
+                    .child(row(counts(9), "one", Vec::new()))
+                    .child(row(counts(10), "two", Vec::new()))
+                    .child(row(counts(10), "scoped", vec!["· preset".to_string()]));
+                let host = gpui::div().absolute().inset_0().child(panel);
+                let body = gpui::div().relative().flex_1().w_full().child(host);
+                let column = moon_ui::v_flex().size_full().child(body);
+                gpui::div()
+                    .flex()
+                    .size_full()
+                    .child(gpui::div().flex_1().min_w(px(0.0)).h_full().child(column))
+                    .into_any_element()
+            },
+            |frame| {
+                let line = frame.bounds("short").size.height;
+                for (row, head, layout) in drawn.borrow().iter() {
+                    let (text, at) = (layout.text(), format!("{row} {width} {}", frame.at));
+                    assert_eq!(frame.bounds(row).size.height, line, "{at}");
+                    if width > 2000.0 || *row == "short" {
+                        assert_eq!(&text, head, "{at}");
+                    } else {
+                        let kept = text.strip_suffix('…').expect(&at);
+                        // 204 px hold 24 glyphs; a tail that shared the room would leave 14.
+                        assert!(kept.chars().count() > 18, "{text:?} {at}");
+                        assert!(head.starts_with(kept), "{text:?} {at}");
+                        assert!(layout.bounds().right() <= frame.bounds(row).right(), "{at}");
+                    }
+                }
+            },
+        );
+    }
 }
 
 /// Borrow an owned key as the observer's inputs, field for field.

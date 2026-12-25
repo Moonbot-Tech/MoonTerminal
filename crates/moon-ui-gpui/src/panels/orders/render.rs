@@ -172,16 +172,25 @@ pub(super) fn footer_counts(
     (head, tip)
 }
 
-/// The footer's head, held to one line and cut with an ellipsis where the dock is too narrow.
+/// The box of the footer's head, held to one line and cut with an ellipsis where the dock is too
+/// narrow. The caller adds `head` itself as the child.
 ///
 /// Its height must not depend on its text: the text carries the visible-row count, the count
 /// follows the list height, and a wrapping head lets the two flip each other on every frame.
 /// A scope tail has a zero flex basis, so it yields its space before the head is cut.
-pub(super) fn footer_head(head: String, p: MoonPalette, cx: &App) -> Div {
+///
+/// The width is measured here because GPUI's truncating text has no reliable width of its own.
+/// An uncached dock panel is laid out at zero width before its real one; the text is cut to a
+/// lone "…" there, and the next unconstrained measure returns that cached size. The extra pixel
+/// is for a fractional scale, where rounding to device pixels takes up to half of one and the
+/// text loses its last letters.
+pub(super) fn footer_head(head: &str, p: MoonPalette, cx: &App) -> Div {
     crate::panels::footer_text_style(div(), crate::panels::FooterWeight::Regular, p.text_soft, cx)
+        .w(px(
+            design::mono_body_text_width(cx, head, 400.0).ceil() + 1.0
+        ))
         .min_w_0()
         .truncate()
-        .child(head)
 }
 
 impl Render for OrdersPanel {
@@ -334,7 +343,8 @@ impl Render for OrdersPanel {
         let footer_tip = scope_marker::scope_footer_tooltip(&footer_split, Some(&marker));
         let footer = crate::panels::footer_row(cx)
             .child(
-                footer_head(footer_split.head, p, cx)
+                footer_head(&footer_split.head, p, cx)
+                    .child(footer_split.head)
                     // The id is what lets the head carry a tooltip at all — GPUI hangs one off an
                     // interactive element only. It changes nothing about the layout.
                     .id("orders-footer-head")

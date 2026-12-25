@@ -542,6 +542,9 @@ fn every_sort_column_survives_a_restart_and_an_unknown_one_is_ignored() {
 /// the cores' own ratios gives 2.0 for these two and hides how much each of them traded.
 #[test]
 fn merged_rows_divide_their_sums_instead_of_averaging_ratios() {
+    // A core with no venue gets a translated caption, and the dictionary does not fit a test
+    // thread's stack.
+    let _locale = crate::test_locale::force("en");
     let live = LiveContext::default();
     let cores = grouped_rows(&summary(), &live, GroupMode::Core, false, labels());
     assert_eq!(cores[0].profit_factor(), Some(4.0));
