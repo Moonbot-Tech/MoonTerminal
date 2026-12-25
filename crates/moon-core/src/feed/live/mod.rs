@@ -85,7 +85,9 @@ use moonproto::{
 };
 
 use self::trace_backfill::TracePacer;
-use super::assets::{WalletArrivals, build_assets, build_transfer_assets, cached_market_names};
+use super::assets::{
+    WalletArrivals, balance_identity, build_assets, build_transfer_assets, cached_market_names,
+};
 use super::exit_fills::ExitFillTracker;
 use super::strategies::{
     alert_params, build_schema_model, detect_strat_name, fmt_field, schema_default_fields,
@@ -419,6 +421,8 @@ pub(super) fn run(
     // otherwise 5 s. Publication still requires a domain event; this is not a periodic timer.
     let mut last_assets = Instant::now();
     let mut market_names_cache = None;
+    // The account the retained balances belong to while the core confirms its identity again.
+    let mut last_balance_identity = None;
     // Coalesced repair requests for account changes that need a fresh balance or wallet snapshot,
     // plus the recurring API-key expiration poll.
     let mut account_reconciliation = AccountReconciliation::new(Instant::now());
@@ -1062,6 +1066,8 @@ pub(super) fn run(
                     );
                     let _ = tx.send(FeedMsg::RunStateForgotten);
                     run_state_seen = RunStateSeen::default();
+                    // The new market starts without balances; none of them is the old account's.
+                    last_balance_identity = None;
                     shared_config_sequence.forget_queue();
                     client_settings_sequence.forget_queue(server.id);
                     ConnStatus::Stage("market change…".into())
@@ -3617,8 +3623,14 @@ pub(super) fn run(
                             .collect()
                     },
                 );
-                let assets =
-                    build_assets(snap.markets(), names, snap.balances(), snap.server_info());
+                let identity = balance_identity(snap.auth_info(), &mut last_balance_identity);
+                let assets = build_assets(
+                    snap.markets(),
+                    names,
+                    snap.balances(),
+                    snap.server_info(),
+                    identity,
+                );
                 if tx.send(FeedMsg::Assets(assets)).is_err() {
                     break;
                 }

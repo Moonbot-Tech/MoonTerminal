@@ -419,6 +419,7 @@ fn assets(core_uid: u64, market: &str, price: f64) -> AssetsSnapshot {
             usd_rate_known: true,
             ..Default::default()
         },
+        account: None,
         futures_account: true,
         base_currency: "USDT".to_string(),
         markets: Arc::new(markets),

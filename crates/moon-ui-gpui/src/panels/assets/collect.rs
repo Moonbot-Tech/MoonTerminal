@@ -452,6 +452,7 @@ impl AssetsView {
                         free: 0.0,
                         total: 0.0,
                         state: BalanceState::Awaiting,
+                        reading: Default::default(),
                         merge,
                         mode,
                     };
@@ -467,6 +468,7 @@ impl AssetsView {
                     // Classified by the core that owns the data, so the shell header and this
                     // panel cannot disagree about the same number.
                     state: cd.balance_state(),
+                    reading: cd.account_reading(),
                 }
             })
             .collect()

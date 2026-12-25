@@ -55,6 +55,8 @@ assets.balances_cores_n: "ядер: %{n}"
 assets.balances_tip_free: "Свободно"
 assets.balances_tip_idle: "Вне торговли"
 assets.balances_tip_shared: "%{cores} — общий счёт %{brand}, учтён один раз"
+# An account whose cores report a wallet per currency (Binance futures, Single-Asset mode).
+assets.balances_tip_shared_currency: "%{cores} — кошелёк %{currency} на общем счёте %{brand}, учтён один раз"
 assets.balances_tip_shared_unknown: "%{cores} — общий биржевой счёт, учтён один раз"
 assets.balances_tip_idle_as_of: "Вне торговли: данные на %{t}"
 assets.balances_tip_idle_withheld: "Вне торговли: оценка недоступна (отключённых, недоступных или неопознанных ядер: %{n})"

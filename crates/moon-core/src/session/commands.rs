@@ -2198,9 +2198,15 @@ impl SessionManager {
     ///
     /// The key every balance total folds shared accounts by ([`super::balances`]), decided per
     /// brand by `venue::merge_key` from the core's venue and its stated account identity.
+    ///
+    /// Both halves belong to the live connection, while the balance read over it outlives it. Once
+    /// they are gone the key is the one the retained balance was read under
+    /// ([`crate::feed::AssetsSnapshot::account`]): without it an offline core would count its
+    /// account a second time beside a connected sibling.
     pub fn account_merge_key(&self, core: CoreId) -> Option<AccountMergeKey> {
         let venue = self.core_venue.get(&core).and_then(|v| v.resolved());
         crate::venue::merge_key(venue, self.account_identity(core))
+            .or_else(|| self.store.core(core)?.assets.account.clone())
     }
 
     /// Return the core account's base currency, such as `USDT` or `BTC`, once `CoreBase` has

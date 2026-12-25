@@ -145,6 +145,7 @@ fn core_agg(id: CoreId) -> CoreAgg {
         free: 0.0,
         total: 0.0,
         state: BalanceState::Awaiting,
+        reading: Default::default(),
         merge: None,
         mode: TotalMode::Auto,
     }

@@ -178,6 +178,10 @@ impl AssetsView {
                     // and must therefore invalidate the rendered balance immediately.
                     .wrapping_mul(31)
                     .wrapping_add(c.balance_state().code())
+                    // The footer total has a trust state of its own, which can go stale while the
+                    // row stays unpriced.
+                    .wrapping_mul(31)
+                    .wrapping_add(c.account_state().code())
                     // The Compact note above the footer names these cores; a mode reported by a
                     // later Ping moves no data revision, and a quiet account would keep the old
                     // note until some unrelated balance event.

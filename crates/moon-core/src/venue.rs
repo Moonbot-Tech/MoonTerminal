@@ -194,9 +194,11 @@ pub fn is_invisible_format(c: char) -> bool {
     )
 }
 
-/// Which money a core's balance is: one exchange account's wallet on one brand.
+/// Which money a core's balance is: one exchange account's funds on one brand.
 ///
-/// Two cores with equal keys report the same funds, so a total counts them once.
+/// A total counts two cores with equal keys once, unless they report that the account keeps a
+/// wallet per currency (Binance futures in Single-Asset mode): then the total also separates them
+/// by base currency (`session::balances::fold`), which the key itself does not know.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AccountMergeKey {
     brand: Brand,
@@ -254,8 +256,8 @@ pub fn merge_key(
 
 /// The exchange account whose transfer wallets a core lists.
 ///
-/// A type of its own, not an [`AccountMergeKey`]: equal merge keys promise the SAME MONEY and a
-/// balance total folds them, while two cores with one wallet account may still report different
+/// A type of its own, not an [`AccountMergeKey`]: a balance total folds cores with equal merge
+/// keys, while two cores with one wallet account may still report different
 /// balances — a Gate spot core and a futures core on one account trade from different wallets of
 /// it. Keeping the types apart means this key can never be handed to a total.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

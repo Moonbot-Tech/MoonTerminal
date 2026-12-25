@@ -3,24 +3,31 @@
 //! inside the feed layer; the store/UI receive only domain structures.
 
 use moonproto::state::{BalancesState, ExchangeKind, MarketsState, TransferAssetsState};
-use moonproto::{BaseCurrency, OrderType};
+use moonproto::{AccountTotals, BaseCurrency, OrderType};
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::{
-    AssetRow, AssetsSnapshot, GlobalBalanceRow, TransferAssetRow, TransferAssetsSnapshot,
-    WalletKind,
+    AccountWallet, AssetRow, AssetsSnapshot, GlobalBalanceRow, TransferAssetRow,
+    TransferAssetsSnapshot, WalletKind,
 };
 
 // One stablecoin list, in `symbol`, with the rest of the currency knowledge: this file used to
 // carry its own copy and the two were kept in sync by a comment.
+use crate::account::AccountIdentity;
 use crate::symbol::is_usd_stable as is_stable;
-use crate::venue::{Brand, MarketKind, Venue, venue};
+use crate::venue::{Brand, MarketKind, Venue, merge_key, venue};
 
 /// Binance Spot reports the quote wallet separately from its per-coin holdings.
 const BINANCE_SPOT: Venue = Venue {
     brand: Brand::Binance,
     kind: MarketKind::Spot,
+};
+
+/// The one venue whose cores report which wallet their balance is ([`AccountWallet`]).
+const BINANCE_FUTURES: Venue = Venue {
+    brand: Brand::Binance,
+    kind: MarketKind::Futures,
 };
 
 /// Last known client epoch and catalog revision paired with its shared market names.
@@ -152,17 +159,47 @@ pub(super) fn to_exchange_kind(w: WalletKind) -> ExchangeKind {
     }
 }
 
+/// The account a core's balances belong to, across the moments it is not stating one.
+///
+/// While a restarted core confirms its identity again MoonProto withdraws the whole `AuthCheck`
+/// answer, yet the balances it keeps are still those of the account stated last: published without
+/// it, they would count a shared account a second time. An answer always replaces the memory, one
+/// that names no account included, which is why the absence has to be judged here: a finished
+/// snapshot with no account can as well be a venue that never folds.
+///
+/// Args:
+///     auth: The client's current `AuthCheck` answer, `None` while it is withdrawn.
+///     last: The identity stated last on this client. It must start empty for every client: a
+///         replacement may be on another market or account.
+///
+/// Returns:
+///     The identity to publish the balances under.
+pub(super) fn balance_identity(
+    auth: Option<&moonproto::AuthCheckResponse>,
+    last: &mut Option<AccountIdentity>,
+) -> Option<AccountIdentity> {
+    if let Some(auth) = auth {
+        *last = AccountIdentity::from_auth(
+            &auth.account_id,
+            &auth.btc_address,
+            auth.binance_account_id,
+        );
+    }
+    last.clone()
+}
+
 /// Build one core's asset snapshot from nonempty market balances and positions.
 ///
 /// Empty markets are omitted, while dust filtering remains a UI concern. The global row also
 /// records whether its published free/total USD valuation is complete and finite.
 /// `names` shares the catalog across asset publications until its revision changes.
-/// Read the venue and base currency from the same snapshot as the balances.
+/// Read the venue, base currency and account identity from the same snapshot as the balances.
 pub(super) fn build_assets(
     markets: &MarketsState,
     names: Arc<HashSet<String>>,
     balances: &BalancesState,
     info: &moonproto::ServerInfo,
+    identity: Option<AccountIdentity>,
 ) -> AssetsSnapshot {
     let base_currency = info.base_currency_name.as_deref().unwrap_or_default();
     let futures_account = info.supports(moonproto::ExchangeTypeMask::FUTURES);
@@ -451,14 +488,53 @@ pub(super) fn build_assets(
         total_usdt,
         pnl_usdt: g.total_pnl * rate,
         usd_rate_known,
+        wallet: account_wallet(account, balances, rate),
     };
     AssetsSnapshot {
         rows,
         global,
+        account: merge_key(account, identity),
         futures_account,
         base_currency: base_currency.trim().to_string(),
         markets: names,
         leverage,
+    }
+}
+
+/// The wallet a Binance USD-M core reports for account totals, valued in USDT.
+///
+/// The Single-Asset figures are the core's trading balance, whose zero stays a zero: the
+/// "no full balance, take the available one" fallback above serves venues that omit the field, and
+/// here the core has said the field is the wallet. The shared pair is already in USD, so the base
+/// currency's rate must not touch it.
+///
+/// Args:
+///     account: Venue the core trades on. Spot and COIN-M wallets are never reported this way.
+///     balances: Retained balances, scope and amounts from one update.
+///     rate: The base currency's USDT rate, `0` when unknown.
+///
+/// Returns:
+///     The reported wallet, or `Unknown` when the core named none.
+fn account_wallet(account: Option<Venue>, balances: &BalancesState, rate: f64) -> AccountWallet {
+    if account != Some(BINANCE_FUTURES) {
+        return AccountWallet::Unknown;
+    }
+    match balances.account_totals {
+        AccountTotals::Unknown => AccountWallet::Unknown,
+        AccountTotals::Currency => {
+            let rate = if rate > 0.0 { rate } else { f64::NAN };
+            AccountWallet::Currency {
+                free_usdt: balances.global.btc_balance_total * rate,
+                total_usdt: balances.global.btc_balance_full * rate,
+            }
+        }
+        AccountTotals::SharedUsd {
+            available_usd,
+            wallet_usd,
+        } => AccountWallet::SharedUsd {
+            free_usdt: available_usd,
+            total_usdt: wallet_usd,
+        },
     }
 }
 
