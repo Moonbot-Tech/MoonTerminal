@@ -107,36 +107,11 @@ impl Panel for OrdersPanel {
     }
 }
 
-/// Count the rows intersecting MoonUI's measured list viewport, including partial edge rows.
-/// Before the first layout there is no viewport, so show the filtered total alone.
-pub(super) fn shown_orders(
-    scroll: &moon_ui::MoonVirtualListScrollHandle,
-    row_height: f32,
-    total: usize,
-) -> Option<usize> {
-    let scroll = scroll.0.borrow();
-    let height = f32::from(scroll.last_item_size?.item.height);
-    if height <= 0.0 || row_height <= 0.0 {
-        return None;
-    }
-    let top = (-f32::from(scroll.base_handle.offset().y)).max(0.0);
-    let first = (top / row_height).floor() as usize;
-    let end = ((top + height) / row_height).ceil() as usize;
-    Some(end.min(total).saturating_sub(first))
-}
-
-/// Build the footer line and its tooltip. A scrolling list states the viewport count and then
-/// the split by kind; under `All` the total is left out of the split, since the viewport count
-/// already ends with it. A single-kind filter names only that kind so a hidden category never
-/// appears to have zero orders.
-pub(super) fn footer_counts(
-    kind: OrderKind,
-    real: usize,
-    emu: usize,
-    shown: Option<usize>,
-) -> (String, String) {
+/// Build the footer line and its tooltip from the filtered orders. A single-kind filter names only
+/// that kind so a hidden category never appears to have zero orders.
+pub(super) fn footer_counts(kind: OrderKind, real: usize, emu: usize) -> (String, String) {
     let total = real + emu;
-    let summary = match kind {
+    let head = match kind {
         OrderKind::All => {
             t!("orders.footer_total", total = total, real = real, emu = emu).to_string()
         }
@@ -152,22 +127,7 @@ pub(super) fn footer_counts(
         )
         .to_string()
     } else {
-        summary.clone()
-    };
-    let head = match shown {
-        Some(shown) if shown < total => {
-            let split = match kind {
-                OrderKind::All => format!(
-                    "{}: {real} · {}: {emu}",
-                    t!("orders.kind.real"),
-                    t!("orders.kind.emu")
-                ),
-                OrderKind::Real | OrderKind::Emu => summary,
-            };
-            let shown = t!("orders.footer_shown", shown = shown, total = total);
-            format!("{shown} · {split}")
-        }
-        _ => summary,
+        head.clone()
     };
     (head, tip)
 }
@@ -175,8 +135,6 @@ pub(super) fn footer_counts(
 /// The box of the footer's head, held to one line and cut with an ellipsis where the dock is too
 /// narrow. The caller adds `head` itself as the child.
 ///
-/// Its height must not depend on its text: the text carries the visible-row count, the count
-/// follows the list height, and a wrapping head lets the two flip each other on every frame.
 /// A scope tail has a zero flex basis, so it yields its space before the head is cut.
 ///
 /// The width is measured here because GPUI's truncating text has no reliable width of its own.
@@ -315,11 +273,7 @@ impl Render for OrdersPanel {
                 .collect(),
         );
         let table = table::orders_table(self, stop_overlay, marker, cx);
-        let scroll = self.row_scroll.clone();
-        let row_height = design::table_row_h(cx);
-        let total = self.cached_entries.len();
-        let shown = shown_orders(&scroll, row_height, total);
-        let (head, mut head_tip) = footer_counts(view.kind, self.count_real, self.count_emu, shown);
+        let (head, mut head_tip) = footer_counts(view.kind, self.count_real, self.count_emu);
         // Name the active origin filter alongside the filtered counts.
         let origin_label = match view.origin {
             OrderOrigin::All => None,
@@ -361,13 +315,6 @@ impl Render for OrdersPanel {
             ));
 
         v_flex()
-            // Layout publishes the list bounds after render. Redraw only when the count
-            // changes, including the first frame and a resize on a quiet account.
-            .on_children_prepainted(move |_, window, _| {
-                if shown_orders(&scroll, row_height, total) != shown {
-                    window.request_animation_frame();
-                }
-            })
             .id("orders-panel")
             .size_full()
             .min_h(px(0.0))

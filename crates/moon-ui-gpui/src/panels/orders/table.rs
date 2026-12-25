@@ -89,7 +89,7 @@ fn open_row_coin_menu(
     crate::controls::open_coin_menu(ctx, backend, pos, window, app);
 }
 
-/// Bind the filtered rows and their scroll handle together so the footer sees this table's viewport.
+/// The table of the filtered rows, on the panel's own column state and scroll position.
 pub(super) fn orders_table(
     panel: &OrdersPanel,
     stop_overlay: Rc<std::collections::HashMap<(CoreId, u64, u8), bool>>,
