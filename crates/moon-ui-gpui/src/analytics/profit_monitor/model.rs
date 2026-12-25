@@ -215,7 +215,7 @@ pub(super) struct MonitorLayout {
     pub(super) status_label: bool,
     /// Whether trade counts remain visible.
     pub(super) trades: bool,
-    /// Whether win rate remains visible.
+    /// Whether win rate and the profit factor beside it remain visible.
     pub(super) win_rate: bool,
     /// Whether average order remains visible.
     pub(super) average_order: bool,
@@ -230,10 +230,11 @@ impl MonitorLayout {
     ///
     /// Returns:
     ///     Name and Profit are always present; Trades appears at the scaled 390-design-pixel
-    ///     boundary. Controls stack and the clock drops seconds below scaled 460. Win rate appears
-    ///     at scaled 620, the status label at scaled 700, and Average order at scaled 760. The
-    ///     `total(last)` suffix has no tier of its own: `table::profit_column` measures whether it
-    ///     fits the room this selection leaves, which is the only question a tier approximated.
+    ///     boundary. Controls stack and the clock drops seconds below scaled 460. Win rate and
+    ///     profit factor appear at scaled 620, the status label at scaled 700, and Average order at
+    ///     scaled 760. The `total(last)` suffix has no tier of its own: `table::profit_column`
+    ///     measures whether it fits the room this selection leaves, which is the only question a
+    ///     tier approximated.
     pub(super) fn for_width(width: f32, ui_scale: f32) -> Self {
         Self {
             inline_controls: width >= STACKED_CONTROLS_WIDTH * ui_scale,
@@ -257,6 +258,8 @@ pub(super) enum MonitorSortColumn {
     Trades,
     /// Profitable-trade percentage.
     WinRate,
+    /// Winning money over losing money.
+    ProfitFactor,
     /// Average positive order spend.
     AverageOrder,
 }
@@ -275,6 +278,7 @@ impl MonitorSortColumn {
             "profit" => Some(Self::Profit),
             "trades" => Some(Self::Trades),
             "win-rate" => Some(Self::WinRate),
+            "profit-factor" => Some(Self::ProfitFactor),
             "average-order" => Some(Self::AverageOrder),
             _ => None,
         }
@@ -290,6 +294,7 @@ impl MonitorSortColumn {
             Self::Profit => "profit",
             Self::Trades => "trades",
             Self::WinRate => "win-rate",
+            Self::ProfitFactor => "profit-factor",
             Self::AverageOrder => "average-order",
         }
     }
@@ -321,6 +326,10 @@ impl MonitorSortColumn {
                 .win_rate()
                 .unwrap_or(0.0)
                 .total_cmp(&right.win_rate().unwrap_or(0.0)),
+            Self::ProfitFactor => left
+                .profit_factor()
+                .unwrap_or(0.0)
+                .total_cmp(&right.profit_factor().unwrap_or(0.0)),
             Self::AverageOrder => left
                 .average_order()
                 .unwrap_or(0.0)

@@ -164,6 +164,7 @@ fn aggregates_exact_per_core_metrics_and_latest_nonblank_name() {
     assert_eq!(alpha.trades, 3);
     assert_eq!(alpha.wins, 2);
     assert!((alpha.profit - 13.0).abs() < 1e-9);
+    assert_eq!((alpha.win_sum, alpha.loss_sum), (15.0, 2.0));
     assert!((alpha.win_rate() - 200.0 / 3.0).abs() < 1e-9);
     assert!((alpha.average_order() - 100.0).abs() < 1e-9);
 
@@ -172,6 +173,7 @@ fn aggregates_exact_per_core_metrics_and_latest_nonblank_name() {
     assert_eq!(beta.report_name, "beta");
     assert_eq!(beta.trades, 1);
     assert_eq!(beta.wins, 0);
+    assert_eq!((beta.win_sum, beta.loss_sum), (0.0, 5.0));
     assert!((beta.profit + 5.0).abs() < 1e-9);
     assert!((beta.average_order() - 200.0).abs() < 1e-9);
 }
@@ -379,6 +381,8 @@ fn split_snapshot_keeps_native_core_rows() {
     assert_eq!(unknown.data.cores[0].trades, 1);
     assert_eq!(unknown.data.cores[0].last_profit, None);
     assert_eq!(unknown.data.cores[0].positive_orders, 0);
+    // The one unknown trade lost 2 of something: publishing it would print a factor with no unit.
+    assert_eq!(unknown.data.cores[0].loss_sum, 0.0);
     let mut narrowed = query(0, 115);
     narrowed.cores = vec![2];
     let snapshot = super::snapshot_on(&connection, &narrowed, None).expect("filtered");
@@ -412,7 +416,9 @@ fn former_aggregate_on(
                 COUNT(CASE WHEN o.pnl > 0.0 THEN 1 END),
                 COALESCE(SUM(CASE WHEN o.spentbtc > 0.0 THEN o.spentbtc ELSE 0.0 END), 0.0),
                 COUNT(CASE WHEN o.spentbtc > 0.0 THEN 1 END),
-                MAX(CASE WHEN TRIM(COALESCE(o.core_name, '')) <> '' THEN o.closedate END)
+                MAX(CASE WHEN TRIM(COALESCE(o.core_name, '')) <> '' THEN o.closedate END),
+                TOTAL(o.pnl) FILTER (WHERE o.pnl > 0.0),
+                TOTAL(ABS(o.pnl)) FILTER (WHERE o.pnl <= 0.0)
          FROM {source}
          GROUP BY o.core_uid
          ORDER BY o.core_uid"
@@ -432,6 +438,8 @@ fn former_aggregate_on(
                 profit: row.get::<_, f64>(2)?,
                 trades: row.get::<_, i64>(3)?,
                 wins: row.get::<_, i64>(4)?,
+                win_sum: row.get::<_, f64>(8)?,
+                loss_sum: row.get::<_, f64>(9)?,
                 positive_spent: row.get::<_, f64>(5)?,
                 positive_orders: row.get::<_, i64>(6)?,
                 // Filled by the second pass below, which is the only place that can spend a

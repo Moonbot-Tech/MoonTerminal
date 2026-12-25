@@ -125,8 +125,10 @@ pub(super) fn shown_orders(
     Some(end.min(total).saturating_sub(first))
 }
 
-/// Give the viewport count priority when the filtered list scrolls. A single-kind filter
-/// names only that kind so a hidden category never appears to have zero orders.
+/// Build the footer line and its tooltip. A scrolling list states the viewport count and then
+/// the split by kind; under `All` the total is left out of the split, since the viewport count
+/// already ends with it. A single-kind filter names only that kind so a hidden category never
+/// appears to have zero orders.
 pub(super) fn footer_counts(
     kind: OrderKind,
     real: usize,
@@ -154,11 +156,32 @@ pub(super) fn footer_counts(
     };
     let head = match shown {
         Some(shown) if shown < total => {
-            t!("orders.footer_shown", shown = shown, total = total).to_string()
+            let split = match kind {
+                OrderKind::All => format!(
+                    "{}: {real} · {}: {emu}",
+                    t!("orders.kind.real"),
+                    t!("orders.kind.emu")
+                ),
+                OrderKind::Real | OrderKind::Emu => summary,
+            };
+            let shown = t!("orders.footer_shown", shown = shown, total = total);
+            format!("{shown} · {split}")
         }
         _ => summary,
     };
     (head, tip)
+}
+
+/// The footer's head, held to one line and cut with an ellipsis where the dock is too narrow.
+///
+/// Its height must not depend on its text: the text carries the visible-row count, the count
+/// follows the list height, and a wrapping head lets the two flip each other on every frame.
+/// A scope tail has a zero flex basis, so it yields its space before the head is cut.
+pub(super) fn footer_head(head: String, p: MoonPalette, cx: &App) -> Div {
+    crate::panels::footer_text_style(div(), crate::panels::FooterWeight::Regular, p.text_soft, cx)
+        .min_w_0()
+        .truncate()
+        .child(head)
 }
 
 impl Render for OrdersPanel {
@@ -311,23 +334,13 @@ impl Render for OrdersPanel {
         let footer_tip = scope_marker::scope_footer_tooltip(&footer_split, Some(&marker));
         let footer = crate::panels::footer_row(cx)
             .child(
-                crate::panels::footer_text_style(
-                    div(),
-                    crate::panels::FooterWeight::Regular,
-                    p.text_soft,
-                    cx,
-                )
-                // The id is what lets the head carry a tooltip at all — GPUI hangs one off an
-                // interactive element only. It changes nothing about the layout.
-                .id("orders-footer-head")
-                // `flex_none` only while a tail exists to yield in its place. With nothing hidden
-                // there is no tail, and pinning the head then would change how this row behaves
-                // at a narrow width for a marker that is not on screen.
-                .when(!footer_split.tail.is_empty(), |el| el.flex_none())
-                .tooltip(crate::panels::common::text_tooltip(SharedString::from(
-                    head_tip,
-                )))
-                .child(footer_split.head),
+                footer_head(footer_split.head, p, cx)
+                    // The id is what lets the head carry a tooltip at all — GPUI hangs one off an
+                    // interactive element only. It changes nothing about the layout.
+                    .id("orders-footer-head")
+                    .tooltip(crate::panels::common::text_tooltip(SharedString::from(
+                        head_tip,
+                    ))),
             )
             .children(scope_marker::scope_footer_tail(
                 "orders-footer-tail",
