@@ -448,6 +448,7 @@ fn open_candle_path_gpu_width_reaches_the_visible_slice() {
     moon_chart::open_candle_path::place_prefix(
         Some(&[candle]),
         &[],
+        &[],
         (86_400_000.0, 86_460_000.0),
         86_400_000,
         86_400_000.0,

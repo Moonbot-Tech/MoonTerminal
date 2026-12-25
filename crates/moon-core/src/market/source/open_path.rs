@@ -13,8 +13,12 @@ use super::{MarketDataSource, SharedMoonClient};
 pub struct PathPrefixRows {
     /// `None` means no successful one-minute read; empty `Some` is authoritative empty.
     pub minutes: Option<Vec<ChartCandle>>,
-    /// Five-minute fallback, with cached data overriding the end-stamped core ring.
+    /// Cached five-minute rows, on the clock grid: the fallback under the minutes.
     pub five: Vec<ChartCandle>,
+    /// The core's five-minute rows, for the time no cached row covers. The core seals one at the
+    /// first trade five minutes or more after the row began, so its time is off the clock grid and
+    /// never matches a cached row.
+    pub ring: Vec<ChartCandle>,
 }
 
 /// One consumer's open-bucket prefix, preserved across camera resets.
@@ -105,7 +109,8 @@ impl OpenPathHistory {
         }
         self.requested_minute = Some(minute);
         let from_ms = self.frontier.map_or(open, |t| (t - 300_000).max(open));
-        // The ring is end-stamped: include the bucket ending after our left edge.
+        // The ring is end-stamped: include the bucket ending after our left edge. Read whole each
+        // time, since a new core snapshot replaces every row the ring held.
         let client = inner.clients.get(&provider).and_then(SharedMoonClient::get);
         let snapshot = client.and_then(|c| c.snapshot_versioned());
         let ring = snapshot
@@ -115,12 +120,12 @@ impl OpenPathHistory {
         if let Some(ring) = ring {
             let mut wire = Vec::new();
             ring.copy_time_range(
-                moonproto::MoonTime::from_unix_millis(from_ms + 1),
+                moonproto::MoonTime::from_unix_millis(open + 1),
                 moonproto::MoonTime::from_unix_millis(now_ms),
                 ring.capacity(),
                 &mut wire,
             );
-            let rows = wire
+            self.rows.ring = wire
                 .iter()
                 .map(|r| ChartCandle {
                     t_open_ms: (r.time().unix_millis() - 300_000) as f64,
@@ -132,10 +137,6 @@ impl OpenPathHistory {
                     quote_volume: 0.0,
                 })
                 .collect();
-            // Existing cached rows win over the lower-resolution snapshot.
-            let cached = std::mem::take(&mut self.rows.five);
-            self.rows.five = rows;
-            merge_rows(&mut self.rows.five, cached);
             changed = true;
         }
         if let (Some(cache), Some(exchange)) = (inner.kline_cache.as_ref(), exchange) {

@@ -508,6 +508,13 @@ impl ChartDataState {
                 pr.gpu_prepare_dirty = true;
                 pixels_changed = true;
             }
+            // Trades switched off: reads stop feeding the open candle's path, so what the pane
+            // still holds of it goes here.
+            if candle_cfg_changed && candle_cfg.trade_candles == 0 {
+                pr.clear_path();
+                pr.gpu_prepare_dirty = true;
+                pixels_changed = true;
+            }
             let candle_params_opt = (!candles_off).then_some(&candle_params);
             let scan_price = force_history_reset
                 || price_window_changed
@@ -981,6 +988,7 @@ impl ChartDataState {
                         moon_chart::open_candle_path::place_prefix(
                             pr.path_prefix.minutes.as_deref(),
                             &pr.path_prefix.five,
+                            &pr.path_prefix.ring,
                             (open_ms, end_ms),
                             candle_tf_ms,
                             epoch,

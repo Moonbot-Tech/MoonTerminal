@@ -134,6 +134,7 @@ fn daily_open_path_spans_minutes_minis_and_the_dot_seam_without_hiding() {
     let mid = place_prefix(
         Some(&minutes),
         &[],
+        &[],
         (DAY, minis[0].t_open_ms),
         DAY as i64,
         DAY,
@@ -159,6 +160,7 @@ fn one_minute_timeframe_uses_only_minis_before_the_dots() {
     place_prefix(
         Some(&[cached(DAY, 1.0, 2.0)]),
         &[],
+        &[],
         (DAY, DAY + 60_000.0),
         60_000,
         DAY,
@@ -183,6 +185,7 @@ fn minute_rows_override_only_their_own_part_of_fallback_and_clip_the_mini_seam()
     place_prefix(
         Some(&[cached(DAY + 60_000.0, 2.0, 3.0)]),
         &[cached(DAY, 1.0, 4.0)],
+        &[],
         (DAY, DAY + 185_000.0),
         DAY as i64,
         DAY,
@@ -208,6 +211,7 @@ fn unavailable_and_authoritative_empty_minute_reads_use_fallback() {
         place_prefix(
             minutes,
             &[cached(DAY, 1.0, 4.0)],
+            &[],
             (DAY, DAY + 300_000.0),
             DAY as i64,
             DAY,
@@ -218,6 +222,7 @@ fn unavailable_and_authoritative_empty_minute_reads_use_fallback() {
         out.clear();
         place_prefix(
             minutes,
+            &[],
             &[],
             (DAY, DAY + 300_000.0),
             DAY as i64,
@@ -302,4 +307,43 @@ fn an_appended_mini_trims_the_bar_before_it() {
     // Never down to zero, which the shader reads as a full-width candle.
     assert_eq!(fit_before(10_000.0, 5_000.0, 10_000.0), 1.0);
     assert_eq!(fit_before(10_000.0, 5_000.0, f32::NAN), 5_000.0);
+}
+
+/// The core seals a five-minute row five minutes after its first trade, off the clock grid. Placed
+/// beside the cached row of the same time it framed those minutes twice inside the open candle;
+/// dropped or moved to the grid, it would leave time no cache covers blank or misplaced.
+#[test]
+fn off_grid_ring_rows_fill_only_the_time_no_cached_row_covers() {
+    let bars = |five: &[ChartCandle]| {
+        // Opened 20 s before the candle and 4:45 into it.
+        let ring = [
+            cached(DAY - 20_000.0, 5.0, 6.0),
+            cached(DAY + 285_000.0, 7.0, 8.0),
+        ];
+        let mut out = Vec::new();
+        place_prefix(
+            None,
+            five,
+            &ring,
+            (DAY, DAY + 486_000.0),
+            900_000,
+            DAY,
+            &mut out,
+        );
+        out.iter()
+            .map(|b| (b.t_open_rel, b.duration_ms, b.low))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        bars(&[cached(DAY, 1.0, 4.0), cached(DAY + 300_000.0, 2.0, 3.0)]),
+        [(0.0, 300_000.0, 1.0), (300_000.0, 186_000.0, 2.0)]
+    );
+    assert_eq!(
+        bars(&[cached(DAY, 1.0, 4.0)]),
+        [(0.0, 300_000.0, 1.0), (300_000.0, 186_000.0, 7.0)]
+    );
+    assert_eq!(
+        bars(&[]),
+        [(0.0, 280_000.0, 5.0), (285_000.0, 201_000.0, 7.0)]
+    );
 }
