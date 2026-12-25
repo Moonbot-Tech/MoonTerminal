@@ -86,7 +86,11 @@ fn pushed_full_balance_satisfies_pending_repair_only() {
     );
     reconciliation.observe_events(
         &[Event::Balance(
-            moonproto::state::BalanceEvent::SnapshotApplied { count: 1 },
+            moonproto::state::BalanceEvent::SnapshotApplied {
+                count: 1,
+                #[cfg(feature = "moonproto-diagnostics")]
+                epoch: 1,
+            },
         )],
         start + Duration::from_secs(1),
     );
@@ -159,6 +163,8 @@ fn incremental_balance_does_not_cancel_full_repair() {
         &[Event::Balance(
             moonproto::state::BalanceEvent::IncrementalApplied {
                 count: 1,
+                #[cfg(feature = "moonproto-diagnostics")]
+                epoch: 1,
                 global_changed: true,
             },
         )],
@@ -184,10 +190,14 @@ fn only_a_successful_spot_wallet_update_cancels_spot_repair() {
         &[
             Event::TransferAssets(moonproto::state::TransferAssetsEvent::UpdateFailed {
                 kind: moonproto::ExchangeKind::Spot,
+                #[cfg(feature = "moonproto-diagnostics")]
+                request_uid: Some(1),
                 error: "timeout".to_string(),
             }),
             Event::TransferAssets(moonproto::state::TransferAssetsEvent::Updated {
                 kind: moonproto::ExchangeKind::Futures,
+                #[cfg(feature = "moonproto-diagnostics")]
+                request_uid: 2,
                 count: 1,
                 nonzero_count: 1,
                 revision: 1,
@@ -201,6 +211,8 @@ fn only_a_successful_spot_wallet_update_cancels_spot_repair() {
         &[Event::TransferAssets(
             moonproto::state::TransferAssetsEvent::Updated {
                 kind: moonproto::ExchangeKind::Spot,
+                #[cfg(feature = "moonproto-diagnostics")]
+                request_uid: 3,
                 count: 1,
                 nonzero_count: 1,
                 revision: 2,
