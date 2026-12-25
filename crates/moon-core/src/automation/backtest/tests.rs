@@ -19,7 +19,8 @@ fn print(time_ms: i64, price: f32) -> Tick {
 fn recorded() -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tape.sqlite");
-    let cache = TradeCache::open(path.clone()).unwrap();
+    // The terminal's own ceiling follows the free disk, and on a full one keeps nothing.
+    let cache = TradeCache::open_with_ceiling(path.clone(), || None).unwrap();
     let rows = |from: i64, to: i64| (from..=to).step_by(100).map(|at| print(at, 1.5)).collect();
     let source = TileSource::Venue;
     for (exchange, from, to) in [
