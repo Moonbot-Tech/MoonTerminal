@@ -1276,7 +1276,6 @@ fn build_ring_samples(samples: &[CoreSample]) -> Vec<RingSample> {
             exch: 0,
         });
         for sample in cores {
-            let proc_cpu = sample.sys.process_cpu_percent.unwrap_or(0).min(100);
             let proc_mem = match sample.sys.used_memory_mb {
                 Some(used) => (u64::from(used) * 100)
                     .checked_div(total)
@@ -1284,27 +1283,7 @@ fn build_ring_samples(samples: &[CoreSample]) -> Vec<RingSample> {
                     .min(100) as u8,
                 _ => 0,
             };
-            // Per-core pings, but only while Ready — a dropped core keeps its last (possibly
-            // timed-out) reading, which must not draw into its persisted graph; 0 marks that gap.
-            let (ping, exch) = if sample.status == ConnStatus::Ready {
-                (
-                    sample
-                        .sys
-                        .round_trip_ms
-                        .unwrap_or(0)
-                        .min(u32::from(u16::MAX)) as u16,
-                    sample.sys.order_api_latency_ms.unwrap_or(0),
-                )
-            } else {
-                (0, 0)
-            };
-            out.push(RingSample {
-                subject: RingSubject::Core(sample.id),
-                cpu: proc_cpu,
-                mem: proc_mem,
-                ping,
-                exch,
-            });
+            out.push(core_ring_sample(sample, proc_mem));
         }
     }
     // Cores with no decoded endpoint are not part of any server group, but a per-core warning can
@@ -1314,27 +1293,41 @@ fn build_ring_samples(samples: &[CoreSample]) -> Vec<RingSample> {
         if sample.ip.is_some() {
             continue;
         }
-        let (ping, exch) = if sample.status == ConnStatus::Ready {
-            (
-                sample
-                    .sys
-                    .round_trip_ms
-                    .unwrap_or(0)
-                    .min(u32::from(u16::MAX)) as u16,
-                sample.sys.order_api_latency_ms.unwrap_or(0),
-            )
-        } else {
-            (0, 0)
-        };
-        out.push(RingSample {
-            subject: RingSubject::Core(sample.id),
-            cpu: sample.sys.process_cpu_percent.unwrap_or(0).min(100),
-            mem: 0,
-            ping,
-            exch,
-        });
+        out.push(core_ring_sample(sample, 0));
     }
     out
+}
+
+/// Build one core's chart-history sample: its process CPU, the given memory share and its pings.
+///
+/// Args:
+///     sample: This tick's telemetry of the core.
+///     mem: The process's share of the machine total in percent; 0 when that total is unknown.
+///
+/// Returns:
+///     The core's sample, its pings 0 unless the core is Ready.
+fn core_ring_sample(sample: &CoreSample, mem: u8) -> RingSample {
+    // Per-core pings, but only while Ready — a dropped core keeps its last (possibly
+    // timed-out) reading, which must not draw into its persisted graph; 0 marks that gap.
+    let (ping, exch) = if sample.status == ConnStatus::Ready {
+        (
+            sample
+                .sys
+                .round_trip_ms
+                .unwrap_or(0)
+                .min(u32::from(u16::MAX)) as u16,
+            sample.sys.order_api_latency_ms.unwrap_or(0),
+        )
+    } else {
+        (0, 0)
+    };
+    RingSample {
+        subject: RingSubject::Core(sample.id),
+        cpu: sample.sys.process_cpu_percent.unwrap_or(0).min(100),
+        mem,
+        ping,
+        exch,
+    }
 }
 
 /// Build this second's per-SERVER ping samples: the worst client↔core round-trip AND the worst
