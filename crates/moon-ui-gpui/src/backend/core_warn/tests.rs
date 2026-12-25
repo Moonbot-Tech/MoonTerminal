@@ -346,6 +346,68 @@ fn tick_emits_server_and_core_ring_samples() {
     assert_eq!(core1.mem, 33, "share = 500/1500");
 }
 
+/// A core's ring sample carries its live pings only while the core is Ready, whether or not its
+/// endpoint is known. A stale reading of a dropped core would otherwise be drawn into its graph.
+#[test]
+fn core_ring_samples_carry_pings_only_while_ready() {
+    let mk = |id: u64, addressed: bool, status: ConnStatus, rtt, exch, cpu| CoreSample {
+        id,
+        ip: addressed.then_some(IpAddr::V4(Ipv4Addr::from(IP))),
+        status,
+        sys: CoreSysStatus {
+            process_cpu_percent: cpu,
+            used_memory_mb: Some(500),
+            free_physical_memory_mb: Some(500),
+            round_trip_ms: rtt,
+            order_api_latency_ms: exch,
+            extreme_memory_mode: None,
+            updated_ms: 1,
+            ..CoreSysStatus::default()
+        },
+        api_days: None,
+        api_quota: None,
+    };
+    let dropped = || ConnStatus::Disconnected;
+    let samples = [
+        mk(1, true, ConnStatus::Ready, Some(70_000), Some(95), Some(30)),
+        mk(2, true, dropped(), Some(40), Some(95), Some(120)),
+        mk(3, true, ConnStatus::Ready, None, None, None),
+        mk(
+            4,
+            false,
+            ConnStatus::Ready,
+            Some(70_000),
+            Some(95),
+            Some(30),
+        ),
+        mk(5, false, dropped(), Some(40), Some(95), Some(120)),
+        mk(6, false, ConnStatus::Ready, None, None, None),
+    ];
+    let result = CoreWarnEngine::default().tick(&samples, 1_000);
+
+    let cores: Vec<_> = result
+        .rings
+        .iter()
+        .filter_map(|r| match r.subject {
+            RingSubject::Core(id) => Some((id, r.cpu, r.mem, r.ping, r.exch)),
+            RingSubject::Server(_) => None,
+        })
+        .collect();
+    // Three addressed cores of 500 MB plus 500 free make 2000, so each holds 25%; a core without
+    // an endpoint has no machine total and reads 0. 70 000 ms does not fit the ring's 16 bits.
+    assert_eq!(
+        cores,
+        [
+            (1, 30, 25, u16::MAX, 95),
+            (2, 100, 25, 0, 0),
+            (3, 0, 25, 0, 0),
+            (4, 30, 0, u16::MAX, 95),
+            (5, 100, 0, 0, 0),
+            (6, 0, 0, 0, 0),
+        ]
+    );
+}
+
 /// A core that had come up and then dropped opens a connectivity episode; recovery closes it.
 #[test]
 fn dropped_core_opens_then_recovery_closes_connectivity_episode() {
