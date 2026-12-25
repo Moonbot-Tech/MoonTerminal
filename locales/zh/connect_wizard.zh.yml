@@ -139,6 +139,14 @@ connect_wizard.check.static_ipv4_note: "即使 Vultr 的 DHCP 停止响应，服
 connect_wizard.check.outside: "外部访问将在安装后通过终端连接来检查。服务商的防火墙从这里无法看到。"
 connect_wizard.check.install: "安装内核"
 
+# Cores already running on the server a new one goes to, and their exchange API key.
+connect_wizard.running.title: "此服务器上已有 Moonbot 内核在运行：%{cores}"
+connect_wizard.running.beside: "新内核会装在它们旁边。如果要连接其中一个，请返回并选择“连接正在运行的内核”。"
+connect_wizard.running.keys_unread: "无法提前得知新内核的交易所密钥是否与 %{cores} 使用的相同。如果相同，两个内核会在同一账户上挂单，停止其中一个不会停止另一个。"
+connect_wizard.running.same_key: "此服务器上的内核已在使用这个 API 密钥：%{cores}。两个内核会在同一账户上挂单，停止其中一个不会停止另一个。"
+connect_wizard.running.same_key_ok: "使用相同密钥连接"
+connect_wizard.running.same_key_need: "这个 API 密钥已在服务器上使用：请勾选确认需要第二个内核使用它。"
+
 # --- The user agreement ---
 connect_wizard.eula.accept: "我接受 Moonbot 用户协议"
 connect_wizard.eula.read: "阅读"

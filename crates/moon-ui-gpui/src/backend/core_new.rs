@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Task};
 use moon_core::diagnostics::CORE_MOVE_TARGET;
 use moon_core::feed::ConnStatus;
+use moon_remote::core_cmds::RunningCore;
 use moon_remote::core_move::ServerCheck;
 use moon_remote::core_new::{CoreState, CoreStatus, Exchange};
 use moon_remote::ssh::Target;
@@ -127,6 +128,8 @@ pub(crate) struct NewJob {
     pub(crate) status: Option<CoreStatus>,
     /// The exchanges the core offers, once it runs.
     pub(crate) exchanges: Vec<Exchange>,
+    /// The cores that already ran on the server when it was checked.
+    pub(crate) running: Vec<RunningCore>,
     /// The server's public address, the one the core is reached at.
     pub(crate) public_ip: String,
     pub(crate) proto_port: u16,
@@ -165,6 +168,7 @@ impl NewJob {
             lines: Vec::new(),
             status: None,
             exchanges: Vec::new(),
+            running: Vec::new(),
             public_ip: String::new(),
             proto_port: 0,
             dir: None,
@@ -207,6 +211,7 @@ impl NewJob {
             lines,
             status: None,
             exchanges,
+            running: Vec::new(),
             public_ip,
             proto_port: 5160,
             dir: Some("mbcore".to_string()),
@@ -239,7 +244,8 @@ pub(super) enum Event {
     },
     /// A progress line, already in the user's language.
     Line(String),
-    Checked(ServerCheck),
+    /// The server can run the core; these cores run on it already.
+    Checked(ServerCheck, Vec<RunningCore>),
     /// The core is installed and initialized; it offers these exchanges.
     Installed {
         dir: String,
@@ -447,6 +453,7 @@ impl Backend {
             lines,
             status: None,
             exchanges: Vec::new(),
+            running: Vec::new(),
             public_ip,
             proto_port,
             dir: None,
@@ -475,8 +482,9 @@ impl Backend {
                 log::info!(target: CORE_MOVE_TARGET, "core install: {} presents {fingerprint}", target.addr())
             }
             Event::Line(line) => log::info!(target: CORE_MOVE_TARGET, "core install: {line}"),
-            Event::Checked(check) => {
-                log::info!(target: CORE_MOVE_TARGET, "core install: server checked: {check:?}")
+            Event::Checked(check, running) => {
+                let dirs: Vec<_> = running.iter().map(|core| &core.dir).collect();
+                log::info!(target: CORE_MOVE_TARGET, "core install: server checked: {check:?}, cores running there: {dirs:?}")
             }
             Event::Installed { dir, .. } => {
                 log::info!(target: CORE_MOVE_TARGET, "core install: installed in {dir}")
@@ -514,7 +522,10 @@ impl Backend {
                 }
             }
             Event::Line(line) => push_line(&mut job.lines, line),
-            Event::Checked(check) => job.phase = NewPhase::Checked { check },
+            Event::Checked(check, running) => {
+                job.running = running;
+                job.phase = NewPhase::Checked { check };
+            }
             Event::Busy(phase) => job.phase = phase,
             Event::Status(status) => job.status = Some(status),
             Event::Installed { dir, exchanges } => {

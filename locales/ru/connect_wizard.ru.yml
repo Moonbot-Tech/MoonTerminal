@@ -139,6 +139,14 @@ connect_wizard.check.static_ipv4_note: "Сервер сохранит свой �
 connect_wizard.check.outside: "Доступ снаружи проверим после установки — подключением терминала. Файрвол провайдера отсюда не виден."
 connect_wizard.check.install: "Установить ядро"
 
+# Cores already running on the server a new one goes to, and their exchange API key.
+connect_wizard.running.title: "На сервере уже работают ядра Moonbot: %{cores}"
+connect_wizard.running.beside: "Новое встанет рядом с ними. Чтобы подключить одно из них, вернитесь назад и выберите «Подключить работающее ядро»."
+connect_wizard.running.keys_unread: "Совпадает ли ключ биржи нового ядра с ключом ядра %{cores}, заранее не узнать. Если совпадает, оба ядра будут ставить ордера на одном счёте, и остановка одного не остановит другое."
+connect_wizard.running.same_key: "Этот API-ключ уже использует ядро на этом сервере: %{cores}. Оба будут ставить ордера на одном счёте, и остановка одного не остановит другое."
+connect_wizard.running.same_key_ok: "Подключить с тем же ключом"
+connect_wizard.running.same_key_need: "Этот API-ключ уже используется на сервере: отметьте, что второе ядро с ним нужно."
+
 # --- The user agreement ---
 connect_wizard.eula.accept: "Принимаю пользовательское соглашение Moonbot"
 connect_wizard.eula.read: "прочитать"

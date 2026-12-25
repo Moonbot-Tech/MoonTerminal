@@ -56,6 +56,30 @@ fn locate_promotes_only_a_lone_candidate_with_a_confirmed_port() {
     assert!(!two[1].has_mb);
 }
 
+/// A core that cannot tell its key must stay "not known": read as "another key", it would let a
+/// second core onto its account without a word, and read as "the same" it would claim a match.
+#[test]
+fn a_running_core_says_whose_exchange_key_it_uses() {
+    let core =
+        |status: serde_json::Value| RunningCore::from_status("/root/a".into(), Some(&status));
+    let known = core(serde_json::json!({
+        "ok": true, "exchange_name": "Hyper", "has_api_keys": true, "api_key": "0xAbC1",
+    }));
+    assert_eq!(known.exchange, "Hyper");
+    assert_eq!(known.uses_key(Some(" 0xabc1\n")), Some(true));
+    assert_eq!(known.uses_key(Some("0xabc2")), Some(false));
+    assert_eq!(known.uses_key(None), None);
+
+    let old_build = core(serde_json::json!({"ok": true, "has_api_keys": true}));
+    assert_eq!(old_build.uses_key(Some("0xabc1")), None);
+    let silent = RunningCore::from_status("/root/a".into(), None);
+    assert_eq!(silent.uses_key(Some("0xabc1")), None);
+
+    // Without keys it trades on no account, whatever the new core gets.
+    let no_keys = core(serde_json::json!({"ok": true, "has_api_keys": false}));
+    assert_eq!(no_keys.uses_key(None), Some(false));
+}
+
 /// Treating an empty memory value as zero would show a stopped core as using no memory rather than unknown.
 #[test]
 fn info_keeps_empty_memory_unknown() {

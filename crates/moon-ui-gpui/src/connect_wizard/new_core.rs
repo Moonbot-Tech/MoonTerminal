@@ -2,6 +2,7 @@
 //! and the result — one screen per phase of the backend's install.
 
 use gpui::*;
+use moon_remote::core_cmds::RunningCore;
 use moon_remote::core_move::ServerCheck;
 use moon_remote::core_new::{ApiKeys, CoreState, CoreStatus};
 use moon_ui::{
@@ -276,6 +277,9 @@ impl ConnectWizardView {
                 .to_string(),
                 cx,
             ));
+        if let Some(running) = self.running_facts(cx) {
+            facts = facts.child(running);
+        }
         if let Some(egress) = self.egress_choice(check, cx) {
             facts = facts.child(egress);
         }
@@ -301,6 +305,41 @@ impl ConnectWizardView {
                     .render(),
             )
             .with_log()
+    }
+
+    /// The cores already running on the server and what one more beside them means; `None` on a
+    /// server with none.
+    fn running_facts(&self, cx: &App) -> Option<Div> {
+        let job = self.backend.read(cx).core_new.as_ref()?;
+        if job.running.is_empty() {
+            return None;
+        }
+        // An archive carries its keys inside, readable only by the core that starts on it.
+        let unread = job
+            .archive
+            .then(|| cores_line(&job.running, |core| core.uses_key(None).is_none()))
+            .flatten();
+        let cores = cores_line(&job.running, |_| true)?;
+        Some(
+            v_flex()
+                .gap(design::ui_px(cx, 4.0))
+                .child(fact(
+                    false,
+                    t!("connect_wizard.running.title", cores = cores).to_string(),
+                    cx,
+                ))
+                .child(note(t!("connect_wizard.running.beside"), cx))
+                .children(unread.map(|cores| {
+                    note(t!("connect_wizard.running.keys_unread", cores = cores), cx)
+                })),
+        )
+    }
+
+    /// The cores on the server that already use the typed API key, `None` when there are none.
+    fn same_key_cores(&self, cx: &App) -> Option<String> {
+        let running = &self.backend.read(cx).core_new.as_ref()?.running;
+        let key = (!self.rsa).then(|| secret(&self.api_key, cx)).flatten()?;
+        cores_line(running, |core| core.uses_key(Some(&key)) == Some(true))
     }
 
     /// The choice to pin a Vultr server's address statically, with what it does to the network
@@ -527,6 +566,37 @@ impl ConnectWizardView {
                 cx,
             ))
         };
+        if let Some(cores) = self.same_key_cores(cx) {
+            form = form
+                .child(fact(
+                    false,
+                    t!("connect_wizard.running.same_key", cores = &cores).to_string(),
+                    cx,
+                ))
+                .child(
+                    MoonCheckbox::new("cw-same-key")
+                        .checked(self.same_key_ok.as_ref() == Some(&cores))
+                        .label(t!("connect_wizard.running.same_key_ok").to_string())
+                        .on_change(cx.listener(move |this, v: &bool, _, cx| {
+                            this.same_key_ok = v.then(|| cores.clone());
+                            cx.notify();
+                        })),
+                );
+        }
+        // An RSA package hides its API key, and an older core does not tell its own.
+        let typed = (!self.rsa).then_some("");
+        let unread = self
+            .backend
+            .read(cx)
+            .core_new
+            .as_ref()
+            .and_then(|job| cores_line(&job.running, |core| core.uses_key(typed).is_none()));
+        if let Some(cores) = unread {
+            form = form.child(note(
+                t!("connect_wizard.running.keys_unread", cores = cores),
+                cx,
+            ));
+        }
         let whitelist = if self.job_local(cx) {
             t!("connect_wizard.local.whitelist")
         } else {
@@ -635,6 +705,12 @@ impl ConnectWizardView {
                 }
             }
         };
+        let same_key = self.same_key_cores(cx);
+        if same_key.is_some() && same_key != self.same_key_ok {
+            self.error = Some(t!("connect_wizard.running.same_key_need").to_string());
+            cx.notify();
+            return;
+        }
         self.error = None;
         self.fixing_keys = false;
         self.api_secret
@@ -787,8 +863,8 @@ impl ConnectWizardView {
             .into_any_element()
     }
 
-    /// "Back": to the start screen, dropping an install that is over; from the attach branch to the
-    /// question that led into it.
+    /// "Back": to the start screen, dropping an install that is over or not begun; from the attach
+    /// branch to the question that led into it.
     pub(super) fn back_button(&self, cx: &mut Context<Self>) -> AnyElement {
         MoonButton::new("cw-back")
             .size(design::CONTROL_TIER)
@@ -840,18 +916,33 @@ fn waiting(title: impl Into<String>, doing: impl Into<SharedString>, cx: &App) -
     )
 }
 
+/// The cores of `running` that `pick` takes, by folder and exchange in one line; `None` when it
+/// takes none.
+fn cores_line(running: &[RunningCore], pick: impl Fn(&RunningCore) -> bool) -> Option<String> {
+    let names: Vec<_> = running
+        .iter()
+        .filter(|core| pick(core))
+        .map(|core| match core.exchange.as_str() {
+            "" => core.dir.clone(),
+            exchange => format!("{} ({exchange})", core.dir),
+        })
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
 /// One fact of the server check, marked fine or not.
 fn fact(fine: bool, text: String, cx: &App) -> impl IntoElement {
     let p = MoonPalette::active(cx);
     h_flex()
-        .items_center()
+        .items_start()
         .gap(design::ui_px(cx, 8.0))
         .child(
             div()
+                .flex_none()
                 .text_color(rgba_from(if fine { p.green_text } else { p.amber }, 1.0))
                 .child(if fine { "✓" } else { "!" }),
         )
-        .child(text)
+        .child(div().flex_1().min_w(px(0.0)).child(text))
 }
 
 /// The core's status in one line, for while it settles.

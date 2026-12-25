@@ -139,6 +139,14 @@ connect_wizard.check.static_ipv4_note: "The server keeps its address even if Vul
 connect_wizard.check.outside: "Access from outside is checked after the install, by the terminal connecting. The provider's firewall cannot be seen from here."
 connect_wizard.check.install: "Install the core"
 
+# Cores already running on the server a new one goes to, and their exchange API key.
+connect_wizard.running.title: "Moonbot cores already run on this server: %{cores}"
+connect_wizard.running.beside: "The new one goes beside them. To connect one of them instead, go back and pick \"Connect a running core\"."
+connect_wizard.running.keys_unread: "Whether the new core's exchange key is the one %{cores} uses cannot be told in advance. If it is, both cores will place orders on one account, and stopping one will not stop the other."
+connect_wizard.running.same_key: "A core on this server already uses this API key: %{cores}. Both will place orders on one account, and stopping one will not stop the other."
+connect_wizard.running.same_key_ok: "Connect with the same key"
+connect_wizard.running.same_key_need: "This API key is already in use on the server: tick that a second core with it is wanted."
+
 # --- The user agreement ---
 connect_wizard.eula.accept: "I accept the Moonbot user agreement"
 connect_wizard.eula.read: "read"

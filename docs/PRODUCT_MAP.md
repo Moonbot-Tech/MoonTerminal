@@ -280,7 +280,10 @@ on a rented Linux server — optionally in Demo mode: Moonbot's demo account in 
 exchange keys of the user's needed, keys can be added later; or from a settings archive saved in
 Moonbot Classic, which brings a core back onto a reinstalled server at its old address and port and reuses
 the core's row when the key matches — moves a core onto one, or connects
-a running Linux core over SSH by selecting its instance, or an existing Moonbot core by its key, step by step (port, Moon Proto window, key); a new core's
+a running Linux core over SSH by selecting its instance, or an existing Moonbot core by its key, step by step (port, Moon Proto window, key).
+Before a new core is installed the wizard names the cores already running on that server, and a typed exchange API key
+that one of them uses goes to the new core only after the user ticks that this is wanted (the key inside a settings archive or an
+RSA package cannot be read beforehand, so there it only warns). A new core's
 install or a move offers to turn off the server's password login (ticked by default) — behind
 a password login it first puts this terminal's key on the server and checks it, and server
 commands then log in with that key. A core on a Linux server (a

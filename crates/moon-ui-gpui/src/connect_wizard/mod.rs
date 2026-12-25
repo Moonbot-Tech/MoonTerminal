@@ -144,6 +144,9 @@ pub(crate) struct ConnectWizardView {
     rsa_bundle: Entity<MoonTextAreaState>,
     /// Binance's RSA keys instead of a key pair.
     rsa: bool,
+    /// The cores whose API key the user agreed to give the new core as well, as the keys step
+    /// names them: another key, of another core, is asked about again.
+    same_key_ok: Option<String>,
     /// The keys form is open again over a core that refused its keys.
     fixing_keys: bool,
     /// "Real trading" was clicked once and waits for its confirmation.
@@ -212,6 +215,7 @@ impl ConnectWizardView {
             api_secret: input(true, window, cx),
             rsa_bundle: cx.new(|cx| MoonTextAreaState::new(window, cx).multi_line(true).rows(4)),
             rsa: false,
+            same_key_ok: None,
             fixing_keys: false,
             real_confirm: false,
             by_key,
@@ -405,8 +409,8 @@ impl ConnectWizardView {
         cx.notify();
     }
 
-    /// Back to the start screen, dropping an install that is over. From the move branch it is
-    /// always the start screen: a running install is one choice away there.
+    /// Back to the start screen, dropping an install that is over or not begun. From the move
+    /// branch it is always the start screen: a running install is one choice away there.
     fn back_to_start(&mut self, cx: &mut Context<Self>) {
         self.error = None;
         self.ai_forget(cx);
@@ -432,7 +436,8 @@ impl ConnectWizardView {
             .read(cx)
             .core_new
             .as_ref()
-            .filter(|job| job.phase.ended())
+            // A checked server has nothing on it yet: turning back there drops the job as well.
+            .filter(|job| job.phase.ended() || matches!(job.phase, NewPhase::Checked { .. }))
             .map(|job| (matches!(job.phase, NewPhase::Done) && !job.local, job.demo));
         if let Some((done_on_server, demo)) = ended {
             // The tick follows what a finished install ended as: one that went on to the user's
@@ -457,6 +462,7 @@ impl ConnectWizardView {
             Ok(target) => {
                 self.error = None;
                 self.server.fingerprint_ok = false;
+                self.same_key_ok = None;
                 // The login-only branch shares this probe and installs nothing.
                 let demo = self.demo && self.branch == Some(Branch::NewCore);
                 // The job speaks for the install from here on, the rail included: it carries the

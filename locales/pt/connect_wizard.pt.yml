@@ -139,6 +139,14 @@ connect_wizard.check.static_ipv4_note: "O servidor mantém o seu endereço mesmo
 connect_wizard.check.outside: "O acesso externo é verificado após a instalação, com o terminal conectando. O firewall do provedor não é visível daqui."
 connect_wizard.check.install: "Instalar o núcleo"
 
+# Cores already running on the server a new one goes to, and their exchange API key.
+connect_wizard.running.title: "Neste servidor já funcionam núcleos do Moonbot: %{cores}"
+connect_wizard.running.beside: "O novo fica ao lado deles. Para conectar um deles, volte e escolha «Conectar um núcleo em execução»."
+connect_wizard.running.keys_unread: "Não dá para saber de antemão se a chave da corretora do novo núcleo é a mesma que %{cores} usa. Se for, os dois núcleos vão colocar ordens na mesma conta, e parar um não para o outro."
+connect_wizard.running.same_key: "Um núcleo deste servidor já usa esta chave de API: %{cores}. Os dois vão colocar ordens na mesma conta, e parar um não para o outro."
+connect_wizard.running.same_key_ok: "Conectar com a mesma chave"
+connect_wizard.running.same_key_need: "Esta chave de API já está em uso no servidor: marque que você quer um segundo núcleo com ela."
+
 # --- The user agreement ---
 connect_wizard.eula.accept: "Aceito o acordo de usuário do Moonbot"
 connect_wizard.eula.read: "ler"

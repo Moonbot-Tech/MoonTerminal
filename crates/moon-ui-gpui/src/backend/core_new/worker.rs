@@ -5,6 +5,7 @@ use std::net::Ipv4Addr;
 use std::sync::mpsc;
 
 use moon_core::diagnostics::CORE_MOVE_TARGET;
+use moon_remote::core_cmds::{self, RunningCore};
 use moon_remote::core_move;
 use moon_remote::core_new::{self, ApiKeys, Channel, CoreState, CoreStatus, Mb};
 use moon_remote::key_only::{self, Closed};
@@ -169,7 +170,7 @@ pub(super) fn run(
         let _ = tx.send(event);
     };
     match check(&form, &send) {
-        Ok(found) => send(Event::Checked(found)),
+        Ok((found, running)) => send(Event::Checked(found, running)),
         Err(e) => {
             send(Event::Failed(check_failure(&e, &form.first)));
             return;
@@ -292,16 +293,18 @@ fn pin_address(
     Ok((conn, privilege))
 }
 
-/// Log in and check that the server can run the core on its port.
+/// Log in, check that the server can run the core on its port and list the cores already running
+/// there.
 fn check(
     form: &NewForm,
     send: &dyn Fn(Event),
-) -> anyhow::Result<moon_remote::core_move::ServerCheck> {
+) -> anyhow::Result<(core_move::ServerCheck, Vec<RunningCore>)> {
     let (conn, privilege) = login(form)?;
     send(Event::Line(
         t!("connect_wizard.line.logged_in", user = conn.user()).to_string(),
     ));
-    core_move::check(&conn, &privilege, form.proto_port, &mut |_| {})
+    let found = core_move::check(&conn, &privilege, form.proto_port, &mut |_| {})?;
+    Ok((found, core_cmds::running_cores(&conn, &privilege)?))
 }
 
 /// Install the package and the service, start the core, wait out its initialization and read its

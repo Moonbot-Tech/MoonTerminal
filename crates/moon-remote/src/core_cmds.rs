@@ -237,6 +237,68 @@ pub fn running_instances(conn: &Conn, privilege: &Privilege) -> anyhow::Result<V
     Ok(dirs)
 }
 
+/// A MoonBot core whose service runs on a server, with the exchange account it is set up for.
+///
+/// No `Debug` on purpose: it holds the core's exchange API key, which no log may carry.
+pub struct RunningCore {
+    /// Its working directory.
+    pub dir: String,
+    /// The name of its exchange, empty when the core did not say.
+    pub exchange: String,
+    /// The public API key of that exchange: empty when the core has no keys, `None` when it did
+    /// not answer or is a build that does not report the key.
+    api_key: Option<String>,
+}
+
+impl RunningCore {
+    /// Read the core in `dir` from its `--status` reply, `None` when it gave none.
+    fn from_status(dir: String, status: Option<&serde_json::Value>) -> Self {
+        let text = |name| Some(status?.get(name)?.as_str()?.trim().to_owned());
+        let has_keys = status.and_then(|s| s.get("has_api_keys")?.as_bool());
+        Self {
+            dir,
+            exchange: text("exchange_name").unwrap_or_default(),
+            api_key: match has_keys {
+                Some(false) => Some(String::new()),
+                _ => text("api_key"),
+            },
+        }
+    }
+
+    /// Whether this core uses exchange API key `key`; `None` when that cannot be told, because
+    /// the core does not report its own or `key` itself is not known.
+    pub fn uses_key(&self, key: Option<&str>) -> Option<bool> {
+        match (self.api_key.as_deref(), key) {
+            (Some(""), _) => Some(false),
+            // A wallet address, Hyperliquid's API key, is the same one in either case.
+            (Some(own), Some(key)) => Some(own.eq_ignore_ascii_case(key.trim())),
+            _ => None,
+        }
+    }
+}
+
+/// The cores [`running_instances`] finds, each asked for its `--status`. A core that does not
+/// answer is listed all the same.
+pub fn running_cores(conn: &Conn, privilege: &Privilege) -> anyhow::Result<Vec<RunningCore>> {
+    let dirs = running_instances(conn, privilege)?;
+    let ask = |dir: String| {
+        // Not `CoreStatus`: that one is logged, so it leaves the API key out.
+        let status = crate::core_new::mb_within(
+            conn,
+            privilege,
+            &dir,
+            &["--status"],
+            &[],
+            crate::core_new::STATUS_TIMEOUT,
+        );
+        if let Err(e) = &status {
+            log::info!("the core in {dir} did not give its status: {e:#}");
+        }
+        RunningCore::from_status(dir, status.as_ref().ok())
+    };
+    Ok(dirs.into_iter().map(ask).collect())
+}
+
 /// Read the core's existing MoonProto connection key without exposing an unreadable reply in errors.
 pub fn moonproto_key(
     conn: &Conn,
