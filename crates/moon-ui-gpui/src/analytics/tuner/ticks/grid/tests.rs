@@ -219,3 +219,23 @@ fn polish_current_heading_fits_every_locale(cx: &mut gpui::TestAppContext) {
         );
     }
 }
+
+/// Narrowing the cell, or fitting the label by a larger font than the button draws, would cut the
+/// very words a trader picks between: "Trade" read as "T…".
+#[gpui::test]
+fn short_choices_stand_whole_in_the_variant_cell(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        moon_ui::MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(
+                moon_core::config::UiThemeMode::Light,
+                1.0,
+            ),
+            cx,
+        );
+        for value in ["YES", "NO", "Trade", "ASK", "BID"] {
+            assert_eq!(super::choice_label(value, cx), format!("{value} ▾"));
+        }
+        let long = super::choice_label("Last30mDelta", cx);
+        assert!(long.starts_with("Last") && long.ends_with("… ▾"), "{long}");
+    });
+}
