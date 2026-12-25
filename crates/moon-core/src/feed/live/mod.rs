@@ -472,7 +472,7 @@ pub(super) fn run(
     // strat_db: per-kind defaults for dump normalization, a 30-second timestamp heuristic for
     // `origin=local`, and the flag for the first set published by this run, whose origins can
     // predate the run. Recent remote changes can look local, delayed local echoes can look remote,
-    // and an internal reconnect does not reset the first-set flag.
+    // and an internal reconnect does not reset the first-set flag; a restarted core does.
     let mut strat_schema_defaults: std::collections::HashMap<
         u8,
         Vec<(String, moonproto::FieldValue)>,
@@ -1046,6 +1046,14 @@ pub(super) fn run(
                     whitelist_watch = compact_expand::WhitelistWatch::default();
                     turnover_armed = false;
                     account_reconciliation = AccountReconciliation::new(Instant::now());
+                    // The new process brings its own schema, and the retained strategies are
+                    // archived again under it: a first set, not outside edits. A delivery still in
+                    // flight counts as made. Waiting for its ack would clear the flag, and sending
+                    // that set again would spend the flag before the new schema arrives.
+                    strat_db_initial = true;
+                    if let Some((generation, _)) = pending_strat_db_delivery.take() {
+                        last_strat_db_generation = Some(generation);
+                    }
                     ConnStatus::Stage("server restart…".into())
                 }
                 LifecycleEvent::MarketChanged { previous, current } => {
