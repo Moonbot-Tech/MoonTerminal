@@ -55,6 +55,8 @@ assets.balances_cores_n: "ядер: %{n}"
 assets.balances_tip_free: "Вільно"
 assets.balances_tip_idle: "Поза торгівлею"
 assets.balances_tip_shared: "%{cores} — спільний рахунок %{brand}, враховано один раз"
+# An account whose cores report a wallet per currency (Binance futures, Single-Asset mode).
+assets.balances_tip_shared_currency: "%{cores} — гаманець %{currency} на спільному рахунку %{brand}, враховано один раз"
 assets.balances_tip_shared_unknown: "%{cores} — спільний біржовий рахунок, враховано один раз"
 assets.balances_tip_idle_as_of: "Поза торгівлею: дані на %{t}"
 assets.balances_tip_idle_withheld: "Поза торгівлею: оцінка недоступна (вимкнених, недоступних або нерозпізнаних ядер: %{n})"

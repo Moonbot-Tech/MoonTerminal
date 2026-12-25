@@ -14,7 +14,7 @@ use super::*;
 use moon_core::config::TotalMode;
 use moon_core::session::BalanceState;
 use moon_core::session::balances::{
-    AccountAggregate, BalanceFigures, FoldedGroup, TotalMember, aggregate_accounts,
+    AccountAggregate, AccountReading, FoldedGroup, TotalMember, aggregate_accounts,
 };
 use moon_core::venue::{AccountMergeKey, Brand};
 use moon_ui::{MoonText, MoonTooltip};
@@ -32,10 +32,13 @@ pub(super) struct CoreAgg {
     pub(super) name: String,
     /// Free balance in USDT (`global.free_usdt`).
     pub(super) free: f64,
-    /// Total balance in USDT (`global.total_usdt`, includes unrealized PnL).
+    /// Total balance in USDT (`global.total_usdt`).
     pub(super) total: f64,
     /// Store-owned trust classification for `free` and `total`.
     pub(super) state: BalanceState,
+    /// What the footer total counts for this core. Its row shows the trading balance above; the
+    /// two differ on an account whose core reports its wallet ([`moon_core::feed::AccountWallet`]).
+    pub(super) reading: AccountReading,
     /// Which exchange account and wallet this balance is, or `None` when unknown.
     pub(super) merge: Option<AccountMergeKey>,
     /// How this core counts toward the footer total (persisted per core).
@@ -48,7 +51,9 @@ struct ScopeTotals {
     free: f64,
     /// Sum of usable total balances in scope.
     total: f64,
-    /// Cores with no snapshot yet — excluded from the sum. Transient: it clears on its own.
+    /// Wallets with no reading yet — excluded from the sum. A core without a snapshot, which
+    /// clears on its own, or an offline one whose snapshot predates a change of the account's
+    /// Multi-Assets mode, which clears when it reconnects.
     awaiting: usize,
     /// Cores with a snapshot but no valid valuation — excluded from the sum. A later snapshot
     /// must supply complete pricing, so this is reported separately from `awaiting`.
@@ -203,11 +208,7 @@ fn scope_totals(aggs: &[CoreAgg], sel: &HashSet<CoreId>) -> ScopeTotals {
         .filter(|a| in_scope(sel, a.id))
         .map(|a| TotalMember {
             name: a.name.clone(),
-            figures: BalanceFigures {
-                state: a.state,
-                free: a.free,
-                total: a.total,
-            },
+            reading: a.reading.clone(),
             merge: a.merge.clone(),
             mode: a.mode,
         })
@@ -340,7 +341,7 @@ pub(super) struct IdleNote {
 ///
 /// The "not traded" row names the money the core list marks ([`super::idle`]): it sits in wallets
 /// no core trades from, so no core reports it and it is not part of the total — the same total the
-/// shell header and the Telegram bot show. It is never added to "Total", in this row or in a sum
+/// Telegram Mini App shows. It is never added to "Total", in this row or in a sum
 /// beside it: the total follows the live balance feed while this figure is a wallet snapshot, and
 /// right after a transfer the total already holds the moved money and the snapshot still does. A
 /// note says how old the snapshot is.
@@ -413,14 +414,23 @@ fn summary_tip(t: &ScopeTotals, marker_facts: &[String], idle: &IdleNote) -> Sum
             let mut cores = vec![group.kept.as_str()];
             cores.extend(group.folded.iter().map(String::as_str));
             let cores = cores.join(" + ");
-            match group.brand {
-                Some(brand) => t!(
+            match (group.brand, &group.currency) {
+                // The account holds other wallets, counted beside this one or not in scope, so
+                // the line names the wallet: "the account, once" would deny them.
+                (Some(brand), Some(currency)) => t!(
+                    "assets.balances_tip_shared_currency",
+                    cores = cores,
+                    brand = brand.display(),
+                    currency = currency
+                )
+                .to_string(),
+                (Some(brand), None) => t!(
                     "assets.balances_tip_shared",
                     cores = cores,
                     brand = brand.display()
                 )
                 .to_string(),
-                None => t!("assets.balances_tip_shared_unknown", cores = cores).to_string(),
+                (None, _) => t!("assets.balances_tip_shared_unknown", cores = cores).to_string(),
             }
         })
         .collect();

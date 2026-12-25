@@ -4,6 +4,7 @@ use super::{
     CoreAgg, DASH, IdleNote, SummaryTip, agg_text, facts, in_scope, is_complete, money_or_dash,
     scope_amount_text, scope_totals, summary_tip,
 };
+use moon_core::session::balances::{AccountReading, BalanceFigures, ReportedWallet};
 use moon_core::session::{BalanceState, CoreId};
 use std::collections::HashSet;
 
@@ -35,6 +36,10 @@ fn agg(id: CoreId, free: f64, total: f64, state: BalanceState) -> CoreAgg {
         free,
         total,
         state,
+        reading: AccountReading {
+            figures: BalanceFigures { state, free, total },
+            ..AccountReading::default()
+        },
         merge: None,
         mode: Default::default(),
     }
@@ -302,6 +307,7 @@ fn the_row_counts_cores_the_fold_puts_in_no_bucket() {
     let three = format!("· {}", rust_i18n::t!("assets.balances_cores_n", n = 3));
     let awaiting = |id| CoreAgg {
         state: BalanceState::Awaiting,
+        reading: AccountReading::default(),
         ..on_account(id, 0.0, Brand::Bybit, TotalMode::Auto)
     };
     // One core of the shared account reports, its sibling has no snapshot yet.
@@ -375,6 +381,60 @@ fn two_cores_on_one_account_are_one_account_in_the_footer() {
         !tip.contains(rust_i18n::t!("assets.balances_folded_hl_caveat").as_ref()),
         "a non-Hyperliquid fold carries no Hyperliquid caveat"
     );
+}
+
+/// A Binance futures core on uid 777 whose row shows 6$ of trading balance and whose account
+/// `wallet` holds `total`.
+fn on_binance(id: CoreId, total: f64, wallet: ReportedWallet, currency: &str) -> CoreAgg {
+    CoreAgg {
+        merge: moon_core::venue::merge_key(
+            Some(moon_core::venue::Venue {
+                brand: moon_core::venue::Brand::Binance,
+                kind: moon_core::venue::MarketKind::Futures,
+            }),
+            moon_core::account::AccountIdentity::from_auth("", "", 777),
+        ),
+        reading: AccountReading {
+            figures: BalanceFigures {
+                state: BalanceState::Live,
+                free: total,
+                total,
+            },
+            wallet,
+            currency: currency.to_string(),
+        },
+        ..agg(id, 6.0, 6.0, BalanceState::Live)
+    }
+}
+
+/// Breakage: #1429 in the footer — the total summing the rows' trading balance instead of the
+/// account's wallets, or the shared-account line calling one currency's wallet the whole account
+/// while the other wallet is counted beside it.
+#[test]
+fn the_footer_counts_reported_wallets_and_names_the_shared_one() {
+    let _locale = crate::test_locale::force("en");
+    use ReportedWallet::{Currency, SharedUsd};
+    let single = vec![
+        on_binance(1, 100.0, Currency, "USDT"),
+        on_binance(2, 40.0, Currency, "USDC"),
+        on_binance(3, 100.0, Currency, "USDT"),
+    ];
+    let t = scope_totals(&single, &HashSet::new());
+    assert_eq!(t.total, 140.0);
+    let tip = tooltip(&t);
+    let line = "core-1 + core-3 — USDT wallet of a shared Binance account, counted once";
+    assert!(tip.contains(line), "{tip:?}");
+    assert!(!tip.contains("core-2"), "the USDC core is not folded");
+    assert_eq!(agg_text(Some(&single[0])), agg_text(Some(&single[1])));
+
+    let multi = vec![
+        on_binance(1, 150.0, SharedUsd, "USDT"),
+        on_binance(2, 150.0, SharedUsd, "USDC"),
+    ];
+    let t = scope_totals(&multi, &HashSet::new());
+    assert_eq!(t.total, 150.0);
+    let line = "core-1 + core-2 — shared Binance account, counted once";
+    assert!(tooltip(&t).contains(line));
 }
 
 /// Breakage: `summary_tip` dropping the excluded list or `facts` the excluded count — a core

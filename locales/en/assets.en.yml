@@ -55,6 +55,8 @@ assets.balances_cores_n: "cores: %{n}"
 assets.balances_tip_free: "Free"
 assets.balances_tip_idle: "Not traded"
 assets.balances_tip_shared: "%{cores} — shared %{brand} account, counted once"
+# An account whose cores report a wallet per currency (Binance futures, Single-Asset mode).
+assets.balances_tip_shared_currency: "%{cores} — %{currency} wallet of a shared %{brand} account, counted once"
 assets.balances_tip_shared_unknown: "%{cores} — shared exchange account, counted once"
 assets.balances_tip_idle_as_of: "Not traded: as of %{t}"
 assets.balances_tip_idle_withheld: "Not traded: assessment withheld (disabled, disconnected or unidentified cores: %{n})"

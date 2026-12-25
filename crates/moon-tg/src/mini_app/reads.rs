@@ -12,7 +12,7 @@ use moon_core::db::CoreNames;
 use moon_core::feed::{
     AssetsSnapshot, ConnStatus, CoreSysStatus, TransferAssetsSnapshot, fault_keys,
 };
-use moon_core::session::balances::{BalanceFigures, aggregate_account_figures};
+use moon_core::session::balances::{AccountReading, BalanceFigures, aggregate_account_figures};
 use moon_core::session::core_order::{CoreOrder, exchange_sections};
 use moon_core::session::store::CoreData;
 use moon_core::session::{BalanceState, CoreRunState};
@@ -593,8 +593,9 @@ pub(super) fn core_list_version(core: &CoreData) -> Option<String> {
 /// Core status and balances in canonical order. Only the owner follows pending cancellations.
 ///
 /// The grand total and each exchange section use [`aggregate_account_figures`] over those same
-/// cores, so a stale figure counts and an awaiting or unpriced one does not. `total_text` is
-/// empty when nothing was counted.
+/// cores, so a stale figure counts and an awaiting or unpriced one does not. They add up the
+/// exchange wallets the cores report ([`CoreData::account_reading`]), while a core's own row
+/// keeps its trading balance. `total_text` is empty when nothing was counted.
 pub(super) fn mini_cores(host: &dyn TgHost, chat_id: i64) -> Result<CoresDto, MiniAppApiError> {
     let access = mini_access(host, chat_id).ok_or(MiniAppApiError::Rejected)?;
     let can_control = matches!(access, TelegramReportAccess::Owner);
@@ -602,7 +603,7 @@ pub(super) fn mini_cores(host: &dyn TgHost, chat_id: i64) -> Result<CoresDto, Mi
     let store = host.session().store();
     let venues = host.session().core_venues();
     let mut cores = Vec::with_capacity(listed.len());
-    let mut figures = Vec::with_capacity(listed.len());
+    let mut account_rows = Vec::with_capacity(listed.len());
     for (id, name, exchange) in &listed {
         let data = store.core(*id);
         let run = data.map(CoreRunState::from_core).unwrap_or_default();
@@ -658,10 +659,12 @@ pub(super) fn mini_cores(host: &dyn TgHost, chat_id: i64) -> Result<CoresDto, Mi
             balance: core_balance_figure(reading),
             coins,
         });
-        figures.push((*id, name.clone(), reading));
+        let counted: AccountReading = data.map(CoreData::account_reading).unwrap_or_default();
+        account_rows.push((*id, name.clone(), counted));
     }
     // Folds cores sharing one exchange account, exactly as the Assets footer does.
-    let grand = aggregate_account_figures(host.session(), &host.config().servers, &figures).sum;
+    let grand =
+        aggregate_account_figures(host.session(), &host.config().servers, &account_rows).sum;
     let mut per_exchange = Vec::new();
     for (venue, members) in exchange_sections(
         listed
@@ -671,7 +674,7 @@ pub(super) fn mini_cores(host: &dyn TgHost, chat_id: i64) -> Result<CoresDto, Mi
     ) {
         let rows: Vec<_> = members
             .iter()
-            .map(|&index| figures[index].clone())
+            .map(|&index| account_rows[index].clone())
             .collect();
         let summed = aggregate_account_figures(host.session(), &host.config().servers, &rows).sum;
         per_exchange.push(ExchangeBalanceDto {

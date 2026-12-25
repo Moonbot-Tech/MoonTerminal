@@ -1,6 +1,6 @@
 //! Wallet, balance and license snapshot types.
 
-use crate::venue::Brand;
+use crate::venue::{AccountMergeKey, Brand};
 
 #[cfg(test)]
 mod tests;
@@ -150,6 +150,38 @@ pub struct AssetRow {
     pub pnl_live: bool,
 }
 
+/// Which wallet of its exchange account a core trades from, and what that wallet holds, as the
+/// core itself reports it (moonproto `AccountTotals`, MoonBot 7.77 A2 and newer).
+///
+/// Only account totals read it. A Binance USD-M core on a Multi-Assets account trades from a
+/// credit balance (BNFCR) that is not the money on the account, so an order is sized and a core's
+/// own balance is shown from the trading fields of [`GlobalBalanceRow`], never from here.
+///
+/// A figure is `NaN` while it has no USD value (no rate for the core's base currency).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum AccountWallet {
+    /// Not reported: an older core, or a venue other than Binance USD-M. Totals read the trading
+    /// figures, and nothing says which money they are.
+    #[default]
+    Unknown,
+    /// Single-Asset account: the wallet of the core's base currency, counted once per account and
+    /// currency.
+    Currency {
+        /// Available balance in USDT.
+        free_usdt: f64,
+        /// Wallet balance in USDT; zero is a real balance, never replaced by the available one.
+        total_usdt: f64,
+    },
+    /// Multi-Assets account: one wallet behind the USDT and the USDC cores, counted once per
+    /// account.
+    SharedUsd {
+        /// Available balance in USD, as the core supplied it.
+        free_usdt: f64,
+        /// Wallet balance in USD without unrealized PnL, as the core supplied it.
+        total_usdt: f64,
+    },
+}
+
 /// Core account totals from `GlobalBalance`, decoupled from moonproto.
 #[derive(Debug, Clone, Default)]
 pub struct GlobalBalanceRow {
@@ -187,6 +219,9 @@ pub struct GlobalBalanceRow {
     /// this can be `true` even though `pnl_usdt` is not valued. Consumers of PnL must establish
     /// their own pricing validity rather than use this flag.
     pub usd_rate_known: bool,
+    /// The wallet an ACCOUNT total counts for this core, from the same reading as the fields
+    /// above. Everything about the core alone (its row, the header, order sizing) reads those.
+    pub wallet: AccountWallet,
 }
 
 /// Core assets snapshot for the Assets window, decoupled from moonproto.
@@ -194,6 +229,10 @@ pub struct GlobalBalanceRow {
 pub struct AssetsSnapshot {
     pub rows: Vec<AssetRow>,
     pub global: GlobalBalanceRow,
+    /// Exchange account the balances were read on (`venue::merge_key`), `None` while the core has
+    /// not stated it. Kept with the figures because the session forgets the account the moment
+    /// its connection ends, while these figures stay in every total.
+    pub account: Option<AccountMergeKey>,
     /// Whether the core trades futures, including CoinM, according to the FUTURES bit in
     /// BaseCheck `exchange_type_mask`. For futures cores, the assets table shows only open
     /// positions because balances there are quote or margin currencies rather than purchased

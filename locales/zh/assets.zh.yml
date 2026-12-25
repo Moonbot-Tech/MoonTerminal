@@ -55,6 +55,8 @@ assets.balances_cores_n: "内核：%{n}"
 assets.balances_tip_free: "可用"
 assets.balances_tip_idle: "未交易"
 assets.balances_tip_shared: "%{cores} — 共享 %{brand} 账户，仅计一次"
+# An account whose cores report a wallet per currency (Binance futures, Single-Asset mode).
+assets.balances_tip_shared_currency: "%{cores} — 共享 %{brand} 账户的 %{currency} 钱包，仅计一次"
 assets.balances_tip_shared_unknown: "%{cores} — 共享交易所账户，仅计一次"
 assets.balances_tip_idle_as_of: "未交易：数据时间 %{t}"
 assets.balances_tip_idle_withheld: "未交易：暂不评估（已禁用、未连接或未识别的内核：%{n}）"

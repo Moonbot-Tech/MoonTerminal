@@ -55,6 +55,8 @@ assets.balances_cores_n: "core: %{n}"
 assets.balances_tip_free: "Khả dụng"
 assets.balances_tip_idle: "Không giao dịch"
 assets.balances_tip_shared: "%{cores} — tài khoản %{brand} chung, chỉ tính một lần"
+# An account whose cores report a wallet per currency (Binance futures, Single-Asset mode).
+assets.balances_tip_shared_currency: "%{cores} — ví %{currency} của tài khoản %{brand} chung, chỉ tính một lần"
 assets.balances_tip_shared_unknown: "%{cores} — tài khoản sàn chung, chỉ tính một lần"
 assets.balances_tip_idle_as_of: "Không giao dịch: dữ liệu lúc %{t}"
 assets.balances_tip_idle_withheld: "Không giao dịch: chưa thể đánh giá (số core bị tắt, mất kết nối hoặc chưa nhận diện: %{n})"

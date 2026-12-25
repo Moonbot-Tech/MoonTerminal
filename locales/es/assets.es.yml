@@ -55,6 +55,8 @@ assets.balances_cores_n: "núcleos: %{n}"
 assets.balances_tip_free: "Libre"
 assets.balances_tip_idle: "Sin operar"
 assets.balances_tip_shared: "%{cores} — cuenta compartida de %{brand}, contada una vez"
+# An account whose cores report a wallet per currency (Binance futures, Single-Asset mode).
+assets.balances_tip_shared_currency: "%{cores} — cartera %{currency} de una cuenta compartida de %{brand}, contada una vez"
 assets.balances_tip_shared_unknown: "%{cores} — cuenta compartida del exchange, contada una vez"
 assets.balances_tip_idle_as_of: "Sin operar: actualizado %{t}"
 assets.balances_tip_idle_withheld: "Sin operar: evaluación no disponible (núcleos desactivados, desconectados o sin identificar: %{n})"

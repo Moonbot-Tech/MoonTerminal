@@ -254,8 +254,9 @@ fn a_keyless_network_still_honors_the_configured_transport() {
 /// free funds stale until an unrelated event arrives after the five-second background interval.
 #[test]
 fn balance_events_bypass_the_background_assets_throttle() {
+    // Zero updated markets on purpose: a change of the account totals alone arrives this way.
     let balance = Event::Balance(BalanceEvent::IncrementalApplied {
-        count: 1,
+        count: 0,
         #[cfg(feature = "moonproto-diagnostics")]
         epoch: 1,
         global_changed: true,

@@ -23,7 +23,14 @@ fn quote_balance(
         base_currency_name: Some("USDT".into()),
         ..Default::default()
     };
-    build_assets(&MarketsState::new(), Default::default(), &balances, &info).global
+    build_assets(
+        &MarketsState::new(),
+        Default::default(),
+        &balances,
+        &info,
+        None,
+    )
+    .global
 }
 
 /// Placing a spot buy order moves funds out of the free balance without reducing the total.
@@ -194,3 +201,6 @@ fn linear_sizes_pass_through_and_unpriced_inverse_sizes_are_unpriced() {
     assert!(contracts_to_coins(10.0, Some(10.0), 0.0).is_nan());
     assert_eq!(contracts_to_coins(0.0, Some(10.0), 0.0), 0.0);
 }
+
+/// Reported account wallets, from moonproto state to the total both surfaces show.
+mod account_wallets;

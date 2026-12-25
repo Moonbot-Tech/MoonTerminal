@@ -25,7 +25,8 @@ pub struct BalanceFigures {
     pub state: BalanceState,
     /// Free balance in USDT.
     pub free: f64,
-    /// Total balance in USDT, including unrealized PnL.
+    /// Total balance in USDT. It includes unrealized PnL, except in a wallet a Multi-Assets core
+    /// reports ([`ReportedWallet::SharedUsd`]).
     pub total: f64,
 }
 
@@ -36,6 +37,50 @@ impl BalanceFigures {
     /// never shown by one and dropped by another.
     pub fn usable(&self) -> bool {
         self.state.has_value() && self.free.is_finite() && self.total.is_finite()
+    }
+}
+
+/// Which wallet of its exchange account a core says its balance is.
+///
+/// Ordered by how much of the account the report settles, so the widest of several is their `max`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReportedWallet {
+    /// The core did not say: an older core, or a venue that never does.
+    #[default]
+    Unknown,
+    /// Single-Asset: the wallet of the core's base currency.
+    Currency,
+    /// Multi-Assets: the one wallet behind every core of the account.
+    SharedUsd,
+}
+
+/// One core's balance as an account total reads it ([`CoreData::account_reading`]).
+///
+/// Not always the balance shown for the core itself: see [`crate::feed::AccountWallet`].
+///
+/// [`CoreData::account_reading`]: super::store::CoreData::account_reading
+#[derive(Clone, Debug)]
+pub struct AccountReading {
+    /// Free and total of `wallet`, with their trust state.
+    pub figures: BalanceFigures,
+    /// Which wallet the figures are.
+    pub wallet: ReportedWallet,
+    /// The core's base currency, upper-case; empty before the first snapshot.
+    pub currency: String,
+}
+
+impl Default for AccountReading {
+    /// A core with no snapshot: nothing to count, and still awaited.
+    fn default() -> Self {
+        Self {
+            figures: BalanceFigures {
+                state: BalanceState::Awaiting,
+                free: 0.0,
+                total: 0.0,
+            },
+            wallet: ReportedWallet::Unknown,
+            currency: String::new(),
+        }
     }
 }
 
@@ -110,7 +155,7 @@ pub(crate) fn aggregate_balance_figures(rows: &[BalanceFigures]) -> BalanceAggre
     }
 }
 
-/// A total with cores sharing one exchange account counted once.
+/// A total with every exchange wallet counted once, however many cores share it.
 pub struct AccountAggregate {
     /// The sum over the folded rows.
     pub sum: BalanceAggregate,
@@ -132,7 +177,7 @@ pub fn aggregate_accounts(members: &[TotalMember]) -> AccountAggregate {
     }
 }
 
-/// Sum per-core figures, counting cores that share one exchange account once.
+/// Sum per-core figures, counting each exchange wallet once (`fold`).
 ///
 /// Looks up each core's total setting in `servers` and its account key in `session`, as the
 /// Assets footer does.
@@ -140,20 +185,20 @@ pub fn aggregate_accounts(members: &[TotalMember]) -> AccountAggregate {
 /// Args:
 ///     session: Session holding the cores' venues and account identities.
 ///     servers: Configured cores, holding each one's persisted total setting.
-///     rows: `(core, display name, figures)` already limited to the caller's scope.
+///     rows: `(core, display name, reading)` already limited to the caller's scope.
 ///
 /// Returns:
 ///     The folded sum, the folds made and the user exclusions.
 pub fn aggregate_account_figures(
     session: &SessionManager,
     servers: &[ServerConfig],
-    rows: &[(CoreId, String, BalanceFigures)],
+    rows: &[(CoreId, String, AccountReading)],
 ) -> AccountAggregate {
     let members: Vec<TotalMember> = rows
         .iter()
-        .map(|(id, name, figures)| TotalMember {
+        .map(|(id, name, reading)| TotalMember {
             name: name.clone(),
-            figures: *figures,
+            reading: reading.clone(),
             merge: session.account_merge_key(*id),
             mode: core_total_mode(servers, *id),
         })
