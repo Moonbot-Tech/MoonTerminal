@@ -76,6 +76,7 @@ fn hidden_badge_is_dropped_on_load_and_paste_without_touching_public_edits() {
     let current = BadgesConfig {
         entries: vec![hidden.clone(), public.clone()],
         custom_colors: vec![[31, 32, 33]],
+        ..BadgesConfig::default()
     };
 
     let loaded = current.clone().without_hidden_kinds();
@@ -86,4 +87,76 @@ fn hidden_badge_is_dropped_on_load_and_paste_without_touching_public_edits() {
     let parsed = BadgesConfig::parse_share(&shared, &current).expect("badge file parses");
     assert_eq!(parsed.entries, vec![public]);
     assert_eq!(parsed.custom_colors, current.custom_colors);
+}
+
+/// A `badges.json` as a build before MiniSpread wrote it: kinds up to 23, no `kinds_seen`.
+fn older_file() -> serde_json::Value {
+    let mut file = serde_json::to_value(BadgesConfig::default()).expect("badges serialize");
+    let fields = file.as_object_mut().expect("badges are an object");
+    fields.remove("kinds_seen");
+    fields["entries"]
+        .as_array_mut()
+        .expect("entries are an array")
+        .retain(|row| row["ordinal"] != 24);
+    file
+}
+
+/// Without the upgrade a saved file shows every MiniSpread detect as `UNK`, on the settings page
+/// there is no row to edit, and a naive "add what is missing" rewrites rows or revives deleted
+/// ones.
+#[test]
+fn older_file_gains_the_new_kind_and_keeps_every_choice() {
+    let mut file = older_file();
+    let rows = file["entries"].as_array_mut().unwrap();
+    rows.retain(|row| row["ordinal"] != 3); // the user deleted Walls
+    let spread = rows.iter_mut().find(|row| row["ordinal"] == 18).unwrap();
+    spread["code"] = "SPX".into();
+    spread["active"] = false.into();
+    let saved: Vec<BadgeEntry> = serde_json::from_value(file["entries"].clone()).unwrap();
+
+    let loaded = BadgesConfig::from_stored(&file.to_string()).unwrap();
+
+    let (last, before) = loaded.entries.split_last().unwrap();
+    assert_eq!(before, saved);
+    assert_eq!((last.ordinal, last.name.as_str()), (24, "MiniSpread"));
+    assert_eq!(loaded.code(24, false), "MSP");
+    assert_eq!(loaded.code(3, false), "UNK");
+}
+
+/// The expert "add type" button hands out 24 first on an older file, so a user may already have
+/// set MiniSpread up by hand; a second row for it would never be read.
+#[test]
+fn a_row_the_user_made_for_the_new_kind_is_kept() {
+    let mut file = older_file();
+    let own = BadgeEntry {
+        ordinal: 24,
+        name: "mine".into(),
+        code: "MNS".into(),
+        ..BadgeEntry::default()
+    };
+    let rows = file["entries"].as_array_mut().unwrap();
+    rows.push(serde_json::to_value(&own).unwrap());
+
+    let loaded = BadgesConfig::from_stored(&file.to_string()).unwrap();
+
+    let of_kind: Vec<_> = loaded.entries.iter().filter(|e| e.ordinal == 24).collect();
+    assert_eq!(of_kind, [&own]);
+}
+
+/// Dropping the mark on save, or not reading it back, would return a deleted row on every launch.
+#[test]
+fn a_deleted_new_kind_stays_deleted_after_save_and_load() {
+    let mut cfg = BadgesConfig::from_stored(&older_file().to_string()).unwrap();
+    cfg.entries.retain(|e| e.ordinal != 24);
+
+    let saved = cfg.to_share_string().unwrap();
+
+    assert_eq!(BadgesConfig::from_stored(&saved).unwrap(), cfg);
+}
+
+/// Two kinds under one code are indistinguishable on a detect card.
+#[test]
+fn default_codes_are_unique() {
+    let codes: std::collections::HashSet<_> = DEFAULTS.iter().map(|row| row.2).collect();
+    assert_eq!(codes.len(), DEFAULTS.len());
 }

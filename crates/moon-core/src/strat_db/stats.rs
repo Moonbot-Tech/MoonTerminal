@@ -12,6 +12,7 @@
 //!
 //! Call only from a background executor because this module queries the SQLite replica.
 
+use moon_strategy_ops::fields::{UNNAMED_KIND, strat_kind_name};
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::config::paths;
@@ -398,13 +399,23 @@ pub struct HeadRow {
     pub is_short: bool,
 }
 
+/// Decode a [`HEAD_COLS`] row.
+///
+/// A head written by a build that did not know its kind stores [`UNNAMED_KIND`], and the writer
+/// does not touch it until the strategy itself changes — never, for a deleted one. Such a row is
+/// named from its ordinal here.
 fn head_from_row(r: &rusqlite::Row) -> rusqlite::Result<HeadRow> {
+    let kind_ordinal = r.get::<_, i64>(4)? as u8;
+    let mut kind: String = r.get(3)?;
+    if kind == UNNAMED_KIND {
+        kind = strat_kind_name(kind_ordinal).to_string();
+    }
     Ok(HeadRow {
         core_uid: r.get::<_, i64>(0)? as u64,
         strategy_id: r.get(1)?,
         name: r.get(2)?,
-        kind: r.get(3)?,
-        kind_ordinal: r.get::<_, i64>(4)? as u8,
+        kind,
+        kind_ordinal,
         folder_path: r.get(5)?,
         is_short: r.get::<_, i64>(6)? != 0,
     })

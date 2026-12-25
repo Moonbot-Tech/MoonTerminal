@@ -377,6 +377,9 @@ pub fn hidden_kind_name(value: &str) -> bool {
     value.eq_ignore_ascii_case("ChartWall") || value.eq_ignore_ascii_case("Chart Wall")
 }
 
+/// What [`strat_kind_name`] answers for an ordinal this build has no name for.
+pub const UNNAMED_KIND: &str = "?";
+
 /// Returns the Moonbot strategy type (kind) for a `StrategyKind` ordinal.
 ///
 /// Public because `OrderRow::strat` carries the kind only as this name: a reader classifying an
@@ -408,7 +411,8 @@ pub fn strat_kind_name(ordinal: u8) -> &'static str {
         21 => "Activity",
         22 => "Alerts",
         23 => "Watcher",
-        _ => "?",
+        24 => "MiniSpread",
+        _ => UNNAMED_KIND,
     }
 }
 
@@ -428,7 +432,7 @@ pub fn signaltype_to_kind_ordinal(schema: Option<&StrategySchema>, value: &str) 
             return Some(k.ordinal());
         }
     }
-    (0u8..=23).find(|o| strat_kind_name(*o).eq_ignore_ascii_case(v))
+    (0u8..=24).find(|o| strat_kind_name(*o).eq_ignore_ascii_case(v))
 }
 
 #[cfg(test)]

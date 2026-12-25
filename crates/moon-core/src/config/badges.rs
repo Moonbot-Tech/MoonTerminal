@@ -119,11 +119,27 @@ pub struct BadgesConfig {
     pub entries: Vec<BadgeEntry>,
     /// Migration-only history retained for downgrade compatibility; live history is in CustomColors.
     pub custom_colors: Vec<[u8; 3]>,
+    /// The newest kind ordinal this file has already been offered a default row for.
+    ///
+    /// A kind MoonBot adds later has no row in a saved file; [`Self::with_new_kinds`] brings it
+    /// once and moves this forward, so a row the user then deletes stays deleted. A file without
+    /// the field predates it and knows the kinds up to [`LAST_UNSTAMPED_KIND`].
+    #[serde(default = "last_unstamped_kind")]
+    pub kinds_seen: u8,
+}
+
+/// The newest kind that shipped before [`BadgesConfig::kinds_seen`] existed (Watcher).
+const LAST_UNSTAMPED_KIND: u8 = 23;
+
+/// Serde default of [`BadgesConfig::kinds_seen`] for a file written before the field.
+fn last_unstamped_kind() -> u8 {
+    LAST_UNSTAMPED_KIND
 }
 
 /// Default public kinds: `(ordinal, name, code, dark_color, light_color)`. Colors come from
 /// the `MoonTone` families (see the badge swatch). Kept here as the single source of truth —
-/// written to `badges.json` on first launch and edited in Settings thereafter.
+/// written to `badges.json` on first launch and edited in Settings thereafter. A row added here
+/// with a higher ordinal reaches existing files by itself ([`BadgesConfig::with_new_kinds`]).
 #[rustfmt::skip]
 const DEFAULTS: &[(u8, &str, &str, u32, u32)] = &[
     // Entry / "moon" signals — Positive (green)
@@ -141,6 +157,7 @@ const DEFAULTS: &[(u8, &str, &str, u32, u32)] = &[
     // Order book / structure — Info (blue)
     (3,  "Walls",         "WAL", 0x7FC9FF, 0x126CBF),
     (18, "Spread",        "SPR", 0x7FC9FF, 0x126CBF),
+    (24, "MiniSpread",    "MSP", 0x7FC9FF, 0x126CBF),
     // Risk — Danger (red)
     (15, "Liquidations",  "LIQ", 0xFF4A4A, 0xD92D3A),
     // Indicator / derivatives — Accent
@@ -174,6 +191,7 @@ impl Default for BadgesConfig {
                 })
                 .collect(),
             custom_colors: Vec::new(),
+            kinds_seen: DEFAULTS.iter().map(|row| row.0).max().unwrap_or(0),
         }
     }
 }
@@ -186,13 +204,34 @@ impl BadgesConfig {
         self
     }
 
+    /// Add the default row of every kind newer than the file, once per kind.
+    ///
+    /// A row the user already made for such a kind is kept as it is.
+    fn with_new_kinds(mut self) -> Self {
+        let shipped = Self::default();
+        for row in shipped.entries {
+            if row.ordinal > self.kinds_seen && self.entry(row.ordinal).is_none() {
+                self.entries.push(row);
+            }
+        }
+        // `max`: a file from a newer build keeps its own, higher mark.
+        self.kinds_seen = self.kinds_seen.max(shipped.kinds_seen);
+        self
+    }
+
+    /// Parse stored or shared `badges.json` text and bring it up to this build's kinds.
+    fn from_stored(text: &str) -> serde_json::Result<Self> {
+        let parsed: Self = serde_json::from_str(text)?;
+        Ok(parsed.without_hidden_kinds().with_new_kinds())
+    }
+
     /// Reads `badges.json`. A corrupt file yields the default; a missing file creates and saves
     /// the default so the user has something to edit manually, as in `OrdersStyleSet::load`.
     pub fn load() -> Self {
         let path = paths::badges_path();
         match std::fs::read_to_string(&path) {
-            Ok(s) => match serde_json::from_str::<BadgesConfig>(&s) {
-                Ok(cfg) => cfg.without_hidden_kinds(),
+            Ok(s) => match Self::from_stored(&s) {
+                Ok(cfg) => cfg,
                 Err(e) => {
                     log::warn!("badges.json битый ({e}) — беру дефолт");
                     Self::default()
@@ -243,9 +282,9 @@ impl BadgesConfig {
     pub fn parse_share(text: &str, current: &Self) -> Option<Self> {
         let v: serde_json::Value = serde_json::from_str(text).ok()?;
         v.get("entries")?.as_array()?;
-        let mut parsed: Self = serde_json::from_str(text).ok()?;
+        let mut parsed = Self::from_stored(text).ok()?;
         parsed.custom_colors = current.custom_colors.clone();
-        Some(parsed.without_hidden_kinds())
+        Some(parsed)
     }
 
     /// Entry by ordinal (first match).
