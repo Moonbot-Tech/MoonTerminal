@@ -1209,3 +1209,29 @@ fn only_an_inverse_market_converts_contracts() {
     assert_eq!(exit_leg_conversion_price(0.0, 110.0), 110.0);
     assert_eq!(exit_leg_conversion_price(f64::NAN, 110.0), 110.0);
 }
+
+/// The three answers a core gives about its name stay apart through the projection: no such
+/// setting, no prefix, a prefix.
+///
+/// Mutation: default a missing name to an empty one. The window would then offer to edit a name on
+/// a core that ignores the request.
+#[test]
+fn a_missing_bot_name_is_not_an_empty_one() {
+    let name = |raw: serde_json::Value| {
+        let state: moonproto::state::TelegramState =
+            serde_json::from_value(raw).expect("valid state");
+        telegram_from_proto(&state).bot_name
+    };
+    assert_eq!(
+        name(serde_json::json!({ "settings_supported": true })),
+        None
+    );
+    assert_eq!(
+        name(serde_json::json!({ "bot_name": "" })),
+        Some(String::new())
+    );
+    assert_eq!(
+        name(serde_json::json!({ "bot_name": "Desk-1" })),
+        Some("Desk-1".to_string())
+    );
+}

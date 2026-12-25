@@ -39,6 +39,14 @@ pub(super) fn handle(client: &MoonClient, core: CoreId, cmd: TelegramCmd) -> Opt
                 tg.set_outgoing_bot(own_bot, token.as_deref()),
             ));
         }
+        TelegramCmd::SetBotName(name) => {
+            return Some(tracked(
+                core,
+                what,
+                ServiceAction::TelegramBotName,
+                tg.set_bot_name(&name),
+            ));
+        }
         TelegramCmd::GenerateChannelPin => {
             return Some(tracked(
                 core,

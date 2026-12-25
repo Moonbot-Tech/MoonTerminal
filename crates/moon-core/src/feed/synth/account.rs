@@ -526,6 +526,7 @@ fn telegram() -> CoreTelegramState {
             ..Default::default()
         }),
         settings_supported: true,
+        bot_name: Some("Desk-1".to_string()),
         ..Default::default()
     }
 }

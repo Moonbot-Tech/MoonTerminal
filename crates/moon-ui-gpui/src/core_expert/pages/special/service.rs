@@ -49,6 +49,7 @@ fn applied_text(action: ServiceAction) -> String {
         ServiceAction::WatchdogRemove => t!("core_expert.wd_removed").to_string(),
         ServiceAction::WatchdogCancelBuys => t!("core_expert.wd_cancel_accepted").to_string(),
         ServiceAction::TelegramOutgoingBot => t!("core_expert.remote_bot_saved").to_string(),
+        ServiceAction::TelegramBotName => t!("core_expert.remote_name_saved").to_string(),
         ServiceAction::TelegramChannelPin => t!("core_expert.remote_pin_ready").to_string(),
         ServiceAction::TelegramResetChannel => t!("core_expert.remote_channel_reset").to_string(),
     }

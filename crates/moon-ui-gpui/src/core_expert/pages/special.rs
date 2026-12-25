@@ -7,10 +7,10 @@
 //!
 //! What stays disabled, and why. The Remote block's own identity is outside the safe-share subset
 //! altogether. Its channel binding and outgoing bot — `Generate PIN code`, `Reset channel`,
-//! `My Channel`, `I have my own bot ID` and the token — are live on the core's service API instead
-//! (#1174, see [`remote`]), with buttons of their own that OK does not carry. What neither the
+//! `My Channel`, `I have my own bot ID` and the token, `This bot name` — are live on the core's
+//! service API instead (#1174, #1767, see [`remote`]), with buttons of their own that OK does not carry. What neither the
 //! snapshot nor that API carries stays dead: `Add @TMoonBot to your channel` (an action of Moonbot's
-//! own machine), `This bot name`, `Слать отчёты о сделках` with its interval selector, and the UDP
+//! own machine), `Слать отчёты о сделках` with its interval selector, and the UDP
 //! command port and password.
 //!
 //! Six more rows, in the engine and System blocks, have no field in the snapshot at all: Custom IP
@@ -198,7 +198,6 @@ pub(super) fn field_specs(
             sp.no_trades_markets_text.clone(),
             |d, t| d.special.no_trades_markets_text = t.to_string(),
         ),
-        ("exp-sp-bot-name", String::new(), DEAD_TEXT),
         ("exp-sp-profit-usd", sp.profit_abs.to_string(), |d, t| {
             if let Some(v) = stage_count(t, 0) {
                 d.special.profit_abs = v;
@@ -745,9 +744,7 @@ pub(super) fn body(
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap(design::ui_px(cx, 2.0))
-                            .child(hint(t!("core_expert.sp_this_bot_name").to_string(), p, cx))
-                            .children(field(store, "exp-sp-bot-name", false)),
+                            .children(rm.map(|rm| remote::bot_name(view, rm, p, cx))),
                     ),
             )
             .child(

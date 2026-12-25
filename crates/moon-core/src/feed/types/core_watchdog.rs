@@ -331,6 +331,8 @@ pub enum ServiceAction {
     WatchdogCancelBuys,
     /// `MoonTelegram::set_outgoing_bot` — own-bot switch and token.
     TelegramOutgoingBot,
+    /// `MoonTelegram::set_bot_name` — the message prefix and command address.
+    TelegramBotName,
     /// `MoonTelegram::generate_channel_pin`.
     TelegramChannelPin,
     /// `MoonTelegram::reset_channel`.
@@ -344,9 +346,10 @@ impl ServiceAction {
             Self::WatchdogApply | Self::WatchdogRemove | Self::WatchdogCancelBuys => {
                 ServiceDomain::Watchdog
             }
-            Self::TelegramOutgoingBot | Self::TelegramChannelPin | Self::TelegramResetChannel => {
-                ServiceDomain::Telegram
-            }
+            Self::TelegramOutgoingBot
+            | Self::TelegramBotName
+            | Self::TelegramChannelPin
+            | Self::TelegramResetChannel => ServiceDomain::Telegram,
         }
     }
 }
