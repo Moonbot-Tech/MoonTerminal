@@ -472,6 +472,33 @@ fn ci_runs_workspace_doc_tests_even_after_a_test_failure() {
     );
 }
 
+/// Breakage guarded: dropping the diagnostics pass from the `tests` job. The strategy-schema tests
+/// compile only with that feature; while no job enabled it, their build broke and nobody saw it.
+#[test]
+fn ci_runs_the_tests_behind_the_sdk_diagnostics_feature() {
+    let text = workflow_text();
+    let body = job_body(&text, TEST_JOB).expect("workspace test job");
+    let step = body
+        .split(|line| line.trim_start().starts_with("- "))
+        .find(|step| {
+            step.iter()
+                .any(|line| line.contains("--features moonproto-diagnostics"))
+        })
+        .expect("a step that enables moonproto-diagnostics");
+    assert_eq!(
+        run_command(step, "cargo nextest run").as_deref(),
+        Some(
+            "cargo nextest run -p moon-core --lib --features moonproto-diagnostics --profile ci --no-fail-fast --target x86_64-pc-windows-msvc"
+        ),
+        "the diagnostics pass must stay unfiltered"
+    );
+    assert!(
+        step.iter()
+            .any(|line| line.trim() == "if: ${{ !cancelled() }}"),
+        "the diagnostics pass must run even if the default suite failed"
+    );
+}
+
 /// Breakage guarded: demoting a gate in `.github/workflows/build.yml` — `continue-on-error:
 /// true` added to `windows` or `tests` to unblock an unrelated PR (matching what `macos-probe`
 /// legitimately carries), or a job-level `if:` that quietly skips one of them on a trigger that

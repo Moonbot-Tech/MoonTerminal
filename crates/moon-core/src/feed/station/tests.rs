@@ -7,6 +7,8 @@ use moonproto::state::{BalanceEvent, OrderEvent};
 fn account_and_order_events_do_not_reach_the_light_station() {
     let balance = Event::Balance(BalanceEvent::IncrementalApplied {
         count: 1,
+        #[cfg(feature = "moonproto-diagnostics")]
+        epoch: 1,
         global_changed: true,
     });
     assert!(!Profile::Reports.keeps(&balance));
@@ -19,6 +21,8 @@ fn account_and_order_events_do_not_reach_the_light_station() {
 fn the_mini_app_station_keeps_the_account() {
     let balance = Event::Balance(BalanceEvent::IncrementalApplied {
         count: 1,
+        #[cfg(feature = "moonproto-diagnostics")]
+        epoch: 1,
         global_changed: true,
     });
     assert!(Profile::Account.keeps(&balance));

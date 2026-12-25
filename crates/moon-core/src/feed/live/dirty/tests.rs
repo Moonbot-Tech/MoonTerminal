@@ -55,6 +55,15 @@ fn union_into(
         .or_insert(flags);
 }
 
+fn trade() -> Event {
+    Event::Trade(TradesEvent::Applied {
+        #[cfg(feature = "moonproto-diagnostics")]
+        packet_num: 1,
+        #[cfg(feature = "moonproto-diagnostics")]
+        base_time: 0.0,
+    })
+}
+
 fn sorted(dirty: Vec<MarketDirty>) -> Vec<(String, MarketDirtyFlags)> {
     let mut rows: Vec<_> = dirty
         .into_iter()
@@ -72,6 +81,10 @@ fn sorted(dirty: Vec<MarketDirty>) -> Vec<(String, MarketDirtyFlags)> {
 fn a_trade_batch_marks_wanted_markets_once_and_keeps_the_book_flag() {
     let wanted: Vec<String> = (0..50).map(|index| format!("M{index:02}")).collect();
     let book = Event::OrderBook(OrderBookEvent::Apply {
+        #[cfg(feature = "moonproto-diagnostics")]
+        market_index: 0,
+        #[cfg(feature = "moonproto-diagnostics")]
+        seq: 1,
         market_name: Some(Arc::<str>::from(wanted[0].as_str())),
         kind: OrderBookKind::Futures,
         is_full: false,
@@ -79,11 +92,11 @@ fn a_trade_batch_marks_wanted_markets_once_and_keeps_the_book_flag() {
     });
     let mut events = Vec::with_capacity(1_001);
     for _ in 0..500 {
-        events.push(Event::Trade(TradesEvent::Applied {}));
+        events.push(trade());
     }
     events.push(book);
     for _ in 0..500 {
-        events.push(Event::Trade(TradesEvent::Applied {}));
+        events.push(trade());
     }
 
     let actual = sorted(market_dirty_from_events(&events, &wanted, false).unwrap());

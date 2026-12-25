@@ -112,7 +112,8 @@ Three kinds of test, three homes. The toolchain dictates this, not taste:
   it. Blame history across the tree-wide reformat is preserved by `.git-blame-ignore-revs` —
   enable it locally with `git config blame.ignoreRevsFile .git-blame-ignore-revs`.
 - Seven CI gates, all on every PR and all meant to be green before you merge: the Windows
-  `.exe` job (~15 min), `Tests (x86_64-msvc)` running `cargo nextest run --workspace` plus the doc-tests,
+  `.exe` job (~15 min), `Tests (x86_64-msvc)` running `cargo nextest run --workspace` plus the doc-tests
+  and the moon-core units that need `--features moonproto-diagnostics`,
   `Clippy (x86_64-msvc)` running `cargo clippy --workspace --all-targets --locked -- -D warnings`,
   `Station (x86_64-linux-musl)` building `moon-station`, testing and linting it and
   `moon-ai` for Linux musl, and starting it on an emulated CPU without AVX (`.github/scripts/station-baseline-smoke.sh`),
@@ -204,7 +205,8 @@ make build | run | release | check | fmt
 - Tests: `cargo test -p moon-core` / `-p moon-report-model` / `-p moon-ui-gpui`. A single test:
   `cargo test -p <crate> <name> -- --exact --nocapture`. The full suite, fast: `make test`
   runs every test in its own process in parallel with cargo-nextest
-  (`cargo install cargo-nextest --locked`), then the doc-tests, which nextest skips.
+  (`cargo install cargo-nextest --locked`), then the doc-tests, which nextest skips,
+  then the moon-core tests that need `--features moonproto-diagnostics`.
   CI runs the whole workspace, so a crate you did not build locally still has to compile and pass.
 - The release-script tests shell out to **`jq`** (the scripts parse GitHub's JSON with it). A local
   box without it prints `[skip]` and runs the rest; under `CI` the same tests fail hard instead,

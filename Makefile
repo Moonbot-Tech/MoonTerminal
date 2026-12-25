@@ -91,9 +91,11 @@ check:
 	$(CARGO) check $(PKG) $(TARGET)
 
 # cargo-nextest runs every test in its own process. Doc-tests are a second pass: nextest skips them.
+# The third pass is for the moon-core tests that need the SDK's diagnostics feature, as in CI.
 test:
 	$(CARGO) nextest run --workspace $(TARGET)
 	$(CARGO) test --doc --workspace $(TARGET)
+	$(CARGO) nextest run -p moon-core --lib --features moonproto-diagnostics $(TARGET)
 
 fmt:
 	$(CARGO) fmt

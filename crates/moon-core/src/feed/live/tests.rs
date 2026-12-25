@@ -256,6 +256,8 @@ fn a_keyless_network_still_honors_the_configured_transport() {
 fn balance_events_bypass_the_background_assets_throttle() {
     let balance = Event::Balance(BalanceEvent::IncrementalApplied {
         count: 1,
+        #[cfg(feature = "moonproto-diagnostics")]
+        epoch: 1,
         global_changed: true,
     });
     let presentation_only = Event::Order(OrderEvent::Snapshot);
