@@ -64,13 +64,14 @@ pub(super) fn schema_selected(
     let fields = schema
         .fields
         .iter()
-        .filter(|f| kind.is_none_or(|k| f.visible_for_strategy_kind(StrategyKind::from_ordinal(k))))
+        .filter(|f| schema_view::field_is_shown(f))
+        .filter(|f| kind.is_none_or(|k| schema_view::visible_kinds(f).contains(&k)))
         .filter(|f| field_matches(&f.name, name, prefix));
     let mut answer = schema_page(fields, offset, |f| {
         json!({
             "name":f.name,"type":f.type_id.name(),"default":f.default_value.as_ref().map(value),
-            "visible_kinds":f.visible_strategy_kinds().map(|k| k.ordinal()).collect::<Vec<_>>(),
-            "static_choices":f.static_picklist,"dynamic_choices":f.dynamic_picklist.as_ref().map(|p| p.values_from_snapshots(snapshot.strategy_snapshots())),
+            "visible_kinds":schema_view::visible_kinds(f),
+            "static_choices":schema_view::static_choices(f),"dynamic_choices":f.dynamic_picklist.as_ref().map(|p| p.values_from_snapshots(snapshot.strategy_snapshots())),
             "layout":format!("{:?}",f.layout)
         })
     });
