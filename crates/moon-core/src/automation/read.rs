@@ -355,6 +355,8 @@ fn native_detect_view(row: &crate::feed::DetectRow, cursor: String) -> Option<Va
     let native = row.native?;
     let linked = native.strategy_id != 0;
     let kind = (linked && !row.strat_name.is_empty()).then_some(row.kind);
+    // Kept for compatibility: `strategy_kind_at_ingest` already names the kind. Drop it with the next
+    // format change.
     let chart_wall = kind.map(|kind| kind == moonproto::StrategyKind::CHART_WALL.ordinal());
     Some(
         json!({"cursor":cursor,"market":row.market,"receipt_at_ms":row.time_ms,
