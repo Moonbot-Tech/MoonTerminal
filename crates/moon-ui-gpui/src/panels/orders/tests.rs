@@ -323,6 +323,56 @@ fn dock_orders_shows_viewport_and_filtered_total(cx: &mut gpui::TestAppContext) 
     );
 }
 
+/// The footer text carries the visible-row count, which follows the list height. A head that
+/// wraps makes that height follow the text, and the panel repaints forever.
+#[gpui::test]
+fn dock_orders_footer_stays_one_line_in_a_narrow_dock(cx: &mut gpui::TestAppContext) {
+    use super::{
+        OrderKind,
+        render::{footer_counts, footer_head},
+    };
+    use gpui::{InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, px};
+    crate::controls::trigger_fit::probe::at_width(
+        cx,
+        220.0,
+        |_, app| {
+            let p = moon_ui::MoonPalette::active(app);
+            let row = |head: String, row_id: &'static str, head_id: &'static str, tail| {
+                crate::panels::footer_row(app)
+                    .debug_selector(move || row_id.into())
+                    .child(footer_head(head, p, app).debug_selector(move || head_id.into()))
+                    .children(crate::workspace::scope_marker::scope_footer_tail(
+                        row_id,
+                        tail,
+                        String::new(),
+                        crate::design::t_body(app),
+                        p.text_soft,
+                    ))
+            };
+            let counts = |shown| footer_counts(OrderKind::All, 684, 89, Some(shown)).0;
+            let tail = || vec!["hidden by preset".to_string()];
+            gpui::div()
+                .w(px(220.0))
+                .child(row("0".into(), "short", "short-head", Vec::new()))
+                .child(row(counts(9), "one", "one-head", Vec::new()))
+                .child(row(counts(10), "two", "two-head", Vec::new()))
+                .child(row(counts(10), "scoped", "scoped-head", tail()))
+                .into_any_element()
+        },
+        |frame| {
+            let line = frame.bounds("short").size.height;
+            for (row, head) in [
+                ("one", "one-head"),
+                ("two", "two-head"),
+                ("scoped", "scoped-head"),
+            ] {
+                assert_eq!(frame.bounds(row).size.height, line, "{row} {}", frame.at);
+                frame.assert_inside(head, row);
+            }
+        },
+    );
+}
+
 /// Borrow an owned key as the observer's inputs, field for field.
 fn inputs_of(key: &OrdersCacheKey) -> OrdersInputs<'_> {
     OrdersInputs {
