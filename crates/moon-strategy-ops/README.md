@@ -48,5 +48,6 @@ The crate documentation includes a copy between two recording cores.
 | `recording::golden` | `core`, `row`, `fields`, `spec`, `golden` | Share fixtures and check recorded wire calls with `test-support`. |
 | `snapshot` | `ClientConfig`, `StrategySet`, `Carried`, `connect`, `read_set`, `write_set`, `write_on` | Read and carry a strategy set through MoonProto or carry it over an open wire. |
 | `stamp` | `revision_stamp` | Derive the outgoing format revision. |
+| `text` | `EOL`, `one_line`, `push_strategy` | Write a strategy as MoonBot's `##Begin_Strategy` text block. |
 | `view` | `StrategyView`, `StrategyState`, `OpenEdit` | Borrow confirmed rows, acknowledged checks, and queued edits. |
 | `wire` | `StrategyWire` | Read the destination and submit commands. MoonProto's client implements the trait. |

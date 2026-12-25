@@ -1,6 +1,6 @@
 # MoonTerminal Architecture
 
-Last updated: 2026-12-08.
+Last updated: 2026-12-25.
 
 This document describes the terminal's current public architecture and deliberately omits old
 experimental migration plans.
@@ -27,7 +27,8 @@ experimental migration plans.
   Panic Sell, the per-core manual-strategy selection). The terminal calls them, its `Backend`
   through one-line delegates in `backend/manual_trading.rs`; `moon-tg` links the crate too, so the
   Mini App's Detects feed (`POST /api/detects`) admits detects with the very rule the desktop
-  panel does, on the terminal and on the station alike. It never depends on GPUI or MoonUI;
+  panel does, on the terminal and on the station alike, and the Mini App's chart trades by the same
+  manual-trading rules. It never depends on GPUI or MoonUI;
   `tests/boundary.rs` fails if it does.
 - `moon-chart` — chart math: time/price view, phase-clean default scale, pan/zoom, axes.
 - `moon-tg` — the Telegram bot and Mini App over `moon-core`'s transport: chat reports, labels,

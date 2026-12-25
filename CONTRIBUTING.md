@@ -122,7 +122,8 @@ Three kinds of test, three homes. The toolchain dictates this, not taste:
   outside them, in its own `macos-probe.yml` workflow (`continue-on-error`; `macos-probe-retry.yml`
   re-runs it when no macOS runner was acquired) — read its log, but it does not block. The Linux
   probe is diagnostic in the same way (`linux-probe.yml`): it builds the graphical terminal for
-  x86_64 Linux in a bare Ubuntu container, uploads the binary, and starts it on a virtual display
+  x86_64 Linux in a bare Ubuntu container, uploads the binary, starts it on a virtual display, and
+  runs the terminal crate's tests and the update tests on Linux
   (→ [`docs/MAC_LINUX_BUILD.md`](docs/MAC_LINUX_BUILD.md) § Linux). "Gate" is a convention here, not
   enforcement: the ruleset on `main` requires a pull request and the `alena-review` mark but none of
   these checks, so nothing stops a red merge except you reading them.
