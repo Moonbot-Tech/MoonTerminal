@@ -961,6 +961,13 @@ made them. Three calls, all of them off the UI thread:
   lists the stretches as they now stand and holds the store's cleaning off (`TradeCache::hold_cleaning`)
   for as long as it is kept: the collection made of them is saved first, the answer let go of after.
 
+Prints bring candles too (`share/fold.rs`): every five minutes that a day of an archive, or a
+terminal's own file, has whole are folded into a kind-5 candle where neither the file nor the store has
+one, as the recorder folds the live trades. So in a month of an archive's days each day has the 25
+hours before it, and only the first two are left to "Download 5m". A chart cut or saved by Moonbot brings
+none: a silence in it may be the bot's own. A day Moonbot converted from an archive names its market as
+the exchange does (`BTCUSDT`), not quote first as its other files do.
+
 What a file covers is the stretch it states, or, of a file that states none, from its first print to
 the last millisecond before its last, less any silence nobody can vouch for. The five-second buckets
 Moonbot folds old prints into are no cover. The layout of a `.bin` is in `share/bin.rs`, that of the

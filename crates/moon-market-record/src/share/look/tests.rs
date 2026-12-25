@@ -74,6 +74,29 @@ fn an_old_files_market_is_spelled_for_the_exchange() {
     assert_eq!(own("15:00000000"), "BTC-USDT-SWAP");
 }
 
+/// A day Moonbot converts from an archive has the exchange's own name of the market where every other
+/// file has Moonbot's, and nothing in the field for the exchange's.
+#[test]
+fn an_archives_day_is_of_the_market_it_names() {
+    let own = |name, coin, key| {
+        let raw = Raw {
+            name,
+            coin,
+            market: "",
+            ..Raw::of(&market(NOON, NOON + MINUTE, 100.0), 0)
+        };
+        own_market(&chart_of(&raw.bytes(), None, NOW_ISH).unwrap(), key).unwrap()
+    };
+    assert_eq!(own("BTCUSDT", "BTC", "4:00000000"), "BTCUSDT");
+    assert_eq!(own("BTC_USDT", "BTC", "9:00000000"), "BTC_USDT");
+    assert_eq!(own("BTC-USDT", "BTC", "14:00000000"), "BTC-USDT");
+    assert_eq!(own("BTC-USDT-SWAP", "BTC", "15:00000000"), "BTC-USDT-SWAP");
+    assert_eq!(own("BTCUSDT_260925", "BTC", "4:00000000"), "BTCUSDT_260925");
+    // Out of a local file Moonbot takes the whole name for the coin where the quote is another.
+    assert_eq!(own("BTCUSDC", "BTCUSDC", "2:00000000"), "BTCUSDC");
+    assert_eq!(own("BTCEUR", "BTCEUR", "2:00000000"), "BTCEUR");
+}
+
 fn found_in(bench: &Bench, name: &str, raw: &Raw, exchanges: &[&str], zone: i32) -> Found {
     let path = bench.path().join(name);
     std::fs::write(&path, raw.bytes()).unwrap();

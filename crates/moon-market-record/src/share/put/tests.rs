@@ -247,8 +247,9 @@ fn candles_come_along_and_never_over_the_exchanges_own() {
     };
     let got = rows(&bench, "ETHUSDT", 5);
     let mut expected = rows(&sender, "ETHUSDT", 5);
-    let before = |row: &crate::candles::ChartCandle| row.t_open_ms < (NOON + 20 * MINUTE) as f64;
-    expected.retain(|row| before(row) && row.t_open_ms as i64 >= NOON - 25 * HOUR - 5 * MINUTE);
+    // Those before the second tape came along, and the one it has whole is made of its prints.
+    let there = |row: &crate::candles::ChartCandle| row.t_open_ms <= (NOON + 20 * MINUTE) as f64;
+    expected.retain(|row| there(row) && row.t_open_ms as i64 >= NOON - 25 * HOUR - 5 * MINUTE);
     for row in &mut expected {
         if row.t_open_ms == own.t_open_ms {
             *row = own;
@@ -412,13 +413,16 @@ fn candles_of_another_price_are_left_out() {
     let rows = |bench: &Bench| {
         let klines = bench.stores.klines.as_ref().unwrap();
         let read = || klines.read_range(EXCHANGE, MARKET, 5, NOON - 30 * HOUR, NOON + HOUR);
-        crate::share::patient(read).unwrap().len()
+        crate::share::patient(read).unwrap()
     };
-    assert_eq!(rows(&bench), 12);
+    // The hour it had, and the candle the tape has whole, at the tape's own price.
+    let own = rows(&bench);
+    assert_eq!((own.len(), own[12].t_open_ms), (13, NOON as f64));
+    assert!(own[12].high < 150.0);
     // A terminal that has none has nothing to tell by.
     let bare = Bench::new();
     let put = put_in(&bare, &[path], 0, &on).unwrap();
-    assert!(put.placed[0].candles && rows(&bare) > 12);
+    assert!(put.placed[0].candles && rows(&bare).len() > 13);
 }
 
 /// Between the look and the putting in a file may be another one under the same name.
@@ -442,4 +446,110 @@ fn only_what_was_looked_at_is_put_in() {
         put.placed[0].outcome,
         Outcome::Refused(Why::File(BadFile::Changed))
     );
+}
+
+const DAY: i64 = 24 * HOUR;
+/// 2026-11-15 00:00 UTC.
+const MIDNIGHT: i64 = NOON - 12 * HOUR;
+
+/// The market's five-minute candles in the store, over the two days before [`MIDNIGHT`] and three
+/// after it.
+fn fives(bench: &Bench) -> Vec<ChartCandle> {
+    let klines = bench.stores.klines.as_ref().unwrap();
+    let read = || klines.read_range(EXCHANGE, MARKET, 5, MIDNIGHT - 2 * DAY, MIDNIGHT + 3 * DAY);
+    crate::share::patient(read).unwrap()
+}
+
+/// A day of an archive as Moonbot converts it.
+fn archived(bench: &Bench, day: u8, prints: &[Tick]) -> PathBuf {
+    let path = (bench.path()).join(format!("Binance_BTC_futures {day}-11-2026.bin"));
+    let raw = Raw {
+        name: "BTCUSDT",
+        market: "",
+        ..Raw::of(prints, 0)
+    };
+    std::fs::write(&path, raw.bytes()).unwrap();
+    path
+}
+
+/// Issue 1840: whoever has all the prints of a day has its candles, and the day after it lacks none
+/// of those a run looks back on. Moonbot closes a day's file with the first print of the next one,
+/// whose own file goes without it.
+#[test]
+fn days_of_an_archive_bring_the_candles_of_their_prints() {
+    let quiet = MIDNIGHT + 3 * HOUR..MIDNIGHT + 3 * HOUR + 20 * MINUTE;
+    // Nobody trades around the midnight between the files either.
+    let night = MIDNIGHT + DAY - 10 * MINUTE..MIDNIGHT + DAY + 12 * MINUTE;
+    let two_days: Vec<Tick> = (market(MIDNIGHT, MIDNIGHT + 2 * DAY - 1, 100.0).into_iter())
+        .step_by(40)
+        .filter(|tick| {
+            let at = tick.time_ms as i64;
+            !quiet.contains(&at) && !night.contains(&at)
+        })
+        .collect();
+    let next = two_days.partition_point(|tick| (tick.time_ms as i64) < MIDNIGHT + DAY);
+    let bench = Bench::new();
+    let paths = [
+        archived(&bench, 15, &two_days[..=next]),
+        archived(&bench, 16, &two_days[next + 1..]),
+    ];
+    let put = put_in(&bench, &paths, 0, &on).unwrap();
+    assert_eq!(put.totals().new, 2);
+    assert!(!bench.held(EXCHANGE, MARKET).0.is_empty());
+    let rows = fives(&bench);
+    let opens: Vec<i64> = rows.iter().map(|row| row.t_open_ms as i64).collect();
+    let every: Vec<i64> = (MIDNIGHT..MIDNIGHT + 2 * DAY)
+        .step_by(5 * MINUTE as usize)
+        .collect();
+    assert_eq!(opens, every);
+    let mut folded = Vec::new();
+    crate::candles::aggregate_trades(&two_days, 5 * MINUTE, &mut folded);
+    for whole in &folded {
+        let row = rows.iter().find(|row| row.t_open_ms == whole.t_open_ms);
+        let row = row.unwrap();
+        // The one print Moonbot loses between the files, and the last one of a file.
+        let seam = [
+            MIDNIGHT + DAY + 10 * MINUTE,
+            MIDNIGHT + 2 * DAY - 5 * MINUTE,
+        ];
+        if seam.contains(&(whole.t_open_ms as i64)) {
+            assert!(row.volume < whole.volume && row.volume > whole.volume * 0.5);
+        } else {
+            assert_eq!(row, whole);
+        }
+    }
+    // Nobody traded: the exchange's own candle of such a time stands at the last price.
+    let at = |ms: i64| rows[every.binary_search(&ms).unwrap()];
+    let (before, silent) = (at(quiet.start - 5 * MINUTE), at(quiet.start + 5 * MINUTE));
+    assert_eq!(
+        [silent.open, silent.high, silent.low, silent.close],
+        [before.close; 4]
+    );
+    assert_eq!((silent.volume, silent.quote_volume), (0.0, 0.0));
+}
+
+/// A terminal's piece has no candle it begins or ends in, and a candle that is there stays. A piece
+/// cut out of a chart brings none: a silence in it may be the bot's own.
+#[test]
+fn a_piece_brings_only_the_candles_it_has_whole() {
+    let day = market(NOON - HOUR, NOON + HOUR, 100.0);
+    let piece = stretch(NOON - 2 * MINUTE, NOON + 17 * MINUTE);
+    let (_other, path) = file_of(std::slice::from_ref(&piece), &day);
+    let bench = Bench::new();
+    let held = within(&day, NOON + 5 * MINUTE, NOON + 5 * MINUTE + 1_000);
+    bench.candles(EXCHANGE, MARKET, 5, &held);
+    let own = fives(&bench);
+    let put = put_in(&bench, &[path], 0, &on).unwrap();
+    assert_eq!(put.totals().new, 1);
+    let rows = fives(&bench);
+    let opens: Vec<i64> = rows.iter().map(|row| row.t_open_ms as i64).collect();
+    assert_eq!(opens, [NOON, NOON + 5 * MINUTE, NOON + 10 * MINUTE]);
+    assert_eq!(rows[1], own[0]);
+
+    let bench = Bench::new();
+    let path = bench.path().join("Demo_BTC 15-11-2026 11-58.bin");
+    let tape = within(&day, piece.from_ms, piece.to_ms);
+    std::fs::write(&path, Raw::of(&tape, 0).bytes()).unwrap();
+    assert_eq!(put_in(&bench, &[path], 0, &on).unwrap().totals().new, 1);
+    assert!(fives(&bench).is_empty());
 }

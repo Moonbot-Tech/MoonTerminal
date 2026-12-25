@@ -317,6 +317,9 @@ pub(super) struct Chart {
     pub marks: usize,
     /// Rows left out: broken ones, and prints too few or too far apart to be a tape.
     pub left_out: usize,
+    /// Whether prints are missing among those left out: any but the last moment's, which no file
+    /// without a word of its bounds vouches for.
+    pub lost: bool,
 }
 
 /// What is left of a file.
@@ -567,6 +570,8 @@ pub(super) fn read(file: &[u8], now_ms: i64) -> Result<Chart, BadFile> {
         }
     };
     let read = ticks.len();
+    let last = ticks.last().map_or(0.0, |tick| tick.time_ms);
+    let before_last = ticks.partition_point(|tick| tick.time_ms < last);
     // A stretch the terminal states may be as quiet as it is; a piece of anything else is a tape or
     // it is not.
     let fewest = if tag.is_some() { 1 } else { FEWEST_PRINTS };
@@ -580,6 +585,7 @@ pub(super) fn read(file: &[u8], now_ms: i64) -> Result<Chart, BadFile> {
         market,
         saved: orders > 0 || ticker.is_some_and(|ticker| ticker.len() > 0),
         left_out: broken + (read - ticks.len()),
+        lost: broken > 0 || ticks.len() < before_last,
         prints: ticks,
         covered,
         marks,
