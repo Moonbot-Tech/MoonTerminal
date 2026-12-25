@@ -15,6 +15,10 @@ pub struct ProfitMonitorCore {
     pub trades: i64,
     /// Number of trades with positive projected profit.
     pub wins: i64,
+    /// Sum of strictly positive trade profits, retained so a merged row divides sums, not ratios.
+    pub win_sum: f64,
+    /// Absolute sum of non-positive trade profits.
+    pub loss_sum: f64,
     /// Sum of positive order spends, retained so grouped rows remain exact.
     pub positive_spent: f64,
     /// Number of trades contributing to `positive_spent`.
