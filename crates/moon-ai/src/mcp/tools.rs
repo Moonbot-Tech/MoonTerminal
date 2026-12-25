@@ -1270,7 +1270,7 @@ fn build_catalog() -> Vec<Tool> {
         ),
         book_observation_schema(tool(
             super::book_observation::TOOL,
-            "Observe one exact native market book without acquiring any other market. Start with core, market and kind for up to 30 seconds; follow next to wait for an SDK apply event, or cancel to release this handle. Queue acceptance is local intent. Book and cursor are scoped to this observation; timeout gives no new sample. Source time and wire continuity are unknown. A status read or cancel can use a separate call during a wait. deadline_at_ms is fixed for the handle. A connection change ends the handle; its retained_read only reads existing data. A book update alone supplies no ChartWall detect or trigger evidence.",
+            "Observe one exact native market book without acquiring any other market. Start with core, market and kind for up to 30 seconds; follow next to wait for an SDK apply event, or cancel to release this handle. Queue acceptance is local intent. Book and cursor are scoped to this observation; timeout gives no new sample. Source time and wire continuity are unknown. A status read or cancel can use a separate call during a wait. deadline_at_ms is fixed for the handle. A connection change ends the handle; its retained_read only reads existing data. A book update alone does not confirm a detect or a trigger.",
             json!({"core":core,"market":native_market,"kind":{"enum":["spot","futures"]},
                 "depth":{"type":"integer","minimum":1,"maximum":markets::MAX_BOOK_DEPTH},
                 "seconds":{"type":"integer","minimum":1,"maximum":30},"observation_id":id,
