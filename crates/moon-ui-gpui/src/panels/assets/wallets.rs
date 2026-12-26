@@ -19,6 +19,7 @@ mod tests;
 #[derive(Clone)]
 pub(super) struct AssetDrag {
     pub(super) core: CoreId,
+    incarnation: u64,
     pub(super) asset: String,
     pub(super) from: WalletKind,
     /// Raw available quantity, seeded into the dialog input through [`transfer_amount`].
@@ -29,6 +30,7 @@ pub(super) struct AssetDrag {
 #[derive(Clone)]
 pub(super) struct PendingTransfer {
     core: CoreId,
+    incarnation: u64,
     asset: String,
     from: WalletKind,
     to: WalletKind,
@@ -69,7 +71,7 @@ pub(super) fn wallet_count_label(shown_count: usize, total_count: usize) -> Stri
 
 /// Identity of the wallet-column cache: effective wallet core, its brand, its transfer revision,
 /// and the dust-threshold bit pattern.
-pub(super) type WalletCacheKey = (Option<CoreId>, Option<Brand>, u64, u64);
+pub(super) type WalletCacheKey = (Option<CoreId>, Option<Brand>, u64, u64, u64);
 
 /// Whether a wallet coin worth `value_usdt` clears the panel's dust threshold `thr`.
 ///
@@ -220,6 +222,7 @@ impl AssetsView {
         }
         for a in &snapshot.rows {
             let drag = AssetDrag {
+                incarnation: self.cached_wallet_key.map_or(0, |key| key.4),
                 core,
                 asset: a.currency.clone(),
                 from: kind,
@@ -385,6 +388,7 @@ impl AssetsView {
         let input = cx.new(|cx| MoonInputState::new(window, cx).default_value(&default_qty));
         let pending = PendingTransfer {
             core: drag.core,
+            incarnation: drag.incarnation,
             asset: drag.asset.clone(),
             from: drag.from,
             to,
@@ -510,6 +514,10 @@ impl AssetsView {
         let effective_wallet_core = self.effective_wallet_core(b);
         if self.wallet_revision != revision
             || !pending_transfer_matches_wallet_core(pt, effective_wallet_core)
+            || b.session
+                .store()
+                .core(pt.core)
+                .is_none_or(|data| data.operation_incarnation() != pt.incarnation)
         {
             anyhow::bail!(t!("assets.transfer_changed").to_string());
         }

@@ -2,8 +2,8 @@
 
 use super::super::tests::synthetic_servers;
 use super::{
-    AssetsRefresh, assets_observe_step, assets_refresh, missing_transfer_cores, sale_revisions_sig,
-    total_modes_sig,
+    AssetsRefresh, assets_observe_step, assets_refresh, sale_revisions_sig, total_modes_sig,
+    wallet_request_due,
 };
 use moon_core::config::TotalMode;
 use std::hint::black_box;
@@ -82,8 +82,28 @@ fn repaint_tick_keeps_caches_and_retries_transfers() {
         AssetsRefresh::Full,
         GateStep::Repaint
     ));
-    let requests: Vec<_> = missing_transfer_cores([(1, 0), (2, 1), (3, 0)].into_iter()).collect();
-    assert_eq!(requests, [1, 3]);
+    assert!(
+        !wallet_request_due(None, false, (7, 0)),
+        "initially offline"
+    );
+    assert!(wallet_request_due(None, true, (7, 0)), "first ready");
+    assert!(
+        !wallet_request_due(Some((7, 0)), false, (7, 1)),
+        "disconnected"
+    );
+    assert!(
+        wallet_request_due(Some((7, 0)), true, (7, 1)),
+        "reconnected"
+    );
+    assert!(wallet_request_due(None, true, (7, 1)), "panel reopened");
+    assert!(
+        wallet_request_due(Some((7, 0)), true, (8, 0)),
+        "same id, new core"
+    );
+    assert!(
+        !wallet_request_due(Some((8, 0)), true, (8, 0)),
+        "ordinary repaint"
+    );
     let (refresh, next_key, next_sale) = assets_observe_step(stored.0, key, stored.1, 5, false);
     assert_eq!(
         (refresh, next_key, next_sale),
@@ -211,6 +231,7 @@ fn continuous_orders_keep_periodic_full_refresh_and_transfer_retry() {
     let mut last_admitted_tick = None;
     let mut full_per_second = [0u32; 10];
     let mut requests = [0; 200];
+    let mut last = [None; 200];
     // Keep the full key fixed while varying order revisions twenty times per second.
     for tick in 0..200 {
         let now_sec = tick / 20;
@@ -225,13 +246,14 @@ fn continuous_orders_keep_periodic_full_refresh_and_transfer_retry() {
         match refresh {
             AssetsRefresh::Full => {
                 full_per_second[now_sec as usize] += 1;
-                // Synthetic revisions model core 1 loading at second 5 and core 2 already loaded.
-                let revisions = (1..=200).map(|id| {
-                    let loaded = id == 2 || (id == 1 && now_sec >= 5);
-                    (id, u64::from(loaded))
-                });
-                for id in missing_transfer_cores(revisions) {
-                    requests[id as usize - 1] += 1;
+                // Core 1 reconnects at second five. Neither an unanswered wallet nor a
+                // stream of single-wallet snapshots should turn every refresh into a request.
+                for id in 0..200 {
+                    let epoch = (7, u64::from(id == 0 && now_sec >= 5));
+                    if wallet_request_due(last[id], true, epoch) {
+                        last[id] = Some(epoch);
+                        requests[id] += 1;
+                    }
                 }
             }
             AssetsRefresh::SaleOnly => {}
@@ -241,9 +263,8 @@ fn continuous_orders_keep_periodic_full_refresh_and_transfer_retry() {
         prev_sale = next_sale;
     }
     assert_eq!(full_per_second, [4; 10]);
-    assert_eq!(requests[0], 20, "stop retrying after the first snapshot");
-    assert_eq!(requests[1], 0, "a loaded empty wallet must not be retried");
-    assert!(requests[2..].iter().all(|count| *count == 40));
+    assert_eq!(requests[0], 2, "one request on each connection");
+    assert!(requests[1..].iter().all(|count| *count == 1));
     println!(
         "continuous_orders_keep_periodic_full_refresh_and_transfer_retry: {} Full in 10 s",
         full_per_second.iter().sum::<u32>()

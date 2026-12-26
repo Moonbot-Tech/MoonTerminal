@@ -213,7 +213,7 @@ fn workspace_revision_reconciles_pending_transfer_target() {
         "cx.observe(&workspace_revision,|this,_revision,cx|{letbackend=this.backend.clone();this.rebuild_cache(backend.read(cx));"
     ));
     assert!(cache_compact.contains(
-        "ifself.cached_wallet_key.and_then(|k|k.0)!=key.0{self.wallet_revision=self.wallet_revision.wrapping_add(1);"
+        "ifself.cached_wallet_key.map(|k|(k.0,k.4))!=Some((key.0,key.4)){self.wallet_revision=self.wallet_revision.wrapping_add(1);"
     ));
 }
 
