@@ -104,6 +104,8 @@ pub(super) fn day_menu(
         return DayMenu::Failed(match error {
             CmdError::LoginRefused
             | CmdError::HostKeyChanged
+            | CmdError::StationKeyChanged
+            | CmdError::PortNotSaved(_)
             | CmdError::Ssh(_)
             | CmdError::Timeout => DayFailure::Server,
             CmdError::NoCore { port } => DayFailure::NoCore(*port),

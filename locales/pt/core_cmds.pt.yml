@@ -165,3 +165,4 @@ core_cmds.error.no_mb_more: "O registro e o controle do serviço continuam funci
 core_cmds.error.no_login: "O terminal não tem acesso a este servidor."
 core_cmds.error.add_login: "Adicionar acesso ao servidor…"
 core_cmds.error.failed: "O comando falhou: %{reason}"
+core_cmds.error.port_not_saved: "O núcleo mudou para a porta %{port}. O terminal não conseguiu salvá-la. Informe a porta nas configurações da conexão."

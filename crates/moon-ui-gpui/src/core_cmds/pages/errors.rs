@@ -38,6 +38,18 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Option<Page> {
             };
             (Tone::Bad, reason.to_string(), String::new(), false)
         }
+        CmdError::StationKeyChanged => (
+            Tone::Bad,
+            t!("station.error.host_key_changed").to_string(),
+            String::new(),
+            false,
+        ),
+        CmdError::PortNotSaved(port) => (
+            Tone::Bad,
+            t!("core_cmds.error.port_not_saved", port = port).to_string(),
+            String::new(),
+            false,
+        ),
         CmdError::Ssh(_) => (
             Tone::Bad,
             t!("core_cmds.error.ssh").to_string(),

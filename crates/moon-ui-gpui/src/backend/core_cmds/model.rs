@@ -39,6 +39,8 @@ pub(crate) enum CmdError {
     Ssh(String),
     LoginRefused,
     HostKeyChanged,
+    StationKeyChanged,
+    PortNotSaved(u16),
     NoCore { port: u16 },
     Refused(String),
     Timeout,

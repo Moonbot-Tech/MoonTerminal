@@ -6,8 +6,7 @@ use zeroize::Zeroizing;
 
 use super::{
     CmdArgs, CmdError, CmdPhase, CoreCmdsState, CoreWorker, LogPull, LogPullOutcome, MenuForm,
-    StreamPortState, core_facts, menu_form, ssh_display_host, ssh_target_port, worker,
-    worker_endpoint_matches,
+    StreamPortState, core_facts, menu_form, ssh_target_port, worker, worker_endpoint_matches,
 };
 
 /// Build a located core with only its installation ownership varied.
@@ -192,7 +191,7 @@ fn first_request_without_login_records_refused_phase() {
 
 /// Hardcoding SSH port 22 would make pinned and session logins unreachable on their real port.
 #[test]
-fn ssh_targets_keep_their_login_port_and_connect_host() {
+fn ssh_targets_keep_their_login_port() {
     for target in [
         "root@203.0.113.7:2222",
         "203.0.113.7:2222",
@@ -201,10 +200,6 @@ fn ssh_targets_keep_their_login_port_and_connect_host() {
         assert_eq!(ssh_target_port(target), Some(2222));
     }
     assert_eq!(ssh_target_port("root@203.0.113.7"), None);
-    assert_eq!(
-        ssh_display_host("root@203.0.113.7:2222").as_deref(),
-        Some("203.0.113.7")
-    );
 }
 
 /// A worker's later Done must not erase a local endpoint-save failure shown to the user.
@@ -213,13 +208,13 @@ fn address_save_failure_survives_late_worker_done() {
     let mut facts = core_facts("root@203.0.113.7:22".into(), 3302);
     facts.phases.insert(
         Cmd::MoonProtoAddress,
-        CmdPhase::Failed(CmdError::Ssh("save failed".into())),
+        CmdPhase::Failed(CmdError::PortNotSaved(5502)),
     );
 
     assert!(!facts.apply(worker::Event::Phase(Cmd::MoonProtoAddress, CmdPhase::Done,)));
     assert!(matches!(
         facts.phases.get(&Cmd::MoonProtoAddress),
-        Some(CmdPhase::Failed(CmdError::Ssh(reason))) if reason == "save failed"
+        Some(CmdPhase::Failed(CmdError::PortNotSaved(5502)))
     ));
 }
 
@@ -707,4 +702,25 @@ fn host_updates_revoke_previous_workers_but_keep_a_fresh_login() {
     assert!(state.logins.contains_key(host));
     state.update_hosts(Default::default());
     assert!(!state.has_login(host));
+}
+
+#[test]
+fn a_changed_station_pin_requires_the_station_page() {
+    let mut state = CoreCmdsState::default();
+    state.workers.insert(7, command_worker("203.0.113.7", 3302));
+    let address = state.workers[&7].target.addr();
+    state.facts.insert(7, core_facts(address.clone(), 3302));
+    state.hosts.pin(&address, "old").unwrap();
+    state.hosts.set_admin(&address, "fixture").unwrap();
+    state.apply_event(
+        7,
+        1,
+        worker::Event::Phase(Cmd::Status, CmdPhase::Failed(CmdError::HostKeyChanged)),
+        None,
+        &mut Vec::new(),
+    );
+    assert!(matches!(
+        state.facts[&7].phases[&Cmd::Status],
+        CmdPhase::Failed(CmdError::StationKeyChanged)
+    ));
 }

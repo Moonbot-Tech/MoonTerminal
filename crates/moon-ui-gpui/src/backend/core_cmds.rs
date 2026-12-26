@@ -455,13 +455,7 @@ impl Backend {
             .iter()
             .find(|server| server.uid == uid)
             .and_then(core_host_port)
-            .map(|(host, _)| host)
-            .or_else(|| {
-                self.core_cmds
-                    .facts
-                    .get(&uid)
-                    .and_then(|facts| ssh_display_host(&facts.target))
-            });
+            .map(|(host, _)| host);
         let result = (|| {
             let host = connect_host
                 .filter(|host| !host.is_empty())
@@ -474,9 +468,10 @@ impl Backend {
         }
         if let Some(facts) = self.core_cmds.facts.get_mut(&uid) {
             if let Err(error) = result {
+                log::warn!("core-cmds {uid}: could not save port {port}: {error:#}");
                 facts.phases.insert(
                     Cmd::MoonProtoAddress,
-                    CmdPhase::Failed(CmdError::Ssh(format!("{error:#}"))),
+                    CmdPhase::Failed(CmdError::PortNotSaved(port)),
                 );
             } else {
                 facts.address_changed(port);
@@ -497,6 +492,17 @@ impl CoreCmdsState {
     ) -> EventEffects {
         if !worker_generation_matches(self.workers.get(&uid), generation) {
             return EventEffects::default();
+        }
+        let mut event = event;
+        if let worker::Event::Phase(_, CmdPhase::Failed(error @ CmdError::HostKeyChanged)) =
+            &mut event
+            && let Some(worker) = self.workers.get(&uid)
+            && self
+                .hosts
+                .get(&worker.target.addr())
+                .is_some_and(|host| host.admin.is_some())
+        {
+            *error = CmdError::StationKeyChanged;
         }
         match event {
             worker::Event::AddressChanged { host, port } => {
@@ -887,20 +893,6 @@ fn ssh_target_port(target: &str) -> Option<u16> {
         .parse::<u16>()
         .ok()
         .filter(|port| *port > 0)
-}
-
-/// Recover the current connect IP from the worker's decorated display target.
-fn ssh_display_host(target: &str) -> Option<String> {
-    let address = target
-        .rsplit_once('@')
-        .map_or(target, |(_, address)| address);
-    if address.parse::<std::net::IpAddr>().is_ok() {
-        return Some(address.to_owned());
-    }
-    let (host, port) = address.rsplit_once(':')?;
-    port.parse::<u16>().ok()?;
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    (!host.is_empty()).then(|| host.to_owned())
 }
 
 /// Create empty cached facts for a core's first queued request.

@@ -682,3 +682,27 @@ fn an_outdated_login_offers_the_wizard_instead_of_repeating_the_same_attempt() {
         assert!(!page.footer_right.iter().any(|b| b.action == Action::Run));
     }
 }
+
+#[test]
+fn a_saved_station_pin_and_a_local_port_error_need_manual_recovery() {
+    let _locale = crate::test_locale::force("en");
+    for (cmd, error, expected) in [
+        (Cmd::Status, CmdError::StationKeyChanged, "Station"),
+        (Cmd::MoonProtoAddress, CmdError::PortNotSaved(4402), "4402"),
+    ] {
+        let mut facts = facts();
+        facts.phases.insert(cmd, CmdPhase::Failed(error));
+        let page = build(&facts, &state(cmd));
+        assert!(
+            page.body
+                .iter()
+                .any(|b| matches!(b, Block::State(_, text, _) if text.contains(expected)))
+        );
+        assert!(
+            !page
+                .footer_right
+                .iter()
+                .any(|b| matches!(b.action, Action::AddLogin | Action::Run))
+        );
+    }
+}
