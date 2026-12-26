@@ -241,7 +241,6 @@ impl Runner for SshRunner {
         port: u16,
     ) -> anyhow::Result<(Zeroizing<String>, Option<String>)> {
         core_cmds::set_moonproto_address(&self.conn, &self.privilege, dir, host, port)
-            .map(|changed| (changed.key, changed.retarget.err()))
     }
 
     fn moonproto_key(&self, dir: &str) -> anyhow::Result<Zeroizing<String>> {

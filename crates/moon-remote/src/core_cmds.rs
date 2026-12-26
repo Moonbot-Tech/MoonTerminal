@@ -175,7 +175,8 @@ pub fn log_day(
 /// ufw: no marker is written and no rule is deleted.
 pub fn retarget(conn: &Conn, privilege: &Privilege, dir: &str, port: u16) -> anyhow::Result<()> {
     let port = port.to_string();
-    let out = privilege.run(conn, &command("retarget", &[dir, &port]), &[], STEP_TIMEOUT)?;
+    let out = privilege.run_raw(conn, &command("retarget", &[dir, &port]), &[], STEP_TIMEOUT)?;
+    script::refused(&out, "updating the MoonProto port")?;
     anyhow::ensure!(
         script::value(&out.stdout_text(), "RETARGET_OK") == Some(port.as_str()),
         "the server did not confirm the new MoonProto port"
@@ -206,14 +207,6 @@ pub fn open_udp(
         .ok_or_else(|| anyhow::anyhow!("the server did not say what became of the port"))
 }
 
-/// A successful MoonProto setup, including a retarget failure that must not discard its key.
-pub struct AddressChanged {
-    /// The connection key returned by the core.
-    pub key: Zeroizing<String>,
-    /// Whether the installation marker and recorded firewall rule were moved.
-    pub retarget: Result<(), String>,
-}
-
 /// Configure MoonProto at `host:port`, retarget its marker and firewall ([`retarget`]), and return
 /// its secret key.
 pub fn set_moonproto_address(
@@ -222,20 +215,12 @@ pub fn set_moonproto_address(
     dir: &str,
     host: Ipv4Addr,
     port: u16,
-) -> anyhow::Result<AddressChanged> {
+) -> anyhow::Result<(Zeroizing<String>, Option<String>)> {
     let key = crate::core_new::setup_moonproto(conn, privilege, dir, host, port)?;
-    Ok(address_changed(key, retarget(conn, privilege, dir, port)))
-}
-
-/// Keep a successful setup's key beside a fixed, stdout-free retarget failure description.
-fn address_changed(key: Zeroizing<String>, retarget: anyhow::Result<()>) -> AddressChanged {
-    AddressChanged {
-        key,
-        retarget: retarget.map_err(|_| {
-            "MoonProto was configured, but its marker and firewall rule could not be updated"
-                .to_owned()
-        }),
-    }
+    let failure = retarget(conn, privilege, dir, port).err().map(|error| {
+        format!("MoonProto was configured, but its marker and firewall rule could not be updated: {error:#}")
+    });
+    Ok((key, failure))
 }
 
 /// List the working directories of running MoonBot services without accessing their keys.

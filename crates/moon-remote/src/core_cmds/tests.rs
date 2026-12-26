@@ -157,22 +157,6 @@ fn command_lines_use_the_frozen_steps_and_quoting() {
     );
 }
 
-/// Returning a retarget error directly would discard the key after MoonProto was already configured.
-#[test]
-fn address_change_keeps_key_and_redacts_retarget_failure() {
-    let changed = address_changed(
-        Zeroizing::new("CORE_A".to_owned()),
-        Err(anyhow::anyhow!("SECRETPACKET")),
-    );
-    assert_eq!(changed.key.as_str(), "CORE_A");
-    let error = changed.retarget.unwrap_err();
-    assert_eq!(
-        error,
-        "MoonProto was configured, but its marker and firewall rule could not be updated"
-    );
-    assert!(!error.contains("SECRETPACKET"));
-}
-
 /// Cloning or failing to trim a key would leave extra secret copies or an unusable connection packet.
 #[test]
 fn connection_key_is_moved_and_trimmed() {
