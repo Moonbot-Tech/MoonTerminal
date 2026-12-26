@@ -11,3 +11,4 @@ errors.order_rate: "Chưa gửi lệnh %{market}. Thiếu tỷ giá quy đổi U
 errors.order_minimum: "Chưa gửi lệnh %{market}. %{usd} USD thấp hơn mức tối thiểu %{minimum} USD."
 errors.order_strategy: "Chưa gửi lệnh %{market}. Chiến lược thủ công %{name} không khả dụng."
 errors.join_side: "%{market}: cần hai lệnh bán phù hợp ở đúng một phía để gộp."
+errors.check_stops: "Kiểm tra dừng lỗ trên %{core} · %{market}. Thiết bị không xác định được lệnh cần đặt dừng lỗ."

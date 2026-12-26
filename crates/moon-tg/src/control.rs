@@ -737,9 +737,9 @@ pub(crate) fn chart_order(
     // Queued before the send, as the terminal does, so the order cannot appear before its stop is
     // looking for it. A dropped command never releases the stop. On the host's own desk — the
     // terminal's, where it hosts the bot — so one desk binds every bare order of this core.
-    let queued = host
-        .stop_desk()
-        .queue_bare_stop(core, market, order.short, exit);
+    let queued =
+        host.stop_desk()
+            .queue_bare_stop(core, market, order.price, entry, order.short, exit);
     let sent = host.session().place_order(
         core,
         market.to_string(),

@@ -420,6 +420,8 @@ pub struct RetainedOrder {
     /// than a field on an order. Kept because it mirrors the wire faithfully, like `is_short` and
     /// `pending` beside it, and a consumer asking "was this order emulated" has nowhere else to ask.
     pub emulator: bool,
+    /// First live entry price, before a reprice, fill or chart rounding can erase the limit.
+    pub first_entry_price: f64,
     /// Entry-leg size in base currency, used by the buy-line size label.
     pub size: f32,
     /// Remaining exit-leg size in base currency, used by the sell-line label.
@@ -569,6 +571,7 @@ impl RetainedOrder {
             strat_name: r.strat_name.clone(),
             is_short: r.is_short,
             emulator: r.emulator,
+            first_entry_price: r.buy_price,
             size: r.size as f32,
             remaining_size: r.remaining_size as f32,
             fill_pct: r.fill_pct,
@@ -846,6 +849,9 @@ impl OrderLineStore {
             // Size and fill drive line labels. Bump the revision on a meaningful change so the
             // bought-quantity label follows progressive fills, using a threshold against float
             // jitter.
+            if !(order.first_entry_price > 0.0) {
+                order.first_entry_price = r.buy_price;
+            }
             let new_size = r.size as f32;
             let new_remaining_size = r.remaining_size as f32;
             if (order.size - new_size).abs() > price_eps(new_size)

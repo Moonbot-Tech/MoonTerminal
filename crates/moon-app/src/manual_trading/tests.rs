@@ -788,7 +788,7 @@ fn panic_reconciliation_repaints_from_the_slow_tick() {
 
 /// A retained order row as the live feed builds one: a long limit buy resting on the exchange —
 /// `pending` is false because moonproto clears the buy condition once the order is placed.
-fn resting_buy(uid: u64, market: &str) -> OrderRow {
+pub(super) fn resting_buy(uid: u64, market: &str) -> OrderRow {
     OrderRow {
         market: market.into(),
         market_display: market.into(),
@@ -1096,6 +1096,8 @@ fn stops_wait_for_their_own_dispatch_and_exclude_intervening_orders() {
             PendingStop {
                 dispatch,
                 before_uids: [7].into_iter().collect(),
+                incarnation: Some(1),
+                entry: None,
                 short: false,
                 intent: StopIntent::Carry(95.0),
                 at: None,
@@ -1149,4 +1151,41 @@ fn join_needs_one_side_with_a_pair() {
     assert_eq!(side(&rows), Some(true));
     rows[3].immune_for_clicks = true;
     assert_eq!(side(&rows), None);
+}
+
+/// The order may switch to its hook, round to a tick or cross the spread before its first publication.
+#[test]
+fn a_visible_stop_follows_its_limit_and_strategy() {
+    use super::types::StopEntry;
+    use moon_core::session::order_lines::OrderLineStore;
+    let buy = |uid, price| OrderRow {
+        buy_price: price,
+        strat_id: 7,
+        ..resting_buy(uid, "BTCUSDT")
+    };
+    let click = |price| StopEntry {
+        price,
+        tick: 0.01,
+        marketable: false,
+        strategy: 7,
+        hook: Some(11),
+    };
+    let matches = |entry: &StopEntry, row: &OrderRow| {
+        let mut lines = OrderLineStore::default();
+        lines.update(std::slice::from_ref(row), 0);
+        lines.iter_market("BTCUSDT").any(|o| entry.matches(o))
+    };
+    let mut other = buy(3, 90.01);
+    assert!(!matches(&click(90.0), &other));
+    other.strat_id = 8;
+    assert!(!matches(&click(90.008), &other));
+    other.strat_id = 11;
+    assert!(matches(&click(90.008), &other));
+    let crossing = StopEntry {
+        marketable: true,
+        ..click(100.0)
+    };
+    assert!(!matches(&crossing, &other));
+    other.fill_pct = 100.0;
+    assert!(matches(&crossing, &other));
 }

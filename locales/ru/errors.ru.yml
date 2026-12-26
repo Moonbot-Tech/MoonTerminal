@@ -11,3 +11,4 @@ errors.order_rate: "Ордер %{market} не отправлен. Нет кур�
 errors.order_minimum: "Ордер %{market} не отправлен. Размер %{usd} USD меньше минимума %{minimum} USD."
 errors.order_strategy: "Ордер %{market} не отправлен. Ручная стратегия «%{name}» недоступна."
 errors.join_side: "%{market}: для объединения нужны две подходящие продажи только на одной стороне."
+errors.check_stops: "Проверьте стопы на %{core} · %{market}. Терминал не смог определить ордер для стопа."

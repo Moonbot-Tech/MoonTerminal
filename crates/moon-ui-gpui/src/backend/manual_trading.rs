@@ -311,7 +311,7 @@ impl Backend {
     }
 
     /// See [`ManualEdit::tick_pending_stops`].
-    pub(crate) fn tick_pending_stops(&mut self) -> bool {
+    pub(crate) fn tick_pending_stops(&mut self) -> (bool, Vec<(CoreId, String)>) {
         self.manual_mut().tick_pending_stops()
     }
 

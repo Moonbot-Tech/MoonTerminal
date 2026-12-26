@@ -11,3 +11,4 @@ errors.order_rate: "Orden de %{market} no enviada. Falta el tipo de cambio a USD
 errors.order_minimum: "Orden de %{market} no enviada. %{usd} USD está por debajo del mínimo de %{minimum} USD."
 errors.order_strategy: "Orden de %{market} no enviada. La estrategia manual %{name} no está disponible."
 errors.join_side: "%{market}: para unir hacen falta dos ventas disponibles en un solo lado."
+errors.check_stops: "Revisa los stops en %{core} · %{market}. El terminal no pudo identificar la orden de un stop."

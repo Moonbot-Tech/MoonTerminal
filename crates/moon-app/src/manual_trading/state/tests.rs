@@ -309,3 +309,124 @@ fn own_sizes_seed_from_the_exit_the_toolbar_showed() {
         .expect("switching own sizes on stores a generation");
     assert_eq!(own.exit, shown);
 }
+
+/// Drive the desk over real order lines with no connection or outgoing order channel.
+#[test]
+fn two_fast_clicks_pin_each_order_once_or_report_conflicting_stops() {
+    use crate::manual_trading::{StopDesk, tests::resting_buy};
+    use moon_core::config::GroupExitSettings;
+    let mut session = session();
+    session.store_mut().ensure(CORE);
+    let mut rows = [resting_buy(2, MARKET), resting_buy(1, MARKET)];
+    for order in &mut rows {
+        order.buy_price = 100.0;
+        order.strat_id = 0;
+    }
+    // (limit, side, expected fill) of the two clicks, their stop percentages,
+    // number of orders published and whether those orders have already filled.
+    let long = (100.0, false, 100.0);
+    let lower = (90.0, false, 90.0);
+    let cross = (101.0, false, 100.5);
+    let short = (99.0, true, 99.5);
+    for (first, second, pct, count, filled, conflict) in [
+        (long, long, -3.0, 2, false, false),
+        (long, long, -4.0, 2, false, true),
+        (long, lower, -4.0, 2, false, false),
+        (long, lower, -4.0, 1, false, false),
+        (cross, short, -4.0, 2, true, false),
+        (cross, long, -4.0, 1, true, true),
+    ] {
+        rows[0].buy_price = if filled { 100.0 } else { second.0 };
+        rows[0].is_short = second.1;
+        for row in &mut rows {
+            row.fill_pct = if filled { 100.0 } else { 0.0 };
+        }
+        let mut state = ManualTrading::default();
+        session.store_mut().core_mut(CORE).unwrap().order_lines = Default::default();
+        let mut desk = StopDesk {
+            state: &mut state,
+            session: &session,
+        };
+        for ((price, short, entry), pct) in [(first, -3.0), (second, pct)] {
+            let exit = GroupExitSettings {
+                stop_loss_enabled: true,
+                stop_loss_pct: pct,
+                ..Default::default()
+            };
+            let arm = desk
+                .queue_bare_stop(CORE, MARKET, price, entry, short, exit)
+                .unwrap();
+            arm.send((Instant::now(), Vec::new())).unwrap();
+        }
+        session
+            .store_mut()
+            .core_mut(CORE)
+            .unwrap()
+            .order_lines
+            .update(&rows[..count], 0);
+        let mut desk = StopDesk {
+            state: &mut state,
+            session: &session,
+        };
+        let (_, check) = desk.tick();
+        if !conflict {
+            assert!(check.is_empty());
+            assert_eq!(
+                desk.state.stops_at_fill.get(&(CORE, 1)).copied(),
+                (count == 2).then_some(-3.0)
+            );
+            assert_eq!(desk.state.stops_at_fill.get(&(CORE, 2)), Some(&pct));
+        } else {
+            assert_eq!(check, [(CORE, MARKET.to_string())]);
+            assert!(desk.state.stops_at_fill.is_empty());
+        }
+        assert_eq!(desk.state.pending_stops.is_empty(), count == 2 || conflict);
+        assert!(desk.tick().1.is_empty());
+    }
+}
+
+/// An accepted click must not claim an identical order from a replacement process.
+#[test]
+fn an_armed_stop_survives_a_link_drop_but_not_a_core_restart() {
+    use crate::manual_trading::{StopDesk, tests::resting_buy};
+    use moon_core::config::GroupExitSettings;
+    use moon_core::feed::{ConnStatus, FeedMsg};
+    let mut session = session();
+    session.store_mut().ensure(CORE);
+    let mut state = ManualTrading::default();
+    let mut desk = StopDesk {
+        state: &mut state,
+        session: &session,
+    };
+    let exit = GroupExitSettings {
+        stop_loss_enabled: true,
+        stop_loss_pct: -3.0,
+        ..Default::default()
+    };
+    let arm = desk
+        .queue_bare_stop(CORE, MARKET, 100.0, 100.0, false, exit)
+        .unwrap();
+    arm.send((Instant::now(), Vec::new())).unwrap();
+    let data = session.store_mut().core_mut(CORE).unwrap();
+    data.apply(FeedMsg::Status(ConnStatus::Disconnected));
+    data.apply(FeedMsg::Status(ConnStatus::Ready));
+    let mut desk = StopDesk {
+        state: &mut state,
+        session: &session,
+    };
+    assert!(desk.tick().1.is_empty());
+    assert!(!desk.state.pending_stops.is_empty());
+    let data = session.store_mut().core_mut(CORE).unwrap();
+    data.apply(FeedMsg::CoreProcessRestarted);
+    let mut buy = resting_buy(1, MARKET);
+    buy.buy_price = 100.0;
+    buy.strat_id = 0;
+    data.order_lines.update(&[buy], 0);
+    let mut desk = StopDesk {
+        state: &mut state,
+        session: &session,
+    };
+    assert_eq!(desk.tick().1, [(CORE, MARKET.to_string())]);
+    assert!(desk.state.pending_stops.is_empty());
+    assert!(desk.state.stops_at_fill.is_empty());
+}

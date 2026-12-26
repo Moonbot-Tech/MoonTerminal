@@ -465,6 +465,7 @@ fn archived_order(
         strat_name: String::new(),
         is_short: input.is_short,
         emulator: false,
+        first_entry_price: 0.0,
         size: input.quantity,
         remaining_size: 0.0,
         // Filled, so the entry line takes the primary colour rather than the pending one.
