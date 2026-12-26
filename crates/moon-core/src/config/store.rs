@@ -189,3 +189,35 @@ fn backup_corrupt(path: &Path) -> bool {
         }
     }
 }
+
+/// A failure after the encrypted replacement. Accepted access changes
+/// already reached disk and must not be rolled back in the live vault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartialSave {
+    ServersOnly,
+    MarkerPending,
+}
+
+impl std::fmt::Display for PartialSave {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::ServersOnly => "servers.enc saved, settings.toml not saved",
+            Self::MarkerPending => {
+                "servers.enc and settings.toml saved, completion marker still present"
+            }
+        })
+    }
+}
+
+/// Keep the pair ordered and identify the commit point even on error.
+pub(super) fn write_pair(
+    replace_servers: impl FnOnce() -> anyhow::Result<()>,
+    settings: &SettingsFile,
+) -> anyhow::Result<()> {
+    super::backup::with_config_pair(|| {
+        super::backup::begin_pair_write()?;
+        replace_servers()?;
+        write_settings(settings).context(PartialSave::ServersOnly)?;
+        super::backup::finish_pair_write().context(PartialSave::MarkerPending)
+    })
+}

@@ -142,7 +142,7 @@ pub use servers::{
     seeded_transport,
 };
 pub use station_cores::{StationCoreSelection, select_station_cores};
-pub use store::{CoreKeyEntry, read_core_keys};
+pub use store::{CoreKeyEntry, PartialSave, read_core_keys};
 pub use tab_badges::TabBadgeSettings;
 pub use telegram_layout::{
     CardField, CardLayout, GroupRowStyle, MessageLayout, ReportColumn, ReportLayout, TotalPlace,
@@ -963,13 +963,7 @@ impl AppConfig {
         }
         // Hold one pair lock across both atomic replacements so a background snapshot cannot mix
         // servers from one config generation with settings metadata from another.
-        backup::with_config_pair(|| -> anyhow::Result<()> {
-            backup::begin_pair_write()?;
-            store::write_servers(&sf)?;
-            store::write_settings(&meta)?;
-            backup::finish_pair_write()?;
-            Ok(())
-        })?;
+        store::write_pair(|| store::write_servers(&sf), &meta)?;
         // Detect badges stay best-effort after the pair write; they do not fail Save.
         self.badges.save();
         Ok(())

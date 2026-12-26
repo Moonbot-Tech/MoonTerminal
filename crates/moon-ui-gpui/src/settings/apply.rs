@@ -185,13 +185,13 @@ pub(super) enum SaveOutcome {
     Saved,
     /// The config may be on disk, but a password change was refused; the reason is localized.
     Rejected(String),
-    /// The config write failed; nothing new reached disk.
+    /// A write failed or was skipped. The message identifies any partial save.
     WriteFailed(String),
 }
 
 /// Combine the password step and the config write into one outcome.
 ///
-/// A failed write wins: nothing new is on disk, whatever the passwords did.
+/// A partial write keeps the window open even when the password reached disk.
 ///
 /// Args:
 ///     security: What the password step did.
@@ -295,7 +295,8 @@ impl SettingsView {
         // Compare the saved candidate with this snapshot to select live updates and required
         // rebuilds.
         let before = self.backend.read(cx).config.clone();
-        let res = self.backend.update(cx, |b, _| {
+        use moon_core::config::PartialSave;
+        let (res, partial) = self.backend.update(cx, |b, _| {
             // Commit the candidate only after validation and I/O succeed. Otherwise the config
             // would change without corresponding session and window reconciliation.
             let mut candidate = b.preview.as_ref().unwrap_or(&b.config).clone();
@@ -304,7 +305,12 @@ impl SettingsView {
                 &b.config.servers,
             );
             let res = candidate.save();
-            if res.is_ok() {
+            let partial = res
+                .as_ref()
+                .err()
+                .and_then(|e| e.downcast_ref::<PartialSave>())
+                .copied();
+            if res.is_ok() || partial == Some(PartialSave::MarkerPending) {
                 // Propagate uid normalization from the save back into the draft so the next save
                 // cannot roll back `next_uid` and reuse an id from reports.sqlite history.
                 if let Some(p) = b.preview.as_mut() {
@@ -312,44 +318,52 @@ impl SettingsView {
                 }
                 b.config = candidate;
             }
-            res
+            (res, partial)
         });
-        let saved = res.is_ok();
-        let mut write = res.as_ref().map(|_| ()).map_err(|e| e.to_string());
-        match res {
-            Ok(()) => {
-                let after = self.backend.read(cx).config.clone();
-                // Draft keystrokes and a pasted Orders set stay in the preview until this
-                // write succeeds. Applying the keep here, not in the draft callback, is what
-                // lets Cancel leave retained history alone.
-                moon_core::session::order_lines::apply_orders_config(&after.orders);
-                moon_core::backups::update_daily_sources(&after);
-                use moon_core::config::{is_sealed, paths};
-                let skipped = [
-                    paths::theme_path(),
-                    paths::orders_path(),
-                    paths::hotkeys_path(),
-                    paths::badges_path(),
-                ]
-                .into_iter()
-                .filter(|path| is_sealed(path))
-                .filter_map(|path| path.file_name()?.to_str().map(str::to_owned))
-                .collect::<Vec<_>>();
-                if skipped.is_empty() {
-                    self.status = Some((super::StatusMsg::Key("settings.saved"), false));
-                } else {
-                    let message =
-                        rust_i18n::t!("settings.skipped", files = skipped.join(", ")).to_string();
-                    self.status = Some((super::StatusMsg::Text(message.clone()), true));
-                    write = Err(message);
-                }
-                self.apply_settings(&before, cx);
+        let access_saved = res.is_ok() || partial.is_some();
+        let mut write = res.as_ref().map(|_| ()).map_err(|e| match partial {
+            Some(PartialSave::ServersOnly) => rust_i18n::t!("settings.servers_only").to_string(),
+            Some(PartialSave::MarkerPending) => {
+                rust_i18n::t!("settings.marker_pending").to_string()
             }
-            Err(e) => self.status = Some((super::StatusMsg::Text(e.to_string()), true)),
+            None => e.to_string(),
+        });
+        if res.is_ok() || partial == Some(PartialSave::MarkerPending) {
+            let after = self.backend.read(cx).config.clone();
+            // Draft keystrokes and a pasted Orders set stay in the preview until this
+            // write succeeds. Applying the keep here, not in the draft callback, is what
+            // lets Cancel leave retained history alone.
+            moon_core::session::order_lines::apply_orders_config(&after.orders);
+            moon_core::backups::update_daily_sources(&after);
+            use moon_core::config::{is_sealed, paths};
+            let skipped = [
+                paths::theme_path(),
+                paths::orders_path(),
+                paths::hotkeys_path(),
+                paths::badges_path(),
+            ]
+            .into_iter()
+            .filter(|path| is_sealed(path))
+            .filter_map(|path| path.file_name()?.to_str().map(str::to_owned))
+            .collect::<Vec<_>>();
+            if skipped.is_empty() {
+                self.status = Some((super::StatusMsg::Key("settings.saved"), false));
+            } else {
+                let message =
+                    rust_i18n::t!("settings.skipped", files = skipped.join(", ")).to_string();
+                match &mut write {
+                    Ok(()) => write = Err(message),
+                    Err(previous) => previous.push_str(&format!(" {message}")),
+                }
+            }
+            self.apply_settings(&before, cx);
+        }
+        if let Err(error) = &write {
+            self.status = Some((super::StatusMsg::Text(error.clone()), true));
         }
         // The key slots ride along in `servers.enc`, so they reached disk exactly when this write
         // did — and a password that did not is worth saying out loud.
-        self.report_security_saved(saved, window, cx);
+        self.report_security_saved(access_saved, window, cx);
         cx.notify();
         save_outcome(&security, write)
     }

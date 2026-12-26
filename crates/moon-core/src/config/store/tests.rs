@@ -45,3 +45,46 @@ fn pending_key_slots_force_the_servers_write() {
         ..saved
     }));
 }
+
+#[test]
+fn only_failures_after_the_server_write_commit_the_access_change() {
+    use super::{PartialSave, SettingsFile, paths, write_pair};
+    use crate::config::{backup, tests::in_test_profile};
+    in_test_profile(|| {
+        let settings = SettingsFile {
+            version: 18,
+            ..Default::default()
+        };
+        let servers = paths::servers_path();
+        let meta = paths::settings_path();
+        std::fs::write(&servers, b"old").unwrap();
+        let failed = write_pair(|| anyhow::bail!("access denied"), &settings).unwrap_err();
+        assert!(failed.downcast_ref::<PartialSave>().is_none());
+        assert_eq!(std::fs::read(&servers).unwrap(), b"old");
+
+        std::fs::create_dir(&meta).unwrap();
+        let partial = write_pair(|| Ok(std::fs::write(&servers, b"new")?), &settings).unwrap_err();
+        assert_eq!(partial.downcast_ref(), Some(&PartialSave::ServersOnly));
+        assert_eq!(std::fs::read(&servers).unwrap(), b"new");
+        assert!(backup::pair_write_pending());
+        assert!(backup::backup_due_at(0).is_err());
+
+        std::fs::remove_dir(&meta).unwrap();
+        let marker = paths::config_pair_pending_path();
+        let pending = write_pair(
+            || {
+                std::fs::remove_file(&marker)?;
+                std::fs::create_dir(&marker)?;
+                Ok(())
+            },
+            &settings,
+        )
+        .unwrap_err();
+        assert_eq!(pending.downcast_ref(), Some(&PartialSave::MarkerPending));
+        assert_eq!(super::read_settings().0.version, 18);
+        assert!(backup::pair_write_pending());
+        std::fs::remove_dir(marker).unwrap();
+        write_pair(|| Ok(()), &settings).unwrap();
+        assert!(!backup::pair_write_pending());
+    });
+}

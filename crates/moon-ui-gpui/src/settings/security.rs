@@ -680,7 +680,7 @@ impl SettingsView {
                     }
                     Err(error) => {
                         log::warn!("settings: writing the machine revocation failed: {error:#}");
-                        false
+                        error.is::<moon_core::config::PartialSave>()
                     }
                 });
         match settle(self.security.unpersisted.is_some(), saved) {
