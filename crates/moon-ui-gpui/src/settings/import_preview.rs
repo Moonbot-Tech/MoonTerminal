@@ -68,15 +68,14 @@ impl SettingsView {
             .and_then(|item| item.text())
             .filter(|t| !t.trim().is_empty())
         else {
-            self.status = Some((super::StatusMsg::Key("import.clipboard_empty"), true));
+            self.import = Some(ImportState::Error(t!("import.clipboard_empty").to_string()));
             cx.notify();
             return;
         };
         // Check for the MBSC marker without decoding; unrelated clipboard text only updates status.
         if !text.contains("MBSC") {
-            self.status = Some((
-                super::StatusMsg::Text(moonbot_import::ImportError::NotFound.to_string()),
-                true,
+            self.import = Some(ImportState::Error(
+                moonbot_import::ImportError::NotFound.to_string(),
             ));
             cx.notify();
             return;

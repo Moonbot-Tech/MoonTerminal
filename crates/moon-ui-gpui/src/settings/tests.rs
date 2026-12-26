@@ -273,3 +273,40 @@ fn bench_s_settings_page_switch_all(cx: &mut gpui::TestAppContext) {
     );
     visual.update(|window, _| window.remove_window());
 }
+
+#[test]
+fn empty_and_foreign_imports_open_an_error_even_without_a_save_bar() {
+    use super::{SettingsView, Tab, import_preview::ImportState};
+    use crate::test_support::fixtures;
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::empty_and_foreign_imports_open_an_error_even_without_a_save_bar"
+        ),
+        1,
+        |backend, cx| {
+            super::open_on_tab(backend.clone(), None, None, Tab::StOverview, cx);
+            let handle = backend.read(cx).settings_window.unwrap();
+            let view = handle
+                .update(cx, |root, _, _| {
+                    root.view().clone().downcast::<SettingsView>().ok().unwrap()
+                })
+                .unwrap();
+            for (page, text) in [(Tab::StOverview, ""), (Tab::TgCore, "another application")] {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
+                view.update(cx, |view, cx| {
+                    view.active = page;
+                    view.start_moonbot_import(cx);
+                    assert!(
+                        matches!(&view.import, Some(ImportState::Error(msg)) if !msg.is_empty())
+                    );
+                    assert!(view.import_overlay(cx).is_some());
+                    view.import = None;
+                });
+            }
+            handle
+                .update(cx, |_, window, _| window.remove_window())
+                .unwrap();
+        },
+    );
+}
