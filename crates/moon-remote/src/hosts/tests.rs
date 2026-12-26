@@ -129,3 +129,19 @@ fn interrupted_host_write_leaves_the_previous_pin_readable() {
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn removing_a_station_keeps_its_verified_login_until_forget() {
+    let mut hosts = Hosts::default();
+    hosts.pin("server:2022", "fixture").unwrap();
+    hosts.set_admin("server:2022", "moon").unwrap();
+    let old = hosts.first_set_up().unwrap().clone();
+    hosts.remove_station(&old).unwrap();
+    assert!(hosts.first_set_up().is_none());
+    let saved = hosts.app_login_by_ip("server").unwrap();
+    assert_eq!(saved.login_user(), Some("moon"));
+    assert_eq!(saved.fingerprint, "fixture");
+    assert!(hosts.remove_station(&old).is_err());
+    assert!(hosts.forget("server:2022"));
+    assert!(hosts.app_login_by_ip("server").is_none());
+}

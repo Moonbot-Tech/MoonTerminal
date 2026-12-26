@@ -113,7 +113,7 @@ fn run() -> anyhow::Result<()> {
             args.done()?;
             let mut setup = Setup {
                 target,
-                first,
+                first: Some(first),
                 legacy_admin_password: std::env::var("MOON_REMOTE_OLD_ADMIN_PASSWORD")
                     .ok()
                     .map(Zeroizing::new),

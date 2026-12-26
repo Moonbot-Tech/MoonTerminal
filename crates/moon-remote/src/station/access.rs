@@ -91,7 +91,7 @@ fn require_removal(status: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Stop and disable the station and delete its trading/bot secrets, then forget its local pin.
+/// Stop and disable the station and delete its trading/bot secrets, keeping the confirmed server login.
 /// Older helpers are refused without automatic replacement: the user updates the service first.
 /// A failure retains the host record so the administrator can retry with the same key.
 pub fn remove_station(source: &Host) -> anyhow::Result<()> {
@@ -117,10 +117,9 @@ pub fn remove_station(source: &Host) -> anyhow::Result<()> {
         return Err(RemovalError::Unconfirmed.into());
     }
     let mut hosts = Hosts::load(&path).context(RemovalError::LocalForgetFailed)?;
-    if hosts.get(&source.addr) != Some(source) {
-        return Err(RemovalError::LocalForgetFailed.into());
-    }
-    hosts.forget(&source.addr);
+    hosts
+        .remove_station(source)
+        .context(RemovalError::LocalForgetFailed)?;
     hosts.save(&path).context(RemovalError::LocalForgetFailed)
 }
 

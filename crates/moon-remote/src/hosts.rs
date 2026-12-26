@@ -192,6 +192,18 @@ impl Hosts {
         }
     }
 
+    /// Removing station data leaves this administrator's verified SSH login in place.
+    pub(crate) fn remove_station(&mut self, source: &Host) -> anyhow::Result<()> {
+        let host = self
+            .hosts
+            .iter_mut()
+            .find(|h| *h == source)
+            .ok_or(HostEditError::Changed)?;
+        let login = host.admin.take().ok_or(HostEditError::NotSetUp)?;
+        host.key_login = Some(login);
+        Ok(())
+    }
+
     /// Record the verified administrator of an already pinned host.
     pub fn set_admin(&mut self, addr: &str, admin: &str) -> anyhow::Result<()> {
         let host = self

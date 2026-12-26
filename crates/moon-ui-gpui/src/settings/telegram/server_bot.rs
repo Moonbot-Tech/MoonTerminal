@@ -491,12 +491,17 @@ impl SettingsView {
     }
 
     /// How the user gets in the first time, from the form.
-    fn server_bot_first_access(&self, cx: &App) -> Result<FirstAccess, String> {
+    fn server_bot_first_access(&self, cx: &App) -> Result<Option<FirstAccess>, String> {
         let ed = &self.telegram.server;
         let key = ed
             .by_key
             .then(|| (text(&ed.key_path, cx), secret(&ed.passphrase, cx)));
-        job::first_access(text(&ed.login, cx), secret(&ed.password, cx), key)
+        let password = secret(&ed.password, cx);
+        if key.is_none() && password.is_none() {
+            return Ok(None);
+        }
+        job::first_access(text(&ed.login, cx), password, key)
+            .map(Some)
             .map_err(|e| crate::backend::station::text::error(&e))
     }
 
@@ -531,10 +536,7 @@ impl SettingsView {
         Ok(Job::Resetup {
             setup: Setup {
                 target,
-                first: FirstAccess::Password {
-                    user: "root".into(),
-                    password: Zeroizing::new(String::new()),
-                },
+                first: None,
                 legacy_admin_password: secret(&ed.old_admin, cx),
                 // An installed station stays; "Update the service" moves it to the release. One
                 // the first install never sent is put there by the job itself.

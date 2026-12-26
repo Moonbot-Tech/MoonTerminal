@@ -402,10 +402,7 @@ fn synthetic_host() -> moon_remote::hosts::Host {
 fn synthetic_setup() -> moon_remote::setup::Setup {
     moon_remote::setup::Setup {
         target: synthetic_target(),
-        first: moon_remote::setup::FirstAccess::Password {
-            user: "root".into(),
-            password: zeroize::Zeroizing::new("synthetic".into()),
-        },
+        first: None,
         legacy_admin_password: None,
         station: moon_remote::setup::StationBinary::Keep,
         host_key: None,
