@@ -94,12 +94,15 @@ fn a_chart_tap_is_the_terminal_order_for_a_known_rule() {
         ManualTrading::manual_order_collateral_size(1, "BTCUSDT", 50.0, 64000.0, linear, || {
             Some(1.0)
         });
-    assert_eq!(size, Some(50.0));
+    assert_eq!(size, Ok(50.0));
     assert_eq!(
         ManualTrading::manual_order_collateral_size(1, "BTCUSDT", 4.99, 64000.0, linear, || {
             Some(1.0)
         }),
-        None,
+        Err(moon_app::manual_trading::ManualOrderRefusal::BelowMinimum {
+            usd: 4.99,
+            minimum: 5.0
+        }),
         "below the minimum is refused, not rounded up to $5"
     );
     // Coin-margined contracts: the size is the coin, usd / price.
@@ -116,7 +119,7 @@ fn a_chart_tap_is_the_terminal_order_for_a_known_rule() {
             inverse,
             || { None }
         ),
-        Some(0.02)
+        Ok(0.02)
     );
 
     // A resting long at 64000 (the ask is above it, so it fills at its own price), take 1.5 %,

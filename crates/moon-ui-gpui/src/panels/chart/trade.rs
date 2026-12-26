@@ -558,7 +558,7 @@ impl ChartPanel {
         let sent = self.backend.update(cx, |b, _| {
             send_book_order(b, workspace_group, core, &market, price, intent, pos)
         });
-        if let Some(reason) = sent.quote_refusal {
+        if let Some(reason) = sent.refusal {
             crate::hotkeys::warn_in_active_window(cx, reason);
         }
         // Per-window/tab auto-pin keeps a chart that accepted an order from expiring through TTL
@@ -1501,12 +1501,22 @@ impl ChartPanel {
     }
 }
 
-/// The session's send result and any quote refusal the originating window should display.
+/// The session's send result and any refusal the originating window should display.
 #[derive(Default)]
 pub(crate) struct BookOrderSent {
     /// A successful send does not confirm that the order has filled.
     pub(crate) placed: bool,
-    pub(crate) quote_refusal: Option<String>,
+    pub(crate) refusal: Option<String>,
+}
+
+impl BookOrderSent {
+    /// Let the originating panel display one refusal for either a key or a pointer action.
+    fn refused(reason: String) -> Self {
+        Self {
+            placed: false,
+            refusal: Some(reason),
+        }
+    }
 }
 
 /// Check workspace access and manual terms before sending an order at the selected book price.
@@ -1534,34 +1544,24 @@ pub(crate) fn send_book_order(
              workspace, nothing sent",
             moon_core::feed::core_label(core)
         );
-        return BookOrderSent::default();
+        return BookOrderSent::refused(
+            rust_i18n::t!("errors.order_scope", market = market).to_string(),
+        );
     }
     let terms = match b.manual_order_terms(core, market, price, short, None) {
         Ok(terms) => terms,
         Err(reason) => {
-            log::warn!("manual order refused: {reason}");
-            return BookOrderSent {
-                placed: false,
-                quote_refusal: Some(reason),
-            };
+            log::warn!(
+                "manual chart order blocked: core={} market={market}: {reason}",
+                moon_core::feed::core_label(core)
+            );
+            return BookOrderSent::refused(reason);
         }
     };
-    let Some(terms) = terms else {
-        // The reason itself is stated by whichever guard refused, on the line immediately
-        // above this one. Listing every possible cause here as well only competes with it.
-        log::warn!(
-            "manual chart order blocked: core={} market={market} — see the refusal above",
-            moon_core::feed::core_label(core)
-        );
-        return BookOrderSent::default();
-    };
     let Some(usd) = terms.size_usd else {
-        log::debug!(
-            "manual order refused: core={} market={market} has no visible USD-equivalent \
-             order size",
-            moon_core::feed::core_label(core)
+        return BookOrderSent::refused(
+            rust_i18n::t!("errors.order_size", market = market).to_string(),
         );
-        return BookOrderSent::default();
     };
     let sent = if pending {
         // NOTHING derived from an entry price rides with a pending, because it has no entry
@@ -1618,12 +1618,12 @@ pub(crate) fn send_book_order(
                 "manual chart order failed: core={} market={market} price={price:.8}: {err:#}",
                 moon_core::feed::core_label(core)
             );
-            false
+            return BookOrderSent::refused(rust_i18n::t!("core_expert.svc_not_sent").to_string());
         }
     };
     BookOrderSent {
         placed,
-        quote_refusal: None,
+        refusal: None,
     }
 }
 

@@ -105,13 +105,7 @@ impl Runtime {
             |usd| backend.manual_order_size_base_for_usd(core, &market, price, usd),
         )
         .map_err(|reason| format!("order_cancel_lag cannot size {market}: {reason}"))?;
-        let terms = backend
-            .manual_order_terms(core, &market, price, false, size_override)?
-            .ok_or_else(|| {
-                format!(
-                    "order_cancel_lag core={core} has no complete local terms or valid order size"
-                )
-            })?;
+        let terms = backend.manual_order_terms(core, &market, price, false, size_override)?;
         let size = terms.size_base;
         if !(size.is_finite() && size > 0.0) {
             return Err(format!("order_cancel_lag invalid order size {size}"));

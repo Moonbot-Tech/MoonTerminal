@@ -58,10 +58,10 @@ impl Backend {
         price: f64,
         short: bool,
         size_base_override: Option<f64>,
-    ) -> Result<Option<ManualOrderTerms>, String> {
+    ) -> Result<ManualOrderTerms, String> {
         self.manual()
             .manual_order_terms(core, market, price, short, size_base_override)
-            .map_err(|refusal| manual_order_refusal_text(&refusal))
+            .map_err(|refusal| manual_order_refusal_text(&refusal, market))
     }
 
     /// See [`ManualView::manual_order_size_base_for_usd`].
@@ -74,6 +74,7 @@ impl Backend {
     ) -> Option<(f64, f64)> {
         self.manual()
             .manual_order_size_base_for_usd(core, market, price, usd)
+            .ok()
     }
 
     /// See [`ManualEdit::set_order_size_value`]; the write goes to the group's active trading
@@ -364,11 +365,23 @@ impl Backend {
 }
 
 /// Put a manual-order refusal into the words the trader reads, in the locale in force now.
-///
-/// The same keys and arguments the refusal was worded with before it became a value, so the
-/// notification reads exactly as it did.
-fn manual_order_refusal_text(refusal: &ManualOrderRefusal) -> String {
+fn manual_order_refusal_text(refusal: &ManualOrderRefusal, market: &str) -> String {
+    use rust_i18n::t;
     match refusal {
+        ManualOrderRefusal::MissingCore => t!("errors.order_core", market = market).to_string(),
+        ManualOrderRefusal::MissingSize => t!("errors.order_size", market = market).to_string(),
+        ManualOrderRefusal::MarketUnknown => t!("errors.order_rules", market = market).to_string(),
+        ManualOrderRefusal::NoRate => t!("errors.order_rate", market = market).to_string(),
+        ManualOrderRefusal::BelowMinimum { usd, minimum } => t!(
+            "errors.order_minimum",
+            market = market,
+            usd = usd,
+            minimum = minimum
+        )
+        .to_string(),
+        ManualOrderRefusal::MissingStrategy(name) => {
+            t!("errors.order_strategy", market = market, name = name).to_string()
+        }
         ManualOrderRefusal::CompactMissing { core, market } => rust_i18n::t!(
             "errors.manual_order_compact_missing",
             core = moon_core::feed::core_label(*core),

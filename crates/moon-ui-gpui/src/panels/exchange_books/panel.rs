@@ -381,7 +381,7 @@ impl ExchangeBooksPanel {
                 self.last_press = None;
                 return Some(BookOrderSent {
                     placed: false,
-                    quote_refusal: Some(rust_i18n::t!("exchange_books.price_moved").to_string()),
+                    refusal: Some(rust_i18n::t!("exchange_books.price_moved").to_string()),
                 });
             }
             let core = target.core;
@@ -397,12 +397,12 @@ impl ExchangeBooksPanel {
                             crate::hotkeys::market_entry(b, bcx, Some(target), Some(group), side)
                         },
                     ) else {
-                        // Market entry already displays its own refusal. Do not start a lock.
+                        // Market entry already displays its own refusal.
                         return Some(BookOrderSent::default());
                     };
                     let sent = BookOrderSent {
                         placed: true,
-                        quote_refusal: None,
+                        refusal: None,
                     };
                     (short, false, price, sent)
                 }
@@ -436,7 +436,7 @@ impl ExchangeBooksPanel {
             }
             Some(sent)
         })?;
-        if let Some(reason) = sent.quote_refusal.clone() {
+        if let Some(reason) = sent.refusal.clone() {
             crate::hotkeys::warn_in_active_window(cx, reason);
         }
         if sent.placed {

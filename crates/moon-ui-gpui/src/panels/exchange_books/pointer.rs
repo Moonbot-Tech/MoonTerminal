@@ -183,7 +183,7 @@ impl ExchangeBooksPanel {
                     pending: false,
                 };
                 match self.submit(&binding, pos, |_, _| Some(intent), cx) {
-                    Some(sent) if sent.placed || sent.quote_refusal.is_some() => return,
+                    Some(sent) if sent.placed || sent.refusal.is_some() => return,
                     Some(_) => t!("exchange_books.not_placed").to_string(),
                     None => view::refusal(&self.model, &self.scroll, point(px(pos.0), px(pos.1))),
                 }

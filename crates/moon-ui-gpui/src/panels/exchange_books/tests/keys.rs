@@ -67,7 +67,7 @@ impl Bench {
         });
         BookOrderSent {
             placed: true,
-            quote_refusal: None,
+            refusal: None,
         }
     }
 }

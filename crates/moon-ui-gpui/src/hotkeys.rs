@@ -1711,24 +1711,11 @@ pub(crate) fn market_entry(
         return None;
     };
     let terms = match terms {
-        Ok(Some(terms)) => terms,
+        Ok(terms) => terms,
         // Already in the trader's words: the same refusal a chart click shows.
         Err(reason) => {
             log::warn!("market entry {side} refused: {reason}");
             warn_in_active_window(cx, reason);
-            return None;
-        }
-        // The guard that refused logged its own reason on the line above.
-        Ok(None) => {
-            log::warn!(
-                "market entry {side}: core={} market={market} has no order terms — see the \
-                 refusal above",
-                moon_core::feed::core_label(core)
-            );
-            warn_in_active_window(
-                cx,
-                rust_i18n::t!("hotkeys.market_entry.no_terms", market = market).to_string(),
-            );
             return None;
         }
     };

@@ -47,7 +47,7 @@ fn manual_quote_guard_runs_before_any_terms_are_resolved() {
     assert!(sizing.contains(".filter(|data| !data.core_config_stale)"));
     assert!(sizing.contains(".map(|config| config.special.auto_margin_borrow)"));
     let guard = sizing.find("if manual_quote_mismatch(").unwrap();
-    let resolve = sizing.find("Ok(self.resolve_manual_order_terms(").unwrap();
+    let resolve = sizing.find("self.resolve_manual_order_terms(").unwrap();
     assert!(
         guard < resolve,
         "guard must precede sizing and strategy resolution"

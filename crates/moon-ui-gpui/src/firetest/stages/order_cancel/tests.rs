@@ -23,6 +23,7 @@ fn quote_override_keeps_linear_money_and_checks_both_market_minimums() {
                 },
                 || Some(1.0),
             )
+            .ok()
             .map(|size| (size, usd))
         };
         assert_eq!(

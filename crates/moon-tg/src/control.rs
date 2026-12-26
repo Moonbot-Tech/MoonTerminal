@@ -708,30 +708,19 @@ pub(crate) fn chart_order(
         return Err(TradeError::Rule(TradeRefusalDto::ShortOnSpot));
     }
     let view = manual_view(host);
-    view.manual_order_refusal(core, market).map_err(|refusal| {
-        TradeError::Rule(match refusal {
-            ManualOrderRefusal::CompactMissing { .. } => TradeRefusalDto::CompactMissing,
-            ManualOrderRefusal::QuoteMismatch { .. } => TradeRefusalDto::QuoteMismatch,
-        })
-    })?;
-    let Some((size, usd)) =
-        view.manual_order_size_base_for_usd(core, market, order.price, order.usd)
-    else {
-        // Named after the fact, from the rules the conversion read: the refusal itself is the
-        // terminal's, and its own log line above says which floor it met.
-        let rules = host
-            .session()
-            .market_source()
-            .order_size_rules(core, market);
-        let reason = match rules {
-            None => TradeRefusalDto::MarketUnknown,
-            Some(rules) if rules.min_order_usd.is_some_and(|floor| order.usd < floor) => {
-                TradeRefusalDto::BelowMinimum
-            }
-            Some(_) => TradeRefusalDto::NoRate,
-        };
-        return Err(TradeError::Rule(reason));
-    };
+    let (size, usd) = view
+        .manual_order_refusal(core, market)
+        .and_then(|()| view.manual_order_size_base_for_usd(core, market, order.price, order.usd))
+        .map_err(|refusal| {
+            TradeError::Rule(match refusal {
+                ManualOrderRefusal::CompactMissing { .. } => TradeRefusalDto::CompactMissing,
+                ManualOrderRefusal::QuoteMismatch { .. } => TradeRefusalDto::QuoteMismatch,
+                ManualOrderRefusal::MarketUnknown => TradeRefusalDto::MarketUnknown,
+                ManualOrderRefusal::BelowMinimum { .. } => TradeRefusalDto::BelowMinimum,
+                ManualOrderRefusal::NoRate => TradeRefusalDto::NoRate,
+                _ => TradeRefusalDto::NotReady,
+            })
+        })?;
     let Some(exit) = host
         .session()
         .store()

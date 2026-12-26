@@ -85,6 +85,7 @@ fn book_market_clicks_use_the_toolbar_sized_market_path() {
                             rules,
                             || Some(2.0),
                         )
+                        .ok()
                     });
                     (side, size)
                 },
