@@ -90,6 +90,17 @@ impl<'a> PhaseStats<'a> {
         self.avg(|s| rate(s, label))
     }
 
+    /// A zero is evidence of quiet input only when each sample measured this counter.
+    pub(super) fn measured_max_rate(&self, label: &str) -> Option<f64> {
+        if self.samples.is_empty() {
+            return None;
+        }
+        self.samples.iter().try_fold(0.0_f64, |peak, s| {
+            let rate = s.rates.iter().find(|r| r.label == label)?;
+            Some(peak.max(rate.hz))
+        })
+    }
+
     /// Peak rate of one diag counter over the phase — what an absolute ceiling measures, and what a
     /// baseline contributes to a delta, so one hot second cannot be averaged away.
     pub(super) fn max_rate(&self, label: &str) -> f64 {

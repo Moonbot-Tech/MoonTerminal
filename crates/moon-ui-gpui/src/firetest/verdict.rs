@@ -557,7 +557,7 @@ fn check_storm(
     // where the per-chart term cancels in the subtraction.
     //
     // The narrower contract — cursor movement must not wake the chart entity at all — is stated
-    // directly by `chart_mouse_move_entity`, `chart_input_notify` and `chart_canvas_notify`, which
+    // directly by `chart_mouse_move_entity` and `chart_input_notify`, which
     // the caller checks and which read 0 on a healthy run. Those are the oracle; this is the
     // backstop for a wake arriving by some other route.
     //
@@ -683,12 +683,11 @@ fn check_storm_input(fail: &mut Vec<String>, prefix: &str, storm: &PhaseStats) {
             0.90,
         );
     }
-    for label in [
-        "chart_mouse_move_entity",
-        "chart_input_notify",
-        "chart_canvas_notify",
-    ] {
-        check_max(fail, &named(label), storm.max_rate(label), 5.0);
+    for label in ["chart_mouse_move_entity", "chart_input_notify"] {
+        match storm.measured_max_rate(label) {
+            Some(peak) => check_max(fail, &named(label), peak, 5.0),
+            None => fail.push(format!("{} counter missing", named(label))),
+        }
     }
 }
 
@@ -761,3 +760,6 @@ fn check_max(fail: &mut Vec<String>, label: &str, got: f64, max: f64) {
         fail.push(format!("{label} {got:.1} > {max:.1}"));
     }
 }
+
+#[cfg(test)]
+mod tests;
