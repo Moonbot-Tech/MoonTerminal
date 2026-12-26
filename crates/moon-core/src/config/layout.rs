@@ -1142,8 +1142,17 @@ impl WindowLayout {
     /// Returns:
     ///     The stored layout, with the first-run workspace preset seeded when there is one.
     pub fn load(age: super::ProfileAge) -> Self {
-        let mut layout =
-            Self::read_saved().unwrap_or_else(|| toml::from_str("").unwrap_or_default());
+        let mut layout = Self::read_saved().unwrap_or_else(|| {
+            // Without the original markers we cannot tell a legacy chart
+            // from a current one. Never stamp old defaults on existing tabs.
+            let mut fallback: Self = toml::from_str("").unwrap_or_default();
+            fallback.chart_graphics_from_theme_migrated = true;
+            fallback.chart_action_buttons_migrated = true;
+            fallback.chart_strategy_filters_migrated = true;
+            fallback.chart_path_visibility_migrated = true;
+            fallback.chart_book_width_migrated = true;
+            fallback
+        });
         layout.apply_profile_defaults(age);
         layout
     }
@@ -1154,6 +1163,9 @@ impl WindowLayout {
         use super::toml_io;
         let path = paths::layout_path();
         let text = toml_io::read_config_text(&path, "layout.toml").ok()??;
+        if text.trim().is_empty() {
+            return None;
+        }
         match toml::from_str(&text) {
             Ok(layout) => return Some(layout),
             Err(error) => log::warn!("layout.toml: {error}"),

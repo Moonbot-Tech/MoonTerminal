@@ -703,3 +703,45 @@ fn a_bad_layout_key_keeps_its_neighbours_and_the_original() {
         assert!(std::fs::read_to_string(&path).unwrap().contains("kept"));
     });
 }
+
+#[test]
+fn only_a_readable_layout_can_request_legacy_chart_migrations() {
+    use super::{ProfileAge, WindowLayout, paths};
+    in_test_profile(|| {
+        let markers = || {
+            let layout = WindowLayout::load(ProfileAge::Established);
+            [
+                layout.chart_graphics_from_theme_migrated,
+                layout.chart_action_buttons_migrated,
+                layout.chart_strategy_filters_migrated,
+                layout.chart_path_visibility_migrated,
+                layout.chart_book_width_migrated,
+            ]
+        };
+        assert_eq!(markers(), [true; 5]);
+        std::fs::write(paths::layout_path(), "groups = {}").unwrap();
+        assert_eq!(markers(), [false; 5]);
+        std::fs::write(paths::layout_path(), "[broken").unwrap();
+        assert_eq!(markers(), [true; 5]);
+    });
+}
+
+#[test]
+fn truncated_preferences_cannot_certify_a_profile_or_legacy_layout() {
+    use super::{ProfileAge, SettingsReset, WindowLayout, config_problems, paths, store};
+    in_test_profile(|| {
+        std::fs::write(paths::servers_path(), "fixture").unwrap();
+        std::fs::write(paths::settings_path(), "").unwrap();
+        std::fs::write(paths::layout_path(), "  ").unwrap();
+        store::read_settings();
+        assert_eq!(
+            config_problems().settings_reset,
+            Some(SettingsReset::Quarantined)
+        );
+        assert!(WindowLayout::load(ProfileAge::Established).chart_action_buttons_migrated);
+        assert!(matches!(
+            super::backup_due_at(0),
+            Ok(crate::backups::DueOutcome::SourceMissing)
+        ));
+    });
+}
