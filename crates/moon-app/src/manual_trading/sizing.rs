@@ -385,9 +385,14 @@ impl ManualEdit<'_> {
         if !apply_group_exit_edit(&mut exit, edit) {
             return false;
         }
+        // A draft can already hold imported sell presets. Apply the edit
+        // in each generation's own TP mode without copying unrelated fields.
+        let update = |trade: &mut GroupTradeSettings| {
+            apply_group_exit_edit(&mut trade.exit, edit);
+        };
         match write_core {
-            Some(core) => self.update_core_trade(core, |trade| trade.exit = exit),
-            None => self.update_group_trade(group, |trade| trade.exit = exit),
+            Some(core) => self.update_core_trade(core, update),
+            None => self.update_group_trade(group, update),
         }
         true
     }

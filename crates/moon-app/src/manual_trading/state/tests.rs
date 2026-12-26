@@ -208,6 +208,40 @@ fn a_group_write_reaches_the_open_draft_and_schedules_a_save() {
     );
 }
 
+#[test]
+fn changing_a_stop_preserves_unsaved_sell_presets_in_both_scopes() {
+    use moon_core::feed::ClientSettingsEdit;
+    for own in [false, true] {
+        let mut host = Host::new(own, true);
+        let preview = host.preview.as_mut().unwrap();
+        let trade = if own {
+            preview.servers[0].trade.as_mut().unwrap()
+        } else {
+            &mut preview.group_mut(GROUP).trade
+        };
+        trade.order_size_sel = 1;
+        trade.exit.fixed_sell_slot = Some(3);
+        trade.exit.fixed_sell_pcts[2] = 1.5;
+        let mut expected = trade.clone();
+        expected.exit.stop_loss_enabled = true;
+        assert!(host.edit().edit_group_exit(
+            GROUP,
+            Some(CORE),
+            ClientSettingsEdit::PanicIfPriceDrop(true)
+        ));
+        let preview = host.preview.as_ref().unwrap();
+        let actual = if own {
+            preview.servers[0].trade.as_ref().unwrap()
+        } else {
+            &preview.group_ref(GROUP).unwrap().trade
+        };
+        assert_eq!(*actual, expected);
+        let live = host.edit().view().effective_group_exit(GROUP, Some(CORE)).0;
+        assert!(live.stop_loss_enabled);
+        assert_eq!(live.fixed_sell_slot, None);
+    }
+}
+
 /// A write lands in the active core's own generation while that core keeps one, and in the group's
 /// otherwise; the draft follows either way.
 ///
