@@ -30,24 +30,25 @@ fn reconcile_endpoint_owners(
 }
 
 impl Backend {
-    /// Advance the backend warning engine one tick from the current core telemetry.
-    ///
-    /// Runs from the coordination loop (backend-always, ~10 Hz); the engine throttles itself to
-    /// 1 Hz. Samples every live core's endpoint, status, and telemetry only when a tick is due;
-    /// settings, retention pruning, and pending slice draining still run on every call.
-    ///
-    /// Args:
-    ///     now_ms: Current Unix milliseconds.
-    ///
-    /// Returns:
-    ///     Nothing; the engine's tracking, warning state, and episode log advance in place.
-    pub(crate) fn tick_core_warnings(&mut self, now_ms: i64) {
+    /// Pick up a completed transaction on the coordination tick, independently
+    /// of the one-second health sampling gate.
+    pub(crate) fn observe_warning_commit(&mut self) {
+        let persisted_rev = self.warn_store.as_ref().map_or(0, |store| store.revision());
+        if self.warn_persisted_rev != persisted_rev {
+            self.warn_persisted_rev = persisted_rev;
+            self.warn.bump_rev();
+            self.backend_dirty_since_notify = true;
+        }
+    }
+
+    /// Sample live telemetry once per monotonic second. Use wall time for expiry and storage dates.
+    pub(crate) fn tick_core_warnings(&mut self, now_ms: i64, elapsed_ms: i64) {
         let episode_rev = self.warn.episode_rev();
         let enabled = self.warn_enabled();
         self.warn.set_enabled(enabled);
         let tuning = self.warn_tuning();
         self.warn.set_tuning(tuning);
-        let result = self.warn.tick_with_samples(now_ms, || {
+        let result = self.warn.tick_with_samples(now_ms, elapsed_ms, || {
             let store = self.session.store();
             self.session
                 .sessions()
@@ -93,7 +94,7 @@ impl Backend {
         }
         // Record this second's raw chart history into the shared rings (backend-always, so the
         // Core Status chart and the upcoming badge slices have data regardless of any open panel).
-        let sec = now_ms / 1000;
+        let sec = elapsed_ms / 1000;
         for ring in &result.rings {
             match ring.subject {
                 crate::backend::core_warn::RingSubject::Server(ip) => {
@@ -135,8 +136,10 @@ impl Backend {
         // themselves stay forever), so the per-core blobs cannot grow the file without bound. Repeated
         // once a day rather than only at startup, so a session outliving the retention window keeps
         // trimming — `warn_last_prune_ms == 0` fires it on the first tick.
-        if now_ms - self.warn_last_prune_ms >= WARN_PRUNE_INTERVAL_MS {
-            self.warn_last_prune_ms = now_ms;
+        if self.warn_last_prune_ms == 0
+            || elapsed_ms - self.warn_last_prune_ms >= WARN_PRUNE_INTERVAL_MS
+        {
+            self.warn_last_prune_ms = elapsed_ms;
             if let Some(store) = self.warn_store.as_ref()
                 && let Err(err) = store.prune_slices(now_ms - WARN_SLICE_RETENTION_MS)
             {
@@ -169,8 +172,9 @@ impl Backend {
             };
             // Ring slicing and encoding stay cheap and synchronous; the episode and all its series
             // commit together on the writer, so even a shutdown sees one atomic partial capture.
+            let ended_ms = episode.end_ms.expect("closed warning");
             let slices = if has_series {
-                self.episode_topology(ip, &roster, episode.start_ms, now_ms)
+                self.episode_topology(ip, &roster, episode.start_ms, ended_ms)
             } else {
                 Vec::new()
             };
@@ -183,8 +187,8 @@ impl Backend {
             };
             // If the forward tail has not accrued yet, re-capture the full window later; OR REPLACE
             // overwrites the partial with the complete slice.
-            let capture_at_ms = episode.start_ms + WARN_SLICE_FWD_MS;
-            if has_series && capture_at_ms > now_ms {
+            let capture_at_ms = elapsed_ms + WARN_SLICE_FWD_MS - (ended_ms - episode.start_ms);
+            if has_series && capture_at_ms > elapsed_ms {
                 pending.push(PendingWarnSlice {
                     episode_id: rowid,
                     ip,
@@ -197,16 +201,7 @@ impl Backend {
         for item in pending {
             push_pending_slice(&mut self.warn_pending_slices, item);
         }
-        self.drain_pending_slices(now_ms);
-        // The close that bumped the live revision may have been read before its transaction committed.
-        // Wake one replacement generation once the writer publishes that commit; the 100 ms loop's
-        // ordinary dirty flag carries it through the existing coalesced observer path.
-        let persisted_rev = self.warn_store.as_ref().map_or(0, |store| store.revision());
-        if self.warn_persisted_rev != persisted_rev {
-            self.warn_persisted_rev = persisted_rev;
-            self.warn.bump_rev();
-        }
-        // Chart warning marks need openings and closures even without any later feed message.
+        self.drain_pending_slices(elapsed_ms);
         if self.warn.episode_rev() != episode_rev {
             self.backend_dirty_since_notify = true;
         }
@@ -256,11 +251,11 @@ impl Backend {
     /// simply shows no graph), so the queue never stalls.
     ///
     /// Args:
-    ///     now_ms: Current Unix milliseconds.
+    ///     elapsed_ms: Current monotonic sampling time.
     ///
     /// Returns:
     ///     Nothing; ready slices are written to `warn_store` and removed from the queue.
-    fn drain_pending_slices(&mut self, now_ms: i64) {
+    fn drain_pending_slices(&mut self, elapsed_ms: i64) {
         if self.warn_store.is_none() {
             self.warn_pending_slices.clear();
             return;
@@ -270,7 +265,7 @@ impl Backend {
         let mut ready: Vec<PendingWarnSlice> = Vec::new();
         let mut i = 0;
         while i < self.warn_pending_slices.len() {
-            if self.warn_pending_slices[i].capture_at_ms > now_ms {
+            if self.warn_pending_slices[i].capture_at_ms > elapsed_ms {
                 i += 1;
                 continue;
             }
@@ -279,6 +274,8 @@ impl Backend {
             ready.push(self.warn_pending_slices.remove(i));
         }
         for pending in ready {
+            let now_ms =
+                pending.start_ms + WARN_SLICE_FWD_MS + (elapsed_ms - pending.capture_at_ms);
             let slices =
                 self.episode_topology(pending.ip, &pending.roster, pending.start_ms, now_ms);
             if let Some(store) = self.warn_store.as_ref()

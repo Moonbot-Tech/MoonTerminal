@@ -17,7 +17,7 @@ fn tick_due_agrees_with_tick_throttle() {
     let mut engine = CoreWarnEngine::default();
     let mut builds = 0;
     for tick in 0..600 {
-        engine.tick_with_samples(1000 + tick * 100, || {
+        engine.tick_with_samples(1000 + tick * 100, 1000 + tick * 100, || {
             builds += 1;
             vec![sample(1, [10, 0, 0, 1], None, None)]
         });
@@ -35,12 +35,16 @@ fn bench_warning_sampling_200_cores() {
     let mut builds = 0;
     let start = std::time::Instant::now();
     for tick in 0..iterations {
-        std::hint::black_box(engine.tick_with_samples(1000 + tick * 100, || {
-            builds += 1;
-            (1..=200)
-                .map(|id| sample(id, [10, 0, 0, 1], None, None))
-                .collect()
-        }));
+        std::hint::black_box(engine.tick_with_samples(
+            1000 + tick * 100,
+            1000 + tick * 100,
+            || {
+                builds += 1;
+                (1..=200)
+                    .map(|id| sample(id, [10, 0, 0, 1], None, None))
+                    .collect()
+            },
+        ));
     }
     assert_eq!(builds, 600);
     println!(
@@ -990,4 +994,23 @@ fn staggered_server_failures_are_one_sound_but_distinct_episodes() {
     engine.tick(&[], 9000);
     let later = engine.tick(&[dropped(1, IP)], 11000);
     assert!(engine.admit_sound(later.opened[0]));
+}
+
+#[test]
+fn wall_clock_steps_do_not_stop_warnings_or_reverse_episode_time() {
+    let mut engine = CoreWarnEngine::default();
+    let dropped = || {
+        vec![CoreSample {
+            link_lost: true,
+            ..sample_conn(1, IP, ConnStatus::Stage("reconnecting…".into()))
+        }]
+    };
+    let first = engine.tick_with_samples(900000, 1000, dropped);
+    assert_eq!(first.opened, [WarnAxis::Unreachable]);
+    let second = engine.tick_with_samples(300000, 2000, dropped);
+    assert!(!second.rings.is_empty());
+    let finished =
+        engine.tick_with_samples(301000, 3000, || vec![sample_conn(1, IP, ConnStatus::Ready)]);
+    assert_eq!(finished.closed[0].start_ms, 900000);
+    assert_eq!(finished.closed[0].end_ms, Some(902000));
 }

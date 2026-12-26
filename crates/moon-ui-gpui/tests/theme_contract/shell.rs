@@ -1455,7 +1455,7 @@ fn core_status_throttles_repaints_and_averages_cpu() {
     let text = code_only(&read_src("panels/core_status/mod.rs"));
     let boot = code_only(&read_src("startup/boot.rs"));
     let sample = braced_body(&boot, "if telemetry_tick {");
-    assert!(boot.contains("let telemetry_tick = b.warn.tick_due(now_ms)"));
+    assert!(boot.contains("let telemetry_tick = b.warn.tick_due(elapsed_ms)"));
     assert!(sample.contains("b.core_status_revision.update(cx, |_, cx| cx.notify())"));
     let observer = braced_body(&text, "cx.observe(&core_status_revision,");
     assert!(observer.contains("this.refresh_sample(cx)"));

@@ -985,6 +985,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
         let mut report_revision_gate = ReportRevisionGate::new(Instant::now());
         let mut recovery_notice_shown = None;
         let mut last_report = Instant::now();
+        let warning_clock = last_report;
         // GPUI times every `Window::draw`; the collector follows the active trace's cursor.
         let mut frame_timings = gpui::FrameTimingCollector::new();
         let mut render_since = None;
@@ -1131,16 +1132,18 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     b.pump_sounds(cx);
                     let now_ms_f = moon_chart::paint::now_unix_ms();
                     let now_ms = now_ms_f as i64;
-                    let telemetry_tick = b.warn.tick_due(now_ms);
-                    if telemetry_tick && b.session.refresh_link_warnings(Instant::now()) {
-                        b.mark_backend_dirty(cx);
-                    }
-                    b.tick_core_warnings(now_ms);
+                    let elapsed_ms = warning_clock.elapsed().as_millis() as i64;
+                    let telemetry_tick = b.warn.tick_due(elapsed_ms);
+                    b.observe_warning_commit();
                     if telemetry_tick {
+                        if b.session.refresh_link_warnings(Instant::now()) {
+                            b.mark_backend_dirty(cx);
+                        }
+                        b.tick_core_warnings(now_ms, elapsed_ms);
                         b.core_status_revision.update(cx, |_, cx| cx.notify());
                     }
-                    // Idle auto-return to Live. Same clock as the warnings tick, hung off this
-                    // 100 ms loop rather than a per-chart timer, so a parked chart does not become
+                    // Idle auto-return to Live uses this 100 ms loop rather than a per-chart
+                    // timer, so a parked chart does not become
                     // a new repaint source: only the transition dirties.
                     if b.tick_auto_live(now_ms_f) {
                         b.mark_backend_dirty(cx);
@@ -1148,10 +1151,8 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     // The update queue spawns no timer of its own: this coordination loop already
                     // runs at 100 ms with no window open, unlike
                     // `controls/core_run/actions.rs`'s `expire_later`/`claim_sweep` dance, which
-                    // exists because THAT state only ticks while a run panel is on screen. Reuses
-                    // the SAME clock reading `tick_core_warnings` just took, above, rather than a
-                    // second one, so the two state machines cannot classify one tick against two
-                    // different times.
+                    // exists because THAT state only ticks while a run panel is on screen.
+                    // The update queue takes a separate monotonic timestamp for its deadlines.
                     // The dirty flag is gated on the HISTORY revision specifically, never on the
                     // coarse `changed` bool `tick_core_updates` returns: that bool ORs all four
                     // internal steps together, including `refresh_held_flags`, which touches no

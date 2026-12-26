@@ -480,6 +480,7 @@ struct OpenWarn {
     id: u64,
     /// Unix ms it became active.
     start_ms: i64,
+    started_at_ms: i64,
     /// Server this warning belongs to.
     server_ip: Option<IpAddr>,
     /// Core for a per-core axis.
@@ -564,7 +565,7 @@ pub(crate) struct CoreWarnEngine {
     next_id: u64,
     /// Bumped whenever an episode opens or closes, so chart mark caches know to rebuild.
     episode_rev: u64,
-    /// Last processed Unix second, so a faster caller is throttled to 1 Hz.
+    /// Last processed monotonic second, so a faster caller is throttled to 1 Hz.
     last_sec: i64,
     /// Cached averaged `(process, system)` CPU per core, for the panel's smoothed display.
     avg: HashMap<CoreId, (Option<u8>, Option<u8>)>,
@@ -610,37 +611,34 @@ impl CoreWarnEngine {
         true
     }
 
-    /// Whether the clock has advanced past the last processed second, including rollback.
-    pub(crate) fn tick_due(&self, now_ms: i64) -> bool {
-        now_ms / 1000 > self.last_sec
+    /// Whether a second has elapsed on the monotonic sampling clock.
+    pub(crate) fn tick_due(&self, elapsed_ms: i64) -> bool {
+        elapsed_ms / 1000 > self.last_sec
     }
 
-    /// Collect live telemetry only when the engine can advance; otherwise return an empty tick.
+    #[cfg(test)]
+    fn tick(&mut self, samples: &[CoreSample], ms: i64) -> TickResult {
+        if !self.tick_due(ms) {
+            return TickResult::default();
+        }
+        self.tick_at(samples, ms, ms)
+    }
+
+    /// Keep intervals and ring positions monotonic. Only label an episode with wall time.
     pub(crate) fn tick_with_samples(
         &mut self,
         now_ms: i64,
+        elapsed_ms: i64,
         samples: impl FnOnce() -> Vec<CoreSample>,
     ) -> TickResult {
-        if !self.tick_due(now_ms) {
+        if !self.tick_due(elapsed_ms) {
             return TickResult::default();
         }
-        self.tick(&samples(), now_ms)
+        self.tick_at(&samples(), now_ms, elapsed_ms)
     }
 
-    /// Advance the engine by one second's worth of samples (a no-op within the same second).
-    ///
-    /// Args:
-    ///     samples: One entry per live core this tick.
-    ///     now_ms: Current Unix milliseconds.
-    ///
-    /// Returns:
-    ///     Closed episodes to persist and the raw ring samples for this second. Both empty within
-    ///     the same second (a no-op).
-    pub(crate) fn tick(&mut self, samples: &[CoreSample], now_ms: i64) -> TickResult {
-        let now_sec = now_ms / 1000;
-        if now_sec <= self.last_sec {
-            return TickResult::default();
-        }
+    fn tick_at(&mut self, samples: &[CoreSample], now_ms: i64, elapsed_ms: i64) -> TickResult {
+        let now_sec = elapsed_ms / 1000;
         self.last_sec = now_sec;
 
         let present: HashSet<CoreId> = samples.iter().map(|s| s.id).collect();
@@ -658,7 +656,7 @@ impl CoreWarnEngine {
         }
 
         self.recompute_state(samples, now_sec);
-        let (closed, opened) = self.reconcile_episodes(samples, now_ms);
+        let (closed, opened) = self.reconcile_episodes(samples, now_ms, elapsed_ms);
         TickResult {
             closed,
             rings: build_ring_samples(samples),
@@ -888,6 +886,7 @@ impl CoreWarnEngine {
         &mut self,
         samples: &[CoreSample],
         now_ms: i64,
+        elapsed_ms: i64,
     ) -> (Vec<WarnEpisode>, Vec<WarnAxis>) {
         let ip_of: HashMap<CoreId, IpAddr> = samples
             .iter()
@@ -988,6 +987,7 @@ impl CoreWarnEngine {
                         OpenWarn {
                             id,
                             start_ms: now_ms,
+                            started_at_ms: elapsed_ms,
                             server_ip: *server_ip,
                             core_id: *core_id,
                             peak: *peak,
@@ -1020,7 +1020,7 @@ impl CoreWarnEngine {
                 server_ip: open.server_ip,
                 core_id: open.core_id,
                 start_ms: open.start_ms,
-                end_ms: Some(now_ms),
+                end_ms: Some(open.start_ms + (elapsed_ms - open.started_at_ms)),
                 peak: open.peak,
                 snap: open.snap,
             };

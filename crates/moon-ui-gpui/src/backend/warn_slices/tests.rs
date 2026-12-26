@@ -133,3 +133,75 @@ fn bench_warning_sqlite_ui_paths_100000() {
     );
     drop((store, seed));
 }
+
+#[test]
+fn pending_capture_tracks_ring_samples_across_a_calendar_rollback() {
+    use crate::test_support::fixtures;
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::pending_capture_tracks_ring_samples_across_a_calendar_rollback"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend_with_cores(1, cx));
+                app.update(|cx| {
+                    backend.update(cx, |b, _| {
+                        use moon_core::feed::{ConnStatus, CoreEndpoint, CoreSysStatus, FeedMsg};
+                        let ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+                        b.layout.warn_axes.cpu = true;
+                        b.layout.warn_params.cpu.sound = None;
+                        b.layout.warn_params.cpu.hold = 1;
+                        let core = b.session.store_mut();
+                        core.ensure(1);
+                        let core = core.core_mut(1).unwrap();
+                        core.endpoint = Some(CoreEndpoint {
+                            address: ip,
+                            port: 9000,
+                        });
+                        core.apply(FeedMsg::Status(ConnStatus::Ready));
+                        let mut row = 0;
+                        for sec in 1..=31 {
+                            let clock = if sec == 1 {
+                                900_000
+                            } else {
+                                100_000 + sec * 1000
+                            };
+                            b.session
+                                .store_mut()
+                                .core_mut(1)
+                                .unwrap()
+                                .apply(FeedMsg::SysStatus(CoreSysStatus {
+                                    system_cpu_percent: Some(if sec == 1 { 95 } else { sec as u8 }),
+                                    updated_ms: clock,
+                                    ..Default::default()
+                                }));
+                            b.tick_core_warnings(clock, sec * 1000);
+                            if sec == 2 {
+                                let pending = &b.warn_pending_slices[0];
+                                assert_eq!(pending.start_ms, 900_000);
+                                assert_eq!(pending.capture_at_ms, 31_000);
+                                row = pending.episode_id;
+                            }
+                        }
+                        assert!(b.warn_pending_slices.is_empty());
+                        assert_eq!(b.core_chart_hist.ring(ip).unwrap().len(), 31);
+                        b.warn_store.as_ref().unwrap().flush_writer().unwrap();
+                        let data = read_episode_series(
+                            &moon_core::config::paths::core_warnings_db_path(),
+                            row as u64,
+                        )
+                        .unwrap()
+                        .server
+                        .unwrap();
+                        assert_eq!(data.len(), 31);
+                        assert_eq!(data[0].0, 95);
+                        assert_eq!(data[30].0, 31);
+                    })
+                });
+            });
+        },
+    );
+}
