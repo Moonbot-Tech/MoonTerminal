@@ -828,6 +828,7 @@ fn storage_number_fields_show_their_digits(cx: &mut gpui::TestAppContext) {
 
 #[test]
 fn lower_bounds_belong_to_the_numbers() {
+    let _locale = crate::test_locale::force("en");
     let mut count = TapeCount {
         with_tape: 41,
         long: 9,
