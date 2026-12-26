@@ -517,11 +517,14 @@ impl ClientSettingsSequence {
                                 ),
                             )
                         }
-                        other => (
-                            format!("{other:?}"),
+                        SettingsMutation::Edit(edit) => {
+                            (format!("{edit:?}"), held_edit_value(settings, *edit))
+                        }
+                        SettingsMutation::Blacklist { on, text } => (
+                            format!("blacklist enabled={on} text={text:?}"),
                             format!(
-                                "{:?}",
-                                client_settings_from_proto(settings).group_exit_settings()
+                                "blacklist enabled={} text={:?}",
+                                settings.use_coins_black_list, settings.coins_black_list_text
                             ),
                         ),
                     };
@@ -577,6 +580,36 @@ impl ClientSettingsSequence {
                 }
                 None => return SequenceAction::Idle,
             }
+        }
+    }
+}
+
+/// Show the field a rejected edit actually targeted, including the mode for a TP.
+fn held_edit_value(
+    settings: &moonproto::ClientSettingsCommand,
+    edit: ClientSettingsEdit,
+) -> String {
+    use ClientSettingsEdit::*;
+    match edit {
+        EmuMode(_) => format!("emu_mode={}", settings.emu_mode),
+        SignOrders(_) => format!("sign_orders={}", settings.sign_orders),
+        PanicIfPriceDrop(_) => format!("panic_if_price_drop={}", settings.panic_if_price_drop),
+        UseStopMarket(_) => format!("use_stop_market={}", settings.use_stop_market),
+        StopLossPct(_) => format!("price_drop_level={}", settings.price_drop_level),
+        SetFixedSellPct { slot, .. } => {
+            format!("S{slot}={:?}", settings.fixed_sell_preset_percent(slot))
+        }
+        SelectFixedSellSlot(_) | EngageMainTakeProfit => format!(
+            "fixed_sell_mode={} slot={}",
+            settings.fixed_sell_mode,
+            settings.selected_fixed_sell_slot()
+        ),
+        TakeProfit { .. } | ScalpTakeProfit(_) => {
+            let current = client_settings_from_proto(settings);
+            format!(
+                "TP={}% {:?} fixed_sell_mode={}",
+                current.take_profit_main_pct, current.take_profit_mode, current.fixed_sell_mode
+            )
         }
     }
 }

@@ -61,6 +61,28 @@ fn burn_retry_budget(
     }
 }
 
+#[test]
+fn rejected_edits_describe_the_held_setting() {
+    let mut base = moonproto::ClientSettingsCommand::default();
+    base.emu_mode = false;
+    base.sign_orders = true;
+    assert_eq!(
+        super::held_edit_value(&base, ClientSettingsEdit::EmuMode(true)),
+        "emu_mode=false"
+    );
+    assert_eq!(
+        super::held_edit_value(&base, ClientSettingsEdit::SignOrders(false)),
+        "sign_orders=true"
+    );
+    let mut sequence = ClientSettingsSequence::new();
+    sequence.enqueue_blacklist(true, "XALPHA".into());
+    burn_retry_budget(&mut sequence, &base);
+    assert!(matches!(
+        sequence.next_action(&base, TEST_CORE),
+        SequenceAction::Idle
+    ));
+}
+
 /// Regression target: making `ClientSettingsSequence::next_action` apply only the newest mutation
 /// drops an earlier targeted or blacklist edit, so the user's next order uses stale settings.
 #[test]
