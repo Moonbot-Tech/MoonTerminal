@@ -126,21 +126,17 @@ stop_loss_enabled = true
     sf.groups[0].trade.exit
 }
 
-/// Regression target: falling back to a fixed mode (e.g. `TakeProfitMode::default()`, Normal)
-/// makes a Scalp-range TP fail `canonicalize`, which resets TP, fixed sells and stop loss.
 #[test]
 fn an_unknown_take_profit_mode_keeps_the_rest_of_the_exit_block() {
     for (tag, pct, mode) in [
         ("tp-scalp", "0.5", TakeProfitMode::Scalp),
+        ("tp-overlap", "1.5", TakeProfitMode::Scalp),
         ("tp-normal", "25.0", TakeProfitMode::Normal),
         ("tp-extended", "300.0", TakeProfitMode::Extended),
     ] {
         let mut exit = exit_with_unknown_mode(tag, pct);
+        assert!(exit.canonicalize());
         assert_eq!(exit.take_profit_mode, mode, "pct {pct}");
-        assert!(
-            exit.canonicalize(),
-            "pct {pct}: the fallback mode must accept the stored TP, or the exit block resets"
-        );
         assert_eq!(exit.take_profit_pct, pct.parse::<f64>().unwrap());
         // Extended quantizes fixed sells through f32 by design, so compare within that precision.
         assert!((exit.fixed_sell_pcts[4] - 3.0).abs() < 1e-6);
