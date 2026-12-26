@@ -56,7 +56,7 @@ pub const DEFAULT_BASE_FILTER: &str = "warn,moonterminal::panels::chart=info,\
     moonterminal::backend::ai_access=info,\
     moonterminal::backend::station::prices_pull=info,\
     moonterminal::backend::station::strategies_sync=info,moon_gpui=info,gpui_wgpu=info,\
-    moon_core=info";
+    moon_core=info,moon_market_record=info,moon_app=info,moon_remote=info,backtest=info";
 
 /// Module prefix carrying balance-repair tracing (`feed::live` and its children).
 const BALANCES_TARGET: &str = "moon_core::feed::live";
