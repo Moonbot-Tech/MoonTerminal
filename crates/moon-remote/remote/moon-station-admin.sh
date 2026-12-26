@@ -8,6 +8,7 @@
 set -eu
 umask 077
 
+HELPER_VERSION=1
 BIN=/opt/moon-station/bin/moon-station
 CONF=/etc/moon-station/station.toml
 # A completed removal revokes in-flight writes from other terminals until explicit setup.
@@ -426,10 +427,11 @@ cmd_finish_rollback() {
 }
 
 cmd_status() {
+    echo "helper_version=$HELPER_VERSION"
     echo "active=$(systemctl is-active "$UNIT" 2>/dev/null || true)"
     echo "enabled=$(systemctl is-enabled "$UNIT" 2>/dev/null || true)"
     if [ -f "$BIN" ]; then
-        echo "bin=$(sha256sum "$BIN" | cut -d' ' -f1)"
+        echo "bin=yes"
     else
         echo "bin=none"
     fi
@@ -442,8 +444,7 @@ cmd_status() {
     [ -S "$API_SOCKET" ] && echo "api=yes" || echo "api=no"
     echo "config_cas=yes"
     echo "update_path=$(systemctl is-active moon-station-update.path 2>/dev/null || true)"
-    # The marker of this helper's version (the line added last): a terminal that does not see it
-    # puts its own helper in place first.
+    # Retain the capability lines understood by earlier terminals.
     echo "release_update=yes"
     echo "bot_return=yes"
     echo "remove_station=yes"

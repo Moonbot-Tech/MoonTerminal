@@ -330,7 +330,19 @@ step_helper() {
     tmp=$(mktemp)
     cat >"$tmp"
     head -n1 "$tmp" | grep -q '^#!/bin/sh' || die "the helper does not look like a script"
-    echo "helper=$(put_file "$HELPER" 755 root:root <"$tmp")"
+    # Setup still checks the units and sudo rule when a newer helper is present.
+    version=$(sed -n 's/^HELPER_VERSION=\([0-9]*\)$/\1/p' "$tmp")
+    previous=
+    if [ -f "$HELPER" ]; then
+        previous=$(sed -n 's/^HELPER_VERSION=\([0-9]*\)$/\1/p' "$HELPER")
+    fi
+    if [ "${previous:-0}" -gt "${version:-0}" ]; then
+        installed=unchanged
+    elif ! installed=$(put_file "$HELPER" 755 root:root <"$tmp"); then
+        rm -f "$tmp"
+        die "could not install the station helper"
+    fi
+    echo "helper=$installed"
     rm -f "$tmp"
     rule=$(mktemp)
     # The administrator has no password (step_admin), so sudo asks for none. Whoever holds the

@@ -1191,7 +1191,7 @@ bot_return=yes
 /// writes one, and a helper that reads the binary's tunnel capability is current either way.
 #[test]
 fn a_helper_without_the_tunnel_key_store_is_replaced() {
-    let base = "linux_update=yes\nbot_return=yes\nremove_station=yes\nremoval_guard=yes\nbot_settings_merge=yes\ncore_endpoint_override=yes\nlanguages=en,ru\n";
+    let base = "helper_version=1\nlinux_update=yes\nbot_return=yes\nremove_station=yes\nremoval_guard=yes\nbot_settings_merge=yes\ncore_endpoint_override=yes\nlanguages=en,ru\n";
     assert!(!helper_is_current(base));
     assert!(!helper_is_current(&format!("{base}tunnel_key_store=yes\n")));
     for capability in ["yes", "no"] {
@@ -1204,6 +1204,8 @@ fn a_helper_without_the_tunnel_key_store_is_replaced() {
 /// The helper's status really prints the marker the terminal looks for.
 #[test]
 fn the_helper_prints_its_marker() {
+    assert!(crate::script::HELPER.contains(r#"echo "bin=yes""#));
+    assert!(InstallGap::of("bin=yes\nconfig=yes").is_complete());
     assert!(crate::script::HELPER.contains("echo \"bot_return=yes\""));
     assert!(crate::script::HELPER.contains("echo \"remove_station=yes\""));
     assert!(crate::script::HELPER.contains("echo \"removal_guard=yes\""));
@@ -1463,7 +1465,8 @@ fn helper_refresh_requires_the_removal_capability() {
         "remove_station=yes\nremoval_guard=yes\n"
     ));
     assert!(helper_is_current(
-        "release_update=yes
+        "helper_version=1
+release_update=yes
 linux_update=yes
 bot_return=yes
 remove_station=yes
@@ -1477,7 +1480,8 @@ languages=none
     ));
     // The same helper before it relayed the binary's languages is replaced.
     assert!(!helper_is_current(
-        "release_update=yes
+        "helper_version=1
+release_update=yes
 linux_update=yes
 bot_return=yes
 remove_station=yes
@@ -1499,7 +1503,7 @@ remove_station=no
 /// Treating capability=no as a stale helper would reinstall it on every old-station refresh.
 #[test]
 fn helper_capability_reading_is_current_for_both_binary_generations() {
-    let base = "linux_update=yes\nbot_return=yes\nremove_station=yes\nremoval_guard=yes\nbot_settings_merge=yes\ntunnel_key_store=yes\nmcp_tunnel=no\nlanguages=none\n";
+    let base = "helper_version=1\nlinux_update=yes\nbot_return=yes\nremove_station=yes\nremoval_guard=yes\nbot_settings_merge=yes\ntunnel_key_store=yes\nmcp_tunnel=no\nlanguages=none\n";
     for capability in ["yes", "no"] {
         assert!(helper_is_current(&format!(
             "{base}core_endpoint_override={capability}\n"
@@ -1657,4 +1661,42 @@ fn valuation_on_the_station_skips_even_opening_the_local_cache() {
             .is_none()
     );
     assert!(valuation_archive("valuation=no", &blocker).is_err());
+}
+
+#[test]
+fn helper_updates_reach_older_stations_with_all_the_capability_lines() {
+    let capabilities = "linux_update=yes\nbot_return=yes\nremove_station=yes\nremoval_guard=yes\nbot_settings_merge=yes\ntunnel_key_store=yes\nmcp_tunnel=yes\ncore_endpoint_override=yes\nlanguages=en";
+    assert!(!helper_is_current(capabilities));
+    for (version, expected) in [
+        (0, false),
+        (HELPER_VERSION, true),
+        (HELPER_VERSION + 1, true),
+    ] {
+        assert_eq!(
+            helper_is_current(&format!("helper_version={version}\n{capabilities}")),
+            expected
+        );
+    }
+}
+
+#[test]
+fn helper_version_covers_the_installed_script_and_its_bootstrap() {
+    let version = script::value(script::HELPER, "HELPER_VERSION")
+        .unwrap()
+        .parse::<u32>()
+        .unwrap();
+    assert_eq!(version, HELPER_VERSION);
+    assert!(script::HELPER.contains(r#"echo "helper_version=$HELPER_VERSION""#));
+    let digest = Sha256::new()
+        .chain_update(script::HELPER)
+        .chain_update(script::BOOTSTRAP)
+        .finalize();
+    assert_eq!(
+        (version, format!("{digest:x}")),
+        (
+            1,
+            "6bc8525df790ab301edd8fa7604216bda9195a650969d99ce5eb07805f608332".to_string()
+        ),
+        "bump the helper version and update the script digest together"
+    );
 }

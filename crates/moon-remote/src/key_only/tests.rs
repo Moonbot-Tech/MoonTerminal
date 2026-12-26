@@ -287,3 +287,24 @@ cat "$SSHD_DROPIN""#,
             .ends_with("unharden 'replaced' 'no'")
     );
 }
+
+#[test]
+fn setup_keeps_a_newer_helper_but_still_checks_the_units() {
+    let out = bootstrap_fixture(
+        false,
+        r#"HELPER="$FIX/helper"
+SUDOERS="$FIX/rule"
+visudo() { :; }
+usermod() { :; }
+put_update_units() { echo update; }
+put_linux_units() { echo linux; }
+echo 'HELPER_VERSION=2' >"$HELPER"
+step_helper fixture <<'EOF'
+#!/bin/sh
+HELPER_VERSION=1
+EOF
+cat "$HELPER"
+"#,
+    );
+    assert!(out.contains("update\nlinux\nHELPER_VERSION=2"));
+}

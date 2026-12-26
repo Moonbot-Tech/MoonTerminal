@@ -419,7 +419,7 @@ fn a_stale_request_from_the_bot_is_journaled() {
 /// installs their units and the APT policy on a station set up before them.
 #[test]
 fn a_helper_without_the_linux_commands_is_replaced() {
-    let current = "linux_update=yes\nbot_return=yes\nremove_station=yes\nremoval_guard=yes\n\
+    let current = "helper_version=1\nlinux_update=yes\nbot_return=yes\nremove_station=yes\nremoval_guard=yes\n\
 bot_settings_merge=yes\ntunnel_key_store=yes\ncore_endpoint_override=no\nmcp_tunnel=no\n\
 languages=none\n";
     assert!(super::super::helper_is_current(current));

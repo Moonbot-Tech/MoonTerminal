@@ -253,19 +253,12 @@ pub fn tunnel_remove(target: &Target) -> Result<AdminState> {
 pub fn setup(target: &Target) -> Result<AdminState> {
     let (host, origin) = public_origin(&target.host)?;
     let conn = admin_conn(target)?;
-    current_helper_status(&conn)?;
+    let status = current_helper_status(&conn)?;
     // Validate conflicts before installing anything; edit_config repeats this check under its CAS.
     let current =
         script::checked(conn.run(&script::helper("get-config", &[]), &[], STEP_TIMEOUT)?)?
             .stdout_text();
     with_mcp(Some(&current), &origin)?;
-    script::checked(conn.run(
-        &format!("sudo -n {}", script::bootstrap("helper", &[conn.user()])),
-        script::HELPER.as_bytes(),
-        STEP_TIMEOUT,
-    )?)?;
-    let status = script::checked(conn.run(&script::helper("status", &[]), &[], STEP_TIMEOUT)?)?
-        .stdout_text();
     ensure!(
         script::value(&status, "mcp_https") == Some("yes"),
         "update the station before enabling MCP"

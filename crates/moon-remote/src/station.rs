@@ -787,13 +787,20 @@ fn edit_config_using(
     anyhow::bail!("station.toml kept changing under this push: another terminal is writing it")
 }
 
+/// Bump for changes to the installed helper or the setup steps delivered with it.
+const HELPER_VERSION: u32 = 1;
+
 /// Require guarded removal, bot preservation and an explicit installed-binary capability reading.
 /// Both yes and no are current: an old binary must not cause repeated helper refreshes. The
 /// `languages` line is required the same way, whatever it holds: a helper without it cannot say
 /// which bot languages the binary parses ([`peer_bot_change`]). `linux_update`: a helper without
 /// the Linux commands is replaced, which also installs their units (bootstrap's `helper` step).
 fn helper_is_current(status: &str) -> bool {
-    script::value(status, "linux_update") == Some("yes")
+    let version = script::value(status, "helper_version")
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(0);
+    version >= HELPER_VERSION
+        && script::value(status, "linux_update") == Some("yes")
         && script::value(status, "bot_return") == Some("yes")
         && script::value(status, "remove_station") == Some("yes")
         && script::value(status, "removal_guard") == Some("yes")
