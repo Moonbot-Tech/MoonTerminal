@@ -46,8 +46,6 @@ pub use store::{BalanceState, CoreId, CoreStore, TgEventRow};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use moonproto::state::OrderBookKind;
-
 use crate::config::ServerConfig;
 use crate::feed::{ConnStatus, ExchangeId, FeedHandle, FeedWakeTx};
 use crate::market::{MarketDataMode, MarketDataSource, SharedMarketStore};
@@ -272,30 +270,6 @@ pub struct DrainStats {
     /// messages. Status counts because a scan seeds its cursor the first time it sees a core,
     /// and that seed has to land before the first live detect or the detect stays silent.
     pub sound_inputs: bool,
-}
-
-/// Which order book a core's provider pulls, from the venue its platform code names.
-///
-/// An ordinal this build does not know pulls the futures book, which is also moonproto's own
-/// default: it is the book every derivative venue uses, and the terminal connects to far more
-/// derivative cores than spot ones.
-///
-/// This DID change one answer when it moved onto the directory: the previous table listed spot as
-/// `3|5|7|8|10|12` and let OKX spot (14) fall through to futures, which was a gap rather than a
-/// decision — 14 is a spot venue. An OKX spot core therefore now asks for the spot book first.
-/// `market::source::refresh` retries the opposite kind when the expected one misses, so a
-/// misclassified core degrades to one extra lookup rather than to an empty panel.
-///
-/// Args:
-///     ex: Core exchange identity from `Identity`.
-///
-/// Returns:
-///     Spot book for a spot venue, futures book otherwise.
-fn orderbook_kind_for_exchange(ex: ExchangeId) -> OrderBookKind {
-    match crate::venue::venue(ex.code) {
-        Some(venue) if venue.is_spot() => OrderBookKind::Spot,
-        _ => OrderBookKind::Futures,
-    }
 }
 
 #[cfg(test)]

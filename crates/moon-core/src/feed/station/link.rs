@@ -170,16 +170,11 @@ impl StationLink {
     /// The order book this client holds for `market` and its revision, or `None` before its
     /// first snapshot.
     ///
-    /// Read under the futures kind and then the spot one. The terminal's own read
-    /// (`market::source::refresh`) tries its provider's expected kind first and then the other,
-    /// because some cores tag a book with the kind their market is not; a donor does not keep
-    /// that expectation, and one market fills one kind, so trying both finds the same book.
+    /// As on the terminal, never substitute the secondary book: its quote can differ.
     /// Levels convert to `f32` exactly as the terminal stores them.
     pub fn order_book(&self, market: &str) -> Option<(crate::feed::OrderBook, u64)> {
         let snapshot = self.client.snapshot_versioned()?;
-        let book = snapshot
-            .order_book(market, OrderBookKind::Futures)
-            .or_else(|| snapshot.order_book(market, OrderBookKind::Spot))?;
+        let book = snapshot.order_book(market, OrderBookKind::Futures)?;
         let level = |l: &OrderBookLevel| crate::feed::Level {
             price: l.rate as f32,
             qty: l.quantity as f32,
