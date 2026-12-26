@@ -68,3 +68,60 @@ pub(super) fn step(step: &MoveStep) -> Option<String> {
 pub(crate) fn megabytes(bytes: u64) -> String {
     format!("{:.1}", bytes as f64 / 1_048_576.0)
 }
+
+/// Entries can fill without protection while neither process is running.
+/// Pending entries are local instructions, not exchange orders.
+pub(super) fn orders(rows: Option<&[moon_core::feed::OrderRow]>, cancel: Option<bool>) -> String {
+    let setting = format!(
+        "{} — {}",
+        t!("core_expert.as_cancel_buys_on_exit"),
+        t!(match cancel {
+            Some(true) => "dialogs.yes",
+            Some(false) => "dialogs.no",
+            None => "core_cmds.status.unknown",
+        })
+    );
+    let Some(rows) = rows else {
+        return format!("{}\n{setting}", t!("core_move.orders_unknown"));
+    };
+    let mut sells = 0;
+    let mut entries = Vec::new();
+    let mut pending = Vec::new();
+    for row in rows.iter().filter(|row| !row.job_is_done) {
+        if row.status == "SellSet" {
+            sells += 1;
+        } else if row.pending || (!row.emulator && row.status == "BuySet") {
+            let list = if row.pending {
+                &mut pending
+            } else {
+                &mut entries
+            };
+            list.push(format!(
+                "{} {}",
+                row.market_display,
+                if row.is_short { "Short" } else { "Long" }
+            ));
+        }
+    }
+    let mut lines = vec![
+        t!(
+            "core_move.orders",
+            sales = sells,
+            entries = entries.len(),
+            pending = pending.len()
+        )
+        .to_string(),
+    ];
+    if !entries.is_empty() {
+        lines.push(entries.join(", "));
+    }
+    if !pending.is_empty() {
+        lines.push(format!(
+            "{} {}",
+            t!("core_move.pending"),
+            pending.join(", ")
+        ));
+    }
+    lines.push(setting);
+    lines.join("\n")
+}

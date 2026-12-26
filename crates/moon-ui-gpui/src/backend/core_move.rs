@@ -96,7 +96,7 @@ pub(crate) enum MovePhase {
         reason: String,
         outcome: FailOutcome,
     },
-    /// The user cancelled; the new core is removed again.
+    /// The user cancelled before an installation had to be left behind.
     Cancelled,
 }
 
@@ -176,7 +176,10 @@ pub(super) enum Event {
     },
     /// A progress line, already in the user's language.
     Line(String),
-    ReportStamp(mpsc::Sender<Option<ReportStamp>>),
+    ReportStamp {
+        reply: mpsc::Sender<Option<ReportStamp>>,
+        before: bool,
+    },
     Check {
         reason: String,
         confirm: bool,
@@ -227,6 +230,31 @@ impl ReportStamp {
 }
 
 impl Backend {
+    /// The last table received before the move. A disconnected, disabled or
+    /// uninitialized feed cannot tell the trader there are no standing buys.
+    pub(crate) fn move_order_note(&self, uid: u64) -> String {
+        let current = self
+            .config
+            .servers
+            .iter()
+            .find(|s| s.uid == uid)
+            .and_then(|s| {
+                self.session
+                    .store()
+                    .core(s.id)
+                    .map(|data| (s.feed.orders, data))
+            });
+        let rows = current.and_then(|(enabled, data)| {
+            (enabled
+                && data.status == moon_core::feed::ConnStatus::Ready
+                && data.orders_table_rev != 0)
+                .then_some(data.orders.as_slice())
+        });
+        let cancel =
+            current.and_then(|(_, data)| data.live_core_config()?.order_rules.cancel_buys_on_exit);
+        text::orders(rows, cancel)
+    }
+
     fn move_report_stamp(&self, uid: u64) -> Option<ReportStamp> {
         let server = self.config.servers.iter().find(|s| s.uid == uid)?;
         let data = self.session.store().core(server.id)?;
@@ -419,7 +447,7 @@ impl Backend {
         // Any report but a log line answers the last answer: the thread has moved on.
         if !matches!(
             event,
-            Event::Line(_) | Event::Step(..) | Event::ReportStamp(_)
+            Event::Line(_) | Event::Step(..) | Event::ReportStamp { .. }
         ) {
             job.answering = false;
         }
@@ -433,7 +461,7 @@ impl Backend {
                 log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {} presents {fingerprint}", target.addr())
             }
             Event::Line(line) => log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {line}"),
-            Event::Step(..) | Event::Check { .. } | Event::ReportStamp(_) => {}
+            Event::Step(..) | Event::Check { .. } | Event::ReportStamp { .. } => {}
             Event::Refused { open_deals } => {
                 log::info!(target: CORE_MOVE_TARGET, "core move {uid}: the old core refuses to stop ({open_deals:?} open)")
             }
@@ -459,7 +487,13 @@ impl Backend {
                     fingerprint,
                 }
             }
-            Event::ReportStamp(reply) => {
+            Event::ReportStamp { reply, before } => {
+                if before {
+                    let note = self.move_order_note(uid);
+                    if let Some(active) = self.core_moves.jobs.get_mut(&uid) {
+                        push_line(&mut active.lines, note);
+                    }
+                }
                 let _ = reply.send(self.move_report_stamp(uid));
             }
             Event::Line(line) => push_line(&mut job.lines, line),

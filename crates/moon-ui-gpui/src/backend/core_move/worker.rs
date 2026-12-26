@@ -372,9 +372,9 @@ fn run_move(
     }
     // The stop may wait for hours: no session is held open over it.
     drop(conn);
-    let report_stamp = || {
+    let report_stamp = |before| {
         let (reply, rx) = mpsc::channel();
-        send(Event::ReportStamp(reply));
+        send(Event::ReportStamp { reply, before });
         rx.recv_timeout(Duration::from_secs(5)).ok().flatten()
     };
     let mut before;
@@ -383,7 +383,7 @@ fn run_move(
         progress.mark(StepId::StopOld, StepState::Running, StepNote::Stopping);
         anyhow::ensure!(!cancelled(), "move cancelled");
         plan.refresh_strategies(say);
-        before = report_stamp();
+        before = report_stamp(true);
         let answer = plan.stop_old(say, cancelled);
         anyhow::ensure!(!cancelled(), "move cancelled");
         let open_deals = match answer {
@@ -427,7 +427,7 @@ fn run_move(
     progress.mark(StepId::StopOld, StepState::Done, StepNote::OldStopped);
     progress.mark(StepId::StartNew, StepState::Running, StepNote::Starting);
     let (conn, privilege) = setup::provider_login(&form.target, &form.first, &form.pin)?;
-    let receiving = initial.is_some_and(|stamp| stamp.ended_at_stop(before, report_stamp()));
+    let receiving = initial.is_some_and(|stamp| stamp.ended_at_stop(before, report_stamp(false)));
     loop {
         let report = if reports
             .as_ref()

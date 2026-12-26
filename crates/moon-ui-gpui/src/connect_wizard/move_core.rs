@@ -291,6 +291,10 @@ impl ConnectWizardView {
                             .child(t!("connect_wizard.move.secrets").to_string()),
                     )
                     .child(note(t!("connect_wizard.move.order"), cx))
+                    .child(MoonAlert::warning(
+                        "move-open-orders",
+                        self.backend.read(cx).move_order_note(uid),
+                    ))
                     .left(
                         MoonButton::new("cw-move-review-back")
                             .size(design::CONTROL_TIER)

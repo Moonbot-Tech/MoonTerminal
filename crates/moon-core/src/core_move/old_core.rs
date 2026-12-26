@@ -31,8 +31,8 @@ const PROBE_GAP: Duration = Duration::from_secs(10);
 pub enum StopAnswer {
     /// The core went down after the request: it answers no connection.
     Stopped,
-    /// The core keeps running. `open_deals` counts the deals it had unfinished — the orders that
-    /// make a core refuse to stop — or is `None` when it could not be read.
+    /// The connection stayed up. Only live sell workers hold shutdown,
+    /// including those running in the emulator.
     Refused { open_deals: Option<usize> },
     /// There was no live connection to deliver the shutdown request.
     /// Silence alone is not permission to start trading elsewhere.
@@ -160,13 +160,25 @@ fn close(client: MoonClient) {
     let _ = client.wait_finished();
 }
 
-/// The core's deals that are not finished yet (`job_is_done` unset), emulated ones aside.
+/// An absent order catalog cannot establish that the core holds no sales.
 fn open_deals(client: &MoonClient) -> Option<usize> {
+    let mut events = Vec::new();
+    client.drain_events_into(&mut events);
+    if !events.iter().any(|event| {
+        matches!(
+            event,
+            moonproto::Event::Order(moonproto::state::OrderEvent::Snapshot)
+        )
+    }) {
+        return None;
+    }
     client.snapshot().map(|state| {
         state
             .orders()
             .iter()
-            .filter(|order| !order.job_is_done && !order.emulator_mode)
+            .filter(|order| {
+                !order.job_is_done && order.status == moonproto::OrderWorkerStatus::SellSet
+            })
             .count()
     })
 }

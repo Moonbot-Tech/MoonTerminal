@@ -123,3 +123,32 @@ fn a_report_feed_needs_one_uninterrupted_session_until_shutdown() {
     assert!(!initial.ended_at_stop(Some(initial), Some(initial)));
     assert!(!initial.ended_at_stop(Some(initial), None));
 }
+
+#[test]
+fn emulator_sales_hold_shutdown_and_entries_need_separate_attention() {
+    let _lang = crate::test_locale::force("en");
+    let mut sale = crate::test_support::fixtures::order_row(0, &[]);
+    sale.status = "SellSet".into();
+    sale.emulator = true;
+    let mut bid = crate::test_support::fixtures::order_row(1, &[]);
+    bid.status = "BuySet".into();
+    bid.emulator = false;
+    bid.market_display = "AUSD".into();
+    let mut pending = bid.clone();
+    pending.pending = true;
+    pending.is_short = true;
+    pending.market_display = "BUSD".into();
+    let note = super::text::orders(Some(&[sale, bid, pending]), Some(false));
+    for expected in [
+        "Sells 1",
+        "entries 1",
+        "pending 1",
+        "AUSD Long",
+        "BUSD Short",
+    ] {
+        assert!(note.contains(expected), "{note}");
+    }
+    assert!(note.contains("Cancel entry orders on exit — No"));
+    assert!(!super::text::orders(None, None).contains("entries 0"));
+    assert!(super::text::orders(None, Some(true)).contains("Cancel entry orders on exit — Yes"));
+}
