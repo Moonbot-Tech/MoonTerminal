@@ -21,6 +21,7 @@ pub enum SettingsReset {
 pub struct ConfigProblems {
     pub sealed: std::collections::BTreeSet<PathBuf>,
     pub settings_reset: Option<SettingsReset>,
+    pub layout_keys: Vec<String>,
 }
 
 static PROBLEMS: std::sync::LazyLock<std::sync::Mutex<ConfigProblems>> =

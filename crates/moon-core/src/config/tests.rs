@@ -682,3 +682,24 @@ fn only_missing_metadata_beside_connections_is_a_reset() {
         assert!(super::is_sealed(&paths::settings_path()));
     });
 }
+
+#[test]
+fn a_bad_layout_key_keeps_its_neighbours_and_the_original() {
+    use super::{ProfileAge, WindowLayout, config_problems, paths};
+    in_test_profile(|| {
+        let path = paths::layout_path();
+        let text = "groups = 7\nscreener_columns = ['kept']\nchart_action_buttons_migrated = true";
+        std::fs::write(&path, text).unwrap();
+        let load = || WindowLayout::load(ProfileAge::Established);
+        let layout = load();
+        assert!(layout.chart_action_buttons_migrated);
+        assert_eq!(config_problems().layout_keys, ["groups"]);
+        assert!(layout.save());
+        assert_eq!(
+            std::fs::read_to_string(path.with_extension("toml.bak")).unwrap(),
+            text
+        );
+        assert_eq!(load().screener_columns, layout.screener_columns);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("kept"));
+    });
+}

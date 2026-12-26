@@ -128,3 +128,4 @@ settings.unreadable: "Не удалось прочитать settings.toml. Ис
 settings.quarantined: "Повреждённый файл перенесён в settings.toml.bak."
 settings.trade_reset: "Размеры ордеров, тейки и стопы сброшены. Все ядра включены в группе по умолчанию, даже ранее выключенные. До торговли проверьте копию в backups/settings за дату до сбоя."
 settings.protected: "До перезапуска изменения этих файлов не сохранятся: %{files}. Исправьте или удалите их и перезапустите терминал."
+settings.layout_repaired: "Сброшены неверные параметры раскладки: %{keys}. Исходник в layout.toml.bak."

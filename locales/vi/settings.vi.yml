@@ -128,3 +128,4 @@ settings.unreadable: "Không đọc được settings.toml. Tệp gốc vẫn c�
 settings.quarantined: "Tệp hỏng đã chuyển sang settings.toml.bak."
 settings.trade_reset: "Đã đặt lại cỡ lệnh, chốt lời và dừng lỗ. Tất cả lõi đều bật trong nhóm mặc định, cả lõi trước đây đã tắt. Trước khi giao dịch, hãy kiểm tra bản sao trước sự cố trong backups/settings."
 settings.protected: "Thay đổi trong các tệp này sẽ không được lưu trong phiên này: %{files}. Hãy sửa hoặc xóa rồi khởi động lại."
+settings.layout_repaired: "Đã đặt lại các giá trị bố cục không hợp lệ: %{keys}. Bản gốc ở layout.toml.bak."

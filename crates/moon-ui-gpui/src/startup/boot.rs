@@ -1520,6 +1520,15 @@ fn profile_notices(problems: moon_core::config::ConfigProblems) -> Vec<String> {
         };
         notes.push(format!("{} {}", t!(reason), t!("settings.trade_reset")));
     }
+    if !problems.layout_keys.is_empty() {
+        notes.push(
+            t!(
+                "settings.layout_repaired",
+                keys = problems.layout_keys.join(", ")
+            )
+            .to_string(),
+        );
+    }
     if !problems.sealed.is_empty() {
         let files = problems
             .sealed

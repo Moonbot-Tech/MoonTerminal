@@ -128,3 +128,4 @@ settings.unreadable: "Não foi possível ler settings.toml. O original permanece
 settings.quarantined: "Arquivo danificado movido para settings.toml.bak."
 settings.trade_reset: "Tamanhos, alvos e stops redefinidos. Todos os núcleos estão ativos no grupo padrão, até os antes desativados. Antes de operar confira em backups/settings uma cópia anterior à falha."
 settings.protected: "Alterações nestes arquivos não serão salvas nesta sessão: %{files}. Corrija-os ou remova-os e reinicie."
+settings.layout_repaired: "Valores de layout inválidos redefinidos: %{keys}. Original em layout.toml.bak."
