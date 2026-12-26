@@ -137,7 +137,6 @@ impl SettingsView {
             b.reports.as_ref().map(|h| h.tx.clone())
         };
         self.storage.core_data.selected.clear();
-        self.storage.core_data.counts = None;
         self.storage_op(cx, "storage.op_core_delete", move || {
             let mut failed: Vec<String> = Vec::new();
             if let Some(e) = warnings_failed {

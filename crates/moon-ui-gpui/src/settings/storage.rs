@@ -79,9 +79,10 @@ pub(super) struct StorageEd {
 
 impl StorageEd {
     /// Invalidate pending background results before a tab entry or completed deletion.
-    fn reset_info(&mut self) {
+    pub(super) fn reset_info(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.info = None;
+        self.core_data.counts = None;
         self.inflight = false;
         self.tape_inflight = false;
     }
@@ -93,6 +94,24 @@ impl StorageEd {
         }
         self.info = Some(info);
         self.inflight = false;
+        true
+    }
+
+    /// Discard counts started before a cleanup or a newer visit.
+    fn receive_core_counts(
+        &mut self,
+        generation: u64,
+        counts: Result<Vec<core_data::CoreCounts>, String>,
+    ) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        if let Ok(rows) = &counts {
+            self.core_data
+                .selected
+                .retain(|uid| rows.iter().any(|r| r.uid == *uid));
+        }
+        self.core_data.counts = Some(counts);
         true
     }
 
@@ -271,6 +290,7 @@ impl SettingsView {
             return;
         }
         self.storage.busy = true;
+        self.storage.reset_info();
         self.status = Some((
             StatusMsg::Text(t!("storage.busy", op = t!(op_key)).to_string()),
             false,
@@ -302,8 +322,6 @@ impl SettingsView {
                             true,
                         ),
                     });
-                    // Invalidate sizes and counts after every maintenance attempt.
-                    this.storage.reset_info();
                     this.storage_refresh(cx);
                     cx.notify();
                 });
@@ -368,13 +386,6 @@ impl SettingsView {
         );
     }
 
-    /// Note the page the window shows: leaving Storage makes its next opening recount.
-    pub(in crate::settings) fn storage_note_tab(&mut self, active: Tab) {
-        if active != Tab::Storage {
-            self.storage_ui.shown = false;
-        }
-    }
-
     /// Subscribe the number field once. Each edit saves storage.toml immediately.
     fn wire_storage_numbers(&mut self, cx: &mut Context<Self>) {
         if self.storage_ui.wired {
@@ -436,11 +447,7 @@ impl SettingsView {
     /// [`storage_body_el`]'s.
     pub(super) fn storage_tab(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         self.storage.sync_shared_window();
-        if !self.storage_ui.shown {
-            self.storage_ui.shown = true;
-            self.storage.reset_info();
-        }
-        if self.storage.info.is_none() && !self.storage.inflight {
+        if self.storage.info.is_none() && !self.storage.inflight && !self.storage.busy {
             self.storage_refresh(cx);
         }
         self.wire_storage_numbers(cx);
@@ -1088,8 +1095,6 @@ pub(super) struct StorageUi {
     long_shown: Option<u32>,
     /// The number-field subscription is installed on the first render.
     wired: bool,
-    /// The page is on screen; cleared by [`SettingsView::storage_note_tab`] when another shows.
-    shown: bool,
     /// The fill's first sample: when it was taken and how many deals were left then.
     fill_sample: Option<(Instant, usize)>,
     /// A redraw for the fill line is queued.
@@ -1138,7 +1143,6 @@ impl StorageUi {
             long_min: super::common::number_state(cfg.trade_replay.long_position_min, window, cx),
             long_shown: Some(cfg.trade_replay.long_position_min),
             wired: false,
-            shown: false,
             fill_sample: None,
             fill_redraw: false,
         }

@@ -87,7 +87,6 @@ impl Kinds {
 pub(in crate::settings) struct CoreDataEd {
     /// The counts, or why they could not be read; `None` until the first count lands.
     pub(super) counts: Option<Result<Vec<CoreCounts>, String>>,
-    pub(super) inflight: bool,
     pub(super) selected: BTreeSet<u64>,
     pub(super) kinds: Kinds,
 }
@@ -96,7 +95,6 @@ impl Default for CoreDataEd {
     fn default() -> Self {
         Self {
             counts: None,
-            inflight: false,
             selected: BTreeSet::new(),
             kinds: Kinds {
                 reports: true,
@@ -545,25 +543,17 @@ fn selected_label(n: usize) -> String {
 }
 
 impl SettingsView {
-    /// Count the per-core stores in the background; a count already running is not repeated.
+    /// Count the stores for the same refresh as the totals and tape rows.
     pub(super) fn core_data_refresh(&mut self, cx: &mut Context<Self>) {
-        if self.storage.core_data.inflight {
-            return;
-        }
-        self.storage.core_data.inflight = true;
+        let generation = self.storage.generation;
         cx.spawn(async move |this, cx| {
             let executor = cx.update(|cx| cx.background_executor().clone());
             let counts = executor.spawn(async move { collect() }).await;
             cx.update(|cx| {
                 let _ = this.update(cx, |this, cx| {
-                    let ed = &mut this.storage.core_data;
-                    ed.inflight = false;
-                    // A core that left the stores leaves the selection too.
-                    if let Ok(rows) = &counts {
-                        ed.selected.retain(|uid| rows.iter().any(|r| r.uid == *uid));
+                    if this.storage.receive_core_counts(generation, counts) {
+                        cx.notify();
                     }
-                    ed.counts = Some(counts);
-                    cx.notify();
                 });
             });
         })
@@ -676,11 +666,8 @@ impl SettingsView {
     ///     cx: Settings view context.
     ///
     /// Returns:
-    ///     The section. A missing count shows the loading line and starts a refresh.
+    ///     The section. While maintenance runs, a missing count shows the loading line.
     pub(super) fn core_data_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        if self.storage.core_data.counts.is_none() {
-            self.core_data_refresh(cx);
-        }
         let lines = match &self.storage.core_data.counts {
             None => None,
             Some(Err(e)) => Some(Err(e.clone())),

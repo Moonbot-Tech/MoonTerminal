@@ -86,7 +86,6 @@ impl Render for SettingsView {
         } else {
             (chrome_width - nav::nav_w(cx)).max(0.0)
         };
-        self.storage_note_tab(self.active);
         self.sync_core_menu(window, cx);
         let parts = match self.active {
             Tab::Cores => self.cores_page(narrow, body_width, cx),
@@ -268,6 +267,9 @@ impl SettingsView {
             crate::diag::stall::span(crate::diag::stall::StallKind::Input, "settings:page");
         if self.active == Tab::AiAccess {
             self.backend.update(cx, |b, _| b.ai_switch_seen());
+        }
+        if page == Tab::Storage && self.active != page {
+            self.storage.reset_info();
         }
         self.active = page;
         if page == Tab::AiAccess {
