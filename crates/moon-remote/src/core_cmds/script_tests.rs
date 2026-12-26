@@ -1646,4 +1646,54 @@ fn retiring_a_move_source_does_not_stop_or_disable_a_neighbour() {
     let calls = sandbox.read(&sandbox.root.join("systemctl_calls"));
     assert!(calls.contains("disable -- src.service"));
     assert!(!calls.contains("--now"));
+
+    // A delayed retry checks both service state and auto-start without
+    // changing the service a second time.
+    let recheck = || sandbox.run(&["source-status", &sandbox.posix(&dir), "src.service", "3302"]);
+    assert_ok(&recheck());
+    sandbox.answer("active_state", "active");
+    assert!(!recheck().status.success());
+    sandbox.answer("active_state", "inactive");
+    sandbox.answer("unit_enabled", "enabled");
+    assert!(!recheck().status.success());
+    let again = sandbox.read(&sandbox.root.join("systemctl_calls"));
+    assert!(!again[calls.len()..].contains("disable --"));
+}
+
+#[test]
+fn a_lost_start_reply_is_resolved_without_starting_or_overwriting_the_destination() {
+    let Some(sandbox) = Sandbox::new() else {
+        return;
+    };
+    let dir = sandbox.instance("moved");
+    sandbox.answer_at(&dir.join(".moonterminal-move"), "3302\n");
+    let key = dir.join("MoonProtoSetup.key");
+    sandbox.answer_at(&key, "fixture");
+    sandbox.answer("working_directory", &sandbox.posix(&dir));
+    let state = || sandbox.run(&["move-status", &sandbox.posix(&dir), "3302"]);
+    let check = |expected: &str| {
+        let result = state();
+        assert_ok(&result);
+        assert!(String::from_utf8_lossy(&result.stdout).contains(expected));
+    };
+    sandbox.answer("active_state", "inactive");
+    sandbox.answer("ss_uan", "");
+    check("MOVE_STATE=fresh");
+    sandbox.answer("active_state", "active");
+    assert!(!state().status.success());
+    fs::remove_file(&key).unwrap();
+    assert!(!state().status.success());
+    sandbox.answer("ss_uan", "bound");
+    check("MOVE_STATE=running");
+    sandbox.answer("active_state", "inactive");
+    assert!(!state().status.success());
+    sandbox.answer("ss_uan", "");
+    check("MOVE_STATE=stopped");
+    sandbox.answer("working_directory", "/other");
+    assert!(!state().status.success());
+    assert!(
+        !sandbox
+            .read(&sandbox.root.join("systemctl_calls"))
+            .contains("enable")
+    );
 }

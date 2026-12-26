@@ -96,8 +96,8 @@ pub(crate) enum MovePhase {
         reason: String,
         outcome: FailOutcome,
     },
-    /// The user cancelled before an installation had to be left behind.
-    Cancelled,
+    /// Confirmed actions and both locations at cancellation.
+    Cancelled(String),
 }
 
 impl MovePhase {
@@ -121,9 +121,7 @@ pub(crate) enum FailOutcome {
     Probe,
     /// Nothing ran on the server; the old core trades as before.
     OldRuns,
-    /// The new core never started and was taken off the server; the old one trades as before.
-    NewRemoved,
-    /// The new core in `dir` never started and could not be taken off the server.
+    /// The new installation may exist. An error does not grant permission to remove it.
     NewLeft { dir: String },
     /// The old core is down and the new one in `dir` installed, never started.
     OldStopped { dir: String },
@@ -139,6 +137,7 @@ pub(crate) enum FailOutcome {
 pub(crate) struct MoveJob {
     pub(crate) phase: MovePhase,
     pub(crate) lines: Vec<String>,
+    pub(crate) cleanup_warning: Option<String>,
     /// The six steps the wizard shows.
     pub(crate) steps: Steps,
     /// The old core as the store knew it when the move proper started.
@@ -201,7 +200,8 @@ pub(super) enum Event {
         outcome: FailOutcome,
         step: Option<StepId>,
     },
-    Cancelled,
+    Cancelled(String),
+    CleanupWarning(String),
 }
 
 /// A report feed can leave Ready once for the requested shutdown. A
@@ -428,6 +428,7 @@ impl Backend {
                 phase,
                 lines,
                 steps: Steps::default(),
+                cleanup_warning: None,
                 old,
                 started,
                 answering: false,
@@ -444,7 +445,7 @@ impl Backend {
             &event,
             Event::ReportStamp { before: true, .. }
                 | Event::Failed { .. }
-                | Event::Cancelled
+                | Event::Cancelled(_)
                 | Event::Started { .. }
         ) {
             self.core_cmds.refresh_hosts();
@@ -481,7 +482,12 @@ impl Backend {
             Event::Failed { reason, .. } => {
                 log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: failed: {reason}")
             }
-            Event::Cancelled => log::info!(target: CORE_MOVE_TARGET, "core move {uid}: cancelled"),
+            Event::Cancelled(detail) => {
+                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: cancelled: {detail}")
+            }
+            Event::CleanupWarning(detail) => {
+                log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: {detail}")
+            }
         }
         match event {
             Event::Probed(key) => job.phase = MovePhase::Review(key),
@@ -522,55 +528,71 @@ impl Backend {
                 }
                 job.phase = MovePhase::Failed { reason, outcome };
             }
-            Event::Cancelled => {
+            Event::CleanupWarning(detail) => job.cleanup_warning = Some(detail),
+            Event::Cancelled(detail) => {
                 job.commands = None;
                 let at = job.elapsed();
                 job.steps.apply(StepEvent::Cancelled, at);
-                job.phase = MovePhase::Cancelled;
+                job.phase = MovePhase::Cancelled(detail);
             }
             Event::Started { address } => {
                 job.commands = None;
                 // The old core was stopped on the way, and the new one holds what it held.
                 self.local_core_moved_away(uid, cx);
-                match self.core_move_switch(uid, &address, cx) {
-                    Ok(()) => {
-                        if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
-                            push_line(&mut job.lines, t!("core_move.switched").to_string());
-                            let at = job.elapsed();
-                            job.steps.apply(
-                                StepEvent::Mark {
-                                    id: StepId::Switch,
-                                    state: StepState::Done,
-                                    note: StepNote::Switched,
-                                },
-                                at,
-                            );
-                            job.phase = MovePhase::Done { address };
-                        }
-                        self.station_follow_core(uid, cx);
-                    }
-                    Err(e) => {
-                        log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: the row was not switched to {address}: {e:#}");
-                        if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
-                            let reason = format!("{e:#}");
-                            push_line(
-                                &mut job.lines,
-                                t!("core_move.failed", reason = &reason).to_string(),
-                            );
-                            let at = job.elapsed();
-                            job.steps.apply(
-                                StepEvent::Failed {
-                                    step: StepId::Switch,
-                                    reason: reason.clone(),
-                                },
-                                at,
-                            );
-                            job.phase = MovePhase::Failed {
-                                reason,
-                                outcome: FailOutcome::NotSwitched { address },
-                            };
-                        }
-                    }
+                self.complete_move(uid, address, cx);
+            }
+        }
+    }
+
+    pub(crate) fn retry_move_switch(&mut self, uid: u64, cx: &mut Context<Self>) {
+        if let Some(MovePhase::Failed {
+            outcome: FailOutcome::NotSwitched { address },
+            ..
+        }) = self.core_moves.get(uid).map(|job| &job.phase)
+        {
+            self.complete_move(uid, address.clone(), cx);
+            cx.notify();
+        }
+    }
+
+    fn complete_move(&mut self, uid: u64, address: String, cx: &mut Context<Self>) {
+        match self.core_move_switch(uid, &address, cx) {
+            Ok(()) => {
+                if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
+                    push_line(&mut job.lines, t!("core_move.switched").to_string());
+                    let at = job.elapsed();
+                    job.steps.apply(
+                        StepEvent::Mark {
+                            id: StepId::Switch,
+                            state: StepState::Done,
+                            note: StepNote::Switched,
+                        },
+                        at,
+                    );
+                    job.phase = MovePhase::Done { address };
+                }
+                self.station_follow_core(uid, cx);
+            }
+            Err(e) => {
+                log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: the row was not switched to {address}: {e:#}");
+                if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
+                    let reason = format!("{e:#}");
+                    push_line(
+                        &mut job.lines,
+                        t!("core_move.failed", reason = &reason).to_string(),
+                    );
+                    let at = job.elapsed();
+                    job.steps.apply(
+                        StepEvent::Failed {
+                            step: StepId::Switch,
+                            reason: reason.clone(),
+                        },
+                        at,
+                    );
+                    job.phase = MovePhase::Failed {
+                        reason,
+                        outcome: FailOutcome::NotSwitched { address },
+                    };
                 }
             }
         }

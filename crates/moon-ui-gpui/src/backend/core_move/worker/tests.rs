@@ -86,3 +86,50 @@ fn cancellation_beats_an_earlier_click_and_survives_a_lost_owner() {
     drop(send);
     assert!(super::cancellation_requested(&answers));
 }
+
+#[test]
+fn retries_respect_the_last_start_attempt_and_the_live_service_state() {
+    use super::{Next, Stage, next_action};
+    use moon_remote::core_move::Destination;
+    assert_eq!(
+        next_action(Stage::OldStopped, Destination::Fresh).unwrap(),
+        Next::Copy
+    );
+    for state in [Destination::Stopped, Destination::Running] {
+        assert!(next_action(Stage::OldStopped, state).is_err());
+    }
+    assert_eq!(
+        next_action(Stage::Starting, Destination::Fresh).unwrap(),
+        Next::Start
+    );
+    assert_eq!(
+        next_action(Stage::Starting, Destination::Stopped).unwrap(),
+        Next::Start
+    );
+    assert_eq!(
+        next_action(Stage::Starting, Destination::Running).unwrap(),
+        Next::Continue
+    );
+    assert_eq!(
+        next_action(Stage::Running, Destination::Running).unwrap(),
+        Next::Continue
+    );
+    assert!(next_action(Stage::Running, Destination::Fresh).is_err());
+}
+
+#[test]
+fn cancellation_names_both_copies_without_claiming_an_unconfirmed_start() {
+    use super::Stage;
+    let _locale = crate::test_locale::force("en");
+    for (stage, words) in [
+        (Stage::Stopping, "may still stop"),
+        (Stage::OldStopped, "not started"),
+        (Stage::Starting, "may be trading"),
+        (Stage::Running, "still points"),
+    ] {
+        let text = stage.cancellation("192.0.2.1:22", "192.0.2.2:23", "prepared");
+        for part in ["192.0.2.1:22", "192.0.2.2:23", "prepared", words] {
+            assert!(text.contains(part), "{text}");
+        }
+    }
+}

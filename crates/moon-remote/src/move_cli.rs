@@ -233,6 +233,7 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
             egress,
         },
         say,
+        &|| false,
     )?;
     println!(
         "MOVE_DIRECTORY={}\nMOVE_SERVICE={}\nswap: {:?}\nkeep ip: {:?}",
@@ -257,7 +258,10 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
         loop {
             // Read again before every request: the old core kept trading meanwhile.
             plan.refresh_strategies(say);
-            let open_deals = match plan.stop_old(say, &|| false).with_context(pending)? {
+            let open_deals = match plan
+                .stop_old(say, &|| false, &mut || {})
+                .with_context(pending)?
+            {
                 StopAnswer::Stopped => break,
                 StopAnswer::Refused { open_deals } => open_deals,
                 StopAnswer::NotReached => anyhow::bail!(
@@ -274,7 +278,7 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
         }
     }
     if matches!(request.key, KeySource::Core(_)) && request.report_db {
-        let report = plan.copy_report(&conn, &privilege, dir, say).with_context(|| {
+        let report = plan.copy_report(&conn, &privilege, dir, say, &||false).with_context(|| {
             format!("report not transferred. The installation is kept in {dir}. Check the old database before starting")
         })?;
         anyhow::ensure!(

@@ -1647,7 +1647,7 @@ mb)
     exec setpriv --reuid="${account% *}" --regid="${account#* }" --clear-groups --no-new-privs \
         -- env -i PATH="$PATH" ./MoonBot "$@"
     ;;
-retire)
+retire|source-status)
     # Disable the captured, inactive source, never a new owner of its port.
     dir=$1
     unit=$2
@@ -1661,10 +1661,13 @@ retire)
             listeners=$(ss -H -uan "sport = :$p") && test -z "$listeners"
     }
     idle_source || { echo 'Source service or port is active' >&2; exit 1; }
-    systemctl disable -- "$unit" >/dev/null
+    if test "$step" = retire; then
+        systemctl disable -- "$unit" >/dev/null
+    fi
     state=$(systemctl is-enabled -- "$unit") || true
     test "$state" = disabled && idle_source || { echo 'Check source auto-start' >&2; exit 1; }
     echo RETIRED
+    test "$step" = retire || exit 0
     # Compare the replica with the stopped database where SQLite is available.
     # The comparison can veto an automatic start, never authorize one.
     exchange=${4:-}
@@ -1677,6 +1680,24 @@ retire)
             printf 'SOURCE_REPORT=%s\n' "$summary"
         fi
     fi
+    ;;
+move-status)
+    dest=$(resolve_dir "$1")
+    validate_port "$2"
+    test -f "$dest/$marker" && test "$(head -n 1 "$dest/$marker")" = "$p" || exit 1
+    unit=$(unit_of "$dest")
+    test "$(systemctl show -p WorkingDirectory --value -- "$unit")" = "$dest"
+    case "$(systemctl show -p ActiveState --value -- "$unit")" in
+    active)
+        test ! -e "$dest/MoonProtoSetup.key" && udp_bound "$p" && egress_bound "$unit" || exit 1
+        echo MOVE_STATE=running
+        ;;
+    inactive|failed)
+        listeners=$(ss -H -uan "sport = :$p") && test -z "$listeners" || exit 1
+        if test -f "$dest/MoonProtoSetup.key"; then echo MOVE_STATE=fresh; else echo MOVE_STATE=stopped; fi
+        ;;
+    *) echo 'Check the new core service before continuing' >&2; exit 1 ;;
+    esac
     ;;
 report)
     dest=$(resolve_dir "$1")

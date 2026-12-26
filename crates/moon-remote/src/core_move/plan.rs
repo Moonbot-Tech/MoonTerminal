@@ -284,6 +284,7 @@ impl Plan {
         &mut self,
         say: &mut dyn FnMut(MoveStep),
         cancelled: &dyn Fn() -> bool,
+        before_request: &mut dyn FnMut(),
     ) -> anyhow::Result<StopAnswer> {
         let (packet, host, port) = self.old.as_ref().context("unknown source address")?;
         if self.service.is_none() {
@@ -295,14 +296,22 @@ impl Plan {
                 ));
             }
         }
-        say(MoveStep::StopRequested);
-        let answer = old_core::request_stop(config(packet, host, *port)?, CORE_TIMEOUT, cancelled)
-            .with_context(|| format!("stop the old core at {host}:{port}"))?;
+        let answer = old_core::request_stop(
+            config(packet, host, *port)?,
+            CORE_TIMEOUT,
+            cancelled,
+            &mut || {
+                before_request();
+                say(MoveStep::StopRequested);
+            },
+        )
+        .with_context(|| format!("stop the old core at {host}:{port}"))?;
         let answer = if !matches!(answer, StopAnswer::Refused { .. }) {
             match &self.service {
                 Some(service) => {
                     anyhow::ensure!(!cancelled(), "move cancelled");
-                    self.final_report = service.retire(packet, *port, &self.archive.exchange)?;
+                    self.final_report =
+                        service.check_stopped(packet, *port, Some(&self.archive.exchange))?;
                     say(MoveStep::AutoStartOff);
                     StopAnswer::Stopped
                 }
@@ -328,6 +337,21 @@ impl Plan {
         Ok(old_core::is_silent(config(packet, host, *port)?))
     }
 
+    /// Recheck a previously identified source without stopping or disabling it again.
+    /// False means only the owner can establish the state of the old service.
+    pub fn source_still_stopped(&self) -> anyhow::Result<bool> {
+        let (packet, host, port) = self.old.as_ref().context("unknown source address")?;
+        let Some(service) = &self.service else {
+            anyhow::ensure!(
+                !old_core::answers(config(packet, host, *port)?),
+                "the source is answering again at {host}:{port}"
+            );
+            return Ok(false);
+        };
+        service.check_stopped(packet, *port, None)?;
+        Ok(true)
+    }
+
     /// A disagreement with the stopped source always needs a human check.
     pub fn report_conflicts(&self, replica: &report_db::CoreDbSummary) -> bool {
         self.final_report
@@ -343,6 +367,7 @@ impl Plan {
         privilege: &crate::script::Privilege,
         dir: &str,
         say: &mut dyn FnMut(MoveStep),
+        cancelled: &dyn Fn() -> bool,
     ) -> anyhow::Result<Option<report_db::CoreDbSummary>> {
         let Some(uid) = self.report_uid else {
             return Ok(None);
@@ -356,7 +381,9 @@ impl Plan {
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         let size = std::io::copy(&mut source, &mut gz)?;
         let command = super::command("report", &[dir, &self.archive.exchange, &size.to_string()]);
-        let out = privilege.run(conn, &command, &gz.finish()?, super::UPLOAD_TIMEOUT)?;
+        let bytes = gz.finish()?;
+        anyhow::ensure!(!cancelled(), "move cancelled");
+        let out = privilege.run(conn, &command, &bytes, super::UPLOAD_TIMEOUT)?;
         anyhow::ensure!(
             out.stdout_text().lines().any(|line| line == "REPORT_OK"),
             "the new server did not confirm the report"
@@ -547,11 +574,11 @@ impl SourceService {
         Ok(())
     }
 
-    fn retire(
+    fn check_stopped(
         &self,
         packet: &ConnectionPacket,
         port: u16,
-        exchange: &str,
+        retire: Option<&str>,
     ) -> anyhow::Result<Option<report_db::CoreDbSummary>> {
         let (conn, privilege) =
             crate::core_cmds::open(&self.target, &crate::core_cmds::Login::Admin)?;
@@ -559,8 +586,17 @@ impl SourceService {
         let out = privilege.run(
             &conn,
             &super::command(
-                "retire",
-                &[&self.core.dir, &self.core.unit, &port.to_string(), exchange],
+                if retire.is_some() {
+                    "retire"
+                } else {
+                    "source-status"
+                },
+                &[
+                    &self.core.dir,
+                    &self.core.unit,
+                    &port.to_string(),
+                    retire.unwrap_or_default(),
+                ],
             ),
             &[],
             crate::script::STEP_TIMEOUT,

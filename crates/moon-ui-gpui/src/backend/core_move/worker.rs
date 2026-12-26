@@ -57,21 +57,36 @@ pub(crate) enum Command {
     Retry,
     /// Wait until its user stops it, then go on by itself.
     WaitForStop,
-    /// Give the move up and take the new core out again.
+    /// Stop further work without discarding either copy.
     Cancel,
 }
 
-/// How far a move got on the server — what a failure leaves behind.
+/// The last action sent to either server. A lost reply does not undo it.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
-    /// Nothing is on the server yet.
     Nothing,
-    /// The new core is installed and was never started; the old one still runs.
-    Installed(String),
-    /// The old core is down and the new one installed, not started: the new core is all that is
-    /// left, so nothing takes it out.
-    OldStopped(String),
-    /// The new core was started (or its start was tried).
-    Started(String),
+    Installing,
+    Stopping,
+    OldStopped,
+    Starting,
+    Running,
+}
+
+impl Stage {
+    fn cancellation(self, old: &str, new: &str, dir: &str) -> String {
+        let status = t!(match self {
+            Self::Nothing | Self::Installing => "core_move.cancel_before_stop",
+            Self::Stopping => "core_move.cancel_stopping",
+            Self::OldStopped => "core_move.cancel_stopped",
+            Self::Starting => "core_move.cancel_starting",
+            Self::Running => "core_move.cancel_running",
+        });
+        format!(
+            "{}\n{}",
+            t!("core_move.locations", old = old, new = new, dir = dir),
+            status
+        )
+    }
 }
 
 /// Read the server's host key and report it; sends no credential.
@@ -178,6 +193,8 @@ pub(super) fn run(
     let progress = Progress::new(tx);
     let mut say = |step: MoveStep| progress.saw(&step);
     let mut stage = Stage::Nothing;
+    let source = old.as_ref().map(CoreTarget::text).unwrap_or_default();
+    let destination = format!("{}:{}", form.public_ip, form.proto_port);
     let interrupted = Cell::new(false);
     let cancelled = || {
         if cancellation_requested(answers) {
@@ -190,34 +207,21 @@ pub(super) fn run(
         &cancelled,
     );
     let event = match moved {
-        _ if interrupted.get() => Event::Cancelled,
-        Ok(event) => event,
-        Err(e) => {
-            // A refused password names the login that was tried, in the user's language,
-            // exactly as the new-core wizard says it; any other failure keeps its own text.
-            let reason = login_failure_text(&e, &form.first);
-            let step = Some(progress.current.get());
-            let outcome = match stage {
+        _ if cancelled() => Event::Cancelled(stage.cancellation(&source, &destination, &form.dir)),
+        Ok(true) => Event::Started {
+            address: destination,
+        },
+        Ok(false) => Event::Cancelled(stage.cancellation(&source, &destination, &form.dir)),
+        Err(e) => Event::Failed {
+            reason: login_failure_text(&e, &form.first),
+            step: Some(progress.current.get()),
+            outcome: match stage {
                 Stage::Nothing => FailOutcome::OldRuns,
-                // Never started, the new core is of no use to anyone: it goes again.
-                Stage::Installed(dir) => match remove(&form, &dir, &mut say) {
-                    Ok(()) => FailOutcome::NewRemoved,
-                    Err(e) => {
-                        let _ = tx.send(Event::Line(
-                            t!("core_move.remove_failed", reason = format!("{e:#}")).to_string(),
-                        ));
-                        FailOutcome::NewLeft { dir }
-                    }
-                },
-                Stage::OldStopped(dir) => FailOutcome::OldStopped { dir },
-                Stage::Started(dir) => FailOutcome::Started { dir },
-            };
-            Event::Failed {
-                reason,
-                outcome,
-                step,
-            }
-        }
+                Stage::Installing | Stage::Stopping => FailOutcome::NewLeft { dir: form.dir },
+                Stage::OldStopped => FailOutcome::OldStopped { dir: form.dir },
+                Stage::Starting | Stage::Running => FailOutcome::Started { dir: form.dir },
+            },
+        },
     };
     let _ = tx.send(event);
 }
@@ -250,7 +254,7 @@ fn run_move(
     say: &mut dyn FnMut(MoveStep),
     stage: &mut Stage,
     cancelled: &dyn Fn() -> bool,
-) -> anyhow::Result<Event> {
+) -> anyhow::Result<bool> {
     let send = |event: Event| {
         let _ = tx.send(event);
     };
@@ -328,6 +332,7 @@ fn run_move(
     );
     progress.mark(StepId::Install, StepState::Running, StepNote::Installing);
     anyhow::ensure!(!cancelled(), "move cancelled");
+    *stage = Stage::Installing;
     let installed = core_move::install(
         &conn,
         &privilege,
@@ -341,6 +346,7 @@ fn run_move(
             egress,
         },
         say,
+        cancelled,
     )?;
     if let Some(line) = swap_line(&installed.swap) {
         send(Event::Line(line));
@@ -349,7 +355,7 @@ fn run_move(
         send(Event::Line(line));
     }
     let dir = installed.dir;
-    *stage = Stage::Installed(dir.clone());
+    form.dir = dir.clone();
     progress.mark(
         StepId::Install,
         StepState::Done,
@@ -357,7 +363,7 @@ fn run_move(
     );
     // After the install, so a server the core never got onto is left exactly as it was found;
     // before the old core's stop, which may wait for hours with no session to do it through.
-    // The start after it, and a failure's removal, log in again: with the terminal's key once
+    // The start after it logs in again with the terminal's key once
     // the provider's password stopped working.
     anyhow::ensure!(!cancelled(), "move cancelled");
     if form.close_password {
@@ -380,8 +386,9 @@ fn run_move(
         progress.mark(StepId::StopOld, StepState::Running, StepNote::Stopping);
         anyhow::ensure!(!cancelled(), "move cancelled");
         plan.refresh_strategies(say);
-        before = report_stamp(true);
-        let answer = plan.stop_old(say, cancelled);
+        before = None;
+        *stage = Stage::Stopping;
+        let answer = plan.stop_old(say, cancelled, &mut || before = report_stamp(true));
         anyhow::ensure!(!cancelled(), "move cancelled");
         let open_deals = match answer {
             Ok(StopAnswer::Stopped) => break,
@@ -395,7 +402,7 @@ fn run_move(
                     Command::Retry => continue,
                     Command::Confirm if plan.old_is_silent()? => break,
                     Command::Confirm => continue,
-                    _ => return Ok(Event::Cancelled),
+                    _ => return Ok(false),
                 }
             }
         };
@@ -409,83 +416,160 @@ fn run_move(
             match answers.recv() {
                 Ok(Command::WaitForStop) => waiting = true,
                 Ok(Command::Retry) => {}
-                _ => return Ok(Event::Cancelled),
+                _ => return Ok(false),
             }
         }
         if waiting {
             send(Event::Waiting);
             if next_stop_attempt(answers, WATCH) != Command::Retry {
-                return Ok(Event::Cancelled);
+                return Ok(false);
             }
         }
         send(Event::Resumed);
     }
-    *stage = Stage::OldStopped(dir.clone());
+    *stage = Stage::OldStopped;
     progress.mark(StepId::StopOld, StepState::Done, StepNote::OldStopped);
     progress.mark(StepId::StartNew, StepState::Running, StepNote::Starting);
-    let (conn, privilege) = setup::provider_login(&form.target, &form.first, &form.pin)?;
     let receiving = initial.is_some_and(|stamp| stamp.ended_at_stop(before, report_stamp(false)));
+    let address = format!("{}:{}", form.public_ip, form.proto_port);
+    let locations = t!(
+        "core_move.locations",
+        old = &from,
+        new = &address,
+        dir = &dir
+    )
+    .to_string();
+    let check =
+        |reason: &str, confirm| review_step(tx, answers, format!("{locations}\n{reason}"), confirm);
+    let mut retry = false;
     loop {
-        let report = if reports
-            .as_ref()
-            .is_some_and(|tx| !tx.flush(Duration::from_secs(30)))
-        {
-            Err(anyhow::anyhow!("{}", t!("core_move.report_pending")))
-        } else {
+        // Reconnect to the prepared installation. Never ask the stopped source for another archive.
+        let attempt = (|| -> anyhow::Result<Option<Command>> {
             anyhow::ensure!(!cancelled(), "move cancelled");
-            plan.copy_report(&conn, &privilege, &dir, say)
-        };
-        if report.as_ref().is_ok_and(Option::is_some) {
+            let (conn, privilege) = setup::provider_login(&form.target, &form.first, &form.pin)?;
+            let dest = core_move::destination(&conn, &privilege, &dir, form.proto_port)?;
+            let next = next_action(*stage, dest)?;
+            if next == Next::Copy {
+                if let Some(sink) = &reports {
+                    anyhow::ensure!(
+                        sink.flush(Duration::from_secs(30)),
+                        "{}",
+                        t!("core_move.report_pending")
+                    );
+                }
+                anyhow::ensure!(!cancelled(), "move cancelled");
+                let report = plan.copy_report(&conn, &privilege, &dir, say, cancelled)?;
+                if report.is_some() {
+                    progress.mark(
+                        StepId::Settings,
+                        StepState::Done,
+                        StepNote::SettingsTaken {
+                            strategies: progress.strategies.get(),
+                            history: true,
+                        },
+                    );
+                }
+                let current = receiving
+                    && reports.is_some()
+                    && report.as_ref().is_some_and(|db| {
+                        db.open_rows == 0 && db.epoch.is_some() && !plan.report_conflicts(db)
+                    });
+                if !current {
+                    match check(&t!("core_move.report_unsure"), true) {
+                        Command::Confirm => retry = true,
+                        action => return Ok(Some(action)),
+                    }
+                }
+            }
+            anyhow::ensure!(!cancelled(), "move cancelled");
+            // A delayed owner response or failed start invalidates an earlier
+            // observation of silence. Recheck before another action.
+            if !plan.source_still_stopped()? && retry {
+                match check(&t!("core_move.recheck_source"), true) {
+                    Command::Confirm => {
+                        anyhow::ensure!(plan.old_is_silent()?, "{}", t!("core_move.recheck_source"))
+                    }
+                    action => return Ok(Some(action)),
+                }
+            }
+            anyhow::ensure!(!cancelled(), "move cancelled");
+            if next != Next::Continue {
+                *stage = Stage::Starting;
+                core_move::start(&conn, &privilege, &dir, say)?;
+            }
+            *stage = Stage::Running;
+            anyhow::ensure!(!cancelled(), "move cancelled");
+            let logged_in = settle(&conn, &privilege, &dir, &send);
+            anyhow::ensure!(!cancelled(), "move cancelled");
+            progress.strategies_unconfirmed.set(false);
+            plan.carry_strategies(say)?;
+            if progress.strategies_unconfirmed.get() {
+                match check(&t!("core_move.check_strategies"), true) {
+                    Command::Confirm => {}
+                    action => return Ok(Some(action)),
+                }
+            }
+            anyhow::ensure!(!cancelled(), "move cancelled");
+            if let Err(error) = core_move::finish(&conn, &privilege, &dir, say) {
+                send(Event::CleanupWarning(
+                    t!(
+                        "core_move.cleanup",
+                        dir = &dir,
+                        reason = format!("{error:#}")
+                    )
+                    .to_string(),
+                ));
+            }
+            anyhow::ensure!(!cancelled(), "move cancelled");
             progress.mark(
-                StepId::Settings,
+                StepId::StartNew,
                 StepState::Done,
-                StepNote::SettingsTaken {
-                    strategies: progress.strategies.get(),
-                    history: true,
+                StepNote::Started {
+                    logged_in,
+                    strategies: !progress.strategies_unconfirmed.get(),
                 },
             );
-        }
-        let (reason, confirm) = match report {
-            Ok(Some(db))
-                if receiving
-                    && reports.is_some()
-                    && db.open_rows == 0
-                    && db.epoch.is_some()
-                    && !plan.report_conflicts(&db) =>
-            {
-                break;
-            }
-            Ok(_) => (t!("core_move.report_unsure").to_string(), true),
-            Err(error) => (format!("{error:#}"), false),
+            Ok(None)
+        })();
+        let decision = match attempt {
+            Ok(None) => break,
+            Ok(Some(action)) => action,
+            Err(_) if cancelled() => return Ok(false),
+            Err(error) => check(
+                &format!(
+                    "{}\n{}",
+                    t!("core_move.recheck_source"),
+                    login_failure_text(&error, &form.first)
+                ),
+                false,
+            ),
         };
-        match review_step(tx, answers, reason, confirm) {
-            Command::Retry => continue,
-            Command::Confirm => break,
-            _ => return Ok(Event::Cancelled),
+        if decision != Command::Retry {
+            return Ok(false);
         }
+        retry = true;
     }
-    anyhow::ensure!(!cancelled(), "move cancelled");
-    *stage = Stage::Started(dir.clone());
-    core_move::start(&conn, &privilege, &dir, say)?;
-    anyhow::ensure!(!cancelled(), "move cancelled");
-    let logged_in = settle(&conn, &privilege, &dir, &send);
-    anyhow::ensure!(!cancelled(), "move cancelled");
-    plan.carry_strategies(say)?;
-    anyhow::ensure!(!cancelled(), "move cancelled");
-    core_move::finish(&conn, &privilege, &dir, say)?;
-    progress.mark(
-        StepId::StartNew,
-        StepState::Done,
-        StepNote::Started {
-            logged_in,
-            strategies: !progress.strategies_unconfirmed.get(),
-        },
-    );
-    // The backend points this terminal and the station at the new core and ticks this step.
     progress.mark(StepId::Switch, StepState::Running, StepNote::Switching);
-    Ok(Event::Started {
-        address: format!("{}:{}", form.public_ip, form.proto_port),
-    })
+    Ok(true)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    Copy,
+    Start,
+    Continue,
+}
+
+/// A lost start reply does not mean the service needs starting again.
+fn next_action(stage: Stage, destination: core_move::Destination) -> anyhow::Result<Next> {
+    use core_move::Destination;
+    match (stage, destination) {
+        (Stage::OldStopped, Destination::Fresh) => Ok(Next::Copy),
+        (Stage::Starting | Stage::Running, Destination::Running) => Ok(Next::Continue),
+        (Stage::Starting, Destination::Fresh | Destination::Stopped)
+        | (Stage::Running, Destination::Stopped) => Ok(Next::Start),
+        _ => anyhow::bail!("the destination changed outside this move"),
+    }
 }
 
 /// The owner may close a wizard while the backend remains. Only an
@@ -561,12 +645,6 @@ fn settle(conn: &Conn, privilege: &Privilege, dir: &str, send: &dyn Fn(Event)) -
         };
     send(Event::Line(line));
     logged_in
-}
-
-/// Take the new core out of the server again, over a fresh login.
-fn remove(form: &MoveForm, dir: &str, say: &mut dyn FnMut(MoveStep)) -> anyhow::Result<()> {
-    let (conn, privilege) = setup::provider_login(&form.target, &form.first, &form.pin)?;
-    core_move::remove(&conn, &privilege, dir, say)
 }
 
 #[cfg(test)]

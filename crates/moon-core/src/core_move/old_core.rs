@@ -46,6 +46,7 @@ pub fn request_stop(
     cfg: ClientConfig,
     timeout: Duration,
     cancelled: &dyn Fn() -> bool,
+    before_request: &mut dyn FnMut(),
 ) -> anyhow::Result<StopAnswer> {
     anyhow::ensure!(!cancelled(), "move cancelled");
     let client = match super::strategies::connect(cfg.clone(), timeout) {
@@ -59,6 +60,7 @@ pub fn request_stop(
             };
         }
     };
+    before_request();
     // The handshake's own lifecycle events are still queued: only what follows the request
     // tells whether the link was lost.
     if cancelled() {
@@ -109,7 +111,7 @@ pub fn is_silent(cfg: ClientConfig) -> bool {
 
 /// Whether the core at `cfg` completes a transport handshake within [`PROBE`]. A client that
 /// cannot even be created (no local socket) proves nothing and reads as an answer.
-fn answers(cfg: ClientConfig) -> bool {
+pub fn answers(cfg: ClientConfig) -> bool {
     // The same announcement as every other call of a move: no local strategies.
     let init = InitConfig {
         initial_strategies: Some(InitialStrategies::new(0, Vec::new())),

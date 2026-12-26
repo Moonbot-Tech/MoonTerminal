@@ -382,6 +382,15 @@ impl ConnectWizardView {
                     )
                     .title(t!("connect_wizard.move.done_head", address = &address).to_string()),
                 );
+                if let Some(warning) = self
+                    .backend
+                    .read(cx)
+                    .core_moves
+                    .get(uid)
+                    .and_then(|job| job.cleanup_warning.clone())
+                {
+                    screen = screen.child(MoonAlert::warning("cw-move-cleanup", warning));
+                }
                 if let Some(body) = stale_stream_text(&stale, &address) {
                     screen = screen.child(
                         MoonAlert::warning("cw-move-stream", body)
@@ -439,15 +448,20 @@ impl ConnectWizardView {
                             .size(design::CONTROL_TIER)
                             .label(t!("connect_wizard.move.try_again").to_string())
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.move_start_over(uid, cx);
-                                this.move_at_server = true;
+                                if matches!(outcome, FailOutcome::NotSwitched { .. }) {
+                                    this.backend
+                                        .update(cx, |b, bcx| b.retry_move_switch(uid, bcx));
+                                } else {
+                                    this.move_start_over(uid, cx);
+                                    this.move_at_server = true;
+                                }
                             }))
                             .render(),
                     )
                     .with_log()
             }
-            MovePhase::Cancelled => Screen::new(t!("connect_wizard.move.cancelled_title"))
-                .sub(t!("connect_wizard.move.cancelled_sub"))
+            MovePhase::Cancelled(detail) => Screen::new(t!("connect_wizard.move.cancelled_title"))
+                .child(MoonAlert::warning("cw-move-cancelled", detail))
                 .child(steps::checklist(rows, cx))
                 .left(self.move_start_over_button(uid, cx))
                 .with_log(),
@@ -598,7 +612,6 @@ pub(super) fn failure_text(outcome: &FailOutcome, stop_broke: bool) -> (String, 
             t!("core_move.outcome.probe_body").to_string(),
         ),
         FailOutcome::OldRuns => (old_runs(), t!("core_move.outcome.not_started").to_string()),
-        FailOutcome::NewRemoved => (old_runs(), t!("core_move.outcome.new_removed").to_string()),
         FailOutcome::NewLeft { dir } => (
             old_runs(),
             t!("core_move.outcome.new_left", dir = dir).to_string(),

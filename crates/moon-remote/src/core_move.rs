@@ -310,6 +310,7 @@ pub fn install(
     privilege: &Privilege,
     install: &Install<'_>,
     say: &mut dyn FnMut(MoveStep),
+    cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<Installed> {
     let work = privilege
         .run(
@@ -340,6 +341,10 @@ pub fn install(
         return Err(e);
     }
     say(MoveStep::Uploaded);
+    if cancelled() {
+        drop_work();
+        anyhow::bail!("move cancelled");
+    }
     let port = install.proto_port.to_string();
     let egress = crate::egress::install_option(install.egress);
     let mut args = vec![work.as_str(), install.dir, &port, install.package_url];
@@ -363,6 +368,36 @@ pub fn install(
         swap: Swap::parse(&text),
         keep_ip: KeepIp::parse(&text),
     })
+}
+
+/// Only a fresh installation may accept a report. A stopped installation
+/// that already consumed its key may have traded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Destination {
+    Fresh,
+    Stopped,
+    Running,
+}
+
+/// Resolve a lost start response against this installation's service, marker and port.
+pub fn destination(
+    conn: &Conn,
+    privilege: &Privilege,
+    dir: &str,
+    port: u16,
+) -> anyhow::Result<Destination> {
+    let response = privilege.run(
+        conn,
+        &command("move-status", &[dir, &port.to_string()]),
+        &[],
+        STEP_TIMEOUT,
+    )?;
+    match script::value(&response.stdout_text(), "MOVE_STATE") {
+        Some("fresh") => Ok(Destination::Fresh),
+        Some("stopped") => Ok(Destination::Stopped),
+        Some("running") => Ok(Destination::Running),
+        _ => anyhow::bail!("the new service did not confirm its state"),
+    }
 }
 
 /// Start an installed core and wait until it took its key and listens for MoonProto. Call it only
