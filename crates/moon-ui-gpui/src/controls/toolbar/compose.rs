@@ -41,9 +41,9 @@ use crate::controls::MetricTarget;
 pub fn toolbar(
     backend: &Entity<Backend>,
     group: &str,
-    size_edit: Option<(String, usize)>,
+    size_edit: Option<usize>,
     size_input: &Entity<MoonInputState>,
-    sell_edit: Option<(String, usize)>,
+    sell_edit: Option<usize>,
     sell_input: &Entity<MoonInputState>,
     shell: &Entity<Shell>,
     metric_popup: Option<(TradeMetric, AnyElement)>,
@@ -274,37 +274,30 @@ pub fn toolbar(
         // §1 ORDER SIZE. Follows the switch: it is the quantity the other three sections modify —
         // leverage scales it, the stop bounds it, and TP/S define its target exit.
         .when(resolved.draws_size(), |row| {
-            row.child(
-                section().child(
-                    lite.mark(
-                        LiteControl::SizeButtons,
-                        captioned_strip(
-                            "toolbar-size-caption",
-                            fit.size_caption.clone(),
-                            p,
-                            size_strip(
-                                size_cells,
-                                size_sel,
-                                // Show the editor only when the request belongs to this toolbar's group.
-                                size_edit
-                                    .filter(|(edit_group, _)| edit_group == group)
-                                    .map(|(_, i)| i),
-                                size_input,
-                                backend.clone(),
-                                // `None` disables the strip when the displayed core and the write target
-                                // disagree (goal A2 FIX-3) — a live control must not mutate a source other
-                                // than the one this row just showed.
-                                write_matches_display.then(|| group.to_string()),
-                                SIZE_UNIT,
-                            ),
-                            manual_block_tip.clone(),
-                            inner_gap,
-                            cx,
-                        ),
-                        cx,
+            row.child(section().child(lite.mark(
+                LiteControl::SizeButtons,
+                captioned_strip(
+                    "toolbar-size-caption",
+                    fit.size_caption.clone(),
+                    p,
+                    size_strip(
+                        size_cells,
+                        size_sel,
+                        size_edit,
+                        size_input,
+                        backend.clone(),
+                        // `None` disables the strip when the displayed core and the write target
+                        // disagree (goal A2 FIX-3) — a live control must not mutate a source other
+                        // than the one this row just showed.
+                        write_matches_display.then(|| group.to_string()),
+                        SIZE_UNIT,
                     ),
+                    manual_block_tip.clone(),
+                    inner_gap,
+                    cx,
                 ),
-            )
+                cx,
+            )))
         })
         // §2 LEVERAGE — its own section rather than an appendix to size: a leverage edit goes TO
         // THE EXCHANGE (`session.set_leverage`, behind an explicit Apply button in the popup),
@@ -418,10 +411,7 @@ pub fn toolbar(
                 let strip = sell_strip(
                     sell_cells,
                     sell_slot.filter(|_| !manual_on),
-                    // Show the S editor only when the request belongs to this toolbar's group.
-                    sell_edit
-                        .filter(|(edit_group, _)| edit_group == group && !manual_on)
-                        .map(|(_, i)| i),
+                    sell_edit.filter(|_| !manual_on),
                     sell_input,
                     backend.clone(),
                     // Disabled only where a click would reach nothing: a manual strategy owning

@@ -460,15 +460,15 @@ impl Shell {
         let size_input = cx.new(|cx| MoonInputState::new(window, cx));
         cx.subscribe(&size_input, |this, inp, ev: &MoonInputEvent, cx| {
             if matches!(ev, MoonInputEvent::Change) {
-                let Some((group, ix)) = this.size_edit.as_ref() else {
+                this.reconcile_presets(cx);
+                let Some((_, ix)) = this.size_edit else {
                     return;
                 };
                 if let Ok(v) = inp.read(cx).value().trim().replace(',', ".").parse::<f64>()
                     && v > 0.0
-                    && *ix < 6
                 {
                     this.backend.update(cx, |b, bcx| {
-                        b.set_order_size_value(group, *ix, v);
+                        b.set_order_size_value(&this.group, ix, v);
                         b.order_size_rev = b.order_size_rev.wrapping_add(1);
                         bcx.notify();
                     });
@@ -491,7 +491,8 @@ impl Shell {
             if !matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
                 return;
             }
-            let Some((group, ix, original)) = this.sell_edit.take() else {
+            this.reconcile_presets(cx);
+            let Some((_, ix, original)) = this.sell_edit.take() else {
                 return;
             };
             let raw = inp.read(cx).value();
@@ -499,11 +500,10 @@ impl Shell {
                 && let Ok(v) = raw.trim().replace(',', ".").parse::<f64>()
                 && v.is_finite()
                 && v >= 0.0
-                && ix < 6
             {
                 this.backend.update(cx, |b, bcx| {
                     b.edit_group_exit(
-                        &group,
+                        &this.group,
                         ClientSettingsEdit::SetFixedSellPct {
                             slot: ix + 1,
                             pct: v,

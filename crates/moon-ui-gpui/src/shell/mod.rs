@@ -150,12 +150,12 @@ pub(crate) struct Shell {
     /// Input for inline order-size editing after a toolbar button is double-clicked.
     /// One input per Shell is reused for every F button.
     size_input: Entity<MoonInputState>,
-    /// Toolbar order-size editor target as `(group, F1-F6 index)`, or `None` when idle.
-    size_edit: Option<(String, usize)>,
+    /// Toolbar order-size editor target as `(optional own core, F1-F6 index)`, or `None` when idle.
+    size_edit: Option<(Option<moon_core::session::CoreId>, usize)>,
     /// Input for inline fixed-sell percentage editing after an S button is double-clicked, plus
-    /// its `(group, S1-S6 index, original text)` target. Blur or Enter updates the local group.
+    /// its `(write address, S1-S6 index, original text)` target.
     sell_input: Entity<MoonInputState>,
-    sell_edit: Option<(String, usize, String)>,
+    sell_edit: Option<(crate::controls::MetricTarget, usize, String)>,
     /// Never-focused input state behind the Lite popup's picture of the chart strip's market
     /// search. The strip's own field belongs to `ChartTabs`, out of the Shell's reach, and an input
     /// drawn twice from one state would hand its caret bounds to whichever copy painted last.

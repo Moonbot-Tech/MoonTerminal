@@ -71,8 +71,12 @@ impl Shell {
         // Seed from the SAME resolution the write (`set_order_size_value`) will target, not the
         // group-local getter: showing the group's number while editing overwrites the core's would
         // let the user "confirm" a value that was never on screen (goal A2 FIX-1).
-        let cur = self.backend.read(cx).write_aligned_order_sizes(&group).0[ix];
-        self.size_edit = Some((group, ix));
+        let b = self.backend.read(cx);
+        let cur = b.write_aligned_order_sizes(&group).0[ix];
+        self.size_edit = Some((
+            b.manual().manual_write_core(b.active_trade_core(&group)),
+            ix,
+        ));
         let input = self.size_input.clone();
         self.pending_preset_selection = Some(input.clone());
         let value = cur.to_string();
@@ -85,6 +89,24 @@ impl Shell {
                 });
             });
         });
+    }
+
+    /// A detect can switch the active core between a keypress and the next frame.
+    /// Keep a shared group editor but never move typed values into another set.
+    pub(super) fn reconcile_presets(&mut self, cx: &App) {
+        let b = self.backend.read(cx);
+        if self.size_edit.is_some_and(|(owner, _)| {
+            owner
+                != b.manual()
+                    .manual_write_core(b.active_trade_core(&self.group))
+        }) {
+            self.size_edit = None;
+        }
+        if self.sell_edit.as_ref().is_some_and(|(target, ..)| {
+            !target.is_live(crate::controls::TradeMetric::Tp, b, &self.group)
+        }) {
+            self.sell_edit = None;
+        }
     }
 
     /// Open the assign menu for one quick-select slot, closing any other.
@@ -422,9 +444,13 @@ impl Shell {
         // Seed from the SAME resolution the write (`edit_group_exit`) will target, not the
         // group-local getter: showing the group's percentage while editing overwrites the core's
         // would let the user "confirm" a value that was never on screen (goal A2 FIX-2).
-        let exit = self.backend.read(cx).write_aligned_group_exit(&group);
+        let b = self.backend.read(cx);
+        let Some(target) = crate::controls::TradeMetric::Tp.target(b, &group) else {
+            return;
+        };
+        let exit = b.write_aligned_group_exit(&group);
         let value = sell_editor_text(exit, ix);
-        self.sell_edit = Some((group, ix, value.clone()));
+        self.sell_edit = Some((target, ix, value.clone()));
         let input = self.sell_input.clone();
         self.pending_preset_selection = Some(input.clone());
         let handle = self.window_handle;
