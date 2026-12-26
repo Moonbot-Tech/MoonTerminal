@@ -257,6 +257,23 @@ step_probe() {
     fi
 }
 
+append_public_keys() {
+    # A last line without its newline would glue the appended key onto it.
+    if [ -s "$keys" ] && [ -n "$(tail -c 1 "$keys")" ]; then
+        echo >>"$keys"
+    fi
+    while IFS= read -r pub; do
+        body=$(printf '%s\n' "$pub" | awk '{print $2}')
+        if grep -qF "$body" "$keys"; then
+            echo "key=present"
+        else
+            printf '%s\n' "$pub" >>"$keys"
+            echo "key=added"
+        fi
+    done <"$keys_in"
+    rm -f "$keys_in"
+}
+
 # admin <name>; stdin: public key lines — the app's first, then the user's own when the first login
 # was by key, so the user keeps a way in of their own.
 step_admin() {
@@ -282,16 +299,7 @@ step_admin() {
     install -d -m 700 -o "$name" -g "$primary" "$home/.ssh"
     keys="$home/.ssh/authorized_keys"
     [ -f "$keys" ] || install -m 600 -o "$name" -g "$primary" /dev/null "$keys"
-    while IFS= read -r pub; do
-        body=$(printf '%s\n' "$pub" | awk '{print $2}')
-        if grep -qF "$body" "$keys"; then
-            echo "key=present"
-        else
-            printf '%s\n' "$pub" >>"$keys"
-            echo "key=added"
-        fi
-    done <"$keys_in"
-    rm -f "$keys_in"
+    append_public_keys
     chown "$name:$primary" "$keys"
     chmod 600 "$keys"
 }
@@ -557,20 +565,7 @@ step_authorize() {
         chown "$name:$primary" "$keys"
         chmod 600 "$keys"
     fi
-    # A last line without its newline would glue the appended key onto it.
-    if [ -s "$keys" ] && [ -n "$(tail -c 1 "$keys")" ]; then
-        echo >>"$keys"
-    fi
-    while IFS= read -r pub; do
-        body=$(printf '%s\n' "$pub" | awk '{print $2}')
-        if grep -qF "$body" "$keys"; then
-            echo "key=present"
-        else
-            printf '%s\n' "$pub" >>"$keys"
-            echo "key=added"
-        fi
-    done <"$keys_in"
-    rm -f "$keys_in"
+    append_public_keys
 }
 
 # key-only: password logins off, nothing else touched — for a core's server. The way in that

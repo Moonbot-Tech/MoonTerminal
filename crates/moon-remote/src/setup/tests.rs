@@ -263,6 +263,10 @@ install() {{
     esac
 }}
 {functions}
+mkdir -p "$FIXTURE_HOME/.ssh"
+printf 'ssh-ed25519 previous' >"$FIXTURE_HOME/.ssh/authorized_keys"
+step_admin fixture-admin <<'FIXTURE_KEYS'
+{input}FIXTURE_KEYS
 step_admin fixture-admin <<'FIXTURE_KEYS'
 {input}FIXTURE_KEYS
 printf '==KEYS==\n'
@@ -294,7 +298,7 @@ cat "$FIXTURE_HOME/.ssh/authorized_keys"
         stdout.lines().filter(|line| *line == "key=added").count(),
         2
     );
-    assert_eq!(authorized_keys, input);
+    assert_eq!(authorized_keys, format!("ssh-ed25519 previous\n{input}"));
 }
 
 fn allows(log: &[String]) -> Vec<&str> {
