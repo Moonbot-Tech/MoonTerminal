@@ -1050,11 +1050,9 @@ fn settings_sig(b: &Backend) -> u64 {
         s.feed.orders.hash(&mut h);
         s.feed.detects.hash(&mut h);
         s.feed.reports.hash(&mut h);
-        s.feed.balance.hash(&mut h);
         s.feed.strategies.hash(&mut h);
         s.feed.log.hash(&mut h);
         s.feed.alerts.hash(&mut h);
-        s.feed.arb.hash(&mut h);
         s.feed.log_delivery.hash(&mut h);
         // Key input and Paste callbacks explicitly refresh draft endpoint cells.
         // Keep secret contents out of this broader settings signature.

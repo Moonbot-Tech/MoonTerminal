@@ -120,7 +120,7 @@ pub struct FeedFlags {
     /// Typed core report replication (`Event::Report` → `orders_rep`) into SQLite.
     #[serde(default = "default_true")]
     pub reports: bool,
-    /// Balances and account metadata.
+    /// Retained for profile compatibility. Balance snapshots are unconditional.
     #[serde(default = "default_true")]
     pub balance: bool,
     /// Strategy state (`Strat`).
@@ -132,7 +132,7 @@ pub struct FeedFlags {
     /// Chart alerts and chart text.
     #[serde(default = "default_true")]
     pub alerts: bool,
-    /// Arbitrage (`Arb`).
+    /// Retained for profile compatibility. This field does not control any subscription.
     #[serde(default = "default_true")]
     pub arb: bool,
     /// Ask the core to send its log at all. Off, a core that supports the request stops the

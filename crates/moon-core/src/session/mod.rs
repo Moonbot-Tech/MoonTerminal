@@ -84,11 +84,9 @@ fn conn_sig(server: &ServerConfig) -> u64 {
         f.orders,
         f.detects,
         f.reports,
-        f.balance,
         f.strategies,
         f.log,
         f.alerts,
-        f.arb,
         // A request MoonProto sends at connect (`InitConfig::subscribe_logs`): a fresh feed
         // applies it, exactly like every other flag here.
         f.log_delivery,
