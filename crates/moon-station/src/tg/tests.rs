@@ -124,7 +124,13 @@ fn a_saved_pairing_reads_back_whole() {
     assert_eq!(back.owner_chat_id, Some(7));
     assert_eq!(back.chat_access, pairing.chat_access);
     assert!(
-        !path.with_extension("json.new").exists(),
+        !std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .any(|entry| entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("telegram.json.")),
         "the staging file is renamed, not left behind"
     );
 }

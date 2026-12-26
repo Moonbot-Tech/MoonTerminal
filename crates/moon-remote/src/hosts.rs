@@ -93,10 +93,12 @@ impl Hosts {
 
     /// Written whole, through a temporary file, so a crash never leaves half a pin behind.
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, toml::to_string_pretty(self)?)
-            .with_context(|| format!("write {}", tmp.display()))?;
-        std::fs::rename(&tmp, path).with_context(|| format!("replace {}", path.display()))
+        moon_core::config::write_file_atomic(
+            path,
+            toml::to_string_pretty(self)?.as_bytes(),
+            "hosts",
+        )
+        .with_context(|| format!("save {}", path.display()))
     }
 
     pub fn get(&self, addr: &str) -> Option<&Host> {

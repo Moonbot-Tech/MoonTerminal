@@ -21,7 +21,6 @@
 //! the request the root updater acts on (`release.rs`).
 
 use std::collections::HashMap;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -697,14 +696,8 @@ fn load_pairing(path: &Path) -> anyhow::Result<Access> {
 /// Replace the saved pairing whole: a new file beside it, flushed, then renamed over it — a crash
 /// leaves the old pairing or the new, never half of one.
 fn write_pairing(path: &Path, pairing: &Access) -> anyhow::Result<()> {
-    let tmp = path.with_extension("json.new");
-    let mut file =
-        std::fs::File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?;
-    file.write_all(serde_json::to_string_pretty(pairing)?.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&tmp, path).with_context(|| format!("replace {}", path.display()))?;
-    Ok(())
+    moon_core::config::write_file_atomic(path, &serde_json::to_vec_pretty(pairing)?, "pairing")
+        .with_context(|| format!("save {}", path.display()))
 }
 
 #[cfg(test)]

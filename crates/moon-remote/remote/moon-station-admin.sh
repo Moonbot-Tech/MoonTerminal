@@ -600,8 +600,8 @@ cmd_remove_station() {
     rm -f "$CREDS"/core-*.cred "$CREDS"/.core-*.new \
         "$CREDS/$TOKEN.cred" "$CREDS/.$TOKEN.new" \
         "$CREDS/$TUNNEL_KEY.cred" "$CREDS/.$TUNNEL_KEY.new" \
-        "$PAIRING" "$PAIRING.new" "$PAIRING.tmp" "$CONF" "$CONF.new" "$UPDATE_REQUEST" \
-        "$MCP_AUTH" "$MCP_AUTH.tmp"
+        "$PAIRING" "$PAIRING.new" "$PAIRING.tmp" "$PAIRING".tmp.* "$CONF" "$CONF.new" "$UPDATE_REQUEST" \
+        "$MCP_AUTH" "$MCP_AUTH.tmp" "$MCP_AUTH".tmp.*
     write_dropin
     # Last, once nothing holds a secret: the server's packages go back to the distribution's own
     # care — no hourly look, no bot request, and the policy that held APT's own periodic upgrade

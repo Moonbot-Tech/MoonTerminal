@@ -105,3 +105,27 @@ fn a_core_servers_key_login_is_found_but_never_taken_for_the_station() {
         "the station's address change must not adopt a core server"
     );
 }
+
+#[test]
+fn interrupted_host_write_leaves_the_previous_pin_readable() {
+    let dir = std::env::temp_dir().join(format!("moon-host-write-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("hosts.toml");
+    let mut hosts = Hosts::default();
+    hosts.pin("fixture:22", "SHA256:first").unwrap();
+    hosts.save(&path).unwrap();
+    let blocked = path.with_extension(format!("toml.tmp.{}", std::process::id()));
+    std::fs::create_dir(&blocked).unwrap();
+    hosts.set_admin("fixture:22", "fixture").unwrap();
+    let err = hosts.save(&path).unwrap_err();
+    assert!(err.to_string().contains("hosts.toml"));
+    let previous = Hosts::load(&path).unwrap();
+    assert_eq!(
+        previous.get("fixture:22").unwrap().fingerprint,
+        "SHA256:first"
+    );
+    assert_eq!(previous.get("fixture:22").unwrap().admin, None);
+    std::fs::remove_dir(blocked).unwrap();
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}

@@ -29,9 +29,8 @@ pub fn load_or_create() -> anyhow::Result<PrivateKey> {
                 .to_openssh(LineEnding::LF)
                 .context("encode the app key")?;
             let sealed = moon_core::config::crypto::encrypt_standalone(text.as_bytes())?;
-            let tmp = path.with_extension("enc.tmp");
-            std::fs::write(&tmp, sealed).with_context(|| format!("write {}", tmp.display()))?;
-            std::fs::rename(&tmp, &path).with_context(|| format!("replace {}", path.display()))?;
+            moon_core::config::write_file_atomic(&path, &sealed, "app key")
+                .with_context(|| format!("save {}", path.display()))?;
             Ok(key)
         }
         Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
