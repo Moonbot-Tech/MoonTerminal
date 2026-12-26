@@ -117,20 +117,22 @@ impl<'a> PhaseStats<'a> {
         self.max(|s| s.metrics.cpu_process as f64)
     }
 
-    /// Mean process GPU percentage over the phase. Windows-only in practice: elsewhere the metric
-    /// stays zero and the verdict skips its checks rather than assert on a fabricated number.
-    pub(super) fn avg_gpu_process(&self) -> f64 {
-        let values = self.samples.iter().filter_map(|s| s.metrics.gpu_process);
-        let n = values.clone().count();
-        if n == 0 {
-            return 0.0;
+    /// Mean and peak over actual process readings. A measured zero is valid.
+    pub(super) fn gpu_process(&self) -> Option<(f64, f64)> {
+        let mut total = 0.0;
+        let mut peak = 0.0_f64;
+        let mut n = 0;
+        for value in self
+            .samples
+            .iter()
+            .filter_map(|s| s.metrics.gpu_process)
+            .map(f64::from)
+        {
+            total += value;
+            peak = peak.max(value);
+            n += 1;
         }
-        values.map(f64::from).sum::<f64>() / n as f64
-    }
-
-    /// Peak process GPU percentage over the phase.
-    pub(super) fn max_gpu_process(&self) -> f64 {
-        self.max(|s| f64::from(s.metrics.gpu_process.unwrap_or_default()))
+        (n > 0).then(|| (total / f64::from(n), peak))
     }
 
     /// Mean measured GPU frame time over the phase, from the backend's own completed-frame timing.
