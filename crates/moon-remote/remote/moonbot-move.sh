@@ -1051,6 +1051,7 @@ print_egress_info() {
 # when given) from an install step's trailing options; anything else is refused before the step
 # changes a thing.
 install_options() {
+    report=''
     settings=''
     egress=''
     local=''
@@ -1059,6 +1060,7 @@ install_options() {
         settings) settings=settings ;;
         egress=*) egress=${option#egress=} ;;
         local) local=local ;;
+        report) report=report ;;
         *) echo "Unknown install option $option" >&2; exit 1 ;;
         esac
     done
@@ -1218,6 +1220,7 @@ install)
     unpack_settings "$work/state.zip" "$dest"
     install -m 600 "$work/key" "$dest/MoonProtoSetup.key"
     printf '%s\n' "$port" > "$dest/$marker"
+    test -z "$report" || : > "$dest/$marker.report-pending"
     if test -e "$work/ini-flag"; then
         : > "$dest/$marker.ini-flag"
     fi
@@ -1692,8 +1695,9 @@ retire|source-status)
     ;;
 move-status)
     dest=$(resolve_dir "$1")
-    validate_port "$2"
-    test -f "$dest/$marker" && test "$(head -n 1 "$dest/$marker")" = "$p" || exit 1
+    test -f "$dest/$marker" || exit 1
+    validate_port "$(head -n 1 "$dest/$marker")"
+    test -z "${2:-}" || test "$p" = "$2" || exit 1
     unit=$(unit_of "$dest")
     test "$(systemctl show -p WorkingDirectory --value -- "$unit")" = "$dest"
     case "$(systemctl show -p ActiveState --value -- "$unit")" in
@@ -1703,7 +1707,13 @@ move-status)
         ;;
     inactive|failed)
         listeners=$(ss -H -uan "sport = :$p") && test -z "$listeners" || exit 1
-        if test -f "$dest/MoonProtoSetup.key"; then echo MOVE_STATE=fresh; else echo MOVE_STATE=stopped; fi
+        if test ! -f "$dest/MoonProtoSetup.key"; then
+            echo MOVE_STATE=stopped
+        elif test -f "$dest/$marker.report-pending"; then
+            echo MOVE_STATE=pending
+        else
+            echo MOVE_STATE=fresh
+        fi
         ;;
     *) echo 'Check the new core service before continuing' >&2; exit 1 ;;
     esac
@@ -1728,6 +1738,7 @@ report)
     test "$(wc -c < "$tmp")" -eq "$3" || { echo 'Incomplete report upload' >&2; exit 1; }
     fresh_install || { echo 'The new core started during the upload' >&2; exit 1; }
     mv -f -- "$tmp" "$dest/data/$exchange.db"
+    rm -f -- "$dest/$marker.report-pending"
     echo REPORT_OK
     ;;
 start)

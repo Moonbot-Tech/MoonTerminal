@@ -121,6 +121,8 @@ pub struct Install<'a> {
     pub key_packet: &'a str,
     /// Whether the archive added the first-start INI switch, which [`finish`] then removes.
     pub ini_flag_added: bool,
+    /// A later command is expected to bring the report from the terminal.
+    pub report_pending: bool,
     /// The server address the core's outgoing connections leave from; `None`: the primary one.
     /// Bound at install, so [`start`] fails if the started core is not bound.
     pub egress: Option<std::net::Ipv4Addr>,
@@ -349,6 +351,9 @@ pub fn install(
     let egress = crate::egress::install_option(install.egress);
     let mut args = vec![work.as_str(), install.dir, &port, install.package_url];
     args.extend(egress.as_deref());
+    if install.report_pending {
+        args.push("report");
+    }
     let out = match privilege.run(conn, &command("install", &args), &[], INSTALL_TIMEOUT) {
         Ok(out) => out,
         Err(e) => {
@@ -375,6 +380,7 @@ pub fn install(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Destination {
     Fresh,
+    ReportPending,
     Stopped,
     Running,
 }
@@ -384,16 +390,20 @@ pub fn destination(
     conn: &Conn,
     privilege: &Privilege,
     dir: &str,
-    port: u16,
+    port: Option<u16>,
 ) -> anyhow::Result<Destination> {
     let response = privilege.run(
         conn,
-        &command("move-status", &[dir, &port.to_string()]),
+        &command(
+            "move-status",
+            &[dir, &port.map(|p| p.to_string()).unwrap_or_default()],
+        ),
         &[],
         STEP_TIMEOUT,
     )?;
     match script::value(&response.stdout_text(), "MOVE_STATE") {
         Some("fresh") => Ok(Destination::Fresh),
+        Some("pending") => Ok(Destination::ReportPending),
         Some("stopped") => Ok(Destination::Stopped),
         Some("running") => Ok(Destination::Running),
         _ => anyhow::bail!("the new service did not confirm its state"),

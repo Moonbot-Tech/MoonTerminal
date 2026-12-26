@@ -343,6 +343,7 @@ fn run_move(
             archive: &plan.archive.bytes,
             key_packet: &plan.packet_text,
             ini_flag_added: plan.archive.ini_flag_added,
+            report_pending: true,
             egress,
         },
         say,
@@ -447,7 +448,7 @@ fn run_move(
         let attempt = (|| -> anyhow::Result<Option<Command>> {
             anyhow::ensure!(!cancelled(), "move cancelled");
             let (conn, privilege) = setup::provider_login(&form.target, &form.first, &form.pin)?;
-            let dest = core_move::destination(&conn, &privilege, &dir, form.proto_port)?;
+            let dest = core_move::destination(&conn, &privilege, &dir, Some(form.proto_port))?;
             let next = next_action(*stage, dest)?;
             if next == Next::Copy {
                 if let Some(sink) = &reports {
@@ -564,9 +565,12 @@ enum Next {
 fn next_action(stage: Stage, destination: core_move::Destination) -> anyhow::Result<Next> {
     use core_move::Destination;
     match (stage, destination) {
-        (Stage::OldStopped, Destination::Fresh) => Ok(Next::Copy),
+        (Stage::OldStopped, Destination::Fresh | Destination::ReportPending) => Ok(Next::Copy),
         (Stage::Starting | Stage::Running, Destination::Running) => Ok(Next::Continue),
-        (Stage::Starting, Destination::Fresh | Destination::Stopped)
+        (
+            Stage::Starting,
+            Destination::Fresh | Destination::ReportPending | Destination::Stopped,
+        )
         | (Stage::Running, Destination::Stopped) => Ok(Next::Start),
         _ => anyhow::bail!("the destination changed outside this move"),
     }

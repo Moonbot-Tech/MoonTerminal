@@ -1582,6 +1582,8 @@ fn only_an_unstarted_install_accepts_a_complete_replacement_report() {
     let key = dir.join("MoonProtoSetup.key");
     sandbox.answer_at(&dir.join(".moonterminal-move"), "3302");
     sandbox.answer_at(&key, "fixture");
+    let pending = dir.join(".moonterminal-move.report-pending");
+    sandbox.answer_at(&pending, "");
     sandbox.answer_at(&db, "initial");
     let archive = sandbox.root.join("report.gz");
     let mut writer = flate2::write::GzEncoder::new(
@@ -1601,7 +1603,9 @@ fn only_an_unstarted_install_accepts_a_complete_replacement_report() {
     sandbox.answer("active_state", "inactive");
     assert!(!upload("6").status.success());
     assert_eq!(sandbox.read(&db), "initial");
+    assert!(pending.exists());
     assert_ok(&upload("5"));
+    assert!(!pending.exists());
     assert_eq!(sandbox.read(&db), "final");
     fs::remove_file(key).unwrap();
     sandbox.answer_at(&db, "new trading");
@@ -1685,6 +1689,11 @@ fn a_lost_start_reply_is_resolved_without_starting_or_overwriting_the_destinatio
     sandbox.answer("active_state", "inactive");
     sandbox.answer("ss_uan", "");
     check("MOVE_STATE=fresh");
+    sandbox.answer_at(&dir.join(".moonterminal-move.report-pending"), "");
+    check("MOVE_STATE=pending");
+    let recovery = sandbox.run(&["move-status", &sandbox.posix(&dir)]);
+    assert_ok(&recovery);
+    assert!(stdout(&recovery).contains("MOVE_STATE=pending"));
     sandbox.answer("active_state", "active");
     assert!(!state().status.success());
     fs::remove_file(&key).unwrap();
