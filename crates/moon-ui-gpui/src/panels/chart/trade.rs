@@ -76,23 +76,23 @@ pub(super) struct OrderDrag {
     button: TradeMouseButton,
     start_price: f64,
     current_price: f64,
-    /// Pointer Y the grab started at, and whether the drag may reprice yet.
-    ///
-    /// A grab on a PINNED line is the one case where the pointer starts nowhere near the price it
-    /// holds: the line is drawn on the plot's edge while its order sits a long way outside the band.
-    /// The drag maps the pointer absolutely — which is what the feature is for, you pull the line
-    /// back onto the scale you are looking at — so without this the first pixel of jitter would
-    /// rewrite the order from, say, +27% to the price at the edge of the visible window and the
-    /// release would send it. Arming costs an intentional drag nothing and makes a twitch a no-op.
-    /// It latches: once the drag is armed, wandering back under the threshold must not snap the
-    /// price back to where it started. An ordinary grab starts armed, since there the pointer IS on
-    /// the price.
     start_y: f32,
-    armed: bool,
+    /// A pinned line starts at the edge, potentially far from its actual price.
+    pinned: bool,
 }
 
-/// Pointer travel that arms a grab on a pinned line, in the hit test's own pixel units.
-const ORDER_PIN_DRAG_ARM_PX: f32 = 4.0;
+/// Re-evaluate the distance from the press on every move and on release. Dragging back
+/// to the starting point cancels the move even after crossing the threshold.
+fn drag_price(kind: LineKind, pinned: bool, dy: f32, start: f64, price: f64) -> f64 {
+    let moved = if pinned {
+        dy.abs() >= 4.0
+    } else if matches!(kind, LineKind::Buy | LineKind::Sell) {
+        dy.abs() > 2.0
+    } else {
+        dy != 0.0
+    };
+    if moved { price } else { start }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct PendingOrderDrag {
@@ -1288,7 +1288,7 @@ impl ChartPanel {
             start_price: price,
             current_price: price,
             start_y: pos.1,
-            armed: !hit.pinned,
+            pinned: hit.pinned,
         });
         let visual_changed = self.set_order_interaction(
             Some(OrderHoverKey {
@@ -1304,26 +1304,32 @@ impl ChartPanel {
         true
     }
 
+    /// Preview and release resolve the same pointer position against the current scale.
+    fn price_for_drag(&self, drag: &OrderDrag, y: f32) -> Option<f64> {
+        let price = self.price_at_pane_y(drag.pane, y)?;
+        let dy = (y - drag.start_y) / self.last_ppp.max(1.0);
+        Some(drag_price(
+            drag.kind,
+            drag.pinned,
+            dy,
+            drag.start_price,
+            price,
+        ))
+    }
+
     pub(super) fn update_order_drag(&mut self, pos: (f32, f32), cx: &mut Context<Self>) -> bool {
-        let Some((pane, price)) = self.order_drag.as_ref().and_then(|drag| {
-            self.price_at_pane_y(drag.pane, pos.1)
-                .map(|price| (drag.pane, price))
-        }) else {
+        let Some(drag) = self.order_drag.as_ref() else {
             return false;
         };
-        let arm_px = (ORDER_PIN_DRAG_ARM_PX * self.last_ppp).max(ORDER_PIN_DRAG_ARM_PX);
-        let mut price_changed = false;
-        if let Some(drag) = &mut self.order_drag {
-            if !drag.armed && (pos.1 - drag.start_y).abs() >= arm_px {
-                drag.armed = true;
-            }
-            // Until it arms, a grab on a pinned line holds the order's real price: the preview must
-            // not show a move the release would not send either.
-            let next = if drag.armed { price } else { drag.start_price };
-            price_changed = (drag.current_price - next).abs() > 1e-9;
-            drag.current_price = next;
-        }
+        let Some(next) = self.price_for_drag(drag, pos.1) else {
+            return false;
+        };
+        let pane = drag.pane;
+        let price_changed = drag.current_price != next;
         if price_changed {
+            if let Some(drag) = &mut self.order_drag {
+                drag.current_price = next;
+            }
             self.apply_order_visual(cx);
         }
         self.input.cursor = Some(pos);
@@ -1338,16 +1344,19 @@ impl ChartPanel {
     pub(super) fn finish_order_drag(
         &mut self,
         button: TradeMouseButton,
+        release_y: Option<f32>,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.order_drag.as_ref().is_some_and(|d| d.button != button) {
             return false;
         }
-        let Some(drag) = self.order_drag.take() else {
+        let Some(mut drag) = self.order_drag.take() else {
             return false;
         };
-        let eps = drag.start_price.abs() * 1e-8 + 1e-8;
-        if (drag.current_price - drag.start_price).abs() <= eps {
+        drag.current_price = release_y
+            .and_then(|y| self.price_for_drag(&drag, y))
+            .unwrap_or(drag.start_price);
+        if drag.current_price == drag.start_price {
             self.apply_order_visual(cx);
             return true;
         }
@@ -1357,11 +1366,17 @@ impl ChartPanel {
         //   reserve-limit orphan that a separate `DoSellOrder` path would create.
         // - Stop/TakeProfit uses `move_order_stop_price` with an absolute price.
         let workspace_group = self.workspace_group.clone();
-        // An entry that filled under the drag is not moved, and its line springs back. Until its row
-        // says so, MoonProto skips the move by the grabbed leg.
+        // Live lines can report a partial fill before the slower table changes phase.
+        let b = self.backend.read(cx);
         let entry_gone = drag.kind == LineKind::Buy
-            && order_row(self.backend.read(cx), drag.core, drag.uid)
-                .is_some_and(|row| !cancel_hold::is_cancellable_status(&row.status));
+            && (order_row(b, drag.core, drag.uid)
+                .is_some_and(|row| !cancel_hold::is_cancellable_status(&row.status))
+                || !b
+                    .session
+                    .store()
+                    .core(drag.core)
+                    .and_then(|data| data.order_lines.order_state(drag.uid))
+                    .is_some_and(|line| line.active && line.fill_pct <= 0.0));
         if entry_gone {
             log::warn!(
                 "chart entry drag dropped: core={} uid={} is no longer an open entry, nothing sent",

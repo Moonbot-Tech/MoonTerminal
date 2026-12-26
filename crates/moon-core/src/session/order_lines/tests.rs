@@ -2324,3 +2324,18 @@ fn click_immunity_marks_the_chart_number_and_moves_the_revision() {
     store.orders.get_mut(&7).unwrap().chart_num = 0;
     assert_eq!(store.orders[&7].chart_tag(), "");
 }
+
+/// An active entry may become ineligible for dragging before the next full order table.
+#[test]
+fn a_partial_turn_updates_the_live_entry_fill() {
+    let mut store = OrderLineStore::default();
+    let mut buy = order(700);
+    buy.fill_pct = 0.0;
+    store.update(std::slice::from_ref(&buy), 0);
+    assert_eq!(store.order_state(700).unwrap().fill_pct, 0.0);
+    buy.fill_pct = 0.001;
+    store.update_partial(&[buy], 0);
+    let line = store.order_state(700).unwrap();
+    assert!(line.active);
+    assert_eq!(line.fill_pct, 0.001);
+}

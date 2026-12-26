@@ -49,6 +49,7 @@ pub struct OrderLineState {
     pub closed_store_ms: Option<f64>,
     pub closed_rev: Option<u64>,
     pub active: bool,
+    pub fill_pct: f32,
 }
 
 /// Per-core capacity of the closed-order ring, equal to the `max_closed_orders` slider maximum.
@@ -849,6 +850,8 @@ impl OrderLineStore {
             let new_remaining_size = r.remaining_size as f32;
             if (order.size - new_size).abs() > price_eps(new_size)
                 || (order.remaining_size - new_remaining_size).abs() > price_eps(new_remaining_size)
+                // Even the smallest first fill makes the entry ineligible for a drag.
+                || (order.fill_pct <= 0.0) != (r.fill_pct <= 0.0)
                 || (order.fill_pct - r.fill_pct).abs() > 0.01
             {
                 order.size = new_size;
@@ -1531,6 +1534,7 @@ impl OrderLineStore {
             closed_store_ms: order.closed_store_ms,
             closed_rev: order.closed_rev,
             active: order.closed_ms.is_none(),
+            fill_pct: order.fill_pct,
         })
     }
 

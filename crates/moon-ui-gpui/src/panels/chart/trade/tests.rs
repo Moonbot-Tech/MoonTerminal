@@ -526,3 +526,23 @@ fn a_shared_placement_gesture_goes_to_the_immediate_row() {
         }),
     );
 }
+
+/// Order jitter, pinned edges and precise stop edits use different travel thresholds.
+/// Even a tiny price step counts once the pointer has moved deliberately.
+#[test]
+fn drag_uses_release_travel_instead_of_an_absolute_price_floor() {
+    use super::drag_price;
+    for kind in [LineKind::Buy, LineKind::Sell] {
+        for dy in [1.0, -2.0, 0.0] {
+            assert_eq!(drag_price(kind, false, dy, 100.0, 100.01), 100.0);
+        }
+        assert_eq!(
+            drag_price(kind, false, 3.0, 0.00001, 0.00001001),
+            0.00001001
+        );
+        assert_eq!(drag_price(kind, true, 3.0, 127.0, 103.0), 127.0);
+        assert_eq!(drag_price(kind, true, -4.0, 127.0, 103.0), 103.0);
+        assert_eq!(drag_price(kind, true, 0.0, 127.0, 103.0), 127.0);
+    }
+    assert_eq!(drag_price(LineKind::Stop, false, 1.0, 95.0, 96.0), 96.0);
+}
