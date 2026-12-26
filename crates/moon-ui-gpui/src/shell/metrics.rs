@@ -54,7 +54,7 @@ impl Shell {
         edit: ClientSettingsEdit,
         cx: &mut Context<Self>,
     ) {
-        let Some(open) = self.open_metric_popup.as_ref() else {
+        let Some(open) = self.open_metric_popup.as_mut() else {
             return;
         };
         if open.metric != metric {
@@ -68,9 +68,24 @@ impl Shell {
             cx.notify();
             return;
         }
-        self.backend.update(cx, |b, _| {
+        let value = self.backend.update(cx, |b, _| {
             b.edit_group_exit(&self.group, edit);
+            metric.current(b, &self.group)
         });
+        if matches!(edit, ClientSettingsEdit::EngageMainTakeProfit) {
+            return;
+        }
+        // Echo the stored grid point, which can differ from the typed number.
+        let Some(value) = value else { return };
+        let (input, text) = match metric {
+            controls::TradeMetric::Tp => (self.tp_input.clone(), controls::fmt_field2(value)),
+            controls::TradeMetric::Sl => {
+                (self.sl_input.clone(), controls::fmt_field2_signed(value))
+            }
+            controls::TradeMetric::Lev => return,
+        };
+        open.field_text.clone_from(&text);
+        self.live_set_field(input, text, cx);
     }
 
     /// Open or close a toolbar metric's popup — the `on_open_change` of its anchored `MoonPopover`.
@@ -138,6 +153,7 @@ impl Shell {
                 metric,
                 target,
                 lev_coin_max,
+                field_text: String::new(),
             });
             // Clicking TP hands control back to the main take profit (extinguishing the active S
             // slot) without changing the TP value itself.
@@ -174,7 +190,6 @@ impl Shell {
                     ClientSettingsEdit::ScalpTakeProfit(v as f64),
                     cx,
                 );
-                this.live_set_field(this.tp_input.clone(), controls::fmt_field2(v), cx);
             }
         })
         .detach();
@@ -184,7 +199,7 @@ impl Shell {
     /// Seed a metric popup from the group exit or the active core's Main-chart leverage.
     /// TP selects its normal or extended slider from the group's exact take-profit mode.
     fn seed_metric_popup(
-        &self,
+        &mut self,
         metric: controls::TradeMetric,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -193,18 +208,21 @@ impl Shell {
         // Read the value first so entity updates do not retain a backend borrow.
         let val = metric.current(self.backend.read(cx), &self.group);
         let Some(val) = val else { return };
+        let extended = self.active_tp_extended(cx);
+        let Some(open) = self.open_metric_popup.as_mut() else {
+            return;
+        };
         match metric {
             TradeMetric::Tp => {
-                let extended = self.active_tp_extended(cx);
                 let slider = if extended {
                     &self.tp_slider_ext
                 } else {
                     &self.tp_slider_normal
                 };
                 slider.update(cx, |st, c| st.set_value(val, window, c));
-                self.tp_input.update(cx, |st, c| {
-                    st.set_value(controls::fmt_field2(val), window, c)
-                });
+                open.field_text = controls::fmt_field2(val);
+                self.tp_input
+                    .update(cx, |st, c| st.set_value(open.field_text.clone(), window, c));
                 // Clamp the current TP into the lower fine slider's `0..=TP_FINE_CAP` range.
                 let fine = val.clamp(0.0, controls::TP_FINE_CAP);
                 self.tp_fine_slider
@@ -213,9 +231,9 @@ impl Shell {
             TradeMetric::Sl => {
                 self.sl_slider
                     .update(cx, |st, c| st.set_value(val, window, c));
-                self.sl_input.update(cx, |st, c| {
-                    st.set_value(controls::fmt_field2_signed(val), window, c)
-                });
+                open.field_text = controls::fmt_field2_signed(val);
+                self.sl_input
+                    .update(cx, |st, c| st.set_value(open.field_text.clone(), window, c));
             }
             TradeMetric::Lev => {
                 // The slider stops at THIS COIN's maximum, not at the terminal's 1..125 fallback.

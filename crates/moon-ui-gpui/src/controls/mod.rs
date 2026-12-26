@@ -85,7 +85,7 @@ pub(crate) use core_combo::{
 pub(crate) use core_groups::group_is_applied;
 pub(crate) use core_host::{CoreComboHost, core_combo_extras};
 pub(crate) use core_quick::toggle_core_selection;
-pub use fmt::{ellipsize, fmt_adaptive, fmt_field2, fmt_field2_signed};
+pub use fmt::{ellipsize, fmt_field2, fmt_field2_signed};
 pub(crate) use label_fields::{field_picker, row_display_name, row_title};
 pub use manual_strat::manual_strategy_controls;
 #[cfg(test)]

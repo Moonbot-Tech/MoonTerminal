@@ -300,6 +300,8 @@ pub struct OpenMetricPopup {
     pub metric: TradeMetric,
     /// Where this popup's edits are addressed — re-checked before every write.
     pub target: MetricTarget,
+    /// Last percentage placed in the input by the popup itself.
+    pub field_text: String,
     /// The coin maximum leverage the slider range was seeded from; `0` when it was unknown.
     ///
     /// Recorded because the range is seeded ONCE, at open: rewriting a slider's bounds underneath a

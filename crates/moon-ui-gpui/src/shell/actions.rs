@@ -5,7 +5,6 @@
 use gpui::*;
 
 use super::Shell;
-use crate::controls;
 
 /// Select what a newly rendered editor holds, through the same registered action as Ctrl+A.
 ///
@@ -45,6 +44,20 @@ fn take_group_edit(
         .flatten()
 }
 
+/// Print the stored f32 in its own units before shifting the decimal point.
+/// Rounding a widened x10 value first would turn 10.55 into 10.549999.
+fn sell_editor_text(exit: moon_core::config::GroupExitSettings, ix: usize) -> String {
+    let pct = exit.fixed_sell_pcts[ix];
+    if exit.take_profit_mode == moon_core::config::TakeProfitMode::Extended {
+        format!("{}e1", (pct / 10.0) as f32)
+            .parse::<f64>()
+            .unwrap_or(pct)
+            .to_string()
+    } else {
+        (pct as f32).to_string()
+    }
+}
+
 impl Shell {
     /// Open, focus, and select this group's F1-F6 number without consuming another group's request.
     pub(super) fn drain_order_size_edit_request(&mut self, cx: &mut Context<Self>) {
@@ -62,7 +75,7 @@ impl Shell {
         self.size_edit = Some((group, ix));
         let input = self.size_input.clone();
         self.pending_preset_selection = Some(input.clone());
-        let value = controls::fmt_adaptive(cur);
+        let value = cur.to_string();
         let handle = self.window_handle;
         cx.defer(move |app| {
             let _ = handle.update(app, move |_, window, app| {
@@ -409,15 +422,11 @@ impl Shell {
         // Seed from the SAME resolution the write (`edit_group_exit`) will target, not the
         // group-local getter: showing the group's percentage while editing overwrites the core's
         // would let the user "confirm" a value that was never on screen (goal A2 FIX-2).
-        let cur = self
-            .backend
-            .read(cx)
-            .write_aligned_group_exit(&group)
-            .fixed_sell_pcts[ix];
-        self.sell_edit = Some((group, ix));
+        let exit = self.backend.read(cx).write_aligned_group_exit(&group);
+        let value = sell_editor_text(exit, ix);
+        self.sell_edit = Some((group, ix, value.clone()));
         let input = self.sell_input.clone();
         self.pending_preset_selection = Some(input.clone());
-        let value = controls::fmt_adaptive(cur);
         let handle = self.window_handle;
         cx.defer(move |app| {
             let _ = handle.update(app, move |_, window, app| {

@@ -221,3 +221,112 @@ fn a_placeholder_engine_error_falls_back_to_its_code() {
         "Leverage not allowed"
     );
 }
+
+#[test]
+fn confirming_an_untouched_tp_preserves_fine_mode_and_closing_does_not_deselect_s() {
+    use crate::controls::TradeMetric;
+    use crate::shell::Shell;
+    use crate::test_support::fixtures;
+    use moon_core::feed::ClientSettingsEdit as Edit;
+    use moon_ui::MoonInputEvent;
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::confirming_an_untouched_tp_preserves_fine_mode_and_closing_does_not_deselect_s"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend_with_cores(1, cx));
+                let mut shell = None;
+                let window = app.open_window(gpui::size(px(1900.), px(1000.)), |window, cx| {
+                    let view = cx.new(|cx| {
+                        Shell::new(
+                            backend.clone(),
+                            "UNIT_01".into(),
+                            None,
+                            0.,
+                            Default::default(),
+                            window,
+                            cx,
+                        )
+                    });
+                    shell = Some(view.clone());
+                    moon_ui::Root::new(view, window, cx)
+                });
+                let shell = shell.unwrap();
+                let edit = |edit| {
+                    app.update(|cx| backend.update(cx, |b, _| b.edit_group_exit("UNIT_01", edit)))
+                };
+                let exit = || app.update(|cx| backend.read(cx).write_aligned_group_exit("UNIT_01"));
+                let open = |on| {
+                    app.update(|cx| {
+                        window
+                            .update(cx, |_, window, cx| {
+                                shell.update(cx, |s, cx| {
+                                    let target =
+                                        TradeMetric::Tp.target(backend.read(cx), "UNIT_01");
+                                    s.set_metric_popup_open(
+                                        TradeMetric::Tp,
+                                        on,
+                                        target.as_ref(),
+                                        window,
+                                        cx,
+                                    )
+                                })
+                            })
+                            .unwrap()
+                    })
+                };
+                edit(Edit::ScalpTakeProfit(0.56));
+                edit(Edit::SelectFixedSellSlot(2));
+                open(true);
+                assert_eq!(exit().fixed_sell_slot, None);
+                let original = exit();
+                let input = app.update(|cx| shell.read(cx).tp_input.clone());
+                for event in [
+                    MoonInputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    },
+                    MoonInputEvent::Blur,
+                ] {
+                    app.update(|cx| input.update(cx, |_, cx| cx.emit(event)));
+                    assert_eq!(exit(), original);
+                }
+                app.update(|cx| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            input.update(cx, |input, cx| {
+                                input.set_value("0.571", window, cx);
+                                cx.emit(MoonInputEvent::PressEnter {
+                                    secondary: false,
+                                    shift: false,
+                                });
+                            })
+                        })
+                        .unwrap()
+                });
+                assert_eq!(exit().take_profit_pct, 0.58);
+                assert_eq!(app.update(|cx| input.read(cx).value().to_string()), "0.58");
+                edit(Edit::SelectFixedSellSlot(3));
+                open(false);
+                assert_eq!(exit().fixed_sell_slot, Some(3));
+            });
+        },
+    );
+}
+
+#[test]
+fn sell_editor_preserves_tenths_and_does_not_expose_binary_rounding() {
+    use moon_core::config::{GroupExitSettings, TakeProfitMode};
+    for mode in [TakeProfitMode::Normal, TakeProfitMode::Extended] {
+        let mut exit = GroupExitSettings {
+            take_profit_mode: mode,
+            ..Default::default()
+        };
+        exit.fixed_sell_pcts[2] = mode.canonical_fixed_sell_pct(10.55).unwrap();
+        assert_eq!(super::sell_editor_text(exit, 2), "10.55");
+    }
+}

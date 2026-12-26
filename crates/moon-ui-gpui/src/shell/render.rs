@@ -463,7 +463,9 @@ impl Render for Shell {
                         &self.group,
                         self.size_edit.clone(),
                         &self.size_input,
-                        self.sell_edit.clone(),
+                        self.sell_edit
+                            .as_ref()
+                            .map(|(group, ix, _)| (group.clone(), *ix)),
                         &self.sell_input,
                         &cx.entity(),
                         metric_popup,
