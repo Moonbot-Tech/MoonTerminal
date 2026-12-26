@@ -651,3 +651,18 @@ fn the_key_in_use_stands_above_the_write_boxes() {
     );
     assert_eq!(order(&facts), ["current", "boxes"]);
 }
+
+#[test]
+fn command_state_uses_the_current_language() {
+    let _locale = crate::test_locale::force("ru");
+    let mut facts = facts();
+    facts.phases.insert(
+        Cmd::RetryLogin,
+        CmdPhase::Running {
+            since: Instant::now(),
+            seen: Some(CoreState::NeedsKeys),
+        },
+    );
+    let retry = build(&facts, &state(Cmd::RetryLogin));
+    assert!(retry.body.iter().any(|block| matches!(block, Block::State(_, _, why) if why.contains(&super::state_text(&CoreState::NeedsKeys)))));
+}
