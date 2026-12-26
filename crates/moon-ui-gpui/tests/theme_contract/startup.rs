@@ -103,7 +103,7 @@ fn live_layout_classic_and_auto_persistence_only_dispatch_to_the_worker() {
     );
 }
 
-/// `startup.rs:apply_persistence_ack` must re-dirty failures, while
+/// `startup.rs:apply_persistence_ack` must re-dirty retryable failures, while
 /// `startup.rs:dispatch_live_persistence` must not clear a later mutation from a stale success;
 /// deleting either rule loses the latest layout or Classic authority after restart.
 #[test]
@@ -114,15 +114,20 @@ fn failed_or_stale_background_persistence_keeps_dirty_state_for_retry() {
         &startup,
         "fn apply_persistence_ack(backend: &mut Backend, acknowledgement: PersistenceAck)",
     );
+    let layout = braced_body(
+        apply,
+        "if failed.layout && !is_sealed(&paths::layout_path())",
+    );
+    let classic = braced_body(
+        apply,
+        "if failed.classic && !is_sealed(&paths::docks_path()) && !is_sealed(&paths::detached_path())",
+    );
     assert!(
-        apply.contains("if failed.layout {")
-            && apply.contains("backend.layout_dirty = true;")
-            && apply.contains("if failed.classic {")
-            && apply.contains("backend.dock_dirty = true;")
-            && apply.contains("backend.detached_dirty = true;")
-            && apply.contains("if failed.auto {")
-            && apply.contains("backend.auto_dock_dirty = true;"),
-        "a failed acknowledgement must re-dirty every affected authority"
+        layout.contains("backend.layout_dirty = true;")
+            && classic.contains("backend.dock_dirty = true;")
+            && classic.contains("backend.detached_dirty = true;")
+            && braced_body(apply, "if failed.auto {").contains("backend.auto_dock_dirty = true;"),
+        "a failed acknowledgement must re-dirty every writable authority"
     );
     assert!(
         dispatch.find("coordinator.poll()").unwrap()

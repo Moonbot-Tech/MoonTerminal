@@ -27,14 +27,7 @@ impl CoreUpdateHistory {
     /// silently would drop the whole retained log with no explanation, and the next save would
     /// overwrite the file that could have explained it.
     pub fn load() -> Self {
-        let path = paths::core_updates_path();
-        match std::fs::read_to_string(&path) {
-            Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
-                log::warn!("core_updates.json parse failed ({e}); starting from defaults");
-                Self::default()
-            }),
-            Err(_) => Self::default(),
-        }
+        super::toml_io::load_json(&paths::core_updates_path(), "core_updates.json")
     }
 
     /// Persist atomically; serialize/write failures are non-fatal and only logged.

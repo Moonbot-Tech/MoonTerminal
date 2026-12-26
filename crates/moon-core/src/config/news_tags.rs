@@ -35,10 +35,7 @@ pub struct NewsTagSettings {
 impl NewsTagSettings {
     /// Load from `news_tags.json`, or an empty default on any read/parse failure.
     pub fn load() -> Self {
-        match std::fs::read_to_string(paths::news_tags_path()) {
-            Ok(s) => serde_json::from_str(&s).unwrap_or_default(),
-            Err(_) => Self::default(),
-        }
+        super::toml_io::load_json(&paths::news_tags_path(), "news_tags.json")
     }
 
     /// Persist atomically; serialize/write failures are non-fatal and only logged.

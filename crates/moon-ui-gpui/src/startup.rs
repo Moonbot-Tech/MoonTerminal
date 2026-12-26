@@ -30,39 +30,40 @@ const BACKGROUND_REVISION_INTERVAL: Duration = Duration::from_secs(60);
 /// Returns:
 ///     Nothing; failures mark the complete affected authority dirty for a later full snapshot.
 pub(crate) fn apply_persistence_ack(backend: &mut Backend, acknowledgement: PersistenceAck) {
+    use moon_core::config::{is_sealed, paths};
     let failed = acknowledgement.failed();
     if acknowledgement.classes.layout {
         backend.layout_save_failed = failed.layout;
     }
-    if failed.layout {
+    if failed.layout && !is_sealed(&paths::layout_path()) {
         backend.layout_dirty = true;
     }
-    if failed.classic {
+    if failed.classic && !is_sealed(&paths::docks_path()) && !is_sealed(&paths::detached_path()) {
         backend.dock_dirty = true;
         backend.detached_dirty = true;
     }
     if failed.auto {
         backend.auto_dock_dirty = true;
     }
-    if failed.presets {
+    if failed.presets && !is_sealed(&paths::presets_state_path()) {
         backend.presets_dirty = true;
     }
-    if failed.detects {
+    if failed.detects && !is_sealed(&paths::detects_view_path()) {
         backend.detects_view_dirty = true;
     }
-    if failed.charts {
+    if failed.charts && !is_sealed(&paths::charts_path()) {
         backend.chart_specs_dirty = true;
     }
-    if failed.figures {
+    if failed.figures && !is_sealed(&paths::figures_path()) {
         backend.figures.borrow_mut().dirty = true;
     }
-    if failed.badges {
+    if failed.badges && !is_sealed(&paths::tab_badges_path()) {
         backend.tab_badges_dirty = true;
     }
-    if failed.updates {
+    if failed.updates && !is_sealed(&paths::core_updates_path()) {
         backend.core_updates_dirty = true;
     }
-    if failed.config {
+    if failed.config && !is_sealed(&paths::settings_path_no_create()) {
         backend.config_dirty = true;
     }
 }
@@ -118,6 +119,10 @@ pub(crate) fn dispatch_live_persistence(
         match backend.config.persistence_snapshot() {
             Ok(config) => Some(config),
             Err(error) => {
+                if moon_core::config::is_sealed(&moon_core::config::paths::settings_path_no_create())
+                {
+                    backend.config_dirty = false;
+                }
                 log::warn!("config autosave snapshot failed: {error}");
                 None
             }

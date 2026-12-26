@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use moon_core::config::{paths, write_file_atomic};
+use moon_core::config::{is_sealed, paths, write_file_atomic};
 
 use crate::persistence::dock_persist::{self, DockMap};
 use crate::window::detached::{self, DetachedSpec};
@@ -100,6 +100,11 @@ fn save_all_to_paths(
     docks_path: &Path,
     detached_path: &Path,
 ) -> bool {
+    // The journal replays both halves on startup. Never stage fallback
+    // contents for a file whose original this process failed to read.
+    if is_sealed(docks_path) || is_sealed(detached_path) {
+        return false;
+    }
     let snapshot = WindowStateSnapshot {
         docks: docks.clone(),
         detached: detached::deduplicated(detached_specs.to_vec()),

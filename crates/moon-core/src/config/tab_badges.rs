@@ -66,15 +66,7 @@ pub struct TabBadgeSettings {
 impl TabBadgeSettings {
     /// Load badges, protecting unread originals from later saves of the in-memory fallback.
     pub fn load() -> Self {
-        let path = paths::tab_badges_path();
-        match super::toml_io::read_config_text(&path, "tab_badges.json") {
-            Ok(Some(s)) => serde_json::from_str(&s).unwrap_or_else(|e| {
-                super::toml_io::preserve_unreadable_config(&path);
-                log::warn!("tab_badges.json parse failed ({e}); starting from defaults");
-                Self::default()
-            }),
-            Ok(None) | Err(_) => Self::default(),
-        }
+        super::toml_io::load_json(&paths::tab_badges_path(), "tab_badges.json")
     }
 
     /// Persist atomically, returning success so callers retain dirty state after a failed write.

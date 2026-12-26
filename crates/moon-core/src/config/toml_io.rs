@@ -49,6 +49,19 @@ pub fn is_sealed(path: &Path) -> bool {
     problems().sealed.contains(path)
 }
 
+/// A missing JSON file starts empty. Keep an unread original out of
+/// reach of delayed autosaves, even if it becomes readable in the meantime.
+pub fn load_json<T: Default + DeserializeOwned>(path: &Path, label: &str) -> T {
+    match read_config_text(path, label) {
+        Ok(Some(text)) => serde_json::from_str(&text).unwrap_or_else(|error| {
+            preserve_unreadable_config(path);
+            log::warn!("{label} parse failed ({error}), preserving the original");
+            T::default()
+        }),
+        Ok(None) | Err(_) => T::default(),
+    }
+}
+
 /// Read a config without confusing absence with unreadability; a failed read seals write-back.
 pub fn read_config_text(path: &Path, label: &str) -> std::io::Result<Option<String>> {
     match std::fs::read_to_string(path) {

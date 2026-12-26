@@ -20,6 +20,9 @@ fn failed_config_load_preserves_the_original_on_save() {
             "detects",
             "arb",
             "badges",
+            "detect-badges",
+            "news-tags",
+            "updates",
             "figures",
         ] {
             for mode in ["corrupt", "unreadable"] {
@@ -129,6 +132,27 @@ fn failed_config_load_preserves_the_original_on_save() {
             |cfg| {
                 cfg.save();
             },
+        ),
+        "detect-badges" => preserve_config_fixture(
+            paths::badges_path(),
+            body,
+            unreadable,
+            super::BadgesConfig::load,
+            |cfg| cfg.save(),
+        ),
+        "news-tags" => preserve_config_fixture(
+            paths::news_tags_path(),
+            body,
+            unreadable,
+            super::NewsTagSettings::load,
+            |cfg| cfg.save(),
+        ),
+        "updates" => preserve_config_fixture(
+            paths::core_updates_path(),
+            body,
+            unreadable,
+            super::CoreUpdateHistory::load,
+            |cfg| assert!(cfg.save().is_err()),
         ),
         "figures" => preserve_config_fixture(
             paths::figures_path(),

@@ -1,7 +1,7 @@
 //! Which detached panels get a window back, and which records simply wait for one.
 
 // NOT `use super::*`: the parent imports `gpui::*`, whose `test` macro shadows `#[test]`.
-use super::{DetachedSpec, deduplicated, save_all_to_path, should_reopen};
+use super::{DetachedSpec, load_all, save_all_to_path, should_reopen};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -155,19 +155,28 @@ fn detached_save_reports_an_atomic_write_failure() {
 /// records spawn windows whose handle map can own only the later one.
 #[test]
 fn duplicate_detached_records_collapse_before_respawn() {
-    let mut first = DetachedSpec::new("G1".into(), "orders".into());
-    first.x = 100;
-    let mut duplicate = first.clone();
-    duplicate.x = 900;
-    let unique = DetachedSpec::new("G1".into(), "report".into());
+    crate::test_support::fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::duplicate_detached_records_collapse_before_respawn"
+        ),
+        || {
+            let mut first = DetachedSpec::new("G1".into(), "orders".into());
+            first.x = 100;
+            let mut duplicate = first.clone();
+            duplicate.x = 900;
+            let unique = DetachedSpec::new("G1".into(), "report".into());
 
-    let normalized = deduplicated(vec![first, duplicate, unique]);
-    assert_eq!(normalized.len(), 2);
-    assert_eq!(normalized[0].panel, "orders");
-    assert_eq!(normalized[0].x, 100);
-    assert_eq!(normalized[1].panel, "report");
+            let path = moon_core::config::paths::detached_path();
+            assert!(save_all_to_path(&[first, duplicate, unique], &path));
+            let normalized = load_all();
+            assert_eq!(normalized.len(), 2);
+            assert_eq!(normalized[0].panel, "orders");
+            assert_eq!(normalized[0].x, 100);
+            assert_eq!(normalized[1].panel, "report");
+        },
+    );
     let source = include_str!("../detached.rs");
-    assert!(source.contains("deduplicated(serde_json::from_str"));
     assert!(source.contains("deduplicated(backend.read(cx).detached.clone())"));
 }
 

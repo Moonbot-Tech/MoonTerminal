@@ -261,13 +261,10 @@ fn owns_panel(b: &Backend, key: &(String, String), window_id: WindowId) -> bool 
 
 /// Loads detached panel specifications from `detached.json`, returning an empty list if absent or invalid.
 pub fn load_all() -> Vec<DetachedSpec> {
-    match std::fs::read_to_string(paths::detached_path()) {
-        Ok(s) => deduplicated(serde_json::from_str(&s).unwrap_or_else(|e| {
-            log::warn!("detached.json битый ({e}) → без откреплённых");
-            Vec::new()
-        })),
-        Err(_) => Vec::new(),
-    }
+    deduplicated(moon_core::config::load_json(
+        &paths::detached_path(),
+        "detached.json",
+    ))
 }
 
 /// Retain the first specification for every stable `(group, panel)` identity.
