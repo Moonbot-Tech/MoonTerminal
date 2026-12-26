@@ -215,10 +215,21 @@ fn stale_strategies_action_keeps_its_checks() {
         },
     })
     .unwrap();
-    match recv_fresh(&rx, None, 1, &mut |_, _| {}) {
+    let mut dropped = 0;
+    match recv_fresh(&rx, None, 1, &mut |cmd, _| {
+        assert!(matches!(
+            cmd,
+            CoreCmd::StrategiesAction {
+                start_stop: Some(true),
+                ..
+            }
+        ));
+        dropped += 1;
+    }) {
         Ok(CoreCmd::StrategiesAction { checks, start_stop }) => {
             assert_eq!(checks, vec![(7, true)]);
             assert_eq!(start_stop, None);
+            assert_eq!(dropped, 1, "the undelivered Start must be reported");
         }
         other => panic!("expected the checks alone, got {other:?}"),
     }

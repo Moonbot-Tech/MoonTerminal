@@ -122,13 +122,12 @@ impl Shell {
 
     /// Drain Engine-action results such as leverage, hedge, cancel-all, and transfers into toasts.
     ///
-    /// The queue is shared in `CoreStore`, so only the active window's Shell drains it; otherwise
-    /// every group window observing the same Backend would show the same toast. While no window is
-    /// active, results accumulate up to the `CoreData` cap and appear after activation and notify.
+    /// The first shell to observe the update consumes the shared queue once and presents it
+    /// in the active window, including a detached chart or panel. Keep it queued without one.
     pub(super) fn drain_engine_action_toasts(&mut self, cx: &mut Context<Self>) {
-        if !self.window_active {
+        let Some(handle) = cx.active_window() else {
             return;
-        }
+        };
         let toasts: Vec<_> = self.backend.update(cx, |b, _| {
             b.session
                 .take_engine_action_toasts()
@@ -142,7 +141,6 @@ impl Shell {
         if toasts.is_empty() {
             return;
         }
-        let handle = self.window_handle;
         cx.defer(move |app| {
             let _ = handle.update(app, move |_, window, app| {
                 use moon_ui::MoonWindowExt as _;
@@ -156,23 +154,15 @@ impl Shell {
                     // endings are its success as often as not. A deployer switch has no answer
                     // either; the store gives up on it with the same "timed out" when neither a
                     // refusal nor the session reset came.
-                    let no_answer_key = match r.kind {
-                        moon_core::feed::EngineActionKind::ExtremeMemoryMode { .. } => {
-                            Some("shell.engine_action.extreme_memory_no_answer")
-                        }
-                        moon_core::feed::EngineActionKind::SpotCurrency { .. } => {
-                            Some("shell.engine_action.spot_currency_no_answer")
-                        }
-                        moon_core::feed::EngineActionKind::DexSwitch { .. } => {
-                            Some("shell.engine_action.dex_switch_no_answer")
-                        }
-                        _ => None,
-                    }
-                    .filter(|_| {
-                        !r.success
-                            && (r.error_msg.contains("timed out")
-                                || r.error_msg.contains("closed before response"))
-                    });
+                    let no_answer = !r.success
+                        && r.error_code == 0
+                        && matches!(
+                            r.error_msg.as_str(),
+                            "timed out"
+                                | "pending Engine API action timed out"
+                                | "pending Engine API action receiver closed before response"
+                                | "State request expired or core session changed"
+                        );
                     let note = if matches!(
                         r.kind,
                         moon_core::feed::EngineActionKind::MoveStopLoss { unknown: true, .. }
@@ -183,7 +173,16 @@ impl Shell {
                         )
                         .title(format!("{core}: {action}"))
                         .autohide(false)
-                    } else if let Some(key) = no_answer_key {
+                    } else if no_answer {
+                        use moon_core::feed::EngineActionKind as K;
+                        let key = match r.kind {
+                            K::ExtremeMemoryMode { .. } => {
+                                "shell.engine_action.extreme_memory_no_answer"
+                            }
+                            K::SpotCurrency { .. } => "shell.engine_action.spot_currency_no_answer",
+                            K::DexSwitch { .. } => "shell.engine_action.dex_switch_no_answer",
+                            _ => "shell.engine_action.unknown",
+                        };
                         moon_ui::MoonNotification::warning(rust_i18n::t!(key).to_string())
                             .title(format!("{core}: {action}"))
                     } else if r.success {
@@ -788,6 +787,14 @@ fn strategy_edit_toast_notification(
 ///     The text to append after the action label.
 fn engine_error_text(msg: &str, code: i32) -> String {
     let msg = msg.trim();
+    if let Some(reason) = msg.strip_prefix("dropped: ") {
+        let key = match reason {
+            "the core is not connected" => "core_expert.svc_not_sent",
+            "it waited longer than the live-action limit" => "shell.engine_action.expired",
+            _ => "shell.engine_action.reconnected",
+        };
+        return rust_i18n::t!(key).to_string();
+    }
     if msg.chars().any(char::is_alphanumeric) {
         msg.to_string()
     } else {
@@ -839,6 +846,17 @@ fn engine_action_label(
     use moon_core::feed::EngineActionKind as K;
     use rust_i18n::t;
     match kind {
+        K::Command { key, target } => {
+            let label = t!(*key);
+            if target.is_empty() {
+                label.to_string()
+            } else {
+                format!("{label} · {target}")
+            }
+        }
+        K::CancelMarketBuys { markets } => {
+            format!("{} · {markets}", t!("chart_labels.act.cancel_buy"))
+        }
         K::CancelAllOrders => t!("shell.engine_action.cancel_all").to_string(),
         K::TriggerKeys { arm, keys } => {
             // As runs: a core's reset carries every key there is.

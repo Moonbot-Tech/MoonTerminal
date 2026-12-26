@@ -370,14 +370,16 @@ impl ChartPanel {
             return true;
         };
         let workspace_group = self.workspace_group.clone();
-        self.backend.update(cx, |b, _| {
-            // Logged rather than dropped, like every other refusal on a path that moves live money:
-            // a window that may not trade this core looks exactly like a gesture that missed.
+        self.backend.update(cx, |b, cx| {
             if !b.workspace_action_allows_core(workspace_group.as_deref(), core) {
                 log::warn!(
                     "move orders to price: core={} market={market} is outside this window's \
                      workspace, nothing sent",
                     moon_core::feed::core_label(core)
+                );
+                crate::hotkeys::warn_in_active_window(
+                    cx,
+                    rust_i18n::t!("errors.order_scope", market = market).to_string(),
                 );
                 return;
             }
@@ -789,8 +791,12 @@ impl ChartPanel {
         }
         let (core, uid, order) = (hit.core, hit.uid, hit.order);
         let workspace_group = self.workspace_group.clone();
-        self.backend.update(cx, |b, _| {
+        self.backend.update(cx, |b, cx| {
             if !b.workspace_action_allows_core(workspace_group.as_deref(), core) {
+                crate::hotkeys::warn_in_active_window(
+                    cx,
+                    rust_i18n::t!("shell.engine_action.cancel_unavailable").to_string(),
+                );
                 return;
             }
             match b.session.cancel_order(core, order) {

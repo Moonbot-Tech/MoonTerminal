@@ -3,3 +3,4 @@
 _version: 1
 errors.manual_order_quote: "%{core} торгує в %{account}; %{market} котирується в %{quote}. Ордер не надіслано."
 errors.manual_order_compact_missing: "%{core} — Compact-ядро, %{market} воно не завантажувало: воно тримає лише монети з білих списків позначених стратегій. Ордер не надіслано."
+errors.order_scope: "У цьому вікні не можна торгувати %{market} на вибраному ядрі."

@@ -3,3 +3,4 @@
 _version: 1
 errors.manual_order_quote: "%{core}, %{account} ile işlem yapar; %{market}, %{quote} ile fiyatlandırılır. Emir gönderilmedi."
 errors.manual_order_compact_missing: "%{core} bir Compact çekirdek ve %{market} yüklemedi: yalnızca işaretli stratejilerinin beyaz listelerindeki coinleri tutar. Emir gönderilmedi."
+errors.order_scope: "Bu pencerede seçili çekirdekte %{market} işlemi yapılamaz."

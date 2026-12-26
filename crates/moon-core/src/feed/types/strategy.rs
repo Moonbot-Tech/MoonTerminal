@@ -8,6 +8,16 @@ pub use moon_tape_model::schema::{SchemaField, SchemaFieldUi, SchemaSection};
 /// This is decoupled from moonproto so the UI formats the toast text itself.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EngineActionKind {
+    /// A local failure for a command without its own engine action. Its target is a market
+    /// or an order id, empty for a core-wide command.
+    Command {
+        key: &'static str,
+        target: String,
+    },
+    /// One or more market entry cancellations dropped together for this core.
+    CancelMarketBuys {
+        markets: String,
+    },
     CancelAllOrders,
     SetLeverage {
         market: String,

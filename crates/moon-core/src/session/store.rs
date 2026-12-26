@@ -2180,8 +2180,21 @@ impl CoreData {
                 self.stop_moves_failed = self.stop_moves_failed.wrapping_add(stops);
                 // A periodic request's answers are not news to toast; what they brought is
                 // already in the state they refreshed.
-                self.engine_actions
-                    .extend(results.into_iter().filter(|r| !r.kind.is_silent()));
+                for result in results.into_iter().filter(|r| !r.kind.is_silent()) {
+                    // A bulk entry cancellation fans out by market. Keep all destinations in
+                    // one notification per refusal without coalescing unrelated account replies.
+                    if let EngineActionKind::CancelMarketBuys { markets } = &result.kind {
+                        if let Some(previous) = self.engine_actions.iter_mut().find_map(|r| match &mut r.kind {
+                            EngineActionKind::CancelMarketBuys { markets } if r.error_msg == result.error_msg => Some(markets),
+                            _ => None,
+                        }) {
+                            previous.push_str(", ");
+                            previous.push_str(markets);
+                            continue;
+                        }
+                    }
+                    self.engine_actions.push_back(result);
+                }
                 while self.engine_actions.len() > MAX_ENGINE_ACTIONS {
                     self.engine_actions.pop_front();
                 }

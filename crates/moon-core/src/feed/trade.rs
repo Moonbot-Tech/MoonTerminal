@@ -255,12 +255,14 @@ pub(super) fn force_cancel_order(client: &MoonClient, server_id: u64, order: Ord
 /// entry/exit filter, orders placed outside MoonBot included, and leaves core-only pending orders
 /// alone. No local market or order is enumerated and nothing is cleared here — `Ok` means queued,
 /// and the core's own order updates say what the exchange did.
-pub(super) fn cancel_all_exchange_buys(client: &MoonClient, server_id: u64) {
+pub(super) fn cancel_all_exchange_buys(client: &MoonClient, server_id: u64) -> Result<(), String> {
+    let result = client.trade().cancel_all_exchange_buys();
     report(
         server_id,
         "cancel all exchange entry orders",
-        client.trade().cancel_all_exchange_buys(),
+        result.as_ref(),
     );
+    result.map_err(|error| error.to_string())
 }
 
 /// Toggles panic sell for a market, matching the chart button's market-level semantics.
@@ -288,17 +290,23 @@ pub(super) fn turn_order_panic_sell(client: &MoonClient, server_id: u64, uid: u6
 
 /// Closes a market POSITION (`TDoClosePositionCommand`, market_sell=true), as triggered by the
 /// Assets row's `Market sell` button for an open position. The runtime determines the side.
-pub(super) fn market_sell_position(client: &MoonClient, server_id: u64, market: String) {
+pub(super) fn market_sell_position(
+    client: &MoonClient,
+    server_id: u64,
+    market: &str,
+) -> Result<(), String> {
+    let result = client
+        .trade()
+        // `::new()`/`limit_orders()` performs a LIMIT close (market_sell=false), which might
+        // remain unfilled and make `Market sell` appear ineffective. The button must close AT
+        // MARKET, so use `market_order()` (market_sell=true); the runtime determines the side.
+        .close_position(ClosePositionParams::market_order(market));
     report(
         server_id,
-        format!("market close position {market}"),
-        client
-            .trade()
-            // `::new()`/`limit_orders()` performs a LIMIT close (market_sell=false), which might
-            // remain unfilled and make `Market sell` appear ineffective. The button must close AT
-            // MARKET, so use `market_order()` (market_sell=true); the runtime determines the side.
-            .close_position(ClosePositionParams::market_order(market)),
+        format_args!("market close position {market}"),
+        result.as_ref(),
     );
+    result.map_err(|error| error.to_string())
 }
 
 /// Re-places the closing order of a market POSITION (`TDoClosePositionCommand`,
@@ -306,14 +314,20 @@ pub(super) fn market_sell_position(client: &MoonClient, server_id: u64, market: 
 /// sell orders on the market and places a limit close for the whole position at its own offset
 /// from the market price; the runtime determines the side. Unlike [`market_sell_position`], the
 /// order may rest unfilled — that is the button's purpose: a limit re-placed where the price is now.
-pub(super) fn limit_close_position(client: &MoonClient, server_id: u64, market: String) {
+pub(super) fn limit_close_position(
+    client: &MoonClient,
+    server_id: u64,
+    market: &str,
+) -> Result<(), String> {
+    let result = client
+        .trade()
+        .close_position(ClosePositionParams::limit_orders(market));
     report(
         server_id,
-        format!("limit close position {market}"),
-        client
-            .trade()
-            .close_position(ClosePositionParams::limit_orders(market)),
+        format_args!("limit close position {market}"),
+        result.as_ref(),
     );
+    result.map_err(|error| error.to_string())
 }
 
 /// Fraction of the market price a spot `Market sell` prices its limit order at.
@@ -363,24 +377,26 @@ fn market_sell_terms(qty: f64, price: f64) -> Option<(f64, f64)> {
 pub(super) fn market_sell_token(
     client: &MoonClient,
     server_id: u64,
-    market: String,
+    market: &str,
     qty: f64,
     price: f64,
-) {
+) -> Result<(), String> {
     let Some((limit, size)) = market_sell_terms(qty, price) else {
         log::warn!(
             "core {} market sell token {market}: qty={qty} price={price} yields no sendable order terms, nothing sent",
             crate::feed::core_label(server_id)
         );
-        return;
+        return Err("invalid sell terms".to_string());
     };
+    let result = client
+        .trade()
+        .sell_order(SellOrderParams::new(market, limit, size));
     report(
         server_id,
-        format!("market sell token {market} qty={qty} size={size} limit={limit}"),
-        client
-            .trade()
-            .sell_order(SellOrderParams::new(market, limit, size)),
+        format_args!("market sell token {market} qty={qty} size={size} limit={limit}"),
+        result.as_ref(),
     );
+    result.map_err(|error| error.to_string())
 }
 
 /// Sells a market's SPOT TOKEN with a limit order at the trader's own `price`
@@ -391,24 +407,26 @@ pub(super) fn market_sell_token(
 pub(super) fn limit_sell_token(
     client: &MoonClient,
     server_id: u64,
-    market: String,
+    market: &str,
     qty: f64,
     price: f64,
-) {
+) -> Result<(), String> {
     if !qty.is_finite() || qty <= 0.0 || !price.is_finite() || price <= 0.0 {
         log::warn!(
             "core {} limit sell token {market}: qty={qty} price={price} yields no sendable order terms, nothing sent",
             crate::feed::core_label(server_id)
         );
-        return;
+        return Err("invalid sell terms".to_string());
     }
+    let result = client
+        .trade()
+        .sell_order(SellOrderParams::new(market, price, qty));
     report(
         server_id,
-        format!("limit sell token {market} qty={qty} price={price}"),
-        client
-            .trade()
-            .sell_order(SellOrderParams::new(market, price, qty)),
+        format_args!("limit sell token {market} qty={qty} price={price}"),
+        result.as_ref(),
     );
+    result.map_err(|error| error.to_string())
 }
 
 /// Cancels a market's pending buy orders (`Cancel Buy`). Takes an OWNED snapshot, selects

@@ -3,3 +3,4 @@
 _version: 1
 errors.manual_order_quote: "%{core} giao dịch bằng %{account}; %{market} được định giá bằng %{quote}. Lệnh chưa được gửi."
 errors.manual_order_compact_missing: "%{core} là core Compact và chưa tải %{market}: core chỉ giữ các coin trong danh sách trắng của các chiến lược đã chọn. Lệnh chưa được gửi."
+errors.order_scope: "Cửa sổ này không thể giao dịch %{market} trên lõi đã chọn."

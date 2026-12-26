@@ -3,3 +3,4 @@
 _version: 1
 errors.manual_order_quote: "%{core} negocia em %{account}; %{market} é cotado em %{quote}. Ordem não enviada."
 errors.manual_order_compact_missing: "%{core} é um núcleo Compact e não carregou %{market}: mantém apenas as moedas das listas brancas das estratégias marcadas. Ordem não enviada."
+errors.order_scope: "Esta janela não pode negociar %{market} no núcleo selecionado."
