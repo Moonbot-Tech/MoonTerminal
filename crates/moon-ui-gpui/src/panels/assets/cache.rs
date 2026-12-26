@@ -221,16 +221,12 @@ impl AssetsView {
         let valid: Vec<CoreId> = cores.iter().map(|(core, _)| *core).collect();
         let query_cores = self.query_cores(b);
         let effective: Vec<CoreId> = query_cores.iter().map(|(core, _)| *core).collect();
-        if super::reconcile_retained_assets_state(
+        super::reconcile_retained_assets_state(
             &valid,
             &effective,
             &mut self.sel_cores,
             &mut self.selected_core,
-        ) {
-            self.cached_wallet_key = None;
-        }
-        let effective_wallet_core = self.effective_wallet_core(b);
-        self.invalidate_pending_transfer_for_wallet_core(effective_wallet_core);
+        );
         self.cached_cores = query_cores;
         let store = b.session.store();
         self.cached_compact_cores = self
@@ -326,10 +322,14 @@ impl AssetsView {
         )
     }
 
+    /// Refresh displayed wallets and retire open transfers only when the host changes.
     pub(super) fn rebuild_wallet_cache(&mut self, b: &Backend) {
         let key = self.wallet_cache_key(b);
         if self.cached_wallet_key == Some(key) {
             return;
+        }
+        if self.cached_wallet_key.and_then(|k| k.0) != key.0 {
+            self.wallet_revision = self.wallet_revision.wrapping_add(1);
         }
         let Some(core) = key.0 else {
             self.cached_wallets = Rc::new(Vec::new());

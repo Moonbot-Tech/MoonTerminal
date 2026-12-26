@@ -44,7 +44,7 @@ fn confirm_transfer_revalidates_pending_core_at_dispatch() {
     let compact: String = source.chars().filter(|ch| !ch.is_whitespace()).collect();
 
     assert!(
-        compact.contains("if!pending_transfer_matches_wallet_core(&pt,effective_wallet_core){")
+        compact.contains("ifself.wallet_revision!=revision||!pending_transfer_matches_wallet_core(pt,effective_wallet_core){")
     );
 }
 

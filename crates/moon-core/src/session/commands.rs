@@ -661,9 +661,10 @@ impl SessionManager {
         from: WalletKind,
         to: WalletKind,
     ) -> Result<()> {
-        if from == to || asset.is_empty() || !(qty > 0.0) {
-            return Ok(());
+        if from == to || asset.is_empty() || !qty.is_finite() || qty <= 0.0 {
+            return Err(anyhow!("invalid wallet transfer"));
         }
+        self.ready_core(core)?;
         self.send_core_cmd(
             core,
             CoreCmd::TransferAsset {

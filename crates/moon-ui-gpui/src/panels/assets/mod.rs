@@ -73,7 +73,6 @@ use rust_i18n::t;
 
 use balances::CoreAgg;
 use moon_core::session::BalanceState;
-use wallets::PendingTransfer;
 
 /// Core scope represented by an Assets view.
 #[derive(Clone, PartialEq, Eq)]
@@ -117,10 +116,8 @@ pub struct AssetsView {
     pub(super) wallet_settings_open: bool,
     /// UI-thread edge proving exchange logos were prewarmed off the render path.
     pub(super) exchange_logos_ready: bool,
-    /// Open transfer-quantity dialog and its input. `PendingTransfer` is private to `wallets`, so
-    /// this field remains private while child modules can access it.
-    pending_transfer: Option<PendingTransfer>,
-    transfer_input: Option<Entity<MoonInputState>>,
+    /// Changes only when the wallet host changes, including a round trip through another core.
+    wallet_revision: u64,
     /// Redraw gate driven by the asset-related signature or a new one-second bucket, with a 250 ms
     /// minimum notification interval.
     gate: RenderGate,
@@ -430,8 +427,7 @@ impl AssetsView {
             wallets_collapsed: false,
             wallet_settings_open: false,
             exchange_logos_ready: false,
-            pending_transfer: None,
-            transfer_input: None,
+            wallet_revision: 0,
             gate: RenderGate::default(),
             cache_sig: None,
             has_unresolved_market: false,
