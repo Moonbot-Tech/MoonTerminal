@@ -38,6 +38,18 @@ struct PullDiff {
 }
 
 impl PullDiff {
+    fn current(data: &moon_core::session::store::CoreData, draft: &HotkeysConfig) -> Option<Self> {
+        let c = data.live_core_config()?;
+        Some(Self {
+            keys: preview_core_hotkeys(
+                draft,
+                &c.manual.core_hotkeys,
+                &c.manual.strat_buttons.hot_keys,
+            ),
+            gestures: preview_core_gestures(draft, &c.gestures),
+        })
+    }
+
     fn changes(&self) -> usize {
         self.keys
             .iter()
@@ -585,27 +597,7 @@ impl SettingsView {
         b.active_trade_core(&group)
     }
 
-    /// Asks `core` for a fresh copy of its configuration and arms the pending state, which clears
-    /// once the store's `core_config_recv_rev` moves past the baseline (an identical echo bumps
-    /// it too, unlike `core_config_rev`).
-    fn request_core_pull(&mut self, core: CoreId, cx: &mut Context<Self>) {
-        let baseline = self
-            .backend
-            .read(cx)
-            .session
-            .store()
-            .core(core)
-            .map(|d| d.core_config_recv_rev)
-            .unwrap_or(0);
-        if let Err(error) = self.backend.read(cx).session.refresh_shared_config(core) {
-            self.status = Some((crate::settings::StatusMsg::Text(error.to_string()), true));
-        }
-        self.core_pull = Some((core, baseline));
-        cx.notify();
-    }
-
-    /// The header button: resolve the core, refresh its layout, and show what it would change in
-    /// a dialog. Without a layout yet the status line says so; the refresh is already on its way.
+    /// Use the current connection's layout, requesting one if the full snapshot is still missing.
     fn open_core_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(core) = self.core_pull_target(cx) else {
             self.status = Some((
@@ -615,48 +607,25 @@ impl SettingsView {
             cx.notify();
             return;
         };
-        let pending = self.core_pull.is_some_and(|(c, baseline)| {
-            c == core
-                && self
-                    .backend
-                    .read(cx)
-                    .session
-                    .store()
-                    .core(core)
-                    .map(|d| d.core_config_recv_rev)
-                    == Some(baseline)
-        });
-        if !pending {
-            self.request_core_pull(core, cx);
-        }
-        let Some(diff) = self.pull_diff(core, cx) else {
-            self.status = Some((
-                crate::settings::StatusMsg::Key(if pending {
-                    "hotkeys.pull.pending"
-                } else {
-                    "hotkeys.pull.empty"
-                }),
-                false,
-            ));
+        let b = self.backend.read(cx);
+        let draft = &b.preview.as_ref().unwrap_or(&b.config).hotkeys;
+        let Some(diff) = b
+            .session
+            .store()
+            .core(core)
+            .and_then(|data| PullDiff::current(data, draft))
+        else {
+            self.status = Some(match b.session.refresh_shared_config(core) {
+                Ok(()) => (
+                    crate::settings::StatusMsg::Key("hotkeys.pull.pending"),
+                    false,
+                ),
+                Err(error) => (crate::settings::StatusMsg::Text(error.to_string()), true),
+            });
             cx.notify();
             return;
         };
         self.open_pull_dialog(diff, window, cx);
-    }
-
-    /// What `core`'s retained layout would change in the draft, or `None` before it arrived.
-    fn pull_diff(&self, core: CoreId, cx: &App) -> Option<PullDiff> {
-        let b = self.backend.read(cx);
-        let c = b.session.store().core(core)?.core_config.as_ref()?;
-        let draft = &b.preview.as_ref().unwrap_or(&b.config).hotkeys;
-        Some(PullDiff {
-            keys: preview_core_hotkeys(
-                draft,
-                &c.manual.core_hotkeys,
-                &c.manual.strat_buttons.hot_keys,
-            ),
-            gestures: preview_core_gestures(draft, &c.gestures),
-        })
     }
 
     /// The pull dialog: every change the core's layout makes, the conflicts it skips, and "Взять
@@ -741,7 +710,6 @@ impl SettingsView {
             )),
             None => None,
         };
-        self.core_pull = None;
         cx.notify();
     }
 }
@@ -904,3 +872,6 @@ fn ruler_label(drag: RulerDrag) -> String {
     let key = format!("hotkeys.ruler.{}", drag.config_value());
     t!(&key).to_string()
 }
+
+#[cfg(test)]
+mod tests;

@@ -56,7 +56,6 @@ use crate::media::icons::IconSet;
 use moon_core::config::{AppConfig, CoreSortMode, GroupConfig, LiveScope, Notation, UiThemeMode};
 use moon_core::db::valuation::ValuationMode;
 use moon_core::market::MarketDataMode;
-use moon_core::session::CoreId;
 
 use badges::BadgesEd;
 use common::{color_row, draft_color, draft_slider, open_folder};
@@ -488,10 +487,6 @@ pub struct SettingsView {
     hotkeys_gesture_open: HashSet<String>,
     /// The built-in combos block on the Hotkeys page is unfolded.
     hotkeys_builtin_open: bool,
-    /// Core and `core_config_recv_rev` baseline of an in-flight "pull hotkey layout from core"
-    /// request, or `None` when none is pending. The baseline is the revision seen when the pull
-    /// was requested; the request is settled once the store's revision has moved past it.
-    core_pull: Option<(CoreId, u64)>,
     /// Storage-tab state: `storage.toml` configuration plus a background size/count snapshot.
     storage: storage::StorageEd,
     /// Group-icon cache for the Connections tab.
@@ -991,7 +986,6 @@ impl SettingsView {
             hotkeys_conflicts_only: false,
             hotkeys_gesture_open: HashSet::new(),
             hotkeys_builtin_open: false,
-            core_pull: None,
             storage: storage_ed,
             icons: IconSet::discover(),
             picking: None,
