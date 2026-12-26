@@ -935,7 +935,8 @@ impl CoreCmdsView {
             .flex_none()
             .h(px(34.0))
             .gap(px(8.0))
-            .px(px(12.0))
+            .pl(px(design::titlebar_leading_inset()))
+            .pr(px(12.0))
             .border_b_1()
             .border_color(rgba_from(p.border, 1.0))
             .child(
