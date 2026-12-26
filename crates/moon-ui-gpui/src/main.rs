@@ -179,6 +179,11 @@ struct Backend {
     /// worth asking the station about again — its refusals were lifted, or its post-close tail
     /// has settled. Only the Analytics window observes it.
     station_tape: Entity<backend::station::StationTape>,
+    /// Downloads of tapes for the Backtest page: they outlive the Analytics window, and wake only
+    /// who shows them. See `backend::tape_download`.
+    tape_download: Entity<backend::tape_download::TapeDownloads>,
+    /// What the status bar shows of them.
+    tape_bar: std::rc::Rc<backend::tape_download::OnBar>,
     /// Dedicated wake channel for shared Auto dock-topology and rail-width transitions.
     auto_workspace_layout_revision: Entity<workspace::AutoWorkspaceLayoutRevision>,
     /// Cores broadcast by the Profit Monitor's core click; empty means every core, as in a panel's

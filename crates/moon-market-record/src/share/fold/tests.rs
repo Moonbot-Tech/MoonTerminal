@@ -57,3 +57,35 @@ fn only_who_vouches_for_a_silence_brings_it() {
     assert_eq!(of(Origin::Terminal, false), covered);
     assert!(of(Origin::CutPiece, false).is_empty() && of(Origin::SavedChart, false).is_empty());
 }
+
+/// A download folds the same prints as they stream by ([`crate::cut::FiveFold`]): the same candles,
+/// but for the last digits of sums that here are made in `f32`.
+///
+/// Mutation: change what either makes of a silence or of an edge, and a period has other candles
+/// downloaded than put in from files.
+#[test]
+fn a_stream_is_folded_by_the_same_rules() {
+    let prints = sparse();
+    let whole = Coverage::from_spans([
+        (MIDNIGHT - 2 * HOUR - 7, MIDNIGHT - HOUR + 7),
+        (MIDNIGHT + 31 * MINUTE, MIDNIGHT + 3 * HOUR - 1),
+    ]);
+    for before in [None, Some(99.0)] {
+        let mut stream = Vec::new();
+        for &(from_ms, to_ms) in whole.spans() {
+            let place = |ms: i64| prints.partition_point(|tick| (tick.time_ms as i64) < ms);
+            let price = place(from_ms).checked_sub(1).map(|at| prints[at].price);
+            let mut fold = crate::cut::FiveFold::new(from_ms, price.or(before));
+            fold.push(&prints[place(from_ms)..place(to_ms + 1)], &mut stream);
+            fold.finish(to_ms, &mut stream);
+        }
+        let rows = fives(&prints, &whole, |_| before);
+        assert_eq!(rows.len(), stream.len());
+        for (a, b) in rows.iter().zip(&stream) {
+            let shape = |row: &ChartCandle| (row.t_open_ms, row.open, row.high, row.low, row.close);
+            assert_eq!(shape(a), shape(b));
+            let near = |a: f32, b: f32| (a - b).abs() <= a * 1e-5;
+            assert!(near(a.volume, b.volume) && near(a.quote_volume, b.quote_volume));
+        }
+    }
+}

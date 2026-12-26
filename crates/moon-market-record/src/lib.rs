@@ -2,6 +2,7 @@
 
 pub mod candles;
 pub mod clock;
+pub mod cut;
 pub mod disk;
 pub mod fetch;
 pub mod hooks;

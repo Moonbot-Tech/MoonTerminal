@@ -54,12 +54,16 @@ key space — splitting into files is purely organisational, by UI area:
 | `analytics.<lang>.yml`       | the Analytics window and the desktop Profit Monitor           |
 | `backtest_big.<lang>.yml`    | the tuner's Backtest page: the view with the large chart |
 | `backtest_chart.<lang>.yml`  | the tuner's Backtest page: the chosen coin's chart, its strip and its trades |
+| `backtest_conditions.<lang>.yml` | the conditions on price and volume tapes are cut by: the block of fields and its words |
 | `backtest_deals.<lang>.yml`  | the tuner's Backtest page: the list of trades beside the chart, its switches, the chart's legend |
 | `backtest_files.<lang>.yml`  | the tuner's Backtest page: tapes saved to files, inserted from them and cut on the chart |
 | `backtest_hours.<lang>.yml`  | the tuner's Backtest page: profit and loss over the period, under the list of coins |
+| `backtest_manage.<lang>.yml` | the tuner's Backtest page with its sets unfolded: their sizes, the cleaning, picking tapes out |
 | `backtest_venues.<lang>.yml` | the tuner's Backtest page: the exchanges its list is of |
 | `backtest_listed.<lang>.yml` | the tuner's Backtest page: tapes recorded in a coin's first 25 hours on the exchange |
 | `backtest_fives.<lang>.yml`  | the tuner's Backtest page: the 5-minute candles its tapes lack, and their download |
+| `backtest_download.<lang>.yml` | the window that downloads tapes from the exchanges, its button and line on the Backtest page |
+| `tape_download.<lang>.yml`   | the download of tapes for the Backtest page: its entry in the status bar |
 | `dialogs.<lang>.yml`         | create/rename/delete dialogs + shared buttons                 |
 | `coin_bl_places.<lang>.yml`  | the coin blacklist places dialog                              |
 | `errors.<lang>.yml`          | error messages (validation, GPU)                              |

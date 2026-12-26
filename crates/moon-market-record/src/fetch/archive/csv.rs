@@ -38,7 +38,7 @@ pub(crate) fn parse_binance_agg(
 }
 
 /// Parse the fixed seven-column futures or eight-column spot layout without altering contracts.
-fn binance_row(cells: &[&str]) -> Option<Tick> {
+pub(crate) fn binance_row(cells: &[&str]) -> Option<Tick> {
     if !matches!(cells.len(), 7 | 8) {
         return None;
     }
@@ -143,7 +143,7 @@ fn bybit_row(
 }
 
 /// Accept only finite nonnegative quantities and prices, as archive prints must be numeric.
-fn number(cell: &str) -> Option<f32> {
+pub(crate) fn number(cell: &str) -> Option<f32> {
     let value = cell.parse::<f32>().ok()?;
     (value.is_finite() && value >= 0.0).then_some(value)
 }

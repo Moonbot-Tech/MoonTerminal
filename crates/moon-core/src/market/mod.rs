@@ -21,8 +21,12 @@ pub mod mini_bars;
 pub mod price_recorder;
 mod screener;
 mod source;
+pub mod tape_download;
 pub mod tape_recorder;
+pub mod tape_weights;
 pub mod trade_replay;
+/// Which stretches of the prints are worth keeping: the conditions and the cutter.
+pub use moon_market_record::cut;
 /// Stretches of tape as files, over the stores this terminal opened.
 pub use moon_market_record::share;
 

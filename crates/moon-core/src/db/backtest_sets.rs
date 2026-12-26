@@ -3,7 +3,9 @@
 //! A set is one of two things. A RULE is a condition over the recorded tapes — which exchanges,
 //! which kinds of strategy fired there, which coins — and holds no tape itself: it fills up as the
 //! terminal records. A COLLECTION is a list of stretches, each of which may be a part of a longer
-//! tape. Neither holds a period: a set is seen through the page's own.
+//! tape. Neither holds a period: a set is seen through the page's own. A collection cut by conditions
+//! remembers them, and which other one it was cut out of ([`Made`]); what one is being downloaded
+//! into it is told by `super::backtest_downloads`, in the same file.
 //!
 //! The prints and the candles stay once in the common stores whatever the sets say: two collections
 //! may hold the same stretch, and deleting a set deletes neither. The other way round a collection
@@ -13,6 +15,10 @@
 //! the archives that cannot be read off anything else: a collection is put together by hand and may
 //! hold a hundred thousand stretches, of which a change touches a few.
 //!
+//! `SCHEMA_VERSION` is of what an older build reads: one that meets another number refuses the file,
+//! and with it what protects the collections. So a table is added beside those it knows, and none of
+//! them is changed.
+//!
 //! Everything here blocks: off the UI thread only.
 
 use std::collections::{BTreeMap, HashMap};
@@ -21,6 +27,7 @@ use std::sync::Once;
 use std::time::Duration;
 
 use anyhow::Context as _;
+use moon_market_record::cut::Conditions;
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
 };
@@ -33,8 +40,9 @@ use crate::market::trade_replay::trade_cache::KeepMap;
 const SCHEMA_VERSION: &str = "1";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// What of a tape a stretch is run up to from: the recorder keeps as much before a trade.
-const RUN_UP_MS: i64 = 10 * 60_000;
+/// What of a tape a stretch is run up to from: the recorder keeps as much before a trade. A stretch is
+/// protected, and weighs, with as much before it; where that of two stretches overlaps, once.
+pub const RUN_UP_MS: i64 = 10 * 60_000;
 
 /// A market of an exchange.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -91,6 +99,19 @@ pub struct Held {
     pub stretches: usize,
     /// The first moment of it and the last one, Unix ms; zeros of an empty one.
     pub reach: (i64, i64),
+    /// How long the counted stretches are together, milliseconds. As they are counted: one that reaches
+    /// into the period by an edge is in it whole, so this is not the time inside the period.
+    pub held_ms: i64,
+}
+
+/// What a collection was cut by when it was made, or was last let go of ([`let_go`]). What is added to
+/// it later, by hand or by another download, does not change it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Made {
+    pub by: Conditions,
+    /// The collection it was cut out of; `None` for one cut on its way from the exchange or in its
+    /// own place, and where that collection is there no more.
+    pub from: Option<i64>,
 }
 
 /// Refuse a file of a build this one does not know.
@@ -140,20 +161,26 @@ fn init(conn: &mut Connection) -> anyhow::Result<()> {
              PRIMARY KEY (set_id, exchange, market, from_ms)
          ) WITHOUT ROWID;
          CREATE INDEX IF NOT EXISTS stretches_by_market
-             ON stretches(exchange, market, from_ms, to_ms);",
+             ON stretches(exchange, market, from_ms, to_ms);
+         CREATE TABLE IF NOT EXISTS cuts (
+             set_id INTEGER PRIMARY KEY REFERENCES sets ON DELETE CASCADE,
+             conditions TEXT NOT NULL,
+             source INTEGER REFERENCES sets ON DELETE SET NULL
+         );",
     )?;
+    tx.execute_batch(super::backtest_downloads::TABLES)?;
     tx.commit()?;
     Ok(())
 }
 
 /// Open for writing, making the file when there is none.
-fn open_at(path: &Path) -> anyhow::Result<Connection> {
+pub(super) fn open_at(path: &Path) -> anyhow::Result<Connection> {
     let mut conn = Connection::open(path)?;
     init(&mut conn)?;
     Ok(conn)
 }
 
-fn writer() -> anyhow::Result<Connection> {
+pub(super) fn writer() -> anyhow::Result<Connection> {
     static PURGED: Once = Once::new();
     let conn = open_at(&paths::backtest_sets_db_path()).context("the backtest's sets")?;
     let mut purged = Ok(0);
@@ -189,8 +216,14 @@ fn reader_at(path: &Path) -> anyhow::Result<Option<Connection>> {
     Ok(Some(conn))
 }
 
-fn reader() -> anyhow::Result<Option<Connection>> {
+pub(super) fn reader() -> anyhow::Result<Option<Connection>> {
     reader_at(&paths::backtest_sets_db_path_no_create()).context("the backtest's sets")
+}
+
+/// Whether a file has a table: one no newer build has written to yet has only the first ones.
+pub(super) fn has(conn: &Connection, table: &str) -> anyhow::Result<bool> {
+    let there = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)";
+    Ok(conn.query_row(there, [table], |row| row.get(0))?)
 }
 
 /// Every set, in the order they were saved.
@@ -242,12 +275,21 @@ pub fn rename(id: i64, name: &str) -> anyhow::Result<()> {
 }
 
 /// Delete a set, or take the last deleting of it back: until the next start it is only hidden. A
-/// hidden collection protects nothing.
+/// hidden collection protects nothing, and what was being downloaded into it is paused.
 pub fn set_deleted(id: i64, deleted: bool) -> anyhow::Result<()> {
-    writer()?.execute(
+    set_deleted_on(&mut writer()?, id, deleted)
+}
+
+pub(super) fn set_deleted_on(conn: &mut Connection, id: i64, deleted: bool) -> anyhow::Result<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute(
         "UPDATE sets SET deleted = ?2 WHERE id = ?1",
         params![id, deleted],
     )?;
+    if deleted {
+        super::backtest_downloads::pause_into(&tx, id)?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -256,13 +298,65 @@ pub fn set_deleted(id: i64, deleted: bool) -> anyhow::Result<()> {
 /// Returns:
 ///     Its id, and what it holds: overlapping stretches are one.
 pub fn add_collection(name: &str, of: &[Stretch]) -> anyhow::Result<(i64, Added)> {
-    let mut conn = writer()?;
+    add_collection_on(&mut writer()?, name, of, None)
+}
+
+/// [`add_collection`] for stretches that conditions cut out of another one.
+pub fn add_cut(name: &str, of: &[Stretch], made: &Made) -> anyhow::Result<(i64, Added)> {
+    add_collection_on(&mut writer()?, name, of, Some(made))
+}
+
+fn add_collection_on(
+    conn: &mut Connection,
+    name: &str,
+    of: &[Stretch],
+    made: Option<&Made>,
+) -> anyhow::Result<(i64, Added)> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    tx.execute("INSERT INTO sets (name) VALUES (?1)", [name])?;
-    let id = tx.last_insert_rowid();
+    let id = insert_collection(&tx, name, made)?;
     let added = unite(&tx, id, of)?;
     tx.commit()?;
     Ok((id, added))
+}
+
+/// Make an empty collection.
+pub(super) fn insert_collection(
+    tx: &Transaction<'_>,
+    name: &str,
+    made: Option<&Made>,
+) -> anyhow::Result<i64> {
+    tx.execute("INSERT INTO sets (name) VALUES (?1)", [name])?;
+    let id = tx.last_insert_rowid();
+    if let Some(Made { by, from }) = made.filter(|made| !made.by.keeps_all()) {
+        tx.execute(
+            "INSERT INTO cuts (set_id, conditions, source)
+             VALUES (?1, ?2, (SELECT id FROM sets WHERE id = ?3))",
+            params![id, serde_json::to_string(by)?, from],
+        )?;
+    }
+    Ok(id)
+}
+
+/// What the collections that conditions cut were cut by, by their ids.
+pub fn made() -> anyhow::Result<HashMap<i64, Made>> {
+    reader()?.map_or_else(|| Ok(HashMap::new()), |conn| made_on(&conn))
+}
+
+fn made_on(conn: &Connection) -> anyhow::Result<HashMap<i64, Made>> {
+    if !has(conn, "cuts")? {
+        return Ok(HashMap::new());
+    }
+    let mut rows = conn.prepare("SELECT set_id, conditions, source FROM cuts")?;
+    let rows = rows.query_map([], |row| {
+        Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?))
+    })?;
+    rows.map(|row| {
+        let (id, by, from) = row?;
+        let by = serde_json::from_str(&by);
+        let by = by.with_context(|| format!("the conditions of the set {id}"))?;
+        Ok((id, Made { by, from }))
+    })
+    .collect()
 }
 
 /// Add stretches to a collection: what it holds already is not added again, and what overlaps or
@@ -276,14 +370,7 @@ pub fn add(id: i64, of: &[Stretch]) -> anyhow::Result<Option<Added>> {
 
 fn add_on(conn: &mut Connection, id: i64, of: &[Stretch]) -> anyhow::Result<Option<Added>> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let there = tx
-        .query_row(
-            "SELECT 1 FROM sets WHERE id = ?1 AND rule IS NULL AND NOT deleted",
-            [id],
-            |_| Ok(()),
-        )
-        .optional()?;
-    if there.is_none() {
+    if !is_collection(&tx, id)? {
         return Ok(None);
     }
     let added = unite(&tx, id, of)?;
@@ -291,24 +378,87 @@ fn add_on(conn: &mut Connection, id: i64, of: &[Stretch]) -> anyhow::Result<Opti
     Ok(Some(added))
 }
 
+/// Whether there is such a collection, and it is not deleted.
+pub(super) fn is_collection(tx: &Transaction<'_>, id: i64) -> anyhow::Result<bool> {
+    let there = "SELECT EXISTS (SELECT 1 FROM sets WHERE id = ?1 AND rule IS NULL AND NOT deleted)";
+    Ok(tx.query_row(there, [id], |row| row.get(0))?)
+}
+
+/// Let go of a part of what a collection holds, all of it at once: nothing but another collection or a
+/// trade protects it any more. What is told is what goes and not what stays, so that a stretch a
+/// download has added since the part was chosen is not lost with it.
+///
+/// Args:
+///     gone: What goes of each market, both ends included, Unix ms.
+///     by: The conditions the rest was chosen by; the collection remembers them from now on.
+///         Those that ask for nothing chose nothing, and leave it what it remembers.
+///
+/// Returns:
+///     `false` where there is no such collection any more.
+pub fn let_go(
+    id: i64,
+    gone: &BTreeMap<SetMarket, Coverage>,
+    by: &Conditions,
+) -> anyhow::Result<bool> {
+    let_go_on(&mut writer()?, id, gone, by)
+}
+
+fn let_go_on(
+    conn: &mut Connection,
+    id: i64,
+    gone: &BTreeMap<SetMarket, Coverage>,
+    by: &Conditions,
+) -> anyhow::Result<bool> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if !is_collection(&tx, id)? {
+        return Ok(false);
+    }
+    for (at, gone) in gone {
+        lay(&tx, id, at, &held_of(&tx, id, at)?.minus(gone))?;
+    }
+    if !by.keeps_all() {
+        tx.execute(
+            "INSERT INTO cuts (set_id, conditions) VALUES (?1, ?2)
+             ON CONFLICT (set_id) DO UPDATE SET conditions = excluded.conditions",
+            params![id, serde_json::to_string(by)?],
+        )?;
+    }
+    tx.commit()?;
+    Ok(true)
+}
+
+/// What a collection holds of a market.
+fn held_of(tx: &Transaction<'_>, id: i64, at: &SetMarket) -> anyhow::Result<Coverage> {
+    let mut held = tx.prepare_cached(
+        "SELECT from_ms, to_ms FROM stretches WHERE set_id = ?1 AND exchange = ?2 AND market = ?3",
+    )?;
+    let rows = held.query_map(params![id, at.exchange, at.market], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    Ok(Coverage::from_spans(rows.collect::<Result<Vec<_>, _>>()?))
+}
+
+/// Put stretches in the place of all a collection holds of a market.
+fn lay(tx: &Transaction<'_>, id: i64, at: &SetMarket, held: &Coverage) -> anyhow::Result<()> {
+    let SetMarket { exchange, market } = at;
+    tx.prepare_cached("DELETE FROM stretches WHERE set_id = ?1 AND exchange = ?2 AND market = ?3")?
+        .execute(params![id, exchange, market])?;
+    let mut put = tx.prepare_cached("INSERT INTO stretches VALUES (?1, ?2, ?3, ?4, ?5)")?;
+    for (from_ms, to_ms) in held.spans() {
+        put.execute(params![id, exchange, market, from_ms, to_ms])?;
+    }
+    Ok(())
+}
+
 /// Unite stretches with what a collection holds of their markets.
-fn unite(tx: &Transaction<'_>, id: i64, of: &[Stretch]) -> anyhow::Result<Added> {
+pub(super) fn unite(tx: &Transaction<'_>, id: i64, of: &[Stretch]) -> anyhow::Result<Added> {
     let mut by_market: BTreeMap<&SetMarket, Vec<(i64, i64)>> = BTreeMap::new();
     for Stretch { at, from_ms, to_ms } in of.iter().filter(|of| of.from_ms <= of.to_ms) {
         by_market.entry(at).or_default().push((*from_ms, *to_ms));
     }
-    let mut held = tx.prepare(
-        "SELECT from_ms, to_ms FROM stretches WHERE set_id = ?1 AND exchange = ?2 AND market = ?3",
-    )?;
-    let mut drop =
-        tx.prepare("DELETE FROM stretches WHERE set_id = ?1 AND exchange = ?2 AND market = ?3")?;
-    let mut put = tx.prepare("INSERT INTO stretches VALUES (?1, ?2, ?3, ?4, ?5)")?;
     let mut added = Added::default();
-    for (SetMarket { exchange, market }, spans) in by_market {
-        let rows = held.query_map(params![id, exchange, market], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?;
-        let mut union = Coverage::from_spans(rows.collect::<Result<Vec<_>, _>>()?);
+    for (at, spans) in by_market {
+        let mut union = held_of(tx, id, at)?;
         let new_coin = union.is_empty();
         let mut new = 0;
         for span in spans {
@@ -320,10 +470,7 @@ fn unite(tx: &Transaction<'_>, id: i64, of: &[Stretch]) -> anyhow::Result<Added>
         }
         added.coins += usize::from(new_coin);
         added.stretches += new;
-        drop.execute(params![id, exchange, market])?;
-        for &(from_ms, to_ms) in union.spans() {
-            put.execute(params![id, exchange, market, from_ms, to_ms])?;
-        }
+        lay(tx, id, at, &union)?;
     }
     Ok(added)
 }
@@ -368,8 +515,9 @@ pub fn held_in(period: (i64, i64)) -> anyhow::Result<HashMap<i64, Held>> {
 
 fn held_on(conn: &Connection, (from_ms, to_ms): (i64, i64)) -> anyhow::Result<HashMap<i64, Held>> {
     let mut rows = conn.prepare(
-        "SELECT set_id, COUNT(*), SUM(n), MIN(first), MAX(last) FROM (
-             SELECT set_id, COUNT(*) AS n, MIN(from_ms) AS first, MAX(to_ms) AS last
+        "SELECT set_id, COUNT(*), SUM(n), MIN(first), MAX(last), SUM(ms) FROM (
+             SELECT set_id, COUNT(*) AS n, MIN(from_ms) AS first, MAX(to_ms) AS last,
+                    SUM(to_ms - from_ms + 1) AS ms
              FROM stretches WHERE to_ms >= ?1 AND from_ms < ?2
              GROUP BY set_id, exchange, market
          ) GROUP BY set_id",
@@ -379,6 +527,7 @@ fn held_on(conn: &Connection, (from_ms, to_ms): (i64, i64)) -> anyhow::Result<Ha
             coins: row.get::<_, i64>(1)? as usize,
             stretches: row.get::<_, i64>(2)? as usize,
             reach: (row.get(3)?, row.get(4)?),
+            held_ms: row.get(5)?,
         };
         Ok((row.get(0)?, held))
     })?;

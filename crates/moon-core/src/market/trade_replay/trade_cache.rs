@@ -3,9 +3,10 @@
 use std::sync::OnceLock;
 
 pub use moon_market_record::store::trade::{
-    CleaningHold, Compact, CompactFail, FilingChanges, Inventory, KeepMap, StoredSpan,
-    TRADES_MAX_MB, TapeFile, TradeCache, TrimReport, cleanings, decode_prints, encode_prints,
-    filed_since, filing_changes_since, join_stretches, let_go_since, station_filing_revision,
+    CleaningHold, Compact, CompactFail, FilingChanges, Inventory, KeepMap, RowWeight, StoredSpan,
+    TRADES_MAX_MB, TapeFile, TradeCache, TrimProgress, TrimReport, cleanings, decode_prints,
+    encode_prints, filed_since, filing_changes_since, join_stretches, let_go_since, part_of,
+    station_filing_revision,
 };
 pub(super) use moon_market_record::store::trade::{market_revision, note_filed};
 

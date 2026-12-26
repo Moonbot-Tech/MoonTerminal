@@ -2094,7 +2094,7 @@ fn measure_the_repack_on_a_real_file() {
         );
     }
     let t = Instant::now();
-    let report = trim::trim_progress(&conn, &keep, None).expect("apply");
+    let report = trim::trim_progress(&conn, &keep, i64::MAX, None).expect("apply");
     let applied = t.elapsed();
     let t = Instant::now();
     crate::sqlite::wal::vacuum(&conn).expect("vacuum");

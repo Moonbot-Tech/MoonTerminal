@@ -190,3 +190,69 @@ fn no_retention_pass_runs_during_an_insertion() {
     );
     assert!(held(&cache).is_empty());
 }
+
+/// Between the parts of a cleaning a collection saved meanwhile is spared by whatever deletes next,
+/// also by the look at a stretch somebody reads; and an insertion that begins ends the cleaning,
+/// however soon it is over.
+///
+/// Breakage: a tape the user has just put into a collection taken by the read that plays it.
+#[test]
+fn a_collection_saved_during_a_cleaning_is_spared() {
+    use super::super::trim::Walk;
+    use super::super::{PendingCompact, TrimJob};
+    static SAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let saved: SavedStretches = || {
+        if SAVED.load(std::sync::atomic::Ordering::Relaxed) {
+            collection()
+        } else {
+            Ok(KeepMap::new())
+        }
+    };
+    let conn = six_spans();
+    let (reply, told) = std::sync::mpsc::channel();
+    let job = |walk| TrimJob {
+        walk,
+        keep: Arc::default(),
+        spared: Arc::default(),
+        progress: None,
+        started: std::time::Instant::now(),
+        before: 0,
+        reply: reply.clone(),
+    };
+    let mut spared = Spared::new(saved);
+    let mut held = held_bytes(&conn).unwrap();
+    let pending = PendingCompact::Trim(job(Walk::begin(&conn, i64::MAX, None).unwrap()));
+
+    SAVED.store(true, std::sync::atomic::Ordering::Relaxed);
+    let (answer, _) = std::sync::mpsc::channel();
+    let read = |from_ms, to_ms| Op::Spans {
+        exchange: "x".into(),
+        market: "M".into(),
+        from_ms,
+        to_ms,
+        reply: answer.clone(),
+    };
+    let pending = pending.make_way(&conn, &read(0, 199), &mut held, &mut spared);
+    assert_eq!(
+        starts(&conn),
+        [30, 200, 300, 400, 500],
+        "its stretch is left of (0, 99)"
+    );
+    assert_eq!(held, held_bytes(&conn).unwrap());
+    // A listing of the market is answered as the file stands.
+    let all = read(0, i64::MAX);
+    let pending = pending
+        .unwrap()
+        .make_way(&conn, &all, &mut held, &mut spared);
+    assert_eq!(starts(&conn).len(), 5);
+
+    let (hold, seen) = CleaningHold::new();
+    drop(hold);
+    let begun = Op::HoldCleaning(seen);
+    let pending = pending
+        .unwrap()
+        .make_way(&conn, &begun, &mut held, &mut spared);
+    assert!(pending.is_none());
+    let error = told.try_recv().unwrap().unwrap_err().to_string();
+    assert!(error.contains(HELD_OFF), "{error}");
+}

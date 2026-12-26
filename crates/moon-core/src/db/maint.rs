@@ -49,7 +49,11 @@ pub(crate) fn compact_due_at(now_ms: i64) -> anyhow::Result<crate::backups::DueO
             crate::config::paths::trades_db_path(),
         ],
         now_ms,
-        crate::disk_reserve::vacuum_has_room,
+        // The tape's own worker looks at the room, and only where it has to rewrite the file: one
+        // that gives its pages back is shortened in place.
+        |db| {
+            db == crate::config::paths::trades_db_path() || crate::disk_reserve::vacuum_has_room(db)
+        },
         |db| {
             if db == crate::config::paths::trades_db_path() {
                 return compact_daily_trades(crate::market::trade_replay::trade_cache::handle());
@@ -101,7 +105,10 @@ fn compact_daily_trades_result(
             Ok(())
         }
         Ok(Err(CompactFail::NoRoom)) => {
-            log::warn!("daily trades compaction skipped: insufficient disk room");
+            log::warn!(
+                "daily trades compaction skipped: insufficient disk room to rewrite the file once, \
+                 and until then it does not get shorter"
+            );
             Ok(())
         }
         result => anyhow::bail!("daily trades compaction failed: {result:?}"),

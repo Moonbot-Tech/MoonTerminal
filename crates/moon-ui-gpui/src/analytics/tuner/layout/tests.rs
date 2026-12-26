@@ -505,6 +505,84 @@ fn livefix_shared_width_preserves_the_before_time_ratio(cx: &mut gpui::TestAppCo
     }
 }
 
+/// The page with the sets unfolded, its cards as plain boxes.
+struct SetsProbe {
+    narrow: bool,
+    sets_h: f32,
+    has_chart: bool,
+}
+
+impl Render for SetsProbe {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let fill = || div().w_full().flex_1().into_any_element();
+        let page = super::SetsPage {
+            sets: div()
+                .debug_selector(|| "sets".into())
+                .w_full()
+                .flex_none()
+                .h(px(self.sets_h))
+                .into_any_element(),
+            tapes: fill(),
+            tapes_w: px(500.0),
+            rail: div()
+                .debug_selector(|| "rail".into())
+                .h(px(16.0))
+                .into_any_element(),
+            chart: self.has_chart.then(fill),
+        };
+        super::sets_page(page, self.narrow, window, cx)
+    }
+}
+
+/// Under the sets the tapes and the chart have all that is left of the window, side by side or, in one
+/// column, the chart under the tapes; however high the sets are, both keep a height to work at. The rail
+/// that brings a folded chart back is there only without one.
+///
+/// Mutation: lay the lower row at its content's height, and the page is a table over an empty half; or
+/// leave the least height out, and the panel of conditions pushes the chart off the page.
+#[gpui::test]
+fn the_tapes_and_the_chart_stand_under_the_sets(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        MoonTheme::install_config(
+            crate::startup::moon_theme_config_for_presentation(UiThemeMode::Dark, 1.0),
+            cx,
+        )
+    });
+    let mut laid = |narrow: bool, sets_h: f32, has_chart: bool| {
+        let width = if narrow { 520.0 } else { 1600.0 };
+        let window = cx.open_window(gpui::size(px(width), px(1000.0)), |_, _| SetsProbe {
+            narrow,
+            sets_h,
+            has_chart,
+        });
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        let least = visual.update(|_, cx| design::ui_px(cx, super::BIG_CHART_MIN_H));
+        let names = ["sets", "tuner-sets-tapes", "tuner-sets-chart", "rail"];
+        (names.map(|name| visual.debug_bounds(name)), least)
+    };
+    let bottom = px(1000.0 - super::PAGE_PAD);
+    let ([sets, tapes, chart, rail], _) = laid(false, 300.0, true);
+    let (sets, tapes, chart) = (sets.unwrap(), tapes.unwrap(), chart.unwrap());
+    assert!(chart.left() > tapes.right() && tapes.top() > sets.bottom());
+    assert!((chart.bottom() - bottom).abs() < px(3.0));
+    assert!((tapes.bottom() - chart.bottom()).abs() < px(0.5));
+    assert!(rail.is_none());
+
+    for sets_h in [300.0, 900.0] {
+        let ([_, tapes, chart, _], least) = laid(true, sets_h, true);
+        let (tapes, chart) = (tapes.unwrap(), chart.unwrap());
+        assert!(chart.top() > tapes.bottom());
+        assert!(tapes.size.height >= least - px(0.5) && chart.size.height >= least - px(0.5));
+    }
+
+    let ([_, tapes, chart, rail], _) = laid(false, 300.0, false);
+    assert!(chart.is_none() && rail.is_some());
+    assert!(tapes.unwrap().size.width > px(1500.0));
+}
+
 /// The page with the large chart, its cards as plain boxes of a known height.
 struct BigProbe {
     narrow: bool,

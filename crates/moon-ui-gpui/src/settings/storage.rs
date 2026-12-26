@@ -29,6 +29,7 @@ use crate::panels::{RadioMark, radio_items};
 use moon_core::config::{paths, storage as storage_cfg};
 use trades_cleanup::TapeCount;
 pub(crate) use trades_cleanup::startup as trades_cleanup_startup;
+pub(crate) use trades_cleanup::weights as tape_weights;
 
 /// The strategy database's head and history counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

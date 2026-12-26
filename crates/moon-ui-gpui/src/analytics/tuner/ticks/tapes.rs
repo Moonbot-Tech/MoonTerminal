@@ -22,6 +22,8 @@
 //! | the figures' card, the chosen ticker with its chart | [`figures`], [`pane`] |
 //! | the inks of "now", V1 and the real trades | [`inks`] |
 //! | the page with its chart large | [`big`] |
+//! | the page with its sets unfolded: their weights, the cleaning, cutting one by conditions | [`manage`] |
+//! | the conditions tapes are cut by, as fields | [`conditions`] |
 //! | the library: installing, loading, updating it | [`library`] |
 //!
 //! The parameters, V1, the ranges, the ticks, the search's settings and its answer, and the write
@@ -31,7 +33,9 @@
 
 mod big;
 mod card;
+mod conditions;
 mod count;
+pub(crate) mod download;
 mod facts;
 mod figures;
 mod files;
@@ -41,6 +45,7 @@ mod hours;
 pub(in crate::analytics::tuner) mod inks;
 pub(crate) mod library;
 mod load;
+mod manage;
 mod pane;
 mod pick;
 mod rows;

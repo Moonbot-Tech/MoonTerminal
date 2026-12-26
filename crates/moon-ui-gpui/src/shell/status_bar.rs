@@ -470,6 +470,21 @@ impl Shell {
                 .gap_after(status_gap),
             );
         }
+        if let Some((bar, opener)) = self.backend.read(cx).tape_bar.entry() {
+            let mut item = MoonStatusItem::new(match compact {
+                true => format!("↓{}", bar.short),
+                false => bar.text,
+            })
+            .id("tape-download")
+            .color(if bar.is_halted { p.red } else { p.amber })
+            .tooltip(bar.tooltip)
+            .gap_after(status_gap);
+            if let Some(open) = opener {
+                item = item.on_click(move |_, window, cx| open(window, cx));
+            }
+            items.push(MoonStatusItem::separator().gap_after(status_gap));
+            items.push(item);
+        }
         items.extend([
             MoonStatusItem::separator().gap_after(status_gap),
             MoonStatusItem::new(if compact { license_value } else { license_text })

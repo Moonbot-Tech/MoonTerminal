@@ -59,6 +59,10 @@ assets.order_dialog.size: tr
 assets.wallet.kind.futures: tr pt vi
 assets.wallet.kind.quarterly: tr pt vi
 assets.wallet.kind.spot: es tr pt vi
+backtest_download.coins.top: es pt vi
+backtest_download.exchange: es
+backtest_download.tab.jobs: pt
+backtest_download.tab.jobs_n: pt
 badges.col.color: es
 chart.candles.frame_candles: pt
 chart.candles.frame_trades: es
@@ -698,3 +702,6 @@ telegram.station.section_linux: ru es uk tr pt vi zh
 analytics.strat.mode_backtest: es tr pt vi
 # Demo is the native word in these languages too, the one Moonbot names its demo account with.
 local_core.name_demo: es tr pt vi
+# "min" is the abbreviation of the minute in Spanish and Portuguese too.
+backtest_conditions.minutes: es pt
+backtest_conditions.shortest_unit: es pt

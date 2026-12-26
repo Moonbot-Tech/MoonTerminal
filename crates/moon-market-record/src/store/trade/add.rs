@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use moon_tape_model::coverage::Coverage;
 use moon_tape_model::tape::Tick;
 
-use super::{MAINTENANCE_TIMEOUT, Op, StoredSpan, TradeCache, codec, filed, insert_span};
+use super::{Op, StoredSpan, TradeCache, codec, filed, insert_span, waited};
 use crate::store::tiles::TileSource;
 
 /// What a stretch added to the file.
@@ -56,6 +56,11 @@ pub(super) struct Job {
 }
 
 impl Job {
+    /// The market and the outer bounds of what it files.
+    pub(super) fn stretch(&self) -> Option<(&str, &str, (i64, i64))> {
+        Some((&self.exchange, &self.market, self.covered.hull()?))
+    }
+
     /// File the parts of the stretch that are not held, all of them or none, and answer.
     pub(super) fn serve(self, conn: &rusqlite::Connection, held: &mut i64, limit: Option<i64>) {
         let filed = self.file(conn, limit.map(|limit| limit.saturating_sub(*held)));
@@ -139,7 +144,7 @@ impl TradeCache {
             reply,
         };
         self.tx.send(Op::Add(job)).map_err(|_| AddError::Gone)?;
-        (answer.recv_timeout(MAINTENANCE_TIMEOUT)).unwrap_or(Err(AddError::Gone))
+        waited(&answer).unwrap_or(Err(AddError::Gone))
     }
 
     /// How many packed bytes the file takes before older tapes would have to go; `None` when the
@@ -147,7 +152,7 @@ impl TradeCache {
     pub fn room(&self) -> Option<i64> {
         let (reply, room) = mpsc::channel();
         self.tx.send(Op::Room { reply }).ok()?;
-        room.recv_timeout(MAINTENANCE_TIMEOUT).ok()
+        waited(&room).ok()
     }
 
     /// The bounds of the stored rows a stretch touches, ascending, waiting for the writer behind
@@ -160,7 +165,7 @@ impl TradeCache {
         to_ms: i64,
     ) -> Option<Vec<(i64, i64)>> {
         let rows = self.held_spans_start(exchange, market, from_ms, to_ms);
-        rows.recv_timeout(MAINTENANCE_TIMEOUT).ok()?.ok()
+        waited(&rows).ok()?.ok()
     }
 
     /// Where a stretch is held: [`Self::held_rows`] joined.
@@ -186,7 +191,7 @@ impl TradeCache {
             reply,
         };
         self.tx.send(read).ok()?;
-        let raw = raw.recv_timeout(MAINTENANCE_TIMEOUT).ok()?.ok()?;
+        let raw = waited(&raw).ok()?.ok()?;
         Some(self.decode_read(raw, exchange, market))
     }
 }

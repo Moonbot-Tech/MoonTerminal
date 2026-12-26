@@ -274,6 +274,7 @@ pub(crate) enum ToolWindow {
     Report,
     CoreCommands,
     ConnectWizard { zoom: f32 },
+    TapeDownload { zoom: f32 },
 }
 
 impl ToolWindow {
@@ -286,6 +287,7 @@ impl ToolWindow {
             Self::ProfitMonitor => (1440.0, 1080.0),
             Self::CoreCommands => (1200.0, 960.0),
             Self::ConnectWizard { zoom } => (1200.0 * zoom, 960.0 * zoom),
+            Self::TapeDownload { zoom } => (840.0 * zoom, 640.0 * zoom),
         }
     }
 

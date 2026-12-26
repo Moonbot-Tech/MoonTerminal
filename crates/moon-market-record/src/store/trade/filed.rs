@@ -41,7 +41,7 @@ pub fn station_filing_revision() -> u64 {
     LAST_STATION.load(Ordering::Acquire)
 }
 
-/// Prints that were let go: the bounds of a row the file no longer has.
+/// Prints that were let go: the bounds of a row the file no longer has, or of a part cut off one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Gone {
     pub exchange: String,
@@ -55,18 +55,18 @@ pub struct Gone {
 pub struct LetGo {
     /// [`cleanings`] as of this answer, to ask with the next time.
     pub now: u64,
-    /// The rows that went; `None` when it is not known row by row, after a cleaning of the whole file
-    /// or too many evictions, and only the file itself can tell.
+    /// The rows that went; `None` when it is not known row by row, after too many of them, and only
+    /// the file itself can tell.
     pub rows: Option<Vec<Gone>>,
 }
 
-/// How many evicted rows are remembered: a page that asks once a second misses none.
-const REMEMBERED: usize = 4096;
+/// How many rows that went are remembered: a page that asks once a second misses none.
+pub(super) const REMEMBERED: usize = 4096;
 
 /// The rows let go, each with the count it was told under.
 #[derive(Default)]
 struct Goings {
-    /// The last cleaning that was not told row by row, or the last row forgotten.
+    /// The last row forgotten.
     untold: u64,
     rows: VecDeque<(u64, Gone)>,
 }
@@ -93,14 +93,7 @@ pub fn let_go_since(since: u64) -> LetGo {
     }
 }
 
-/// A cleaning let prints go, and it is committed.
-pub(super) fn note_cleaned() {
-    let mut goings = GOINGS.lock().unwrap_or_else(PoisonError::into_inner);
-    goings.untold = LET_GO.fetch_add(1, Ordering::Release) + 1;
-    goings.rows.clear();
-}
-
-/// These rows were evicted, and it is committed.
+/// These rows were evicted, dropped or cut by a cleaning, and it is committed.
 pub(super) fn note_gone(rows: Vec<Gone>) {
     if rows.is_empty() {
         return;
