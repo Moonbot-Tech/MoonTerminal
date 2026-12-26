@@ -187,6 +187,13 @@ pub fn decrypt_config(data: &[u8]) -> Result<Vec<u8>, AccessError> {
     }
 }
 
+/// Warn before adding another machine to a full file. The header here is
+/// only a prompt hint. The unlock path still verifies the complete file.
+pub fn machine_list_full(data: &[u8]) -> bool {
+    matches!(format::parse(data), Ok(Parsed::V1 { header, .. })
+        if header.machine_slot_count() >= slots::MAX_MACHINE_SLOTS)
+}
+
 /// Open `data` with the encryption password, then add THIS machine as a slot.
 ///
 /// Adding the machine slot is the whole point of the password: it is asked once per machine, not

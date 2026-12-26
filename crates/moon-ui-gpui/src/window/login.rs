@@ -49,6 +49,7 @@ const POLL_MS: u64 = 40;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum LoginStep {
     FilePassword,
+    ConfirmReplacement,
     LaunchPassword,
     Locked,
 }
@@ -58,6 +59,7 @@ impl LoginStep {
     fn subtitle(self) -> &'static str {
         match self {
             LoginStep::FilePassword => "login.file_subtitle",
+            LoginStep::ConfirmReplacement => "login.replace_machine",
             LoginStep::LaunchPassword => "login.launch_subtitle",
             LoginStep::Locked => "login.locked_subtitle",
         }
@@ -83,6 +85,7 @@ type LoginDone = Box<dyn FnOnce(LoginOutcome, &mut App)>;
 
 /// Result of one verification attempt, sent back from the worker.
 enum Attempt {
+    ConfirmReplacement,
     Accepted,
     Rejected,
     /// The backend itself failed (keyring, damaged file); the message is already localized.
@@ -206,6 +209,10 @@ impl LoginView {
             Ok(attempt) => {
                 self.pending = None;
                 match attempt {
+                    Attempt::ConfirmReplacement => {
+                        self.step = LoginStep::ConfirmReplacement;
+                        cx.notify();
+                    }
                     Attempt::Accepted => self.finish(LoginOutcome::Unlocked, cx),
                     Attempt::Rejected => {
                         self.attempts += 1;
@@ -353,7 +360,7 @@ fn verify(step: LoginStep, password: &str) -> Attempt {
                 Attempt::Rejected
             }
         }
-        LoginStep::FilePassword => {
+        LoginStep::FilePassword | LoginStep::ConfirmReplacement => {
             let bytes = match std::fs::read(paths::servers_path()) {
                 Ok(bytes) => bytes,
                 Err(e) => {
@@ -361,6 +368,9 @@ fn verify(step: LoginStep, password: &str) -> Attempt {
                     return Attempt::Failed("login.err.backend");
                 }
             };
+            if step == LoginStep::FilePassword && crypto::machine_list_full(&bytes) {
+                return Attempt::ConfirmReplacement;
+            }
             match crypto::unlock_with_password(&bytes, password) {
                 Ok(_) => Attempt::Accepted,
                 Err(crypto::AccessError::WrongPassword) => Attempt::Rejected,
