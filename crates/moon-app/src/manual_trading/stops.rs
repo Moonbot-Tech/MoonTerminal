@@ -175,7 +175,7 @@ impl ManualEdit<'_> {
                 // from the wire, the strategy, or ClientSettings — and the strategy is exactly the
                 // source this exists to override.
                 fixed: stop_on && level.is_some(),
-                price: level.unwrap_or(0.0),
+                level: level.unwrap_or(0.0),
             }),
             ..Default::default()
         };

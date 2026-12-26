@@ -147,8 +147,8 @@ pub struct OrderRow {
     /// Whether SL uses a fixed price from wire field `sl_fixed`; `false` selects global or
     /// percentage mode.
     pub sl_fixed: bool,
-    /// Whether TS uses a fixed price from wire field `trailing_fixed`.
-    pub ts_fixed: bool,
+    /// Signed per-order trailing percentage. None uses the general trailing setting.
+    pub ts_fixed_pct: Option<f64>,
     /// Whether VStop uses a fixed level from wire field `vstop_fixed`.
     pub vstop_fixed: bool,
     /// Raw VStop level from the wire: a price when `vstop_fixed`, otherwise a percentage.
@@ -228,7 +228,7 @@ pub struct OrderRow {
     pub filled: bool,
     /// Stop-loss absolute price.
     pub stop_loss: Option<f64>,
-    /// Trailing-stop absolute price, estimated from the entry price in percentage mode.
+    /// Trailing trigger price when known. The live order has no peak, so only fixtures supply it.
     pub trailing: Option<f64>,
     /// Take-profit absolute price.
     pub take_profit: Option<f64>,

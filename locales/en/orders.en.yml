@@ -74,6 +74,7 @@ orders.edit.sell_price: "Sell price"
 orders.edit.current: "Current: %{p}"
 orders.edit.stops: "Stops"
 orders.edit.fixed: "Fixed"
+orders.edit.invalid_ts: "Enter a nonzero trailing percentage, e.g. -3%."
 orders.edit.vol_lt: "Vol <"
 
 # Move rows opened on Main to the top (two mutually exclusive checkboxes plus off).

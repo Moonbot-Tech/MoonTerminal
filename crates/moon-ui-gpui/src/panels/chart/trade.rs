@@ -1349,7 +1349,7 @@ impl ChartPanel {
         // - Buy/Sell replaces that order leg through `move_order`. The core performs cancel-and-new;
         //   a new crossing Sell limit in the order book executes at market. This avoids leaving the
         //   reserve-limit orphan that a separate `DoSellOrder` path would create.
-        // - Stop/Trailing/TakeProfit uses `move_order_stop_price` with an absolute price.
+        // - Stop/TakeProfit uses `move_order_stop_price` with an absolute price.
         let workspace_group = self.workspace_group.clone();
         // An entry that filled under the drag is not moved, and its line springs back. Until its row
         // says so, MoonProto skips the move by the grabbed leg.
@@ -1399,12 +1399,6 @@ impl ChartPanel {
                     OrderLinePriceKind::StopLoss,
                     price,
                 ),
-                LineKind::Trailing => b.session.move_order_stop_price(
-                    drag.core,
-                    drag.uid,
-                    OrderLinePriceKind::Trailing,
-                    price,
-                ),
                 LineKind::TakeProfit => b.session.move_order_stop_price(
                     drag.core,
                     drag.uid,
@@ -1412,7 +1406,8 @@ impl ChartPanel {
                     price,
                 ),
 
-                _ => b.session.move_order(drag.core, drag.order, price),
+                LineKind::Buy | LineKind::Sell => b.session.move_order(drag.core, drag.order, price),
+                _ => return false,
             };
             match result {
                 Ok(()) => {

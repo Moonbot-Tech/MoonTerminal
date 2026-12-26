@@ -470,8 +470,6 @@ pub enum OrderStopKind {
 pub enum OrderLinePriceKind {
     /// Stop loss (`SL`) at a fixed price.
     StopLoss,
-    /// Trailing stop (`TS`) at a fixed price.
-    Trailing,
     /// Take profit at an absolute price.
     TakeProfit,
 }
@@ -481,11 +479,10 @@ pub enum OrderLinePriceKind {
 pub struct StopGroupEdit {
     /// Target state: whether the stop is enabled.
     pub on: bool,
-    /// `true` uses `price` as a fixed absolute price; `false` uses the global or percentage mode
-    /// with a level from the wire, strategy, or `ClientSettings` default.
+    /// Use a per-order level instead of the general setting.
     pub fixed: bool,
-    /// Absolute fixed-stop price, used when `fixed` is set.
-    pub price: f64,
+    /// Fixed SL is an absolute price, fixed TS a signed drop in percent.
+    pub level: f64,
 }
 
 /// Take-profit edit from the order editor.
@@ -780,10 +777,8 @@ pub enum CoreCmd {
     },
     /// Move an order's stop or take-profit line by dragging it on the chart. A stop-loss of an open
     /// position goes out alone and is confirmed (`orders().set_stop_loss`, MoonBot 7.73 N11+); see
-    /// `feed::trade::stop_move`. Everything else — trailing, take profit, an entry not filled yet,
-    /// an older core — is written from the retained order snapshot: SL/TS become a fixed price or
-    /// take profit an absolute one, the other stops are preserved, and the whole set goes out
-    /// through `orders().update_stops`.
+    /// `feed::trade::stop_move`. Other SL and take-profit moves set an absolute price in the
+    /// retained stop set and go through `orders().update_stops`. Trailing has no price handle.
     MoveOrderStopPrice {
         uid: u64,
         kind: OrderLinePriceKind,

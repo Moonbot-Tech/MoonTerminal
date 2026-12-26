@@ -459,3 +459,22 @@ fn coin_wide_immunity_takes_the_placed_orders_of_that_market() {
     assert_eq!(placed_orders(orders.into_iter(), "BTCUSDT"), [1, 2]);
     assert!(placed_orders(orders.into_iter(), "SOLUSDT").is_empty());
 }
+
+/// A zero placeholder for general trailing must supersede a previously remembered fixed drop.
+#[test]
+fn trailing_toggle_restores_fixed_until_global_is_selected() {
+    let core = 930_174;
+    let uid = 56;
+    let kind = OrderStopKind::Trailing;
+    let restore = |wire_on, force| {
+        resolve_stop_group(
+            core, uid, kind, force, wire_on, false, 0.0, 0.0, false, None, None,
+        )
+    };
+    remember_stop_params(core, uid, kind, true, -3.0, 0.2);
+    assert_eq!(restore(false, Some(true)), Some((true, true, -3.0, 0.2)));
+    assert_eq!(restore(true, None), Some((true, false, 0.0, 0.0)));
+    remember_stop_params(core, uid, kind, false, 0.0, 0.0);
+    assert_eq!(restore(false, Some(true)), Some((true, false, 0.0, 0.0)));
+    forget_stop_core(core);
+}

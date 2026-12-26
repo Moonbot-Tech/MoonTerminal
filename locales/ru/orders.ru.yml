@@ -74,6 +74,7 @@ orders.edit.sell_price: "Цена SELL"
 orders.edit.current: "Текущая: %{p}"
 orders.edit.stops: "Стопы"
 orders.edit.fixed: "Fixed"
+orders.edit.invalid_ts: "Укажите ненулевой процент трейлинга, например -3%."
 orders.edit.vol_lt: "Vol <"
 
 # Move rows opened on Main to the top (two mutually exclusive checkboxes plus off).

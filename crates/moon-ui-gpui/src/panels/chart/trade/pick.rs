@@ -75,8 +75,8 @@ pub(super) enum OrderHitMode {
 impl OrderHitMode {
     /// Which line kinds this mode scans, in ranking order.
     ///
-    /// Drag Buy/Sell through `move_order` and SL/Trailing/TakeProfit through absolute
-    /// `move_order_stop_price` updates. VStop and pending-condition lines have no price
+    /// Drag Buy/Sell through `move_order` and SL/TakeProfit through absolute
+    /// `move_order_stop_price` updates. Trailing, VStop and pending-condition lines have no price
     /// level set by dragging and are therefore excluded.
     pub(super) fn kinds(self) -> &'static [LineKind] {
         match self {
@@ -84,7 +84,6 @@ impl OrderHitMode {
                 LineKind::Buy,
                 LineKind::Sell,
                 LineKind::Stop,
-                LineKind::Trailing,
                 LineKind::TakeProfit,
             ],
             Self::Drag { cross_only: true } => &[LineKind::Buy],
