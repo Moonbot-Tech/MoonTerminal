@@ -135,7 +135,7 @@ impl Backend {
                 let reason = if muted_by_quiet {
                     "quiet mode, no bypass matched"
                 } else {
-                    "среди них нет is_alert/SoundAlert"
+                    "no sound selected by is_alert/SoundAlert"
                 };
                 moon_core::detect_diag::line(&format!(
                     "[sound] core={} silent: {} new detects, {reason}",
