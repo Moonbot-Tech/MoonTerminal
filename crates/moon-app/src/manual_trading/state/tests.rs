@@ -245,6 +245,44 @@ fn the_active_core_routes_a_write_to_its_own_generation() {
     assert_eq!(own(&host.config), 123.0);
 }
 
+#[test]
+fn a_wizard_core_cannot_edit_an_unassigned_draft_row_with_the_same_runtime_id() {
+    use moon_core::feed::ClientSettingsEdit;
+    let mut host = Host::new(true, true);
+    let mut other = server(false);
+    other.uid = 0;
+    other.name = "Unsaved".into();
+    host.preview.as_mut().unwrap().servers.insert(0, other);
+    let mut edit = host.edit();
+    edit.set_order_size_value(GROUP, Some(CORE), 0, 125.5);
+    edit.edit_group_exit(GROUP, Some(CORE), ClientSettingsEdit::StopLossPct(-3.));
+    edit.edit_group_exit(GROUP, Some(CORE), ClientSettingsEdit::ScalpTakeProfit(0.56));
+    edit.set_strat_slot_strategy(CORE, 0, "Strategy".into());
+    edit.set_default_alert_strategy(CORE, 51);
+    edit.set_manual_strat(CORE, true, 0);
+    let mut saved = host.preview.take().unwrap();
+    saved.persistence_snapshot().unwrap();
+    let rows: Vec<_> = saved
+        .servers
+        .iter()
+        .map(|row| toml::from_str::<ServerConfig>(&toml::to_string(row).unwrap()).unwrap())
+        .collect();
+    assert_ne!(rows[0].uid, CORE);
+    assert!(rows[0].trade.is_none());
+    assert!(rows[0].manual_strategy.is_none());
+    assert!(rows[0].strat_slots.is_none());
+    assert_eq!(rows[0].default_alert_strategy, 0);
+    let own = &rows[1];
+    assert_eq!(own.uid, CORE);
+    assert_eq!(own.default_alert_strategy, 51);
+    let trade = own.trade.as_ref().unwrap();
+    assert_eq!(trade.order_sizes_usd[0], 125.5);
+    assert_eq!(trade.exit.stop_loss_pct, -3.);
+    assert_eq!(trade.exit.take_profit_pct, 0.56);
+    assert_eq!(own.strat_slots.as_ref().unwrap()[0].strategy, "Strategy");
+    assert!(own.manual_strategy.as_ref().unwrap().on);
+}
+
 /// Re-selecting the strategy already stored writes nothing and schedules no save.
 ///
 /// Mutation: drop the equality guard in `set_manual_strat` and a held quick-select hotkey buys a

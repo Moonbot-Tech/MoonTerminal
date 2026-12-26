@@ -66,6 +66,11 @@ impl ManualEdit<'_> {
         });
     }
 
+    /// Keep the default for new alerts through an open Settings window's Save.
+    pub fn set_default_alert_strategy(&mut self, core: CoreId, strategy: u64) {
+        self.update_server(core, |server| server.default_alert_strategy = strategy);
+    }
+
     /// Apply one mutation to `core`'s server row in BOTH the live config and an open Settings
     /// preview — the server-row twin of [`Self::update_group_trade`], and the one place that
     /// mirroring is written for them.
@@ -77,16 +82,16 @@ impl ManualEdit<'_> {
         core: CoreId,
         update: impl Fn(&mut moon_core::config::ServerConfig),
     ) {
-        for servers in [
-            Some(&mut self.config.servers),
-            self.preview.as_mut().map(|preview| &mut preview.servers),
-        ]
-        .into_iter()
-        .flatten()
+        let Some(live) = self.config.servers.iter_mut().find(|s| s.id == core) else {
+            return;
+        };
+        update(live);
+        // An unsaved row may have the same provisional id as a newly connected core.
+        if live.uid != 0
+            && let Some(draft) = self.preview.as_mut()
+            && let Some(row) = draft.servers.iter_mut().find(|s| s.uid == live.uid)
         {
-            if let Some(server) = servers.iter_mut().find(|s| s.id == core) {
-                update(server);
-            }
+            update(row);
         }
         *self.config_dirty = true;
     }

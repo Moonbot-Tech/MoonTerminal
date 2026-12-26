@@ -222,11 +222,9 @@ impl Backend {
     /// Sets the core's default Alerts-strategy ID. A changed value marks the configuration for the
     /// coordination loop's routine save; an unknown core or unchanged value is ignored.
     pub(crate) fn set_alert_def_strategy(&mut self, core: CoreId, strategy_id: u64) {
-        if let Some(s) = self.config.servers.iter_mut().find(|s| s.id == core)
-            && s.default_alert_strategy != strategy_id
-        {
-            s.default_alert_strategy = strategy_id;
-            self.config_dirty = true;
+        if self.alert_def_strategy(core) != strategy_id {
+            self.manual_mut()
+                .set_default_alert_strategy(core, strategy_id);
         }
     }
 
