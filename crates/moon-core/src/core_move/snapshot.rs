@@ -65,12 +65,9 @@ pub fn download(
 ) -> anyhow::Result<CoreSnapshot> {
     let temp = std::env::temp_dir();
     remove_stale(&temp);
+    let file = download_target(&temp)?;
     let client = super::strategies::connect(cfg, timeout)?;
     let exchange = reported_exchange(&client);
-    // One name per process, so two moves on one machine never share a file. The library creates
-    // the file itself and refuses one that exists.
-    let file = TempFile(temp.join(format!("{TEMP_PREFIX}{}.zip", std::process::id())));
-    let _ = std::fs::remove_file(&file.0);
     let result = fetch(&client, &file.0, received);
     // The library holds the file open until its runtime thread ends; a removal before that only
     // marks it, so `file` is dropped after the thread has exited and the copy is gone on return.
@@ -127,6 +124,17 @@ fn reported_exchange(client: &MoonClient) -> Option<String> {
         .and_then(|state| state.server_info().exchange_name.clone())
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty())
+}
+
+/// The SDK creates the target. A parallel move must never unlink it.
+fn download_target(temp: &Path) -> anyhow::Result<TempFile> {
+    let mut bytes = [0; 8];
+    getrandom::getrandom(&mut bytes)?;
+    let nonce = u64::from_le_bytes(bytes);
+    Ok(TempFile(temp.join(format!(
+        "{TEMP_PREFIX}{}-{nonce:016x}.zip",
+        std::process::id()
+    ))))
 }
 
 /// Remove targets a killed run (Ctrl+C, a crash) left behind: its cleanup never ran, and the

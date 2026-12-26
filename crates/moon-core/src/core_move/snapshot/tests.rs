@@ -177,3 +177,14 @@ fn a_transfer_failure_is_marked_and_carries_no_zip_pointer() {
     let other = anyhow::anyhow!("connect: timed out").context("take the settings snapshot");
     assert!(!is_transfer_failure(&other));
 }
+
+#[test]
+fn overlapping_moves_own_separate_downloads() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = download_target(dir.path()).unwrap();
+    std::fs::write(&first.0, b"first").unwrap();
+    let second = download_target(dir.path()).unwrap();
+    std::fs::write(&second.0, b"second").unwrap();
+    drop(second);
+    assert_eq!(std::fs::read(&first.0).unwrap(), b"first");
+}
