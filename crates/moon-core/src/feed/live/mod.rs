@@ -2595,7 +2595,7 @@ pub(super) fn run(
             &events,
             &client,
             |ev| matches!(ev, &Event::KernelHealth(_)),
-            |state| Some(sys_status_from_proto(state.kernel_health(), now_ms_i64())),
+            |state| sys_status_from_proto(state.kernel_health(), now_ms_i64()),
         );
         if let Some(sys) = sys_status {
             if tx.send(FeedMsg::SysStatus(sys)).is_err() {

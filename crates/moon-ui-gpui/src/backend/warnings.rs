@@ -58,7 +58,7 @@ impl Backend {
                         id: session.id,
                         ip: core.endpoint.map(|endpoint| endpoint.address),
                         status: core.status.clone(),
-                        sys: core.sys,
+                        sys: core.live_sys(),
                         // Aged to NOW, exactly as the panel classifies it: judging the raw stored
                         // count here would let a key expire unnoticed on a core that went down, and
                         // would disagree with the number the operator is reading. An unanswered

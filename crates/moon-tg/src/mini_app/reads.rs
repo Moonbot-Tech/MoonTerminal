@@ -625,7 +625,7 @@ pub(super) fn mini_cores(host: &dyn TgHost, chat_id: i64) -> Result<CoresDto, Mi
                 );
                 (
                     core.status.clone(),
-                    core.sys,
+                    core.live_sys(),
                     core_list_fault(core),
                     reading,
                     coins,

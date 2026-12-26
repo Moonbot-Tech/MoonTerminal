@@ -192,9 +192,10 @@ fn startup_status_maps_local_port_and_physical_packet_fields() {
 fn zero_round_trip_is_not_a_measurement() {
     let h = moonproto::state::KernelHealth {
         core_round_trip_ms: Some(0),
+        extreme_memory_mode: Some(false),
         ..Default::default()
     };
-    assert_eq!(sys_status_from_proto(h, 0).round_trip_ms, None);
+    assert_eq!(sys_status_from_proto(h, 0).unwrap().round_trip_ms, None);
 
     let mut proto = moonproto::StartupStatus::default();
     proto.round_trip_ms = Some(0);
@@ -226,7 +227,7 @@ fn kernel_health_maps_each_field_by_scope() {
         extreme_memory_mode: Some(true),
         ..Default::default()
     };
-    let sys = sys_status_from_proto(h, 1_780_000_000_000);
+    let sys = sys_status_from_proto(h, 1_780_000_000_000).unwrap();
     // The Compact badge on every core list reads this one field.
     assert_eq!(sys.extreme_memory_mode, Some(true));
     assert!(sys.is_compact());
@@ -240,6 +241,27 @@ fn kernel_health_maps_each_field_by_scope() {
     assert_eq!(sys.updated_ms, 1_780_000_000_000);
 }
 
+#[test]
+fn kernel_health_token_change_is_not_a_ping() {
+    let mut h = moonproto::state::KernelHealth {
+        extreme_memory_mode: Some(true),
+        system_cpu_percent: 93,
+        core_round_trip_ms: Some(400),
+        ..Default::default()
+    };
+    assert!(sys_status_from_proto(h, 1000).unwrap().is_compact());
+    // A reconnect publishes a reset health snapshot with the old measurements.
+    h.extreme_memory_mode = None;
+    assert!(sys_status_from_proto(h, 2000).is_none());
+    h.extreme_memory_mode = Some(false);
+    h.system_cpu_percent = 15;
+    h.core_round_trip_ms = Some(50);
+    let sys = sys_status_from_proto(h, 3000).unwrap();
+    assert_eq!(sys.system_cpu_percent, Some(15));
+    assert_eq!(sys.round_trip_ms, Some(50));
+    assert!(!sys.is_compact());
+}
+
 /// Memory / CPU-count Options stay `None` until the lower-rate profile arrives —
 /// the converter must not fabricate a value on a CPU-only ping.
 #[test]
@@ -247,13 +269,13 @@ fn kernel_health_preserves_absent_memory() {
     let h = moonproto::state::KernelHealth {
         process_cpu_percent: 5,
         system_cpu_percent: 9,
+        extreme_memory_mode: Some(false),
         used_memory_mb: None,
         free_physical_memory_mb: None,
         logical_cpu_count: None,
         ..Default::default()
     };
-    let sys = sys_status_from_proto(h, 42);
-    // No Ping has said Compact, so no surface may mark the core.
+    let sys = sys_status_from_proto(h, 42).unwrap();
     assert!(!sys.is_compact());
     assert_eq!(sys.process_cpu_percent, Some(5));
     assert_eq!(sys.system_cpu_percent, Some(9));

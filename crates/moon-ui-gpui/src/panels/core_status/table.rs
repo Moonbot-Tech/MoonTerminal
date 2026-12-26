@@ -1036,9 +1036,8 @@ fn section_aggregate_line(summary: &str, not_connected: usize, p: MoonPalette, c
 /// the cell draws. The em dash is distinct from the ASCII `"-"` the formatters use for a value
 /// that has not arrived yet.
 ///
-/// Numeric keys are the telemetry columns: both pings, both CPUs, both memories, the CPU count,
-/// the API quota, startup and the clock offset. Name, server, status, build and the API key are
-/// not numeric.
+/// Only live health values need the Ready gate. Key lifetime and reported API quota
+/// are retained across a reconnect, and startup can progress before Ready.
 ///
 /// Args:
 ///     row: The core snapshot.
@@ -1047,7 +1046,9 @@ fn section_aggregate_line(summary: &str, not_connected: usize, p: MoonPalette, c
 /// Returns:
 ///     The cell text. An unknown key is empty.
 pub(super) fn cell_text_for(row: &CoreStatusRow, key: &str) -> String {
-    if is_offline(row) && is_numeric_key(key) {
+    if (row.status != moon_core::feed::ConnStatus::Ready && is_numeric_key(key))
+        || (is_offline(row) && matches!(key, "startup" | "tz_off"))
+    {
         return "—".to_string();
     }
     let sys = &row.sys;
@@ -1080,16 +1081,7 @@ fn is_offline(row: &CoreStatusRow) -> bool {
 fn is_numeric_key(key: &str) -> bool {
     matches!(
         key,
-        "ping"
-            | "ping_exch"
-            | "cpu_proc"
-            | "cpu_sys"
-            | "mem_used"
-            | "free_phys"
-            | "cpus"
-            | "api_quota"
-            | "startup"
-            | "tz_off"
+        "ping" | "ping_exch" | "cpu_proc" | "cpu_sys" | "mem_used" | "free_phys" | "cpus"
     )
 }
 

@@ -5,6 +5,19 @@ use crate::feed::AccountWallet;
 use crate::session::balances::{AccountReading, BalanceFigures, ReportedWallet};
 
 impl CoreData {
+    /// Health counters are observations of this connection. Compact mode is
+    /// configuration and remains meaningful while the link is reconnecting.
+    pub fn live_sys(&self) -> crate::feed::CoreSysStatus {
+        if self.status == ConnStatus::Ready && !self.sys_stale {
+            self.sys
+        } else {
+            crate::feed::CoreSysStatus {
+                extreme_memory_mode: self.sys.extreme_memory_mode,
+                ..Default::default()
+            }
+        }
+    }
+
     /// Best available trust classification for this core's `assets.global` USD figures.
     ///
     /// `Unpriced` outranks `Stale`: an unpriced figure has no number to show at all, so its

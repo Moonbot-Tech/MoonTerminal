@@ -636,6 +636,10 @@ impl CoreWarnEngine {
 
         for sample in samples {
             if sample.sys.updated_ms == 0 {
+                if let Some(track) = self.track.get_mut(&sample.id) {
+                    track.cpu = Default::default();
+                    track.mem.clear();
+                }
                 continue;
             }
             self.accumulate(sample, now_sec);

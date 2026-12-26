@@ -914,3 +914,33 @@ fn the_quota_episode_records_its_lowest_count() {
 
     assert_eq!(engine.open_episodes()[0].peak, 1_200);
 }
+
+#[test]
+fn missing_health_immediately_releases_old_cpu_and_memory() {
+    let mut engine = CoreWarnEngine::default();
+    for tick in 1..=12 {
+        engine.tick(
+            &[
+                sample(1, IP, Some(95), Some(100 * tick)),
+                sample(2, IP, Some(20), Some(100)),
+            ],
+            i64::from(tick) * 1000,
+        );
+    }
+    assert!(engine.server_cpu_warn(IP.into()));
+    let mut down = sample_conn(1, IP, ConnStatus::Stage("reconnecting…".into()));
+    down.sys = CoreSysStatus::default();
+    let result = engine.tick(&[down, sample(2, IP, Some(20), Some(100))], 13000);
+    assert!(!engine.server_cpu_warn(IP.into()));
+    assert_eq!(engine.avg_cpu(1), (None, None));
+    assert!(!engine.core_mem_warn(1));
+    assert_eq!(
+        result
+            .rings
+            .iter()
+            .find(|r| matches!(r.subject, RingSubject::Server(_)))
+            .unwrap()
+            .cpu,
+        20
+    );
+}

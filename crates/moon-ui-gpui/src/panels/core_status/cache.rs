@@ -531,7 +531,7 @@ impl CoreStatusView {
             let api_expiry = core.and_then(|core| core.api_expiry);
             let fault = core.and_then(|core| core.fault.clone());
             let (status, mut sys, startup) = core
-                .map(|c| (c.status.clone(), c.sys, c.startup))
+                .map(|c| (c.status.clone(), c.live_sys(), c.startup))
                 .unwrap_or((
                     ConnStatus::Disconnected,
                     CoreSysStatus::default(),
@@ -541,7 +541,11 @@ impl CoreStatusView {
             // separate `time_offset_rev` consumer: the next tick always picks up a fresh adoption.
             let time_offset = core.map(|c| c.time_offset).unwrap_or_default();
             // Smooth the displayed CPU with the engine's rolling average (computed backend-side).
-            let (proc, system) = b.warn.avg_cpu(id);
+            let (proc, system) = if sys.updated_ms != 0 {
+                b.warn.avg_cpu(id)
+            } else {
+                (None, None)
+            };
             if let Some(proc) = proc {
                 sys.process_cpu_percent = Some(proc);
             }

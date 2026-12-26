@@ -641,6 +641,8 @@ pub struct CoreData {
     /// Advances when typed `KernelHealth` metric values or the decoded endpoint change, gating
     /// Core Status without repainting for receipt-time-only updates.
     pub sys_rev: u64,
+    /// Cleared only by a health sample from the current connection.
+    sys_stale: bool,
     /// Advances only when the core's confirmed-diagnostics projection actually differs.
     ///
     /// The gate earns its keep here rather than being ceremony: the core republishes its complete
@@ -940,6 +942,7 @@ impl CoreData {
             report_traces_rev: 0,
             report_traces_epoch: 0,
             sys_rev: 0,
+            sys_stale: false,
             problems: crate::feed::CoreProblems::default(),
             folders: crate::feed::CoreFolders::default(),
             telegram: None,
@@ -1477,6 +1480,7 @@ impl CoreData {
                 // same asymmetric latch covers the core-config and client-settings projections.
                 if !matches!(s, ConnStatus::Ready) {
                     self.assets_stale = true;
+                    self.sys_stale = true;
                     self.core_config_stale = true;
                     self.client_settings_stale = true;
                 }
@@ -1979,7 +1983,8 @@ impl CoreData {
                 // Keep every timestamp: server aggregation selects the freshest core sample.
                 // Metric identity excludes that timestamp; the warning sampler owns periodic
                 // presentation, so a health ping does not wake unrelated backend observers.
-                let metrics_changed = !self.sys.metrics_eq(&sys);
+                let metrics_changed = self.sys_stale || !self.sys.metrics_eq(&sys);
+                self.sys_stale = false;
                 self.sys = sys;
                 if metrics_changed {
                     self.sys_rev = self.sys_rev.wrapping_add(1);

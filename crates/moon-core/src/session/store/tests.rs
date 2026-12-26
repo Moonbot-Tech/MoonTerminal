@@ -12,6 +12,38 @@ use moon_core_settings::{
     CoreConfigEditRow, CoreConfigRejection, FieldMask,
 };
 
+#[test]
+fn live_health_waits_for_a_new_ping_but_keeps_compact() {
+    let mut data = CoreData::new();
+    data.apply(FeedMsg::Status(ConnStatus::Ready));
+    let old = CoreSysStatus {
+        extreme_memory_mode: Some(true),
+        round_trip_ms: Some(500),
+        used_memory_mb: Some(900),
+        system_cpu_percent: Some(95),
+        ..Default::default()
+    };
+    data.apply(FeedMsg::SysStatus(old));
+    assert_eq!(data.live_sys(), old);
+    for status in [ConnStatus::Stage("reconnecting…".into()), ConnStatus::Ready] {
+        data.apply(FeedMsg::Status(status));
+        assert_eq!(
+            data.live_sys(),
+            CoreSysStatus {
+                extreme_memory_mode: Some(true),
+                ..Default::default()
+            }
+        );
+        assert_eq!(data.sys, old);
+    }
+    data.apply(FeedMsg::SysStatus(CoreSysStatus {
+        system_cpu_percent: Some(20),
+        ..Default::default()
+    }));
+    assert_eq!(data.live_sys().system_cpu_percent, Some(20));
+    assert!(data.live_sys().is_compact());
+}
+
 /// Dropping the shared bump, or bumping unchanged messages, must invalidate this fleet cache test.
 #[test]
 fn time_offset_epoch_bumps_only_on_changed_offset() {
