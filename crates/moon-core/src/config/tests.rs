@@ -585,3 +585,29 @@ fn foreign_working_directory_toml_is_not_a_profile() {
         assert!(!super::paths::servers_path().exists());
     });
 }
+
+#[test]
+fn starting_over_without_servers_keeps_the_profile() {
+    in_test_profile(|| {
+        let text = r#"
+            version = 18
+            language = "vi"
+            ui_scale = 1.25
+            next_uid = 42
+            [[core_groups]]
+            name = "desk"
+            cores = [3, 7, 9]
+        "#;
+        std::fs::write(super::paths::settings_path(), text).unwrap();
+        for _ in 0..2 {
+            let cfg = AppConfig::load(None, false).unwrap();
+            assert!(cfg.servers.is_empty() && !cfg.newcomer_exit_pending);
+            assert_eq!(cfg.language, super::Language::Vi);
+            assert_eq!(cfg.ui_scale, 1.25);
+            assert_eq!(cfg.next_uid.get(), 42);
+            assert_eq!(cfg.core_groups[0].cores, [3, 7, 9]);
+            super::store::write_settings(&cfg.split_files().1).unwrap();
+        }
+        assert!(!super::paths::servers_path().exists());
+    });
+}

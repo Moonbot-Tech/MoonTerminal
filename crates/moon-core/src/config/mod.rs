@@ -513,14 +513,21 @@ impl AppConfig {
         let (meta, meta_load) = store::read_settings();
         let settings_unreadable = !meta_load.permits_overwrite();
 
-        if paths::servers_path().exists() {
-            let sf = store::read_servers()?;
+        // Starting over at login removes only the connections. Load every
+        // surviving preference without creating a new encrypted file here.
+        let has_servers = paths::servers_path().exists();
+        if has_servers || meta_load == toml_io::ConfigLoad::Present {
+            let sf = if has_servers {
+                store::read_servers()?
+            } else {
+                schema::ServersFile::default()
+            };
             // Capture this BEFORE `merge` consumes `meta`, avoiding an extra `Merged` field for a
             // value already known here.
             let schema_upgrade = meta.version < schema::SCHEMA_VERSION;
             // Snapshot BEFORE any write on this path: the save below replaces both files by atomic
             // rename, after which the pre-migration bytes cannot be recovered.
-            if schema_upgrade && backups_allowed {
+            if has_servers && schema_upgrade && backups_allowed {
                 backup::backup_before_schema_migration();
             }
             let merged = reconcile::merge(sf, meta, uid_floor);
@@ -585,7 +592,10 @@ impl AppConfig {
             // slots without changing any setting — an upgrade from the pre-slot format, or this
             // machine recording its own slot. Nothing else would ask for that write, and until it
             // happens the work is repeated on every launch.
-            if merged.dirty || backup::pair_write_pending() || crypto::access_state().needs_rewrite
+            if has_servers
+                && (merged.dirty
+                    || backup::pair_write_pending()
+                    || crypto::access_state().needs_rewrite)
             {
                 if cfg.settings_unreadable {
                     log::error!(
@@ -600,7 +610,7 @@ impl AppConfig {
         }
 
         // One-time migration from legacy formats; save() writes the new files.
-        if paths::legacy_enc_path().exists() {
+        if meta_load == toml_io::ConfigLoad::Absent && paths::legacy_enc_path().exists() {
             let mut cfg = migrate::from_legacy_enc(uid_floor)?;
             cfg.theme = theme;
             cfg.orders = orders;
