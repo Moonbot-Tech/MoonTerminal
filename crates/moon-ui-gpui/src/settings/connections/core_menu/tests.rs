@@ -46,7 +46,8 @@ fn installed_forms_keep_exact_order_and_guards() {
                         id,
                         label_key,
                         action: MenuCmd::Run(cmd),
-                        enabled: hint.is_none() && (index < 7 || form == MenuForm::Managed),
+                        enabled: hint.is_none()
+                            && (form != MenuForm::NoWrapper || (2..7).contains(&index)),
                         hint_key: hint,
                         accent: false,
                     },

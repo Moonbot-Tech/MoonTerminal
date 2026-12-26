@@ -13,26 +13,17 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Option<Page> {
             .push(Button::new("core_cmds.error.add_login", Action::AddLogin).primary());
         return Some(page);
     }
+    if view.form == MenuForm::NoWrapper && view.cmd.requires_mb() {
+        let mut page = Page::new(Kind::NoWrapper, title(view.cmd));
+        page.body = vec![
+            Block::Text(t!("core_cmds.error.no_mb").to_string()),
+            Block::Text(t!("core_cmds.error.no_mb_more").to_string()),
+        ];
+        return Some(page);
+    }
     let error = match phase(facts, view) {
         CmdPhase::Failed(_) if matches!(view.confirm, Some(Confirm::Service(_))) => None,
         CmdPhase::Failed(error) => Some(error),
-        _ if view.form == MenuForm::NoWrapper
-            && matches!(
-                view.cmd,
-                Cmd::SwitchExchange
-                    | Cmd::ApiKeys
-                    | Cmd::ConnectionKey
-                    | Cmd::MoonProtoAddress
-                    | Cmd::UpdateCore
-            ) =>
-        {
-            let mut page = Page::new(Kind::NoWrapper, title(view.cmd));
-            page.body = vec![
-                Block::Text(t!("core_cmds.error.no_mb").to_string()),
-                Block::Text(t!("core_cmds.error.no_mb_more").to_string()),
-            ];
-            return Some(page);
-        }
         _ => None,
     }?;
     let mut page = Page::new(Kind::Failed, title(view.cmd));

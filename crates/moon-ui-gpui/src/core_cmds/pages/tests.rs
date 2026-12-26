@@ -182,19 +182,20 @@ fn commands_and_failure_phases_select_the_expected_pages() {
                 .iter()
                 .any(|b| b.primary && b.action == Action::Run)
         );
-        facts.phases.insert(cmd, CmdPhase::Idle);
         state.form = MenuForm::NoWrapper;
-        let settings = matches!(
+        let needs_wrapper = matches!(
             cmd,
-            Cmd::SwitchExchange
+            Cmd::Status
+                | Cmd::RetryLogin
+                | Cmd::SwitchExchange
                 | Cmd::ApiKeys
                 | Cmd::ConnectionKey
                 | Cmd::MoonProtoAddress
                 | Cmd::UpdateCore
         );
         let page = build(&facts, &state);
-        // A core without its wrapper explains itself on the settings pages and only there.
-        assert_eq!(page.kind == Kind::NoWrapper, settings, "{cmd:?}");
+        assert_eq!(page.kind == Kind::NoWrapper, needs_wrapper, "{cmd:?}");
+        facts.phases.insert(cmd, CmdPhase::Idle);
         state.form = MenuForm::NoLogin;
         let page = build(&facts, &state);
         assert_eq!(page.kind, Kind::NoLogin);

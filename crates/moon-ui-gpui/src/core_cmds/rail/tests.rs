@@ -19,9 +19,11 @@ fn wrapper_and_service_state_gate_commands() {
         for cmd in settings {
             assert!(!available(form, None, cmd));
         }
+        for cmd in [Cmd::Status, Cmd::RetryLogin] {
+            assert_eq!(available(form, None, cmd), form == MenuForm::Checking);
+            assert!(available(MenuForm::Managed, None, cmd));
+        }
         for cmd in [
-            Cmd::Status,
-            Cmd::RetryLogin,
             Cmd::Log,
             Cmd::Restart,
             Cmd::Stop,
