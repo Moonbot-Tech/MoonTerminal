@@ -54,6 +54,7 @@ impl Render for SettingsView {
         self.captions_sync(cx);
         // A finished station job clears the secrets typed for it: its inputs need the window.
         self.server_bot_sync(window, cx);
+        self.nav_counts.station_diverging = self.station_diverging_count(cx);
         // "Save and close" waiting on the station closes or stays on its answer.
         self.close_after_station_sync(window, cx);
         // The bot menu trees take a new button order before they render.

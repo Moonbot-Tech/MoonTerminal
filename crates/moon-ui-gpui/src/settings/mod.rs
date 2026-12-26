@@ -428,7 +428,7 @@ pub struct SettingsView {
     nav_pick: Entity<MoonSelectState<Tab>>,
     /// Captions the picker was last filled with, so it is refilled only when one changes.
     nav_pick_labels: Vec<String>,
-    /// Numbers beside page names, recomputed only when [`Self::last_sig`] moves.
+    /// Draft counts follow [`Self::last_sig`]. The station count follows the rendered comparison.
     nav_counts: nav::NavCounts,
     /// Pages whose config fields differ from the saved config; empty while the draft is clean.
     dirty_pages: TabSet,
@@ -902,18 +902,10 @@ impl SettingsView {
             let mut changed = false;
             if sig != this.last_sig || dirty != this.draft_dirty {
                 if sig != this.last_sig {
-                    let diverging = this.nav_counts.station_diverging;
                     this.nav_counts = nav_counts(b);
-                    this.nav_counts.station_diverging = diverging;
                 }
                 this.last_sig = sig;
                 this.draft_dirty = dirty;
-                changed = true;
-            }
-            // The station's count moves with the station's answers, not with the draft.
-            let diverging = this.station_diverging_count(cx);
-            if diverging != this.nav_counts.station_diverging {
-                this.nav_counts.station_diverging = diverging;
                 changed = true;
             }
             // Per-page dirt is hashed only while the draft is dirty at all, and then on every
