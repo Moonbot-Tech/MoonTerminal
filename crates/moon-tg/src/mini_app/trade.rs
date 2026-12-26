@@ -193,7 +193,11 @@ fn run(host: &mut dyn TgHost, chat: i64, command: &ChartTradeDto) -> CommandResu
         ChartTradeDto::CancelBuys { core, market } => {
             control::chart_cancel_buys(host, chat, *core, market)
         }
-        ChartTradeDto::Join { core, market } => control::chart_join(host, chat, *core, market),
+        ChartTradeDto::Join {
+            core,
+            market,
+            short,
+        } => control::chart_join(host, chat, *core, market, *short),
         ChartTradeDto::Split { core, market } => control::chart_split(host, chat, *core, market),
         ChartTradeDto::Leverage {
             core,

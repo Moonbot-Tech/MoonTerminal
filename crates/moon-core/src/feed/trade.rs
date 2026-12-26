@@ -712,23 +712,15 @@ pub(super) fn sells_to_zone(
     market: String,
     min_price: f64,
     max_price: f64,
-    short: bool,
 ) {
-    // The side comes from the market's own position, exactly as `join_sells` above takes it: a zone
-    // drawn on a short's chart addresses that short's exits, not a long's that happens to share the
-    // market. moonproto's PriceZone candidate check ignores the side, but the wire carries it and
-    // the core reads it.
-    let side = if short {
-        PositionFilter::Short
-    } else {
-        PositionFilter::Long
-    };
+    // The gesture names a band, not a side. Let the core choose using its current
+    // price and live exits, even when both sides of a hedge are open.
     report(
         server_id,
-        format!("sells to zone {market} {min_price:.8}..{max_price:.8} short={short}"),
+        format!("sells to zone {market} {min_price:.8}..{max_price:.8}"),
         client.trade().move_all_sells(
             market,
-            MoveAllSellsParams::price_zone(min_price, max_price, side),
+            MoveAllSellsParams::price_zone(min_price, max_price, PositionFilter::Both),
         ),
     );
 }

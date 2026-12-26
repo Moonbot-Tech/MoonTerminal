@@ -10,3 +10,4 @@ errors.order_rules: "Ordem de %{market} não enviada. Faltam as regras de tamanh
 errors.order_rate: "Ordem de %{market} não enviada. Falta a taxa de conversão para USD."
 errors.order_minimum: "Ordem de %{market} não enviada. %{usd} USD está abaixo do mínimo de %{minimum} USD."
 errors.order_strategy: "Ordem de %{market} não enviada. Estratégia manual %{name} indisponível."
+errors.join_side: "%{market}: para unir, são necessárias duas vendas elegíveis em apenas um lado."

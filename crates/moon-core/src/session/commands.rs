@@ -1071,14 +1071,7 @@ impl SessionManager {
     /// wire always carries min then max. A degenerate zone — one price, a non-finite or
     /// non-positive bound, or an empty market — sends nothing: the core would spread every sell
     /// onto a single level, which no drag of a rectangle can have meant.
-    pub fn sells_to_zone(
-        &self,
-        core: CoreId,
-        market: String,
-        a: f64,
-        b: f64,
-        short: bool,
-    ) -> Result<()> {
+    pub fn sells_to_zone(&self, core: CoreId, market: String, a: f64, b: f64) -> Result<()> {
         let (min_price, max_price) = if a <= b { (a, b) } else { (b, a) };
         if market.is_empty()
             || !(min_price.is_finite() && max_price.is_finite())
@@ -1093,7 +1086,6 @@ impl SessionManager {
                 market,
                 min_price,
                 max_price,
-                short,
             },
             "sells to zone",
         )

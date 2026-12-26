@@ -1114,3 +1114,39 @@ fn stops_wait_for_their_own_dispatch_and_exclude_intervening_orders() {
     assert_eq!(kept.before_uids, [7, 8].into_iter().collect());
     assert_eq!(kept.submitted(), Ok(sent));
 }
+
+/// An opposing entry and snapshot order never select the exit side.
+#[test]
+fn join_needs_one_side_with_a_pair() {
+    use super::selectors::join_side;
+    let exit = |uid, short| OrderRow {
+        is_short: short,
+        status: "SellSet".into(),
+        ..resting_buy(uid, "BTCUSDT")
+    };
+    let mut rows = vec![
+        OrderRow {
+            is_short: true,
+            ..resting_buy(1, "BTCUSDT")
+        },
+        exit(2, false),
+    ];
+    let side = |rows: &[OrderRow]| join_side(rows, "BTCUSDT");
+    assert_eq!(side(&rows), None);
+    rows.push(exit(3, false));
+    for _ in 0..2 {
+        assert_eq!(side(&rows), Some(false));
+        rows.reverse();
+    }
+    rows.push(exit(4, true));
+    assert_eq!(side(&rows), Some(false));
+    rows.push(exit(5, true));
+    assert_eq!(side(&rows), None);
+    rows[1].emulator = true;
+    assert_eq!(side(&rows), Some(true));
+    rows[1].emulator = false;
+    rows[1].job_is_done = true;
+    assert_eq!(side(&rows), Some(true));
+    rows[3].immune_for_clicks = true;
+    assert_eq!(side(&rows), None);
+}

@@ -962,15 +962,18 @@ pub(crate) fn chart_cancel_buys(
     Ok(())
 }
 
-/// The terminal's Join on one market: its sells joined, on the side the terminal reads for it.
+/// Never redirect a tap to the other leg if the displayed position has since closed.
 pub(crate) fn chart_join(
     host: &mut dyn TgHost,
     chat: i64,
     core: CoreId,
     market: &str,
+    short: bool,
 ) -> Result<(), TradeError> {
     trading_core(host, chat, core)?;
-    let short = position_short(host, core, market);
+    if manual_view(host).join_side(core, market) != Some(short) {
+        return Err(TradeError::Rule(TradeRefusalDto::NoSuchLine));
+    }
     host.session()
         .join_sells(core, market.to_string(), short)
         .map_err(|_| Refusal::Unavailable)?;

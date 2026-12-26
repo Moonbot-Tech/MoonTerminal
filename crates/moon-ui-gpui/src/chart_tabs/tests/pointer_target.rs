@@ -287,9 +287,16 @@ impl Stand {
         for action in MARKET_KEYS {
             let (aimed, said) = self.press(action, HotkeyPress::POINTER);
             assert_eq!(aimed, [key(chart)], "{action:?}");
-            if action == HotkeyAction::PanicSellOne {
+            if action == HotkeyAction::JoinSells {
+                // The synthetic market has no pair of eligible exits.
+                let refusal = rust_i18n::t!("errors.join_side", market = chart.1).to_string();
+                assert_eq!(said, [refusal]);
+            } else if action == HotkeyAction::PanicSellOne {
                 // The synthetic core has no live command channel.
-                assert_eq!(said, [rust_i18n::t!("core_expert.svc_not_sent").to_string()]);
+                assert_eq!(
+                    said,
+                    [rust_i18n::t!("core_expert.svc_not_sent").to_string()]
+                );
             } else {
                 assert_eq!(said, Vec::<String>::new(), "{action:?}");
             }

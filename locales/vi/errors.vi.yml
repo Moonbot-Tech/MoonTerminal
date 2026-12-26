@@ -10,3 +10,4 @@ errors.order_rules: "Chưa gửi lệnh %{market}. Chưa có quy tắc khối l�
 errors.order_rate: "Chưa gửi lệnh %{market}. Thiếu tỷ giá quy đổi USD."
 errors.order_minimum: "Chưa gửi lệnh %{market}. %{usd} USD thấp hơn mức tối thiểu %{minimum} USD."
 errors.order_strategy: "Chưa gửi lệnh %{market}. Chiến lược thủ công %{name} không khả dụng."
+errors.join_side: "%{market}: cần hai lệnh bán phù hợp ở đúng một phía để gộp."

@@ -10,3 +10,4 @@ errors.order_rules: "%{market} order not sent. Market size rules are unavailable
 errors.order_rate: "%{market} order not sent. No USD conversion rate."
 errors.order_minimum: "%{market} order not sent. %{usd} USD is below the minimum of %{minimum} USD."
 errors.order_strategy: "%{market} order not sent. Manual strategy %{name} is unavailable."
+errors.join_side: "%{market}: Join needs two eligible sells on exactly one side."

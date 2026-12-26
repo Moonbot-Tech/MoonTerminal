@@ -977,13 +977,11 @@ pub enum CoreCmd {
         hedge_short: bool,
     },
     /// Spread a market's sell orders across a price zone — Moonbot's "sells to rectangle".
-    /// The core performs the spreading; this live action carries only the market, the two prices
-    /// already ordered low to high, and the position side whose exits are addressed.
+    /// The core chooses the side from the market and the band's ordered prices.
     SellsToZone {
         market: String,
         min_price: f64,
         max_price: f64,
-        short: bool,
     },
     /// Start or restart the core runtime from the core-settings popup through moonproto
     /// `settings().restart_now()`. It starts the market runtime, leaves passive mode, and starts

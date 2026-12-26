@@ -422,6 +422,17 @@ fn a_both_sides_row_takes_the_side_that_holds_its_leg() {
         );
     }
 
+    // A pair of long exits may be joined, but a Buy-only gesture must keep its own side.
+    let two_entries = [
+        leg_order("BTCUSDT", OrderWorkerStatus::BuySet, true, false),
+        leg_order("BTCUSDT", OrderWorkerStatus::BuySet, false, false),
+        leg_order("BTCUSDT", OrderWorkerStatus::SellSet, false, false),
+        leg_order("BTCUSDT", OrderWorkerStatus::SellSet, false, false),
+    ];
+    let legs = MovableLegs::of(two_entries.iter().copied(), "BTCUSDT");
+    assert_eq!(legs.side_for(moves[1], true), Some(MoveSide::Short));
+    assert_eq!(legs.side_for(moves[0], true), Some(MoveSide::Long));
+
     let take_on_both = [
         leg_order("BTCUSDT", OrderWorkerStatus::SellSet, false, false),
         leg_order("BTCUSDT", OrderWorkerStatus::SellSet, true, false),

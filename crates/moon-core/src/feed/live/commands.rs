@@ -1219,9 +1219,8 @@ pub(super) fn drain_commands(
                 market,
                 min_price,
                 max_price,
-                short,
             }) => {
-                trade::sells_to_zone(client, server.id, market, min_price, max_price, short);
+                trade::sells_to_zone(client, server.id, market, min_price, max_price);
             }
             Ok(CoreCmd::EditClientSettings(edit)) => {
                 client_settings_sequence.enqueue_edit(edit);

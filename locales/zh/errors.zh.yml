@@ -10,3 +10,4 @@ errors.order_rules: "未发送 %{market} 订单。该市场的下单量规则不
 errors.order_rate: "未发送 %{market} 订单。缺少美元汇率。"
 errors.order_minimum: "未发送 %{market} 订单。%{usd} USD 低于最低金额 %{minimum} USD。"
 errors.order_strategy: "未发送 %{market} 订单。手动策略 %{name} 不可用。"
+errors.join_side: "%{market}：只有一侧存在至少两个可合并的卖单时才能合并。"

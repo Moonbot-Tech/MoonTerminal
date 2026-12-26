@@ -1427,7 +1427,13 @@ pub fn apply(
         },
         A::JoinSells => match target {
             Some((core, market)) => {
-                let short = b.market_position_short(core, &market);
+                let Some(short) = b.manual().join_side(core, &market) else {
+                    warn_in_active_window(
+                        bcx,
+                        rust_i18n::t!("errors.join_side", market = market).to_string(),
+                    );
+                    return true;
+                };
                 if let Err(error) = b.session.join_sells(core, market, short) {
                     log::warn!("hotkey join sells failed: {error}");
                 }
@@ -1778,13 +1784,11 @@ pub(crate) fn warn_in_active_window(cx: &mut App, text: String) {
 ///
 /// `a` and `z` are the band's two prices in the order they were drawn or stored; ordering them is
 /// [`moon_core::session::Session::sells_to_zone`]'s job. ONE command goes out, carrying only the
-/// market, the side and the two prices: the core selects the sells and does the spreading, and the
-/// moved orders come back through the ordinary order stream.
+/// market and the two prices. The core selects one side and spreads its exits. The moved orders
+/// come back through the ordinary order stream.
 ///
 /// Shared by both ways to name a band — a band drawn in Ctrl+S mode, whose figure is never
-/// stored, and the right-click entry on a Zone or Rect that is. Every refusal below is logged rather than
-/// reported: nothing upstream can act on the difference, and the band is gone from the screen by
-/// the time this runs.
+/// stored, and the right-click entry on a Zone or Rect that is.
 pub(crate) fn sells_to_zone(b: &mut Backend, core: CoreId, market: &str, a: f64, z: f64) {
     // Refuse a band no thinner than one price STEP of this market — the authoritative number, not a
     // constant picked here: below it every sell rounds onto the same level, which is the opposite of
@@ -1803,15 +1807,11 @@ pub(crate) fn sells_to_zone(b: &mut Backend, core: CoreId, market: &str, a: f64,
         );
         return;
     }
-    let short = b.market_position_short(core, market);
     // Logged AFTER the send, so the line means "this left the terminal" rather than "this was about
     // to": in a mode that draws band after band, an overstating log is the only record anyone has.
-    match b
-        .session
-        .sells_to_zone(core, market.to_string(), a, z, short)
-    {
+    match b.session.sells_to_zone(core, market.to_string(), a, z) {
         Ok(()) => log::info!(
-            "sells to zone: core={} market={market} zone={:.8}..{:.8} short={short}",
+            "sells to zone: core={} market={market} zone={:.8}..{:.8}",
             moon_core::feed::core_label(core),
             a.min(z),
             a.max(z),

@@ -10,3 +10,4 @@ errors.order_rules: "Ордер %{market} не надіслано. Невідо�
 errors.order_rate: "Ордер %{market} не надіслано. Немає курсу для перерахунку в USD."
 errors.order_minimum: "Ордер %{market} не надіслано. Розмір %{usd} USD менший за мінімум %{minimum} USD."
 errors.order_strategy: "Ордер %{market} не надіслано. Ручна стратегія «%{name}» недоступна."
+errors.join_side: "%{market}: для об’єднання потрібні два доступні продажі лише з одного боку."
