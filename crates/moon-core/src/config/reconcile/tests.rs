@@ -888,3 +888,15 @@ fn a_pending_newcomer_exit_is_ignored_once_cores_exist() {
     .expect("servers file must parse");
     assert!(!merge(servers, pending(), None).newcomer_exit_pending);
 }
+
+#[test]
+fn only_explicit_pre_uid_settings_remap_chart_owners() {
+    for (version, remap) in [(0, false), (10, true), (11, false), (SCHEMA_VERSION, false)] {
+        let settings = SettingsFile {
+            version,
+            ..Default::default()
+        };
+        let merged = merge(ServersFile::default(), settings, None);
+        assert_eq!(merged.chart_core_remap_needed, remap);
+    }
+}
