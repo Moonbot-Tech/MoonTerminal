@@ -185,7 +185,7 @@ impl RowBuffer {
     /// Parses `fresh`, merges it in, evicts past `cap`, and extends the visible list.
     ///
     /// Args:
-    ///     fresh: Unseen lines, ordered oldest first.
+    ///     fresh: Unseen lines, possibly grouped by core.
     ///     cap: Rows to keep; the oldest above it are dropped.
     ///     f: Current filter terms.
     ///
@@ -200,6 +200,9 @@ impl RowBuffer {
         if fresh.is_empty() {
             return self.evict(cap);
         }
+        // Aggregate feeds append one core at a time. Rank the whole batch
+        // before trimming so the cap applies to time, not to core order.
+        fresh.sort_by(|a, b| a.ts.cmp(&b.ts));
         if fresh.len() > cap {
             // Parsing rows the cap would immediately evict is pure waste. Reachable after a hidden
             // tab is reopened onto a busy aggregate.
@@ -211,15 +214,10 @@ impl RowBuffer {
         // Counted here rather than at the call site: this is the one place a line is turned into a
         // row, so the number cannot drift from the work it measures.
         crate::diag::bump_by(&crate::diag::LOG_LINES_PARSED, fresh.len() as u64);
-        let mut parsed: Vec<LineView> = fresh
+        let parsed: Vec<LineView> = fresh
             .iter()
             .map(|line| LineView::parse(line, &self.known, &self.zone))
             .collect();
-        // The buffer's sortedness is this type's invariant, so it is established here rather than
-        // trusted from the caller: a source whose lines are not perfectly ordered — two feed threads
-        // racing into one ring, a core's clock stepping back mid-batch — would otherwise leave the
-        // buffer permanently unsorted, and every later splice would compound it.
-        parsed.sort_by(|a, b| a.ts.cmp(&b.ts));
         let at = self.splice(parsed);
         // Everything before the insertion point kept its index and its verdict; from there on the
         // visible list is rebuilt, so `keep` is the first position that can have changed.

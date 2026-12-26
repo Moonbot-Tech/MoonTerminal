@@ -344,3 +344,35 @@ fn changing_zone_reformats_rows_already_in_the_buffer() {
         "04:26:50.123"
     );
 }
+
+#[test]
+fn reopening_an_aggregate_keeps_the_newest_lines_across_cores() {
+    use super::super::{PAUSED_CAP, VIEW_LIMIT};
+    let lines = || {
+        [1, 0]
+            .into_iter()
+            .flat_map(|offset| {
+                (0..3000).map(move |i| {
+                    let stamp = 2 * i + offset;
+                    line(
+                        &format!("{stamp:04}"),
+                        if i == 2999 {
+                            if offset == 1 { "error A" } else { "error B" }
+                        } else {
+                            "trade"
+                        },
+                    )
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    for cap in [VIEW_LIMIT, PAUSED_CAP] {
+        let mut buf = RowBuffer::default();
+        buf.ingest(lines(), cap, ERRORS);
+        assert_eq!(buf.total(), cap.min(6000));
+        assert_eq!(shown(&buf), ["error B", "error A"]);
+        buf.ingest(Vec::new(), VIEW_LIMIT, ALL);
+        buf.refilter(ALL);
+        assert_eq!(buf.at(0).unwrap().ts, "1000");
+    }
+}
