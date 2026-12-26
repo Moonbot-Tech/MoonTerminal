@@ -538,3 +538,46 @@ fn market_entry_needs_the_touch_and_tolerates_a_missing_last() {
         None
     );
 }
+
+#[test]
+fn manual_strategy_hotkey_wakes_the_toolbar_only_for_a_resolved_slot() {
+    use crate::test_support::fixtures;
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::manual_strategy_hotkey_wakes_the_toolbar_only_for_a_resolved_slot"
+        ),
+        1,
+        |backend, cx| {
+            backend.update(cx, |b, bcx| {
+                let group = b.config.servers[0].group.clone();
+                let mut row = fixtures::strategy_row(0);
+                row.kind_ordinal = moon_app::manual_trading::MANUAL_STRATEGY_KIND;
+                b.set_strat_slot_strategy(1, 0, row.name.clone());
+                b.session.store_mut().ensure(1);
+                b.session.store_mut().core_mut(1).unwrap().strategies = vec![row];
+                let before = b.order_size_rev;
+                assert!(super::apply(
+                    super::HotkeyAction::ManualStrategy(0),
+                    b,
+                    bcx,
+                    &group,
+                    None,
+                    Some(1)
+                ));
+                assert_eq!(b.manual().manual_strat_active(1), Some(1));
+                assert_ne!(b.order_size_rev, before);
+                let current = b.order_size_rev;
+                assert!(!super::apply(
+                    super::HotkeyAction::ManualStrategy(1),
+                    b,
+                    bcx,
+                    &group,
+                    None,
+                    Some(1)
+                ));
+                assert_eq!(b.order_size_rev, current);
+            })
+        },
+    );
+}
