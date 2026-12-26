@@ -625,9 +625,9 @@ fn locate_finds_stopped_hand_installed_core() {
     assert!(!calls.contains("show --type=service --all"));
 }
 
-/// A matching MoonProto INI port confirms a stopped candidate; a conflicting one excludes it.
+/// An unrelated INI entry cannot identify or exclude a stopped service.
 #[test]
-fn locate_reads_stopped_core_port_from_ini() {
+fn locate_never_infers_a_stopped_core_port_from_ini() {
     let Some(sandbox) = Sandbox::new() else {
         return;
     };
@@ -644,12 +644,12 @@ fn locate_reads_stopped_core_port_from_ini() {
     assert_ok(&output);
     assert_eq!(
         stdout(&output),
-        format!("LOCATE_CANDIDATE=UNIT_01.service|{dir_text}|0|1\n")
+        format!("LOCATE_CANDIDATE=UNIT_01.service|{dir_text}|0|0\n")
     );
     sandbox.answer_at(&dir.join("MoonBot.ini"), "MoonProtoPort=4402\n");
     let other = sandbox.run(&["locate", "3302"]);
     assert_ok(&other);
-    assert_eq!(stdout(&other), "LOCATE_NONE=1\n");
+    assert_eq!(stdout(&other), stdout(&output));
 }
 
 /// A marker for another port must not make that stopped core a candidate for this port.

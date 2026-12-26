@@ -177,7 +177,7 @@ log_instance() {
     fi
 }
 
-# Print one stopped candidate whose executable exists and whose INI or marker confirms the port when known.
+# Print one stopped candidate whose executable exists and whose marker confirms the port when known.
 print_stopped_candidate() {
     requested=$1
     candidate_unit=$2
@@ -215,8 +215,6 @@ print_stopped_candidate() {
     candidate_port=''
     if test -f "$candidate/$marker"; then
         candidate_port=$(head -n 1 "$candidate/$marker")
-    elif test -f "$candidate/MoonBot.ini"; then
-        candidate_port=$(sed -n 's/^[[:space:]]*[Mm]oon[Pp]roto[Pp]ort[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$candidate/MoonBot.ini" | head -n 1)
     fi
     if test -n "$candidate_port"; then
         test "$candidate_port" = "$requested" || return 1
@@ -1478,6 +1476,7 @@ service)
             ours=1
         fi
     fi
+    test -z "${3:-}" || test "$3" = "$unit" || { echo "The core service changed" >&2; exit 1; }
     systemctl "$action" -- "$unit" >/dev/null 2>&1 || service_failed
     case $action in
     start|restart)

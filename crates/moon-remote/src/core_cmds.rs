@@ -29,26 +29,39 @@ const LOG_DAY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600)
 
 /// Resolve the instance directory and service unit that own `port` on the server.
 pub fn locate(conn: &Conn, privilege: &Privilege, port: u16) -> anyhow::Result<LocateResult> {
-    let port = port.to_string();
-    let out = privilege.run(conn, &command("locate", &[&port]), &[], STEP_TIMEOUT)?;
-    Ok(locate_reply(&out.stdout_text()))
+    let out = privilege.run(
+        conn,
+        &command("locate", &[&port.to_string()]),
+        &[],
+        STEP_TIMEOUT,
+    )?;
+    Ok(locate_reply(&out.stdout_text(), port, |dir| {
+        let key = moonproto_key(conn, privilege, dir).ok()?;
+        Some(moon_core::core_move::key_packet::ConnectionPacket::parse(&key)?.port)
+    }))
 }
 
-/// Promote a lone stopped candidate only when its requested port was confirmed on the server.
-fn locate_reply(text: &str) -> LocateResult {
-    match parse_locate(text) {
-        LocateResult::Candidates(mut candidates)
-            if candidates.len() == 1 && candidates[0].port_known =>
-        {
-            let candidate = candidates.remove(0);
-            LocateResult::Found(Located {
-                ours: false,
-                active: Some(false),
-                ..candidate
-            })
+/// Only a wrapper-equipped core can safely answer while stopped. Older
+/// executables may treat an unknown argument as an ordinary start.
+fn locate_reply(
+    text: &str,
+    port: u16,
+    mut configured: impl FnMut(&str) -> Option<u16>,
+) -> LocateResult {
+    let result = parse_locate(text);
+    let LocateResult::Candidates(mut candidates) = result else {
+        return result;
+    };
+    for item in &mut candidates {
+        if !item.port_known && item.has_mb {
+            item.port_known = configured(&item.dir) == Some(port);
         }
-        result => result,
     }
+    let mut matches = candidates.iter().filter(|candidate| candidate.port_known);
+    if let (Some(found), None) = (matches.next(), matches.next()) {
+        return LocateResult::Found(found.clone());
+    }
+    LocateResult::Candidates(candidates)
 }
 
 /// Resolve `port` and read its service state, uptime and current memory use.
