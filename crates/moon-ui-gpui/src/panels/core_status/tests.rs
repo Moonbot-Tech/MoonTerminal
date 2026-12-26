@@ -266,3 +266,8 @@ fn a_filtered_server_keeps_its_fleet_number() {
         super::ordering::server_display_name([10, 0, 0, 3].into(), 3, &names)
     );
 }
+
+#[test]
+fn cyrillic_server_names_compare_by_numeric_suffix_regardless_of_case() {
+    assert!(natural_cmp("сервер 2", "Сервер 10").is_lt());
+}

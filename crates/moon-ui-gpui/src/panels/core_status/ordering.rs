@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use moon_core::feed::ConnStatus;
 use moon_core::session::CoreId;
+pub(super) use moon_core::session::core_order::natural_cmp;
 use moon_core::venue::{Brand, CoreVenue};
 use rust_i18n::t;
 
@@ -255,60 +256,6 @@ fn status_ord(s: &ConnStatus) -> u64 {
         ConnStatus::Disconnected => 2,
         ConnStatus::Failed(_) => 3,
     }
-}
-
-/// Compare two names in natural order: digit runs compare as numbers, everything else
-/// case-insensitively. So `Server 2` sorts before `Server 10`, and `F1` before `Server 1`.
-///
-/// Args:
-///     a: First name.
-///     b: Second name.
-///
-/// Returns:
-///     The natural ordering of the two names.
-pub(super) fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let mut a = a.chars().peekable();
-    let mut b = b.chars().peekable();
-    loop {
-        match (a.peek().copied(), b.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(ca), Some(cb)) if ca.is_ascii_digit() && cb.is_ascii_digit() => {
-                // Compare digit runs numerically without parsing: strip leading zeros, then longer
-                // run wins, then lexically.
-                let da = take_digits(&mut a);
-                let db = take_digits(&mut b);
-                let na = da.trim_start_matches('0');
-                let nb = db.trim_start_matches('0');
-                match na.len().cmp(&nb.len()).then_with(|| na.cmp(nb)) {
-                    Ordering::Equal => {}
-                    ord => return ord,
-                }
-            }
-            (Some(ca), Some(cb)) => match ca.to_ascii_lowercase().cmp(&cb.to_ascii_lowercase()) {
-                Ordering::Equal => {
-                    a.next();
-                    b.next();
-                }
-                ord => return ord,
-            },
-        }
-    }
-}
-
-/// Consume and return a run of consecutive ASCII digits from a peekable char iterator.
-fn take_digits<I: Iterator<Item = char>>(it: &mut std::iter::Peekable<I>) -> String {
-    let mut digits = String::new();
-    while let Some(&c) = it.peek() {
-        if c.is_ascii_digit() {
-            digits.push(c);
-            it.next();
-        } else {
-            break;
-        }
-    }
-    digits
 }
 
 /// Compare two flat rows on one column key for header-click sorting.
