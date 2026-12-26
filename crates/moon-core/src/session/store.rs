@@ -487,6 +487,8 @@ pub struct CoreData {
     /// catch-up after a reconnect, and a replacement feed starts its own, which overwrites this.
     /// Readers show it only for a ready core. No revision counter — see [`FeedMsg::ReportSync`].
     pub report_sync: Option<crate::feed::ReportSyncProgress>,
+    /// Only a completed catch-up on this connection permits unattended report transfer.
+    pub report_caught_up: bool,
     /// Why the LAST connection attempt ended, typed, or `None` while nothing has gone wrong.
     ///
     /// It deliberately has NO revision counter of its own. Every consumer is already invalidated
@@ -891,6 +893,7 @@ impl CoreData {
             sys: crate::feed::CoreSysStatus::default(),
             startup: crate::feed::CoreStartupStatus::default(),
             report_sync: None,
+            report_caught_up: false,
             fault: None,
             endpoint: None,
             news: NewsSnapshot::default(),
@@ -1511,6 +1514,7 @@ impl CoreData {
                     // highest-blast-radius line in the whole feature.
                     if matches!(self.status, ConnStatus::Ready) {
                         self.conn_epoch = self.conn_epoch.wrapping_add(1);
+                        self.report_caught_up = false;
                     }
                     self.strategy_runtime_origin = None;
                     self.strategy_snapshot_origin = None;
@@ -1879,6 +1883,7 @@ impl CoreData {
             }
             FeedMsg::RunStateForgotten | FeedMsg::CoreProcessRestarted => {
                 if matches!(msg, FeedMsg::CoreProcessRestarted) {
+                    self.report_caught_up = false;
                     self.operation_incarnation = NEXT_INCARNATION.fetch_add(1, Ordering::Relaxed);
                 }
                 self.strategy_runtime_origin = None;
@@ -2138,7 +2143,10 @@ impl CoreData {
                     self.startup_rev = self.startup_rev.wrapping_add(1);
                 }
             }
-            FeedMsg::ReportSync(progress) => self.report_sync = progress,
+            FeedMsg::ReportSync(progress) => {
+                self.report_caught_up = progress.is_none() && self.status == ConnStatus::Ready;
+                self.report_sync = progress;
+            }
             FeedMsg::HedgeMode(on) => {
                 if self.hedge_mode != Some(on) {
                     self.hedge_mode = Some(on);

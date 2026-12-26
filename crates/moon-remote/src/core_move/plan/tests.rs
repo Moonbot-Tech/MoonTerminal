@@ -66,3 +66,15 @@ fn a_reported_exchange_is_checked_against_the_strategy_files() {
         Some("Bybit".to_owned())
     );
 }
+
+#[test]
+fn source_summary_can_veto_a_missed_trade_or_a_missed_close() {
+    let before = source_report("SOURCE_REPORT=10|82|1|82").unwrap();
+    let closed = source_report("SOURCE_REPORT=10|82|0|82").unwrap();
+    let latest = source_report("RETIRED\nSOURCE_REPORT=10|83|0|83").unwrap();
+    assert_ne!(before, closed);
+    assert_ne!(closed, latest);
+    assert_eq!(latest.epoch, Some(10));
+    assert_eq!(latest.high_water, 83);
+    assert!(source_report("RETIRED").is_none());
+}

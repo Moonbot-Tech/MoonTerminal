@@ -99,6 +99,21 @@ fn a_ready_status_erases_the_failure_that_preceded_it() {
     assert_eq!(core.fault, None);
 }
 
+#[test]
+fn report_catch_up_requires_completion_on_the_current_connection() {
+    let mut core = CoreData::new();
+    core.apply(FeedMsg::Status(ConnStatus::Ready));
+    assert!(!core.report_caught_up);
+    core.apply(FeedMsg::ReportSync(None));
+    assert!(core.report_caught_up);
+    core.begin_connection_attempt();
+    core.apply(FeedMsg::Status(ConnStatus::Ready));
+    assert!(!core.report_caught_up);
+    core.apply(FeedMsg::ReportSync(None));
+    core.apply(FeedMsg::CoreProcessRestarted);
+    assert!(!core.report_caught_up);
+}
+
 /// `store.rs:CoreData::apply` must clear a reported build on every non-Ready status; removing
 /// that clear makes a reconnect to another MoonBot retain the previous host's build in Core Status.
 #[test]

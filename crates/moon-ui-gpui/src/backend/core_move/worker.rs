@@ -450,7 +450,11 @@ fn run_move(
         }
         let (reason, confirm) = match report {
             Ok(Some(db))
-                if receiving && reports.is_some() && db.open_rows == 0 && db.epoch.is_some() =>
+                if receiving
+                    && reports.is_some()
+                    && db.open_rows == 0
+                    && db.epoch.is_some()
+                    && !plan.report_conflicts(&db) =>
             {
                 break;
             }

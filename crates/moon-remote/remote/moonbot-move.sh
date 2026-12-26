@@ -1665,6 +1665,18 @@ retire)
     state=$(systemctl is-enabled -- "$unit") || true
     test "$state" = disabled && idle_source || { echo 'Check source auto-start' >&2; exit 1; }
     echo RETIRED
+    # Compare the replica with the stopped database where SQLite is available.
+    # The comparison can veto an automatic start, never authorize one.
+    exchange=${4:-}
+    case $exchange in ''|*/*) exit 0 ;; esac
+    db="$dir/data/$exchange.db"
+    if test -f "$db" && command -v sqlite3 >/dev/null; then
+        if summary=$(sqlite3 -readonly "$db" 'SELECT (SELECT application_id FROM pragma_application_id),
+            count(*), count(*) FILTER (WHERE CloseDate IS NULL OR CloseDate <= 0),
+            max(coalesce(max(newRecID),0), (SELECT user_version FROM pragma_user_version)) FROM Orders' 2>/dev/null); then
+            printf 'SOURCE_REPORT=%s\n' "$summary"
+        fi
+    fi
     ;;
 report)
     dest=$(resolve_dir "$1")

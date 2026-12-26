@@ -278,10 +278,23 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
             format!("report not transferred. The installation is kept in {dir}. Check the old database before starting")
         })?;
         anyhow::ensure!(
-            report.is_some_and(|db| db.open_rows == 0 && db.epoch.is_some()),
+            report.is_some_and(|db| db.open_rows == 0
+                && db.epoch.is_some()
+                && !plan.report_conflicts(&db)),
             "incomplete local report. Check both copies before core-move-start --dir {dir} --old-stopped"
         );
-        println!("Copied the terminal replica. Verify the last trades against the old database.");
+        // This CLI has no live report subscription. Even a matching row count
+        // cannot establish that the terminal saw the last trade close.
+        print!(
+            "Copied the terminal replica to {dir}. Verify the last trades against the stopped source. Type yes to start: "
+        );
+        std::io::Write::flush(&mut std::io::stdout())?;
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        anyhow::ensure!(
+            answer.trim() == "yes",
+            "not started. Both copies are kept. Check the reports before continuing from {dir}"
+        );
     }
     core_move::start(&conn, &privilege, dir, say).with_context(|| {
         format!(

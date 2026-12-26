@@ -75,6 +75,8 @@ pub struct Plan {
     /// The old core's key and address, when it is known.
     old: Option<(ConnectionPacket, String, u16)>,
     service: Option<SourceService>,
+    /// Additional evidence of a stale replica, never a substitute for live sync.
+    final_report: Option<report_db::CoreDbSummary>,
 }
 
 impl Plan {
@@ -239,6 +241,7 @@ impl Plan {
             strategies_off: request.strategies_off,
             old,
             service: None,
+            final_report: None,
         })
     }
 
@@ -299,7 +302,7 @@ impl Plan {
             match &self.service {
                 Some(service) => {
                     anyhow::ensure!(!cancelled(), "move cancelled");
-                    service.retire(packet, *port)?;
+                    self.final_report = service.retire(packet, *port, &self.archive.exchange)?;
                     say(MoveStep::AutoStartOff);
                     StopAnswer::Stopped
                 }
@@ -323,6 +326,13 @@ impl Plan {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("the old core's address is not known"))?;
         Ok(old_core::is_silent(config(packet, host, *port)?))
+    }
+
+    /// A disagreement with the stopped source always needs a human check.
+    pub fn report_conflicts(&self, replica: &report_db::CoreDbSummary) -> bool {
+        self.final_report
+            .as_ref()
+            .is_some_and(|source| source != replica)
     }
 
     /// Upload a fresh report only while the new installation is still
@@ -537,7 +547,12 @@ impl SourceService {
         Ok(())
     }
 
-    fn retire(&self, packet: &ConnectionPacket, port: u16) -> anyhow::Result<()> {
+    fn retire(
+        &self,
+        packet: &ConnectionPacket,
+        port: u16,
+        exchange: &str,
+    ) -> anyhow::Result<Option<report_db::CoreDbSummary>> {
         let (conn, privilege) =
             crate::core_cmds::open(&self.target, &crate::core_cmds::Login::Admin)?;
         self.verify(&conn, &privilege, packet, port)?;
@@ -545,7 +560,7 @@ impl SourceService {
             &conn,
             &super::command(
                 "retire",
-                &[&self.core.dir, &self.core.unit, &port.to_string()],
+                &[&self.core.dir, &self.core.unit, &port.to_string(), exchange],
             ),
             &[],
             crate::script::STEP_TIMEOUT,
@@ -554,8 +569,18 @@ impl SourceService {
             out.stdout_text().lines().any(|line| line == "RETIRED"),
             "auto-start not confirmed off"
         );
-        Ok(())
+        Ok(source_report(&out.stdout_text()))
     }
+}
+
+fn source_report(stdout: &str) -> Option<report_db::CoreDbSummary> {
+    let mut fields = crate::script::value(stdout, "SOURCE_REPORT")?.split('|');
+    Some(report_db::CoreDbSummary {
+        epoch: Some(fields.next()?.parse().ok()?).filter(|v| *v != 0),
+        rows: fields.next()?.parse().ok()?,
+        open_rows: fields.next()?.parse().ok()?,
+        high_water: fields.next()?.parse().ok()?,
+    })
 }
 
 /// A rebuilt report database in a temporary file, deleted when dropped.

@@ -258,11 +258,13 @@ impl Backend {
     fn move_report_stamp(&self, uid: u64) -> Option<ReportStamp> {
         let server = self.config.servers.iter().find(|s| s.uid == uid)?;
         let data = self.session.store().core(server.id)?;
-        (server.feed.reports && data.report_sync.is_none()).then(|| ReportStamp {
-            incarnation: data.operation_incarnation(),
-            epoch: data.conn_epoch,
-            ready: data.status == moon_core::feed::ConnStatus::Ready,
-        })
+        let ready = data.status == moon_core::feed::ConnStatus::Ready;
+        (server.feed.reports && data.report_sync.is_none() && (!ready || data.report_caught_up))
+            .then(|| ReportStamp {
+                incarnation: data.operation_incarnation(),
+                epoch: data.conn_epoch,
+                ready,
+            })
     }
 
     /// Read the host key of the server a move of core `uid` goes to. Sends no credential.

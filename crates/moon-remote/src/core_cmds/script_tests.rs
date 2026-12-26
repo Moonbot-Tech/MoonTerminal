@@ -1628,6 +1628,21 @@ fn retiring_a_move_source_does_not_stop_or_disable_a_neighbour() {
     assert!(!retire().status.success());
     sandbox.answer("unit_enabled", "disabled\n");
     assert_ok(&retire());
+    fs::create_dir_all(dir.join("data")).unwrap();
+    sandbox.answer_at(&dir.join("data/Demo.db"), "fixture");
+    sandbox.executable(
+        &sandbox.bin.join("sqlite3"),
+        "#!/bin/sh\ntest \"$1\" = -readonly || exit 1\necho '7|83|0|83'\n",
+    );
+    let result = sandbox.run(&[
+        "retire",
+        &sandbox.posix(&dir),
+        "src.service",
+        "3302",
+        "Demo",
+    ]);
+    assert_ok(&result);
+    assert!(String::from_utf8_lossy(&result.stdout).contains("SOURCE_REPORT=7|83|0|83"));
     let calls = sandbox.read(&sandbox.root.join("systemctl_calls"));
     assert!(calls.contains("disable -- src.service"));
     assert!(!calls.contains("--now"));
