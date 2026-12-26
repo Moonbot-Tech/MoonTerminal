@@ -219,3 +219,27 @@ fn only_a_refusal_without_password_methods_counts_as_closed() {
     assert!(open.to_string().contains("still offers a password"));
     assert!(password_refused(Ok(()), "root").is_err());
 }
+
+#[test]
+fn concurrent_updates_publish_whole_files_and_clean_up_on_failure() {
+    let out = bootstrap_fixture(
+        false,
+        r#"dst="$FIX/helper"
+put_file "$dst" 755 root:root <<EOF &
+first
+EOF
+one=$!
+put_file "$dst" 755 root:root <<EOF
+second
+EOF
+wait "$one"
+grep -qxE 'first|second' "$dst"
+cp "$dst" "$FIX/saved"
+mv() { return 1; }
+if echo partial | put_file "$dst" 755 root:root; then exit 1; fi
+cmp "$dst" "$FIX/saved"
+test -z "$(find "$FIX" -name 'helper.*' -print)"
+"#,
+    );
+    assert_eq!(out.matches("changed").count(), 2);
+}

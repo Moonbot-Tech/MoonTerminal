@@ -58,18 +58,20 @@ valid_name() {
 # Install stdin-produced content at $1 with mode $2 and owner $3, only when it differs.
 # Prints "changed" or "unchanged".
 put_file() {
-    tmp=$(mktemp)
-    cat >"$tmp"
+    tmp=$(mktemp "$1.XXXXXX") || return 1
+    if ! cat >"$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
     if [ -f "$1" ] && cmp -s "$tmp" "$1"; then
         rm -f "$tmp"
         echo unchanged
     else
         # Returned, not left to `set -e`: a caller testing put_file in an `if` has errexit off.
-        if ! install -m "$2" -o "${3%%:*}" -g "${3##*:}" "$tmp" "$1"; then
+        if ! chown "$3" "$tmp" || ! chmod "$2" "$tmp" || ! mv -f "$tmp" "$1"; then
             rm -f "$tmp"
             return 1
         fi
-        rm -f "$tmp"
         echo changed
     fi
 }
