@@ -1,10 +1,9 @@
 //! Where one coin is blacklisted, and the one-click removal of each place.
 //!
-//! Rows are read from the live store on every render. A removal that the core accepts is hidden
+//! Rows are refreshed alongside the menu on backend updates. A removal that the core accepts is hidden
 //! at once; the row comes back if that place is still listed after 15 seconds, or disappears for
 //! good once the store drops it. A refusal leaves the row and says so.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -666,149 +665,37 @@ pub(crate) struct PlacesDialog {
     names: CoinNames,
     hidden: Vec<HiddenPlace>,
     confirm: Option<ConfirmState>,
-    /// Temp-ban market resolved to its coin. An empty label, or one equal to the raw market, is absent.
-    base_cache: HashMap<(CoreId, String), String>,
-    /// Temp-ban markets the cache was last built from. A matching set skips `market_label`.
-    cached_markets: BTreeSet<(CoreId, String)>,
-    /// Per-core catalogue stamps the cache was built from.
-    ///
-    /// `None` is a real stamp: a provider that appears later re-queries every market.
-    cached_revisions: BTreeMap<CoreId, Option<(CoreId, u64, u64)>>,
+    /// The same places the coin menu counts, including venues where coin == market.
+    places: Vec<CoinPlace>,
     _store_echo: Subscription,
 }
 
 impl PlacesDialog {
     fn new(backend: Entity<Backend>, names: CoinNames, cx: &mut Context<Self>) -> Self {
         let _store_echo = cx.observe(&backend, |this, _, cx| {
-            this.refresh_base_cache(cx);
-            cx.notify();
+            this.refresh(cx);
         });
-        let mut dialog = Self {
+        Self {
+            places: places::listed_places(backend.read(cx), &names),
             backend,
             coin: names.clicked().to_string(),
             names,
             hidden: Vec::new(),
             confirm: None,
-            base_cache: HashMap::new(),
-            cached_markets: BTreeSet::new(),
-            cached_revisions: BTreeMap::new(),
             _store_echo,
-        };
-        dialog.refresh_base_cache(cx);
-        dialog
+        }
     }
 
-    /// Temp-ban markets currently on the connected cores.
-    ///
-    /// Args:
-    ///     cx: Application context the backend is read through.
-    ///
-    /// Returns:
-    ///     One `(core, market)` pair per temporary ban.
-    fn temp_ban_markets(&self, cx: &App) -> BTreeSet<(CoreId, String)> {
-        let backend = self.backend.read(cx);
-        let ids: Vec<CoreId> = backend
-            .session
-            .sessions()
-            .iter()
-            .map(|session| session.id)
-            .collect();
-        let store = backend.session.store();
-        let mut markets = BTreeSet::new();
-        for id in ids {
-            let Some(data) = store.core(id) else {
-                continue;
-            };
-            for (market, _) in data.temp_bans() {
-                markets.insert((id, market.to_string()));
-            }
-        }
-        markets
-    }
-
-    /// Fill [`Self::base_cache`] when the temp-ban set or a catalogue stamp has changed.
-    ///
-    /// A market already resolved is copied only while its core's catalog revision
-    /// is the stamp stored last time, and only when that label is a real coin. An empty label, or a
-    /// label equal to the raw market (`@206`), is left out. A moved stamp re-queries every market
-    /// instead of copying the previous cache.
-    ///
-    /// Args:
-    ///     cx: Application context the backend is read through.
-    ///
-    /// Returns:
-    ///     Whether the market set or a catalogue stamp changed.
-    fn refresh_base_cache(&mut self, cx: &App) -> bool {
-        let markets = self.temp_ban_markets(cx);
-        let revisions = {
-            let source = self.backend.read(cx).session.market_source();
-            let mut revisions = BTreeMap::new();
-            for (core, _) in &markets {
-                revisions
-                    .entry(*core)
-                    .or_insert_with(|| source.catalog_revision(*core));
-            }
-            revisions
-        };
-        if markets == self.cached_markets && revisions == self.cached_revisions {
-            return false;
-        }
-        let moved = revisions != self.cached_revisions;
-        let source = self.backend.read(cx).session.market_source();
-        let mut next = HashMap::new();
-        for key in &markets {
-            let market = key.1.as_str();
-            if !moved
-                && let Some(base) = self.base_cache.get(key)
-                && !base.is_empty()
-                && base != market
-            {
-                next.insert(key.clone(), base.clone());
-                continue;
-            }
-            let label = source.market_label(key.0, market).coin;
-            if !label.is_empty() && label != market {
-                next.insert(key.clone(), label);
-            }
-        }
-        self.base_cache = next;
-        self.cached_markets = markets;
-        self.cached_revisions = revisions;
-        true
-    }
-
-    /// Places for this coin, resolving temp bans from the cache.
-    ///
-    /// Args:
-    ///     cx: Application context the backend is read through.
-    ///
-    /// Returns:
-    ///     Rows from [`places::find_coin_places`].
-    fn places_from_cache(&self, cx: &App) -> Vec<CoinPlace> {
-        let names = &self.names;
-        let cache = self.base_cache.clone();
-        let backend = self.backend.read(cx);
-        let ids: Vec<CoreId> = backend
-            .session
-            .sessions()
-            .iter()
-            .map(|session| session.id)
-            .collect();
-        let store = backend.session.store();
-        let cores = ids
-            .iter()
-            .filter_map(|id| store.core(*id).map(|data| (*id, data)));
-        let coin_of = |core| names.coin_or_clicked(core).to_string();
-        places::find_coin_places(cores, coin_of, |core, market| {
-            cache.get(&(core, market.to_string())).cloned()
-        })
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.places = places::listed_places(self.backend.read(cx), &self.names);
+        cx.notify();
     }
 
     fn outer_width(&self, viewport: gpui::Size<gpui::Pixels>, cx: &App) -> f32 {
         let now = now_ms();
-        let places = self.places_from_cache(cx);
-        let hidden = self.preview_hidden(&places, now);
-        let face = self.present(cx, &places, &hidden, &|_| Rc::new(|_, _| {}));
+        let places = &self.places;
+        let hidden = self.preview_hidden(places, now);
+        let face = self.present(cx, places, &hidden, &|_| Rc::new(|_, _| {}));
         let content = column_width(&face, cx).min(column_width_cap(f32::from(viewport.width)));
         content + DIALOG_CHROME
     }
@@ -1091,15 +978,12 @@ impl PlacesDialog {
 
 impl Render for PlacesDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.refresh_base_cache(cx) {
-            cx.notify();
-        }
         let now = now_ms();
-        let places = self.places_from_cache(cx);
-        reconcile_hidden(&mut self.hidden, &places, now);
+        let places = &self.places;
+        reconcile_hidden(&mut self.hidden, places, now);
         let this = cx.entity();
         let backend = self.backend.clone();
-        let face = self.present(cx, &places, &self.hidden, &|action| {
+        let face = self.present(cx, places, &self.hidden, &|action| {
             let this = this.clone();
             let backend = backend.clone();
             Rc::new(move |window, app| {

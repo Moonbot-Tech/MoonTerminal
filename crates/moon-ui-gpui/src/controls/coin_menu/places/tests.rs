@@ -346,3 +346,16 @@ fn summary_counts_places_and_distinct_cores() {
     let on_two = find(&[(CORE_B, &other), (CORE_A, &one)], "XALPHA");
     assert_eq!(places_summary(&on_two), (3, 2));
 }
+
+#[test]
+fn a_market_named_after_its_coin_is_a_real_temporary_ban() {
+    let data = core_with(None, vec![], &[("XALPHA", BAN_REMAINING)]);
+    let places = find_coin_places(
+        [(CORE_A, &data)],
+        |_| "XALPHA".to_string(),
+        |_, market| Some(market.to_owned()),
+    );
+    assert!(
+        matches!(&places[..], [CoinPlace::Temp { core: CORE_A, market, .. }] if market == "XALPHA")
+    );
+}
