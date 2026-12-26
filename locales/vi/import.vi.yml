@@ -101,3 +101,4 @@ import.preview.warning.fixed_sell_selection: "sbNum = %{value} ngoài 1..=6; ô 
 import.preview.value.extended_take_profit: "Chế độ TP: mở rộng ×10"
 
 import.preview.value.take_profit: "TP %{pct}%"
+import.save_connections: "Các kết nối đã chọn đã thay đổi. Hãy lưu kết nối rồi nhập lại."

@@ -101,3 +101,4 @@ import.preview.warning.fixed_sell_selection: "sbNum = %{value}, 1..=6 dışında
 import.preview.value.extended_take_profit: "TP kipi: genişletilmiş ×10"
 
 import.preview.value.take_profit: "TP %{pct}%"
+import.save_connections: "Seçilen bağlantılar değişti. Önce bağlantıları kaydedin, sonra yeniden içe aktarın."

@@ -101,3 +101,4 @@ import.preview.warning.fixed_sell_selection: "sbNum = %{value} 超出 1..=6 范�
 import.preview.value.extended_take_profit: "TP 模式：扩展 ×10"
 
 import.preview.value.take_profit: "TP %{pct}%"
+import.save_connections: "选定的连接已更改。请先保存连接，再重新导入。"

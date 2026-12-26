@@ -394,3 +394,45 @@ fn xtmode_preview_tracks_current_unique_targets() {
         PreviewValue::ExtendedTakeProfit { groups: vec![] }
     );
 }
+
+#[test]
+fn a_wizard_core_with_a_drafts_temporary_id_cannot_expand_the_import() {
+    use crate::config::moonbot_import::{plan, schema_v7};
+    let mut source = moonproto::shared_config::SharedConfig::default();
+    source.trading.fixed_sell_mode = true;
+    let h = &mut source.ui.hotkeys_config;
+    h.b_num = 2;
+    h.sb_num = 3;
+    h.o_size = [10., 20., 30., 40., 50., 60.];
+    h.s_price = [1., 2., 3., 4., 5., 6.];
+    let payload = moonproto::shared_config::serialize_payload(&source).unwrap();
+    let imported = schema_v7::parse_payload(&payload).unwrap();
+    let mut cfg = three_cores();
+    cfg.servers[1].uid = 0;
+    let plan = plan::build_plan(
+        &imported,
+        &plan::PlanContext {
+            hotkeys: &cfg.hotkeys,
+            theme: &cfg.theme,
+            orders: &cfg.orders,
+            ui_theme_light: false,
+        },
+    );
+    let before = cfg.group("desk-a").trade;
+    let untouched = cfg.group("desk-b").trade;
+    cfg.servers[2].id = 2;
+    cfg.servers[2].uid = 2;
+    let out = apply_local(&mut cfg, &plan, &all_ids(&plan), &[2]);
+    assert!(out.ambiguous_target);
+    assert_eq!(cfg.group("desk-a").trade, before);
+    assert_eq!(cfg.group("desk-b").trade, untouched);
+    assert_eq!(out.applied, 0);
+
+    cfg.servers[1].uid = 4;
+    cfg.servers[1].id = 4;
+    apply_local(&mut cfg, &plan, &all_ids(&plan), &[2]);
+    assert_eq!(cfg.group("desk-a").trade, before);
+    let trade = cfg.group("desk-b").trade;
+    assert_eq!(trade.order_size_sel, 1);
+    assert_eq!(trade.exit.fixed_sell_slot, Some(3));
+}

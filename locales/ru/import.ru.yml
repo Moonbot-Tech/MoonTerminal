@@ -101,3 +101,4 @@ import.preview.warning.fixed_sell_selection: "sbNum = %{value} вне диапа
 import.preview.value.extended_take_profit: "Режим TP: расширенный ×10"
 
 import.preview.value.take_profit: "TP %{pct}%"
+import.save_connections: "Выбранные подключения изменились. Сначала сохраните подключения, затем повторите импорт."
