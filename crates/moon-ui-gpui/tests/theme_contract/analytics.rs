@@ -2636,6 +2636,16 @@ fn the_broadcast_core_filter_reaches_every_core_selector() {
             code_only(&read_src(observer)).contains("cx.observe(&core_filter_revision"),
             "{label} owns a core selector and must follow the broadcast core filter"
         );
+        if matches!(label, "Assets" | "Core Status") {
+            let body = code_only(braced_body(
+                &read_src(adopter),
+                "fn adopt_broadcast_core_filter(",
+            ));
+            assert!(
+                body.contains(".displayed_scope_cores("),
+                "{label} must ignore a broadcast hidden by the preset"
+            );
+        }
         assert!(
             code_only(&read_src(adopter))
                 .contains("crate::controls::apply_core_broadcast(&mut self.sel_cores"),

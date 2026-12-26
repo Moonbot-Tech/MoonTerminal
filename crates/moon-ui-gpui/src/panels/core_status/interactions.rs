@@ -315,7 +315,7 @@ impl CoreStatusView {
             return;
         }
         let available: Vec<CoreId> = self
-            .scope_cores(self.backend.read(cx))
+            .displayed_scope_cores(self.backend.read(cx))
             .into_iter()
             .map(|(id, _)| id)
             .collect();
