@@ -671,7 +671,7 @@ pub(super) fn field_specs(
             s.stop_trades.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.stop_trades = v as i32;
+                    d.auto_start.stop_trades = v.round() as i32;
                 }
             },
             48.0,
@@ -691,7 +691,7 @@ pub(super) fn field_specs(
             s.stop_hours.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.stop_hours = v as i32;
+                    d.auto_start.stop_hours = v.round() as i32;
                 }
             },
             48.0,
@@ -701,7 +701,7 @@ pub(super) fn field_specs(
             s.stop_hours_trades.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.stop_hours_trades = v as i32;
+                    d.auto_start.stop_hours_trades = v.round() as i32;
                 }
             },
             48.0,
@@ -711,7 +711,7 @@ pub(super) fn field_specs(
             s.rs_hours.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.rs_hours = v as i32;
+                    d.auto_start.rs_hours = v.round() as i32;
                 }
             },
             48.0,
@@ -721,7 +721,7 @@ pub(super) fn field_specs(
             s.max_session_cap.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.max_session_cap = v as i32;
+                    d.auto_start.max_session_cap = v.round() as i32;
                 }
             },
             56.0,
@@ -791,7 +791,7 @@ pub(super) fn field_specs(
             s.errors_level.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.errors_level = v as i32;
+                    d.auto_start.errors_level = v.round() as i32;
                 }
             },
             48.0,
@@ -801,7 +801,7 @@ pub(super) fn field_specs(
             s.restart_err_time.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.restart_err_time = v as i32;
+                    d.auto_start.restart_err_time = v.round() as i32;
                 }
             },
             48.0,
@@ -811,7 +811,7 @@ pub(super) fn field_specs(
             s.ping_level.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.ping_level = v as i32;
+                    d.auto_start.ping_level = v.round() as i32;
                 }
             },
             56.0,
@@ -821,7 +821,7 @@ pub(super) fn field_specs(
             s.restart_ping_time.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.restart_ping_time = v as i32;
+                    d.auto_start.restart_ping_time = v.round() as i32;
                 }
             },
             48.0,
