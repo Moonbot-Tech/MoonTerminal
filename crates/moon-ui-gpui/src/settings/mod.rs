@@ -32,6 +32,7 @@ mod share;
 mod sound_folder;
 mod station_mcp;
 mod storage;
+pub(crate) use storage::tape_weights;
 pub(crate) use storage::trades_cleanup_startup;
 /// Open for the core move window, which takes the station form's address parser and progress
 /// log; the tab's own items keep their narrower visibility.

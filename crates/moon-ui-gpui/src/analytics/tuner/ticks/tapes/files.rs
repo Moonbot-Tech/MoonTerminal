@@ -43,32 +43,37 @@ const LOOK: Duration = Duration::from_millis(250);
 /// How far work has got, and whether it is to go on: shared by the thread that does it and the page
 /// that shows it.
 #[derive(Default)]
-struct Gauge {
+pub(super) struct Gauge {
     done: AtomicUsize,
     total: AtomicUsize,
-    stop: AtomicBool,
+    pub(super) stop: AtomicBool,
     over: AtomicBool,
 }
 
 impl Gauge {
     /// Take a step; whether to go on.
-    fn step(&self, step: Step) -> bool {
+    pub(super) fn step(&self, step: Step) -> bool {
         self.done.store(step.done, Ordering::Relaxed);
         self.total.store(step.total, Ordering::Relaxed);
         !self.stop.load(Ordering::Relaxed)
     }
 
-    fn progress(&self) -> (usize, usize) {
+    pub(super) fn progress(&self) -> (usize, usize) {
         let of = |count: &AtomicUsize| count.load(Ordering::Relaxed);
         (of(&self.done), of(&self.total))
     }
 
-    fn stop(&self) {
+    pub(super) fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
 
+    /// The work is over, however it ended.
+    pub(super) fn end(&self) {
+        self.over.store(true, Ordering::Relaxed);
+    }
+
     /// Repaint a view as the work goes on, until it is over or the view is gone.
-    fn follow<V: 'static>(self: &Arc<Self>, cx: &Context<V>) {
+    pub(super) fn follow<V: 'static>(self: &Arc<Self>, cx: &Context<V>) {
         let gauge = Arc::clone(self);
         cx.spawn(async move |view, cx| {
             let executor = cx.update(|cx| cx.background_executor().clone());
@@ -554,6 +559,7 @@ impl AnalyticsView {
                     let rule = None;
                     sets.heads.push(SetHead { id, name, rule });
                 }
+                this.weigh_sets(cx);
                 // The tapes are new to the list, and the set is laid over it when it is read.
                 this.reload_tapes_list(true, cx);
                 this.choose_set(Chosen::Set(id), cx);
@@ -580,7 +586,7 @@ impl AnalyticsView {
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let made = executor.spawn(async move { work() }).await;
-            gauge.over.store(true, Ordering::Relaxed);
+            gauge.end();
             cx.update(|cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.files().job = None;

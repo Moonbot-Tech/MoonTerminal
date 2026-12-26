@@ -26,6 +26,9 @@ pub(super) fn no_collections() -> anyhow::Result<KeepMap> {
     Ok(KeepMap::new())
 }
 
+/// Why nothing is cleaned while a [`CleaningHold`] lives.
+pub(super) const HELD_OFF: &str = "tapes are being filed for a collection";
+
 /// Holds every cleaning of the file off for as long as it lives.
 ///
 /// See [`super::TradeCache::hold_cleaning`].
@@ -95,10 +98,7 @@ impl Spared {
     /// The stretches to spare now; an error when nothing may be deleted.
     fn read(&mut self) -> anyhow::Result<KeepMap> {
         self.holds.retain(|hold| hold.strong_count() > 0);
-        anyhow::ensure!(
-            self.holds.is_empty(),
-            "tapes are being filed for a collection"
-        );
+        anyhow::ensure!(self.holds.is_empty(), "{HELD_OFF}");
         (self.saved)().map_err(|e| e.context(format!("the {} cannot be read", self.words.owner)))
     }
 
@@ -148,7 +148,7 @@ impl Spared {
         let saved = self.read().map_err(|error| {
             rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ABORT),
-                Some(format!("nothing removed: {error:#}")),
+                Some(format!("no cleaning now: {error:#}")),
             )
         })?;
         if saved.is_empty() {

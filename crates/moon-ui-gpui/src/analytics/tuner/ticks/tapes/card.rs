@@ -8,6 +8,7 @@ use gpui::*;
 use moon_core::config::badges::BadgesConfig;
 use moon_core::db::tuner::ticks::tapes::Badge;
 use moon_core::feed::{ExchangeId, strat_kind_name};
+use moon_core::market::tape_weights::is_rewriting;
 use moon_ui::{
     MoonBadge, MoonBadgeVariant, MoonButton, MoonButtonSize, MoonButtonVariant, MoonCheckbox,
     MoonDropdown, MoonInput, MoonInputEvent, MoonInputState, MoonMenuItem, MoonPalette, h_flex,
@@ -169,12 +170,17 @@ impl AnalyticsView {
         let focus = self.tapes_focus(cx);
         let column = self.sets_in_column(cx);
         let sets = column.then(|| self.sets_column(p, window, cx));
-        let toolbar = self.tapes_toolbar(!column, p, window, cx);
+        // Unfolded they stand over the list, with what is told of them.
+        let is_managing = self.is_managing();
+        let toolbar = self.tapes_toolbar(!column && !is_managing, p, window, cx);
         let taken = if column { self.sets_width(cx) } else { px(0.0) };
         let width = self.tapes_width(cx) - taken;
         let body = self.tapes_rows(width, p, cx);
         let header = self.tapes_header(width, p, cx);
-        let said = if column { None } else { self.sets_said(p, cx) };
+        let said = match column || is_managing {
+            true => None,
+            false => self.sets_said(p, cx),
+        };
         let list = v_flex()
             .id("an-tapes-card")
             .debug_selector(|| "an-tapes-card".to_string())
@@ -219,7 +225,7 @@ impl AnalyticsView {
     /// The title with the filters.
     ///
     /// Args:
-    ///     sets: Whether the sets have no column and stand here.
+    ///     sets: Whether the sets stand here, having no place of their own.
     fn tapes_toolbar(
         &mut self,
         sets: bool,
@@ -231,7 +237,12 @@ impl AnalyticsView {
         let sets = sets.then(|| self.sets_menu(window, cx));
         let state = &self.ticks[TicksAxis::Backtest];
         let reading = !state.tapes.settled();
-        let said = reading.then(|| t!("analytics.backtest.reading").to_string());
+        // The store answers nobody while it is rewritten, and a list takes as long.
+        let rewriting = reading && is_rewriting();
+        let said = reading.then(|| match rewriting {
+            true => t!("backtest_manage.rewriting").to_string(),
+            false => t!("analytics.backtest.reading").to_string(),
+        });
         // A list that could not be read, or got no trades, is read again by the same button.
         let failed = matches!(state.tapes.listed, crate::load_state::LoadState::Failed(_))
             || state.tapes.unmarked.is_some();
@@ -269,7 +280,10 @@ impl AnalyticsView {
             .child(div().flex_1())
             .children(said.map(|text| {
                 div()
-                    .flex_none()
+                    .map(|el| match rewriting {
+                        true => el.min_w_0(),
+                        false => el.flex_none(),
+                    })
                     .text_size(design::t_caption(cx))
                     .text_color(moon(p.text_muted))
                     .child(text)
@@ -284,7 +298,7 @@ impl AnalyticsView {
                     .on_click(cx.listener(|this, _, _, cx| this.refresh_tapes(cx)))
                     .render()
             }))
-            .child(self.bottom_caret(StratMode::Backtest, p, cx))
+            .children((!self.is_managing()).then(|| self.bottom_caret(StratMode::Backtest, p, cx)))
             .into_any_element()
     }
 
@@ -497,7 +511,7 @@ impl AnalyticsView {
                         }
                     }),
             )
-            .children(cols(width, self.has_big_chart(), cx).map(heading))
+            .children(cols(width, self.tapes_tell(), cx).map(heading))
             .into_any_element()
     }
 

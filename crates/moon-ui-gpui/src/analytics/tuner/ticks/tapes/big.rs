@@ -46,11 +46,21 @@ impl AnalyticsView {
     /// Whether the page on screen is the one with the large chart.
     pub(in crate::analytics) fn has_big_chart(&self) -> bool {
         let state = &self.ticks[TicksAxis::Backtest];
-        self.strat_mode == StratMode::Backtest && state.tapes.big.on && state.trade.open
+        self.strat_mode == StratMode::Backtest
+            && state.tapes.big.on
+            && state.trade.open
+            && !self.is_managing()
     }
 
     /// Give the chart the page, or the page its ordinary view.
     pub(super) fn toggle_big_chart(&mut self, cx: &mut Context<Self>) {
+        if self.is_managing() {
+            // The chart is asked for in place of the sets; it may be large under them already.
+            self.close_manage(cx);
+            if self.has_big_chart() {
+                return;
+            }
+        }
         let narrow = layout::is_narrow(self.tuner_host_width, cx);
         let coins = &self.ticks[TicksAxis::Backtest].tapes.tree.scroll;
         let lists = [coins, &self.strat_scroll].map(|list| list.0.borrow().base_handle.clone());
@@ -67,10 +77,15 @@ impl AnalyticsView {
                 }
             }
         }
+        self.hold_chart(cx);
+        cx.notify();
+    }
+
+    /// The chart goes to another place of another size: it keeps looking at what it does.
+    pub(super) fn hold_chart(&self, cx: &mut Context<Self>) {
         if let Some(view) = &self.ticks[TicksAxis::Backtest].tapes.pane.view {
             view.update(cx, |view, cx| view.hold_shown(cx));
         }
-        cx.notify();
     }
 
     /// Another page of the tuner is about to be shown. Strategies scrolled on one stay where they were
@@ -114,7 +129,9 @@ impl AnalyticsView {
     /// Whether the coins are folded, in the view the page has or will have when it is back on screen.
     pub(in crate::analytics::tuner) fn are_tapes_folded(&self) -> bool {
         let big = &self.ticks[TicksAxis::Backtest].tapes.big;
-        if big.on {
+        if self.is_managing() {
+            false
+        } else if big.on {
             big.are_coins_folded
         } else {
             self.tuner_bottom_collapsed[3]
@@ -131,6 +148,9 @@ impl AnalyticsView {
 
     /// The width the coins are laid at.
     pub(in crate::analytics::tuner) fn tapes_width(&self, cx: &App) -> Pixels {
+        if self.is_managing() {
+            return self.manage_tapes_width(cx);
+        }
         let host = self.tuner_host_width;
         if !self.has_big_chart() {
             return layout::left_width(host, !self.side_collapsed, cx);
@@ -148,7 +168,8 @@ impl AnalyticsView {
     /// The width the chart is laid at, the trades beside it included.
     pub(super) fn pane_width(&self, cx: &App) -> Pixels {
         let host = self.tuner_host_width;
-        if !self.has_big_chart() || layout::is_narrow(host, cx) {
+        let is_beside = self.has_big_chart() || self.is_managing();
+        if !is_beside || layout::is_narrow(host, cx) {
             return self.tapes_width(cx);
         }
         layout::inner_width(host, cx) - self.tapes_width(cx) - layout::gap(cx)

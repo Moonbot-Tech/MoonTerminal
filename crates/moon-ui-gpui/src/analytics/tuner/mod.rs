@@ -772,6 +772,10 @@ impl AnalyticsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mode = self.strat_mode;
+        if self.is_managing() {
+            let page = window.with_id(BACKTEST_PAGE_ID, |window| self.manage_page(p, window, cx));
+            return self.tab_frame(page, p, cx);
+        }
         let list = self.strat_list_card(p, window, cx);
         let bottom = match mode {
             StratMode::Filters => self.hist_card(p, cx),
@@ -892,12 +896,24 @@ impl AnalyticsView {
                 layout::page(left, stack_h, rail, side, narrow, window, cx)
             }
         };
-        // The scrolls are kept under the page's own id, as its elements are below.
+        // The scrolls are kept under the page's own id, as its elements are.
         let main = if mode == StratMode::Backtest {
             window.with_id(BACKTEST_PAGE_ID, |window| lay(window, cx))
         } else {
             lay(window, cx)
         };
+        self.tab_frame(main, p, cx)
+    }
+
+    /// What stands around the cards of whichever axis is on screen: the measured width, the dialogs, and
+    /// the drop of files.
+    fn tab_frame(
+        &mut self,
+        main: AnyElement,
+        p: MoonPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mode = self.strat_mode;
         let view = cx.entity().downgrade();
         let dialog = self.save_dialog_overlay(p, cx);
         let drag = (mode == StratMode::Time)

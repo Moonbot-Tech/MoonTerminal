@@ -14,7 +14,9 @@ use std::sync::Arc;
 
 use gpui::{AppContext as _, Context, ScrollHandle, Window};
 use moon_backtest::tuner::tapes::TapeKey;
-use moon_core::db::backtest_sets::{self as store, Held, SetHead, SetMarket, SetRule, Stretch};
+use moon_core::db::backtest_sets::{
+    self as store, Held, Made, SetHead, SetMarket, SetRule, Stretch,
+};
 use moon_core::db::tuner::ticks::Deal;
 use moon_core::db::tuner::ticks::tapes::{Place, Tape, TapeList, mark_tapes, read_tapes};
 use moon_core::symbol::coin_match_key;
@@ -64,6 +66,11 @@ pub(in crate::analytics::tuner) struct SetsState {
     pub(super) sizes: HashMap<Chosen, Size>,
     /// How much each collection holds, whenever it was.
     pub(super) totals: HashMap<i64, Held>,
+    /// What the collections that conditions cut were cut by.
+    pub(super) made: HashMap<i64, Made>,
+    /// Of how many of a set's tapes in the period every candle is there, of how many it is known;
+    /// counted while the sets are unfolded.
+    pub(super) fives: HashMap<Chosen, (usize, usize)>,
     /// Of the chosen set, when it holds nothing of the period.
     pub(super) beyond: Option<Beyond>,
     /// The set whose name is being typed.
@@ -104,9 +111,13 @@ impl SetsState {
                 heads,
                 sizes,
                 totals,
+                made,
+                fives,
                 beyond,
             }) => {
                 self.totals = totals;
+                self.made = made;
+                self.fives = fives;
                 self.heads = heads;
                 self.sizes = sizes;
                 self.beyond = beyond;
@@ -236,7 +247,20 @@ struct Counted {
     heads: Vec<SetHead>,
     sizes: HashMap<Chosen, Size>,
     totals: HashMap<i64, Held>,
+    made: HashMap<i64, Made>,
+    fives: HashMap<Chosen, (usize, usize)>,
     beyond: Option<Beyond>,
+}
+
+/// Of how many tapes every candle is there, of how many it is known.
+fn whole_of<'a>(
+    tapes: impl Iterator<Item = &'a Tape>,
+    fives: &HashMap<Start, LookBack>,
+) -> (usize, usize) {
+    let known = tapes.filter_map(|tape| fives.get(&start_of(&key_of(tape))));
+    known.fold((0, 0), |(whole, known), held| {
+        (whole + usize::from(held.is_whole()), known + 1)
+    })
 }
 
 /// What the sets are counted over.
@@ -246,6 +270,8 @@ struct Census<C, P> {
     /// The page's period, its first moment and the first after it, Unix ms.
     period: (i64, i64),
     chosen: Chosen,
+    /// Whether the candles of every set are counted too: the unfolded sets tell of them.
+    with_fives: bool,
     /// For a rule that has nothing in the period: how its tapes are read beyond it.
     q: moon_core::db::analytics::Query,
     coin_of: C,
@@ -283,6 +309,11 @@ where
             .iter()
             .find(|head| Chosen::Set(head.id) == self.chosen);
         let totals = store::held_in((i64::MIN, i64::MAX))?;
+        let made = store::made()?;
+        let fives = match self.with_fives {
+            true => self.fives_of(&heads)?,
+            false => HashMap::new(),
+        };
         let beyond = match chosen.filter(|_| empty) {
             Some(SetHead {
                 rule: Some(rule), ..
@@ -297,8 +328,39 @@ where
             heads,
             sizes,
             totals,
+            made,
+            fives,
             beyond,
         })
+    }
+
+    /// [`whole_of`] the tapes each set lists of the period.
+    fn fives_of(&self, heads: &[SetHead]) -> anyhow::Result<HashMap<Chosen, (usize, usize)>> {
+        let tapes = &self.base.list.tapes;
+        let by_rule = |rule: &SetRule| {
+            let places = places_of(rule, &self.base, &self.fives).unwrap_or_default();
+            whole_of(places.into_iter().map(|at| &tapes[at]), &self.fives)
+        };
+        let whole = SetRule {
+            whole: true,
+            ..SetRule::default()
+        };
+        let mut out = HashMap::from([
+            (Chosen::All, by_rule(&SetRule::default())),
+            (Chosen::Whole, by_rule(&whole)),
+        ]);
+        for head in heads {
+            let of = match &head.rule {
+                Some(rule) => by_rule(rule),
+                None => {
+                    let of = store::stretches_of(head.id, self.period)?;
+                    let (held, _) = cut_of(&of, tapes, |_, market| market.to_string());
+                    whole_of(held.iter(), &self.fives)
+                }
+            };
+            out.insert(Chosen::Set(head.id), of);
+        }
+        Ok(out)
     }
 
     /// Everything a rule holds, whenever it was.
@@ -466,6 +528,7 @@ impl AnalyticsView {
         if sizes.get(&chosen).is_none_or(|size| size.coins == 0) {
             self.count_sets(cx);
         }
+        self.catch_up_with_downloads(cx);
         cx.notify();
     }
 
@@ -551,6 +614,7 @@ impl AnalyticsView {
             base,
             fives: tapes.tree.fives.clone(),
             chosen,
+            with_fives: self.is_managing(),
             period: self.tapes_period(),
             q: self.tuner_query_all(),
             coin_of: self.coin_namer(cx),
@@ -573,7 +637,7 @@ impl AnalyticsView {
     }
 
     /// Change the sets' database, then the page by what came of it. The counts follow.
-    fn write_sets<T: Send + 'static>(
+    pub(super) fn write_sets<T: Send + 'static>(
         &mut self,
         cx: &mut Context<Self>,
         write: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
@@ -593,6 +657,7 @@ impl AnalyticsView {
                             log::warn!("[x] tapes: the sets were not saved: {cause:#}");
                             let sets = &mut this.ticks[TicksAxis::Backtest].tapes.sets;
                             sets.said = Some((super::sets_panel::failed(&cause), true));
+                            this.sets_not_written();
                         }
                     }
                     this.count_sets(cx);
@@ -703,6 +768,7 @@ impl AnalyticsView {
                     rule: None,
                 });
                 sets.naming = Some(Naming::of(id));
+                this.weigh_sets(cx);
                 // Its name is typed on the card.
                 this.fold_tapes(false);
                 this.choose_set(Chosen::Set(id), cx);
@@ -720,6 +786,8 @@ impl AnalyticsView {
             move |this, added, cx| {
                 let sets = &mut this.ticks[TicksAxis::Backtest].tapes.sets;
                 sets.said = Some((super::sets_panel::added(added), false));
+                this.weigh_sets(cx);
+                let sets = &this.ticks[TicksAxis::Backtest].tapes.sets;
                 if sets.chosen == Chosen::Set(id) {
                     this.lay_set(cx);
                 }
@@ -742,6 +810,10 @@ impl AnalyticsView {
 
     /// Delete a set; the page goes to everything when it was the chosen one.
     pub(super) fn delete_set(&mut self, id: i64, cx: &mut Context<Self>) {
+        // What it held would go with a cleaning that is under way, and there is no way back from it.
+        if self.is_cleaning() {
+            return;
+        }
         self.write_sets(
             cx,
             move || store::set_deleted(id, true),
@@ -752,6 +824,9 @@ impl AnalyticsView {
                 };
                 let chosen = sets.chosen == Chosen::Set(id);
                 sets.deleted = Some((sets.heads.remove(at), chosen));
+                this.drop_cut_of(id);
+                this.tell_downloads(cx);
+                this.weigh_sets(cx);
                 if chosen {
                     this.choose_set(Chosen::All, cx);
                 }
@@ -777,6 +852,8 @@ impl AnalyticsView {
                     return;
                 }
                 sets.heads.insert(at, head);
+                this.tell_downloads(cx);
+                this.weigh_sets(cx);
                 if chosen {
                     this.choose_set(Chosen::Set(id), cx);
                 }

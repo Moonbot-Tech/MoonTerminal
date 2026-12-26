@@ -350,7 +350,8 @@ pub(crate) fn new_backend(
     };
     let telegram_wake = feed_wake_tx.clone();
     telegram.set_work_waker(std::sync::Arc::new(move || telegram_wake.notify()));
-    let backend = cx.new(|_| Backend {
+    let tape_bar = std::rc::Rc::<crate::backend::tape_download::OnBar>::default();
+    let backend = cx.new(|cx| Backend {
         persistence: persistence.clone(),
         telegram,
         ai: crate::backend::ai_access::AiAccess::new(feed_wake_tx.clone()),
@@ -389,6 +390,11 @@ pub(crate) fn new_backend(
         traces_revision,
         price_imports,
         station_tape,
+        tape_download: {
+            let (backend, bar) = (cx.weak_entity(), tape_bar.clone());
+            cx.new(|cx| crate::backend::tape_download::TapeDownloads::new(backend, bar, cx))
+        },
+        tape_bar,
         core_filter: HashSet::new(),
         run_pending: Default::default(),
         core_filter_revision,
@@ -634,6 +640,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     // One off-thread read of the station, so its Settings pages open filled. After recovery: an
     // outstanding hand-over's read already runs and this one then stands down.
     backend.update(cx, |b, cx| b.station_prefetch(cx));
+    crate::analytics::answer_status_bar(&backend, cx);
     backend.update(cx, |b, _| b.refresh_header_ticker_default(true));
     // The user's sounds folder, read off-thread and swapped in whole; the embedded set answers
     // until it lands. Here rather than earlier because the data-directory override (a fixture

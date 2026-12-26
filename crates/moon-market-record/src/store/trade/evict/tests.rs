@@ -164,3 +164,50 @@ fn the_worker_evicts_through_its_queue() {
     drop(cache);
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+/// A file is told to be rewritten only while it is being turned into one that gives pages back, and
+/// who waits for its owner then waits past the usual deadline.
+///
+/// Breakage: a download or the page told that the store does not answer, a quarter of an hour after
+/// an update.
+#[test]
+fn a_rewrite_is_told_and_waited_out() {
+    let conn = Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    let told = Rewriting::of(&conn).expect("a file of the old kind");
+    assert!(is_rewriting());
+    let (reply, answer) = std::sync::mpsc::channel();
+    let owner = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        reply.send(7).unwrap();
+        drop(told);
+    });
+    let deadline = std::time::Duration::from_millis(5);
+    assert_eq!(super::super::waited_out(&answer, deadline), Ok(7));
+    owner.join().unwrap();
+    make_shrinkable(&conn).unwrap();
+    assert!(Rewriting::of(&conn).is_none(), "nothing turns it again");
+}
+
+/// Whoever waited through a rewrite has all of the usual time from its end: the owner has the whole
+/// queue before it then.
+///
+/// Mutation: ask whether the file is rewritten only when the time is over, and a rewrite that ended a
+/// moment before leaves the waiter with nothing.
+#[test]
+fn the_wait_begins_anew_when_a_rewrite_ends() {
+    use std::time::Duration;
+    let conn = Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    let told = Rewriting::of(&conn).expect("a file of the old kind");
+    let (reply, answer) = std::sync::mpsc::channel();
+    let owner = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        drop(told);
+        std::thread::sleep(Duration::from_millis(250));
+        let _ = reply.send(7);
+    });
+    let got = super::super::waited_out(&answer, Duration::from_millis(400));
+    owner.join().unwrap();
+    assert_eq!(got, Ok(7));
+}

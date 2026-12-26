@@ -14,6 +14,8 @@ base64 = "0.22"
 jiff = { version = "0.2.35", default-features = false, features = ["std"] }
 flate2 = "1"
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
+# A backwards archive is turned around in a file the system deletes with its last handle.
+tempfile = "3"
 ureq = { version = "3", features = ["json"] }
 moon-tape-model = { path = "../moon-tape-model" }
 log = "0.4"
@@ -27,7 +29,6 @@ libc = "0.2"
 [dev-dependencies]
 sha2 = "0.10"
 sysinfo = { version = "0.33", default-features = false, features = ["system"] }
-tempfile = "3"
 toml = "0.8"
 
 [[test]]

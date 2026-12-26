@@ -66,6 +66,7 @@ mod filed;
 mod remote;
 mod spare;
 mod trim;
+mod weigh;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -77,6 +78,7 @@ use super::tiles::TileSource;
 use crate::ids::reaches;
 pub(crate) use add::packed_bytes;
 pub use add::{AddError, Added};
+pub use evict::is_rewriting;
 #[doc(hidden)]
 pub use filed::market_revision;
 #[doc(hidden)]
@@ -93,6 +95,7 @@ pub(crate) use spare::{Spared, Words};
 pub use trim::{
     Compact, CompactFail, Inventory, KeepMap, TrimOutcome, TrimProgress, TrimReport, join_stretches,
 };
+pub use weigh::{MarketRows, RowWeight, part_of};
 
 /// The two tables prints live in — see the module header's "Layout".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +113,14 @@ impl Table {
         match self {
             Self::Legacy => "spans",
             Self::Packs => "packs",
+        }
+    }
+
+    /// The index that answers what the rows weigh without a page of the table ([`weigh`]).
+    const fn weights_index(self) -> &'static str {
+        match self {
+            Self::Legacy => "spans_weight",
+            Self::Packs => "packs_weight",
         }
     }
 
@@ -181,11 +192,35 @@ const OP_QUEUE: usize = 256;
 /// How long a read waits for the worker before answering `None`.
 const READ_TIMEOUT: Duration = Duration::from_millis(250);
 
-/// How long a maintenance call (inventory, trim) waits for the worker. Generous: a trim that
-/// applies ends with a `VACUUM` over the whole file, and the call runs on a background thread
+/// How long a maintenance call (inventory, trim) waits for the worker. Generous: a trim may end
+/// with a `VACUUM` over the whole file, and the call runs on a background thread
 /// the Storage tab is not waiting on; a wait past this is the worker gone or wedged, and the
 /// caller reports that rather than a number.
 const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Wait for the worker's answer up to [`MAINTENANCE_TIMEOUT`], counted from the end of a rewrite of the
+/// file where there is one meanwhile: that takes what the file's size takes, and is no sign of the
+/// worker being gone, which has its whole queue before it afterwards.
+fn waited<T>(answer: &mpsc::Receiver<T>) -> Result<T, mpsc::RecvTimeoutError> {
+    waited_out(answer, MAINTENANCE_TIMEOUT)
+}
+
+/// [`waited`] with a deadline of its own.
+fn waited_out<T>(
+    answer: &mpsc::Receiver<T>,
+    timeout: Duration,
+) -> Result<T, mpsc::RecvTimeoutError> {
+    // Looked at so often that no rewrite long enough to matter passes unseen.
+    let look = timeout / 100;
+    let mut since = Instant::now();
+    loop {
+        match answer.recv_timeout(look) {
+            Err(mpsc::RecvTimeoutError::Timeout) if is_rewriting() => since = Instant::now(),
+            Err(mpsc::RecvTimeoutError::Timeout) if since.elapsed() < timeout => {}
+            answer => return answer,
+        }
+    }
+}
 
 /// Basename of the terminal replay database. The application supplies the directory.
 pub const TRADES_DB_FILE: &str = "trades.sqlite";
@@ -353,6 +388,8 @@ enum Op {
     /// Commit a trim and report compaction separately from deletion.
     TrimStart {
         keep: Arc<KeepMap>,
+        /// Judge only the rows filed by then.
+        filed_until_ms: i64,
         compact: Compact,
         progress: Option<Arc<TrimProgress>>,
         reply: mpsc::Sender<rusqlite::Result<TrimOutcome>>,
@@ -428,7 +465,7 @@ impl LocalTradeStore {
                 .into_iter()
                 .map(|key| (key, keep.clone()))
                 .collect();
-            trim::trim_progress(&self.conn, &by_market, None)?;
+            trim::trim_progress(&self.conn, &by_market, i64::MAX, None)?;
         }
         Ok(())
     }
@@ -590,6 +627,9 @@ impl TradeCache {
                         return;
                     }
                 };
+                if let Err(e) = evict::ask_shrinkable(&conn) {
+                    log::warn!(target: LOG_TARGET, "trade cache {} may not shrink: {e}", path.display());
+                }
                 if let Err(e) = initialize_schema(&conn, supported_version) {
                     log::warn!(target: LOG_TARGET, "trade cache schema failed {}: {e}", path.display());
                     return;
@@ -781,9 +821,7 @@ impl TradeCache {
     /// Waits for the worker up to [`MAINTENANCE_TIMEOUT`]; `None` means the worker is gone or
     /// did not answer in time, `Some(Err)` that the read itself failed.
     pub fn inventory(&self) -> Option<rusqlite::Result<Inventory>> {
-        self.inventory_start()
-            .recv_timeout(MAINTENANCE_TIMEOUT)
-            .ok()
+        waited(&self.inventory_start()).ok()
     }
 
     /// Queue inventory without blocking the recorder on a maintenance operation.
@@ -801,19 +839,38 @@ impl TradeCache {
     pub fn coverage(&self) -> Option<rusqlite::Result<KeepMap>> {
         let (reply, rx) = mpsc::channel();
         self.tx.send(Op::Coverage { reply }).ok()?;
-        rx.recv_timeout(MAINTENANCE_TIMEOUT).ok()
+        waited(&rx).ok()
     }
 
-    /// Queue an atomic delete and compaction; disconnection means the worker is gone.
+    /// Queue a delete and compaction; disconnection means the worker is gone.
+    ///
+    /// On a file that gives pages back both go in parts, with other calls served in between. A
+    /// stretch one of them files into or reads is judged before it is served, so it finds the file as
+    /// the trim will leave it; a read of more than a day is not, nor is a list of the whole
+    /// ([`Self::coverage`]).
+    /// An error may come after some parts are committed, and says so.
     pub fn trim_start(
         &self,
         keep: Arc<KeepMap>,
         compact: Compact,
         progress: Option<Arc<TrimProgress>>,
     ) -> mpsc::Receiver<rusqlite::Result<TrimOutcome>> {
+        self.clean_start(keep, i64::MAX, compact, progress)
+    }
+
+    /// [`Self::trim_start`] over the rows filed by a moment: what was filed later is newer than the
+    /// caller's idea of who needs it, and stays.
+    pub fn clean_start(
+        &self,
+        keep: Arc<KeepMap>,
+        filed_until_ms: i64,
+        compact: Compact,
+        progress: Option<Arc<TrimProgress>>,
+    ) -> mpsc::Receiver<rusqlite::Result<TrimOutcome>> {
         let (reply, rx) = mpsc::channel();
         let _ = self.tx.send(Op::TrimStart {
             keep,
+            filed_until_ms,
             compact,
             progress,
             reply,
@@ -821,7 +878,9 @@ impl TradeCache {
         rx
     }
 
-    /// Compact on the writer's connection, preserving every queued live write.
+    /// Compact on the writer's connection, preserving every queued live write: in steps between
+    /// them where the file gives pages back, by one rewrite of it, which turns it into such a file,
+    /// where it does not.
     /// A timeout leaves the queued operation running; disconnection means the worker is gone.
     pub fn compact_full(&self) -> Result<Result<(), CompactFail>, mpsc::RecvTimeoutError> {
         self.compact_full_with_timeout(MAINTENANCE_TIMEOUT)
@@ -842,7 +901,7 @@ impl TradeCache {
         rx.recv_timeout(timeout)
     }
 
-    /// Clip spans atomically and compact the committed cut, waiting for the worker.
+    /// Clip spans and compact the file, waiting for the worker.
     pub fn trim(&self, keep: Arc<KeepMap>) -> Option<rusqlite::Result<TrimReport>> {
         self.trim_start(keep, Compact::Full, None)
             .recv_timeout(MAINTENANCE_TIMEOUT)
@@ -909,8 +968,9 @@ impl TradeCache {
     /// ceiling on the very next insert. Taken first, before the caller asks what is already held,
     /// and dropped once the collection is saved; dropped without one, its prints are anybody's.
     ///
-    /// The hold takes its place in the queue: a cleaning asked for earlier ends before anything the
-    /// caller reads or writes after this call, one asked for later is refused, not postponed. The
+    /// The hold takes its place in the queue: a cleaning asked for earlier ends, or stops where it
+    /// stands, before anything the caller reads or writes after this call; one asked for later is
+    /// refused, not postponed. The
     /// ceiling is not kept meanwhile either, so the caller looks at the free space itself.
     ///
     /// Waits for room in the queue, like [`Self::insert`]: off the UI thread only.
@@ -949,10 +1009,11 @@ fn initialize_schema(
         }
         conn.execute_batch("DROP TABLE IF EXISTS spans; DROP TABLE IF EXISTS packs;")?;
     }
-    // A first open of a large file builds the range indexes; say how long that took, once.
+    // A first open of a large file builds the indexes; say how long that took, once.
     let indexes_held: i64 = conn.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN
-         ('spans_updated', 'spans_market_to', 'packs_updated', 'packs_market_to')",
+         ('spans_updated', 'spans_market_to', 'spans_weight',
+          'packs_updated', 'packs_market_to', 'packs_weight')",
         [],
         |r| r.get(0),
     )?;
@@ -971,6 +1032,8 @@ fn initialize_schema(
         );
         CREATE INDEX IF NOT EXISTS spans_updated ON spans(updated_ms);
         CREATE INDEX IF NOT EXISTS spans_market_to ON spans(exchange, market, to_ms);
+        CREATE INDEX IF NOT EXISTS spans_weight
+            ON spans(exchange, market, from_ms, to_ms, LENGTH(ticks), updated_ms);
         CREATE TABLE IF NOT EXISTS packs(
             exchange TEXT NOT NULL,
             market TEXT NOT NULL,
@@ -983,12 +1046,14 @@ fn initialize_schema(
             PRIMARY KEY(exchange, market, from_ms)
         );
         CREATE INDEX IF NOT EXISTS packs_updated ON packs(updated_ms);
-        CREATE INDEX IF NOT EXISTS packs_market_to ON packs(exchange, market, to_ms);",
+        CREATE INDEX IF NOT EXISTS packs_market_to ON packs(exchange, market, to_ms);
+        CREATE INDEX IF NOT EXISTS packs_weight
+            ON packs(exchange, market, from_ms, to_ms, LENGTH(ticks), prints, updated_ms);",
     )?;
-    if indexes_held < 4 {
+    if indexes_held < 6 {
         log::info!(
             target: LOG_TARGET,
-            "trade cache: range indexes built in {} ms",
+            "trade cache: indexes built in {} ms",
             started.elapsed().as_millis()
         );
     }
@@ -1167,15 +1232,15 @@ fn exchange_key_is_gate_futures(key: &str) -> bool {
         })
 }
 
-/// Packed bytes the file holds, re-counted from both tables.
+/// Packed bytes the file holds, re-counted from both tables off their weights indexes ([`weigh`]).
 fn held_bytes(conn: &rusqlite::Connection) -> rusqlite::Result<i64> {
-    conn.query_row(
-        "SELECT (SELECT COALESCE(SUM(LENGTH(ticks)), 0) FROM spans)
-              + (SELECT COALESCE(SUM(LENGTH(ticks)), 0) FROM packs)",
-        [],
-        |r| r.get(0),
-    )
+    conn.query_row(HELD_BYTES_SQL, [], |r| r.get(0))
 }
+
+/// [`held_bytes`]' read, shared with its query-plan regression test.
+const HELD_BYTES_SQL: &str =
+    "SELECT (SELECT COALESCE(SUM(LENGTH(ticks)), 0) FROM spans INDEXED BY spans_weight)
+          + (SELECT COALESCE(SUM(LENGTH(ticks)), 0) FROM packs INDEXED BY packs_weight)";
 
 /// The open-time pass: the spans written longest ago go until the file fits under the byte
 /// ceiling — and nothing else. No age limit: a span nobody opened for a year is still the only
@@ -1339,28 +1404,192 @@ fn trim_to_ceiling(
     Ok(held)
 }
 
-/// A committed trim whose bounded compaction steps still owe the caller a reply.
-struct PendingCompact {
-    report: TrimReport,
+/// Work on the file in bounded steps that still owes its caller a reply.
+enum PendingCompact {
+    Trim(TrimJob),
+    /// The daily compaction.
+    Daily(mpsc::Sender<Result<(), CompactFail>>),
+}
+
+/// A trim that deletes a part, gives its pages back, and goes on to the next.
+struct TrimJob {
+    walk: trim::Walk,
+    /// What the caller keeps, and that with what was spared as of the last part.
+    keep: Arc<KeepMap>,
+    spared: Arc<KeepMap>,
+    progress: Option<Arc<TrimProgress>>,
+    started: Instant,
     before: u64,
     reply: mpsc::Sender<rusqlite::Result<TrimOutcome>>,
 }
 
+impl TrimJob {
+    /// Delete the next part. What is spared is asked for anew: a collection may have been saved
+    /// since the last one, and an insertion that began since stops the trim where it stands.
+    fn delete_part(
+        &mut self,
+        conn: &rusqlite::Connection,
+        held: &mut i64,
+        spared: &mut Spared,
+    ) -> rusqlite::Result<()> {
+        self.spared = spared.join(Arc::clone(&self.keep))?;
+        let progress = self.progress.as_deref();
+        *held -= (self.walk).clip(conn, &self.spared, trim::PART_BYTES, progress)?;
+        if self.walk.is_over() {
+            log_trimmed(&self.walk.report, self.started);
+        }
+        Ok(())
+    }
+
+    /// Delete what is to go of the stretch a queued operation is about, before it is served
+    /// ([`trim::Walk::condemned`]), with what is spared asked for anew as for any deletion.
+    ///
+    /// Errors:
+    ///     Also an insertion for a collection that begins: it ends the trim, however soon it is over
+    ///     itself, so nothing it looked at goes.
+    fn make_way(
+        &mut self,
+        conn: &rusqlite::Connection,
+        op: &Op,
+        held: &mut i64,
+        spared: &mut Spared,
+    ) -> rusqlite::Result<()> {
+        if matches!(op, Op::HoldCleaning(_)) && !self.walk.is_over() {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ABORT),
+                Some(spare::HELD_OFF.into()),
+            ));
+        }
+        let Some((exchange, market, span)) = op.stretch() else {
+            return Ok(());
+        };
+        let rows = (self.walk).condemned(conn, &self.spared, (exchange, market), span)?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.spared = spared.join(Arc::clone(&self.keep))?;
+        let progress = self.progress.as_deref();
+        *held -= (self.walk).clip_ahead(conn, &self.spared, rows, progress)?;
+        Ok(())
+    }
+
+    /// The deletion of a part failed: tell what went before it, which stays gone.
+    fn fail(self, error: rusqlite::Error) {
+        let gone = self.walk.report.bytes_dropped;
+        let error = if gone == 0 {
+            error
+        } else {
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ABORT),
+                Some(format!("stopped, {gone} packed bytes are gone: {error}")),
+            )
+        };
+        let _ = self.reply.send(Err(error));
+    }
+}
+
+/// A read of a longer stretch than this is a listing of what there is, of a whole market as a rule,
+/// and nobody files a trade's tape by it. It is answered as the file stands: judging a market whole
+/// for each would hold the queue up, and whoever keeps a list hears what went ([`let_go_since`]).
+const LISTING_MS: i64 = 24 * 60 * 60_000;
+
+impl Op {
+    /// The market and the stretch it files, or reads to decide on one.
+    fn stretch(&self) -> Option<(&str, &str, (i64, i64))> {
+        match self {
+            Self::Insert {
+                exchange,
+                market,
+                from_ms,
+                to_ms,
+                ..
+            } => Some((exchange, market, (*from_ms, *to_ms))),
+            Self::Read {
+                exchange,
+                market,
+                from_ms,
+                to_ms,
+                ..
+            }
+            | Self::Spans {
+                exchange,
+                market,
+                from_ms,
+                to_ms,
+                ..
+            } => (to_ms.saturating_sub(*from_ms) <= LISTING_MS).then_some((
+                exchange,
+                market,
+                (*from_ms, *to_ms),
+            )),
+            Self::Add(job) => job.stretch(),
+            _ => None,
+        }
+    }
+}
+
 impl PendingCompact {
-    /// Reply as soon as a bounded step finishes, retaining ownership only while pages remain.
-    fn step(self, conn: &rusqlite::Connection) -> Option<Self> {
-        match trim::compact_step(conn) {
-            Ok(true) => Some(self),
-            result => {
-                let _ = self.reply.send(Ok(TrimOutcome {
-                    report: self.report,
-                    compacted: result.map(|_| ()),
-                    bytes_before: self.before,
-                    bytes_after: trim::disk_bytes(conn),
-                }));
+    /// Let a queued operation find the file as the trim will leave it; `None` when that failed, and
+    /// the caller of the trim is told.
+    fn make_way(
+        self,
+        conn: &rusqlite::Connection,
+        op: &Op,
+        held: &mut i64,
+        spared: &mut Spared,
+    ) -> Option<Self> {
+        let Self::Trim(mut job) = self else {
+            return Some(self);
+        };
+        match job.make_way(conn, op, held, spared) {
+            Ok(()) => Some(Self::Trim(job)),
+            Err(error) => {
+                job.fail(error);
                 None
             }
         }
+    }
+
+    /// Whether rows are still to go.
+    fn is_deleting(&self) -> bool {
+        matches!(self, Self::Trim(job) if !job.walk.is_over())
+    }
+
+    /// Give a bounded batch of pages back, or delete the next part once there are none; reply when
+    /// both are done, retaining ownership until then.
+    fn step(
+        self,
+        conn: &rusqlite::Connection,
+        held: &mut i64,
+        spared: &mut Spared,
+    ) -> Option<Self> {
+        let compacted = match trim::compact_step(conn) {
+            Ok(0) => Ok(()),
+            Ok(_) => return Some(self),
+            Err(failure) => Err(failure),
+        };
+        match self {
+            // A part that could not be handed back yet does not stop the deletion: the last step
+            // takes whatever is left, and its failure is the one that is told.
+            Self::Trim(mut job) if !job.walk.is_over() => {
+                match job.delete_part(conn, held, spared) {
+                    Ok(()) => return Some(Self::Trim(job)),
+                    Err(error) => job.fail(error),
+                }
+            }
+            Self::Trim(job) => {
+                let _ = job.reply.send(Ok(TrimOutcome {
+                    report: job.walk.report,
+                    compacted,
+                    bytes_before: job.before,
+                    bytes_after: trim::disk_bytes(conn),
+                }));
+            }
+            Self::Daily(reply) => {
+                let _ = reply.send(compacted);
+            }
+        }
+        None
     }
 }
 
@@ -1430,6 +1659,7 @@ fn run(
     };
     loop {
         if let Some(pending) = compacting.take() {
+            let mut pending = Some(pending);
             // One queued live op interleaves with every bounded vacuum step.
             match rx.try_recv() {
                 #[cfg(feature = "test-support")]
@@ -1438,8 +1668,16 @@ fn run(
                     deferred.push_back(op);
                 }
                 Ok(op) => {
+                    pending = pending.and_then(|p| p.make_way(&conn, &op, &mut held, &mut spared));
+                    // The ceiling waits for the end of a deletion, whose rows still count: it would
+                    // let the oldest tapes of trades go to make a room that is being made.
+                    let waits = matches!(op, Op::Insert { .. })
+                        && pending.as_ref().is_some_and(PendingCompact::is_deleting);
                     let snapshot = held;
                     serve(&conn, op, &mut held, &mut spared, || {
+                        if waits {
+                            return None;
+                        }
                         resolved_ceiling(&mut disk, Some(snapshot), ceiling)
                     })
                     .finish(&mut insert_failure);
@@ -1447,7 +1685,7 @@ fn run(
                 Err(mpsc::TryRecvError::Disconnected) => return,
                 Err(mpsc::TryRecvError::Empty) => {}
             }
-            compacting = pending.step(&conn);
+            compacting = pending.and_then(|p| p.step(&conn, &mut held, &mut spared));
             continue;
         }
         let op = if let Some(op) = deferred.pop_front() {
@@ -1672,12 +1910,42 @@ fn serve(
         }
         Op::TrimStart {
             keep,
+            filed_until_ms,
             compact,
             progress,
             reply,
         } => {
             let before = trim::disk_bytes(conn);
-            let walked = Instant::now();
+            let started = Instant::now();
+            // In steps wherever the file allows it. They also take what an earlier compaction, cut
+            // short, left free, so they run after a pass that removed nothing too.
+            if matches!(compact, Compact::Incremental)
+                || evict::gives_pages_back(conn).unwrap_or(false)
+            {
+                let walk = match trim::Walk::begin(conn, filed_until_ms, progress.as_deref()) {
+                    Ok(walk) => walk,
+                    Err(error) => {
+                        let _ = reply.send(Err(error));
+                        return Served::Done;
+                    }
+                };
+                let mut job = TrimJob {
+                    walk,
+                    spared: Arc::clone(&keep),
+                    keep,
+                    progress,
+                    started,
+                    before,
+                    reply,
+                };
+                return match job.delete_part(conn, held, spared) {
+                    Ok(()) => Served::Compact(PendingCompact::Trim(job).step(conn, held, spared)),
+                    Err(error) => {
+                        job.fail(error);
+                        Served::Done
+                    }
+                };
+            }
             let keep = match spared.join(keep) {
                 Ok(keep) => keep,
                 Err(error) => {
@@ -1685,29 +1953,10 @@ fn serve(
                     return Served::Done;
                 }
             };
-            if matches!(compact, Compact::Incremental) {
-                match trim::trim_progress(conn, &keep, progress.as_deref()) {
-                    Ok(report) => {
-                        *held = held_bytes(conn).unwrap_or(*held);
-                        note_trimmed(&report, walked);
-                        return Served::Compact(
-                            PendingCompact {
-                                report,
-                                before,
-                                reply,
-                            }
-                            .step(conn),
-                        );
-                    }
-                    Err(error) => {
-                        let _ = reply.send(Err(error));
-                    }
-                }
-                return Served::Done;
-            }
-            let result = trim::trim_progress(conn, &keep, progress.as_deref()).map(|report| {
+            let trimmed = trim::trim_progress(conn, &keep, filed_until_ms, progress.as_deref());
+            let result = trimmed.map(|report| {
                 *held = held_bytes(conn).unwrap_or(*held);
-                note_trimmed(&report, walked);
+                log_trimmed(&report, started);
                 let compacted = if report.is_empty() {
                     Ok(())
                 } else {
@@ -1755,6 +2004,9 @@ fn serve(
             }
         },
         Op::CompactFull { reply } => {
+            if evict::gives_pages_back(conn).unwrap_or(false) {
+                return Served::Compact(PendingCompact::Daily(reply).step(conn, held, spared));
+            }
             let _ = reply.send(trim::compact(conn, Compact::Full));
         }
     }
@@ -1878,9 +2130,11 @@ impl RepackTally {
         }
         let moved = self.started.elapsed();
         let t = Instant::now();
+        let told = evict::Rewriting::of(conn);
         if let Err(e) = crate::sqlite::wal::vacuum(conn) {
             log::warn!(target: LOG_TARGET, "trade cache vacuum after repack failed: {e}");
         }
+        drop(told);
         let compacted = t.elapsed();
         *held = held_bytes(conn).unwrap_or(*held);
         log::info!(
@@ -2038,14 +2292,6 @@ fn insert_span(
         )?;
     }
     Ok(written)
-}
-
-/// Tell of a committed retention walk: whoever listed the held prints before, and the log.
-fn note_trimmed(report: &TrimReport, walked: Instant) {
-    if !report.is_empty() {
-        filed::note_cleaned();
-    }
-    log_trimmed(report, walked);
 }
 
 /// The one line a committed retention walk leaves: what it removed, out of how many rows and

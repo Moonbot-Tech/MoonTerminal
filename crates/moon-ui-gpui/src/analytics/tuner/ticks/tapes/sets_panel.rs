@@ -3,11 +3,14 @@
 //! their own, each under its icon; one that holds nothing of the page's period stands pale at the
 //! end of its group and can still be chosen.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_core::db::backtest_sets::{Added, SetHead, SetRule};
+use moon_core::market::cut::Conditions;
+use moon_core::market::tape_weights::TAPE_WEIGHTS;
 use moon_ui::{
     MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant,
     MoonContextMenuWindowExt as _, MoonDropdown, MoonInput, MoonInputEvent, MoonInputState,
@@ -17,13 +20,15 @@ use rust_i18n::t;
 
 use super::super::axis::TicksAxis;
 use super::card::{exchange_label, moment, span_long};
+use super::conditions;
 use super::sets::{Chosen, SetsState};
 use crate::analytics::AnalyticsView;
 use crate::analytics::tuner::shared::collapse_caret;
 use crate::design::{self, moon, moon_alpha};
+use crate::settings::tape_weights;
 
 /// Width of the column, font-scaled px.
-const PANEL_W: f32 = 168.0;
+const PANEL_W: f32 = 196.0;
 
 /// The narrowest list card that has room for the column beside it, font-scaled px.
 const PANEL_FROM_W: f32 = 820.0;
@@ -31,6 +36,15 @@ const PANEL_FROM_W: f32 = 820.0;
 /// The icon of a condition, and of a collection.
 const RULE_ICON: &str = "icons/settings-2.svg";
 const COLLECTION_ICON: &str = "icons/menu.svg";
+
+/// What a set stands under, with its ink; nothing for the two that are always there.
+pub(super) fn set_icon(of: Chosen, is_rule: bool, p: MoonPalette) -> Option<(&'static str, u32)> {
+    let Chosen::Set(_) = of else { return None };
+    Some(match is_rule {
+        true => (RULE_ICON, p.blue),
+        false => (COLLECTION_ICON, p.amber),
+    })
+}
 
 /// A name being typed in place of a set's own.
 pub(super) struct Naming {
@@ -42,6 +56,11 @@ pub(super) struct Naming {
 impl Naming {
     pub(super) fn of(id: i64) -> Self {
         Self { id, input: None }
+    }
+
+    /// The set, and whether no paint has made its box yet.
+    pub(super) fn begun(&self) -> (i64, bool) {
+        (self.id, self.input.is_none())
     }
 }
 
@@ -92,9 +111,10 @@ pub(super) fn ask_into(
             }
         }
     };
+    let body = t!("analytics.backtest.sets.into_body").to_string();
     ask(
         title,
-        t!("analytics.backtest.sets.into_body").to_string(),
+        Rc::new(move || body.clone()),
         true,
         (
             t!("analytics.backtest.sets.into_new").to_string(),
@@ -115,10 +135,11 @@ type Choice = (String, Rc<dyn Fn(&mut Window, &mut App)>);
 /// A question with two answers, the usual one last.
 ///
 /// Args:
+///     body: Asked anew with every paint: what it tells may still be counted when it is asked.
 ///     cancel: Whether there is a way out that is neither.
-fn ask(
+pub(super) fn ask(
     title: String,
-    body: String,
+    body: Rc<dyn Fn() -> String>,
     cancel: bool,
     other: Choice,
     usual: Choice,
@@ -128,7 +149,7 @@ fn ask(
     window.open_unique_moon_dialog("an-tapes-set-dialog", cx, move |dialog, _window, cx| {
         let p = MoonPalette::active(cx);
         let facet = design::is_facet(cx);
-        let body = body.clone();
+        let body = body();
         let button = |id: &'static str, variant, (label, act): &Choice| {
             let act = Rc::clone(act);
             MoonButton::new(id)
@@ -171,6 +192,8 @@ fn ask(
                         .w_full()
                         .font_family(design::ui_font())
                         .text_size(design::t_body(cx))
+                        // Its paragraphs are lines of their own.
+                        .whitespace_normal()
                         .child(body.clone()),
                 )
             })
@@ -229,7 +252,9 @@ impl AnalyticsView {
     }
 
     fn sets_have_room(&self, cx: &App) -> bool {
-        !self.has_big_chart() && self.tapes_width(cx) >= design::font_w_px(cx, PANEL_FROM_W)
+        !self.has_big_chart()
+            && !self.is_managing()
+            && self.tapes_width(cx) >= design::font_w_px(cx, PANEL_FROM_W)
     }
 
     /// The width the column takes, its gap with it.
@@ -246,7 +271,7 @@ impl AnalyticsView {
     }
 
     /// The name of a set, or of one of the two that are always there.
-    fn set_label(&self, of: Chosen) -> String {
+    pub(super) fn set_label(&self, of: Chosen) -> String {
         match of {
             Chosen::All => t!("analytics.backtest.sets.all").to_string(),
             Chosen::Whole => t!("analytics.backtest.sets.whole").to_string(),
@@ -371,19 +396,18 @@ impl AnalyticsView {
                             .child(t!("analytics.backtest.sets.title").to_string()),
                     )
                     .child(
-                        MoonButton::new("an-tapes-insert-pick")
+                        MoonButton::new("an-tapes-sets-manage")
                             .variant(MoonButtonVariant::Soft)
                             .size(MoonButtonSize::density(cx))
                             .leading_icon(
-                                MoonButtonIconSlot::new("icons/folder-open.svg").color(p.text_soft),
+                                MoonButtonIconSlot::new("icons/maximize.svg").color(p.text_soft),
                             )
-                            .tooltip(self.insert_tip())
-                            .disabled(self.has_files_job())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.pick_files(window, cx);
-                            }))
+                            .tooltip(t!("backtest_manage.open_tip").to_string())
+                            .on_click(cx.listener(|this, _, _, cx| this.open_manage(cx)))
                             .render(),
                     )
+                    .children(self.download_button(p, cx))
+                    .child(self.insert_button(p, cx))
                     .child(self.save_menu(cx))
                     .child(collapse_caret(
                         "an-tapes-sets-fold",
@@ -395,8 +419,61 @@ impl AnalyticsView {
                     )),
             )
             .child(list)
+            .children(self.download_line(p, cx))
             .children(self.sets_said(p, cx))
             .into_any_element()
+    }
+
+    /// The button that brings tapes in from files.
+    pub(super) fn insert_button(&self, p: MoonPalette, cx: &Context<Self>) -> AnyElement {
+        MoonButton::new("an-tapes-insert-pick")
+            .variant(MoonButtonVariant::Soft)
+            .size(MoonButtonSize::density(cx))
+            .leading_icon(MoonButtonIconSlot::new("icons/folder-open.svg").color(p.text_soft))
+            .tooltip(self.insert_tip())
+            .disabled(self.has_files_job())
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.pick_files(window, cx);
+            }))
+            .render()
+            .into_any_element()
+    }
+
+    /// What a set is, for its tooltip: how much of the period it holds, what it was cut by, whether the
+    /// page's filters are other than its own.
+    pub(super) fn set_tip(&self, of: Chosen) -> String {
+        let tapes = &self.ticks[TicksAxis::Backtest].tapes;
+        let sets = &tapes.sets;
+        let id = match of {
+            Chosen::All => return t!("analytics.backtest.sets.all_tip").to_string(),
+            Chosen::Whole => return t!("analytics.backtest.sets.whole_tip").to_string(),
+            Chosen::Set(id) => id,
+        };
+        let size = sets.sizes.get(&of).copied().unwrap_or_default();
+        let held = t!(
+            "analytics.backtest.sets.held_tip",
+            coins = size.coins,
+            n = size.stretches
+        );
+        let mut lines = vec![self.set_label(of), held.to_string()];
+        if let Some(made) = sets.made.get(&id) {
+            let from = made.from.map(|id| self.set_label(Chosen::Set(id)));
+            lines.push(match from.filter(|name| !name.is_empty()) {
+                Some(name) => t!("backtest_manage.cut_from", name = name).to_string(),
+                None => t!("backtest_manage.cut_by").to_string(),
+            });
+            lines.extend(conditions::lines(&made.by));
+        }
+        if sets.chosen == of && tapes.is_changed() {
+            lines.push(t!("analytics.backtest.sets.changed_tip").to_string());
+        }
+        lines.join("\n")
+    }
+
+    /// Type another name for a set in the place of its own.
+    pub(super) fn rename_set(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.ticks[TicksAxis::Backtest].tapes.sets.naming = Some(Naming::of(id));
+        cx.notify();
     }
 
     /// One set.
@@ -422,29 +499,9 @@ impl AnalyticsView {
             Chosen::Set(id) => sets.heads.iter().find(|head| head.id == id),
             _ => None,
         };
-        let icon = head.map(|head| match head.rule {
-            Some(_) => (RULE_ICON, p.blue),
-            None => (COLLECTION_ICON, p.amber),
-        });
+        let icon = head.and_then(|head| set_icon(of, head.rule.is_some(), p));
         let changed = chosen && tapes.is_changed();
-        let tip = match of {
-            Chosen::All => t!("analytics.backtest.sets.all_tip").to_string(),
-            Chosen::Whole => t!("analytics.backtest.sets.whole_tip").to_string(),
-            Chosen::Set(_) => {
-                let size = sets.sizes.get(&of).copied().unwrap_or_default();
-                let held = t!(
-                    "analytics.backtest.sets.held_tip",
-                    coins = size.coins,
-                    n = size.stretches
-                );
-                let mut tip = format!("{}\n{held}", self.set_label(of));
-                if changed {
-                    let changed = t!("analytics.backtest.sets.changed_tip");
-                    tip.push_str(&format!("\n{changed}"));
-                }
-                tip
-            }
-        };
+        let tip = self.set_tip(of);
         let menu = head.map(|head| head.id);
         h_flex()
             .id(id)
@@ -513,7 +570,7 @@ impl AnalyticsView {
     }
 
     /// What can be done with a set.
-    fn set_actions(&self, id: i64, cx: &Context<Self>) -> Vec<MoonMenuItem> {
+    pub(super) fn set_actions(&self, id: i64, cx: &Context<Self>) -> Vec<MoonMenuItem> {
         let tapes = &self.ticks[TicksAxis::Backtest].tapes;
         let view = cx.entity();
         type Act = fn(&mut AnalyticsView, i64, &mut Window, &mut Context<AnalyticsView>);
@@ -532,24 +589,61 @@ impl AnalyticsView {
                 .disabled(tapes.shown().order.is_empty())
         });
         let label = t!("analytics.backtest.sets.rename").to_string();
-        let rename = item("rename", label, |this, id, _, cx| {
-            this.ticks[TicksAxis::Backtest].tapes.sets.naming = Some(Naming::of(id));
-            cx.notify();
-        });
+        let rename = item("rename", label, |this, id, _, cx| this.rename_set(id, cx));
         let label = t!("analytics.backtest.sets.delete").to_string();
         let delete = item("delete", label, |this, id, window, cx| {
             this.ask_delete(id, window, cx)
-        });
+        })
+        .disabled(self.is_cleaning());
         let label = t!("backtest_files.save").to_string();
         let save = item("save-file", label, |this, id, _, cx| {
             this.save_set_file(id, cx)
         })
         .disabled(self.has_files_job());
-        update.into_iter().chain([rename, save, delete]).collect()
+        let mut items: Vec<MoonMenuItem> = update.into_iter().chain([rename]).collect();
+        items.extend(self.cut_actions(id, cx));
+        items.extend([save, delete]);
+        items
+    }
+
+    /// The ways to cut a collection by conditions: those to be typed, and those each other set was cut
+    /// by, at one press.
+    fn cut_actions(&self, id: i64, cx: &Context<Self>) -> Vec<MoonMenuItem> {
+        let sets = &self.ticks[TicksAxis::Backtest].tapes.sets;
+        let is_collection = |head: &&SetHead| head.id == id && head.rule.is_none();
+        if !sets.heads.iter().any(|head| is_collection(&head)) {
+            return Vec::new();
+        }
+        let view = cx.entity();
+        let item = |key: String, label: String, by: Option<Conditions>| {
+            let view = view.clone();
+            MoonMenuItem::with_key(key, label).on_click(move |_, window, app| {
+                window.close_context_menu(app);
+                view.update(app, |this, cx| this.open_cut(id, by, window, cx));
+            })
+        };
+        let mut told: Vec<Conditions> = Vec::new();
+        for head in sets.heads.iter().filter(|head| head.id != id) {
+            if let Some(made) = sets.made.get(&head.id)
+                && !told.contains(&made.by)
+            {
+                told.push(made.by);
+            }
+        }
+        let label = t!("backtest_manage.cut").to_string();
+        let mut items = vec![item("cut".into(), label, None)];
+        items.extend(told.into_iter().enumerate().map(|(at, by)| {
+            let label = t!("backtest_manage.cut_like", by = conditions::name(&by));
+            item(format!("cut-like-{at}"), label.to_string(), Some(by))
+        }));
+        items
     }
 
     /// Delete a condition at once; ask about a collection, which protects what it holds.
-    fn ask_delete(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn ask_delete(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_cleaning() {
+            return;
+        }
         let sets = &self.ticks[TicksAxis::Backtest].tapes.sets;
         let Some(head) = sets.heads.iter().find(|head| head.id == id) else {
             return;
@@ -559,16 +653,20 @@ impl AnalyticsView {
             return;
         }
         let title = t!("analytics.backtest.sets.delete_title", name = head.name).to_string();
-        let held = sets.totals.get(&id).copied().unwrap_or_default();
-        let body = t!(
-            "analytics.backtest.sets.delete_body",
-            coins = held.coins,
-            n = held.stretches
-        );
+        let names: HashMap<i64, String> = (sets.heads.iter())
+            .map(|head| (head.id, head.name.clone()))
+            .collect();
+        let body = move || {
+            let name_of = |id| names.get(&id).cloned();
+            super::manage::delete_words(id, name_of, &TAPE_WEIGHTS.snapshot())
+        };
+        // The figures of the last count, and of a first one when it is over: the question stands then.
+        tape_weights::recount(self.backend.read(cx), cx);
+        self.watch_weights(cx);
         let view = cx.entity();
         ask(
             title,
-            body.to_string(),
+            Rc::new(body),
             false,
             (
                 t!("analytics.backtest.sets.delete").to_string(),
@@ -584,7 +682,7 @@ impl AnalyticsView {
     }
 
     /// "+": what can be saved, and how much of it there is.
-    fn save_menu(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn save_menu(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         MoonDropdown::new("an-tapes-sets-save")
             .label("+")
             .trigger_variant(MoonButtonVariant::Soft)
@@ -697,18 +795,24 @@ impl AnalyticsView {
         if let Chosen::Set(id) = sets.chosen {
             menu = (menu.item(MoonMenuItem::separator())).items(self.set_actions(id, cx));
         }
+        let page = view.clone();
+        let manage = t!("backtest_manage.open").to_string();
+        let manage = MoonMenuItem::with_key("manage", manage).on_click(move |_, _, app| {
+            page.update(app, |this, cx| this.open_manage(cx));
+        });
+        menu = menu.item(MoonMenuItem::separator()).item(manage);
         if self.sets_have_room(cx) {
             let column = t!("analytics.backtest.sets.unfold").to_string();
             let unfold = MoonMenuItem::with_key("unfold", column).on_click(move |_, _, app| {
                 view.update(app, |this, cx| this.fold_sets(false, cx));
             });
-            menu = menu.item(MoonMenuItem::separator()).item(unfold);
+            menu = menu.item(unfold);
         }
         menu.into_any_element()
     }
 
     /// The box a set's name is typed in, made and focused once.
-    fn naming_input(
+    pub(super) fn naming_input(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -757,7 +861,11 @@ impl AnalyticsView {
                 .flex_wrap()
                 .items_center()
                 .gap(design::ui_px(cx, 6.0))
-                .child(t!("analytics.backtest.sets.deleted", name = head.name).to_string())
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(t!("analytics.backtest.sets.deleted", name = head.name).to_string()),
+                )
                 .child(
                     MoonButton::new("an-tapes-set-back")
                         .variant(MoonButtonVariant::Soft)
@@ -783,6 +891,7 @@ impl AnalyticsView {
                 .gap(design::ui_px(cx, 4.0))
                 .border_t_1()
                 .border_color(moon(p.border))
+                .font_family(design::ui_font())
                 .text_size(design::t_caption(cx))
                 .text_color(moon(p.text_muted))
                 .children(said)

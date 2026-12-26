@@ -1,5 +1,6 @@
 //! Eviction for free disk space: the station's tape file gives room back to the server
-//! (`docs-internal/STATION.md` §1 п. 7, §4.9 п. 4).
+//! (`docs-internal/STATION.md` §1 п. 7, §4.9 п. 4). The mode a file needs to give pages back at all
+//! is here too, for the terminal's file as well ([`super::trim`] releases the pages there).
 //!
 //! A row deleted from SQLite leaves a free page inside the file, not free space on the disk: the
 //! file keeps its length, and a disk short of space stays short however much is deleted. So a file
@@ -10,10 +11,42 @@
 //! deleted there would give the disk nothing back and only lose the tape. The switch is not tried
 //! again here: a `VACUUM` on a disk already short is the last thing it needs; the next start tries.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use rusqlite::Connection;
 
 /// `PRAGMA auto_vacuum` of a file that gives pages back on request.
 const INCREMENTAL: i64 = 2;
+
+/// How many files are being rewritten into that mode now.
+static REWRITTEN: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether a file of an older build is being rewritten so that it can give pages back: once in its
+/// life, a quarter of an hour for tens of gigabytes, and its owner answers nobody meanwhile.
+pub fn is_rewriting() -> bool {
+    REWRITTEN.load(Ordering::Acquire) > 0
+}
+
+/// Tells of a rewrite for as long as it lives.
+pub(super) struct Rewriting(());
+
+impl Rewriting {
+    /// To be held over a `VACUUM`; `None` for a file in the mode already, whose rewrite turns
+    /// nothing.
+    pub(super) fn of(conn: &Connection) -> Option<Self> {
+        if gives_pages_back(conn).unwrap_or(true) {
+            return None;
+        }
+        REWRITTEN.fetch_add(1, Ordering::AcqRel);
+        Some(Self(()))
+    }
+}
+
+impl Drop for Rewriting {
+    fn drop(&mut self) {
+        REWRITTEN.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 /// Make `conn`'s file able to give pages back: `auto_vacuum = INCREMENTAL`, and a `VACUUM` once
 /// for a file made without it — SQLite takes the mode only when it rebuilds the file.
@@ -21,15 +54,27 @@ const INCREMENTAL: i64 = 2;
 /// Errors:
 ///     Any SQLite failure; the file then evicts nothing until a later start switches it.
 pub(super) fn make_shrinkable(conn: &Connection) -> rusqlite::Result<()> {
-    if auto_vacuum(conn)? != INCREMENTAL {
-        conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+    ask_shrinkable(conn)?;
+    if !gives_pages_back(conn)? {
+        let _told = Rewriting::of(conn);
         crate::sqlite::wal::vacuum(conn)?;
     }
     Ok(())
 }
 
-fn auto_vacuum(conn: &Connection) -> rusqlite::Result<i64> {
-    conn.query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
+/// Ask for the mode without paying for it: a file with nothing in it yet takes it at once, any
+/// other at the next `VACUUM` this connection runs, whatever that one is for.
+pub(super) fn ask_shrinkable(conn: &Connection) -> rusqlite::Result<()> {
+    if !gives_pages_back(conn)? {
+        conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+    }
+    Ok(())
+}
+
+/// Whether the file is in the mode that hands freed pages back a part at a time.
+pub(super) fn gives_pages_back(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row("PRAGMA auto_vacuum", [], |r| r.get::<_, i64>(0))
+        .map(|mode| mode == INCREMENTAL)
 }
 
 /// What one eviction did.
@@ -51,7 +96,7 @@ pub(super) enum Evicted {
 ///     held: Packed bytes the file holds now.
 ///     bytes: Packed bytes to free.
 pub(super) fn evict_oldest(conn: &Connection, held: i64, bytes: i64) -> rusqlite::Result<Evicted> {
-    if auto_vacuum(conn)? != INCREMENTAL {
+    if !gives_pages_back(conn)? {
         return Ok(Evicted::NotShrinkable);
     }
     let tx = conn.unchecked_transaction()?;

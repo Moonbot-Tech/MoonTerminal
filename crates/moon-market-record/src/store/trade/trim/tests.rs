@@ -84,7 +84,7 @@ fn a_span_inside_the_map_stays() {
     let conn = conn();
     file(&conn, ("x", "M"), 100, 199, &ticks(100, 199, 10));
     let map = keep(&[(("x", "M"), &[(0, 1_000)])]);
-    let report = trim_progress(&conn, &map, None).expect("trim");
+    let report = trim_progress(&conn, &map, i64::MAX, None).expect("trim");
     assert!(report.is_empty(), "{report:?}");
     assert_eq!(report.spans_total, 1);
     assert_eq!(
@@ -105,7 +105,7 @@ fn a_market_off_the_map_goes_whole() {
     file(&conn, ("x", "M"), 500, 599, &[]);
     file(&conn, ("x", "N"), 100, 199, &ticks(100, 199, 50));
     let map = keep(&[(("x", "N"), &[(0, 1_000)])]);
-    let report = trim_progress(&conn, &map, None).expect("trim");
+    let report = trim_progress(&conn, &map, i64::MAX, None).expect("trim");
     assert_eq!(report.spans_dropped, 2);
     assert_eq!(report.spans_cut, 0);
     assert_eq!(report.prints_dropped, 10);
@@ -131,7 +131,7 @@ fn a_straddling_span_is_cut_to_the_piece_inside() {
     let conn = conn();
     file(&conn, ("x", "M"), 0, 999, &ticks(0, 999, 100));
     let map = keep(&[(("x", "M"), &[(300, 600)])]);
-    let report = trim_progress(&conn, &map, None).expect("trim");
+    let report = trim_progress(&conn, &map, i64::MAX, None).expect("trim");
     assert_eq!(report.spans_cut, 1);
     assert_eq!(report.spans_dropped, 0);
     // 0..999 by 100 is ten prints; 300, 400, 500 and 600 stay.
@@ -168,7 +168,7 @@ fn a_cut_preserves_sparse_coverage_only_when_the_parent_count_was_valid() {
     conn.execute("UPDATE packs SET prints = 1 WHERE from_ms = 100", [])
         .unwrap();
     let map = keep(&[(("x", "M"), &[(50, 150)])]);
-    let report = trim_progress(&conn, &map, None).unwrap();
+    let report = trim_progress(&conn, &map, i64::MAX, None).unwrap();
     assert_eq!((report.spans_cut, report.spans_dropped), (1, 1));
     let spans = read_spans(&conn, "x", "M", 0, 199).unwrap();
     assert_eq!(bounds(&spans), [(50, 99, 0)]);
@@ -180,7 +180,7 @@ fn a_hole_in_the_map_splits_a_span() {
     let conn = conn();
     file(&conn, ("x", "M"), 0, 999, &ticks(0, 999, 100));
     let map = keep(&[(("x", "M"), &[(0, 250), (750, 2_000)])]);
-    let report = trim_progress(&conn, &map, None).expect("trim");
+    let report = trim_progress(&conn, &map, i64::MAX, None).expect("trim");
     assert_eq!((report.spans_cut, report.spans_dropped), (1, 0));
     // 0, 100, 200 and 800, 900 stay; 300..700 go.
     assert_eq!(report.prints_dropped, 5);
@@ -198,7 +198,7 @@ fn the_ground_between_overlapping_trades_stays() {
     file(&conn, ("x", "M"), 0, 9_999, &ticks(0, 9_999, 100));
     // Two trades whose stretches overlap at 4_000..5_000.
     let map = keep(&[(("x", "M"), &[(2_000, 5_000), (4_000, 8_000)])]);
-    let report = trim_progress(&conn, &map, None).expect("trim");
+    let report = trim_progress(&conn, &map, i64::MAX, None).expect("trim");
     assert_eq!(
         bounds(&read_spans(&conn, "x", "M", 0, 10_000).expect("read")),
         vec![(2_000, 8_000, 61)]
@@ -213,7 +213,7 @@ fn applying_a_map_counts_removed_prints() {
     file(&conn, ("x", "M"), 0, 999, &ticks(0, 999, 100));
     file(&conn, ("y", "M"), 0, 999, &ticks(0, 999, 100));
     let map = keep(&[(("x", "M"), &[(300, 600)])]);
-    let wet = trim_progress(&conn, &map, None).expect("apply");
+    let wet = trim_progress(&conn, &map, i64::MAX, None).expect("apply");
     assert_eq!(
         (wet.spans_dropped, wet.spans_cut, wet.prints_dropped),
         (1, 1, 16)
@@ -260,7 +260,7 @@ fn legacy_rows_are_cleaned_like_packed_ones() {
     file_legacy(&conn, ("x", "N"), 0, 999, &ticks(0, 999, 100));
     file_legacy(&conn, ("x", "K"), 0, 999, &ticks(0, 999, 100));
     let map = keep(&[(("x", "M"), &[(300, 600)]), (("x", "K"), &[(0, 1_000)])]);
-    let report = trim_progress(&conn, &map, None).expect("trim");
+    let report = trim_progress(&conn, &map, i64::MAX, None).expect("trim");
     assert_eq!((report.spans_dropped, report.spans_cut), (1, 1));
     assert_eq!(report.prints_dropped, 10 + 6);
     assert_eq!(
@@ -321,11 +321,11 @@ fn a_chunked_walk_matches_one_whole_read() {
     ]);
     let whole = conn();
     fill(&whole);
-    let expected = trim_in_chunks(&whole, &map, None, usize::MAX).expect("whole read");
+    let expected = trim_in_chunks(&whole, &map, i64::MAX, None, usize::MAX).expect("whole read");
     let chunked = conn();
     fill(&chunked);
     let progress = TrimProgress::default();
-    let report = trim_in_chunks(&chunked, &map, Some(&progress), 2).expect("chunked");
+    let report = trim_in_chunks(&chunked, &map, i64::MAX, Some(&progress), 2).expect("chunked");
     assert_eq!(report, expected);
     assert_eq!(report.spans_total, 10);
     assert_eq!(report.spans_cut, 3);
@@ -395,7 +395,7 @@ fn trim_walk_memory_over_a_million_rows() {
         })
     };
     let started = std::time::Instant::now();
-    let report = trim_progress(&conn, &map, None).expect("trim");
+    let report = trim_progress(&conn, &map, i64::MAX, None).expect("trim");
     let elapsed = started.elapsed();
     stop.store(true, Ordering::Relaxed);
     sampler.join().expect("sampler");
@@ -443,4 +443,90 @@ fn coverage_reads_no_row() {
             assert!(plan.contains("USING COVERING INDEX"), "{plan}");
         }
     }
+}
+
+/// A cleaning in parts lets live work in between them, and judges nothing that was filed there: not
+/// even a row SQLite gave the number of one that just went. Nor does it judge its own pieces.
+///
+/// Breakage: the tape of a trade that closed during a cleaning taken by it, as nobody's.
+#[test]
+fn a_walk_in_parts_judges_no_row_filed_between_them() {
+    let conn = conn();
+    let put = |market: &str, updated_ms: i64| {
+        let prints = ticks(0, 999, 100);
+        insert_span(
+            &conn,
+            "x",
+            market,
+            0,
+            999,
+            &prints,
+            TileSource::Venue,
+            updated_ms,
+        )
+        .unwrap();
+    };
+    put("A", 1);
+    put("Z", 2);
+    let newest = |conn: &rusqlite::Connection| -> i64 {
+        let read = conn.query_row("SELECT MAX(rowid) FROM packs", [], |r| r.get(0));
+        read.unwrap()
+    };
+    let given = newest(&conn);
+    let map = keep(&[(("x", "A"), &[(200, 399), (600, 799)])]);
+    let mut walk = Walk::begin(&conn, i64::MAX, None).unwrap();
+    walk.chunk = 1;
+    walk.clip(&conn, &map, 1, None).unwrap();
+    assert!(!walk.is_over() && walk.report.spans_dropped == 1);
+    put("M", 3);
+    assert_eq!(newest(&conn), given, "the number of the row that went");
+    while !walk.is_over() {
+        walk.clip(&conn, &map, 1, None).unwrap();
+    }
+    assert_eq!((walk.report.spans_total, walk.report.spans_cut), (2, 1));
+    let held = |market: &str| bounds(&read_spans(&conn, "x", market, 0, 999).unwrap());
+    assert_eq!(held("M"), [(0, 999, 10)]);
+    assert_eq!(held("A"), [(200, 399, 2), (600, 799, 2)]);
+}
+
+/// Whoever files into a stretch between two parts, or reads it, finds it as the trim will leave it:
+/// a trade that closed meanwhile gets its whole tape, over rows that were about to go, and keeps it.
+///
+/// Breakage: the insert filing only what lies around such rows, which then go.
+#[test]
+fn a_stretch_asked_for_between_two_parts_is_judged_first() {
+    let conn = conn();
+    let put = |market: &str, (from, to): (i64, i64), updated_ms: i64| {
+        let prints = ticks(from, to, 100);
+        insert_span(
+            &conn,
+            "x",
+            market,
+            from,
+            to,
+            &prints,
+            TileSource::Venue,
+            updated_ms,
+        )
+        .unwrap();
+    };
+    put("Z", (0, 999), 1);
+    put("A", (300, 599), 1);
+    put("A", (5_000, 5_999), 1);
+    let nothing = KeepMap::new();
+    let mut walk = Walk::begin(&conn, i64::MAX, None).unwrap();
+    walk.chunk = 1;
+    walk.clip(&conn, &nothing, 1, None).unwrap();
+    let rows = walk
+        .condemned(&conn, &nothing, ("x", "A"), (0, 999))
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(walk.clip_ahead(&conn, &nothing, rows, None).unwrap() > 0);
+    put("A", (0, 999), 9);
+    while !walk.is_over() {
+        walk.clip(&conn, &nothing, 1, None).unwrap();
+    }
+    let held = bounds(&read_spans(&conn, "x", "A", 0, 9_999).unwrap());
+    assert_eq!(held, [(0, 999, 10)]);
+    assert_eq!((walk.report.spans_total, walk.report.spans_dropped), (3, 3));
 }

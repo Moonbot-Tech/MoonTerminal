@@ -323,6 +323,8 @@ pub(in crate::analytics::tuner) struct TapesState {
     pub(super) pane: super::pane::PaneState,
     /// The view with the large chart ([`super::big`]).
     pub(super) big: super::big::BigChart,
+    /// The view with the sets unfolded ([`super::manage`]).
+    pub(super) manage: super::manage::ManageState,
     /// The strip of the period under the list ([`super::hours`]).
     pub(super) hours: super::hours::HoursState,
 }

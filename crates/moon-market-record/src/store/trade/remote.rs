@@ -29,7 +29,7 @@ pub fn decode_prints(text: &str) -> Option<Vec<Tick>> {
 /// `tape_recorder.sqlite`. Read-only: a row that does not decode is skipped, never deleted; that is
 /// the owner's to do.
 pub struct TapeFile {
-    conn: rusqlite::Connection,
+    pub(super) conn: rusqlite::Connection,
 }
 
 impl TapeFile {

@@ -780,6 +780,213 @@ pub const fn archive_kind(venue: Venue) -> Option<ArchiveRoute> {
     }
 }
 
+/// A venue's public trade archive read whole, month files included, by [`super::bulk`].
+///
+/// Wider than [`ArchiveRoute`], which stays what the small-gap filler was built on: a route here
+/// may have month files only, count its days from another midnight, or run backwards in time.
+/// Checked against the live hosts on 2026-12-25; the quantities of every one against the candles of
+/// the same exchange, see the table.
+///
+/// | route | month file | day file | first day | quantity | numbered |
+/// |---|---|---|---|---|---|
+/// | `BinanceUm` | `data/futures/um/monthly/aggTrades/{m}/{m}-aggTrades-2026-11.zip` | `…/daily/…-2026-11-05.zip` | 2019-12-31 | coins | through files |
+/// | `BinanceCm` | `data/futures/cm/…` | the same | 2020-08-11 | contracts | through files |
+/// | `BinanceSpot` | `data/spot/…`, stamps in microseconds since 2025 | the same | 2017-08-17 | coins | through files |
+/// | `BybitTrading` | none | `trading/{m}/{m}2026-11-05.csv.gz`, newest first up to 2021 | 2020-03-25 | coins (`homeNotional`) | no |
+/// | `BybitSpot` | `spot/{m}/{m}-2026-11.csv.gz` | `spot/{m}/{m}_2026-11-05.csv.gz` | 2022-11-10 | coins | inside a file |
+/// | `GateFutures` | `futures_usdt/trades/202611/{m}-202611.csv.gz`, newest first up to 2022-11 | none | 2019-11-01 | contracts, the sign is the side | through files |
+/// | `GateSpot` | `spot/deals/202611/{m}-202611.csv.gz`, newest first up to 2022-11 | none | 2018-01-01 | coins | no |
+/// | `OkxSwap`, `OkxSpot` | `trades/monthly/202611/{m}-trades-2026-11.zip` | `trades/daily/20261105/{m}-trades-2026-11-05.zip` | 2021-10-01, 2021-09-01 | contracts, coins | through files |
+///
+/// OKX counts its days and months by Hong Kong, UTC+8. Its `market-data-history` endpoint answers
+/// with these same addresses and a size rounded to 10 KB, five instruments and ten days at a time,
+/// on the host the cores trade through; the file host itself says the exact size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BulkRoute {
+    /// Binance USD-M aggregate trades.
+    BinanceUm,
+    /// Binance COIN-M aggregate trades.
+    BinanceCm,
+    /// Binance spot aggregate trades.
+    BinanceSpot,
+    /// Bybit derivatives.
+    BybitTrading,
+    /// Bybit spot.
+    BybitSpot,
+    /// Gate USDT-margined futures.
+    GateFutures,
+    /// Gate spot.
+    GateSpot,
+    /// OKX perpetual swaps.
+    OkxSwap,
+    /// OKX spot.
+    OkxSpot,
+}
+
+impl BulkRoute {
+    /// The day route of the small-gap filler where it reads the same files: one spelling of a day's
+    /// address and one gate key.
+    const fn daily(self) -> Option<ArchiveRoute> {
+        match self {
+            Self::BinanceUm => Some(ArchiveRoute::BinanceUmDaily),
+            Self::BinanceCm => Some(ArchiveRoute::BinanceCmDaily),
+            Self::BinanceSpot => Some(ArchiveRoute::BinanceSpotDaily),
+            Self::BybitTrading => Some(ArchiveRoute::BybitTradingDaily),
+            Self::BybitSpot
+            | Self::GateFutures
+            | Self::GateSpot
+            | Self::OkxSwap
+            | Self::OkxSpot => None,
+        }
+    }
+
+    /// The archive host, which is its gate key as well.
+    pub const fn host(self) -> &'static str {
+        match self {
+            Self::BinanceUm | Self::BinanceCm | Self::BinanceSpot => {
+                ArchiveRoute::BinanceUmDaily.host()
+            }
+            Self::BybitTrading | Self::BybitSpot => ArchiveRoute::BybitTradingDaily.host(),
+            Self::GateFutures | Self::GateSpot => "download.gatedata.org",
+            Self::OkxSwap | Self::OkxSpot => "static.okx.com",
+        }
+    }
+
+    /// The compression around a file's CSV.
+    pub const fn format(self) -> ArchiveFormat {
+        match self {
+            Self::BinanceUm
+            | Self::BinanceCm
+            | Self::BinanceSpot
+            | Self::OkxSwap
+            | Self::OkxSpot => ArchiveFormat::ZipCsv,
+            Self::BybitTrading | Self::BybitSpot | Self::GateFutures | Self::GateSpot => {
+                ArchiveFormat::GzCsv
+            }
+        }
+    }
+
+    /// The address of a whole month's file, `None` where the archive has none.
+    ///
+    /// Args:
+    ///     market: The exchange's own name, already fit for an address.
+    ///     month: Any day of the month.
+    pub fn month_url(self, market: &str, month: jiff::civil::Date) -> Option<String> {
+        let host = self.host();
+        let dashed = month.strftime("%Y-%m");
+        let packed = month.strftime("%Y%m");
+        let binance = |product: &str| {
+            format!(
+                "https://{host}/data/{product}/monthly/aggTrades/{market}/{market}-aggTrades-{dashed}.zip"
+            )
+        };
+        Some(match self {
+            Self::BinanceUm => binance("futures/um"),
+            Self::BinanceCm => binance("futures/cm"),
+            Self::BinanceSpot => binance("spot"),
+            Self::BybitTrading => return None,
+            Self::BybitSpot => format!("https://{host}/spot/{market}/{market}-{dashed}.csv.gz"),
+            Self::GateFutures => {
+                format!("https://{host}/futures_usdt/trades/{packed}/{market}-{packed}.csv.gz")
+            }
+            Self::GateSpot => {
+                format!("https://{host}/spot/deals/{packed}/{market}-{packed}.csv.gz")
+            }
+            Self::OkxSwap | Self::OkxSpot => format!(
+                "https://{host}/cdn/okex/traderecords/trades/monthly/{packed}/{market}-trades-{dashed}.zip"
+            ),
+        })
+    }
+
+    /// The address of one day's file, `None` where the archive has months only.
+    pub fn day_url(self, market: &str, day: jiff::civil::Date) -> Option<String> {
+        if let Some(daily) = self.daily() {
+            return Some(daily.day_url(market, day));
+        }
+        let host = self.host();
+        match self {
+            Self::BybitSpot => Some(format!(
+                "https://{host}/spot/{market}/{market}_{day}.csv.gz"
+            )),
+            Self::OkxSwap | Self::OkxSpot => Some(format!(
+                "https://{host}/cdn/okex/traderecords/trades/daily/{}/{market}-trades-{day}.zip",
+                day.strftime("%Y%m%d")
+            )),
+            _ => None,
+        }
+    }
+
+    /// The first day the archive has at all, by its own calendar; a coin listed later begins later.
+    pub const fn first_day(self) -> jiff::civil::Date {
+        use jiff::civil::date;
+        match self {
+            Self::BinanceUm => date(2019, 12, 31),
+            Self::BinanceCm => date(2020, 8, 11),
+            Self::BinanceSpot => date(2017, 8, 17),
+            Self::BybitTrading => date(2020, 3, 25),
+            Self::BybitSpot => date(2022, 11, 10),
+            Self::GateFutures => date(2019, 11, 1),
+            Self::GateSpot => date(2018, 1, 1),
+            Self::OkxSwap => date(2021, 10, 1),
+            Self::OkxSpot => date(2021, 9, 1),
+        }
+    }
+
+    /// How far ahead of UTC the archive's midnight is, ms.
+    pub const fn east_ms(self) -> i64 {
+        match self {
+            Self::OkxSwap | Self::OkxSpot => 8 * 3_600_000,
+            _ => 0,
+        }
+    }
+
+    /// How long after its last moment a file may still come out; one absent for longer is absent for
+    /// good. The day files came 1 to 10 hours after midnight; Gate's futures for November were
+    /// still not there on 25 December, while its spot came on the first of the month.
+    pub const fn publish_lag_ms(self) -> i64 {
+        match self.daily() {
+            Some(daily) => daily.publish_lag_ms(),
+            None => match self {
+                Self::GateFutures => 179 * 24 * 3_600_000,
+                Self::GateSpot => 40 * 24 * 3_600_000,
+                _ => 36 * 3_600_000,
+            },
+        }
+    }
+}
+
+/// The archive a market can be read from in bulk. Quantities were checked for the products named
+/// here; Bybit's inverse contracts and OKX's dated ones are not among them.
+pub fn bulk_route(venue: Venue, market: &str) -> Option<BulkRoute> {
+    let route = bulk_kind(venue)?;
+    let checked = match route {
+        BulkRoute::BybitTrading => archive_route(venue, market).is_some(),
+        BulkRoute::OkxSwap => market.ends_with("-USDT-SWAP"),
+        _ => true,
+    };
+    checked.then_some(route)
+}
+
+/// The bulk archive of a venue, whatever the market.
+pub const fn bulk_kind(venue: Venue) -> Option<BulkRoute> {
+    match (venue.brand, venue.kind) {
+        (Brand::Binance, MarketKind::Spot) => Some(BulkRoute::BinanceSpot),
+        (Brand::Binance, MarketKind::Futures) => Some(BulkRoute::BinanceUm),
+        (Brand::Binance, MarketKind::Quarterly) => Some(BulkRoute::BinanceCm),
+        (Brand::Bybit, MarketKind::Spot) => Some(BulkRoute::BybitSpot),
+        (Brand::Bybit, MarketKind::Futures) => Some(BulkRoute::BybitTrading),
+        (Brand::Gate, MarketKind::Spot) => Some(BulkRoute::GateSpot),
+        (Brand::Gate, MarketKind::Futures) => Some(BulkRoute::GateFutures),
+        (Brand::Okx, MarketKind::Spot) => Some(BulkRoute::OkxSpot),
+        (Brand::Okx, MarketKind::Futures) => Some(BulkRoute::OkxSwap),
+        (Brand::Bybit | Brand::Gate | Brand::Okx, MarketKind::Quarterly)
+        // Bitget's file host has files up to the spring of 2024 and refuses every later one.
+        | (Brand::BitGet, _)
+        | (Brand::Hyperliquid, _)
+        | (Brand::Htx, _) => None,
+    }
+}
+
 /// Market-independent facts for one product supported by the core's venue directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VenueReach {

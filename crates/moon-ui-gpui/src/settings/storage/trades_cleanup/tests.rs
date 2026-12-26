@@ -3,12 +3,13 @@
 
 // NOT `use super::*`: the glob would pull in the `gpui::test` macro re-exported through the
 // parent's `use gpui::*` and shadow `#[test]`.
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use super::{
-    ClaimStamps, Coverage, Inventory, KeepMap, Margins, OWNER_SLACK_S, ReportAxis, ReportStamp,
-    TapeCount, TapeOwner, build_keep, count_with_tape, read_tape_owners, stamps, trade_cache,
+    ClaimStamps, Coverage, Inventory, KeepMap, Margins, NameIndex, OWNER_SLACK_S, ReportAxis,
+    ReportStamp, TapeCount, TapeOwner, build_keep, count_with_tape, read_tape_owners, stamps,
+    trade_cache,
 };
 
 const MARGINS: Margins = Margins {
@@ -640,4 +641,278 @@ fn probe_a_copied_data_dir() {
         );
         size("after apply + vacuum");
     }
+}
+
+/// A trade whose core is gone from the config has no quote to spell its coin with: it claims its own
+/// windows on every market it may be of, and nothing beside them.
+///
+/// Breakage: a market another exchange calls by the bare coin (`ALT`) taken for the trade's own, and
+/// the tape of `ALTUSDT` deleted as nobody's; or whole markets kept for one trade of them.
+#[test]
+fn a_trade_of_a_core_that_is_gone_claims_every_market_of_its_coin() {
+    let inv = inventory(&[
+        ("13:0", "ALT"),
+        ("4:0", "ALTUSDT"),
+        ("15:0", "ALT-USDT-SWAP"),
+        ("14:0", "@107"),
+        ("4:0", "1000BONKUSDT"),
+        ("4:0", "BENUSDT"),
+    ]);
+    let alt = owner(77, "ALT", 1_000_000, 1_010_000, "MoonShot");
+    let bonk = owner(77, "1kBONK", 5_000_000, 5_010_000, "MoonShot");
+    let (keep, preview) = build_keep(
+        &inv,
+        &[&alt, &bonk],
+        &[ReportAxis::default()],
+        &quotes(),
+        MARGINS,
+        |_| None,
+    );
+    let (of_alt, of_bonk) = ((940_000, 1_070_000), (4_940_000, 5_070_000));
+    for (exchange, market) in [
+        ("13:0", "ALT"),
+        ("4:0", "ALTUSDT"),
+        ("15:0", "ALT-USDT-SWAP"),
+    ] {
+        assert_eq!(spans(&keep, &key(exchange, market)), [of_alt], "{market}");
+    }
+    assert_eq!(spans(&keep, &key("4:0", "1000BONKUSDT")), [of_bonk]);
+    assert_eq!(spans(&keep, &key("14:0", "@107")), [of_alt, of_bonk]);
+    assert!(!keep.contains_key(&key("4:0", "BENUSDT")));
+    assert_eq!((preview.by_name, preview.unresolved), (2, 0));
+}
+
+/// A coin of a report finds its market however either of them is spelled: with or without marks and a
+/// lot, dated, itself ending like a quote or being `PERP`, quoted in what no table lists.
+///
+/// Mutation: look at what follows the coin in the market's name, and the next quote an exchange lists
+/// takes the tapes of its trades; or strip a coin of what makes its whole name.
+#[test]
+fn a_coin_finds_its_market_however_they_are_spelled() {
+    for (coin, its) in [
+        ("ALT", &["ALT", "ALTUSDT", "ALT-USDT-SWAP"][..]),
+        ("1kBONK", &["1000BONKUSDT", "BONK_USDT", "BONK"]),
+        ("1kBONKPERP", &["1000BONKPERP", "1000BONKUSDT"]),
+        ("1mMOG", &["1000000MOGUSDT", "1000MOG_USDT"]),
+        ("1mBABYDOGE", &["1MBABYDOGEUSDC", "1000000BABYDOGEUSDT"]),
+        ("10kNEX", &["10000NEXUSDT"]),
+        ("kPEPE", &["kPEPE"]),
+        ("ACEUSDT", &["ACEUSDT", "ACE_USDT"]),
+        ("aceusdt", &["ACEUSDT"]),
+        ("1INCH", &["1INCHUSDT", "1INCH_USDT"]),
+        ("4", &["4USDT", "4_USDT"]),
+        ("0G", &["0GUSDT"]),
+        ("PERP", &["PERPUSDT", "PERP_USDT"]),
+        ("WBTC", &["WBTCUSDT", "WBTC_USDT"]),
+        ("WETH", &["WETHUSDT"]),
+        ("WBNB", &["WBNBUSDT"]),
+        ("WBETH", &["WBETHUSDT"]),
+        ("STETH", &["STETHUSDT"]),
+        ("FDUSD", &["FDUSDUSDT"]),
+        ("TUSD", &["TUSDUSDT"]),
+        ("PYUSD", &["PYUSDUSDT"]),
+        ("USDC", &["USDCUSDT", "USDC_USDT"]),
+        (
+            "BTC",
+            &[
+                "BTCTRY",
+                "BTCEUR",
+                "BTC-EUR",
+                "BTCUSD1",
+                "BTC_TRY",
+                "BTCRLUSD",
+                "BTCXUSD",
+                "BTCU",
+                "BTCUSD_PERP",
+                "BTCUSDT_260925",
+            ],
+        ),
+        ("BTC_RP", &["BTCUSD_PERP", "BTCUSDC"]),
+        ("BTC_0925", &["BTCUSDT_260925"]),
+        ("BTCUSDT25SEP", &["BTCUSDT-25SEP26"]),
+        ("BANANAS", &["BANANAS31USDT"]),
+        ("BNB", &["BNBUSD", "BNBBUSD", "BNBUSD_260925"]),
+        ("KR200", &["xyz:KR200"]),
+        ("xyz:KR200", &["xyz:KR200"]),
+        ("币安人生", &["币安人生USDT"]),
+    ] {
+        for market in its {
+            // The core's quote is not known.
+            let keys = [key("4:0", market)];
+            assert_eq!(
+                NameIndex::of(&keys).may_be(coin, ""),
+                keys,
+                "{coin} on {market}"
+            );
+        }
+    }
+    let others =
+        ["FETUSDT", "BTCUSDT", "GUSDT", "INCHUSDT", "@107"].map(|market| key("4:0", market));
+    let of = |coin| NameIndex::of(&others).may_be(coin, "");
+    assert!(of("ACE").is_empty() && of("WBTC").is_empty());
+    // A digit is no lot: these are the coins' own names.
+    assert!(of("0G").is_empty() && of("1INCH").is_empty());
+    // A name of marks alone tells no coin, and is not the beginning of every one.
+    assert!(of("$").is_empty() && of("").is_empty());
+}
+
+/// How long two coverages lie over each other.
+fn shared_ms(one: &Coverage, other: &Coverage) -> i64 {
+    let (one, other) = (one.spans(), other.spans());
+    let (mut a, mut b, mut sum) = (0, 0, 0);
+    while a < one.len() && b < other.len() {
+        let (from, to) = (one[a].0.max(other[b].0), one[a].1.min(other[b].1));
+        sum += (to - from + 1).max(0);
+        match one[a].1 < other[b].1 {
+            true => a += 1,
+            false => b += 1,
+        }
+    }
+    sum
+}
+
+/// What the claims of a report of a year cost when no core is there to place any of them, and how much
+/// of a store with a large collection in it they take.
+///
+/// `MOON_CLAIMS_MARKETS` is a file of real names, an exchange's key and a market to a line.
+#[test]
+#[ignore = "measurement: 414 000 rows over the markets of MOON_CLAIMS_MARKETS"]
+fn claims_of_a_large_report() {
+    const YEAR_MS: i64 = 365 * 86_400_000;
+    const MINUTE_MS: i64 = 60_000;
+    let names = std::fs::read_to_string(std::env::var("MOON_CLAIMS_MARKETS").unwrap()).unwrap();
+    let mut state = 1u64;
+    let mut random = move |below: i64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963);
+        ((state >> 33) as i64) % below
+    };
+    // As many markets of each exchange as a store of years had.
+    let mut left: HashMap<&str, i32> = HashMap::from([
+        ("4:00000000", 850),
+        ("2:00000000", 580),
+        ("9:00000000", 400),
+        ("8:00000000", 190),
+        ("15:00000000", 130),
+        ("13:00000000", 75),
+        ("14:00000000", 49),
+        ("6:00000000", 26),
+    ]);
+    let mut keys = Vec::new();
+    for line in names.lines() {
+        let (exchange, market) = line.split_once('\t').unwrap();
+        let left = left.get_mut(exchange).unwrap();
+        *left -= 1;
+        if *left >= 0 {
+            keys.push(key(exchange, market));
+        }
+    }
+    let traded: Vec<_> = keys
+        .iter()
+        .filter(|key| !key.1.starts_with('@'))
+        .cloned()
+        .collect();
+    let mut stored: HashMap<_, Vec<(i64, i64)>> = HashMap::new();
+    for at in keys.iter().filter(|key| key.0.starts_with("4:")) {
+        for _ in 0..180 {
+            let from = random(YEAR_MS);
+            stored
+                .entry(at.clone())
+                .or_default()
+                .push((from, from + 40 * MINUTE_MS));
+        }
+    }
+    let mut rows = Vec::new();
+    for _ in 0..414_000 {
+        // Few coins make most of the trades.
+        let n = random(1_000) * random(1_000) * traded.len() as i64 / 1_000_000;
+        let at = &traded[(n * 997 % traded.len() as i64) as usize];
+        let shots = stored.get(at).filter(|_| random(2) == 0);
+        let buy = match shots {
+            Some(shots) => shots[random(180) as usize].0 + random(30 * MINUTE_MS),
+            None => random(YEAR_MS),
+        };
+        let close = buy + 2_000 + random(20) * random(30_000);
+        let coin = moon_core::symbol::coin_of_market(&at.1);
+        let lots = [("1000000", "1m"), ("10000", "10k"), ("1000", "1k")];
+        let lot = lots.iter().find(|(lot, _)| coin.starts_with(lot));
+        let coin = match lot {
+            Some((lot, short)) => coin.replacen(lot, short, 1),
+            None => coin.to_string(),
+        };
+        rows.push((
+            at.clone(),
+            owner(random(40) as u64, &coin, buy, close, "MoonShot"),
+        ));
+    }
+    for (at, row) in &rows {
+        let (ReportStamp::Millis(buy), ReportStamp::Millis(close)) = (row.buy, row.close) else {
+            unreachable!()
+        };
+        let tape = (buy - MARGINS.margin_ms, close + MARGINS.margin_ms);
+        stored.entry(at.clone()).or_default().push(tape);
+    }
+    let coins: BTreeSet<&str> = rows.iter().map(|(_, row)| row.coin.as_str()).collect();
+    let short = coins.iter().filter(|coin| coin.len() <= 2).count();
+    println!(
+        "{} markets, {} coins, {short} of them short",
+        keys.len(),
+        coins.len()
+    );
+    let inv = Inventory {
+        keys,
+        range_ms: Some((0, YEAR_MS)),
+    };
+    let claimants: Vec<&TapeOwner> = rows.iter().map(|(_, row)| row).collect();
+    let started = std::time::Instant::now();
+    let axes = [ReportAxis::default()];
+    let (keep, _) = build_keep(&inv, &claimants, &axes, &HashMap::new(), MARGINS, |_| None);
+    println!("claims in {:?}", started.elapsed());
+    let (mut all, mut claimed, mut lost) = (0, 0, 0);
+    let mut robbed = BTreeSet::new();
+    for (at, mut spans) in stored {
+        spans.sort_unstable();
+        let held = Coverage::from_spans(spans);
+        all += held.width_ms();
+        claimed += keep.get(&at).map_or(0, |of| shared_ms(&held, of));
+    }
+    for (at, row) in &rows {
+        let ReportStamp::Millis(buy) = row.buy else {
+            unreachable!()
+        };
+        if !keep.get(at).is_some_and(|of| of.contains_ms(buy)) {
+            lost += 1;
+            robbed.insert((row.coin.as_str(), at.1.as_str()));
+        }
+    }
+    println!("lost: {robbed:?}");
+    println!(
+        "{:.2} % of {} hours are claimed, {lost} row(s) have lost their own tape",
+        claimed as f64 * 100.0 / all as f64,
+        all / 3_600_000
+    );
+    let days: usize = keep
+        .values()
+        .map(|of| {
+            let days = of.spans().iter();
+            let days = days.map(|(from, _)| from.div_euclid(86_400_000));
+            days.collect::<BTreeSet<_>>().len()
+        })
+        .sum();
+    println!(
+        "{days} of {} days of a market are touched",
+        inv.keys.len() * 365
+    );
+}
+
+/// A deal of a core that is gone is counted only where its coin's own spelling leads, though it
+/// claims more: the number is of deals with their own tape.
+#[test]
+fn a_deal_in_doubt_is_not_counted_by_another_exchanges_tape() {
+    let inv = inventory(&[("4:0", "ALTUSDT"), ("14:0", "@107")]);
+    let alt = owner(77, "ALT", 1_000_000, 1_010_000, "MoonShot");
+    let held = [(900_000, 1_100_000)];
+    let (counted, reads) = count(&inv, &[&alt], &ReportAxis::default(), |_| None, &held);
+    assert_eq!((counted.with_tape, reads), (0, 0));
 }

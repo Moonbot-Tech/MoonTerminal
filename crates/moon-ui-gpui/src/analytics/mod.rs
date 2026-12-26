@@ -70,6 +70,7 @@ mod tuner;
 /// The tape autoload of the Entry/Exit axis, driven from the coordination tick.
 pub(crate) use tuner::ticks::fetch::autoload as tape_autoload;
 pub(crate) use tuner::ticks::tail::current_s as tape_min_tail_s;
+pub(crate) use tuner::ticks::tapes::download::answer_status_bar;
 pub(crate) use tuner::ticks::tapes::library::keep_current as keep_backtest_library_current;
 
 // Pages reach these through the familiar `super::…`, unaware of the `period` module.

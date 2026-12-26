@@ -146,6 +146,31 @@ const GIVEN_UP: [&str; 5] = [SORT_EXCHANGE, SORT_HELD, SORT_FIVES, SORT_FIRED, S
 /// How many of them the list beside the large chart has given up: it keeps the two results.
 const BARE: usize = 4;
 
+/// The same for a list that tells of the tapes alone, whose first two are gone from the start. How much
+/// is held stays.
+const GIVEN_UP_TAPES: [&str; 5] = [SORT_NOW, SORT_V1, SORT_EXCHANGE, SORT_FIRED, SORT_FIVES];
+
+/// What a list is there to tell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tells {
+    All,
+    /// The two results: beside the large chart.
+    Results,
+    /// What the tapes are: under the unfolded sets, where no strategy is on the page.
+    Tapes,
+}
+
+impl Tells {
+    /// What it gives up, in this order, and how many of them it never has.
+    fn given_up(self) -> (&'static [&'static str], usize) {
+        match self {
+            Self::All => (&GIVEN_UP, 0),
+            Self::Results => (&GIVEN_UP, BARE),
+            Self::Tapes => (&GIVEN_UP_TAPES, 2),
+        }
+    }
+}
+
 /// The width of a row without the column that takes the free width: the other columns with the gaps,
 /// the caret and the box.
 fn taken<'a>(cols: impl Iterator<Item = &'a DealCol>, cx: &App) -> f32 {
@@ -155,9 +180,8 @@ fn taken<'a>(cols: impl Iterator<Item = &'a DealCol>, cx: &App) -> f32 {
     head + gap + widths.sum::<f32>()
 }
 
-/// The columns that are left when the first of [`GIVEN_UP`] are gone.
-fn kept(given: usize) -> impl Iterator<Item = &'static DealCol> {
-    let gone = &GIVEN_UP[..given];
+/// The columns that are left when these are gone.
+fn kept(gone: &'static [&'static str]) -> impl Iterator<Item = &'static DealCol> {
     let alone = gone.contains(&SORT_FIRED);
     (COLS.iter())
         .filter(move |col| !gone.contains(&col.key))
@@ -168,36 +192,36 @@ fn kept(given: usize) -> impl Iterator<Item = &'static DealCol> {
 }
 
 /// The least width those columns stand in.
-fn needs(given: usize, cx: &App) -> f32 {
-    let free: f32 = (kept(given).filter(|col| col.fill))
+fn needs(gone: &'static [&'static str], cx: &App) -> f32 {
+    let free: f32 = (kept(gone).filter(|col| col.fill))
         .map(|col| col.min_w * design::font_scale(cx))
         .sum();
-    taken(kept(given), cx) + free
+    taken(kept(gone), cx) + free
 }
 
 /// The least width of a list with the coin and the two results.
 pub(super) fn bare_width(cx: &App) -> Pixels {
-    px(needs(BARE, cx).ceil())
+    px(needs(&GIVEN_UP[..BARE], cx).ceil())
 }
 
 /// The columns a list this wide has room for.
 ///
 /// Args:
-///     bare: Whether it is to have the two results alone, however wide it is.
+///     tells: What it leaves out however wide it is.
 pub(super) fn cols(
     width: Pixels,
-    bare: bool,
+    tells: Tells,
     cx: &App,
 ) -> impl Iterator<Item = &'static DealCol> + use<> {
-    let from = if bare { BARE } else { 0 };
-    let given = (from..GIVEN_UP.len()).find(|&given| needs(given, cx) <= f32::from(width));
-    kept(given.unwrap_or(GIVEN_UP.len()))
+    let (up, from) = tells.given_up();
+    let given = (from..up.len()).find(|&given| needs(&up[..given], cx) <= f32::from(width));
+    kept(&up[..given.unwrap_or(up.len())])
 }
 
 /// How wide the column of badges comes out in a row this wide.
-fn fired_width(width: Pixels, cx: &App) -> f32 {
+fn fired_width(width: Pixels, tells: Tells, cx: &App) -> f32 {
     let least = design::font_scale(cx) * FIRED_MIN_W;
-    (f32::from(width) - taken(cols(width, false, cx), cx)).max(least)
+    (f32::from(width) - taken(cols(width, tells, cx), cx)).max(least)
 }
 
 /// How many badges stand whole in the column; the rest are told as a number, which needs room too.
@@ -228,7 +252,7 @@ fn share_text(covered_ms: i64, period: (i64, i64)) -> String {
     }
 }
 
-fn time_text(ms: i64) -> String {
+pub(super) fn time_text(ms: i64) -> String {
     duration_text(std::time::Duration::from_millis(ms.max(0) as u64))
 }
 
@@ -564,8 +588,8 @@ fn guide(p: MoonPalette, cx: &App) -> Div {
 #[derive(Clone)]
 struct Paint {
     width: Pixels,
-    /// Whether the row has the two results alone ([`cols`]).
-    bare: bool,
+    /// What the row leaves out ([`cols`]).
+    tells: Tells,
     /// What of it the badges have ([`fired_width`]).
     fired: f32,
     row_h: f32,
@@ -578,6 +602,17 @@ struct Paint {
 }
 
 impl AnalyticsView {
+    /// What the list on screen is there to tell.
+    pub(super) fn tapes_tell(&self) -> Tells {
+        if self.is_managing() {
+            Tells::Tapes
+        } else if self.has_big_chart() {
+            Tells::Results
+        } else {
+            Tells::All
+        }
+    }
+
     /// The rows, or what stands in for them.
     pub(super) fn tapes_rows(
         &self,
@@ -614,8 +649,8 @@ impl AnalyticsView {
         let changes = state.variant_changes();
         let paint = Paint {
             width,
-            bare: self.has_big_chart(),
-            fired: fired_width(width, cx),
+            tells: self.tapes_tell(),
+            fired: fired_width(width, self.tapes_tell(), cx),
             row_h: deal_row_h(cx),
             sigs: Rc::new(tapes.sigs(&changes)),
             v1: !changes.is_empty(),
@@ -838,7 +873,7 @@ impl AnalyticsView {
         let picked = Picked::Coin(ticker.key.clone());
         let id = row_id(&picked);
         let n = ticker.at.len();
-        let cells = cols(paint.width, paint.bare, cx).map(|col| {
+        let cells = cols(paint.width, paint.tells, cx).map(|col| {
             let cell = deal_cell(col, scale);
             match col.key {
                 SORT_COIN => cell
@@ -963,7 +998,7 @@ impl AnalyticsView {
             .as_ref()
             .map_or(&[][..], |counted| &counted.remarks);
         let level = design::ui_px(cx, LEVEL_W);
-        let cells = cols(paint.width, paint.bare, cx).map(|col| {
+        let cells = cols(paint.width, paint.tells, cx).map(|col| {
             let cell = deal_cell(col, scale);
             match col.key {
                 SORT_COIN => cell

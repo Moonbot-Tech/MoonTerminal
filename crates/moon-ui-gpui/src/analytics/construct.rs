@@ -486,6 +486,7 @@ impl AnalyticsView {
         };
         this.reload(cx);
         this.schedule_prefetch(cx);
+        this.follow_tape_downloads(cx);
         this
     }
 }

@@ -1,4 +1,4 @@
-use super::{BARE, SORT_COIN, SORT_NOW, SORT_V1, kept, whole_badges};
+use super::{BARE, GIVEN_UP, SORT_COIN, SORT_HELD, SORT_NOW, SORT_V1, Tells, kept, whole_badges};
 
 /// A badge stands whole or is counted in the number, and the number has its own room.
 ///
@@ -21,12 +21,32 @@ fn a_badge_stands_whole_or_is_told_as_a_number() {
 /// Mutation: leave the coin its own width, and the results stand in the middle of the list.
 #[test]
 fn the_list_beside_the_large_chart_keeps_the_two_results() {
-    let columns: Vec<_> = kept(BARE).map(|col| (col.key, col.fill)).collect();
+    let columns: Vec<_> = kept(&GIVEN_UP[..BARE])
+        .map(|col| (col.key, col.fill))
+        .collect();
     assert_eq!(
         columns,
         [(SORT_COIN, true), (SORT_NOW, false), (SORT_V1, false)]
     );
-    for given in 0..=super::GIVEN_UP.len() {
-        assert_eq!(kept(given).filter(|col| col.fill).count(), 1);
+}
+
+/// Whatever a list gives up, one of its columns takes the free width; and the list under the unfolded
+/// sets, which is there for what the tapes are, has no results at any width and keeps how much is held.
+///
+/// Mutation: give it the page's own order, and a narrow one keeps the two results of strategies that are
+/// not on the page.
+#[test]
+fn a_list_gives_up_what_it_is_not_there_for() {
+    for tells in [Tells::All, Tells::Results, Tells::Tapes] {
+        let (up, from) = tells.given_up();
+        for given in from..=up.len() {
+            let left: Vec<_> = kept(&up[..given]).collect();
+            assert_eq!(left.iter().filter(|col| col.fill).count(), 1);
+            let has = |key| left.iter().any(|col| col.key == key);
+            assert!(has(SORT_COIN));
+            if tells == Tells::Tapes {
+                assert!(has(SORT_HELD) && !has(SORT_NOW) && !has(SORT_V1));
+            }
+        }
     }
 }

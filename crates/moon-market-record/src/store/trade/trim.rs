@@ -11,21 +11,27 @@
 //! inside, one inside stays as it is. Edges only — the stretch between two trades whose
 //! stretches overlap is inside the union and is never touched.
 //!
-//! Both tables are clipped atomically ([`super`]'s "Layout"); cut pieces are written packed.
-//! Compaction after the delete releases their unused disk pages separately.
+//! Both tables are clipped ([`super`]'s "Layout"), a row and its pieces always in one transaction;
+//! cut pieces are written packed.
+//! Compaction after the delete releases their unused disk pages separately: in small steps on a
+//! file that gives pages back ([`super::evict::gives_pages_back`]), by one rewrite of the whole
+//! file on one that does not yet, which turns it into the first kind.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{Table, codec};
+use super::{Gone, Table, codec};
 use moon_tape_model::coverage::Coverage;
 use moon_tape_model::tape::Tick;
 
 pub use crate::ids::KeepMap;
 
-/// Compaction policy after a committed retention delete.
+/// Compaction policy after a committed retention delete. A file that gives pages back is shortened
+/// in steps under either; they differ in what becomes of one that does not.
 #[derive(Clone, Copy, Debug)]
 pub enum Compact {
+    /// It keeps its length ([`CompactFail::NotShrinkable`]).
     Incremental,
+    /// It is rewritten once, where the disk has room, and gives pages back from then on.
     Full,
 }
 
@@ -39,10 +45,12 @@ pub enum CompactFail {
 }
 
 /// Shared counters read without waiting for the cache worker.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct TrimProgress {
     pub done: AtomicU64,
     pub total: AtomicU64,
+    /// Packed bytes gone so far, each part counted once it is committed.
+    pub bytes: AtomicU64,
 }
 
 /// Durable deletion and its separately reported physical compaction outcome.
@@ -73,32 +81,36 @@ pub(super) fn compact(conn: &rusqlite::Connection, policy: Compact) -> Result<()
             if !full_vacuum_has_room(conn) {
                 return Err(CompactFail::NoRoom);
             }
+            // Until the end of the checkpoint, which writes the whole file once more.
+            let _told = super::evict::Rewriting::of(conn);
             conn.execute_batch("VACUUM").map_err(compact_failure)?;
+            checkpoint(conn)
         }
-        Compact::Incremental => incremental_vacuum(conn, "PRAGMA incremental_vacuum")?,
+        Compact::Incremental => {
+            incremental_vacuum(conn, "PRAGMA incremental_vacuum")?;
+            checkpoint(conn)
+        }
     }
-    checkpoint(conn)
 }
 
 /// Release a bounded batch of pages; the cache queue may serve live work before the next step.
-pub(super) fn compact_step(conn: &rusqlite::Connection) -> Result<bool, CompactFail> {
+///
+/// Returns:
+///     The pages left; zero once the file is cut.
+pub(super) fn compact_step(conn: &rusqlite::Connection) -> Result<i64, CompactFail> {
     incremental_vacuum(conn, "PRAGMA incremental_vacuum(128)")?;
     let remaining: i64 = conn
         .query_row("PRAGMA freelist_count", [], |r| r.get(0))
         .map_err(compact_failure)?;
-    if remaining != 0 {
-        Ok(true)
-    } else {
-        checkpoint(conn).map(|()| false)
+    if remaining == 0 {
+        checkpoint(conn)?;
     }
+    Ok(remaining)
 }
 
 /// Drain incremental-vacuum rows so both bounded and complete passes actually release pages.
 fn incremental_vacuum(conn: &rusqlite::Connection, pragma: &str) -> Result<(), CompactFail> {
-    let mode: i64 = conn
-        .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
-        .map_err(|_| CompactFail::Other)?;
-    if mode != 2 {
+    if !super::evict::gives_pages_back(conn).map_err(|_| CompactFail::Other)? {
         return Err(CompactFail::NotShrinkable);
     }
     let vacuum = || -> rusqlite::Result<()> {
@@ -245,7 +257,7 @@ fn file_stretches(out: &mut KeepMap, key: (String, String), held: Coverage) {
 }
 
 /// One row's bounds, read without its blob.
-struct RowMeta {
+pub(super) struct RowMeta {
     table: Table,
     rowid: i64,
     exchange: String,
@@ -256,6 +268,33 @@ struct RowMeta {
     prints: i64,
 }
 
+impl RowMeta {
+    fn whole(&self) -> Coverage {
+        Coverage::one((self.from_ms, self.to_ms))
+    }
+
+    /// What of it a map keeps.
+    fn kept(&self, keep: &KeepMap) -> Coverage {
+        keep.get(&(self.exchange.clone(), self.market.clone()))
+            .map(|wanted| part_inside(wanted, (self.from_ms, self.to_ms)))
+            .unwrap_or_default()
+    }
+
+    /// A row of [`walk_sql`] or [`ahead_sql`].
+    fn read(table: Table, r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            table,
+            rowid: r.get(0)?,
+            exchange: r.get(1)?,
+            market: r.get(2)?,
+            from_ms: r.get(3)?,
+            to_ms: r.get(4)?,
+            bytes: r.get(5)?,
+            prints: r.get(6)?,
+        })
+    }
+}
+
 /// Rows of one table a retention walk holds in memory at a time.
 ///
 /// The walk used to collect every row of the file before judging the first one: two owned
@@ -263,170 +302,446 @@ struct RowMeta {
 /// gigabytes on the heap for the length of the pass (#1081). Ten thousand rows are ~2 MB.
 const WALK_CHUNK: usize = 10_000;
 
-/// Clip rows atomically while publishing progress for a non-blocking caller.
+/// Packed bytes one committed part of a cleaning takes out of a file that is shortened in steps.
+///
+/// SQLite looks for the place of every page it moves along the list of the free ones, so handing
+/// back all that a large cleaning frees costs its square: 1.5 ms a page over 4 GB freed at once,
+/// 0.04 ms over 1.3 GB (2026-12-25). In parts the list stays short, the file gets shorter as the
+/// cleaning goes, and live work waits for a part and not for the whole.
+pub(super) const PART_BYTES: i64 = 64 * 1024 * 1024;
+
+/// What a byte of a row that is cut counts for against [`PART_BYTES`]: its prints are unpacked and
+/// packed again, where a row that goes whole is only unlinked.
+const CUT_COST: i64 = 128;
+
+/// Clip every row in one transaction, publishing progress for a non-blocking caller.
+///
+/// Args:
+///     filed_until_ms: Judge only the rows filed by then, Unix ms; `i64::MAX` for every row.
 pub(super) fn trim_progress(
     conn: &rusqlite::Connection,
     keep: &KeepMap,
+    filed_until_ms: i64,
     progress: Option<&TrimProgress>,
 ) -> rusqlite::Result<TrimReport> {
-    trim_in_chunks(conn, keep, progress, WALK_CHUNK)
+    trim_in_chunks(conn, keep, filed_until_ms, progress, WALK_CHUNK)
 }
 
-/// [`trim_progress`] reading `chunk` rows of a table at a time, in rowid order.
-///
-/// Each table's highest rowid is taken before anything is written, and the walk stops there. A
-/// cut piece is inserted into `packs` with a rowid above every row still unread, so the bound
-/// keeps the walk to the rows the file held when the pass began — the set the old whole-file
-/// read judged — and a piece is never judged a second time.
+/// [`trim_progress`] reading `chunk` rows of a table at a time.
 fn trim_in_chunks(
     conn: &rusqlite::Connection,
     keep: &KeepMap,
+    filed_until_ms: i64,
     progress: Option<&TrimProgress>,
     chunk: usize,
 ) -> rusqlite::Result<TrimReport> {
-    let tx = conn.unchecked_transaction()?;
-    let mut last = Vec::with_capacity(Table::ALL.len());
-    let mut total = 0u64;
-    for table in Table::ALL {
-        let (rows, max): (i64, Option<i64>) = conn.query_row(
-            &format!("SELECT COUNT(*), MAX(rowid) FROM {}", table.name()),
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        total += rows.max(0) as u64;
-        last.push((table, max));
-    }
-    if let Some(p) = progress {
-        p.total.store(total, Ordering::Relaxed);
-    }
-    let mut report = TrimReport::default();
-    for (table, max) in last {
-        let Some(max) = max else {
-            continue;
-        };
-        let mut after = i64::MIN;
-        loop {
-            let rows = conn
-                .prepare_cached(&format!(
-                    "SELECT rowid, exchange, market, from_ms, to_ms, LENGTH(ticks), {} FROM {}
-                     WHERE rowid > ?1 AND rowid <= ?2 ORDER BY rowid LIMIT ?3",
-                    table.prints_sql(),
-                    table.name()
-                ))?
-                .query_map(rusqlite::params![after, max, chunk as i64], |r| {
-                    Ok(RowMeta {
-                        table,
-                        rowid: r.get(0)?,
-                        exchange: r.get(1)?,
-                        market: r.get(2)?,
-                        from_ms: r.get(3)?,
-                        to_ms: r.get(4)?,
-                        bytes: r.get(5)?,
-                        prints: r.get(6)?,
-                    })
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let Some(tail) = rows.last() else {
-                break;
-            };
-            after = tail.rowid;
-            let full = rows.len() == chunk;
-            clip_rows(conn, &tx, keep, progress, rows, &mut report)?;
-            if !full {
-                break;
-            }
-        }
-    }
-    tx.commit()?;
-    Ok(report)
+    let mut walk = Walk::begin(conn, filed_until_ms, progress)?;
+    walk.chunk = chunk;
+    walk.clip(conn, keep, i64::MAX, progress)?;
+    Ok(walk.report)
 }
 
-/// Judge one chunk of rows against `keep` inside the pass's transaction: drop the ones outside
-/// it, cut the straddlers to their pieces inside, leave the rest.
-fn clip_rows(
-    conn: &rusqlite::Connection,
+/// The next rows of a table to judge, off its weights index ([`super::weigh`]): a row that stays
+/// costs no page of the table. By exchange, market and start, the last ones first: tapes are filed a
+/// market after another, so the rows at the end of the file mostly go first, and it is cut there
+/// with little to move.
+pub(super) fn walk_sql(table: Table) -> String {
+    format!(
+        "SELECT rowid, exchange, market, from_ms, to_ms, LENGTH(ticks), {} FROM {} INDEXED BY {}
+         WHERE (exchange, market, from_ms) < (?1, ?2, ?3) AND rowid <= ?4 AND updated_ms <= ?5
+         ORDER BY exchange DESC, market DESC, from_ms DESC LIMIT ?6",
+        table.prints_sql(),
+        table.name(),
+        table.weights_index()
+    )
+}
+
+/// The rows of one market that touch a stretch, by the same index.
+pub(super) fn ahead_sql(table: Table) -> String {
+    format!(
+        "SELECT rowid, exchange, market, from_ms, to_ms, LENGTH(ticks), {} FROM {} INDEXED BY {}
+         WHERE exchange = ?1 AND market = ?2 AND to_ms >= ?3 AND from_ms <= ?4
+         AND rowid <= ?5 AND updated_ms <= ?6",
+        table.prints_sql(),
+        table.name(),
+        table.weights_index()
+    )
+}
+
+/// A cleaning on its way through the file.
+///
+/// It judges the rows the file held when it began, and none that was filed between two parts of it. Such
+/// a row lies above the highest rowid of the beginning, unless the rows at the top went first and
+/// SQLite gave their numbers out again; and it bears a later stamp than any row of then.
+pub(super) struct Walk {
+    filed_until_ms: i64,
+    /// The tables still to walk, the one under way last, each with its highest rowid.
+    left: Vec<(Table, i64)>,
+    /// The key of the last row judged in the table under way.
+    after: (String, String, i64),
+    chunk: usize,
+    pub(super) report: TrimReport,
+}
+
+/// Above every key of a table.
+fn above_all() -> (String, String, i64) {
+    (char::MAX.into(), String::new(), i64::MAX)
+}
+
+impl Walk {
+    /// Count what there is to judge, and take the bounds of it.
+    pub(super) fn begin(
+        conn: &rusqlite::Connection,
+        filed_until_ms: i64,
+        progress: Option<&TrimProgress>,
+    ) -> rusqlite::Result<Self> {
+        let mut left = Vec::with_capacity(Table::ALL.len());
+        let mut total = 0u64;
+        let mut newest_ms = i64::MIN;
+        for table in Table::ALL {
+            let (rows, last): (i64, Option<(i64, i64)>) = conn.query_row(
+                &format!(
+                    "SELECT COUNT(*), MAX(rowid), MAX(updated_ms) FROM {} WHERE updated_ms <= ?1",
+                    table.name()
+                ),
+                [filed_until_ms],
+                |r| {
+                    let (max, newest): (Option<i64>, Option<i64>) = (r.get(1)?, r.get(2)?);
+                    Ok((r.get(0)?, max.zip(newest)))
+                },
+            )?;
+            total += rows.max(0) as u64;
+            if let Some((max, newest)) = last {
+                left.push((table, max));
+                newest_ms = newest_ms.max(newest);
+            }
+        }
+        if let Some(p) = progress {
+            p.total.store(total, Ordering::Relaxed);
+        }
+        Ok(Self {
+            filed_until_ms: newest_ms,
+            left,
+            after: above_all(),
+            chunk: WALK_CHUNK,
+            report: TrimReport::default(),
+        })
+    }
+
+    /// Whether some row is still to be judged.
+    pub(super) fn is_over(&self) -> bool {
+        self.left.is_empty()
+    }
+
+    /// Judge the next rows in one transaction, until about `budget` packed bytes went.
+    ///
+    /// Returns:
+    ///     How many packed bytes less the file holds.
+    pub(super) fn clip(
+        &mut self,
+        conn: &rusqlite::Connection,
+        keep: &KeepMap,
+        budget: i64,
+        progress: Option<&TrimProgress>,
+    ) -> rusqlite::Result<i64> {
+        let tx = conn.unchecked_transaction()?;
+        self.committed(tx, progress, |walk, part| {
+            walk.judge_next(part, keep, budget, progress)
+        })
+    }
+
+    /// The rows of a stretch that are to go and have not had their turn. Whoever reads the stretch or
+    /// files into it between two parts must find what the trim leaves there: such prints would pass
+    /// for held, so that a trade that closed meanwhile would get only what lies around them, and then
+    /// lose them.
+    pub(super) fn condemned(
+        &self,
+        conn: &rusqlite::Connection,
+        keep: &KeepMap,
+        market: (&str, &str),
+        span: (i64, i64),
+    ) -> rusqlite::Result<Vec<RowMeta>> {
+        let mut rows = Vec::new();
+        for (at, &(table, max)) in self.left.iter().enumerate() {
+            let under_way = at + 1 == self.left.len();
+            for row in self.rows_ahead(conn, (table, max), market, span)? {
+                let judged = (row.exchange.as_str(), row.market.as_str(), row.from_ms)
+                    >= (self.after.0.as_str(), self.after.1.as_str(), self.after.2);
+                if !(under_way && judged) && row.kept(keep) != row.whole() {
+                    rows.push(row);
+                }
+            }
+        }
+        Ok(rows)
+    }
+
+    /// Judge rows of [`Self::condemned`] now, ahead of their turn.
+    ///
+    /// Returns:
+    ///     How many packed bytes less the file holds.
+    pub(super) fn clip_ahead(
+        &mut self,
+        conn: &rusqlite::Connection,
+        keep: &KeepMap,
+        rows: Vec<RowMeta>,
+        progress: Option<&TrimProgress>,
+    ) -> rusqlite::Result<i64> {
+        let tx = conn.unchecked_transaction()?;
+        self.committed(tx, progress, |walk, part| {
+            for row in rows {
+                // A row that stays is counted when its turn comes.
+                let before = walk.report;
+                if part.take(clip_row(&part.tx, keep, &row, &mut walk.report)?, &row) {
+                    if let Some(p) = progress {
+                        p.done.fetch_add(1, Ordering::Relaxed);
+                    }
+                } else {
+                    walk.report = before;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Run one part, commit it and tell what went; a part that failed leaves the report as it was.
+    fn committed(
+        &mut self,
+        tx: rusqlite::Transaction<'_>,
+        progress: Option<&TrimProgress>,
+        judge: impl FnOnce(&mut Self, &mut Part<'_>) -> rusqlite::Result<()>,
+    ) -> rusqlite::Result<i64> {
+        let before = self.report;
+        let mut part = Part {
+            tx,
+            spent: 0,
+            freed: 0,
+            gone: Vec::new(),
+        };
+        let judged = judge(self, &mut part);
+        let Part {
+            tx, freed, gone, ..
+        } = part;
+        if let Err(error) = judged.and_then(|()| tx.commit()) {
+            self.report = before;
+            return Err(error);
+        }
+        super::filed::note_gone(gone);
+        if let Some(p) = progress {
+            let bytes = self.report.bytes_dropped - before.bytes_dropped;
+            p.bytes.fetch_add(bytes.max(0) as u64, Ordering::Relaxed);
+        }
+        Ok(freed)
+    }
+
+    fn judge_next(
+        &mut self,
+        part: &mut Part<'_>,
+        keep: &KeepMap,
+        budget: i64,
+        progress: Option<&TrimProgress>,
+    ) -> rusqlite::Result<()> {
+        while let Some(&(table, max)) = self.left.last().filter(|_| part.spent < budget) {
+            let rows = self.next_rows(&part.tx, table, max)?;
+            let more = rows.len() == self.chunk;
+            for row in rows {
+                if let Some(p) = progress {
+                    p.done.fetch_add(1, Ordering::Relaxed);
+                }
+                let clipped = clip_row(&part.tx, keep, &row, &mut self.report)?;
+                part.take(clipped, &row);
+                // Its pieces, if any, start no earlier than it did, and are behind already.
+                self.after = (row.exchange, row.market, row.from_ms);
+                if part.spent >= budget {
+                    break;
+                }
+            }
+            if !more && part.spent < budget {
+                self.left.pop();
+                self.after = above_all();
+            }
+        }
+        Ok(())
+    }
+
+    /// The rows of a market that touch a stretch, of those the walk is to judge.
+    fn rows_ahead(
+        &self,
+        conn: &rusqlite::Connection,
+        (table, max): (Table, i64),
+        (exchange, market): (&str, &str),
+        (from_ms, to_ms): (i64, i64),
+    ) -> rusqlite::Result<Vec<RowMeta>> {
+        let of = rusqlite::params![exchange, market, from_ms, to_ms, max, self.filed_until_ms];
+        conn.prepare_cached(&ahead_sql(table))?
+            .query_map(of, |r| RowMeta::read(table, r))?
+            .collect()
+    }
+
+    /// The rows after the last one judged, without their blobs.
+    fn next_rows(
+        &self,
+        conn: &rusqlite::Connection,
+        table: Table,
+        max: i64,
+    ) -> rusqlite::Result<Vec<RowMeta>> {
+        let (exchange, market, from_ms) = &self.after;
+        let from = rusqlite::params![
+            exchange,
+            market,
+            from_ms,
+            max,
+            self.filed_until_ms,
+            self.chunk as i64
+        ];
+        conn.prepare_cached(&walk_sql(table))?
+            .query_map(from, |r| RowMeta::read(table, r))?
+            .collect()
+    }
+}
+
+/// One transaction of a cleaning.
+struct Part<'a> {
+    tx: rusqlite::Transaction<'a>,
+    /// What the work counts for against [`PART_BYTES`].
+    spent: i64,
+    /// How many packed bytes less the file holds.
+    freed: i64,
+    gone: Vec<Gone>,
+}
+
+impl Part<'_> {
+    /// Count what was done to a row; false where nothing was.
+    fn take(&mut self, clipped: Option<Clipped>, row: &RowMeta) -> bool {
+        let Some(clipped) = clipped else {
+            return false;
+        };
+        self.spent = self.spent.saturating_add(clipped.cost);
+        self.freed += clipped.freed;
+        // Past what is remembered the readers are only told that something went.
+        if self.gone.len() <= super::filed::REMEMBERED {
+            let gone = clipped.gone.spans().iter();
+            self.gone.extend(gone.map(|&(from_ms, to_ms)| Gone {
+                exchange: row.exchange.clone(),
+                market: row.market.clone(),
+                from_ms,
+                to_ms,
+            }));
+        }
+        true
+    }
+}
+
+/// A row that did not stay as it was.
+struct Clipped {
+    /// What the work counts for against [`PART_BYTES`].
+    cost: i64,
+    /// How many packed bytes less the file holds.
+    freed: i64,
+    /// Where its prints went.
+    gone: Coverage,
+}
+
+/// Judge one row against `keep` inside the caller's transaction: drop it outside the map, cut a
+/// straddler to its pieces inside, leave the rest.
+///
+/// Returns:
+///     What was done; `None` for a row that stays as it is.
+fn clip_row(
     tx: &rusqlite::Transaction<'_>,
     keep: &KeepMap,
-    progress: Option<&TrimProgress>,
-    rows: Vec<RowMeta>,
+    row: &RowMeta,
     report: &mut TrimReport,
-) -> rusqlite::Result<()> {
-    for row in rows {
-        if let Some(p) = progress {
-            p.done.fetch_add(1, Ordering::Relaxed);
-        }
-        report.spans_total += 1;
-        report.bytes_total += row.bytes;
-        let own = Coverage::one((row.from_ms, row.to_ms));
-        let kept = keep
-            .get(&(row.exchange.clone(), row.market.clone()))
-            .map(|wanted| own.clip(wanted))
-            .unwrap_or_default();
-        if kept == own {
-            continue;
-        }
-        let delete = format!("DELETE FROM {} WHERE rowid = ?1", row.table.name());
-        let whole = |report: &mut TrimReport| {
-            report.spans_dropped += 1;
-            report.bytes_dropped += row.bytes;
-            report.prints_dropped += row.prints.max(0) as u64;
-        };
-        if kept.is_empty() {
-            whole(report);
-            tx.prepare_cached(&delete)?.execute([row.rowid])?;
-            continue;
-        }
-        let (blob, source, updated_ms): (Vec<u8>, i64, i64) = conn
-            .prepare_cached(&format!(
-                "SELECT ticks, source, updated_ms FROM {} WHERE rowid = ?1",
-                row.table.name()
-            ))?
-            .query_row([row.rowid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        // The row goes first: the first piece usually starts where the row did, and the key
-        // is `(exchange, market, from_ms)`.
-        tx.prepare_cached(&delete)?.execute([row.rowid])?;
-        let ticks = match row.table.decode(&blob, row.prints) {
-            Ok(ticks) => ticks,
-            Err(e) => {
-                // Unreadable is unkeepable: it goes whole, and the next request refetches.
-                log::warn!(
-                    target: legacy_log_target!("trim"),
-                    "trade cache cleanup: a {} span of {}/{} does not decode ({e}), dropped whole",
-                    row.table.name(),
-                    row.exchange,
-                    row.market
-                );
-                whole(report);
-                continue;
-            }
-        };
-        let mut kept_bytes = 0i64;
-        let mut kept_prints = 0i64;
-        for &(from_ms, to_ms) in kept.spans() {
-            let inside = ticks_within(&ticks, from_ms, to_ms);
-            kept_prints += inside.len() as i64;
-            let piece = codec::encode(&inside);
-            kept_bytes += piece.len() as i64;
-            tx.prepare_cached(
-                "INSERT INTO packs(exchange, market, from_ms, to_ms, ticks, prints, source, updated_ms)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?.execute(
-                rusqlite::params![
-                    row.exchange,
-                    row.market,
-                    from_ms,
-                    to_ms,
-                    piece,
-                    inside.len() as i64,
-                    source,
-                    updated_ms
-                ],
-            )?;
-        }
-        report.spans_cut += 1;
-        report.bytes_dropped += (row.bytes - kept_bytes).max(0);
-        report.prints_dropped += (ticks.len() as i64 - kept_prints).max(0) as u64;
+) -> rusqlite::Result<Option<Clipped>> {
+    report.spans_total += 1;
+    report.bytes_total += row.bytes;
+    let (own, kept) = (row.whole(), row.kept(keep));
+    if kept == own {
+        return Ok(None);
     }
-    Ok(())
+    let whole = |report: &mut TrimReport| {
+        report.spans_dropped += 1;
+        report.bytes_dropped += row.bytes;
+        report.prints_dropped += row.prints.max(0) as u64;
+        Clipped {
+            cost: row.bytes,
+            freed: row.bytes,
+            gone: own.clone(),
+        }
+    };
+    if kept.is_empty() {
+        tx.prepare_cached(row.table.delete_sql())?
+            .execute([row.rowid])?;
+        return Ok(Some(whole(report)));
+    }
+    let (blob, source, updated_ms): (Vec<u8>, i64, i64) = tx
+        .prepare_cached(&format!(
+            "SELECT ticks, source, updated_ms FROM {} WHERE rowid = ?1",
+            row.table.name()
+        ))?
+        .query_row([row.rowid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    // The row goes first: the first piece usually starts where the row did, and the key
+    // is `(exchange, market, from_ms)`.
+    tx.prepare_cached(row.table.delete_sql())?
+        .execute([row.rowid])?;
+    let ticks = match row.table.decode(&blob, row.prints) {
+        Ok(ticks) => ticks,
+        Err(e) => {
+            // Unreadable is unkeepable: it goes whole, and the next request refetches.
+            log::warn!(
+                target: legacy_log_target!("trim"),
+                "trade cache cleanup: a {} span of {}/{} does not decode ({e}), dropped whole",
+                row.table.name(),
+                row.exchange,
+                row.market
+            );
+            return Ok(Some(whole(report)));
+        }
+    };
+    let mut kept_bytes = 0i64;
+    let mut kept_prints = 0i64;
+    for &(from_ms, to_ms) in kept.spans() {
+        let (prints, piece) = cut_piece(&ticks, (from_ms, to_ms));
+        kept_prints += prints;
+        kept_bytes += piece.len() as i64;
+        tx.prepare_cached(
+            "INSERT INTO packs(exchange, market, from_ms, to_ms, ticks, prints, source, updated_ms)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )?
+        .execute(rusqlite::params![
+            row.exchange,
+            row.market,
+            from_ms,
+            to_ms,
+            piece,
+            prints,
+            source,
+            updated_ms
+        ])?;
+    }
+    report.spans_cut += 1;
+    report.bytes_dropped += (row.bytes - kept_bytes).max(0);
+    report.prints_dropped += (ticks.len() as i64 - kept_prints).max(0) as u64;
+    Ok(Some(Clipped {
+        cost: row.bytes.saturating_mul(CUT_COST),
+        freed: row.bytes - kept_bytes,
+        gone: own.minus(&kept),
+    }))
+}
+
+/// What of `held` lies inside one inclusive span. A market may be kept in thousands of stretches,
+/// so the ones that reach the span are found and not walked to.
+pub(super) fn part_inside(held: &Coverage, (from_ms, to_ms): (i64, i64)) -> Coverage {
+    let spans = held.spans();
+    let first = spans.partition_point(|&(_, end)| end < from_ms);
+    let last = spans.partition_point(|&(start, _)| start <= to_ms);
+    let inside = spans.get(first..last).unwrap_or_default();
+    Coverage::from_spans(inside.iter().map(|&(s, e)| (s.max(from_ms), e.min(to_ms))))
+}
+
+/// A stretch cut out of a row, the way the file takes it: how many prints, and their bytes.
+fn cut_piece(ticks: &[Tick], (from_ms, to_ms): (i64, i64)) -> (i64, Vec<u8>) {
+    let inside = ticks_within(ticks, from_ms, to_ms);
+    (inside.len() as i64, codec::encode(&inside))
 }
 
 /// The prints of `ticks` stamped inside `[from_ms, to_ms]`, in their stored order.

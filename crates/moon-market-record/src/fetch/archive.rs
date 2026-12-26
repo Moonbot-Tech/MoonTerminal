@@ -1,6 +1,6 @@
 //! Public daily trade archives and their offline CSV decoders.
 
-mod csv;
+pub(super) mod csv;
 mod day_cache;
 #[doc(hidden)]
 pub mod transport;

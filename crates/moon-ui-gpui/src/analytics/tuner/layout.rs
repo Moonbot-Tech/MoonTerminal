@@ -273,6 +273,87 @@ pub(super) fn big_page(
     body.into_any_element()
 }
 
+/// The cards of the page with its sets unfolded.
+pub(super) struct SetsPage {
+    /// The sets, as high as they are.
+    pub(super) sets: AnyElement,
+    /// The tapes, and their width beside the chart.
+    pub(super) tapes: AnyElement,
+    pub(super) tapes_w: Pixels,
+    /// The rail the chart is brought back by, shown while there is none.
+    pub(super) rail: AnyElement,
+    pub(super) chart: Option<AnyElement>,
+}
+
+/// The page with its sets unfolded: they stand over the tapes with the chart beside them, which have all
+/// that is left of the window, or a height to work at and the page's own scroll. In one column the chart
+/// goes under the tapes.
+pub(super) fn sets_page(
+    page: SetsPage,
+    narrow: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    // The ordinary view's scrolls live as long as they are asked for.
+    window.use_keyed_state("tuner-side-overflow", cx, |_, _| ScrollHandle::new());
+    page_scroll(window, cx);
+    parameters_scroll(window, cx);
+    let scroll = window
+        .use_keyed_state("tuner-sets-offset", cx, |_, _| ScrollHandle::new())
+        .read(cx)
+        .clone();
+    let gap = gap(cx);
+    let least = design::ui_px(cx, BIG_CHART_MIN_H);
+    let has_chart = page.chart.is_some();
+    let tapes = v_flex()
+        .debug_selector(|| "tuner-sets-tapes".into())
+        .min_w_0()
+        .min_h_0()
+        .map(|el| match has_chart && !narrow {
+            true => el.flex_none().w(page.tapes_w),
+            false => el.w_full().flex_1().min_h(least),
+        })
+        .child(page.tapes)
+        .children((!has_chart).then_some(page.rail));
+    let chart = page.chart.map(|chart| {
+        v_flex()
+            .debug_selector(|| "tuner-sets-chart".into())
+            .flex_1()
+            .min_w_0()
+            .min_h(least)
+            .child(chart)
+    });
+    let under = div()
+        .flex()
+        .when(narrow, |el| el.flex_col())
+        .w_full()
+        .flex_1()
+        .min_h(match narrow && has_chart {
+            true => least * 2.0 + gap,
+            false => least,
+        })
+        .gap(gap)
+        .child(tapes)
+        .children(chart);
+    // The scrolled box lays its rows out itself: only so does the lower one fill what is left.
+    div()
+        .relative()
+        .size_full()
+        .child(
+            v_flex()
+                .id("tuner-sets-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .p(design::ui_px(cx, PAGE_PAD))
+                .gap(gap)
+                .child(page.sets)
+                .child(under),
+        )
+        .vertical_scrollbar(&scroll)
+        .into_any_element()
+}
+
 /// Fill the column, reserving a usable workspace that short hosts can reach by outer scrolling.
 pub(super) fn side(kpi: AnyElement, params: AnyElement, cx: &App) -> AnyElement {
     v_flex()

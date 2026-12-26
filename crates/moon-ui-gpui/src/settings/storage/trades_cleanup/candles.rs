@@ -3,9 +3,13 @@
 //! window opened on the trade later still has bars when the venue no longer serves them.
 //! Hyperliquid serves only its last 5 000 one-minute bars, about three and a half days.
 //!
-//! Built the way the tape claim is ([`super::build_keep`]): the report's rows resolved to the
-//! markets the cache holds, through the live catalog or the coin's name, each lifted onto UTC on
-//! every axis. Two differences, both because bars are not prints:
+//! Built much as the tape claim is ([`super::build_keep`]): the report's rows resolved to the
+//! markets the cache holds, each lifted onto UTC on every axis. Three differences, all because bars
+//! are not prints:
+//! - a row no catalog places claims only the markets the coin's own spellings lead to
+//!   ([`super::Resolver`]), and not every one it may be of: every row of the report claims here, and
+//!   on each of dozens of markets that is millions of days to name. Bars of a row whose market is
+//!   spelled otherwise go after their 30 days; most venues still have them, Hyperliquid does not.
 //! - every closed row claims, not only the tuner's: a trade window opens on any row of the
 //!   report, and a day of one-minute bars is some 40 KB a market. A service row (funding) claims
 //!   nothing — it has no trade to draw.

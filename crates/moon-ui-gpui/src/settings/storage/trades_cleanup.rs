@@ -2,9 +2,12 @@
 //!
 //! The file knows markets and stretches of time, not trades (`trade_cache::trim`), so a cleanup
 //! is built the other way round: the report's rows are resolved to the markets the file spells —
-//! through the live catalog like a trade window, or, for a core that is not connected, by the
-//! coin's name against the markets the file already holds — and each row claims the stretches
-//! its window would ask for as prints (`ReplayWindow::focus_spans`) at the margin in force.
+//! through the live catalog like a trade window, or, where that names none, by the coin against the
+//! markets the file already holds — and each row claims the stretches its window would ask for as
+//! prints (`ReplayWindow::focus_spans`) at the margin in force. A row whose core is away, or gone from
+//! the settings with its quote, may be of several markets, and claims those stretches on every one
+//! ([`NameIndex::may_be`]): a few prints of others are kept, and no trade loses its own. The same
+//! claims are what the figures and the button go by ([`weights`]).
 //! The union of every claim per market is the [`KeepMap`]; everything outside it goes. Two
 //! rows whose claims overlap claim the ground between them too, so only the outer edges of a
 //! run of trades are ever cut.
@@ -19,6 +22,7 @@
 
 mod candles;
 pub(crate) mod startup;
+pub(crate) mod weights;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,11 +34,11 @@ use moon_core::db::ReportStamp;
 use moon_core::db::tape_owners::{TapeOwner, read_tape_owners};
 use moon_core::db::tuner::ticks::{ORDER_WAIT_CAP_MS, model_window_at, order_open_at};
 use moon_core::market::MarketDataSource;
-use moon_core::market::trade_replay::trade_cache::{self, Inventory, KeepMap, TrimReport};
+use moon_core::market::trade_replay::trade_cache::{self, Compact, Inventory, KeepMap, TrimReport};
 use moon_core::market::trade_replay::{
     Coverage, ReplayWindow, long_position_ms, margin_ms, worker,
 };
-use moon_core::symbol::Exchange;
+use moon_core::symbol::{Exchange, coin_match_key};
 
 /// Retention counts kept for the startup log and owner-resolution diagnostics.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -42,10 +46,10 @@ pub(in crate::settings) struct CleanupPreview {
     pub report: TrimReport,
     /// Report rows inside the file's time range that were let claim.
     pub claimants: usize,
-    /// Of those, rows whose core is not connected and that were matched by the coin's name.
+    /// Of those, rows no catalog placed, whose coin some market of the file is of.
     pub by_name: usize,
-    /// Of those, rows that matched no market of the file either way; their prints, if any,
-    /// count as nobody's.
+    /// Of those, rows no catalog placed and no market's name tells the coin of; they claim only the
+    /// markets whose names tell none.
     pub unresolved: usize,
 }
 
@@ -150,26 +154,23 @@ impl CleanupContext {
         let inventory = cache
             .inventory()
             .ok_or_else(|| anyhow::anyhow!("trade cache did not answer"))??;
-        let Some((from_ms, to_ms)) = inventory.range_ms else {
+        if inventory.range_ms.is_none() {
             return Ok(CleanupPreview::default());
-        };
-        let margins = Margins::live();
-        let owners = owners(from_ms, to_ms, margins)?;
-        let claimants: Vec<&TapeOwner> = owners.iter().filter(|o| o.is_tunable()).collect();
-        let (keep, mut preview) = build_keep(
-            &inventory,
-            &claimants,
-            &self.axes(persisted),
-            &self.quotes,
-            margins,
-            |owner| self.live_address(owner),
-        );
-        let report = cache
-            .trim(Arc::new(keep))
-            .ok_or_else(|| anyhow::anyhow!("trade cache did not answer"))??;
-        // The tiles in memory still hold what the file just lost; a held-data query would
-        // go on answering from them until a restart.
+        }
+        let (keep, mut preview) = self.claimed(&inventory, persisted, owners)?;
+        let done = cache.trim_start(Arc::new(keep), Compact::Full, None);
+        // The tiles in memory still hold what the file is about to lose; a held-data query would
+        // go on answering from them until a restart. From here on the file answers as after the
+        // trim, however long that takes; forgotten again at the end, whether it failed on its way or
+        // not, for an answer that was under way.
         worker::forget_tiles();
+        let done = done.recv();
+        worker::forget_tiles();
+        let done = done.map_err(|_| anyhow::anyhow!("trade cache worker stopped"))??;
+        if let Err(failure) = done.compacted {
+            log::warn!("[x] trades cleanup: the file kept its length ({failure:?})");
+        }
+        let report = done.report;
         log::info!(
             "[x] trades cleanup: {} claimant row(s), {} by name, {} unresolved; {} span(s) dropped, {} cut, {} print(s) / {} bytes gone of {}",
             preview.claimants,
@@ -185,8 +186,40 @@ impl CleanupContext {
         Ok(preview)
     }
 
+    /// What the tuner's rows claim of a file: the one rule for the start's cleaning, the figures and
+    /// the button.
+    fn claimed(
+        &self,
+        inventory: &Inventory,
+        persisted: &ReportAxis,
+        owners: impl FnOnce(i64, i64, Margins) -> anyhow::Result<Vec<TapeOwner>>,
+    ) -> anyhow::Result<(KeepMap, CleanupPreview)> {
+        let Some((from_ms, to_ms)) = inventory.range_ms else {
+            return Ok(Default::default());
+        };
+        let margins = Margins::live();
+        let owners = owners(from_ms, to_ms, margins)?;
+        let claimants: Vec<&TapeOwner> = owners.iter().filter(|o| o.is_tunable()).collect();
+        Ok(build_keep(
+            inventory,
+            &claimants,
+            &self.axes(persisted),
+            &self.quotes,
+            margins,
+            |owner| self.live_address(owner),
+        ))
+    }
+
+    /// [`Self::claimed`] for the figures and the button ([`weights`]). Blocking.
+    fn trade_claims(&self, inventory: &Inventory) -> anyhow::Result<KeepMap> {
+        let (keep, _) = self.claimed(inventory, &persisted_axis()?, owners_around)?;
+        Ok(keep)
+    }
+
     /// Count the tuner's deals with tape in the file, read the way [`Self::run`] claims: the same
-    /// widened owner bounds, clocks and market resolution, one held-spans read per market.
+    /// widened owner bounds and clocks, one held-spans read per market. A row no catalog placed is
+    /// looked for only where the coin's own spellings lead ([`NameIndex::matches`]) and not on every
+    /// market it claims: that keeps a tape in doubt, and here it would count another exchange's.
     /// Blocking; call from the background executor.
     pub(super) fn tape_count(&self) -> anyhow::Result<TapeCount> {
         let cache = trade_cache::handle()
@@ -315,10 +348,26 @@ fn claim_window(stamp: ClaimStamps, margins: Margins) -> Option<ReplayWindow> {
     )
 }
 
-/// The union of every claimant's stretches, per market of the file.
+/// What the rows of one coin on one core claim, gathered before their markets are looked up.
+struct CoinClaims {
+    /// The market the catalog names.
+    placed: Option<(String, String)>,
+    rows: usize,
+    spans: Vec<(i64, i64)>,
+}
+
+/// These stretches as one coverage.
+fn joined(mut spans: Vec<(i64, i64)>) -> Coverage {
+    // Ascending, each lands at the end of those before it.
+    spans.sort_unstable();
+    Coverage::from_spans(spans)
+}
+
+/// The union of every claimant's stretches, per market of the file. A row the catalog does not place
+/// claims its own on every market it may be of.
 ///
 /// Args:
-///     inventory: The file's markets, for the name fallback.
+///     inventory: The file's markets, for the rows no catalog places.
 ///     claimants: The rows let claim.
 ///     axes: The core clocks a claim is lifted on, each claiming its own window.
 ///     quotes: Each core's quote, for spelling a coin by name.
@@ -332,33 +381,56 @@ fn build_keep(
     margins: Margins,
     mut live: impl FnMut(&TapeOwner) -> Option<(String, String)>,
 ) -> (KeepMap, CleanupPreview) {
-    let mut resolver = Resolver::new(&inventory.keys, quotes);
-    let mut keep = KeepMap::new();
+    let mut coins: HashMap<(u64, &str), CoinClaims> = HashMap::new();
+    for owner in claimants {
+        let of = coins.entry((owner.core_uid, owner.coin.as_str()));
+        let of = of.or_insert_with(|| CoinClaims {
+            placed: live(owner),
+            rows: 0,
+            spans: Vec::new(),
+        });
+        of.rows += 1;
+        // The lead the tuner fetched for the order's life is claimed with the trade.
+        for window in claim_windows(axes, owner, margins) {
+            of.spans.extend_from_slice(window.focus_spans().spans());
+        }
+    }
+    let by_name = NameIndex::of(&inventory.keys);
     let mut preview = CleanupPreview {
         claimants: claimants.len(),
         ..Default::default()
     };
-    for owner in claimants {
-        let (keys, by_name_only) = resolver.resolve(owner, &mut live);
-        if keys.is_empty() {
-            preview.unresolved += 1;
-            continue;
-        }
-        if *by_name_only {
-            preview.by_name += 1;
-        }
-        // The lead the tuner fetched for the order's life is claimed with the trade.
-        for window in claim_windows(axes, owner, margins) {
-            let focus = window.focus_spans();
-            for key in keys.iter() {
-                let coverage = keep.entry(key.clone()).or_insert_with(Coverage::none);
-                for &span in focus.spans() {
-                    coverage.add(span);
+    let mut claimed: HashMap<(String, String), Vec<(i64, i64)>> = HashMap::new();
+    let mut unplaced: Vec<(i64, i64)> = Vec::new();
+    for ((core, coin), of) in coins {
+        let markets = match of.placed {
+            Some(market) => vec![market],
+            None => {
+                unplaced.extend_from_slice(&of.spans);
+                let quote = quotes.get(&core).map(String::as_str).unwrap_or_default();
+                let markets = by_name.may_be(coin, quote);
+                match markets.is_empty() {
+                    true => preview.unresolved += of.rows,
+                    false => preview.by_name += of.rows,
                 }
+                markets
             }
+        };
+        for market in markets {
+            claimed.entry(market).or_default().extend(&of.spans);
         }
     }
-    (keep, preview)
+    if !unplaced.is_empty() {
+        // Joined once: each of these markets takes the claims of every such row.
+        let unplaced = joined(unplaced);
+        for market in &by_name.nameless {
+            let of = claimed.entry(market.clone()).or_default();
+            of.extend_from_slice(unplaced.spans());
+        }
+    }
+    let claimed = claimed.into_iter();
+    let keep = claimed.map(|(market, spans)| (market, joined(spans)));
+    (keep.filter(|(_, held)| !held.is_empty()).collect(), preview)
 }
 
 /// The deals of `claimants` whose claim meets a held print, counted once however many markets
@@ -443,22 +515,98 @@ fn stamps(axis: &ReportAxis, owner: &TapeOwner) -> ClaimStamps {
     }
 }
 
-/// The file's markets by their upper-cased name, for the name fallback.
+/// A name without the lot a core or an exchange folds into it: `1000BONK`, `1kBONK` and `10kBONK` are
+/// `BONK`. A lot is a one with noughts, or with a letter for them: `0G` and `1INCH` are coins. A name
+/// that is all lot (`1K`) stays.
+fn without_lot(name: &str) -> &str {
+    let Some(rest) = name.strip_prefix('1') else {
+        return name;
+    };
+    let named = rest.trim_start_matches('0');
+    let lettered = named.strip_prefix(['K', 'M']);
+    // `1K` and `10K` are lots, `1000M` is a thousand of a coin on M.
+    let bare = match rest.len() - named.len() {
+        0 => lettered.unwrap_or(name),
+        1..=2 => lettered.unwrap_or(named),
+        _ => named,
+    };
+    if bare.is_empty() { name } else { bare }
+}
+
+/// The names a coin or a market may go by: their letters and digits alone, upper-cased, as they stand
+/// and without the lot. None is empty: that would be the beginning of every name.
+fn plain_names(name: &str) -> impl Iterator<Item = String> {
+    let marks_off = name.chars().filter(|c| c.is_alphanumeric());
+    let whole: String = marks_off.flat_map(char::to_uppercase).collect();
+    let bare = without_lot(&whole);
+    let bare = (bare != whole).then(|| bare.to_string());
+    std::iter::once(whole)
+        .chain(bare)
+        .filter(|name| !name.is_empty())
+}
+
+/// What a report may mean by a coin: its name, and that without the contract (`BTC_RP`, `1kBONKPERP`),
+/// which a market may be named by another word for. `PERP` is a coin too.
+fn coin_names(coin: &str) -> Vec<String> {
+    let bare = coin_match_key(coin);
+    let perp = bare.strip_suffix("PERP").unwrap_or_default();
+    let mut out: Vec<String> = [coin, &bare, perp]
+        .into_iter()
+        .flat_map(plain_names)
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The file's markets by what their names tell, for the rows no catalog places.
 struct NameIndex {
+    /// By the name itself, upper-cased.
     markets: HashMap<String, Vec<(String, String)>>,
+    /// By every name they may go by ([`plain_names`]), with Hyperliquid's DEX before it and without.
+    plain: Vec<(Vec<String>, (String, String))>,
+    /// Those whose names tell no coin: Hyperliquid numbers its spot pairs (`@107`).
+    nameless: Vec<(String, String)>,
 }
 
 impl NameIndex {
-    /// Index `keys` — a file's `(exchange, market)` pairs — by the upper-cased market.
+    /// Index `keys`, a file's `(exchange, market)` pairs.
     fn of(keys: &[(String, String)]) -> Self {
-        let mut markets: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        let mut out = Self {
+            markets: HashMap::new(),
+            plain: Vec::new(),
+            nameless: Vec::new(),
+        };
         for key in keys {
-            markets
-                .entry(key.1.to_ascii_uppercase())
-                .or_default()
-                .push(key.clone());
+            let name = key.1.to_ascii_uppercase();
+            out.markets.entry(name).or_default().push(key.clone());
+            let listed = key.1.rsplit(':').next().unwrap_or_default();
+            if listed.starts_with('@') {
+                out.nameless.push(key.clone());
+                continue;
+            }
+            let of_dex = (listed != key.1).then_some(key.1.as_str());
+            let names = std::iter::once(listed).chain(of_dex);
+            out.plain
+                .push((names.flat_map(plain_names).collect(), key.clone()));
         }
-        Self { markets }
+        out
+    }
+
+    /// Every market of the file a row of this coin may be of: those whose names begin with the coin's,
+    /// marks and lots aside, whatever follows it. What follows is a quote, a contract or a date, and no
+    /// list of them is ever whole; so `AC` claims its minutes on `ACEUSDT` too, and no trade is left
+    /// without its own. The exact spellings are among them, but for a name of marks alone.
+    fn may_be(&self, coin: &str, quote: &str) -> Vec<(String, String)> {
+        let mut out = self.matches(coin, quote);
+        let coins = coin_names(coin);
+        let begins = |name: &String| coins.iter().any(|coin| name.starts_with(coin.as_str()));
+        for (names, key) in &self.plain {
+            if names.iter().any(begins) && !out.contains(key) {
+                out.push(key.clone());
+            }
+        }
+        out
     }
 
     /// Every market of the file one of the coin's spellings names, on any exchange: the coin

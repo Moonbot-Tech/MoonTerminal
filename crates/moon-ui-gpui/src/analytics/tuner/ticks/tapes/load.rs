@@ -241,6 +241,7 @@ impl AnalyticsView {
     /// above all: they can be neither played nor drawn. A store at its limit does so for days on
     /// end, so not more often than [`CATCH_UP_EVERY`]; a count looks for itself.
     pub(in crate::analytics) fn catch_up_with_cleaning(&mut self, cx: &mut Context<Self>) {
+        self.look_at_rewrite(cx);
         let on_screen = self.axis_on_screen(TicksAxis::Backtest);
         let state = &mut self.ticks[TicksAxis::Backtest];
         let lately = |at: Instant| at.elapsed() < CATCH_UP_EVERY;

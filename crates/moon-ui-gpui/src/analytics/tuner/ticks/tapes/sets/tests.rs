@@ -91,6 +91,8 @@ fn a_failed_reading_is_told_until_the_next_good_one() {
         heads: Vec::new(),
         sizes: HashMap::new(),
         totals: HashMap::new(),
+        made: HashMap::new(),
+        fives: HashMap::new(),
         beyond: None,
     };
     let mut sets = SetsState::default();

@@ -65,6 +65,8 @@ All three databases live under the supplied `db_dir`.
 | `market_prices.sqlite` | Quote and optional funding spans in `segments`. The headless trade horizon and tape byte cap apply only to trade data. |
 | `klines.sqlite` | Current candle day chunks in `chunks_v2`, legacy chunks in `chunks`, and protected minute days in `kept_minutes`. Startup retention is 30 days for 1-minute bars, 15 days for 2–5-minute bars, and 3,650 days for coarser kinds. |
 
+[`fetch::bulk`](src/fetch/bulk/mod.rs) reads a market's trades over a period of any length from the exchanges' month and day files, in order and a part at a time, and stores nothing itself.
+
 Daily downloads use `<archive_root>/tape_archive/` for bounded temporary storage. Confirmed
 prints are filed in the trade store. Temporary archive files are cleaned up by the fetcher.
 

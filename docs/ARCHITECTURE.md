@@ -638,6 +638,26 @@ parameters, V1, the ranges, the search and the write are the ones of Entry/Exit,
   be a part of a tape: the strategy trades in the part (`TapeTask::trade`) and is run up to it over
   what the tape holds before. The page reads the period's list once (`TapesState::base`), and a set
   is a view of it.
+- "Unfold" turns the page into the sets' own (`tapes::manage`): the table of them takes the place of
+  the strategies, the parameters and the comparison, over the same tree and the same chart. The weights
+  are `market::tape_weights`'s: opening asks for a count of what moved, the last figures stand until it
+  is over, and a watcher repaints only when their revision moves. A collection cut out of another stands
+  under it (`backtest_sets::made`). A condition holds nothing, hence a dash for what it frees.
+- Tapes leave the disk at a press and after a question that tells how much and for whom the rest stays.
+  A cleaning takes the way back from the set deleted last with it, so "Restore" is gone from the press
+  on, and nothing can be deleted while one goes.
+- "Pick out…" (`tapes::manage::cut`, `sift`) holds a collection's prints against conditions on price and
+  volume (`market::cut`), past the store's own thread and up to twelve coins at a time, with the same
+  answer on any number of threads. A run of the cutter is a
+  whole stored tape, its beginning before the collection's stretch included, with the candles before it;
+  what is found is clipped to the collection. Its weight is asked of the store by the rule of the
+  figures, run-ups joined, so what is told before the save is what the table says after it. A coin whose
+  contract nobody can size is refused for a condition on volume, and stays whole in the source.
+  After the save the page asks about the rest: letting go of it (`backtest_sets::let_go`) and cleaning
+  is one press, and is offered with its figure once the new collection is weighed beside the others.
+- The fields of the conditions are a view of their own (`tapes::conditions::ConditionsForm`), which knows
+  nothing of the sets: whoever asks for conditions puts it on screen and reads it. A set that was cut
+  already is told of when conditions ask for more than it kept (`conditions::is_within`).
 - A list the filters emptied offers a reset only where one brings rows back
   (`TapesState::reset_filter`); a strategy whose exchange has no tape in the period is told so.
 - Tapes leave and come in as files (`tapes::files` over `moon_core::market::share`): highlighted rows,
@@ -973,6 +993,85 @@ the last millisecond before its last, less any silence nobody can vouch for. The
 Moonbot folds old prints into are no cover. The layout of a `.bin` is in `share/bin.rs`, that of the
 archive in `share/pack.rs`.
 
+### Which prints are worth keeping (`moon-market-record/src/cut`)
+
+`cut::Conditions` says which moments of a market to keep: a shot, a price range, a turnover, a volume
+burst, and how much around each. `cut::Cutter` holds a market's prints against them in one pass and
+hands over what to store, in pieces of at most an hour. The same cutter serves prints on their way
+from an exchange and prints that are stored: it sees the store's own `f32` prices in both, and the
+same runs of prints make the same stretches however they are split into chunks.
+
+- It is told where a run begins (`begin`, with the five-minute candles before it, which fill the
+  volume windows) and where the prints break off (`end_run`). Nothing is looked for across a break.
+- A condition looks back only, and an upper bound on a shot is on the depth reached so far: a shot on
+  its way from 2 % to 5 % is a moment of "up to 3 %", and on its way back it is none.
+- While a window is not full, a lower bound holds once what is seen reaches it; an upper bound does
+  not hold.
+- It holds the longest price window's extremes, a day of turnover by the second, and the prints not
+  decided on yet: the run-up a moment may reach back to, an hour's piece, and a stretch until it is as
+  long as the shortest one asked for. A download with conditions counts a time as read only when the
+  run over it has ended.
+
+`cut::FiveFold` folds the same stream into five-minute candles before anything is dropped, by the rules
+of `share/fold.rs`.
+
+### Downloading tapes from the exchanges (`moon_core::market::tape_download`)
+
+A job (`db::backtest_downloads`) reads a period of many coins with `fetch::bulk` and fills a collection
+of the Backtest page. One thread, `tape-download`, goes by the jobs' file: it works on the first job
+that is running and drops the work when it is not running any more. So whoever creates, pauses or stops
+a job writes that into the file and calls `TapeDownload::refresh`; the state in the file is the only one
+there is. Four coins are read at a time, and one that fails keeps its reason and holds up nobody.
+
+What one coin goes through:
+
+1. **What is held** (`plan.rs`) is not fetched. "Held" is what the store covers, not what a job has read:
+   a download with conditions leaves only its cuts. A held stretch shorter than a day does not break a
+   plan, for the file around it is fetched anyway.
+2. **Proof** (`intake.rs`, `spool.rs`). A file's checksum is known at its end, and a damaged one takes
+   back what it gave, so its prints wait in a temporary file until the reader has gone past it. Nothing
+   that is in the store ever has to be taken out of it.
+3. **The stream** (`flow.rs`). Five-minute candles are folded out of all prints and fill the holes of the
+   cache; then everything is stored, or what `cut::Cutter` keeps. A portion's prints are filed first and
+   named by the collection right after, and only for that long is the store's cleaning held off.
+
+After the last coin come the candles around (`candles.rs`), by the charts' top-up (`kline_fill`): BTC's
+over the period, and the 25 hours before every stretch the collection has of it, whichever go brought it.
+
+- Without conditions a job broken off goes on from the last proved file; where the exchange numbers its
+  trades the day before is read once more, for only the next file tells whether it was quiet after its
+  last trade. With conditions the coin under way is
+  read anew, because a run of the cutter begun in the middle cuts otherwise; a hole that is filled later
+  is gone over together with as much around it as the conditions reach (`plan::wanted`).
+- Prints are stored as the venue counts them (`TileSource::Venue`); the conditions and the candles go by
+  coins. Where contracts are counted and no connected core tells their size, prints are stored without
+  candles, and conditions on volume are refused.
+- Room is looked at before every file: the store's own ceiling and the disk reserve. Too little pauses
+  the job with the reason; an older tape never goes to make room for a download.
+- Without a connection it goes on trying, with rests that grow to five minutes, and says so
+  (`Stage::Offline`, by `Bulk::trouble` and not by a silence). A coin that fails while others get
+  through is given up with the reason.
+- In the terminal `backend::tape_download::TapeDownloads` is the owner: an entity of the `Backend`,
+  apart from any window. It looks at the snapshot four times a second while a job is set going, and
+  tells its observers only when it moved. The status bar reads `OnBar`, which is no entity, for a view
+  that reads one while it draws is drawn with its every notify; a group window draws itself once a
+  second for its clock, and takes the text then.
+- The window (`tapes::download`, one of a kind) belongs to a main window and not to Analytics, so that
+  closing Analytics leaves it, and closing it leaves the download. It keeps the snapshot as last told
+  and reads no entity while it draws: the page of a new order is not painted for a download beside it.
+- The days of an order are days of UTC, by which the archives are cut: a month of the calendar is then
+  one file. The coins are the screener's rows of the exchange's connected cores, in the quotes these
+  trade in; without a core they are typed, and spelled by `symbol::parse::market_names_for`.
+- What an order takes is asked half a second after its last change, and the question before is dropped
+  with its answer. Only an answer about the order as it stands holds the button back; until it comes
+  the order can be given, for the download looks at the room itself. With conditions the weight is the
+  most it can be, so too little room for it is told, and only none at all holds it back.
+- The Backtest page (`download::page`) follows the downloads by an observer: only another line under
+  the sets (whole per cents) paints it. A coin that is over, or a job that comes to a stand, makes it
+  read the list again once it is not being read: at once for the set on the page, unless figures stand
+  over it, else by offering a refresh, as it does for trades of the report.
+- `cargo run -p moon-core --example tape_download` drives it over a data root of its own.
+
 ### What the cleaning of the market stores leaves
 
 Prints (`trades.sqlite`) are kept for years, candles (`klines.sqlite`) by retention: 30 days for
@@ -998,6 +1097,47 @@ to delete; `moon_core::market::keep` is where the terminal tells them what that 
 - **And the prices recorded over them** (`market_prices.sqlite`), which a run takes for the ticker the
   core's stops watch. A terminal's file has no age limit; the disk reserve is all that deletes from it,
   and it passes by every segment over a held tape and, beside tapes, by the last two days.
+
+### The space the tapes take, and giving it back
+
+- **`trades.sqlite` gets shorter by what a cleaning deletes from it.** The store's worker makes a new
+  file with `auto_vacuum = INCREMENTAL`; one of an older build takes the mode with the next `VACUUM`,
+  which is the daily compaction's or a cleaning's own, and the last this file needs. It wants room
+  twice the file's size beside the disk reserve; without it the file keeps its length, says so
+  (`Figures::gives_back`, `CompactFail::NoRoom`), and writes what comes next into the free place
+  inside. On a file in the mode the daily compaction only gives back what is left free, which is
+  what the size ceiling let go.
+- **A cleaning goes in parts** (`store::trade::trim`): up to 64 MB of rows in one transaction, their
+  pages back to the disk in small steps with live reads and writes between them, then the next part.
+  SQLite looks for each page along the list of free ones, so gigabytes freed at once would cost their
+  square. What is spared is asked for before every part. A stretch somebody files into, or reads
+  up to a day of, is judged before that, so a trade that closes during a cleaning finds no tape that is about
+  to go, and keeps the one it files. A cleaning cut short leaves a whole store and is finished by the
+  next one.
+- **What a row weighs is in an index** (`packs_weight`, `spans_weight`: key, bounds, packed bytes,
+  prints), which SQLite keeps in step whoever writes, an older build too. The store's own sum at
+  every open, the walk of a cleaning and the figures read it and no row. The first open of an older
+  file builds it, once, for about what that sum used to cost each time.
+- **The figures** (`market::tape_weights`): the whole, each collection and what deleting it would
+  free, the report's trades, what is nobody's. A row needed in part is weighed by the share of its
+  prints, so the promised bytes are the deleted ones to a per cent or so; the cleaning tells what it
+  freed in truth. Up to twelve markets are weighed at a time. A later count weighs only the markets whose tape or
+  claims moved. The trades' claims come from the start's own rule
+  (`settings/storage/trades_cleanup.rs`).
+- **A trade claims by one rule, at the start, in the figures and for the button**
+  (`trades_cleanup.rs`): its own windows on the market the live catalog names. Where that names none,
+  the core being away or gone from the settings, it claims the same windows on every market it may be
+  of: every one whose name begins with the coin's, marks and lots aside and whatever follows, and
+  those whose name tells no coin (`@107`). `AC` keeps its minutes on `ACEUSDT` too, and no trade
+  loses its own; the rest of such a market is free. The kept one-minute candles look only where the
+  spellings lead, and so does the count of deals with tape in the settings.
+- **`TapeWeights::clean` judges nothing filed after the figures were counted**, and deletes nothing
+  where the trades or the collections cannot be read. The page begins no cleaning while a
+  download is under way: every portion of one holds the cleaning off, and would end it on its way.
+- **While an older file is rewritten its worker answers nobody**, a quarter of an hour for tens of
+  gigabytes. `is_rewriting` tells of it, the Backtest page says it, and the calls that wait for
+  the store's answer for minutes, a listing or a download's, wait it out. A chart's short read and
+  `sync` keep their own deadlines.
 
 ### The order-trace archive (`order_traces.sqlite`)
 
@@ -1060,6 +1200,14 @@ JSON; `stretches` holds what the collections point at, by set, exchange, market 
 prints and the candles stay once in the common stores. Adding to a collection is a union: what it
 holds is not added again, and what overlaps or touches becomes one stretch. A deleted set is hidden
 until the next start and can be brought back until then.
+
+Beside them, in tables an older build knows nothing of (so the version stays 1): `cuts` holds the
+conditions a collection was cut by and the collection it was cut out of; `downloads` and
+`download_markets` (`db::backtest_downloads`) hold what is being downloaded into a collection — the
+exchange, the period, the conditions, the state, the place in the queue, and per market the time read
+so far and why the rest failed. A job goes with its collection and is paused when that is hidden. A
+running job carries the mark of the process that runs it, so after a restart it reads as paused.
+`filed` takes a time as read and puts what was kept of it into the collection in one transaction.
 
 What cleans the tapes and the candles must leave alone everything `backtest_sets::stretches()`
 answers, each stretch from ten minutes before its start. It errs where the sets cannot be read, and

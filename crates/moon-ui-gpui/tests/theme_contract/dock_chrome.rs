@@ -188,12 +188,12 @@ fn detects_toolbar_keeps_the_shared_band_and_drops_tabbar() {
 
 /// Every `MoonDataTable::new` builder must apply `design::table_style(p)`.
 ///
-/// Breakage this pins: add a fourteenth table, or remove this adapter from one of the thirteen named
+/// Breakage this pins: add a fifteenth table, or remove this adapter from one of the fourteen named
 /// builders. Its column headers would then fall back to the low-contrast muted ink while every
 /// sibling table remains readable, making the missing call look like a panel-local rendering bug.
 #[test]
 fn every_data_table_applies_the_chrome_header_style() {
-    const TABLES: [(&str, &str); 13] = [
+    const TABLES: [(&str, &str); 14] = [
         // The expert window's observer table (hang watchdog, #1173).
         ("core_expert/pages/special/watchdog.rs", "fn table("),
         ("panels/alerts/table.rs", "pub(super) fn table("),
@@ -213,6 +213,11 @@ fn every_data_table_applies_the_chrome_header_style() {
             "pub(super) fn updates_table(",
         ),
         ("panels/core_status/warnings.rs", "fn alarms_table("),
+        // The Backtest page's sets with their weights.
+        (
+            "analytics/tuner/ticks/tapes/manage/table.rs",
+            "pub(super) fn sets_grid(",
+        ),
         ("panels/orders/table.rs", "pub(super) fn orders_table("),
         ("panels/report/render.rs", "pub(super) fn table_el("),
         (
@@ -243,8 +248,8 @@ fn every_data_table_applies_the_chrome_header_style() {
         })
         .sum();
     assert_eq!(
-        table_count, 13,
-        "the thirteen planned MoonDataTable builders are the complete app-side table surface"
+        table_count, 14,
+        "the fourteen planned MoonDataTable builders are the complete app-side table surface"
     );
 
     for (path, signature) in TABLES {

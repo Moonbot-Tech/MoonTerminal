@@ -25,6 +25,7 @@ mod problem_sound;
 mod quiet;
 pub(crate) mod server_chart;
 pub(crate) mod station;
+pub(crate) mod tape_download;
 pub(crate) mod telegram;
 #[cfg(test)]
 mod tests;
