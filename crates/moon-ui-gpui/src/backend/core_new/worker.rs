@@ -148,10 +148,7 @@ pub(crate) enum NewCommand {
 /// Read the server's host key and report it; sends no credential.
 pub(super) fn probe(target: Target, tx: &mpsc::Sender<Event>) {
     let event = match setup::probe_host_key(target) {
-        Ok(key) => Event::Probed {
-            target: key.target,
-            fingerprint: key.fingerprint,
-        },
+        Ok(key) => Event::Probed(key),
         Err(e) => {
             Event::Failed(t!("connect_wizard.probe_failed", reason = format!("{e:#}")).to_string())
         }

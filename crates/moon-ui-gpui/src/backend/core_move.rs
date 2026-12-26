@@ -80,7 +80,7 @@ pub(crate) enum MovePhase {
     /// The server's host key is being read; nothing has been sent to it.
     Probing,
     /// The host key is read and waits for the user's confirmation.
-    Review { target: Target, fingerprint: String },
+    Review(moon_remote::setup::HostKey),
     /// The move runs.
     Running,
     /// A failed or inconclusive step. Continue only on the owner's answer.
@@ -170,10 +170,7 @@ impl CoreMoves {
 /// What a move's threads report.
 pub(super) enum Event {
     /// The server's host key, for the user to confirm.
-    Probed {
-        target: Target,
-        fingerprint: String,
-    },
+    Probed(moon_remote::setup::HostKey),
     /// A progress line, already in the user's language.
     Line(String),
     ReportStamp {
@@ -284,7 +281,7 @@ impl Backend {
     pub(crate) fn core_move_start(&mut self, uid: u64, form: MoveForm, cx: &mut Context<Self>) {
         if !matches!(
             self.core_moves.get(uid).map(|job| &job.phase),
-            Some(MovePhase::Review { .. })
+            Some(MovePhase::Review(_))
         ) {
             return;
         }
@@ -456,11 +453,9 @@ impl Backend {
         // The app log keeps the move too: a window closed, or the terminal quit, takes its own
         // log with it. None of these lines carries a secret.
         match &event {
-            Event::Probed {
-                target,
-                fingerprint,
-            } => {
-                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {} presents {fingerprint}", target.addr())
+            Event::Probed(key) => {
+                let fingerprint = &key.fingerprint;
+                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {} presents {fingerprint}", key.target.addr())
             }
             Event::Line(line) => log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {line}"),
             Event::Step(..) | Event::Check { .. } | Event::ReportStamp { .. } => {}
@@ -480,15 +475,7 @@ impl Backend {
             Event::Cancelled => log::info!(target: CORE_MOVE_TARGET, "core move {uid}: cancelled"),
         }
         match event {
-            Event::Probed {
-                target,
-                fingerprint,
-            } => {
-                job.phase = MovePhase::Review {
-                    target,
-                    fingerprint,
-                }
-            }
+            Event::Probed(key) => job.phase = MovePhase::Review(key),
             Event::ReportStamp { reply, before } => {
                 if before {
                     let note = self.move_order_note(uid);

@@ -259,10 +259,11 @@ impl ConnectWizardView {
         match phase {
             MovePhase::Probing => Screen::new(t!("connect_wizard.server.title"))
                 .child(spinner(t!("connect_wizard.server.probing").to_string(), cx)),
-            MovePhase::Review {
+            MovePhase::Review(moon_remote::setup::HostKey {
                 target,
                 fingerprint,
-            } => {
+                changed,
+            }) => {
                 let ok = self.server.fingerprint_ok;
                 let (t2, f2) = (target.clone(), fingerprint.clone());
                 let close_password = self.server.close_password_choice(
@@ -270,7 +271,14 @@ impl ConnectWizardView {
                     cx,
                 );
                 let mut screen = Screen::new(t!("connect_wizard.server.title"))
-                    .sub(t!("connect_wizard.review.sub", addr = target.addr()))
+                    .sub(t!(
+                        if changed {
+                            "connect_wizard.review.changed"
+                        } else {
+                            "connect_wizard.review.sub"
+                        },
+                        addr = target.addr()
+                    ))
                     .child(div().font_family(design::mono()).child(fingerprint))
                     .child(
                         MoonCheckbox::new("cw-move-fingerprint")

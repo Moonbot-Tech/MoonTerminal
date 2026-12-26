@@ -60,7 +60,7 @@ pub(crate) enum NewPhase {
     /// The server's host key is being read; nothing has been sent to it.
     Probing,
     /// The host key is read and waits for the user's confirmation.
-    Review { target: Target, fingerprint: String },
+    Review(moon_remote::setup::HostKey),
     /// Logging in and checking the server.
     Checking,
     /// The server can run the core; waits for "Install".
@@ -112,7 +112,7 @@ impl NewPhase {
     pub(crate) fn ended(&self) -> bool {
         matches!(
             self,
-            Self::Done | Self::Removed | Self::Failed { .. } | Self::Review { .. }
+            Self::Done | Self::Removed | Self::Failed { .. } | Self::Review(_)
         )
     }
 }
@@ -238,10 +238,7 @@ impl NewJob {
 
 /// What the install's threads report.
 pub(super) enum Event {
-    Probed {
-        target: Target,
-        fingerprint: String,
-    },
+    Probed(moon_remote::setup::HostKey),
     /// A progress line, already in the user's language.
     Line(String),
     /// The server can run the core; these cores run on it already.
@@ -298,7 +295,7 @@ impl Backend {
     pub(crate) fn core_new_start(&mut self, form: NewForm, cx: &mut Context<Self>) {
         if !matches!(
             self.core_new.as_ref().map(|job| &job.phase),
-            Some(NewPhase::Review { .. })
+            Some(NewPhase::Review(_))
         ) {
             return;
         }
@@ -468,11 +465,9 @@ impl Backend {
         };
         // The app log keeps the install too; none of these lines carries a secret.
         match &event {
-            Event::Probed {
-                target,
-                fingerprint,
-            } => {
-                log::info!(target: CORE_MOVE_TARGET, "core install: {} presents {fingerprint}", target.addr())
+            Event::Probed(key) => {
+                let fingerprint = &key.fingerprint;
+                log::info!(target: CORE_MOVE_TARGET, "core install: {} presents {fingerprint}", key.target.addr())
             }
             Event::Line(line) => log::info!(target: CORE_MOVE_TARGET, "core install: {line}"),
             Event::Checked(check, running) => {
@@ -505,15 +500,7 @@ impl Backend {
             Event::Failed(e) => log::warn!(target: CORE_MOVE_TARGET, "core install: failed: {e}"),
         }
         match event {
-            Event::Probed {
-                target,
-                fingerprint,
-            } => {
-                job.phase = NewPhase::Review {
-                    target,
-                    fingerprint,
-                }
-            }
+            Event::Probed(key) => job.phase = NewPhase::Review(key),
             Event::Line(line) => push_line(&mut job.lines, line),
             Event::Checked(check, running) => {
                 job.running = running;

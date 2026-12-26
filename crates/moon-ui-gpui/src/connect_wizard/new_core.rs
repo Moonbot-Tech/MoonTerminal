@@ -53,10 +53,7 @@ impl ConnectWizardView {
                 t!("connect_wizard.server.probing"),
                 cx,
             ),
-            NewPhase::Review {
-                target,
-                fingerprint,
-            } => self.review_screen(target, fingerprint, cx),
+            NewPhase::Review(key) => self.review_screen(key, cx),
             NewPhase::Checking => waiting(
                 t!("connect_wizard.server.title"),
                 t!("connect_wizard.server.checking"),
@@ -185,17 +182,28 @@ impl ConnectWizardView {
     /// The server's host key, confirmed before the login goes to it.
     pub(super) fn review_screen(
         &mut self,
-        target: moon_remote::ssh::Target,
-        fingerprint: String,
+        key: moon_remote::setup::HostKey,
         cx: &mut Context<Self>,
     ) -> Screen {
+        let moon_remote::setup::HostKey {
+            target,
+            fingerprint,
+            changed,
+        } = key;
         let ok = self.server.fingerprint_ok;
         let (t2, f2) = (target.clone(), fingerprint.clone());
         let close_password = self
             .server
             .close_password_choice(|this: &mut Self, on, _| this.server.close_password = on, cx);
         let mut screen = Screen::new(t!("connect_wizard.server.title"))
-            .sub(t!("connect_wizard.review.sub", addr = target.addr()))
+            .sub(t!(
+                if changed {
+                    "connect_wizard.review.changed"
+                } else {
+                    "connect_wizard.review.sub"
+                },
+                addr = target.addr()
+            ))
             .child(div().font_family(design::mono()).child(fingerprint.clone()))
             .child(
                 MoonCheckbox::new("cw-fingerprint")

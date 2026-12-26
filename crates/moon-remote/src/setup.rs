@@ -93,10 +93,12 @@ pub struct Setup {
 }
 
 /// The key a server presents, shown to the user before anything is sent to it.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct HostKey {
     pub target: Target,
     pub fingerprint: String,
+    /// A previously verified core login at this address had a different key.
+    pub changed: bool,
 }
 
 /// Read the host key `target` presents without sending any credential. A server set up here that
@@ -105,7 +107,12 @@ pub struct HostKey {
 pub fn probe_host_key(target: Target) -> anyhow::Result<HostKey> {
     let hosts = Hosts::load(&Hosts::path())?;
     let fingerprint = crate::ssh::presented_key(&target)?;
-    if let Some(host) = hosts.get(&target.addr()).filter(|h| h.admin.is_some()) {
+    review_key(&hosts, target, fingerprint)
+}
+
+fn review_key(hosts: &Hosts, target: Target, fingerprint: String) -> anyhow::Result<HostKey> {
+    let saved = hosts.get(&target.addr());
+    if let Some(host) = saved.filter(|h| h.admin.is_some()) {
         if host.fingerprint != fingerprint {
             return Err(OpenError::HostKeyChanged {
                 pinned: host.fingerprint.clone(),
@@ -115,6 +122,8 @@ pub fn probe_host_key(target: Target) -> anyhow::Result<HostKey> {
         }
     }
     Ok(HostKey {
+        changed: saved
+            .is_some_and(|known| known.key_login.is_some() && known.fingerprint != fingerprint),
         target,
         fingerprint,
     })

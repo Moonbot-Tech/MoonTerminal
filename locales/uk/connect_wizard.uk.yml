@@ -443,3 +443,4 @@ connect_wizard.server.read_key: "Не вдалося прочитати файл
 connect_wizard.server.need_passphrase: "Введіть пароль від ключа SSH."
 connect_wizard.server.bad_passphrase: "Перевірте пароль від ключа SSH."
 connect_wizard.server.invalid_key: "Виберіть закритий ключ SSH у форматі ed25519, ECDSA або RSA."
+connect_wizard.review.changed: "Ключ сервера %{addr} змінився. Звірте новий відбиток із провайдером перед входом."

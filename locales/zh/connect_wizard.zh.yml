@@ -443,3 +443,4 @@ connect_wizard.server.read_key: "无法读取 SSH 密钥文件，请检查路径
 connect_wizard.server.need_passphrase: "输入 SSH 密钥口令。"
 connect_wizard.server.bad_passphrase: "检查 SSH 密钥口令。"
 connect_wizard.server.invalid_key: "选择 ed25519、ECDSA 或 RSA 格式的 SSH 私钥。"
+connect_wizard.review.changed: "服务器 %{addr} 的密钥已更改。继续前请向提供商核实新指纹。"

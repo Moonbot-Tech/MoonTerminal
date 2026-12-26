@@ -443,3 +443,4 @@ connect_wizard.server.read_key: "No se puede leer el archivo de clave SSH. Compr
 connect_wizard.server.need_passphrase: "Introduce la frase de contraseña de la clave SSH."
 connect_wizard.server.bad_passphrase: "Comprueba la frase de contraseña de la clave SSH."
 connect_wizard.server.invalid_key: "Elige una clave SSH privada en formato ed25519, ECDSA o RSA."
+connect_wizard.review.changed: "Ha cambiado la clave del servidor %{addr}. Verifica la huella nueva con tu proveedor antes de continuar."

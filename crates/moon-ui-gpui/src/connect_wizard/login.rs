@@ -90,7 +90,7 @@ impl ConnectWizardView {
             );
         }
         if let Some(key) = self.login.review.clone() {
-            self.review_screen(key.target, key.fingerprint, cx)
+            self.review_screen(key, cx)
         } else {
             self.login_form(cx)
         }

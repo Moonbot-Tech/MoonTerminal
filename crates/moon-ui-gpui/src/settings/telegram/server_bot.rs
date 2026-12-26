@@ -1034,6 +1034,11 @@ impl SettingsView {
         let p = MoonPalette::active(cx);
         let bullet = |key: &str| self.server_bot_note(format!("\u{2022} {}", t!(key)), cx);
         section
+            .when(probe.changed, |s| {
+                s.child(div().text_color(rgba_from(p.red_text, 1.0)).child(
+                    t!("connect_wizard.review.changed", addr = probe.target.addr()).to_string(),
+                ))
+            })
             .child(
                 div().child(
                     t!(

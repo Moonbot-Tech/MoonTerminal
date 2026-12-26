@@ -643,3 +643,22 @@ fn station_completion_keeps_an_intervening_core_login_and_checks_the_pin() {
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn a_reinstalled_core_host_needs_explicit_review_of_its_new_key() {
+    let mut hosts = crate::hosts::Hosts::default();
+    let target = crate::ssh::Target {
+        host: "fixture".into(),
+        port: 22,
+    };
+    let review = |list: &crate::hosts::Hosts| super::review_key(list, target.clone(), "new".into());
+    assert!(!review(&hosts).unwrap().changed);
+    hosts.pin("fixture:22", "old").unwrap();
+    hosts.set_key_login("fixture:22", "root").unwrap();
+    let shown = review(&hosts).unwrap();
+    assert!(shown.changed);
+    assert_eq!(shown.fingerprint, "new");
+    assert_eq!(hosts.get("fixture:22").unwrap().fingerprint, "old");
+    hosts.set_admin("fixture:22", "moon").unwrap();
+    assert!(review(&hosts).is_err());
+}
