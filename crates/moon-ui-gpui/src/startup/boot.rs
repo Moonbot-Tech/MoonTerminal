@@ -1373,12 +1373,12 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     })
     .detach();
     // Open one window per group through the same helper used by the "show group" eye button.
-    for (i, group) in group_list.into_iter().enumerate() {
+    for (i, group) in group_list.iter().enumerate() {
         crate::window::group_window::spawn_group_window(
             cx,
             &backend,
             &cfg,
-            group,
+            group.clone(),
             epoch,
             &layout,
             i as f32 * 40.0,
@@ -1401,18 +1401,17 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     }
     // Does nothing until the user has installed the library from the tuner's "Backtest" page.
     crate::analytics::keep_backtest_library_current();
+    let mut notices = profile_notices(moon_core::config::config_problems());
     if update_recovered {
-        use moon_ui::{MoonNotification, MoonWindowExt as _};
-        cx.defer(move |cx| {
-            if let Some(window) = cx.active_window() {
-                let _ = window.update(cx, |_root, window, cx| {
-                    window.push_notification(
-                        MoonNotification::error(rust_i18n::t!("update.recovered").to_string()),
-                        cx,
-                    );
-                });
-            }
-        });
+        notices.push(rust_i18n::t!("update.recovered").to_string());
+    }
+    if !notices.is_empty() {
+        let handles = &backend.read(cx).group_windows;
+        let windows = group_list
+            .iter()
+            .filter_map(|group| handles.get(group).copied())
+            .collect::<Vec<_>>();
+        show_startup_notice(windows, notices.join("\n"), cx);
     }
 
     // Detached-panel WINDOWS are not opened here: each group window opened above reclaims its
@@ -1490,6 +1489,46 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
             crate::connect_wizard::open_at_startup(backend, owner, cx);
         });
     }
+}
+
+/// Startup may be minimized, with no active window or a closing login
+/// window. Use the first live group root and keep the message until dismissed.
+fn show_startup_notice(windows: Vec<WindowHandle<Root>>, message: String, cx: &mut App) {
+    for handle in windows {
+        if handle
+            .update(cx, |root, window, cx| {
+                let note = moon_ui::MoonNotification::error(message.clone()).autohide(false);
+                root.push_notification(note, window, cx);
+            })
+            .is_ok()
+        {
+            break;
+        }
+    }
+}
+
+/// Distinguish lost trading settings from files protected only against writes.
+fn profile_notices(problems: moon_core::config::ConfigProblems) -> Vec<String> {
+    use moon_core::config::SettingsReset;
+    use rust_i18n::t;
+    let mut notes = Vec::new();
+    if let Some(reset) = problems.settings_reset {
+        let reason = match reset {
+            SettingsReset::Missing => "settings.missing",
+            SettingsReset::Unreadable => "settings.unreadable",
+            SettingsReset::Quarantined => "settings.quarantined",
+        };
+        notes.push(format!("{} {}", t!(reason), t!("settings.trade_reset")));
+    }
+    if !problems.sealed.is_empty() {
+        let files = problems
+            .sealed
+            .iter()
+            .filter_map(|p| p.file_name()?.to_str())
+            .collect::<Vec<_>>();
+        notes.push(t!("settings.protected", files = files.join(", ")).to_string());
+    }
+    notes
 }
 
 #[cfg(test)]

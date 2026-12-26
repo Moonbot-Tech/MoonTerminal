@@ -123,3 +123,8 @@ badges.expert.warn: "Numara rozeti çekirdeğin tespit türüne bağlar. Yalnız
 settings.skipped: "Korunan dosyalar hariç kaydedildi: %{files}. Dosyaları düzeltip yeniden başlatın."
 settings.servers_only: "Çekirdekler ve kabul edilen parolalar kaydedildi. Ayarlar kaydedilemedi. Yeni çekirdekler varsayılan grupta etkinleşebilir. Yeniden başlatmadan önce tekrar kaydedin."
 settings.marker_pending: "Çekirdekler, kabul edilen parolalar ve ayarlar kaydedildi. Bekleyen yazma işareti kaldırılamadı. Yedeklemeler duraklatıldı."
+settings.missing: "settings.toml bulunamadı."
+settings.unreadable: "settings.toml okunamadı. Dosya değiştirilmedi."
+settings.quarantined: "Bozuk dosya settings.toml.bak olarak taşındı."
+settings.trade_reset: "Emir boyutları, kâr alma ve stoplar sıfırlandı. Kapalı çekirdekler dahil tümü varsayılan grupta etkin. İşlemden önce backups/settings içinde sorundan önceki yedeği kontrol edin."
+settings.protected: "Bu oturumda şu dosyalardaki değişiklikler kaydedilmez: %{files}. Düzeltin veya silin ve yeniden başlatın."

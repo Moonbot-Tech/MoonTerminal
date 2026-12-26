@@ -157,7 +157,28 @@ mod tests;
 /// Without this distinction, one temporary read failure could overwrite the live config with
 /// defaults.
 pub fn read_settings() -> (SettingsFile, ConfigLoad) {
-    super::toml_io::load_or_default_status(&paths::settings_path(), "settings.toml", backup_corrupt)
+    use super::{SettingsReset, toml_io};
+    let path = paths::settings_path();
+    let has_servers = paths::servers_path().exists();
+    let (settings, mut status) = toml_io::load_checked(
+        &path,
+        "settings.toml",
+        |text| !has_servers || !text.trim().is_empty(),
+        |file| !toml_io::is_sealed(file) && backup_corrupt(file),
+    );
+    let mut issues = toml_io::problems();
+    // The login screen can already have moved the original aside. The
+    // second read must still report corruption, not a first run.
+    if status == ConfigLoad::Absent && issues.settings_reset == Some(SettingsReset::Quarantined) {
+        status = ConfigLoad::Corrupt;
+    }
+    issues.settings_reset = match status {
+        ConfigLoad::Present => None,
+        ConfigLoad::Absent => has_servers.then_some(SettingsReset::Missing),
+        ConfigLoad::Corrupt => Some(SettingsReset::Quarantined),
+        ConfigLoad::Unreadable => Some(SettingsReset::Unreadable),
+    };
+    (settings, status)
 }
 
 /// Check the same guard for UI, background and Telegram writes before the pair changes.

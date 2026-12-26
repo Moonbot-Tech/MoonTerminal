@@ -8,26 +8,45 @@ use anyhow::Context;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// Paths whose fallback values cannot safely replace their unread original during this process.
-static PROTECTED_FILES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
-    std::sync::LazyLock::new(Default::default);
-
-/// Keep an unread or unparsed config intact until restart, including deferred and cloned saves.
-/// Callers use the same paths authority as their writer and log the specific load failure.
-pub fn preserve_unreadable_config(path: &Path) {
-    PROTECTED_FILES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(path.to_path_buf());
+/// Why trading defaults replaced the saved settings on this launch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsReset {
+    Missing,
+    Unreadable,
+    Quarantined,
 }
 
-/// Write protection lasts until restart, even if a later read succeeds:
-/// a different owner may still have an earlier copy made from defaults.
-pub fn is_sealed(path: &Path) -> bool {
-    PROTECTED_FILES
+/// Read failures across the pre-login and post-login stages of one launch.
+#[derive(Clone, Default)]
+pub struct ConfigProblems {
+    pub sealed: std::collections::BTreeSet<PathBuf>,
+    pub settings_reset: Option<SettingsReset>,
+}
+
+static PROBLEMS: std::sync::LazyLock<std::sync::Mutex<ConfigProblems>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Keep pre-login read outcomes and write guards under one lock.
+pub(super) fn problems() -> std::sync::MutexGuard<'static, ConfigProblems> {
+    PROBLEMS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .contains(path)
+}
+
+/// Snapshot the failures once for the first group window.
+pub fn config_problems() -> ConfigProblems {
+    problems().clone()
+}
+
+/// Keep an unread or unparsed config intact until restart, even if a later
+/// read succeeds: an older copy may still hold defaults.
+pub fn preserve_unreadable_config(path: &Path) {
+    problems().sealed.insert(path.to_path_buf());
+}
+
+/// Whether this path still has an unread original.
+pub fn is_sealed(path: &Path) -> bool {
+    problems().sealed.contains(path)
 }
 
 /// Read a config without confusing absence with unreadability; a failed read seals write-back.
@@ -77,6 +96,16 @@ pub fn load_or_default_status<T: Default + DeserializeOwned>(
     label: &str,
     on_corrupt: impl FnOnce(&Path) -> bool,
 ) -> (T, ConfigLoad) {
+    load_checked(path, label, |_| true, on_corrupt)
+}
+
+/// An empty file can be invalid even when empty TOML provides valid defaults.
+pub(super) fn load_checked<T: Default + DeserializeOwned>(
+    path: &Path,
+    label: &str,
+    valid: impl FnOnce(&str) -> bool,
+    on_corrupt: impl FnOnce(&Path) -> bool,
+) -> (T, ConfigLoad) {
     let text = match read_config_text(path, label) {
         Ok(Some(text)) => text,
         Ok(None) => {
@@ -89,21 +118,19 @@ pub fn load_or_default_status<T: Default + DeserializeOwned>(
         }
     };
     match toml::from_str(&text) {
-        Ok(v) => (v, ConfigLoad::Present),
-        Err(e) => {
-            log::warn!("{label} повреждён ({e}); беру дефолт");
-            // Failed quarantine does NOT permit writing: the user's file remains in place and
-            // saving defaults would destroy it.
-            let status = if on_corrupt(path) {
-                ConfigLoad::Corrupt
-            } else {
-                preserve_unreadable_config(path);
-                log::error!("{label}: карантин не удался — запись файла запрещена");
-                ConfigLoad::Unreadable
-            };
-            (defaults_for_absent_file(label), status)
-        }
+        Ok(value) if valid(&text) => return (value, ConfigLoad::Present),
+        Ok(_) => log::warn!("{label} is empty"),
+        Err(error) => log::warn!("{label}: {error}"),
     }
+    // Failed quarantine leaves the user's file in place.
+    let status = if on_corrupt(path) {
+        ConfigLoad::Corrupt
+    } else {
+        preserve_unreadable_config(path);
+        log::error!("{label}: could not quarantine, preserving the original");
+        ConfigLoad::Unreadable
+    };
+    (defaults_for_absent_file(label), status)
 }
 
 /// Load a config whose callers need fallback values but cannot carry a load status in the model.

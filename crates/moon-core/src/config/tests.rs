@@ -607,3 +607,54 @@ fn starting_over_without_servers_keeps_the_profile() {
         assert!(!super::paths::servers_path().exists());
     });
 }
+
+#[test]
+fn login_quarantine_survives_the_second_read_and_prevents_daily_rotation() {
+    use super::{SettingsReset, config_problems, paths, presentation_prefs, store};
+    in_test_profile(|| {
+        std::fs::write(paths::settings_path(), "[broken").unwrap();
+        std::fs::write(paths::servers_path(), "fixture").unwrap();
+        presentation_prefs();
+        assert_eq!(
+            std::fs::read_to_string(paths::settings_path().with_extension("toml.bak")).unwrap(),
+            "[broken"
+        );
+        let (settings, status) = store::read_settings();
+        assert_eq!(status, super::toml_io::ConfigLoad::Corrupt);
+        assert_eq!(
+            config_problems().settings_reset,
+            Some(SettingsReset::Quarantined)
+        );
+        store::write_settings(&settings).unwrap();
+        assert!(matches!(
+            super::backup_due_at(0),
+            Ok(crate::backups::DueOutcome::SourceMissing)
+        ));
+    });
+}
+
+#[test]
+fn only_missing_metadata_beside_connections_is_a_reset() {
+    use super::{SettingsReset, config_problems, paths, store};
+    in_test_profile(|| {
+        store::read_settings();
+        assert_eq!(config_problems().settings_reset, None);
+        std::fs::write(paths::servers_path(), "fixture").unwrap();
+        store::read_settings();
+        assert_eq!(
+            config_problems().settings_reset,
+            Some(SettingsReset::Missing)
+        );
+        std::fs::create_dir(paths::settings_path()).unwrap();
+        store::read_settings();
+        assert_eq!(
+            config_problems().settings_reset,
+            Some(SettingsReset::Unreadable)
+        );
+        std::fs::remove_dir(paths::settings_path()).unwrap();
+        std::fs::write(paths::settings_path(), "version = 18").unwrap();
+        store::read_settings();
+        assert_eq!(config_problems().settings_reset, None);
+        assert!(super::is_sealed(&paths::settings_path()));
+    });
+}

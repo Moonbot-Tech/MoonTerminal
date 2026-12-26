@@ -123,3 +123,8 @@ badges.expert.warn: "O número liga o selo ao tipo de detecção do núcleo. Mud
 settings.skipped: "Salvo, exceto os arquivos protegidos %{files}. Corrija-os e reinicie."
 settings.servers_only: "Núcleos e senhas aceitas salvos. As configurações falharam. Novos núcleos podem iniciar ativos no grupo padrão. Salve outra vez antes de reiniciar."
 settings.marker_pending: "Núcleos, senhas aceitas e configurações salvos. Não foi possível remover a marca de gravação pendente. Backups pausados."
+settings.missing: "Falta settings.toml."
+settings.unreadable: "Não foi possível ler settings.toml. O original permanece intacto."
+settings.quarantined: "Arquivo danificado movido para settings.toml.bak."
+settings.trade_reset: "Tamanhos, alvos e stops redefinidos. Todos os núcleos estão ativos no grupo padrão, até os antes desativados. Antes de operar confira em backups/settings uma cópia anterior à falha."
+settings.protected: "Alterações nestes arquivos não serão salvas nesta sessão: %{files}. Corrija-os ou remova-os e reinicie."

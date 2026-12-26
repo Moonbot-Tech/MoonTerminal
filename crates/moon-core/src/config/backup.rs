@@ -228,6 +228,12 @@ fn backup_due_into(sources: &[&Path], backups: &Path, now_ms: i64) -> anyhow::Re
 
 /// Back up the latest due settings slot while the config pair cannot change between copies.
 pub(super) fn backup_due_at(now_ms: i64) -> anyhow::Result<DueOutcome> {
+    // A startup write can already have replaced the missing settings with
+    // defaults. Do not publish that pair or prune known-good snapshots.
+    let reset = super::toml_io::problems().settings_reset.is_some();
+    if reset || super::is_sealed(&paths::settings_path_no_create()) {
+        return Ok(DueOutcome::SourceMissing);
+    }
     with_config_pair(|| {
         anyhow::ensure!(
             !pair_write_pending(),

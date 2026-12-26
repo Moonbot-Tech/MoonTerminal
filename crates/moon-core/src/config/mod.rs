@@ -70,7 +70,10 @@ mod station_cores;
 mod store;
 mod tolerant;
 pub(crate) mod toml_io;
-pub use toml_io::{is_sealed, preserve_unreadable_config, read_config_text};
+pub use toml_io::{
+    ConfigProblems, SettingsReset, config_problems, is_sealed, preserve_unreadable_config,
+    read_config_text,
+};
 mod uid_counter;
 mod wire_id;
 
@@ -252,9 +255,10 @@ pub fn profile_age() -> ProfileAge {
 /// Uses the same repair helpers as a full load, so a hand-edited `nan` cannot reach layout through
 /// this shorter path.
 pub fn presentation_prefs() -> PresentationPrefs {
+    let age = profile_age();
     let (settings, load) = store::read_settings();
     PresentationPrefs {
-        ui_theme_mode: schema::resolve_ui_theme_mode(settings.ui_theme_mode, load, profile_age()),
+        ui_theme_mode: schema::resolve_ui_theme_mode(settings.ui_theme_mode, load, age),
         ui_scale: schema::repair_ui_scale(settings.ui_scale),
         language: settings.language,
     }
