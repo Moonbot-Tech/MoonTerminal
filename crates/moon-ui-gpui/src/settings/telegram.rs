@@ -159,7 +159,7 @@ pub(super) fn no_more() -> common::Action {
 }
 
 /// Ask before a destructive station action: Cancel, or `label` (red) which runs `on`.
-pub(super) fn confirm_danger(
+pub(crate) fn confirm_danger(
     window: &mut Window,
     cx: &mut App,
     title: String,

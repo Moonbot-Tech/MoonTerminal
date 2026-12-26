@@ -210,6 +210,11 @@ impl ConnectWizardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !cfg!(target_os = "macos") && self.backend.read(cx).updater.read(cx).state().busy() {
+            self.error = Some(t!("core_move.updating").to_string());
+            cx.notify();
+            return;
+        }
         let access = match self.server.access(target, cx) {
             Ok(access) => access,
             Err(error) => {

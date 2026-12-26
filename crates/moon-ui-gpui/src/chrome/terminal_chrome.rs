@@ -368,7 +368,7 @@ pub fn header(
         },
         cx,
     ));
-    let update = update_button::update_cluster(&updater, p, cx, chrome_width);
+    let update = update_button::update_cluster(&backend, &updater, p, cx, chrome_width);
     let ambient = ambient_readouts(
         group,
         ticker_sel,

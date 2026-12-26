@@ -175,6 +175,7 @@ fn a_queued_start_reply_cannot_overrule_cancellation_or_restart_the_move() {
                         let (_worker, events) = mpsc::channel();
                         let (commands, replies) = mpsc::channel();
                         b.core_move_track(uid, MovePhase::Running, Some(commands), events, cx);
+                        assert!(b.core_moves.in_progress());
                         let address = "192.0.2.45:3355".to_string();
                         drop(replies);
                         b.core_move_command(uid, Command::Cancel, cx);
@@ -190,6 +191,7 @@ fn a_queued_start_reply_cannot_overrule_cancellation_or_restart_the_move() {
                             b.core_moves.get(uid).unwrap().phase,
                             MovePhase::Cancelled(_)
                         ));
+                        assert!(!b.core_moves.in_progress());
                         assert_eq!(b.config.servers[0].endpoint_override, before);
                         b.retry_move_switch(uid, cx);
                         assert_eq!(b.config.servers[0].endpoint_override, before);

@@ -171,7 +171,16 @@ impl ConnectWizardView {
                         cx.notify();
                     });
                     // The wizard's own window may be closed by now.
-                    AsyncApp::update(cx, |app| crate::window::quit_confirm::close(backend, app));
+                    AsyncApp::update(cx, |app| {
+                        use crate::window::quit_confirm;
+                        if backend.read(app).core_moves.in_progress() {
+                            quit_confirm::warn_from_tray(&backend, app, |backend, app| {
+                                quit_confirm::close(backend.clone(), app)
+                            });
+                        } else {
+                            quit_confirm::close(backend, app);
+                        }
+                    });
                 }
                 Err(e) => {
                     log::warn!("Moonbot download failed: {e:#}");

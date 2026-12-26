@@ -84,3 +84,5 @@ core_move.check_strategies: "Stratejiler doğrulanmadı. Terminali değiştirmed
 core_move.cleanup: "Yeni çekirdek başladı. %{dir} içindeki KeepOrdersAfterCrash ayarını denetleyin. Son temizleme başarısız. %{reason}"
 core_move.station.wait: "İstasyon güncellemeyi henüz onaylamadı."
 core_move.replace_strategies: "Devam ederseniz yeni çekirdeğin stratejileri eskisinden alınan kopyayla değiştirilir. Yeni çekirdekteki değişiklikler kaybolur."
+core_move.interrupt: "Taşıma sistem tepsisinde sürer. Terminalden çıkış taşımayı keser ama gönderilen komutlar çalışabilir. İki kopyayı da tutun ve çekirdeği başlatmadan önce iki hizmeti de denetleyin."
+core_move.updating: "Çekirdeği taşımadan önce terminal güncellemesinin bitmesini bekleyin."

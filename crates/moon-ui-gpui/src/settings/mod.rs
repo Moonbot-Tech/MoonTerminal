@@ -37,6 +37,7 @@ pub(crate) use storage::trades_cleanup_startup;
 /// Open for the core move window, which takes the station form's address parser and progress
 /// log; the tab's own items keep their narrower visibility.
 pub(crate) mod telegram;
+pub(crate) use telegram::confirm_danger;
 mod trade_sounds;
 
 use std::collections::HashSet;

@@ -84,3 +84,5 @@ core_move.check_strategies: "Estratégias não confirmadas. Confira no novo núc
 core_move.cleanup: "Novo núcleo iniciado. Confira KeepOrdersAfterCrash em %{dir}. Falha na limpeza final. %{reason}"
 core_move.station.wait: "A estação ainda não confirmou a atualização."
 core_move.replace_strategies: "Ao continuar, as estratégias do novo núcleo serão substituídas pelas do antigo. As alterações no novo núcleo serão perdidas."
+core_move.interrupt: "A transferência continua na bandeja. Sair do terminal a interrompe, mas comandos enviados ainda podem ser executados. Guarde ambas as cópias e verifique os dois serviços antes de iniciar um núcleo."
+core_move.updating: "Aguarde a atualização do terminal antes de mover o núcleo."

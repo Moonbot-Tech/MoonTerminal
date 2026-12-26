@@ -283,6 +283,17 @@ fn parse(id: &str) -> Option<(LocalAct, u64)> {
 
 /// Answer a click on the icon or a pick from its menu.
 fn on_event(backend: &Entity<Backend>, event: &TrayIconEvent, cx: &mut App) {
+    if matches!(event, TrayIconEvent::MenuItem(id) if id.as_ref() == QUIT)
+        && backend.read(cx).core_moves.in_progress()
+    {
+        return crate::window::quit_confirm::warn_from_tray(backend, cx, |backend, cx| {
+            dispatch(backend, &TrayIconEvent::MenuItem(QUIT.into()), cx)
+        });
+    }
+    dispatch(backend, event, cx);
+}
+
+fn dispatch(backend: &Entity<Backend>, event: &TrayIconEvent, cx: &mut App) {
     match event {
         TrayIconEvent::Click | TrayIconEvent::DoubleClick => show(backend, cx),
         TrayIconEvent::MenuItem(id) => match id.as_ref() {

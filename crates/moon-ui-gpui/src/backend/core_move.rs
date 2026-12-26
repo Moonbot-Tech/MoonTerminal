@@ -163,6 +163,13 @@ pub(crate) struct CoreMoves {
 }
 
 impl CoreMoves {
+    /// Closing the wizard leaves the transfer running. A probe has sent no credentials.
+    pub(crate) fn in_progress(&self) -> bool {
+        self.jobs
+            .values()
+            .any(|job| job.phase.busy() && !matches!(job.phase, MovePhase::Probing))
+    }
+
     /// The move of core `uid`, if one was started.
     pub(crate) fn get(&self, uid: u64) -> Option<&MoveJob> {
         self.jobs.get(&uid)
