@@ -30,7 +30,21 @@ fn snapshot_assigns_live_ids_and_owns_the_pre_edit_config() {
 /// Capturing an unread fallback must not grant it permission to replace the original later.
 #[test]
 fn unread_config_cannot_become_a_background_snapshot() {
-    let mut live = AppConfig::headless(Vec::new());
-    live.settings_unreadable = true;
-    assert!(live.persistence_snapshot().is_err());
+    use crate::config::{paths, presentation_prefs, tests::in_test_profile};
+    in_test_profile(|| {
+        let mut live = AppConfig::headless(Vec::new());
+        assert_eq!(paths::settings_path_no_create(), paths::settings_path());
+        let earlier = live.persistence_snapshot().unwrap();
+        let path = paths::settings_path();
+        std::fs::create_dir(&path).unwrap();
+        presentation_prefs();
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, "version = 18").unwrap();
+        let mut cfg = AppConfig::load(None, false).unwrap();
+        assert!(cfg.persistence_snapshot().is_err());
+        assert!(cfg.save_telegram().is_err());
+        assert!(earlier.save().is_err());
+        assert!(!paths::servers_path().exists());
+        assert!(!super::super::backup::pair_write_pending());
+    });
 }

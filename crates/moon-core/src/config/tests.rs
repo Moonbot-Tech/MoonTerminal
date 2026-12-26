@@ -264,7 +264,6 @@ fn plaintext_config_materializes_its_server_group() {
         "synthetic".to_string(),
         true,
         super::schema::SettingsFile::default(),
-        false,
     );
 
     assert_eq!(
@@ -289,7 +288,6 @@ fn a_plaintext_config_carries_every_core_it_was_given() {
         "synthetic".to_string(),
         true,
         super::schema::SettingsFile::default(),
-        false,
     );
 
     let cores: Vec<(u64, &str)> = config
@@ -348,7 +346,6 @@ fn a_plaintext_config_keeps_the_settings_it_was_given() {
         "synthetic".to_string(),
         true,
         settings,
-        false,
     );
 
     assert!(!config.charts_split_by_core);
@@ -409,7 +406,6 @@ fn one_core_in_the_default_group() -> AppConfig {
         "first".to_string(),
         true,
         super::schema::SettingsFile::default(),
-        false,
     )
 }
 
@@ -549,7 +545,7 @@ fn a_settings_save_after_the_wizard_keeps_the_newcomer_exit() {
 }
 
 /// Keep process-wide paths, profile age and write protection private to one test.
-fn in_test_profile(run: impl FnOnce()) {
+pub(super) fn in_test_profile(run: impl FnOnce()) {
     const CHILD: &str = "MOON_TEMP_PROFILE_TEST";
     let test = std::thread::current();
     if std::env::var(CHILD).ok().as_deref() == test.name() {

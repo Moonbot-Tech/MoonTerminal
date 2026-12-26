@@ -565,6 +565,11 @@ pub fn station_handover_path() -> PathBuf {
     cfg_dir().join("station-handover.json")
 }
 
+/// Resolve the write guard on the UI thread without creating directories.
+pub fn settings_path_no_create() -> PathBuf {
+    data_dir_raw().join("cfg").join("settings.toml")
+}
+
 /// Remaining config (groups, etc.) as plaintext TOML without secrets.
 pub fn settings_path() -> PathBuf {
     cfg_dir().join("settings.toml")

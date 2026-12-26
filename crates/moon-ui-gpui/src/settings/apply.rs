@@ -315,7 +315,7 @@ impl SettingsView {
             res
         });
         let saved = res.is_ok();
-        let write = res.as_ref().map(|_| ()).map_err(|e| e.to_string());
+        let mut write = res.as_ref().map(|_| ()).map_err(|e| e.to_string());
         match res {
             Ok(()) => {
                 let after = self.backend.read(cx).config.clone();
@@ -324,7 +324,25 @@ impl SettingsView {
                 // lets Cancel leave retained history alone.
                 moon_core::session::order_lines::apply_orders_config(&after.orders);
                 moon_core::backups::update_daily_sources(&after);
-                self.status = Some((super::StatusMsg::Key("settings.saved"), false));
+                use moon_core::config::{is_sealed, paths};
+                let skipped = [
+                    paths::theme_path(),
+                    paths::orders_path(),
+                    paths::hotkeys_path(),
+                    paths::badges_path(),
+                ]
+                .into_iter()
+                .filter(|path| is_sealed(path))
+                .filter_map(|path| path.file_name()?.to_str().map(str::to_owned))
+                .collect::<Vec<_>>();
+                if skipped.is_empty() {
+                    self.status = Some((super::StatusMsg::Key("settings.saved"), false));
+                } else {
+                    let message =
+                        rust_i18n::t!("settings.skipped", files = skipped.join(", ")).to_string();
+                    self.status = Some((super::StatusMsg::Text(message.clone()), true));
+                    write = Err(message);
+                }
                 self.apply_settings(&before, cx);
             }
             Err(e) => self.status = Some((super::StatusMsg::Text(e.to_string()), true)),

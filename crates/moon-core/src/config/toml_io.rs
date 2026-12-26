@@ -21,6 +21,15 @@ pub fn preserve_unreadable_config(path: &Path) {
         .insert(path.to_path_buf());
 }
 
+/// Write protection lasts until restart, even if a later read succeeds:
+/// a different owner may still have an earlier copy made from defaults.
+pub fn is_sealed(path: &Path) -> bool {
+    PROTECTED_FILES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(path)
+}
+
 /// Read a config without confusing absence with unreadability; a failed read seals write-back.
 pub fn read_config_text(path: &Path, label: &str) -> std::io::Result<Option<String>> {
     match std::fs::read_to_string(path) {
@@ -55,25 +64,6 @@ pub enum ConfigLoad {
     /// Returned defaults may be used in memory but must not be saved: a temporary read failure must
     /// not overwrite a valid config.
     Unreadable,
-}
-
-impl ConfigLoad {
-    /// Return whether this file may be overwritten.
-    ///
-    /// Deliberately uses an EXHAUSTIVE `match` rather than comparing with one "bad" variant. A
-    /// check such as `== Unreadable` is open by default: a fifth variant added later for an
-    /// interrupted read, decryption failure, or cloud-placeholder hydration timeout would silently
-    /// become writable, precisely the failure this design prevents. A new variant cannot compile
-    /// here until its author assigns it to one side.
-    pub fn permits_overwrite(self) -> bool {
-        match self {
-            // The file was read, is absent, or was moved to `.bak`; original bytes are either
-            // absent from the destination or preserved.
-            ConfigLoad::Present | ConfigLoad::Absent | ConfigLoad::Corrupt => true,
-            // The user's file remains in place and was not read, so writing is forbidden.
-            ConfigLoad::Unreadable => false,
-        }
-    }
 }
 
 /// Read TOML into `T` and report HOW it was read.
@@ -263,10 +253,7 @@ fn write_atomic_memo_with(
 /// Atomically replace a file, propagating errors so the caller retries a failed save.
 fn write_atomic_raw(path: &Path, bytes: &[u8], label: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
-        !PROTECTED_FILES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(path),
+        !is_sealed(path),
         "{label}: preserving a config that could not be loaded; repair it and restart before saving"
     );
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {

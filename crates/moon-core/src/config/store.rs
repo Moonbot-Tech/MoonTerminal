@@ -160,6 +160,15 @@ pub fn read_settings() -> (SettingsFile, ConfigLoad) {
     super::toml_io::load_or_default_status(&paths::settings_path(), "settings.toml", backup_corrupt)
 }
 
+/// Check the same guard for UI, background and Telegram writes before the pair changes.
+pub(super) fn ensure_settings_writable() -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !super::toml_io::is_sealed(&paths::settings_path_no_create()),
+        "settings.toml could not be read at startup. Repair the file and restart before saving."
+    );
+    Ok(())
+}
+
 /// Writes settings.toml as plaintext, human-readable TOML without secrets.
 pub fn write_settings(sf: &SettingsFile) -> anyhow::Result<()> {
     super::toml_io::save(&paths::settings_path(), sf, "settings.toml")
