@@ -1647,6 +1647,25 @@ mb)
     exec setpriv --reuid="${account% *}" --regid="${account#* }" --clear-groups --no-new-privs \
         -- env -i PATH="$PATH" ./MoonBot "$@"
     ;;
+retire)
+    # Disable the captured, inactive source, never a new owner of its port.
+    dir=$1
+    unit=$2
+    validate_port "$3"
+    case $unit in -*|*/*) exit 2 ;; *.service) ;; *) exit 2 ;; esac
+    test "$(systemctl show -p WorkingDirectory --value -- "$unit")" = "$dir"
+    test -x "$dir/mb" && test -x "$dir/MoonBot" || exit 1
+    if test -f "$dir/$marker"; then test "$(head -n 1 "$dir/$marker")" = "$p"; fi
+    idle_source() {
+        test "$(systemctl show -p ActiveState --value -- "$unit")" = inactive &&
+            listeners=$(ss -H -uan "sport = :$p") && test -z "$listeners"
+    }
+    idle_source || { echo 'Source service or port is active' >&2; exit 1; }
+    systemctl disable -- "$unit" >/dev/null
+    state=$(systemctl is-enabled -- "$unit") || true
+    test "$state" = disabled && idle_source || { echo 'Check source auto-start' >&2; exit 1; }
+    echo RETIRED
+    ;;
 report)
     dest=$(resolve_dir "$1")
     exchange=$2

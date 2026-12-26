@@ -35,6 +35,8 @@ const WORK_PREFIX: &str = "/tmp/moonbot-move.";
 /// One step of a move, for the caller to show. Language-free: a UI words it itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MoveStep {
+    /// The source service is inactive and disabled.
+    AutoStartOff,
     /// The settings snapshot is still arriving from the old core: `bytes` so far. Said when the
     /// count grew, at most once a second; the total is not known until [`MoveStep::SnapshotTaken`].
     SnapshotReceiving { bytes: u64 },
@@ -92,6 +94,8 @@ pub enum MoveStep {
 /// What a [`MoveStep::Warning`] is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MoveWarning {
+    /// No matching source service could be verified.
+    CheckStartup,
     /// The old core's exchange could not be asked; the strategy files decide it.
     ExchangeNotAsked,
     /// The old core's strategy set could not be read; the snapshot's strategy file stands in.

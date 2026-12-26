@@ -71,3 +71,5 @@ core_move.stop_unknown: "Parada de %{old} sin confirmar. Compruebe el servicio y
 core_move.orders: "Última tabla recibida. Ventas incluidas las simuladas %{sales}, entradas reales %{entries}, pendientes %{pending}."
 core_move.orders_unknown: "Sin datos actuales de órdenes. Verifique el mercado y las órdenes pendientes locales."
 core_move.pending: "Pendientes"
+core_move.autostart_off: "Servicio anterior detenido. Inicio automático desactivado."
+core_move.check_autostart: "Verifique %{detail} en el equipo anterior. Desactive el inicio automático para evitar que ambos operen tras reiniciar."

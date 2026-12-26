@@ -37,6 +37,7 @@ pub(super) fn step(step: &MoveStep) -> Option<String> {
         MoveStep::Uploaded => t!("core_move.step.uploaded"),
         MoveStep::Installed => t!("core_move.step.installed"),
         MoveStep::StopRequested => t!("core_move.step.stop_requested"),
+        MoveStep::AutoStartOff => t!("core_move.autostart_off"),
         MoveStep::OldStopped => t!("core_move.step.old_stopped"),
         MoveStep::OldRefused { open_deals } => match open_deals {
             Some(n) => t!("core_move.step.old_refused", n = n),
@@ -52,6 +53,7 @@ pub(super) fn step(step: &MoveStep) -> Option<String> {
         MoveStep::Removed => t!("core_move.step.removed"),
         MoveStep::Warning(kind, detail) => {
             let key = match kind {
+                MoveWarning::CheckStartup => "core_move.check_autostart",
                 MoveWarning::ExchangeNotAsked => "core_move.warn.exchange",
                 MoveWarning::StrategiesNotRead => "core_move.warn.strategies_read",
                 MoveWarning::StrategiesNotRefreshed => "core_move.warn.strategies_refresh",

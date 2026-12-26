@@ -71,3 +71,5 @@ core_move.stop_unknown: "尚未确认 %{old} 已停止。请检查旧服务和�
 core_move.orders: "上次收到的表格。卖单（含模拟）%{sales}，真实入场单 %{entries}，待触发 %{pending}。"
 core_move.orders_unknown: "没有最新订单快照。请检查交易所和本地条件单。"
 core_move.pending: "条件单"
+core_move.autostart_off: "旧服务已停止，自动启动已关闭。"
+core_move.check_autostart: "请在旧主机上检查 %{detail} 并禁用自动启动，防止重启后两个核心同时交易。"

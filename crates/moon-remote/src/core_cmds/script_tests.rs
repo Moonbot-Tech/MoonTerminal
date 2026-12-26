@@ -71,6 +71,7 @@ stop)
     printf 'inactive\n' > "$MB_TEST_ROOT/active_state"
     : > "$MB_TEST_ROOT/ss_uan"
     ;;
+is-enabled) cat "$MB_TEST_ROOT/unit_enabled"; exit 1 ;;
 enable|disable) exit 0 ;;
 esac
 "#;
@@ -1600,4 +1601,34 @@ fn only_an_unstarted_install_accepts_a_complete_replacement_report() {
     sandbox.answer_at(&db, "new trading");
     assert!(!upload("5").status.success());
     assert_eq!(sandbox.read(&db), "new trading");
+}
+
+#[test]
+fn retiring_a_move_source_does_not_stop_or_disable_a_neighbour() {
+    let Some(sandbox) = Sandbox::new() else {
+        return;
+    };
+    let dir = sandbox.instance("original");
+    sandbox.executable(&dir.join("MoonBot"), "#!/bin/sh\nexit 0\n");
+    sandbox.executable(&dir.join("mb"), "#!/bin/sh\nexit 0\n");
+    let retire = || sandbox.run(&["retire", &sandbox.posix(&dir), "src.service", "3302"]);
+    sandbox.answer("working_directory", "/another\n");
+    sandbox.answer("active_state", "inactive\n");
+    assert!(!retire().status.success());
+    sandbox.answer("working_directory", &format!("{}\n", sandbox.posix(&dir)));
+    sandbox.answer("active_state", "active\n");
+    assert!(!retire().status.success());
+    assert!(
+        !sandbox
+            .read(&sandbox.root.join("systemctl_calls"))
+            .contains("disable")
+    );
+    sandbox.answer("active_state", "inactive\n");
+    sandbox.answer("unit_enabled", "enabled\n");
+    assert!(!retire().status.success());
+    sandbox.answer("unit_enabled", "disabled\n");
+    assert_ok(&retire());
+    let calls = sandbox.read(&sandbox.root.join("systemctl_calls"));
+    assert!(calls.contains("disable -- src.service"));
+    assert!(!calls.contains("--now"));
 }

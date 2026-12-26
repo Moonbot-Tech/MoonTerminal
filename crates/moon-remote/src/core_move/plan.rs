@@ -74,6 +74,7 @@ pub struct Plan {
     strategies_off: bool,
     /// The old core's key and address, when it is known.
     old: Option<(ConnectionPacket, String, u16)>,
+    service: Option<SourceService>,
 }
 
 impl Plan {
@@ -237,6 +238,7 @@ impl Plan {
             carry_required,
             strategies_off: request.strategies_off,
             old,
+            service: None,
         })
     }
 
@@ -276,14 +278,36 @@ impl Plan {
     /// An earlier snapshot is never evidence that this request reached
     /// the source. Without contact, defer to a service check or the owner.
     pub fn stop_old(
-        &self,
+        &mut self,
         say: &mut dyn FnMut(MoveStep),
         cancelled: &dyn Fn() -> bool,
     ) -> anyhow::Result<StopAnswer> {
         let (packet, host, port) = self.old.as_ref().context("unknown source address")?;
+        if self.service.is_none() {
+            self.service = SourceService::identify(host, *port, packet);
+            if self.service.is_none() {
+                say(MoveStep::Warning(
+                    MoveWarning::CheckStartup,
+                    format!("{host}:{port}"),
+                ));
+            }
+        }
         say(MoveStep::StopRequested);
         let answer = old_core::request_stop(config(packet, host, *port)?, CORE_TIMEOUT, cancelled)
             .with_context(|| format!("stop the old core at {host}:{port}"))?;
+        let answer = if !matches!(answer, StopAnswer::Refused { .. }) {
+            match &self.service {
+                Some(service) => {
+                    anyhow::ensure!(!cancelled(), "move cancelled");
+                    service.retire(packet, *port)?;
+                    say(MoveStep::AutoStartOff);
+                    StopAnswer::Stopped
+                }
+                None => answer,
+            }
+        } else {
+            answer
+        };
         match answer {
             StopAnswer::Refused { open_deals } => say(MoveStep::OldRefused { open_deals }),
             StopAnswer::Stopped => say(MoveStep::OldStopped),
@@ -466,6 +490,72 @@ fn core_packet(pick: &str) -> anyhow::Result<(u64, ConnectionPacket)> {
         packet.mode = mode;
     }
     Ok((entry.uid, packet))
+}
+
+/// A saved login and the exact service identified on the source before
+/// shutdown. A successful connection to the destination cannot stand in for it.
+struct SourceService {
+    target: crate::ssh::Target,
+    core: crate::core_cmds::Located,
+}
+
+impl SourceService {
+    fn identify(host: &str, port: u16, packet: &ConnectionPacket) -> Option<Self> {
+        use crate::{core_cmds, hosts::Hosts, ssh::Target};
+        let hosts = Hosts::load(&Hosts::path()).ok()?;
+        let login = hosts.app_login_by_ip(host)?;
+        let (_, ssh_port) = login.addr.rsplit_once(':')?;
+        let target = Target {
+            host: host.to_owned(),
+            port: ssh_port.parse().ok()?,
+        };
+        let (conn, privilege) = core_cmds::open(&target, &core_cmds::Login::Admin).ok()?;
+        let core_cmds::LocateResult::Found(core) =
+            core_cmds::locate(&conn, &privilege, port).ok()?
+        else {
+            return None;
+        };
+        let service = Self { target, core };
+        service.verify(&conn, &privilege, packet, port).ok()?;
+        Some(service)
+    }
+
+    fn verify(
+        &self,
+        conn: &crate::ssh::Conn,
+        privilege: &crate::script::Privilege,
+        packet: &ConnectionPacket,
+        port: u16,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(self.core.has_mb, "the source cannot confirm its port");
+        let key = crate::core_cmds::moonproto_key(conn, privilege, &self.core.dir)?;
+        anyhow::ensure!(
+            ConnectionPacket::parse(&key)
+                .is_some_and(|now| now.port == port && now.same_key(packet)),
+            "the source no longer matches the selected core"
+        );
+        Ok(())
+    }
+
+    fn retire(&self, packet: &ConnectionPacket, port: u16) -> anyhow::Result<()> {
+        let (conn, privilege) =
+            crate::core_cmds::open(&self.target, &crate::core_cmds::Login::Admin)?;
+        self.verify(&conn, &privilege, packet, port)?;
+        let out = privilege.run(
+            &conn,
+            &super::command(
+                "retire",
+                &[&self.core.dir, &self.core.unit, &port.to_string()],
+            ),
+            &[],
+            crate::script::STEP_TIMEOUT,
+        )?;
+        anyhow::ensure!(
+            out.stdout_text().lines().any(|line| line == "RETIRED"),
+            "auto-start not confirmed off"
+        );
+        Ok(())
+    }
 }
 
 /// A rebuilt report database in a temporary file, deleted when dropped.
