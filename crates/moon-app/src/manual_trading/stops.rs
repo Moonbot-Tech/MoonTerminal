@@ -45,17 +45,22 @@ impl ManualView<'_> {
     /// A locked stop always comes from the current strategy, including when the
     /// user made local adjustments before turning the lock on.
     pub fn manual_stop(self, core: CoreId) -> ManualStop {
-        if self.manual_strat_active(core).is_none() {
-            return ManualStop::Free;
-        }
-        match self.manual_exit_overlay(core) {
-            None => ManualStop::Unknown,
-            Some(_) if !self.ms_mb_logic(core) => ManualStop::Free,
-            Some(exit) => ManualStop::Strategy {
-                on: exit.stop_on,
-                pct: exit.stop_pct,
+        self.manual_stop_and_exit(core).0
+    }
+
+    /// Resolve the stop lock and its values together. A row displaying both
+    /// should read the strategy and its hook just once.
+    pub fn manual_stop_and_exit(self, core: CoreId) -> (ManualStop, Option<super::ManualExit>) {
+        let exit = self.manual_exit_overlay(core);
+        let stop = match exit {
+            None if self.manual_strat_active(core).is_some() => ManualStop::Unknown,
+            Some(ms) if self.ms_mb_logic(core) => ManualStop::Strategy {
+                on: ms.stop_on,
+                pct: ms.stop_pct,
             },
-        }
+            _ => ManualStop::Free,
+        };
+        (stop, exit)
     }
 
     /// Whether the stop on screen belongs to the strategy and must not be edited here.

@@ -64,10 +64,11 @@ impl ManualEdit<'_> {
             }
             _ => return false,
         };
-        if self.view().manual_stop_locked(core) {
+        let (stop, exit) = self.view().manual_stop_and_exit(core);
+        if stop.locked() {
             return true;
         }
-        let Some(current) = self.view().manual_exit_overlay(core) else {
+        let Some(current) = exit else {
             return false;
         };
         let local = self

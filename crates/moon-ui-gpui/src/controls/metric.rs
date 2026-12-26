@@ -17,7 +17,6 @@ use moon_core::market::MarketLimits;
 use moon_core::session::CoreId;
 
 use super::{DASH, LEV_PRESETS, MaxOrderReadout, TP_FINE_MAX, lev_preset_available};
-use crate::backend::ManualStop;
 use crate::shell::Shell;
 use crate::{Backend, design};
 use moon_core::util::fmt;
@@ -106,32 +105,8 @@ impl TradeMetric {
         }
     }
 
-    /// Whether this metric can be edited right now, from state the caller already holds.
-    ///
-    /// The ONE home of the predicate, kept pure so the two callers cannot drift: the toolbar
-    /// disables the button with it, and `Shell` drops a popup whose metric went unavailable WHILE
-    /// IT WAS OPEN — the SL toggle beside it switched off, or the manual strategy armed. A second
-    /// copy would let those disagree, and the disagreement is invisible until it strands an open
-    /// popup: `MoonPopover` renders a disabled trigger and nothing else, so the popup vanishes with
-    /// no `on_open_change` to tell anyone, and re-enabling the metric would pop it back up
-    /// unclicked, holding stale slider values.
-    ///
-    /// `manual_on` is the manual strategy: the core then takes sell and stop levels from ITS
-    /// fields, so the toolbar's TP and SL would not reach a new order. Leverage requires a core
-    /// named by the visible scope; group-local TP and SL always have a complete
-    /// neutral-or-user-edited generation.
-    /// Manual-strategy mode closes the TP popup ALONE.
-    ///
-    /// TP there would be a free-form take profit with nowhere to go: the strategy sells at one
-    /// value, and the S presets are the control that changes it. The STOP is different — it exists
-    /// in the strategy as a level plus an on/off flag, exactly the two things this button and its
-    /// toggle edit, so in manual mode they keep working over the manual-strategy overlay
-    /// (`Backend::manual_exit_overlay`), which is also what the order carries.
-    ///
-    /// `sl_locked` is the exception to that last sentence, and the default: while this core follows
-    /// Moonbot's own rule (`ManualView::manual_stop_locked`) the stop belongs to the strategy, no
-    /// per-order override is sent, and an editable SL would be a control whose value never reaches
-    /// an order.
+    /// Leverage needs a live core. TP is unavailable while the strategy owns
+    /// its sell. An unlocked stop can be edited while it is enabled.
     pub fn available_with(
         self,
         has_core: bool,
@@ -144,29 +119,6 @@ impl TradeMetric {
             TradeMetric::Tp => !manual_on,
             TradeMetric::Sl => sl_on && !sl_locked,
         }
-    }
-
-    /// [`Self::available_with`] for `Shell`, using the scope-gated leverage core and the same
-    /// hover-aware manual core as the toolbar.
-    pub fn available(self, b: &Backend, group: &str, manual_core: Option<CoreId>) -> bool {
-        let core = scoped_lev_core(b, group);
-        let manual_on = manual_core
-            .map(|core| b.manual_strat_active(core).is_some())
-            .unwrap_or(false);
-        // The same one fact the toolbar's own SL cell renders from. Reading a different source here
-        // made the row and the popup guard beside it disagree about whether the stop is even on,
-        // which strands an open popup with no event to say why.
-        let manual_stop = manual_core
-            .map(|core| b.manual_stop(core))
-            .unwrap_or(ManualStop::Free);
-        let sl_on = manual_stop.stop_on(
-            manual_core
-                .and_then(|core| b.manual_exit_overlay(core))
-                .map(|ms| ms.stop_on)
-                .unwrap_or_else(|| b.group_exit_settings(group).stop_loss_enabled),
-        );
-        let sl_locked = manual_stop.locked();
-        self.available_with(core.is_some(), sl_on, manual_on, sl_locked)
     }
 
     /// The value this metric's popup would seed from, or `None` when there is none to show.
@@ -219,12 +171,18 @@ impl TradeMetric {
                 b.main_chart_target(group).map(|(_, market)| MetricTarget {
                     core: Some(core),
                     market: Some(market),
+                    manual_stop: None,
                 })
             }
-            TradeMetric::Tp | TradeMetric::Sl => Some(MetricTarget {
-                core: None,
-                market: None,
-            }),
+            TradeMetric::Tp => {
+                let active = b.active_trade_core(group);
+                (!active.is_some_and(|core| b.manual().strategy_owns_sell(core)))
+                    .then(|| MetricTarget::saved(b, active))
+            }
+            TradeMetric::Sl => {
+                let (target, on) = MetricTarget::stop(b, group);
+                target.filter(|_| on)
+            }
         }
     }
 
@@ -244,29 +202,16 @@ impl TradeMetric {
     /// Returns:
     ///     The current metric value, or `None` when the leverage target is absent.
     pub fn current(self, b: &Backend, group: &str) -> Option<f32> {
-        // While a manual strategy owns the exits, the popup must open on the value the button next
-        // to it shows and the order will use — the overlay — not on the saved generation sitting
-        // underneath it.
-        let manual_core = b.active_trade_core(group);
-        // The stop's owner, asked the same way the row and the popup guard ask it: while the
-        // strategy owns it this seed must not offer the saved generation for editing.
-        let manual_stop = manual_core
-            .map(|core| b.manual_stop(core))
-            .unwrap_or(ManualStop::Free);
-        let manual = manual_core.and_then(|core| b.manual_exit_overlay(core));
         match self {
             TradeMetric::Tp => Some(b.write_aligned_group_exit(group).take_profit_pct as f32),
-            TradeMetric::Sl => Some(match manual_stop {
-                ManualStop::Strategy { pct, .. } => pct,
-                // Never `None`, even with the value unreadable: this core resolves through
-                // `active_trade_core` while `available` uses the hover-aware one, so the two can
-                // disagree about which chart is being addressed, and a `None` here would turn that
-                // disagreement into a click that silently opens nothing. The lock is enforced by
-                // `available` and by the edit absorber, not by withholding a seed.
-                ManualStop::Unknown | ManualStop::Free => manual
-                    .map(|ms| ms.stop_pct)
-                    .unwrap_or_else(|| b.write_aligned_group_exit(group).stop_loss_pct),
-            }),
+            TradeMetric::Sl => Some(
+                b.active_trade_core(group)
+                    .and_then(|core| b.manual_exit_overlay(core))
+                    .map_or_else(
+                        || b.write_aligned_group_exit(group).stop_loss_pct,
+                        |ms| ms.stop_pct,
+                    ),
+            ),
             TradeMetric::Lev => {
                 let core = scoped_lev_core(b, group)?;
                 // Read the Main chart market's leverage from the per-core map, which includes every
@@ -288,21 +233,55 @@ impl TradeMetric {
 /// Everything an open metric popup's edits are ADDRESSED TO — recorded when it opens, re-checked
 /// before every write.
 ///
-/// TP and SL use `(None, None)` because their address is the containing group, which does not change
-/// when its active core changes. Leverage records `(core, market)` so a chart switch cannot apply a
-/// stale value to the wrong exchange target.
+/// Group-local edits keep their address across a core switch. An own set
+/// pins the owning core, and an adjustable strategy stop also pins its source.
 ///
 /// Checking only at render is not enough on its own: repaints pass three stacked throttles, so a
 /// slider drag can fire in the window between the address moving and the popup being taken down.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct MetricTarget {
-    /// Core that owns leverage; `None` for group-local exit metrics.
+    /// Owner of leverage or personal settings. None for a shared group.
     pub core: Option<CoreId>,
     /// Market that owns leverage; `None` for group-local exit metrics.
     pub market: Option<String>,
+    /// Core, selected strategy and effective hook (or the strategy itself).
+    pub(super) manual_stop: Option<(CoreId, u64, u64)>,
 }
 
 impl MetricTarget {
+    /// A saved preset belongs to the private core or the shared group.
+    pub(super) fn saved(b: &Backend, active: Option<CoreId>) -> Self {
+        Self {
+            core: b.manual().manual_write_core(active),
+            market: None,
+            manual_stop: None,
+        }
+    }
+
+    /// The toggle can enable a disabled stop. Its popup cannot edit it yet.
+    pub(super) fn stop(b: &Backend, group: &str) -> (Option<Self>, bool) {
+        let active = b.active_trade_core(group);
+        let (stop, exit) = b.manual_stop_and_exit(active);
+        let on = exit.map_or_else(
+            || b.write_aligned_group_exit(group).stop_loss_enabled,
+            |ms| ms.stop_on,
+        );
+        let target = (!stop.locked()).then(|| Self::stop_for(b, active, active.zip(exit)));
+        (target, on)
+    }
+
+    /// Include both the selected strategy and the effective stop source.
+    pub(super) fn stop_for(
+        b: &Backend,
+        owner: Option<CoreId>,
+        manual: Option<(CoreId, moon_app::manual_trading::ManualExit)>,
+    ) -> Self {
+        Self {
+            manual_stop: manual.map(|(core, ms)| (core, ms.strategy, ms.source)),
+            ..Self::saved(b, owner)
+        }
+    }
+
     /// Whether this seeded address is still the one `metric` resolves to — the event-time guard.
     pub fn is_live(&self, metric: TradeMetric, b: &Backend, group: &str) -> bool {
         metric.target(b, group).as_ref() == Some(self)
@@ -446,6 +425,7 @@ const POPUP_CONTENT_W: f32 = 220.0;
 #[allow(clippy::too_many_arguments)]
 pub(super) fn metric_button(
     metric: TradeMetric,
+    exit_target: Option<MetricTarget>,
     value_str: String,
     color: u32,
     width: f32,
@@ -487,7 +467,7 @@ pub(super) fn metric_button(
         // Guarding `open` with `enabled` here would be inert — `MoonPopover::render` returns the
         // bare trigger on `disabled` BEFORE it consults the controlled `open`. The case it looked
         // like it covered (the metric goes unavailable while its popup is open) is handled where it
-        // can actually be handled: `Shell` drops the open state via [`TradeMetric::available`].
+        // can actually be handled: `Shell` drops the open state via [`TradeMetric::target`].
         .disabled(!enabled)
         .open(open)
         // A click on the CONTENT must not close it: inside are sliders, checkboxes and an Apply
@@ -495,7 +475,7 @@ pub(super) fn metric_button(
         .close_on_content_click(false)
         .on_open_change(move |open, window, cx| {
             shell.update(cx, |s, cx| {
-                s.set_metric_popup_open(metric, open, window, cx);
+                s.set_metric_popup_open(metric, open, exit_target.as_ref(), window, cx);
             });
         })
         .trigger(trigger)
@@ -510,19 +490,10 @@ pub(super) fn metric_button(
 /// Build the `panic_if_price_drop` toggle to the left of the SL button.
 ///
 /// The toggle owns the `SL` label. When off, the adjacent value and popup button are disabled.
-/// `disabled` represents manual-strategy mode, in which toolbar SL does not apply to new orders.
-///
-/// Args:
-///     on: Current `panic_if_price_drop` value.
-///     disabled: Whether manual-strategy mode prevents editing toolbar SL.
-///     backend: Backend that owns the group-local exit settings.
-///     group: Window group whose local SL toggle receives the edit.
-///
-/// Returns:
-///     The configured SL toggle element.
+/// No target means the stop is locked or belongs to a different chart.
 pub(super) fn sl_toggle(
     on: bool,
-    disabled: bool,
+    target: Option<MetricTarget>,
     backend: Entity<Backend>,
     group: String,
     roles: bool,
@@ -531,14 +502,16 @@ pub(super) fn sl_toggle(
         .label("SL")
         .label_side(MoonToggleLabelSide::Left)
         .checked(on)
-        .disabled(disabled)
+        .disabled(target.is_none())
         .when_some(design::chrome_toggle_tone(on, false, roles), |t, tone| {
             t.tone(tone)
         })
         .on_change(move |ch: &bool, _w, app| {
             let v = *ch;
             backend.update(app, |b, _| {
-                b.edit_group_exit(&group, ClientSettingsEdit::PanicIfPriceDrop(v));
+                if target.is_some() && target == MetricTarget::stop(b, &group).0 {
+                    b.edit_group_exit(&group, ClientSettingsEdit::PanicIfPriceDrop(v));
+                }
             });
         })
 }

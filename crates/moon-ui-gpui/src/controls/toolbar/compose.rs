@@ -1,6 +1,7 @@
 //! The toolbar row composition.
 
 use super::*;
+use crate::controls::MetricTarget;
 
 /// The toolbar strip: an ordinary `Shell` child between the header and the dock, not a dock panel.
 /// It reads size and exit state from the window group, plus leverage and manual strategy from the
@@ -107,7 +108,8 @@ pub fn toolbar(
         sell_pcts,
         sell_slot,
         manual_on,
-        sl_locked,
+        sl_target,
+        tp_target,
         lev_unset_tip,
     } = state;
     let p = MoonPalette::active(cx);
@@ -124,10 +126,12 @@ pub fn toolbar(
     // Leverage alone needs a live value. Group-owned TP and SL are complete even before a core
     // connects, so their availability depends only on manual-strategy and SL-toggle state.
     let has_core = focus_core.is_some();
+    let sl_locked = sl_target.is_none();
     let lev_available = TradeMetric::Lev.available_with(has_core, sl_on, manual_on, sl_locked)
         && lev_value.is_some();
-    let tp_available = TradeMetric::Tp.available_with(has_core, sl_on, manual_on, sl_locked);
-    let sl_available = TradeMetric::Sl.available_with(has_core, sl_on, manual_on, sl_locked);
+    let tp_available = tp_target.is_some() || tp_popup.is_some();
+    let sl_available =
+        sl_popup.is_some() || TradeMetric::Sl.available_with(has_core, sl_on, manual_on, sl_locked);
     let lev_present = lev_value.is_some();
     let lev_str = lev_value.unwrap_or_else(|| "—".to_string());
     let tp_tip = (!manual_on).then(|| {
@@ -313,6 +317,7 @@ pub fn toolbar(
                     section()
                         .child(metric_button(
                             TradeMetric::Lev,
+                            None,
                             lev_str,
                             design::readout_color(p, lev_present),
                             design::font_w(cx, LEV_W),
@@ -373,7 +378,7 @@ pub fn toolbar(
                         .when(resolved.draws_sl_toggle(), |section| {
                             section.child(sl_toggle(
                                 sl_on,
-                                sl_locked,
+                                sl_target.clone(),
                                 backend.clone(),
                                 group.to_string(),
                                 design::theme_installs_roles(cx),
@@ -382,6 +387,7 @@ pub fn toolbar(
                         .when(resolved.draws_sl(), |section| {
                             section.child(metric_button(
                                 TradeMetric::Sl,
+                                sl_target,
                                 sl_value,
                                 if sl_present {
                                     sl_color
@@ -421,7 +427,7 @@ pub fn toolbar(
                     // Disabled only where a click would reach nothing: a manual strategy owning
                     // the sell price. A displayed core disagreeing with the write target disables
                     // it too (goal A2 FIX-3).
-                    (!manual_on && write_matches_display).then(|| group.to_string()),
+                    tp_target.as_ref().map(|_| group.to_string()),
                 );
                 lite.mark(
                     LiteControl::SellButtons,
@@ -442,6 +448,7 @@ pub fn toolbar(
                     LiteControl::TakeProfit,
                     metric_button(
                         TradeMetric::Tp,
+                        tp_target,
                         tp_value,
                         tp_color,
                         design::font_w(cx, TP_W),
@@ -778,8 +785,9 @@ pub(super) struct RowState {
     pub sell_slot: Option<usize>,
     /// Whether a manual strategy owns the sell price.
     pub manual_on: bool,
-    /// Whether the stop is the strategy's and not this terminal's to move.
-    pub sl_locked: bool,
+    /// Live only when the displayed address and the write address agree.
+    pub sl_target: Option<MetricTarget>,
+    pub tp_target: Option<MetricTarget>,
     /// Why the leverage readout is a dash, when it is.
     pub lev_unset_tip: Option<String>,
 }
@@ -822,11 +830,12 @@ impl RowState {
         // the order. Otherwise the strategy owns the sell, including a zero SellPrice
         // that delegates to the core's main target.
         let manual_on = manual_core.is_some_and(|core| b.manual().strategy_owns_sell(core));
-        let manual_exit = manual_core.and_then(|core| b.manual_exit_overlay(core));
+        let (manual_stop, manual_exit) = b.manual_stop_and_exit(manual_core);
         let strategy_tp = manual_exit
             .filter(|_| manual_on)
             .and_then(|ms| ms.take_profit_pct);
         let tp_value = match strategy_tp {
+            None if manual_on => DASH.to_string(),
             Some(0.0) => t!("toolbar.tp_core").to_string(),
             _ => format!(
                 "{}%",
@@ -834,13 +843,16 @@ impl RowState {
             ),
         };
         let tp_engaged = exit.fixed_sell_slot.is_none() && !manual_on;
-        // Who owns the stop, decided once and used for the value, the toggle and the lock alike —
-        // three readings of one fact that must not diverge. Moonbot's own rule is on by default per
-        // core; the switch is in the MS gear popup beside the toggle that turns the mode on.
-        let manual_stop = manual_core
-            .map(|c| b.manual_stop(c))
-            .unwrap_or(ManualStop::Free);
-        let sl_locked = manual_stop.locked();
+        let active = b.active_trade_core(group);
+        let tp_target = (write_matches_display
+            && !manual_on
+            && (active == manual_core || TradeMetric::Tp.target(b, group).is_some()))
+        .then(|| MetricTarget::saved(b, active));
+        let sl_target = (write_matches_display && !manual_stop.locked())
+            .then(|| MetricTarget::stop_for(b, active, manual_core.zip(manual_exit)))
+            .filter(|shown| {
+                active == manual_core || MetricTarget::stop(b, group).0.as_ref() == Some(shown)
+            });
         // SL is signed: `+1.00%` / `-20.00%`, avoiding `--` from manually prefixing a negative
         // value. The strategy stores its stop as a positive distance, so it is negated on the way
         // in and this reads the way the toolbar's own stop does. A DASH where the strategy owns the
@@ -891,7 +903,8 @@ impl RowState {
             sell_pcts: exit.fixed_sell_pcts,
             sell_slot: exit.fixed_sell_slot,
             manual_on,
-            sl_locked,
+            sl_target,
+            tp_target,
             lev_unset_tip,
         }
     }

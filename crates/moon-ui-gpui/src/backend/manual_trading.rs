@@ -84,11 +84,6 @@ impl Backend {
             .set_order_size_value(group, active, ix, value);
     }
 
-    /// See [`ManualView::group_exit_settings`].
-    pub(crate) fn group_exit_settings(&self, group: &str) -> GroupExitSettings {
-        self.manual().group_exit_settings(group)
-    }
-
     /// See [`ManualEdit::edit_group_exit`]; the group's active trading core is resolved once,
     /// here, for every step of the edit — nothing the edit writes can move it.
     pub(crate) fn edit_group_exit(&mut self, group: &str, edit: ClientSettingsEdit) -> bool {
@@ -288,9 +283,13 @@ impl Backend {
         self.manual_mut().set_ms_mb_logic(core, on);
     }
 
-    /// See [`ManualView::manual_stop`].
-    pub(crate) fn manual_stop(&self, core: CoreId) -> ManualStop {
-        self.manual().manual_stop(core)
+    /// See [`ManualView::manual_stop_and_exit`].
+    pub(crate) fn manual_stop_and_exit(
+        &self,
+        core: Option<CoreId>,
+    ) -> (ManualStop, Option<moon_app::manual_trading::ManualExit>) {
+        core.map(|core| self.manual().manual_stop_and_exit(core))
+            .unwrap_or((ManualStop::Free, None))
     }
 
     /// See [`ManualEdit::queue_visible_stop`].
@@ -349,11 +348,6 @@ impl Backend {
     /// See [`ManualView::manual_strat_unresolved`].
     pub(crate) fn manual_strat_unresolved(&self, core: CoreId) -> Option<&str> {
         self.manual().manual_strat_unresolved(core)
-    }
-
-    /// See [`ManualView::manual_strat_active`].
-    pub(crate) fn manual_strat_active(&self, core: CoreId) -> Option<u64> {
-        self.manual().manual_strat_active(core)
     }
 }
 

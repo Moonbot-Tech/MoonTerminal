@@ -49,7 +49,7 @@ pub(crate) fn lite_preview(
                 has_core,
                 state.sl_on,
                 state.manual_on,
-                state.sl_locked,
+                state.sl_target.is_none(),
             ) && lev_present;
             let max_order = ctx.max_order;
             let max_value =
@@ -58,6 +58,7 @@ pub(crate) fn lite_preview(
                 design::chrome_section(cx)
                     .child(metric_button(
                         TradeMetric::Lev,
+                        None,
                         state.lev_value.unwrap_or_else(|| "—".to_string()),
                         design::readout_color(p, lev_present),
                         design::font_w(cx, LEV_W),
@@ -79,15 +80,11 @@ pub(crate) fn lite_preview(
             )
         }
         LiteControl::TakeProfit => {
-            let available = TradeMetric::Tp.available_with(
-                has_core,
-                state.sl_on,
-                state.manual_on,
-                state.sl_locked,
-            );
+            let available = state.tp_target.is_some();
             Some(
                 metric_button(
                     TradeMetric::Tp,
+                    state.tp_target,
                     state.tp_value,
                     p.blue,
                     design::font_w(cx, TP_W),
