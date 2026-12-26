@@ -19,10 +19,9 @@ pub enum Step {
     Service,
     Harden,
     Firewall,
-    /// An inactive firewall is about to close the ports that listen now; the step's diagnostic
-    /// is their list (`443/tcp, 51820/udp`).
-    FirewallWillClose,
-    /// The ports that listen now could not be listed before the firewall closes them.
+    /// Ufw was left alone. The diagnostic identifies an installation or other listener.
+    FirewallKept,
+    /// The installer could not identify the other users of this server.
     FirewallPortsUnknown,
     /// A package step waited for another apt-get to let go of apt's locks before it could run;
     /// the diagnostic is how long, in whole seconds.

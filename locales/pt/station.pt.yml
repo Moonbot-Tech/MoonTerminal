@@ -89,8 +89,8 @@ station.progress.AddressProbe: "Lendo a impressão digital do endereço novo."
 station.progress.InstallProbe: "Lendo a chave de host do servidor."
 station.progress.AddressVerify: "Verificando o login com a impressão digital confirmada."
 station.progress.StationRemove: "Parando a estação e removendo chaves e o bot."
-station.progress.FirewallWillClose: "O firewall vai fechar estas portas que estão em uso agora: %{ports}."
-station.progress.FirewallPortsUnknown: "Não foi possível listar as portas em uso agora; o firewall vai fechar toda porta de entrada, exceto SSH."
+station.progress.FirewallKept: "Firewall inalterado. Acesso mantido ao serviço ou porta %{ports}."
+station.progress.FirewallPortsUnknown: "Não foi possível verificar os serviços e portas. Firewall inalterado."
 station.progress.AptWaited: "Esperou %{secs} s até outro apt-get no servidor terminar."
 
 # Settings redesign (phases 3-5)

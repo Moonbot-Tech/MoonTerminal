@@ -136,8 +136,8 @@ pub(crate) fn progress(event: Progress) -> Option<String> {
                     Step::Service => t!("station.progress.Service"),
                     Step::Harden => t!("station.progress.Harden"),
                     Step::Firewall => t!("station.progress.Firewall"),
-                    Step::FirewallWillClose => {
-                        t!("station.progress.FirewallWillClose", ports = diagnostic)
+                    Step::FirewallKept => {
+                        t!("station.progress.FirewallKept", ports = diagnostic)
                     }
                     Step::FirewallPortsUnknown => t!("station.progress.FirewallPortsUnknown"),
                     Step::AptWaited => t!("station.progress.AptWaited", secs = diagnostic),

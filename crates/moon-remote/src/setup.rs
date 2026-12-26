@@ -220,9 +220,6 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
     say(Progress::step(Step::Probe, "server probed"));
     check_probe(&probe)?;
     let ufw_before = script::value(&probe, "ufw").unwrap_or("none").to_owned();
-    if ufw_before != "active" {
-        say_closing_ports(&probe, say);
-    }
     if pinned.as_deref() != Some(pin.as_str()) {
         // The stale pin of a setup that never finished gives way to the key the user confirmed.
         hosts.forget(&addr);
@@ -309,46 +306,50 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
         },
     ));
 
-    // ufw itself first, on the package deadline; then the firewall step on a step's. A failed step
-    // is rolled back as well: it may have stopped half-way, past an SSH rule, and its stdout says
-    // how far it got whatever its exit.
-    let out = privilege.run(
-        &lifeline,
-        &script::bootstrap("ufw-install", &[]),
-        &[],
-        APT_TIMEOUT,
-    )?;
-    say_values(say, &out.stdout_text());
-    say_apt_wait(say, &out.stderr_text());
-    let firewall = privilege.run_raw(
-        &lifeline,
-        &firewall_command(&setup.target),
-        &[],
-        STEP_TIMEOUT,
-    );
-    let stdout = firewall
-        .as_ref()
-        .map(|out| out.stdout_text())
-        .unwrap_or_default();
-    let verified = match firewall.and_then(script::checked) {
-        Ok(_) => {
-            for line in stdout.lines() {
-                say(Progress::Diagnostic(line.to_owned()));
+    if ufw_before == "active" || !keep_firewall(&probe, say) {
+        // ufw itself first, on the package deadline; then the firewall step on a step's. A failed step
+        // is rolled back as well: it may have stopped half-way, past an SSH rule, and its stdout says
+        // how far it got whatever its exit.
+        let out = privilege.run(
+            &lifeline,
+            &script::bootstrap("ufw-install", &[]),
+            &[],
+            APT_TIMEOUT,
+        )?;
+        say_values(say, &out.stdout_text());
+        say_apt_wait(say, &out.stderr_text());
+        let firewall = privilege.run_raw(
+            &lifeline,
+            &firewall_command(&setup.target),
+            &[],
+            STEP_TIMEOUT,
+        );
+        let stdout = firewall
+            .as_ref()
+            .map(|out| out.stdout_text())
+            .unwrap_or_default();
+        let verified = match firewall.and_then(script::checked) {
+            Ok(_) => {
+                for line in stdout.lines() {
+                    say(Progress::Diagnostic(line.to_owned()));
+                }
+                if !keep_firewall(&stdout, say) {
+                    say(Progress::step(Step::Firewall, "firewall configured"));
+                }
+                admin_works(&setup.target, &admin, &app, &pin)
+                    .context("the firewall cut the administrator off")
             }
-            say(Progress::step(Step::Firewall, "firewall configured"));
-            admin_works(&setup.target, &admin, &app, &pin)
-                .context("the firewall cut the administrator off")
-        }
-        Err(e) => Err(e.context("the firewall step failed")),
-    };
-    if let Err(e) = verified {
-        let Some(undo) = firewall_rollback(&stdout, &ufw_before) else {
-            return Err(e);
+            Err(e) => Err(e.context("the firewall step failed")),
         };
-        return Err(match root(undo, &[]) {
-            Ok(_) => e.context("the firewall is back as it was"),
-            Err(undo) => e.context(format!("AND rolling the firewall back failed: {undo:#}")),
-        });
+        if let Err(e) = verified {
+            let Some(undo) = firewall_rollback(&stdout, &ufw_before) else {
+                return Err(e);
+            };
+            return Err(match root(undo, &[]) {
+                Ok(_) => e.context("the firewall is back as it was"),
+                Err(undo) => e.context(format!("AND rolling the firewall back failed: {undo:#}")),
+            });
+        }
     }
     let out = privilege.run(
         &lifeline,
@@ -385,28 +386,26 @@ impl Drop for DropDir {
     }
 }
 
-/// The ports that listen now and an inactive firewall is about to close, as the probe's
-/// `listen=` lines name them; `listen=unknown` means they could not be listed.
-fn say_closing_ports(probe: &str, say: &mut dyn FnMut(Progress)) {
-    let listen: Vec<&str> = probe
+/// An unknown or shared server keeps its working rules, including source restrictions.
+fn keep_firewall(report: &str, say: &mut dyn FnMut(Progress)) -> bool {
+    let users: Vec<&str> = report
         .lines()
-        .filter_map(|line| line.strip_prefix("listen="))
-        .map(str::trim)
+        .filter_map(|line| line.strip_prefix("keep="))
         .collect();
-    if listen.contains(&"unknown") {
+    if users.is_empty() {
+        return false;
+    }
+    if users.contains(&"unknown") {
         say(Progress::step(
             Step::FirewallPortsUnknown,
-            "listening ports unknown; the firewall closes every incoming port except SSH",
+            "firewall unchanged: cannot check the other services",
         ));
-        return;
+    } else {
+        say(Progress::step(Step::FirewallKept, users.join(", ")));
     }
-    if !listen.is_empty() {
-        // The diagnostic is the port list itself: the UI puts it into its sentence.
-        say(Progress::step(Step::FirewallWillClose, listen.join(", ")));
-    }
+    true
 }
 
-/// Log in with what the provider gave.
 /// Refuse a server this setup cannot finish, from the probe's read-only report, before anything on
 /// it changes.
 pub(crate) fn check_probe(probe: &str) -> Result<(), StationError> {
@@ -456,12 +455,8 @@ pub(crate) fn firewall_rollback(stdout: &str, ufw_before: &str) -> Option<String
             "active" => Some(unallow()),
             _ => Some(off()),
         },
-        // A step that died may have turned ufw on without reporting it; undoing an off ufw is
-        // harmless, while an active one may hold rules the user already had.
-        None => match ufw_before {
-            "active" => None,
-            _ => Some(off()),
-        },
+        None if prev_in.is_some() && ufw_before != "active" => Some(off()),
+        None => None,
     }
 }
 

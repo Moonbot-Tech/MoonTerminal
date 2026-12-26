@@ -885,7 +885,7 @@ telegram.server.install_review: "Nothing has been sent to the server yet: check 
 telegram.server.install_fingerprint: "Server %{addr} presented key %{fingerprint}. Check it in your provider's console. Continue only if it is your server's key."
 telegram.server.install_changes_title: "The install will change this server:"
 telegram.server.install_change_ssh: "Password and root logins over SSH are turned off for every user; only keys work. The terminal's key and your own (if you logged in with a key) go to the «moon» account: log in as moon@server-address, then sudo -i."
-telegram.server.install_change_firewall: "The ufw firewall is turned on and blocks every incoming connection except SSH; anything else that listens now gets closed (the install log names those ports). If ufw is already on, only the SSH port is added."
+telegram.server.install_change_firewall: "Active ufw gets only the SSH rule. Setup enables an inactive ufw for SSH only on a dedicated server. If it finds MoonBot or other listening ports, or cannot check, ufw stays off. Check access rules yourself in that case."
 telegram.server.install_change_admin: "An administrator account \"moon\" is created, with sudo without a password."
 telegram.server.install_change_extras: "fail2ban is installed: it blocks an address for 10 minutes after 5 failed logins within 10 minutes — attempts to log in as root included. The station checks the Linux packages daily; critical updates are installed at 04:00 server time, with a reboot when needed (changed on the Overview page)."
 telegram.server.install_password_warning: "You log in with a password and give no key of your own: after the install, only this computer's MoonTerminal can log in. Keep its data folder, or add your own key to the server first."

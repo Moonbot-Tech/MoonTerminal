@@ -221,7 +221,33 @@ ufw_state() {
     fi
 }
 
-# probe <ssh_port>: read-only. Every other listening port is listed: the firewall will close it.
+# Leave the machine's policy in place if another service depends on it.
+# The template alone matters: a move waiting for its first start need not
+# have a loaded instance, a listener or an enabled unit yet.
+firewall_users() {
+    keep=$(fw_ports "$1")
+    units=$(systemctl list-unit-files --type=service --no-legend --plain 2>/dev/null) || { echo 'keep=unknown'; return; }
+    names=$(printf '%s\n' "$units" | awk '$1 ~ /\.service$/ && ($1 !~ /@\.service$/ || $1 == "moonbot@.service") {print $1}')
+    test -n "$names" || { echo 'keep=unknown'; return; }
+    for unit in $names; do
+        case "$unit" in
+        moonbot@*.service | moonbot.service) echo "keep=$unit"; return ;;
+        esac
+    done
+    # A manually named service can still start MoonBot. Never log ExecStart.
+    commands=$(systemctl show -p ExecStart -- $names 2>/dev/null) || { echo 'keep=unknown'; return; }
+    case "$commands" in *'/MoonBot '*|*'/MoonBot') echo 'keep=MoonBot'; return ;; esac
+    found=$(listeners) || { echo 'keep=unknown'; return; }
+    for listen in $found; do
+        open=no
+        for p in $keep; do
+            [ "$listen" = "$p/tcp" ] && open=yes
+        done
+        [ "$open" = yes ] || echo "keep=$listen"
+    done
+}
+
+# probe <ssh_port>: read-only.
 step_probe() {
     sshport=${1:-22}
     echo "arch=$(uname -m)"
@@ -245,18 +271,7 @@ step_probe() {
     else
         echo "ufw_saved=0"
     fi
-    keep=$(fw_ports "$sshport")
-    if found=$(listeners); then
-        for listen in $found; do
-            open=no
-            for p in $keep; do
-                [ "$listen" = "$p/tcp" ] && open=yes
-            done
-            [ "$open" = yes ] || echo "listen=$listen"
-        done
-    else
-        echo "listen=unknown"
-    fi
+    firewall_users "$sshport"
 }
 
 append_public_keys() {
@@ -669,7 +684,7 @@ note_added() {
 }
 
 # firewall <ssh_port>: the SSH ports (sshd's own and the given one) are allowed; an active ufw
-# gains only them, an inactive one is turned on denying everything else incoming, enabled LAST.
+# gains only them, only an unshared inactive one is enabled, after SSH has been allowed.
 # Prints every `firewall_added=<port>`, `firewall_prev_in=<policy>` when it enables, and as its
 # last line `firewall=unchanged|rule-added|enabled` for the rollback.
 step_firewall() {
@@ -686,6 +701,12 @@ step_firewall() {
         LC_ALL=C ufw status | sed 's/^/ufw: /' || true
         if [ "$any" = yes ]; then echo "firewall=rule-added"; else echo "firewall=unchanged"; fi
     else
+        held=$(firewall_users "$port")
+        if [ -n "$held" ]; then
+            echo "$held"
+            echo "firewall=unchanged"
+            return
+        fi
         prev=$(sed -n 's/^DEFAULT_INPUT_POLICY=//p' /etc/default/ufw 2>/dev/null | tr -d '"' | head -n1 || true)
         echo "firewall_prev_in=${prev:-unknown}"
         for p in $ports; do
@@ -693,7 +714,6 @@ step_firewall() {
             note_added "$p" "$out" || true
         done
         LC_ALL=C ufw default deny incoming >/dev/null
-        LC_ALL=C ufw default allow outgoing >/dev/null
         LC_ALL=C ufw --force enable >/dev/null
         LC_ALL=C ufw status | sed 's/^/ufw: /' || true
         echo "firewall=enabled"

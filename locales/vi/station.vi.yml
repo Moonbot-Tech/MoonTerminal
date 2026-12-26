@@ -89,8 +89,8 @@ station.progress.AddressProbe: "Đang đọc vân tay của địa chỉ mới."
 station.progress.InstallProbe: "Đang đọc khóa máy chủ."
 station.progress.AddressVerify: "Đang xác minh đăng nhập với vân tay đã xác nhận."
 station.progress.StationRemove: "Đang dừng trạm và xóa khóa cùng bot."
-station.progress.FirewallWillClose: "Tường lửa sẽ đóng các cổng đang được dùng: %{ports}."
-station.progress.FirewallPortsUnknown: "Không liệt kê được các cổng đang dùng; tường lửa sẽ đóng mọi cổng vào trừ SSH."
+station.progress.FirewallKept: "Giữ nguyên tường lửa để duy trì truy cập dịch vụ hoặc cổng %{ports}."
+station.progress.FirewallPortsUnknown: "Không kiểm tra được dịch vụ và cổng. Giữ nguyên tường lửa."
 station.progress.AptWaited: "Đã chờ %{secs} giây để một apt-get khác trên máy chủ chạy xong."
 
 # Settings redesign (phases 3-5)

@@ -89,8 +89,8 @@ station.progress.AddressProbe: "Reading the new address fingerprint."
 station.progress.InstallProbe: "Reading the server's host key."
 station.progress.AddressVerify: "Verifying login with the confirmed fingerprint."
 station.progress.StationRemove: "Stopping the station and removing keys and the bot."
-station.progress.FirewallWillClose: "The firewall will close these ports that are in use now: %{ports}."
-station.progress.FirewallPortsUnknown: "Could not list the ports in use now; the firewall will close every incoming port except SSH."
+station.progress.FirewallKept: "Firewall unchanged. Existing services or ports need access: %{ports}."
+station.progress.FirewallPortsUnknown: "Could not check services and ports. Firewall unchanged."
 station.progress.AptWaited: "Waited %{secs} s for another apt-get on the server to finish."
 
 # Settings redesign (phases 3-5)

@@ -175,6 +175,15 @@ fn the_probe_refuses_a_server_the_setup_cannot_finish() {
 /// on 22. The step runs the embedded `bootstrap.sh` functions as POSIX `sh`, minus the trailing
 /// dispatcher; no real firewall is involved.
 fn firewall_fixture(ufw_status: &str, allow_reply: &str) -> (Vec<String>, Vec<String>) {
+    firewall_with_users(ufw_status, allow_reply, "ssh.service enabled", "")
+}
+
+fn firewall_with_users(
+    ufw_status: &str,
+    allow_reply: &str,
+    units: &str,
+    other: &str,
+) -> (Vec<String>, Vec<String>) {
     let functions = script::BOOTSTRAP
         .split("\nstep=${1:-}\n")
         .next()
@@ -187,6 +196,13 @@ LOG=$(mktemp)
 OUT=$(mktemp)
 id() {{ printf '0\n'; }}
 sshd() {{ printf 'port 22\n'; }}
+ss() {{ printf '%s\n' '{other}'; }}
+systemctl() {{
+    case "$1" in
+    list-unit-files) printf '%s\n' '{units}' ;;
+    show) echo 'ExecStart=/usr/sbin/sshd' ;;
+    esac
+}}
 ufw() {{
     printf '%s\n' "$*" >>"$LOG"
     case "$1" in
@@ -579,4 +595,28 @@ fn a_waited_package_step_is_said_with_its_seconds() {
     assert_eq!(steps[0].0, Step::AptWaited);
     let secs: u64 = steps[0].1.parse().expect("whole seconds");
     assert!(secs >= 10, "two 5 s waits: {secs}");
+}
+
+#[test]
+fn inactive_firewall_is_preserved_for_running_and_prepared_cores_and_other_services() {
+    for (units, other, reason) in [
+        (
+            "moonbot@desk.service enabled",
+            "udp UNCONN 0 0 0.0.0.0:3000",
+            "moonbot@desk.service",
+        ),
+        ("moonbot@.service disabled", "", "moonbot@.service"),
+        (
+            "ssh.service enabled",
+            "tcp LISTEN 0 0 0.0.0.0:443",
+            "443/tcp",
+        ),
+        ("", "", "unknown"),
+    ] {
+        let (stdout, log) = firewall_with_users("inactive", "Rule added", units, other);
+        assert!(stdout.contains(&format!("keep={reason}")));
+        assert!(allows(&log).is_empty() && !touches_policy(&log));
+        assert!(firewall_rollback(&stdout.join("\n"), "inactive").is_none());
+    }
+    assert!(firewall_rollback("", "inactive").is_none());
 }

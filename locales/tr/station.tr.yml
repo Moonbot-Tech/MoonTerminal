@@ -89,8 +89,8 @@ station.progress.AddressProbe: "Yeni adresin parmak izi okunuyor."
 station.progress.InstallProbe: "Sunucunun ana bilgisayar anahtarı okunuyor."
 station.progress.AddressVerify: "Doğrulanmış parmak iziyle giriş denetleniyor."
 station.progress.StationRemove: "İstasyon durduruluyor, anahtarlar ve bot kaldırılıyor."
-station.progress.FirewallWillClose: "Güvenlik duvarı şu an kullanılan bu portları kapatacak: %{ports}."
-station.progress.FirewallPortsUnknown: "Şu an kullanılan portlar listelenemedi; güvenlik duvarı SSH dışında her gelen portu kapatacak."
+station.progress.FirewallKept: "Güvenlik duvarı değiştirilmedi. Hizmet veya bağlantı noktası erişimi korundu: %{ports}."
+station.progress.FirewallPortsUnknown: "Hizmetler ve bağlantı noktaları doğrulanamadı. Güvenlik duvarı değiştirilmedi."
 station.progress.AptWaited: "Sunucudaki başka bir apt-get'in bitmesi %{secs} sn beklendi."
 
 # Settings redesign (phases 3-5)
