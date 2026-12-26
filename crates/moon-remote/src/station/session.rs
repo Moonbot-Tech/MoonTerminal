@@ -1,4 +1,4 @@
-//! Short-lived administrator sessions, serialized per exchange and retired even without callers.
+//! Short-lived administrator sessions with independent channels and idle retirement.
 
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -23,7 +23,7 @@ struct Identity {
 /// A connection's expiry is measured from completion, so an active exchange cannot be retired.
 struct Entry<K, C> {
     key: K,
-    conn: C,
+    conn: Arc<C>,
     used: Instant,
 }
 
@@ -40,10 +40,14 @@ impl<K: PartialEq + Clone, C> Cache<K, C> {
         }
     }
 
-    /// Drop every expired login, including peers that are never selected again.
-    fn expire(&mut self, now: Instant) {
+    /// Hand idle connections back to the caller for disconnect outside the lock.
+    fn expire(&mut self, now: Instant) -> Vec<Entry<K, C>> {
         self.entries
-            .retain(|entry| now.saturating_duration_since(entry.used) < ADMIN_IDLE_WINDOW);
+            .extract_if(.., |entry| {
+                Arc::strong_count(&entry.conn) == 1
+                    && now.saturating_duration_since(entry.used) >= ADMIN_IDLE_WINDOW
+            })
+            .collect()
     }
 
     /// Locate a live slot or open it once, returning whether its connection was reused.
@@ -52,69 +56,75 @@ impl<K: PartialEq + Clone, C> Cache<K, C> {
         key: &K,
         now: Instant,
         open: &mut impl FnMut() -> anyhow::Result<C>,
-    ) -> anyhow::Result<(usize, bool)> {
-        self.expire(now);
-        if let Some(index) = self.entries.iter().position(|entry| &entry.key == key) {
-            self.entries[index].used = now;
-            return Ok((index, true));
+    ) -> anyhow::Result<(Arc<C>, bool)> {
+        if let Some(entry) = self.entries.iter().find(|entry| &entry.key == key) {
+            return Ok((Arc::clone(&entry.conn), true));
         }
-        let conn = open()?;
+        let conn = Arc::new(open()?);
         self.entries.push(Entry {
             key: key.clone(),
-            conn,
+            conn: Arc::clone(&conn),
             used: now,
         });
-        Ok((self.entries.len() - 1, false))
-    }
-
-    /// Retry only one failed exchange on a reused transport, never an entire station job.
-    fn exchange<R>(
-        &mut self,
-        key: &K,
-        mut now: impl FnMut() -> Instant,
-        mut open: impl FnMut() -> anyhow::Result<C>,
-        mut run: impl FnMut(&C) -> anyhow::Result<R>,
-        transport: impl Fn(&anyhow::Error) -> bool,
-    ) -> anyhow::Result<R> {
-        let (index, reused) = self.connect(key, now(), &mut open)?;
-        let result = run(&self.entries[index].conn);
-        if result.as_ref().is_err_and(&transport) {
-            self.entries.remove(index);
-            if reused {
-                let (index, _) = self.connect(key, now(), &mut open)?;
-                let result = run(&self.entries[index].conn);
-                self.entries[index].used = now();
-                if result.as_ref().is_err_and(transport) {
-                    self.entries.remove(index);
-                }
-                return result;
-            }
-        } else {
-            self.entries[index].used = now();
-        }
-        result
+        Ok((conn, false))
     }
 }
 
-/// One mutex keeps concurrent station jobs from sharing an in-flight SSH channel exchange.
+/// Only opening a login and managing the idle list need the lock.
 struct Shared<K = Identity, C = Conn> {
     cache: Mutex<Cache<K, C>>,
     wake: Condvar,
 }
 
 impl<K: PartialEq + Clone, C> Shared<K, C> {
-    /// Serialize complete exchanges, including a reconnect, against use and idle retirement.
+    fn new() -> Self {
+        Self {
+            cache: Mutex::new(Cache::new()),
+            wake: Condvar::new(),
+        }
+    }
+
+    /// Retry only one failed exchange on a reused transport, never an entire station job.
     fn exchange<R>(
         &self,
         key: &K,
-        open: impl FnMut() -> anyhow::Result<C>,
-        run: impl FnMut(&C) -> anyhow::Result<R>,
+        mut now: impl FnMut() -> Instant,
+        mut open: impl FnMut() -> anyhow::Result<C>,
+        mut run: impl FnMut(&C) -> anyhow::Result<R>,
         transport: impl Fn(&anyhow::Error) -> bool,
     ) -> anyhow::Result<R> {
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        let result = cache.exchange(key, Instant::now, open, run, transport);
-        self.wake.notify_one();
-        result
+        let mut retried = false;
+        loop {
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            let at = now();
+            let expired = cache.expire(at);
+            let login = cache.connect(key, at, &mut open);
+            drop(cache);
+            drop(expired);
+
+            let (conn, reused) = login?;
+            let result = run(&conn);
+            let lost = result.as_ref().is_err_and(&transport);
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            // A late failure on an old transport cannot evict a newer login.
+            if let Some(index) = cache
+                .entries
+                .iter()
+                .position(|entry| Arc::ptr_eq(&entry.conn, &conn))
+            {
+                if lost {
+                    cache.entries.swap_remove(index);
+                } else {
+                    cache.entries[index].used = now();
+                    drop(conn); // The cached connection can now be idle.
+                }
+                self.wake.notify_one();
+            }
+            if !lost || !reused || retried {
+                return result;
+            }
+            retried = true;
+        }
     }
 }
 
@@ -123,20 +133,24 @@ fn shared() -> anyhow::Result<&'static Arc<Shared>> {
     static SHARED: OnceLock<Result<Arc<Shared>, std::io::Error>> = OnceLock::new();
     SHARED
         .get_or_init(|| {
-            let shared = Arc::new(Shared {
-                cache: Mutex::new(Cache::new()),
-                wake: Condvar::new(),
-            });
+            let shared = Arc::new(Shared::new());
             let worker = Arc::clone(&shared);
             std::thread::Builder::new()
                 .name("station-ssh-idle".into())
                 .spawn(move || {
                     let mut cache = worker.cache.lock().unwrap_or_else(|e| e.into_inner());
                     loop {
-                        cache.expire(Instant::now());
+                        let expired = cache.expire(Instant::now());
+                        if !expired.is_empty() {
+                            drop(cache);
+                            drop(expired);
+                            cache = worker.cache.lock().unwrap_or_else(|e| e.into_inner());
+                            continue;
+                        }
                         cache = match cache
                             .entries
                             .iter()
+                            .filter(|entry| Arc::strong_count(&entry.conn) == 1)
                             .map(|entry| entry.used + ADMIN_IDLE_WINDOW)
                             .min()
                         {
@@ -204,10 +218,11 @@ impl AdminConn {
         )?)
     }
 
-    /// Serialize an exchange and reset its idle deadline even when its remote command fails.
+    /// Run on an independent channel of this identity’s shared connection.
     fn exchange<R>(&self, run: impl FnMut(&Conn) -> anyhow::Result<R>) -> anyhow::Result<R> {
         self.shared.exchange(
             &self.identity,
+            Instant::now,
             || self.fresh(),
             run,
             |e| e.downcast_ref::<crate::ssh::TransportLost>().is_some(),
