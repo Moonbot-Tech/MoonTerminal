@@ -573,17 +573,8 @@ pub fn ensure_file() {
     // its own warning can actually be logged.
     let path = paths::diagnostics_path();
     match crate::config::toml_io::write_atomic(&path, text.as_bytes(), "diagnostics.toml") {
-        Ok(()) => {
-            log::info!("{}: {note}", path.display());
-            // Re-read what was just written and republish. Only the stamp matters in the ordinary
-            // case (the added keys carry their defaults), but a file that became visible between
-            // `init` and here would otherwise have its values ignored for the whole run.
-            let (cfg, _) = load();
-            apply(&cfg);
-            crate::applog::set_filter(&filter_string(&cfg));
-        }
-        // Deliberately no stamp update on failure: adopting what is on disk as "already seen" would
-        // hide a file another process changed in the meantime from every later poll.
+        // The next poll adopts the file with this program's own logger targets.
+        Ok(()) => log::info!("{}: {note}", path.display()),
         Err(e) => log::warn!("не удалось записать {}: {e:#}", path.display()),
     }
 }
@@ -594,6 +585,11 @@ pub fn ensure_file() {
 /// configuration only when it DIFFERS from what is already published, so that a `touch`, or an
 /// editor writing the same bytes back, does not announce a change that did not happen.
 pub fn poll() -> Option<DiagCfg> {
+    poll_with_filter(filter_string)
+}
+
+/// Apply a changed file with the same program-specific targets used at logger installation.
+pub fn poll_with_filter(filter: fn(&DiagCfg) -> String) -> Option<DiagCfg> {
     let path = paths::diagnostics_path_no_create();
     let (mtime, len) = stamp(&path);
     if mtime == LAST_MTIME_MS.load(Ordering::Relaxed) && len == LAST_LEN.load(Ordering::Relaxed) {
@@ -615,7 +611,7 @@ pub fn poll() -> Option<DiagCfg> {
         return None;
     }
     apply(&cfg);
-    crate::applog::set_filter(&filter_string(&cfg));
+    crate::applog::set_filter(&filter(&cfg));
     Some(cfg)
 }
 
