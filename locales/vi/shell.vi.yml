@@ -209,6 +209,7 @@ toolbar.lev_preset_blocked: "×%{x} không dùng được: tối đa của coin 
 
 # --- Core-settings popup (⚙ button beside the core selector) ---
 core_settings.title: "Cài đặt core"
+core_settings.not_sent: "Chưa gửi cài đặt lõi. Kiểm tra kết nối và thử lại."
 core_settings.no_core: "Không có core đang hoạt động"
 core_settings.runtime_started: "Đã chạy"
 core_settings.runtime_auto: "AutoDetect"

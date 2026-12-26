@@ -209,6 +209,7 @@ toolbar.lev_preset_blocked: "x%{x} não está disponível: o máximo desta moeda
 
 # --- Core-settings popup (⚙ button beside the core selector) ---
 core_settings.title: "Configurações do núcleo"
+core_settings.not_sent: "As configurações do núcleo não foram enviadas. Verifique a conexão e tente de novo."
 core_settings.no_core: "Nenhum núcleo ativo"
 core_settings.runtime_started: "Iniciado"
 core_settings.runtime_auto: "AutoDetect"

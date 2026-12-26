@@ -209,6 +209,7 @@ toolbar.lev_preset_blocked: "×%{x} 不可用：该币种最大为 ×%{max}。"
 
 # --- Core-settings popup (⚙ button beside the core selector) ---
 core_settings.title: "内核设置"
+core_settings.not_sent: "核心设置未发送。请检查连接并重试。"
 core_settings.no_core: "无活动内核"
 core_settings.runtime_started: "已启动"
 core_settings.runtime_auto: "自动检测"

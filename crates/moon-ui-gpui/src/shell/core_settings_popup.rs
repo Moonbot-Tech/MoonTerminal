@@ -562,8 +562,8 @@ fn footer(view: &Entity<Shell>, cx: &App) -> impl IntoElement {
                 .label(t!("core_settings.ok").to_string())
                 .variant(MoonButtonVariant::Blue)
                 .padding_x(18.0)
-                .on_click(move |_, _w, app| {
-                    ok_view.update(app, |this, cx| this.commit_core_draft(cx));
+                .on_click(move |_, window, app| {
+                    ok_view.update(app, |this, cx| this.commit_core_draft(window, cx));
                 })
                 .render(),
         )

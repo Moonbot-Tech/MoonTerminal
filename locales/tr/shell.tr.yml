@@ -209,6 +209,7 @@ toolbar.lev_preset_blocked: "×%{x} kullanılamaz: bu coinin tavanı ×%{max}."
 
 # --- Core-settings popup (⚙ button beside the core selector) ---
 core_settings.title: "Çekirdek ayarları"
+core_settings.not_sent: "Çekirdek ayarları gönderilmedi. Bağlantıyı kontrol edip tekrar deneyin."
 core_settings.no_core: "Etkin çekirdek yok"
 core_settings.runtime_started: "Başladı"
 core_settings.runtime_auto: "Otomatik tespit"

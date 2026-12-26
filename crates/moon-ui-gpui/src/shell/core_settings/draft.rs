@@ -13,7 +13,7 @@ use gpui::*;
 use moon_ui::{MoonInputState, MoonSliderState};
 
 use moon_core::util::fmt::{DecimalPolicy, parse_decimal};
-use moon_core_settings::{CoreConfig, FieldMask};
+use moon_core_settings::{CoreChangeSet, CoreConfig, FieldMask};
 
 use moon_core::session::CoreId;
 
@@ -115,14 +115,13 @@ impl Shell {
     }
 
     /// Send the draft to the core the popup belongs to and close the popup, as Moonbot's OK does.
-    ///
-    pub(crate) fn commit_core_draft(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn commit_core_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Clicking a button does not blur a MoonInput in this codebase, so the blacklist editor's
         // Blur has NOT fired by the time OK runs: without this the popup would commit the text the
         // field held when it was last blurred and silently discard what the user just typed.
         self.stage_blacklist_text(cx);
         let (Some(draft), Some(seed)) = (
-            self.core_settings_draft.clone(),
+            self.core_settings_draft.as_ref(),
             self.core_settings_seed.as_ref(),
         ) else {
             return;
@@ -133,13 +132,13 @@ impl Shell {
             self.core_settings_target,
             draft,
             seed,
-            FieldMask::RENDERED_SECTIONS,
             cx,
         ) {
-            // The page reached nothing. Closing anyway is what makes a refused write look like a
-            // save, so the popup stays up: pressing OK again once the core is back is the recovery,
-            // and dismissing it is still the way out. The expert window answers the same case with
-            // a banner, which a popover has no room for.
+            use moon_ui::{MoonNotification, MoonWindowExt as _};
+            window.push_notification(
+                MoonNotification::warning(rust_i18n::t!("core_settings.not_sent").to_string()),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -246,19 +245,70 @@ pub(crate) fn send_core_config(
     backend: &Entity<Backend>,
     group: &str,
     seeded: Option<super::CoreSettingsTarget>,
-    draft: CoreConfig,
-    seeded_from: &CoreConfig,
-    sections: FieldMask,
+    draft: &CoreConfig,
+    seed: &CoreConfig,
     cx: &App,
 ) -> bool {
     let b = backend.read(cx);
     let Some(core) = resolve_core_settings_write(seeded, b, group) else {
-        // Silence here would be indistinguishable from a successful save: the surface closes either
-        // way, and the user pressed OK expecting the values on screen to be applied.
-        log::warn!("core settings OK ignored: the original core is no longer accessible");
         return false;
     };
-    send_core_config_to(b, core, draft, seeded_from, sections)
+    if draft == seed {
+        return true;
+    }
+    let Some(live) = b
+        .session
+        .store()
+        .core(core)
+        .and_then(|d| d.live_core_config())
+    else {
+        return false;
+    };
+    let (page, mask) = popup_edits(seed, draft, live);
+    mask == FieldMask::EMPTY || send_core_config_to(b, core, page, live, mask)
+}
+
+/// Carry only what this editor changed onto the latest live page. The shared
+/// multi-core field table intentionally excludes the single-core leverage area.
+pub(super) fn popup_edits(
+    seed: &CoreConfig,
+    draft: &CoreConfig,
+    live: &CoreConfig,
+) -> (CoreConfig, FieldMask) {
+    let mut changes = CoreChangeSet::default();
+    changes.seed(seed);
+    changes.note_edit(draft, seed);
+    let mut page = live.clone();
+    changes.overlay(&mut page);
+    let mut mask = changes.mask();
+    if draft.leverage != seed.leverage {
+        let (old, new, dst) = (&seed.leverage, &draft.leverage, &mut page.leverage);
+        // These two checkboxes are mutually exclusive, even if neither was on at open.
+        if (new.auto_isolated, new.auto_cross) != (old.auto_isolated, old.auto_cross) {
+            dst.auto_isolated = new.auto_isolated;
+            dst.auto_cross = new.auto_cross;
+        }
+        if new.tlg_report != old.tlg_report {
+            dst.tlg_report = new.tlg_report;
+        }
+        if new.auto_max_order != old.auto_max_order {
+            dst.auto_max_order = new.auto_max_order;
+        }
+        if new.auto_lev_up != old.auto_lev_up {
+            dst.auto_lev_up = new.auto_lev_up;
+        }
+        if new.auto_fix_lev != old.auto_fix_lev {
+            dst.auto_fix_lev = new.auto_fix_lev;
+        }
+        if new.fix_lev != old.fix_lev {
+            dst.fix_lev = new.fix_lev;
+        }
+        if new.lev_control != old.lev_control {
+            dst.lev_control.clone_from(&new.lev_control);
+        }
+        mask = mask.with_leverage();
+    }
+    (page, mask)
 }
 
 /// Send one projection to one named core.
@@ -299,13 +349,7 @@ pub(crate) fn send_core_config_to(
     if draft.leverage.auto_fix_lev || draft.leverage.fix_lev != 0 {
         draft.leverage.fix_lev = draft.leverage.fix_lev.clamp(1, MAX_FIX_LEVERAGE);
     }
-    // The mask comes from the CALLER, because what a surface may write is what it DRAWS, and a
-    // draft seeded when that surface opened is stale everywhere the user could not see it. The
-    // compact popup draws all five rendered sections and names all five; the expert window names
-    // only the areas of the FIELDS its user actually changed, so its OK cannot write its own
-    // frozen copy of a page nobody opened back over a change made elsewhere while it stood open.
-    // Neither can name the manual block at all: no mask reachable from here carries it, checkbox on
-    // or off.
+    // Each surface supplies the mask of its actual edits.
     // Read before the page is handed over, so the send below can consume it without a clone of the
     // whole projection. Only meaningful when this write names `general`: the value is the surface's
     // own copy of that section, frozen when it was seeded, and applying it from a mask that does not
@@ -347,6 +391,7 @@ pub(crate) fn send_core_config_to(
         )
     {
         log::warn!("blacklist send failed: {error:#}");
+        return false;
     }
     if let Err(error) = b.session.edit_core_config(core, draft, sections) {
         // The page never reached the session. Reporting success here is what would let a caller

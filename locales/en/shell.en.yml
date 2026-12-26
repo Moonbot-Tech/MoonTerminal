@@ -209,6 +209,7 @@ toolbar.lev_preset_blocked: "x%{x} is unavailable: this coin's maximum is x%{max
 
 # --- Core-settings popup (⚙ button beside the core selector) ---
 core_settings.title: "Core settings"
+core_settings.not_sent: "Core settings were not sent. Check the connection and try again."
 core_settings.no_core: "No active core"
 core_settings.runtime_started: "Started"
 core_settings.runtime_auto: "Auto-detect"

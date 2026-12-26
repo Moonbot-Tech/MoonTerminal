@@ -209,6 +209,7 @@ toolbar.lev_preset_blocked: "×%{x} недоступно: максимум эт�
 
 # --- Core-settings popup (⚙ button beside the core selector) ---
 core_settings.title: "Настройки ядра"
+core_settings.not_sent: "Настройки ядра не отправлены. Проверьте соединение и повторите попытку."
 core_settings.no_core: "Нет активного ядра"
 core_settings.runtime_started: "Запущен"
 core_settings.runtime_auto: "Автодетект"
