@@ -133,8 +133,6 @@ pub(crate) struct ConnectWizardView {
     /// The new core's outgoing address, picked on the check step from the server's addresses;
     /// `None` is the primary one.
     egress: Entity<MoonSelectState<Option<std::net::Ipv4Addr>>>,
-    /// The values the egress select was last filled with, to refill it only when a check differs.
-    egress_offered: Vec<Option<std::net::Ipv4Addr>>,
     /// The check step's choice to pin a Vultr server's address statically; ticked from the start,
     /// since without it a reboot during a Vultr DHCP outage leaves the server with no network.
     /// Offered, and sent, only where the check found Vultr.
@@ -209,7 +207,6 @@ impl ConnectWizardView {
             eula_ticked: false,
             exchange,
             egress,
-            egress_offered: Vec::new(),
             static_ipv4: true,
             api_key: input(false, window, cx),
             api_secret: input(true, window, cx),

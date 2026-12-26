@@ -365,12 +365,13 @@ impl ConnectWizardView {
             ))
     }
 
-    /// The outgoing-address choice: on a server with more than one address a select, or why the
-    /// server cannot bind a core; on a single-address server how a bought address shows up (or
-    /// nothing, with an old systemd). The select's items always follow this check, so a pick made
-    /// for another server is never carried into this install.
-    fn egress_choice(&mut self, check: &ServerCheck, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let alternatives = check.egress.alternatives();
+    /// Refresh both values and the translated primary label, preserving a still valid selection.
+    fn sync_egress(
+        &self,
+        check: &ServerCheck,
+        alternatives: &[std::net::Ipv4Addr],
+        cx: &mut Context<Self>,
+    ) {
         let offered: Vec<Option<std::net::Ipv4Addr>> = if check.egress.supported() {
             std::iter::once(None)
                 .chain(alternatives.iter().copied().map(Some))
@@ -378,16 +379,21 @@ impl ConnectWizardView {
         } else {
             Vec::new()
         };
-        if offered != self.egress_offered {
-            self.egress_offered = offered.clone();
-            let primary = match check.egress.primary {
-                Some(address) => t!(
-                    "connect_wizard.check.egress_primary",
-                    address = address.to_string()
-                ),
-                None => t!("connect_wizard.check.egress_primary_unknown"),
-            }
-            .to_string();
+        let primary = match check.egress.primary {
+            Some(address) => t!(
+                "connect_wizard.check.egress_primary",
+                address = address.to_string()
+            ),
+            None => t!("connect_wizard.check.egress_primary_unknown"),
+        }
+        .to_string();
+        use moon_ui::MoonSearchableListItem as _;
+        let current = self.egress.read(cx).items();
+        if current.iter().map(|item| item.value()).ne(offered.iter())
+            || current
+                .first()
+                .is_some_and(|item| item.title().as_ref() != primary)
+        {
             self.egress.update(cx, |state, cx| {
                 state.set_items(
                     offered.iter().map(|value| {
@@ -401,6 +407,15 @@ impl ConnectWizardView {
                 }
             });
         }
+    }
+
+    /// The outgoing-address choice: on a server with more than one address a select, or why the
+    /// server cannot bind a core; on a single-address server how a bought address shows up (or
+    /// nothing, with an old systemd). The select's items always follow this check, so a pick made
+    /// for another server is never carried into this install.
+    fn egress_choice(&mut self, check: &ServerCheck, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let alternatives = check.egress.alternatives();
+        self.sync_egress(check, &alternatives, cx);
         // One address only: the core leaves from it, and a bought second address that is not set
         // up on the server yet is the usual reason the list is missing — say how it appears.
         if alternatives.is_empty() {
@@ -960,3 +975,6 @@ fn status_line(status: &CoreStatus) -> String {
     )
     .to_string()
 }
+
+#[cfg(test)]
+mod tests;
