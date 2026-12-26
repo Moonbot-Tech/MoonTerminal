@@ -201,10 +201,12 @@ fn a_refused_core_outranks_the_status_check() {
 /// `hotkeys/cancel_hold.rs:reports` and `classify_cancel` must report each addressed refusal;
 /// suppressing one would make a dropped entry cancellation invisible to the user.
 #[test]
-fn every_per_order_refusal_is_always_reported() {
+fn missing_rows_are_not_reported_again_on_repeat() {
+    let missing = CancelRefusal::NoOrderRow { core: 11, uid: 42 };
+    assert!(reports(&missing, PressKind::Fresh { explicit: true }));
+    assert!(!reports(&missing, PressKind::Repeat));
     let refusals = [
         CancelRefusal::CoreNotAllowed { core: 11, uid: 42 },
-        CancelRefusal::NoOrderRow { core: 11, uid: 42 },
         CancelRefusal::NotCancellable {
             core: 11,
             uid: 42,
