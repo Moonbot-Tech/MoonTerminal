@@ -157,7 +157,7 @@ impl ServerFields {
             .by_key
             .then(|| (text(&self.key_path, cx), secret(&self.passphrase, cx)));
         let first = job::first_access(text(&self.login, cx), secret(&self.password, cx), key)
-            .map_err(|e| format!("{e:#}"))?;
+            .map_err(login_error)?;
         Ok((target, first))
     }
 
@@ -307,6 +307,29 @@ impl ServerFields {
         self.key_path
             .update(cx, |state, cx| state.set_value(path, window, cx));
     }
+}
+
+fn login_error(error: anyhow::Error) -> String {
+    use moon_remote::{error::StationError, keys::KeyError};
+    if let Some(kind) = error.downcast_ref::<KeyError>() {
+        return t!(match kind {
+            KeyError::NeedsPassphrase => "connect_wizard.server.need_passphrase",
+            KeyError::WrongPassphrase => "connect_wizard.server.bad_passphrase",
+            KeyError::Unreadable(_) | KeyError::Unsupported(_) =>
+                "connect_wizard.server.invalid_key",
+        })
+        .to_string();
+    }
+    if matches!(
+        error.downcast_ref::<StationError>(),
+        Some(StationError::EmptyPassword)
+    ) {
+        return t!("connect_wizard.server.need_password").to_string();
+    }
+    if error.is::<std::io::Error>() {
+        return t!("connect_wizard.server.read_key").to_string();
+    }
+    error.to_string()
 }
 
 #[cfg(test)]

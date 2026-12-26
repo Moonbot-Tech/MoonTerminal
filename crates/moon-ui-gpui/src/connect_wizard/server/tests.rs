@@ -30,3 +30,17 @@ fn provider_login_rejects_inner_whitespace() {
         assert_eq!(effective_login(login), None);
     }
 }
+
+#[test]
+fn key_errors_identify_the_field_in_the_wizard_language() {
+    use moon_remote::keys::KeyError;
+    let _locale = crate::test_locale::force("ru");
+    assert_eq!(
+        super::login_error(KeyError::WrongPassphrase.into()),
+        "Проверьте пароль от ключа SSH."
+    );
+    assert_eq!(
+        super::login_error(std::io::Error::from(std::io::ErrorKind::NotFound).into()),
+        "Не удалось прочитать файл ключа SSH. Проверьте путь."
+    );
+}

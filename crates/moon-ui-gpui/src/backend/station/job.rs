@@ -1374,7 +1374,7 @@ pub(crate) fn first_access(
     match key {
         Some((path, passphrase)) => {
             let text = std::fs::read_to_string(path.trim())
-                .map_err(|e| anyhow::anyhow!("read {path}: {e}"))?;
+                .map_err(|e| anyhow::Error::new(e).context(format!("read {path}")))?;
             let key = moon_remote::keys::parse(&text, passphrase.as_deref().map(|p| p.as_str()))?;
             Ok(FirstAccess::Key {
                 sudo_password: (login != "root").then_some(password).flatten(),

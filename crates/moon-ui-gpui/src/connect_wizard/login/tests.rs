@@ -45,7 +45,7 @@ fn login_request_prefills_host_and_hides_install_fields(cx: &mut TestAppContext)
             Ok(_) => panic!("empty provider password must be rejected"),
             Err(error) => error,
         };
-        assert_eq!(error, "the password is empty");
+        assert_eq!(error, rust_i18n::t!("connect_wizard.server.need_password"));
         ServerProbe { fields }
     });
     let _ = view;
