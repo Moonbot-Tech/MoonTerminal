@@ -5,9 +5,8 @@
 //! steps as root: [`check`] the server, [`install`] the core without starting it, [`start`] it
 //! once the old core is down, [`finish`] once it runs, or [`remove`] it again as the rollback.
 //!
-//! [`plan`] gathers everything a move takes from this machine and the old core before any of
-//! that — the settings, the report database, the strategy set — and carries the old core's stop
-//! and the strategy write. The order is fixed by the exchange account the two cores share: the new
+//! [`plan`] gathers settings and strategies first, then copies the report after the stop.
+//! The order is fixed by the exchange account the two cores share: the new
 //! core starts only after the old one is seen to be down.
 
 pub mod plan;

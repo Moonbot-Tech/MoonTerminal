@@ -64,3 +64,6 @@ core_move.settled: "Lõi mới đã đăng nhập sàn và lắng nghe MoonProto
 core_move.not_settled: "Lõi mới chưa sẵn sàng (%{state}) %{detail} — việc chuyển vẫn tiếp tục: lõi cũ đã dừng."
 core_move.status_unread: "Chưa đọc được trạng thái lõi mới: %{reason} — việc chuyển vẫn tiếp tục."
 core_move.settling: "Lõi mới: %{state}…"
+core_move.confirm: "Đã kiểm tra, tiếp tục"
+core_move.report_pending: "Chưa xác nhận ghi báo cáo. Hãy thử lại trước khi khởi động."
+core_move.report_unsure: "Báo cáo có thể thiếu. Kiểm tra các giao dịch cuối trên lõi cũ và giữ cả hai bản sao trước khi tiếp tục."

@@ -51,6 +51,8 @@ pub(crate) struct MoveForm {
 /// The user's answer to an old core that refuses to stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Command {
+    /// Continue past the specific warning on screen.
+    Confirm,
     /// Ask it to stop again.
     Retry,
     /// Wait until its user stops it, then go on by itself.
@@ -171,6 +173,8 @@ pub(super) fn run(
     uid: u64,
     mut form: MoveForm,
     old: anyhow::Result<CoreTarget>,
+    reports: Option<moon_core::db::ReportTx>,
+    initial: Option<super::ReportStamp>,
     tx: &mpsc::Sender<Event>,
     answers: &mpsc::Receiver<Command>,
 ) {
@@ -178,7 +182,7 @@ pub(super) fn run(
     let mut say = |step: MoveStep| progress.saw(&step);
     let mut stage = Stage::Nothing;
     let moved = run_move(
-        uid, &mut form, old, tx, answers, &progress, &mut say, &mut stage,
+        uid, &mut form, old, reports, initial, tx, answers, &progress, &mut say, &mut stage,
     );
     let event = match moved {
         Ok(event) => event,
@@ -232,6 +236,8 @@ fn run_move(
     uid: u64,
     form: &mut MoveForm,
     old: anyhow::Result<CoreTarget>,
+    reports: Option<moon_core::db::ReportTx>,
+    initial: Option<super::ReportStamp>,
     tx: &mpsc::Sender<Event>,
     answers: &mpsc::Receiver<Command>,
     progress: &Progress,
@@ -353,10 +359,17 @@ fn run_move(
     }
     // The stop may wait for hours: no session is held open over it.
     drop(conn);
+    let report_stamp = || {
+        let (reply, rx) = mpsc::channel();
+        send(Event::ReportStamp(reply));
+        rx.recv_timeout(Duration::from_secs(5)).ok().flatten()
+    };
+    let mut before;
     'stop: loop {
         // Read again before every request: the old core kept trading meanwhile.
         progress.mark(StepId::StopOld, StepState::Running, StepNote::Stopping);
         plan.refresh_strategies(say);
+        before = report_stamp();
         let StopAnswer::Refused { open_deals } = plan.stop_old(say)? else {
             break;
         };
@@ -385,7 +398,7 @@ fn run_move(
                             send(Event::Resumed);
                             continue 'stop;
                         }
-                        Ok(Command::WaitForStop) => {}
+                        Ok(Command::WaitForStop | Command::Confirm) => {}
                         Ok(Command::Cancel) | Err(RecvTimeoutError::Disconnected) => {
                             remove(form, &dir, say)?;
                             *stage = Stage::Nothing;
@@ -410,7 +423,7 @@ fn run_move(
                     }
                 }
             }
-            Ok(Command::Cancel) | Err(_) => {
+            Ok(Command::Cancel | Command::Confirm) | Err(_) => {
                 remove(form, &dir, say)?;
                 *stage = Stage::Nothing;
                 return Ok(Event::Cancelled);
@@ -421,6 +434,41 @@ fn run_move(
     progress.mark(StepId::StopOld, StepState::Done, StepNote::OldStopped);
     progress.mark(StepId::StartNew, StepState::Running, StepNote::Starting);
     let (conn, privilege) = setup::provider_login(&form.target, &form.first, &form.pin)?;
+    let receiving = initial.is_some_and(|stamp| stamp.ended_at_stop(before, report_stamp()));
+    loop {
+        let report = if reports
+            .as_ref()
+            .is_some_and(|tx| !tx.flush(Duration::from_secs(30)))
+        {
+            Err(anyhow::anyhow!("{}", t!("core_move.report_pending")))
+        } else {
+            plan.copy_report(&conn, &privilege, &dir, say)
+        };
+        if report.as_ref().is_ok_and(Option::is_some) {
+            progress.mark(
+                StepId::Settings,
+                StepState::Done,
+                StepNote::SettingsTaken {
+                    strategies: progress.strategies.get(),
+                    history: true,
+                },
+            );
+        }
+        let (reason, confirm) = match report {
+            Ok(Some(db))
+                if receiving && reports.is_some() && db.open_rows == 0 && db.epoch.is_some() =>
+            {
+                break;
+            }
+            Ok(_) => (t!("core_move.report_unsure").to_string(), true),
+            Err(error) => (format!("{error:#}"), false),
+        };
+        match review_step(tx, answers, reason, confirm) {
+            Command::Retry => continue,
+            Command::Confirm => break,
+            _ => return Ok(Event::Cancelled),
+        }
+    }
     *stage = Stage::Started(dir.clone());
     core_move::start(&conn, &privilege, &dir, say)?;
     let logged_in = settle(&conn, &privilege, &dir, &send);
@@ -439,6 +487,23 @@ fn run_move(
     Ok(Event::Started {
         address: format!("{}:{}", form.public_ip, form.proto_port),
     })
+}
+
+/// Leave the prepared installation in place while its owner checks a step.
+fn review_step(
+    tx: &mpsc::Sender<Event>,
+    answers: &mpsc::Receiver<Command>,
+    reason: String,
+    confirm: bool,
+) -> Command {
+    if tx.send(Event::Check { reason, confirm }).is_err() {
+        return Command::Cancel;
+    }
+    let answer = answers.recv().unwrap_or(Command::Cancel);
+    if answer != Command::Cancel {
+        let _ = tx.send(Event::Resumed);
+    }
+    answer
 }
 
 /// Wait until the new core is logged in and listens (`mb --status`) before its strategies are

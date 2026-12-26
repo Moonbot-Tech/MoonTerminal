@@ -1647,6 +1647,28 @@ mb)
     exec setpriv --reuid="${account% *}" --regid="${account#* }" --clear-groups --no-new-privs \
         -- env -i PATH="$PATH" ./MoonBot "$@"
     ;;
+report)
+    dest=$(resolve_dir "$1")
+    exchange=$2
+    case $exchange in ''|*/*) exit 2 ;; esac
+    unit=$(unit_of "$dest")
+    # The key is consumed on first start. A stopped service alone could be
+    # one that has already traded and owns newer history.
+    fresh_install() {
+        test -f "$dest/$marker" && test -f "$dest/MoonProtoSetup.key" &&
+            test "$(systemctl show -p ActiveState --value -- "$unit")" = inactive
+    }
+    fresh_install || { echo 'The new installation is no longer idle' >&2; exit 1; }
+    umask 077
+    mkdir -p -- "$dest/data"
+    tmp=$(mktemp "$dest/data/.report.XXXXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    gzip -dc > "$tmp"
+    test "$(wc -c < "$tmp")" -eq "$3" || { echo 'Incomplete report upload' >&2; exit 1; }
+    fresh_install || { echo 'The new core started during the upload' >&2; exit 1; }
+    mv -f -- "$tmp" "$dest/data/$exchange.db"
+    echo REPORT_OK
+    ;;
 start)
     dest=$(resolve_dir "$1")
     test -f "$dest/$marker" || { echo "$dest was not installed by a MoonTerminal move" >&2; exit 1; }

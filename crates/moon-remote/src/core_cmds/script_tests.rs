@@ -450,7 +450,12 @@ impl Sandbox {
 
     /// Run the embedded script with only the fake system tools ahead of the host's basic tools.
     fn run(&self, args: &[&str]) -> Output {
+        self.run_with_input(args, std::process::Stdio::null())
+    }
+
+    fn run_with_input(&self, args: &[&str], input: impl Into<std::process::Stdio>) -> Output {
         bash_command()
+            .stdin(input)
             .arg(self.posix(&self.script))
             .args(args)
             .current_dir(&self.root)
@@ -1558,3 +1563,41 @@ mod egress;
 mod keep_ip;
 mod open_udp;
 mod swap;
+
+#[test]
+fn only_an_unstarted_install_accepts_a_complete_replacement_report() {
+    use std::io::Write;
+    let Some(sandbox) = Sandbox::new() else {
+        return;
+    };
+    let dir = sandbox.instance("target");
+    let db = dir.join("data").join("Test Exchange.db");
+    let key = dir.join("MoonProtoSetup.key");
+    sandbox.answer_at(&dir.join(".moonterminal-move"), "3302");
+    sandbox.answer_at(&key, "fixture");
+    sandbox.answer_at(&db, "initial");
+    let archive = sandbox.root.join("report.gz");
+    let mut writer = flate2::write::GzEncoder::new(
+        fs::File::create(&archive).unwrap(),
+        flate2::Compression::fast(),
+    );
+    writer.write_all(b"final").unwrap();
+    drop(writer.finish().unwrap());
+    let upload = |size| {
+        sandbox.run_with_input(
+            &["report", &sandbox.posix(&dir), "Test Exchange", size],
+            fs::File::open(&archive).unwrap(),
+        )
+    };
+    sandbox.answer("active_state", "active");
+    assert!(!upload("5").status.success());
+    sandbox.answer("active_state", "inactive");
+    assert!(!upload("6").status.success());
+    assert_eq!(sandbox.read(&db), "initial");
+    assert_ok(&upload("5"));
+    assert_eq!(sandbox.read(&db), "final");
+    fs::remove_file(key).unwrap();
+    sandbox.answer_at(&db, "new trading");
+    assert!(!upload("5").status.success());
+    assert_eq!(sandbox.read(&db), "new trading");
+}

@@ -64,3 +64,6 @@ core_move.settled: "The new core is logged in to the exchange and listens for Mo
 core_move.not_settled: "The new core is not ready yet (%{state}) %{detail} — the move goes on: the old core is already stopped."
 core_move.status_unread: "The new core's state was not read: %{reason} — the move goes on."
 core_move.settling: "New core: %{state}…"
+core_move.confirm: "I checked, continue"
+core_move.report_pending: "The report write is unconfirmed. Retry before starting."
+core_move.report_unsure: "The report may be incomplete. Verify the last trades on the old core and keep both copies before continuing."

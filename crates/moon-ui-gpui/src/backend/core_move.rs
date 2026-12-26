@@ -83,6 +83,8 @@ pub(crate) enum MovePhase {
     Review { target: Target, fingerprint: String },
     /// The move runs.
     Running,
+    /// A failed or inconclusive step. Continue only on the owner's answer.
+    Check { reason: String, confirm: bool },
     /// The old core refuses to stop; its open deals ride the stop step's note.
     Refused,
     /// Waiting until the old core's user stops it, then the move goes on by itself.
@@ -103,7 +105,11 @@ impl MovePhase {
     pub(crate) fn busy(&self) -> bool {
         matches!(
             self,
-            Self::Probing | Self::Running | Self::Refused { .. } | Self::Waiting
+            Self::Probing
+                | Self::Running
+                | Self::Check { .. }
+                | Self::Refused { .. }
+                | Self::Waiting
         )
     }
 }
@@ -170,6 +176,11 @@ pub(super) enum Event {
     },
     /// A progress line, already in the user's language.
     Line(String),
+    ReportStamp(mpsc::Sender<Option<ReportStamp>>),
+    Check {
+        reason: String,
+        confirm: bool,
+    },
     /// The old core refuses to stop.
     Refused {
         open_deals: Option<usize>,
@@ -193,7 +204,39 @@ pub(super) enum Event {
     Cancelled,
 }
 
+/// A report feed can leave Ready once for the requested shutdown. A
+/// previous interruption or a replaced session needs owner verification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ReportStamp {
+    incarnation: u64,
+    epoch: u64,
+    ready: bool,
+}
+
+impl ReportStamp {
+    fn ended_at_stop(self, before: Option<Self>, after: Option<Self>) -> bool {
+        self.ready
+            && before == Some(self)
+            && after
+                == Some(Self {
+                    ready: false,
+                    epoch: self.epoch.wrapping_add(1),
+                    ..self
+                })
+    }
+}
+
 impl Backend {
+    fn move_report_stamp(&self, uid: u64) -> Option<ReportStamp> {
+        let server = self.config.servers.iter().find(|s| s.uid == uid)?;
+        let data = self.session.store().core(server.id)?;
+        (server.feed.reports && data.report_sync.is_none()).then(|| ReportStamp {
+            incarnation: data.operation_incarnation(),
+            epoch: data.conn_epoch,
+            ready: data.status == moon_core::feed::ConnStatus::Ready,
+        })
+    }
+
     /// Read the host key of the server a move of core `uid` goes to. Sends no credential.
     pub(crate) fn core_move_probe(&mut self, uid: u64, target: Target, cx: &mut Context<Self>) {
         if self.core_moves.get(uid).is_some_and(|job| job.phase.busy()) {
@@ -216,11 +259,13 @@ impl Backend {
             return;
         }
         let old = old_core_target(&self.config.servers, uid);
+        let reports = self.reports.as_ref().map(|handle| handle.tx.clone());
+        let initial = self.move_report_stamp(uid);
         let (tx, rx) = mpsc::channel();
         let (commands, answers) = mpsc::channel();
         std::thread::Builder::new()
             .name("core-move".into())
-            .spawn(move || worker::run(uid, form, old, &tx, &answers))
+            .spawn(move || worker::run(uid, form, old, reports, initial, &tx, &answers))
             .ok();
         self.core_move_track(uid, MovePhase::Running, Some(commands), rx, cx);
     }
@@ -235,8 +280,12 @@ impl Backend {
             return;
         };
         let answerable = match command {
+            Command::Confirm => matches!(job.phase, MovePhase::Check { confirm: true, .. }),
             Command::Retry | Command::Cancel => {
-                matches!(job.phase, MovePhase::Refused | MovePhase::Waiting)
+                matches!(
+                    job.phase,
+                    MovePhase::Refused | MovePhase::Waiting | MovePhase::Check { .. }
+                )
             }
             Command::WaitForStop => matches!(job.phase, MovePhase::Refused),
         };
@@ -361,7 +410,10 @@ impl Backend {
             return;
         };
         // Any report but a log line answers the last answer: the thread has moved on.
-        if !matches!(event, Event::Line(_) | Event::Step(..)) {
+        if !matches!(
+            event,
+            Event::Line(_) | Event::Step(..) | Event::ReportStamp(_)
+        ) {
             job.answering = false;
         }
         // The app log keeps the move too: a window closed, or the terminal quit, takes its own
@@ -374,7 +426,7 @@ impl Backend {
                 log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {} presents {fingerprint}", target.addr())
             }
             Event::Line(line) => log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {line}"),
-            Event::Step(..) => {}
+            Event::Step(..) | Event::Check { .. } | Event::ReportStamp(_) => {}
             Event::Refused { open_deals } => {
                 log::info!(target: CORE_MOVE_TARGET, "core move {uid}: the old core refuses to stop ({open_deals:?} open)")
             }
@@ -400,7 +452,11 @@ impl Backend {
                     fingerprint,
                 }
             }
+            Event::ReportStamp(reply) => {
+                let _ = reply.send(self.move_report_stamp(uid));
+            }
             Event::Line(line) => push_line(&mut job.lines, line),
+            Event::Check { reason, confirm } => job.phase = MovePhase::Check { reason, confirm },
             Event::Step(step, at) => job.steps.apply(step, at),
             Event::Refused { .. } => job.phase = MovePhase::Refused,
             Event::Waiting => job.phase = MovePhase::Waiting,

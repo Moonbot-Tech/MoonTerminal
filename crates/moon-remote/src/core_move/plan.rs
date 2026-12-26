@@ -1,12 +1,6 @@
-//! What a move takes from this machine and the old core, gathered before the server is touched,
-//! and the steps that talk to the two cores around the new one's start.
-//!
-//! [`Plan::build`] reads the core's key, takes the settings snapshot (from a ZIP or straight from
-//! the running core), settles the exchange, rebuilds the report database from the replica,
-//! composes the archive and reads the old core's strategy set. Nothing has left the machine then:
-//! the caller confirms the secrets and installs. [`Plan::stop_old`] asks the old core to stop and
-//! reports whether it did; [`Plan::carry_strategies`] writes the strategy set to the new core once
-//! it runs.
+//! A move takes the settings and strategies from the running core. Its
+//! report is rebuilt separately after the stop so a trade can close during
+//! installation without leaving the new core on an older snapshot.
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -69,6 +63,8 @@ pub struct Plan {
     pub packet_text: String,
     /// The settings archive.
     pub archive: MoveArchive,
+    /// The report to rebuild after the source stops, unless explicitly omitted.
+    report_uid: Option<u64>,
     /// The old core's strategy set, to write to the new core.
     pub strategies: Option<StrategySet>,
     /// Whether the strategy carry must succeed: the snapshot has no strategy file of its own, or
@@ -192,19 +188,14 @@ impl Plan {
         };
         let core_named_none = asked && reported.is_none();
         let exchange = settle_exchange(request.exchange.as_deref(), reported, &settings)?;
-        let db_file = match (uid, request.report_db) {
-            (Some(uid), true) => rebuild_db(uid, say)?,
-            _ => None,
-        };
-        let composed = archive::compose(
-            &settings,
-            exchange.as_deref(),
-            db_file.as_ref().map(|f| f.path.as_path()),
-        );
-        // Both carry secrets — the API keys, the trade history — and nothing below reads them.
+        let archive = archive::compose(&settings, exchange.as_deref(), None)
+            .map_err(|e| with_core_silence(e, core_named_none))?;
         drop(settings);
-        drop(db_file);
-        let archive = composed.map_err(|e| with_core_silence(e, core_named_none))?;
+        let report_uid = uid.filter(|_| request.report_db);
+        anyhow::ensure!(
+            report_uid.is_none() || archive.report_db.is_none(),
+            "the ZIP already carries the report. Remove it or pass --no-report-db to keep that copy"
+        );
         say(MoveStep::Composed {
             exchange: archive.exchange.clone(),
             report_db: archive.report_db.clone(),
@@ -239,6 +230,7 @@ impl Plan {
         };
         Ok(Plan {
             uid,
+            report_uid,
             packet_text: packet.export()?,
             packet,
             archive,
@@ -321,6 +313,40 @@ impl Plan {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("the old core's address is not known"))?;
         Ok(old_core::is_silent(config(packet, host, *port)?))
+    }
+
+    /// Upload a fresh report only while the new installation is still
+    /// untouched. An open row might have closed during a disconnect.
+    pub fn copy_report(
+        &self,
+        conn: &crate::ssh::Conn,
+        privilege: &crate::script::Privilege,
+        dir: &str,
+        say: &mut dyn FnMut(MoveStep),
+    ) -> anyhow::Result<Option<report_db::CoreDbSummary>> {
+        let Some(uid) = self.report_uid else {
+            return Ok(None);
+        };
+        let replica = moon_core::config::paths::reports_db_path_no_create();
+        let Some((file, summary)) = rebuild_db(&replica, uid)? else {
+            say(MoveStep::ReportDbSkipped);
+            return Ok(None);
+        };
+        let mut source = std::fs::File::open(&file.path)?;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let size = std::io::copy(&mut source, &mut gz)?;
+        let command = super::command("report", &[dir, &self.archive.exchange, &size.to_string()]);
+        let out = privilege.run(conn, &command, &gz.finish()?, super::UPLOAD_TIMEOUT)?;
+        anyhow::ensure!(
+            out.stdout_text().lines().any(|line| line == "REPORT_OK"),
+            "the new server did not confirm the report"
+        );
+        say(MoveStep::ReportDb {
+            rows: summary.rows,
+            open_rows: summary.open_rows,
+            epoch: summary.epoch,
+        });
+        Ok(Some(summary))
     }
 
     /// Write the old core's strategy set to the new core, which must run. Fails only when the
@@ -468,30 +494,21 @@ impl Drop for TempDb {
     }
 }
 
-/// Rebuild core `uid`'s report database from the replica of the data root.
-///
-/// `None`, said as [`MoveStep::ReportDbSkipped`], when this terminal holds no report row of the
-/// core — no replica file, or none of its rows: there is nothing to rebuild from, so the move goes
-/// on without a rebuilt file. The history stays in the old core's database on the old machine;
-/// refusing the move would not bring it here.
-fn rebuild_db(uid: u64, say: &mut dyn FnMut(MoveStep)) -> anyhow::Result<Option<TempDb>> {
-    let replica = moon_core::config::paths::reports_db_path_no_create();
-    if !replica.exists() {
-        say(MoveStep::ReportDbSkipped);
+/// Acquire cleanup ownership only after this invocation created a copy.
+fn rebuild_db(
+    replica: &std::path::Path,
+    uid: u64,
+) -> anyhow::Result<Option<(TempDb, report_db::CoreDbSummary)>> {
+    if !replica.try_exists()? {
         return Ok(None);
     }
-    let path = std::env::temp_dir().join(format!("moon-core-move-{}-{uid}.db", std::process::id()));
-    let file = TempDb { path };
-    let Some(summary) = report_db::build(&replica, uid, &file.path)? else {
-        say(MoveStep::ReportDbSkipped);
-        return Ok(None);
-    };
-    say(MoveStep::ReportDb {
-        rows: summary.rows,
-        open_rows: summary.open_rows,
-        epoch: summary.epoch,
-    });
-    Ok(Some(file))
+    let mut bytes = [0; 8];
+    getrandom::getrandom(&mut bytes)?;
+    let path = std::env::temp_dir().join(format!(
+        "moon-core-move-{uid}-{:016x}.db",
+        u64::from_le_bytes(bytes)
+    ));
+    Ok(report_db::build(replica, uid, &path)?.map(|summary| (TempDb { path }, summary)))
 }
 
 /// The exchange the archive is filed under: the user's `chosen` as given, else the old core's

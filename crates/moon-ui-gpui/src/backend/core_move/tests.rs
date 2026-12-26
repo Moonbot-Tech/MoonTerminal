@@ -92,3 +92,34 @@ fn the_core_move_log_target_still_matches_this_module() {
         module_path!()
     );
 }
+
+#[test]
+fn a_report_feed_needs_one_uninterrupted_session_until_shutdown() {
+    let initial = super::ReportStamp {
+        incarnation: 4,
+        epoch: 3,
+        ready: true,
+    };
+    let stopped = super::ReportStamp {
+        ready: false,
+        epoch: 4,
+        ..initial
+    };
+    assert!(initial.ended_at_stop(Some(initial), Some(stopped)));
+    for lost in [
+        None,
+        Some(stopped),
+        Some(super::ReportStamp {
+            incarnation: 5,
+            ..initial
+        }),
+        Some(super::ReportStamp {
+            epoch: 4,
+            ..initial
+        }),
+    ] {
+        assert!(!initial.ended_at_stop(lost, Some(stopped)));
+    }
+    assert!(!initial.ended_at_stop(Some(initial), Some(initial)));
+    assert!(!initial.ended_at_stop(Some(initial), None));
+}

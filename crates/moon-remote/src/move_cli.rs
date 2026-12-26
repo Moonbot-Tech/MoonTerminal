@@ -270,6 +270,16 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
             std::thread::sleep(STOP_RETRY);
         }
     }
+    if matches!(request.key, KeySource::Core(_)) && request.report_db {
+        let report = plan.copy_report(&conn, &privilege, dir, say).with_context(|| {
+            format!("report not transferred. The installation is kept in {dir}. Check the old database before starting")
+        })?;
+        anyhow::ensure!(
+            report.is_some_and(|db| db.open_rows == 0 && db.epoch.is_some()),
+            "incomplete local report. Check both copies before core-move-start --dir {dir} --old-stopped"
+        );
+        println!("Copied the terminal replica. Verify the last trades against the old database.");
+    }
     core_move::start(&conn, &privilege, dir, say).with_context(|| {
         format!(
             "the old core is down and the new one did not start: {later}; or undo with \

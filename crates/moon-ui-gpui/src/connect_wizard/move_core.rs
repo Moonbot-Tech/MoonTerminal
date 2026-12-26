@@ -319,6 +319,21 @@ impl ConnectWizardView {
                 .sub(t!("connect_wizard.move.running_sub"))
                 .child(steps::checklist(rows, cx))
                 .with_log(),
+            MovePhase::Check { reason, confirm } => {
+                let mut screen = Screen::new(t!("connect_wizard.move.running_title"))
+                    .child(MoonAlert::warning("cw-move-check", reason))
+                    .child(steps::checklist(rows, cx))
+                    .with_log();
+                if !answering {
+                    screen = screen
+                        .left(self.answer_button(uid, Answer::Cancel, cx))
+                        .right(self.answer_button(uid, Answer::CheckNow, cx));
+                    if confirm {
+                        screen = screen.right(self.answer_button(uid, Answer::Confirm, cx));
+                    }
+                }
+                screen
+            }
             MovePhase::Refused => {
                 let mut screen = Screen::new(t!("connect_wizard.move.refused_title"))
                     .sub(t!("connect_wizard.move.refused_sub"))
@@ -512,6 +527,7 @@ fn what_moves(cx: &App) -> impl IntoElement {
 /// The answers to an old core that refuses to stop, as the footer offers them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Answer {
+    Confirm,
     /// Give the move up; drawn as a danger button.
     Cancel,
     /// Ask the old core again.
@@ -526,6 +542,7 @@ impl Answer {
     /// The move's command this answer sends.
     fn command(self) -> Command {
         match self {
+            Answer::Confirm => Command::Confirm,
             Answer::Cancel => Command::Cancel,
             Answer::CheckNow | Answer::CheckNowPrimary => Command::Retry,
             Answer::Wait => Command::WaitForStop,
@@ -536,6 +553,7 @@ impl Answer {
 /// An answer's button without its click: its id, label and look.
 pub(super) fn answer_button_look(answer: Answer) -> MoonButton {
     let (id, label) = match answer {
+        Answer::Confirm => ("cw-move-confirm", t!("core_move.confirm")),
         Answer::Cancel => ("cw-move-cancel", t!("connect_wizard.move.cancel")),
         Answer::CheckNow | Answer::CheckNowPrimary => {
             ("cw-move-retry", t!("connect_wizard.move.check_now"))
@@ -548,7 +566,7 @@ pub(super) fn answer_button_look(answer: Answer) -> MoonButton {
     match answer {
         Answer::Cancel => button.danger(),
         Answer::CheckNowPrimary | Answer::Wait => button.primary(),
-        Answer::CheckNow => button,
+        Answer::Confirm | Answer::CheckNow => button,
     }
 }
 
