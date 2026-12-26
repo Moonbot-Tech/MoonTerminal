@@ -711,11 +711,7 @@ impl Backend {
             .ok_or_else(|| anyhow::anyhow!("the new row is gone after the save"))?;
         let before = std::mem::replace(&mut self.config, candidate);
         if let Some(preview) = self.preview.as_mut() {
-            preview.servers.push(row.clone());
-            crate::settings::connections::sync_groups_from_servers(
-                &preview.servers,
-                &mut preview.groups,
-            );
+            mirror_wizard_row(preview, &self.config, &row);
         }
         self.servers_changed_outside = self.servers_changed_outside.wrapping_add(1);
         self.sessions_reconcile(&before.servers, cx);
@@ -970,6 +966,24 @@ pub(crate) fn same_connection_key(a: &str, b: &str) -> bool {
     match (ConnectionPacket::parse(a), ConnectionPacket::parse(b)) {
         (Some(a), Some(b)) => a.same_key(&b),
         _ => a.trim() == b.trim(),
+    }
+}
+
+/// The wizard can save the first core while an unsaved row is already
+/// first in Settings. The first-run exit belongs to the wizard's group.
+fn mirror_wizard_row(
+    preview: &mut moon_core::config::AppConfig,
+    saved: &moon_core::config::AppConfig,
+    row: &moon_core::config::ServerConfig,
+) {
+    preview.servers.push(row.clone());
+    crate::settings::connections::sync_groups_from_servers(&preview.servers, &mut preview.groups);
+    if preview.newcomer_exit_pending && !saved.newcomer_exit_pending {
+        preview.newcomer_exit_pending = false;
+        let exit = &mut preview.group_mut(&row.group).trade.exit;
+        if *exit == moon_core::config::GroupExitSettings::default() {
+            *exit = saved.group(&row.group).trade.exit;
+        }
     }
 }
 
