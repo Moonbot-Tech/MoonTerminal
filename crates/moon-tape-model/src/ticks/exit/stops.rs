@@ -186,6 +186,12 @@ pub enum StopTrigger {
     Immediate,
 }
 
+/// When the stop arms for a fill, counting `StopLossDelay` from the sell's placement.
+/// The gap proof and the walk must use the same millisecond clock, before trigger sampling.
+pub(in crate::ticks) fn stop_armed_at(fill: Fill, params: &ExitParams) -> i64 {
+    super::sell_order::armed_at(fill, params) + (params.stop_loss_delay_s.max(0.0) * 1000.0) as i64
+}
+
 /// The stop distance of a trade, per cent: `StopLoss` adjusted by `StopLossModifier · Σ`.
 ///
 /// The sum is never negative (the core takes its magnitude, [`super::delta_mods::modifier_sum`]), so a positive
@@ -743,9 +749,7 @@ impl Stops {
         // `StopAboveLiq` holds the level away from the liquidation price, the ladder's rungs too.
         let guard = LiqGuard::new(params, deal, fill.price);
         let level = guard.stop(side.off_buy(fill.price, stop));
-        // `StopLossDelay` counts from the sell's placement, `SellDelay` past the fill.
-        let stop_from = super::sell_order::armed_at(fill, params)
-            + (params.stop_loss_delay_s.max(0.0) * 1000.0) as i64;
+        let stop_from = stop_armed_at(fill, params);
         // What the fact proves about the stop when this walk runs the trade's own
         // (`record::StopAnchor`): it fired when the core's did, at the price the core sold at, and
         // not a moment before — nor before the close, on a trade it never stopped. The book the

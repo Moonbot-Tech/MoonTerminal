@@ -19,7 +19,7 @@ use super::super::custom_ema::{EmaHistoryPath, cached_series};
 use super::custom_ema_exit::{CustomEmaClock, first_check_ms, sell_delay_ms};
 use super::pump_move::PumpMove;
 use super::sell_order::{PriceDown, SellLevel, armed_at, take_model_for};
-use super::stops::{StopTrigger, Stops, stop_side};
+use super::stops::{StopTrigger, Stops, stop_armed_at, stop_side};
 use super::{ExitParams, Side};
 use crate::tape::Tick;
 use crate::ticks::ModelSettings;
@@ -443,7 +443,20 @@ fn walk_with_clock(
     let mut stops = Stops::new(deal, ticks, fill, params, side);
 
     // A long position's hole, while the walk has yet to cross it.
-    let mut hole = deal.gap.as_ref().filter(|gap| gap.to_ms > fill.t_ms);
+    let mut hole = deal
+        .gap
+        .as_ref()
+        .filter(|gap| gap.to_ms > fill.t_ms)
+        .map(|gap| (gap, gap.from_ms.max(fill.t_ms)));
+    // Even a fill within the anchor's time tolerance may arm sooner. The recorded
+    // stop proves nothing while it was off, including on a tape with no later print.
+    let unproven_from = hole.and_then(|(gap, from_ms)| {
+        let fact = gap.fact_stop?;
+        (params.use_stop_loss
+            && from_ms < fact.armed_ms
+            && stop_armed_at(fill, params) < fact.armed_ms)
+            .then_some(from_ms)
+    });
     let mut last_t = fill.t_ms;
     let post_fill = ticks.partition_point(|tick| tick.time_ms as i64 <= fill.t_ms);
     for (index, tick) in ticks.iter().enumerate() {
@@ -460,13 +473,15 @@ fn walk_with_clock(
         last_t = t_ms;
         let seen = &ticks[..=index];
         // Never evaluate through a known hole, even when the next print lies beyond it.
-        let ema_until = hole
-            .filter(|gap| t_ms > gap.from_ms.max(fill.t_ms))
-            .map_or(t_ms, |gap| gap.from_ms.max(fill.t_ms));
+        let crossing = hole.filter(|&(_, from_ms)| t_ms > from_ms);
         if let Some(clock) = clock.as_mut() {
-            clock.next_fire(ema_until, seen);
+            clock.next_fire(crossing.map_or(t_ms, |(_, from_ms)| from_ms), seen);
         }
         let ema_at = clock.as_ref().and_then(|clock| clock.fired_ms);
+        // Check before fired_by can return the recorded sale past the hole.
+        if let Some(from_ms) = unproven_from.filter(|_| crossing.is_some() && ema_at.is_none()) {
+            return finish(line, gap_exit(from_ms), &stops);
+        }
         // The fact's own stop fired between the last print and this one: ahead of anything
         // this print does, and after everything the prints before it did.
         if let Some(exit) = stops.fired_by(t_ms) {
@@ -477,21 +492,13 @@ fn walk_with_clock(
         // The first print past a hole is not the market's next print: the rules ran through
         // hours nobody holds. Everything due before the hole ran on the prints before it; what
         // the hole itself did is judged against the fact (`cross_hole`), never sold on here.
-        if let Some(gap) = hole.filter(|gap| t_ms > gap.from_ms.max(fill.t_ms)) {
+        if let Some((gap, from_ms)) = crossing {
             if ema_at.is_none()
                 && clock
                     .as_ref()
                     .is_some_and(|clock| clock.armed_by(gap.to_ms))
             {
-                return finish(
-                    line,
-                    Exit {
-                        t_ms: gap.from_ms.max(fill.t_ms),
-                        price: f64::NAN,
-                        kind: ExitKind::InGap,
-                    },
-                    &stops,
-                );
+                return finish(line, gap_exit(from_ms), &stops);
             }
             // A formula already fired before the hole: its market-fill path judges the gap.
             if let Some(at) = ema_at {
@@ -514,7 +521,6 @@ fn walk_with_clock(
                 );
             }
             hole = None;
-            let from_ms = gap.from_ms.max(fill.t_ms);
             let rules = Rules {
                 price_down_deferred: &mut price_down_deferred,
                 pump_move: &mut pump_move,
@@ -601,7 +607,11 @@ fn walk_with_clock(
     }
     let tail = ticks.last().map(|t| t.time_ms as i64).unwrap_or(last_t);
     // The fact's own stop past the last print, or the book stop's samples up to the tape's end.
-    if let Some(exit) = stops.after_tape(tail) {
+    let tail_stop = stops.after_tape(tail);
+    if let Some(from_ms) = unproven_from.filter(|&from| tail_stop.is_none_or(|e| e.t_ms > from)) {
+        return finish(line, gap_exit(from_ms), &stops);
+    }
+    if let Some(exit) = tail_stop {
         return finish_stop(
             line,
             exit,
@@ -686,6 +696,15 @@ impl Rules<'_, '_> {
     }
 }
 
+/// An unresolved exit at the first missing stretch carries no sale price.
+fn gap_exit(from_ms: i64) -> Exit {
+    Exit {
+        t_ms: from_ms,
+        price: f64::NAN,
+        kind: ExitKind::InGap,
+    }
+}
+
 /// Carry the walk across a long position's hole ([`TapeGap`]), from `from_ms` — its start, or the
 /// fill when the take came after it — to its end, the PriceDown steps it holds taken on their
 /// timer, which needs no print. `None` when the variant cannot have closed inside the hole; the
@@ -714,11 +733,7 @@ fn cross_hole(
     side: Side,
     held_through: bool,
 ) -> Option<Exit> {
-    let in_gap = Some(Exit {
-        t_ms: from_ms,
-        price: f64::NAN,
-        kind: ExitKind::InGap,
-    });
+    let in_gap = Some(gap_exit(from_ms));
     if *rules.price_down_deferred
         || rules.pump_move.due(i64::MAX).is_some()
         || rules.sell_level.pending()
@@ -824,15 +839,7 @@ fn finish_stop(
                 .as_ref()
                 .filter(|gap| fire.t_ms < gap.to_ms && t_ms > gap.from_ms)
             {
-                return finish(
-                    line,
-                    Exit {
-                        t_ms: fire.t_ms.max(gap.from_ms),
-                        price: f64::NAN,
-                        kind: ExitKind::InGap,
-                    },
-                    stops,
-                );
+                return finish(line, gap_exit(fire.t_ms.max(gap.from_ms)), stops);
             }
             let price = f64::from(tick.price);
             if !price.is_finite() || price <= 0.0 {
@@ -880,11 +887,7 @@ fn finish_stop(
             .as_ref()
             .filter(|gap| fire.t_ms < gap.to_ms && searched_until > gap.from_ms)
         {
-            walked.exit = Exit {
-                t_ms: fire.t_ms.max(gap.from_ms),
-                price: f64::NAN,
-                kind: ExitKind::InGap,
-            };
+            walked.exit = gap_exit(fire.t_ms.max(gap.from_ms));
             walked.stop_trigger = None;
             walked.stop_fired_ms = None;
             walked.past_floor = false;

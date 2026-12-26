@@ -187,9 +187,11 @@ fn the_facts_stop_bounds_the_hole_at_its_deepest_level() {
     assert_eq!(gap.fact_stop, None);
 }
 
+/// A mismatched ticker or average may fire on a price the recorded trigger never read.
 #[test]
 fn a_quicker_trigger_is_not_bounded_by_a_slower_one() {
     let book = GapStop {
+        armed_ms: 0,
         level: 98.0,
         fast: false,
         ema: 3.0,
@@ -259,6 +261,7 @@ fn weighted_fast_stop_is_unjudged_across_a_hole() {
     let d = holed(
         Some(&[(0, 101.0)]),
         Some(GapStop {
+            armed_ms: 0,
             level: 99.0,
             fast: true,
             ema: p.stop_loss_ema,
@@ -279,6 +282,7 @@ fn last_of_tick_fast_stop_crosses_a_hole_as_before() {
     let d = holed(
         Some(&[(0, 101.0)]),
         Some(GapStop {
+            armed_ms: 0,
             level: 99.0,
             fast: true,
             ema: p.stop_loss_ema,
@@ -355,6 +359,7 @@ fn without_the_archive_a_standing_sell_is_not_judged() {
 #[test]
 fn a_stop_nearer_than_the_facts_is_not_judged_and_a_deeper_one_is() {
     let fact_stop = Some(GapStop {
+        armed_ms: 0,
         level: 97.0,
         fast: false,
         ema: 0.0,
@@ -384,6 +389,120 @@ fn a_stop_nearer_than_the_facts_is_not_judged_and_a_deeper_one_is() {
     let bare = holed(Some(&[(0, 101.0)]), None);
     let w = walk(&bare, &two_ends(), fill(), 101.0, &stop(-5.0, false));
     assert_eq!(w.exit.kind, ExitKind::InGap);
+}
+
+/// A stop watching before the recorded one could have fired unseen, even at a deeper level.
+/// The archived sell at 6 s includes 2 s of SellDelay, so the recorded stop arms at 36 s.
+#[test]
+fn a_gap_before_stop_arming_cannot_prove_an_earlier_stop_quiet() {
+    use crate::ticks::{OwnLines, prepare_deal};
+
+    let mut mismatches = Vec::new();
+    for short in [false, true] {
+        let take = if short { 100.0 / 1.01 } else { 101.0 };
+        let archive = [(6_000, take)];
+        let last_price = if short { 98.0 } else { 102.0 };
+        let ticks = [print(10_000, 100.0), print(60_000, last_price)];
+        for fast in [false, true] {
+            let own = ExitParams {
+                sell_delay_ms: 2_000.0,
+                use_stop_loss: true,
+                stop_loss_pct: -2.0,
+                stop_loss_delay_s: 30.0,
+                fast_stop_loss: fast,
+                ..sell()
+            };
+            for (from, to, early_kind) in [
+                (20_000, 30_000, ExitKind::InGap),
+                (35_999, 40_000, ExitKind::InGap),
+                (36_000, 40_000, ExitKind::Take),
+                (37_000, 40_000, ExitKind::Take),
+            ] {
+                let mut d = deal(short);
+                let covered = Coverage::from_spans([(0, from), (to, d.close_ms)]);
+                let lines = OwnLines {
+                    exit: Some(&archive),
+                    ..OwnLines::default()
+                };
+                prepare_deal(&mut d, &EntryParams::Fact, &own, lines, &covered);
+                let cases = [
+                    (5.0, early_kind),
+                    (30.0, ExitKind::Take),
+                    (31.0, ExitKind::Take),
+                ];
+                for (delay, expected) in cases {
+                    let variant = ExitParams {
+                        stop_loss_pct: -3.0,
+                        stop_loss_delay_s: delay,
+                        ..own.clone()
+                    };
+                    let outcome = simulate(&d, &ticks, &EntryParams::Fact, &variant, None);
+                    let exit = outcome.exit.expect("the gap or the take");
+                    if exit.kind != expected {
+                        mismatches.push((short, fast, from, delay, exit.kind, expected));
+                    } else if expected == ExitKind::InGap {
+                        assert_eq!(exit.t_ms, from);
+                        assert!(exit.price.is_nan());
+                        assert_eq!(outcome.profit_pct, None);
+                    } else {
+                        assert_eq!((exit.t_ms, exit.price), (60_000, take));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "short, fast, from, delay, actual, expected: {mismatches:?}"
+    );
+}
+
+/// With no later print to trigger the gap check, the tape must not certify an open position.
+#[test]
+fn a_gap_before_stop_arming_is_unknown_even_without_a_later_print() {
+    let mut d = deal(false);
+    let own = ExitParams {
+        stop_loss_pct: -2.0,
+        stop_loss_delay_s: 60.0,
+        ..ExitParams::default()
+    };
+    let covered = Coverage::from_spans([(0, HOLE_FROM), (HOLE_TO, d.close_ms)]);
+    d.gap = TapeGap::of(&d, &covered, &own, Some(&[(0, 101.0)]));
+    let ticks = [print(10_000, 100.0)];
+    let earlier = ExitParams {
+        stop_loss_delay_s: 5.0,
+        ..own.clone()
+    };
+    let replay = |params| simulate(&d, &ticks, &EntryParams::Fact, params, None);
+    assert_eq!(replay(&own).exit.unwrap().kind, ExitKind::OpenAtWindowEnd);
+    assert_eq!(replay(&earlier).exit.unwrap().kind, ExitKind::InGap);
+}
+
+/// Entry tolerance must not grant an earlier stop the recorded sale past an uncovered interval.
+#[test]
+fn a_gap_before_stop_arming_blocks_an_earlier_fill_within_anchor_tolerance() {
+    use crate::ticks::{OwnLines, prepare_deal, simulate_from};
+
+    let mut d = deal(false);
+    d.sell_reason = "StopLoss Market Sell".into();
+    d.sell_price = 97.0;
+    let own = ExitParams {
+        stop_loss_pct: -2.0,
+        stop_loss_delay_s: 30.0,
+        ..ExitParams::default()
+    };
+    let lines = OwnLines {
+        exit: Some(&[(6_000, 101.0)]),
+        ..OwnLines::default()
+    };
+    let covered = Coverage::from_spans([(0, 30_000), (40_000, d.close_ms)]);
+    prepare_deal(&mut d, &EntryParams::Fact, &own, lines, &covered);
+    let ticks = [print(10_000, 100.0), print(d.close_ms, d.sell_price)];
+    for (t_ms, expected) in [(6_000, ExitKind::Stop), (5_999, ExitKind::InGap)] {
+        let entry = Fill { t_ms, price: 100.0 };
+        let outcome = simulate_from(&d, &ticks, Some(entry), &own);
+        assert_eq!(outcome.exit.map(|e| e.kind), Some(expected), "{outcome:?}");
+    }
 }
 
 /// SellLevel follows the price's high: where it stood after the hole is a function of prints

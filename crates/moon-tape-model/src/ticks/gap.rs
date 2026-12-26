@@ -9,8 +9,9 @@
 //! What the fact does prove: the core's own sell line was NOT reached inside the hole, and the
 //! core's own stop did not fire there — or the trade would have closed inside it. So a variant
 //! whose sell stands no nearer the price than the fact's line at every moment of the hole, and
-//! whose stop stands no nearer than the fact's, was not closed inside it either, and the part of
-//! the tape around the close judges it. A variant that stood nearer at some moment could have been
+//! whose stop stands no nearer and watches only while the fact's stop also watches inside the
+//! hole, was not closed inside it either. The tape around the close judges it. A variant that
+//! stood nearer at some moment or watched alone could have been
 //! crossed then, at an unknown moment and price: it is not judged on the trade
 //! ([`crate::ticks::ExitKind::InGap`]). So is one whose rule follows the price through
 //! the hole — SellLevel, the pump move, the trailing stop, a stop ladder rung still to take — since
@@ -23,7 +24,7 @@
 use std::sync::Arc;
 
 use super::exit::ExitParams;
-use super::exit::stops::{guarded_stop_level, stop_pct};
+use super::exit::stops::{guarded_stop_level, stop_armed_at, stop_pct};
 use super::verify::{POINT_TIME_TOLERANCE_MS, fact_sell_start};
 use super::{Deal, PRICE_EPS, PRICE_TOLERANCE};
 use crate::coverage::Coverage;
@@ -58,6 +59,8 @@ pub struct TapeGap {
 /// The fact's stop as the hole's proof reads it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GapStop {
+    /// The fact bounds missing prices only from this moment, after both sell and stop delays.
+    pub armed_ms: i64,
     /// The deepest level the fact's stop could stand at inside the hole: the first stop's, or a
     /// ladder rung's deeper still — every price the fact's trigger read in the hole stayed on the
     /// position's side of it (for a fast stop, the trades themselves: the core's rule and the
@@ -126,7 +129,8 @@ fn fact_stop(
     if !exit.use_stop_loss {
         return None;
     }
-    let pct = stop_pct(exit, deal, fact_sell_start(deal, exit, exit_points).t_ms);
+    let fill = fact_sell_start(deal, exit, exit_points);
+    let pct = stop_pct(exit, deal, fill.t_ms);
     let quiet_until = deal
         .stop_anchor
         .map_or(deal.close_ms, |anchor| anchor.quiet_until_ms);
@@ -144,6 +148,7 @@ fn fact_stop(
     .map(|pct| guarded_stop_level(exit, deal, deal.buy_price, pct))
     .reduce(|a, b| if long { a.min(b) } else { a.max(b) })?;
     Some(GapStop {
+        armed_ms: stop_armed_at(fill, exit),
         level: deepest,
         fast: exit.fast_stop_loss,
         ema: exit.stop_loss_ema,
