@@ -353,7 +353,7 @@ impl SettingsView {
         ed.bot_asked |= ask;
         if finished != ed.seen_finished {
             ed.seen_finished = finished;
-            let known = known_server();
+            let known = self.backend.read(cx).station.known.clone();
             if ed.known.as_ref().map(Target::addr) != known.as_ref().map(Target::addr) {
                 ed.station_access.clear();
                 ed.bot_asked = false;
@@ -907,6 +907,16 @@ impl SettingsView {
             .gap(10.0)
             .child(self.server_bot_hint("telegram.server.intro", cx));
         let section = match self.telegram.server.known.clone() {
+            _ if st.hosts_unreadable => section
+                .child(self.server_bot_hint("telegram.server.records_unreadable", cx))
+                .child(
+                    MoonButton::new("station-read-hosts")
+                        .label(t!("core_cmds.common.retry_again").to_string())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.backend.update(cx, |b, cx| b.station_refresh_bot(cx));
+                        }))
+                        .render(),
+                ),
             Some(target) => self.server_bot_known(section, &target, cx),
             // The intro's detail sits behind "more" here too; the install review still lists
             // every change before anything runs.

@@ -1114,3 +1114,4 @@ telegram.mini_orders_old: "Danh sách lệnh từ {age} trước — sẽ kiểm
 telegram.mini_cmd_cancel_order: "Hủy lệnh"
 telegram.mini_cmd_move_order: "Di chuyển lệnh"
 telegram.mini_cmd_below_minimum: "Chưa gửi: khối lượng nhỏ hơn lệnh tối thiểu của thị trường"
+telegram.server.records_unreadable: "Không đọc được danh sách máy chủ. Kiểm tra hosts.toml và thử lại."

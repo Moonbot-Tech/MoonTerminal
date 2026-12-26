@@ -103,7 +103,7 @@ fn barrier_b6_zone_and_window_failures_stop_alternating() {
 #[test]
 fn unsupported_station_disarms_reconnect_after_a_failed_read() {
     let mut jobs = StationJobs {
-        known: true,
+        known: Some(window_target()),
         ..StationJobs::default()
     };
     jobs.apply_quiet(window_failed());
@@ -209,7 +209,7 @@ fn shared_window_reconciles_once_and_retries_only_after_unrelated_work() {
 fn shared_window_reconnect_obeys_deadlines_backoff_and_reconciliation() {
     use super::Kind;
     let mut jobs = StationJobs {
-        known: true,
+        known: Some(window_target()),
         ..StationJobs::default()
     };
     let (read, kind) = jobs.prefetch_read(Some(window_target())).unwrap();
@@ -252,7 +252,7 @@ fn shared_window_reconnect_obeys_deadlines_backoff_and_reconciliation() {
     assert_eq!(jobs.reconnect_delay_ms, 0);
 
     let mut unsupported = StationJobs {
-        known: true,
+        known: Some(window_target()),
         ..StationJobs::default()
     };
     for _ in 0..8 {
@@ -635,7 +635,7 @@ fn issue_891_return_save_retry_keeps_raw_grants_and_updates_saved_and_draft_conf
 #[test]
 fn telegram_station_presence_blocks_local_polling_until_removed() {
     let mut jobs = StationJobs {
-        known: true,
+        known: Some(window_target()),
         ..StationJobs::default()
     };
     assert!(!jobs.holds_bot());
@@ -661,7 +661,7 @@ fn an_unfinished_install_without_a_bot_leaves_the_bot_to_the_terminal() {
     use moon_remote::station::InstallGap;
     use moon_remote::station::bot::BotState;
     let mut jobs = StationJobs {
-        known: true,
+        known: Some(window_target()),
         ..StationJobs::default()
     };
     assert!(!jobs.install_unfinished());
@@ -708,7 +708,7 @@ fn an_unfinished_install_is_still_read_again_on_the_tick() {
     };
     let now = 10_000_000;
     let mut jobs = StationJobs {
-        known: true,
+        known: Some(window_target()),
         bot: Some(BotState {
             stopped: true,
             install_gap: InstallGap {
@@ -755,7 +755,7 @@ fn an_unfinished_read_without_a_target_waits_its_interval() {
     use moon_remote::station::bot::BotState;
     let now = 10_000_000;
     let mut jobs = StationJobs {
-        known: true,
+        known: Some(window_target()),
         bot: Some(BotState {
             install_gap: InstallGap {
                 binary: true,
@@ -1451,4 +1451,17 @@ fn a_just_updated_terminal_requests_the_station_update_only_upwards() {
         !super::station_update_due(true, &off, own),
         "a station switched to button-only updates is not updated behind the user's back"
     );
+}
+
+#[test]
+fn a_failed_host_read_never_releases_the_bot_or_forgets_the_station() {
+    let mut jobs = super::StationJobs::default();
+    jobs.apply_target(Err(anyhow::anyhow!("busy")));
+    assert!(!jobs.allows_terminal_bot());
+    jobs.known = Some(window_target());
+    jobs.apply_target(Err(anyhow::anyhow!("busy")));
+    assert_eq!(jobs.known.as_ref().unwrap().addr(), window_target().addr());
+    assert!(!jobs.allows_terminal_bot());
+    jobs.apply_target(Ok(None));
+    assert!(jobs.allows_terminal_bot());
 }

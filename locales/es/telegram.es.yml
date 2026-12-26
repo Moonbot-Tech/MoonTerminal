@@ -1114,3 +1114,4 @@ telegram.mini_orders_old: "Órdenes de hace {age} — comprobaré antes de envia
 telegram.mini_cmd_cancel_order: "Cancelar orden"
 telegram.mini_cmd_move_order: "Mover orden"
 telegram.mini_cmd_below_minimum: "No enviado: el tamaño es menor que la orden mínima del mercado"
+telegram.server.records_unreadable: "No se puede leer la lista de servidores. Revisa hosts.toml e inténtalo de nuevo."

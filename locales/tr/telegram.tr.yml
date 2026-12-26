@@ -1114,3 +1114,4 @@ telegram.mini_orders_old: "Emirler {age} önce okundu — göndermeden önce kon
 telegram.mini_cmd_cancel_order: "Emri iptal et"
 telegram.mini_cmd_move_order: "Emri taşı"
 telegram.mini_cmd_below_minimum: "Gönderilmedi: büyüklük piyasanın minimum emrinin altında"
+telegram.server.records_unreadable: "Sunucu listesi okunamadı. hosts.toml dosyasını denetleyip yeniden deneyin."

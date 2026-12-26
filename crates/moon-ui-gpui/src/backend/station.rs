@@ -146,7 +146,9 @@ pub(crate) struct StationJobs {
     /// Last explicit MCP administration response; never inferred from Telegram availability.
     pub(crate) mcp: Option<moon_core::station_api::mcp::AdminState>,
     /// A configured station owns the terminal's only bot, even when its service is unreachable.
-    known: bool,
+    pub(crate) known: Option<moon_remote::ssh::Target>,
+    /// An unreadable list cannot release bot ownership or invite a new installation.
+    pub(crate) hosts_unreadable: bool,
     /// A probe's exact destination and key awaiting explicit UI confirmation.
     pub(crate) address_change: Option<moon_remote::station::access::AddressChange>,
     /// A new server's host key awaiting explicit UI confirmation before the install.
@@ -371,7 +373,7 @@ impl StationJobs {
     /// Back off failed reads, keeping answered unsupported stations disarmed until forgotten.
     fn reconnect_after_read(&mut self, now_ms: i64, answered: bool) {
         if self.window_reconciled
-            || !self.known
+            || self.known.is_none()
             || (answered && self.bot_error.is_none())
             || self.bot.as_ref().is_some_and(|bot| bot.tape.is_none())
         {
@@ -431,7 +433,7 @@ impl StationJobs {
     /// Keep host-file reads off ordinary coordination ticks until a reconnect is due.
     fn reconnect_due(&self, now_ms: i64) -> bool {
         !self.running
-            && self.known
+            && self.known.is_some()
             && !self.window_reconciled
             && self.reconnect_at.is_some_and(|deadline| now_ms >= deadline)
     }
@@ -484,22 +486,31 @@ impl StationJobs {
 
     /// Load station presence and durable ownership before saved Telegram can start transport.
     pub(crate) fn load() -> Self {
-        let known = known_target().is_some();
+        let mut jobs = Self::default();
+        jobs.refresh_target();
         match recovery::load(&moon_core::config::paths::station_handover_path()) {
-            Ok(pending) => Self {
-                known,
-                pending,
-                ..Self::default()
-            },
-            Err(_) => Self {
-                known,
-                journal_unreadable: true,
-                ..Self::default()
-            },
+            Ok(pending) => jobs.pending = pending,
+            Err(_) => jobs.journal_unreadable = true,
+        }
+        jobs
+    }
+
+    fn refresh_target(&mut self) {
+        self.apply_target(read_known_target(&moon_remote::hosts::Hosts::path()));
+    }
+
+    fn apply_target(&mut self, target: anyhow::Result<Option<moon_remote::ssh::Target>>) {
+        self.hosts_unreadable = target.is_err();
+        match target {
+            Ok(known) => {
+                KNOWN.store(known.is_some(), Ordering::Release);
+                self.known = known;
+            }
+            Err(error) => log::warn!("station: cannot read server records: {error:#}"),
         }
     }
 
-    /// An outstanding or unreadable journal forbids starting the saved local token.
+    /// A pending or unreadable handover retains the ownership decision.
     pub(crate) fn holds_bot(&self) -> bool {
         self.pending.is_some() || self.journal_unreadable
     }
@@ -507,7 +518,7 @@ impl StationJobs {
     /// Permit local transport only without a station that hosts the bot, and without an
     /// unresolved ownership journal.
     pub(crate) fn allows_terminal_bot(&self) -> bool {
-        !self.station_hosts_bot() && !self.holds_bot()
+        !self.hosts_unreadable && !self.station_hosts_bot() && !self.holds_bot()
     }
 
     /// The last read found the install on the known server unfinished — no station binary or no
@@ -524,7 +535,7 @@ impl StationJobs {
     /// which stays the terminal's.
     pub(crate) fn station_hosts_bot(&self) -> bool {
         let token_there = self.bot.as_ref().is_some_and(|bot| bot.has_token);
-        self.known && !(self.install_unfinished() && !token_there)
+        self.known.is_some() && !(self.install_unfinished() && !token_there)
     }
 
     /// Append a bounded progress line and advance the view cursor.
@@ -643,7 +654,7 @@ impl StationJobs {
     /// The server was forgotten: nothing learnt about it applies to the next one.
     fn clear_known(&mut self, outcome: Result<String, String>) {
         let st = self;
-        st.known = false;
+        st.known = None;
         st.address_change = None;
         st.install_probe = None;
         st.bot = None;
@@ -739,20 +750,24 @@ fn min_tail_job(
 
 /// The station's server this terminal set up, if any (`remote/hosts.toml`).
 pub(crate) fn known_target() -> Option<moon_remote::ssh::Target> {
-    let target = read_known_target();
-    KNOWN.store(target.is_some(), Ordering::Release);
-    target
+    read_known_target(&moon_remote::hosts::Hosts::path())
+        .ok()
+        .flatten()
 }
 
-/// Resolve the configured host for actions while refreshing the render cache at the caller.
-fn read_known_target() -> Option<moon_remote::ssh::Target> {
-    let hosts = moon_remote::hosts::Hosts::load(&moon_remote::hosts::Hosts::path()).ok()?;
-    let host = hosts.first_set_up()?;
-    let (name, port) = host.addr.rsplit_once(':')?;
-    Some(moon_remote::ssh::Target {
+fn read_known_target(path: &std::path::Path) -> anyhow::Result<Option<moon_remote::ssh::Target>> {
+    let hosts = moon_remote::hosts::Hosts::load(path)?;
+    let Some(host) = hosts.first_set_up() else {
+        return Ok(None);
+    };
+    let (name, port) = host
+        .addr
+        .rsplit_once(':')
+        .ok_or_else(|| anyhow::anyhow!("invalid station address"))?;
+    Ok(Some(moon_remote::ssh::Target {
         host: name.trim_matches(['[', ']']).to_owned(),
-        port: port.parse().ok()?,
-    })
+        port: port.parse()?,
+    }))
 }
 
 impl Backend {
@@ -938,6 +953,12 @@ impl Backend {
     /// Read the station's bot quietly, or reconcile an outstanding hand-over at its original
     /// destination. Ordinary reads preserve the outcome; recovery updates it. A running job waits.
     pub(crate) fn station_refresh_bot(&mut self, cx: &mut Context<Self>) {
+        if self.station.hosts_unreadable {
+            self.station.refresh_target();
+            self.station.finished = self.station.finished.wrapping_add(1);
+            self.resume_terminal_telegram();
+            cx.notify();
+        }
         if let Some((job, kind)) = self.station.bot_read(known_target()) {
             self.station_begin(job, false, kind, cx);
         }
@@ -988,7 +1009,7 @@ impl Backend {
     pub(crate) fn station_forgotten(&mut self, outcome: Result<String, String>) {
         self.station.clear_known(outcome);
         // Address changes use this path too; re-read instead of assuming the last station is gone.
-        self.station.known = known_target().is_some();
+        self.station.refresh_target();
         self.resume_terminal_telegram();
     }
 
@@ -1303,7 +1324,7 @@ impl Backend {
             }
             job::Event::Done(done) => done,
         };
-        self.station.known = known_target().is_some();
+        self.station.refresh_target();
         self.gate_terminal_telegram();
         let handing_over = std::mem::take(&mut self.station.handing_over);
         let kind = self.station.kind;

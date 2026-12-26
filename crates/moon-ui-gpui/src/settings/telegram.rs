@@ -123,7 +123,7 @@ pub(super) fn build(
         history_loading: false,
         history_failed: false,
         core: core_section::build(window, cx),
-        server: server_bot::build(window, cx, server_bot::known_server()),
+        server: server_bot::build(window, cx, backend.read(cx).station.known.clone()),
         menu: bot_menu::BotMenuEd::new(cx),
         message_layout: message_layout::MessageLayoutEd::default(),
     };
