@@ -479,52 +479,89 @@ step_service() {
     echo "rmem_max=$(cat /proc/sys/net/core/rmem_max)"
 }
 
-# harden: keys only, no root login. Our file sorts before cloud-init's 50-cloud-init.conf, and
-# sshd takes the first value it reads. Verified through `sshd -T`, rolled back on any doubt. The
-# hand-made reopener sorts before our file and would keep root open, so it is moved aside first.
-step_harden() {
-    sshd_includes_dropins ||
-        die "sshd_config does not include sshd_config.d"
+# Restore only what this attempt changed. The backup is outside sshd's *.conf glob.
+restore_dropin() {
+    case "${3:-}" in yes | no) ;; *) die "missing reopener state" ;; esac
+    case "${2:-}" in
+    created) rm -f "$1" ;;
+    replaced) mv -f "$1.moon-before" "$1" ;;
+    kept) ;;
+    *) die "unknown sshd drop-in state" ;;
+    esac
+    [ "$3" = no ] || password_dropin_back
+}
+
+undo_close() {
+    restore_dropin "$@"
+    sshd -t
+    reload_sshd
+    echo "sshd=reopened"
+}
+
+prepare_close() {
     password_dropin_settle
     moved=no
     if [ -f "$PASSWORD_DROPIN" ]; then
         password_dropin_aside
         moved=yes
     fi
-    if ! state=$(printf '%s\n' \
-        '# moon-station: keys only, no root. Sorted first so no later file can reopen it.' \
-        'PermitRootLogin no' \
-        'PasswordAuthentication no' \
-        'KbdInteractiveAuthentication no' | put_file "$SSHD_DROPIN" 644 root:root); then
-        password_dropin_back
-        die "could not write $SSHD_DROPIN"
-    fi
-    [ "$moved" = no ] || state=changed
-    if ! sshd -t; then
-        rm -f "$SSHD_DROPIN"
-        password_dropin_back
-        die "sshd rejected the configuration; removed it"
-    fi
-    effective=$(sshd_effective || true)
-    for want in 'permitrootlogin no' 'passwordauthentication no' 'kbdinteractiveauthentication no'; do
-        if ! printf '%s\n' "$effective" | grep -qx "$want"; then
-            rm -f "$SSHD_DROPIN"
-            password_dropin_back
-            reload_sshd
-            die "sshd still does not say \"$want\"; removed our file"
-        fi
-    done
-    reload_sshd
-    echo "sshd=$state"
 }
 
-# unharden: the rollback of harden, for when the new logins do not work.
+# Close both forms of password login and verify every setting, including the
+# station-specific root restriction. A repeat install can find an older file.
+close_sshd() {
+    file=$1
+    shift
+    dropin=created
+    if [ -f "$file" ]; then
+        if ! cp -p "$file" "$file.moon-before"; then
+            password_dropin_back
+            die "could not preserve $file"
+        fi
+        dropin=replaced
+    fi
+    if ! state=$(put_file "$file" 644 root:root); then
+        password_dropin_back
+        die "could not write $file"
+    fi
+    if [ "$state" = unchanged ]; then
+        dropin=kept
+        rm -f "$file.moon-before"
+    fi
+    if ! sshd -t; then
+        restore_dropin "$file" "$dropin" "$moved"
+        die "sshd rejected the configuration"
+    fi
+    effective=$(sshd_effective || true)
+    for want in 'passwordauthentication no' 'kbdinteractiveauthentication no' "$@"; do
+        if ! printf '%s\n' "$effective" | grep -qx "$want"; then
+            restore_dropin "$file" "$dropin" "$moved"
+            die "sshd still does not say \"$want\""
+        fi
+    done
+    if ! reload_sshd; then
+        restore_dropin "$file" "$dropin" "$moved"
+        die "sshd did not reload"
+    fi
+    [ "$moved" = no ] || state=changed
+    echo "sshd=$state"
+    echo "dropin=$dropin"
+    echo "moved=$moved"
+}
+
+step_harden() {
+    sshd_includes_dropins || die "sshd_config does not include sshd_config.d"
+    prepare_close
+    close_sshd "$SSHD_DROPIN" 'permitrootlogin no' <<'EOF'
+# moon-station: keys only, no root. Sorted first so no later file can reopen it.
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+EOF
+}
+
 step_unharden() {
-    rm -f "$SSHD_DROPIN"
-    password_dropin_back
-    sshd -t
-    reload_sshd
-    echo "sshd=reopened"
+    undo_close "$SSHD_DROPIN" "$@"
 }
 
 # authorize <login>; stdin: public key lines. Appends to that login's authorized_keys every key
@@ -579,13 +616,8 @@ step_authorize() {
 # `sshd=changed` when this step closed it. The hand-made reopener is moved aside on the way: moving
 # it is a change too, so a server it sat on is never reported as closed already.
 step_key_only() {
-    password_dropin_settle
-    moved=no
-    if [ -f "$PASSWORD_DROPIN" ]; then
-        password_dropin_aside
-        moved=yes
-    fi
-    # Asked first: a server closed in its main sshd_config needs no drop-in directory at all.
+    prepare_close
+    # A server closed in its main sshd_config needs no drop-in directory at all.
     if [ "$moved" = no ] && sshd_refuses_passwords; then
         echo "sshd=already"
         return 0
@@ -594,39 +626,15 @@ step_key_only() {
         password_dropin_back
         die "sshd_config does not include sshd_config.d"
     fi
-    if ! printf '%s\n' \
-        '# MoonBot core: key logins only. Sorted first so no later file can reopen it.' \
-        'PasswordAuthentication no' \
-        'KbdInteractiveAuthentication no' | put_file "$KEY_ONLY_DROPIN" 644 root:root >/dev/null; then
-        password_dropin_back
-        die "could not write $KEY_ONLY_DROPIN"
-    fi
-    if ! sshd -t; then
-        rm -f "$KEY_ONLY_DROPIN"
-        password_dropin_back
-        die "sshd rejected the configuration; removed it"
-    fi
-    if ! sshd_refuses_passwords; then
-        rm -f "$KEY_ONLY_DROPIN"
-        password_dropin_back
-        die "sshd would still take a password; removed our file"
-    fi
-    # A file left behind an sshd that never read it would make the next run say `already`.
-    if ! reload_sshd; then
-        rm -f "$KEY_ONLY_DROPIN"
-        password_dropin_back
-        die "sshd did not reload; removed our file"
-    fi
-    echo "sshd=changed"
+    close_sshd "$KEY_ONLY_DROPIN" <<'EOF'
+# MoonBot core: key logins only. Sorted first so no later file can reopen it.
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+EOF
 }
 
-# key-only-off: the rollback of key-only, for when the key login does not work afterwards.
 step_key_only_off() {
-    rm -f "$KEY_ONLY_DROPIN"
-    password_dropin_back
-    sshd -t
-    reload_sshd
-    echo "sshd=reopened"
+    undo_close "$KEY_ONLY_DROPIN" "$@"
 }
 
 valid_port() {
@@ -747,10 +755,10 @@ admin) step_admin "$@" ;;
 helper) step_helper "$@" ;;
 service) step_service ;;
 harden) step_harden ;;
-unharden) step_unharden ;;
+unharden) step_unharden "$@" ;;
 authorize) step_authorize "$@" ;;
 key-only) step_key_only ;;
-key-only-off) step_key_only_off ;;
+key-only-off) step_key_only_off "$@" ;;
 ufw-install) step_ufw_install ;;
 firewall) step_firewall "$@" ;;
 firewall-off) step_firewall_off "$@" ;;

@@ -63,7 +63,7 @@ pub fn close(
     }
     let undo = privilege.run(
         conn,
-        &script::bootstrap("key-only-off", &[]),
+        &script::undo_close("key-only-off", &out.stdout_text()),
         &[],
         STEP_TIMEOUT,
     );

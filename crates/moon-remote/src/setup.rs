@@ -293,7 +293,7 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
         if !changed {
             return Err(e);
         }
-        let undo = root(script::bootstrap("unharden", &[]), &[]);
+        let undo = root(script::undo_close("unharden", &out.stdout_text()), &[]);
         return Err(match undo {
             Ok(_) => e.context("closing the server failed; sshd is back as it was"),
             Err(undo) => e.context(format!(
