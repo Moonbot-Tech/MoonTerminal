@@ -394,8 +394,6 @@ impl ConnectWizardView {
         else {
             return;
         };
-        self.backend
-            .update(cx, |b, bcx| b.core_new_prepare_login(bcx));
         self.error = None;
         self.branch = Some(Branch::Login);
         // A host key ticked for another flow is never this login's confirmation.
@@ -414,15 +412,13 @@ impl ConnectWizardView {
         self.move_uid = None;
         self.move_at_server = false;
         if self.branch == Some(Branch::Attach) {
-            self.backend
-                .update(cx, |b, cx| b.core_new_prepare_login(cx));
             self.by_key.forget_attempt();
             self.branch = None;
             self.leave_login();
             cx.notify();
             return;
         }
-        if self.branch == Some(Branch::Move) {
+        if matches!(self.branch, Some(Branch::Move | Branch::Login)) {
             self.branch = None;
             self.leave_login();
             cx.notify();
@@ -460,7 +456,10 @@ impl ConnectWizardView {
                 self.error = None;
                 self.server.fingerprint_ok = false;
                 self.same_key_ok = None;
-                // The login-only branch shares this probe and installs nothing.
+                if matches!(self.branch, Some(Branch::Login | Branch::Attach)) {
+                    self.probe_login(target, cx);
+                    return;
+                }
                 let demo = self.demo && self.branch == Some(Branch::NewCore);
                 // The job speaks for the install from here on, the rail included: it carries the
                 // archive pick as it carries the demo tick.
@@ -636,12 +635,13 @@ impl ConnectWizardView {
     /// Close the wizard; an install that is over is forgotten with it.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ai_forget(cx);
-        if self
-            .backend
-            .read(cx)
-            .core_new
-            .as_ref()
-            .is_some_and(|job| job.phase.ended())
+        if !matches!(self.branch, Some(Branch::Login | Branch::Attach))
+            && self
+                .backend
+                .read(cx)
+                .core_new
+                .as_ref()
+                .is_some_and(|job| job.phase.ended())
         {
             self.backend.update(cx, |b, bcx| b.core_new_forget(bcx));
         }

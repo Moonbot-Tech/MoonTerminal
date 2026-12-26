@@ -198,7 +198,7 @@ impl NewJob {
     ///
     /// Returns:
     ///     The job. Its commands go nowhere.
-    #[cfg(uidoc)]
+    #[cfg(any(uidoc, test))]
     pub(crate) fn staged(
         phase: NewPhase,
         lines: Vec<String>,
@@ -361,13 +361,6 @@ impl Backend {
                 since: Instant::now(),
             };
             self.reconnect_request.push(uid);
-            cx.notify();
-        }
-    }
-
-    /// Reset a replaceable install probe or waiting job before the wizard switches to login-only.
-    pub(crate) fn core_new_prepare_login(&mut self, cx: &mut Context<Self>) {
-        if reset_core_new_for_login(&mut self.core_new) {
             cx.notify();
         }
     }
@@ -914,17 +907,6 @@ fn save_wizard_address(
         row.endpoint_override = address;
     }
     Ok(true)
-}
-
-/// Cancel a probe or non-busy install whose state must not leak into a login-only wizard.
-fn reset_core_new_for_login(job: &mut Option<NewJob>) -> bool {
-    let replace = job
-        .as_ref()
-        .is_some_and(|job| !job.phase.busy() || matches!(job.phase, NewPhase::Probing));
-    if replace {
-        *job = None;
-    }
-    replace
 }
 
 /// Why a provider login failed, in the user's words when the server refused the password.

@@ -96,8 +96,8 @@ impl Render for ConnectWizardView {
             Some(Branch::NewCore) => self.new_core_screen(window, cx),
             Some(Branch::ByKey) => self.by_key_screen(cx),
             Some(Branch::Move) => self.move_screen(cx),
-            Some(Branch::Attach) => self.attach_screen(window, cx),
-            Some(Branch::Login) => self.login_screen(window, cx),
+            Some(Branch::Attach) => self.attach_screen(cx),
+            Some(Branch::Login) => self.login_screen(cx),
         };
         let (steps, current) = self.rail(cx);
         let lines = match (screen.log, self.branch) {

@@ -23,15 +23,15 @@ pub(super) struct Instances {
 
 impl ConnectWizardView {
     /// Use the existing SSH form and host-key check, then offer only running services.
-    pub(super) fn attach_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Screen {
+    pub(super) fn attach_screen(&mut self, cx: &mut Context<Self>) -> Screen {
         if self.by_key.uid.is_some() {
             return self.by_key_screen(cx);
         }
         if self.login.running {
-            return self.login_screen(window, cx);
+            return self.login_screen(cx);
         }
         let Some(instances) = &self.attach else {
-            return self.login_screen(window, cx);
+            return self.login_screen(cx);
         };
         let mut screen = Screen::new(t!("connect_wizard.attach.pick")).left(self.back_button(cx));
         let dirs = instances.dirs.clone();
@@ -99,8 +99,6 @@ impl ConnectWizardView {
                     Ok(instances) => {
                         this.server.forget_secrets(window, cx);
                         this.attach = Some(instances);
-                        this.backend
-                            .update(cx, |b, cx| b.core_new_prepare_login(cx));
                     }
                     Err(error) => this.error = Some(error),
                 }

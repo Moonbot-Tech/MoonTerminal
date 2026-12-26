@@ -22,6 +22,7 @@ pub(super) type ProviderLogin = fn(&Target, &FirstAccess, &str) -> anyhow::Resul
 pub(super) struct LoginState {
     /// Identity of the current wizard flow; completions may mutate only this generation.
     pub(super) generation: u64,
+    review: Option<moon_remote::setup::HostKey>,
     /// Whether a confirmed login is running off the UI thread.
     pub(super) running: bool,
     /// Network seam; tests replace it with a success or refusal stub.
@@ -33,6 +34,7 @@ impl Default for LoginState {
     fn default() -> Self {
         Self {
             generation: 0,
+            review: None,
             running: false,
             call: provider_login,
         }
@@ -43,6 +45,7 @@ impl LoginState {
     /// Invalidate any running login before another branch or host reuses the wizard.
     pub(super) fn restart_flow(&mut self) {
         self.generation = self.generation.wrapping_add(1);
+        self.review = None;
         self.running = false;
     }
 
@@ -76,7 +79,7 @@ fn complete_provider_login(
 
 impl ConnectWizardView {
     /// Show the server form, the existing host-key probe/review, or the running login state.
-    pub(super) fn login_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Screen {
+    pub(super) fn login_screen(&mut self, cx: &mut Context<Self>) -> Screen {
         if self.login.running {
             return Screen::new(t!("connect_wizard.server.title")).child(
                 h_flex()
@@ -86,17 +89,44 @@ impl ConnectWizardView {
                     .child(t!("connect_wizard.server.checking").to_string()),
             );
         }
-        match self.job_phase(cx) {
-            Some(crate::backend::core_new::NewPhase::Probing)
-            | Some(crate::backend::core_new::NewPhase::Review { .. })
-            | Some(crate::backend::core_new::NewPhase::Failed { .. }) => {
-                self.new_core_screen(window, cx)
-            }
-            _ => self.login_form(cx),
+        if let Some(key) = self.login.review.clone() {
+            self.review_screen(key.target, key.fingerprint, cx)
+        } else {
+            self.login_form(cx)
         }
     }
 
-    /// Build the reduced server form whose only remote operation is the shared host-key probe.
+    /// Login and attach are window-local. Neither may replace an installation
+    /// waiting for exchange keys, even when this probe completes late.
+    pub(super) fn probe_login(&mut self, target: Target, cx: &mut Context<Self>) {
+        self.login.restart_flow();
+        self.login.running = true;
+        let generation = self.login.generation;
+        cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_spawn(async move { moon_remote::setup::probe_host_key(target) })
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                if !this.login.completion_current(generation) {
+                    return;
+                }
+                this.login.running = false;
+                match result {
+                    Ok(key) => this.login.review = Some(key),
+                    Err(error) => {
+                        this.error = Some(
+                            t!("connect_wizard.probe_failed", reason = format!("{error:#}"))
+                                .to_string(),
+                        )
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn login_form(&mut self, cx: &mut Context<Self>) -> Screen {
         let form = self.server.render(
             |this: &mut Self, on, _| this.server.by_key = on,

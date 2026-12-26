@@ -183,7 +183,7 @@ impl ConnectWizardView {
     }
 
     /// The server's host key, confirmed before the login goes to it.
-    fn review_screen(
+    pub(super) fn review_screen(
         &mut self,
         target: moon_remote::ssh::Target,
         fingerprint: String,

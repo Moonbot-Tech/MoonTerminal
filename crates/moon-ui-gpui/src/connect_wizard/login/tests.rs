@@ -162,3 +162,49 @@ fn reused_login_flow_rejects_the_previous_completion() {
     assert!(!stored);
     assert!(!state.running);
 }
+
+#[test]
+fn logging_into_another_server_preserves_the_waiting_installation() {
+    use super::ConnectWizardView;
+    use crate::backend::core_new::{NewJob, NewPhase};
+    use crate::test_support::fixtures;
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::logging_into_another_server_preserves_the_waiting_installation"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let _locale = crate::test_locale::force("en");
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend_with_cores(1, cx));
+                let handle = app.open_window(gpui::size(px(900.), px(600.)), |window, cx| {
+                    backend.update(cx, |b, _| {
+                        b.core_new = Some(NewJob::staged(
+                            NewPhase::Keys,
+                            vec![],
+                            vec![],
+                            "192.0.2.1".into(),
+                        ));
+                        b.connect_login_request = Some("192.0.2.2".into());
+                    });
+                    let mut view = ConnectWizardView::new(backend.clone(), window, cx);
+                    view.take_login_request(window, cx);
+                    assert!(view.server.login_only);
+                    view.back_to_start(cx);
+                    let waiting = backend.read(cx).core_new.as_ref().unwrap();
+                    assert!(matches!(waiting.phase, NewPhase::Keys));
+                    assert_eq!(waiting.public_ip, "192.0.2.1");
+                    view
+                });
+                app.run_until_parked();
+                app.update(|cx| {
+                    handle
+                        .update(cx, |_, window, _| window.remove_window())
+                        .unwrap()
+                });
+            });
+        },
+    );
+}
