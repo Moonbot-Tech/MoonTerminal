@@ -242,9 +242,7 @@ impl Backend {
                     .map(|data| (s.feed.orders, data))
             });
         let rows = current.and_then(|(enabled, data)| {
-            (enabled
-                && data.status == moon_core::feed::ConnStatus::Ready
-                && data.orders_table_rev != 0)
+            (enabled && data.status == moon_core::feed::ConnStatus::Ready && data.orders_confirmed)
                 .then_some(data.orders.as_slice())
         });
         let cancel =

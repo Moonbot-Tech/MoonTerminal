@@ -100,6 +100,26 @@ fn a_ready_status_erases_the_failure_that_preceded_it() {
 }
 
 #[test]
+fn only_a_snapshot_confirms_the_current_order_table() {
+    let mut core = CoreData::new();
+    core.apply(FeedMsg::Status(ConnStatus::Ready));
+    for boundary in [
+        FeedMsg::Status(ConnStatus::Stage("reconnecting".into())),
+        FeedMsg::CoreProcessRestarted,
+    ] {
+        core.apply(FeedMsg::Orders(Vec::new().into()));
+        assert!(!core.orders_confirmed);
+        core.apply(FeedMsg::OrdersConfirmed);
+        assert!(core.orders_confirmed);
+        let rev = core.orders_table_rev;
+        core.apply(boundary);
+        core.apply(FeedMsg::Status(ConnStatus::Ready));
+        assert!(!core.orders_confirmed);
+        assert_eq!(core.orders_table_rev, rev);
+    }
+}
+
+#[test]
 fn report_catch_up_requires_completion_on_the_current_connection() {
     let mut core = CoreData::new();
     core.apply(FeedMsg::Status(ConnStatus::Ready));

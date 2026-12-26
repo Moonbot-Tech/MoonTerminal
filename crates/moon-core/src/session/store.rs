@@ -515,6 +515,8 @@ pub struct CoreData {
     news_seen_at: HashMap<String, i64>,
     /// Advances for every new combined order-row batch and gates the Orders table.
     pub orders_table_rev: u64,
+    /// Have we received an actual snapshot, including an empty one, on this connection?
+    pub orders_confirmed: bool,
     /// The core's round-trip commission in percent, kept from the last order batch that showed
     /// one: the order-line captions subtract it the way Moonbot's chart does.
     pub round_trip_fee_pct: Option<f64>,
@@ -899,6 +901,7 @@ impl CoreData {
             news: NewsSnapshot::default(),
             news_seen_at: HashMap::new(),
             orders_table_rev: 0,
+            orders_confirmed: false,
             round_trip_fee_pct: None,
             order_lines_rev: 0,
             order_lines_rev_ms: 0,
@@ -1479,6 +1482,7 @@ impl CoreData {
                 // marker is documented on `assets_stale` — including what it does NOT prove. The
                 // same asymmetric latch covers the core-config and client-settings projections.
                 if !matches!(s, ConnStatus::Ready) {
+                    self.orders_confirmed = false;
                     self.assets_stale = true;
                     self.core_config_stale = true;
                     self.client_settings_stale = true;
@@ -1563,6 +1567,7 @@ impl CoreData {
                     }
                 }
             }
+            FeedMsg::OrdersConfirmed => self.orders_confirmed = true,
             FeedMsg::Orders(mut payload) => {
                 // Observe and correct clock skew, then update the retained line store (traces,
                 // nodes, and closures) from the corrected batch before moving it into the table
@@ -1883,6 +1888,7 @@ impl CoreData {
             }
             FeedMsg::RunStateForgotten | FeedMsg::CoreProcessRestarted => {
                 if matches!(msg, FeedMsg::CoreProcessRestarted) {
+                    self.orders_confirmed = false;
                     self.report_caught_up = false;
                     self.operation_incarnation = NEXT_INCARNATION.fetch_add(1, Ordering::Relaxed);
                 }

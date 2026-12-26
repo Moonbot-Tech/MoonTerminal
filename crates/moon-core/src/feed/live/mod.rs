@@ -408,6 +408,8 @@ pub(super) fn run(
     // `idle_since`, not `new`: the table starts life up to date, and arming the cooldown here
     // keeps the first publication of a connection where it has always been rather than one
     // interval earlier.
+    // A settings change can publish a table before the new connection supplies any orders.
+    let mut order_snapshot_pending = false;
     let mut orders_table = CoalescedDeadline::idle_since(ORDERS_TABLE_PERIOD, Instant::now());
     let mut orders_lines = CoalescedDeadline::new(ORDER_LINES_PERIOD);
     let mut pending_turns = pending_turns::PendingTurns::default();
@@ -702,6 +704,9 @@ pub(super) fn run(
                     if tx.send(FeedMsg::Orders(rows)).is_err() {
                         break;
                     }
+                    if std::mem::take(&mut order_snapshot_pending) {
+                        let _ = tx.send(FeedMsg::OrdersConfirmed);
+                    }
                 } else {
                     // The consumer has not taken this core's previous batch. Owe the table past
                     // its cooldown, as this snapshot was: it goes out when that batch is taken.
@@ -934,6 +939,9 @@ pub(super) fn run(
                     | LifecycleEvent::Disconnected
             ) {
                 selection_guard.connection_changed();
+                if !matches!(&ev, LifecycleEvent::MarketChanged { .. }) {
+                    order_snapshot_pending = false;
+                }
                 report_tickets.connection_changed();
                 boundary_pass = true;
             }
@@ -1556,6 +1564,10 @@ pub(super) fn run(
                     )
                 )
             });
+        order_snapshot_pending |= !unproven_pass
+            && events
+                .iter()
+                .any(|ev| matches!(ev, Event::Order(OrderEvent::Snapshot)));
         let has_orders_table_event = settings_moved_stops
             || events.iter().any(|ev| {
                 matches!(
@@ -3311,6 +3323,11 @@ pub(super) fn run(
                         }
                         if tx.send(publish.message(rows)).is_err() {
                             break;
+                        }
+                        if publish == OrdersPublish::Table
+                            && std::mem::take(&mut order_snapshot_pending)
+                        {
+                            let _ = tx.send(FeedMsg::OrdersConfirmed);
                         }
                     }
                     // Retain both debts while preventing a zero-wait loop at client teardown.
