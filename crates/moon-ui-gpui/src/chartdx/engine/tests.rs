@@ -494,14 +494,14 @@ fn order_probe_ignores_hidden_inactive_and_historical_panes() {
         engine.data.borrow().render.borrow_mut().panes.push(pane);
     }
     engine.set_scene_visible(true);
-    assert!(chart.order_render_probe(7, "TEST").is_none());
+    assert!(chart.order_render_probe(7, "TEST", 42).is_none());
     engine.data.borrow().render.borrow_mut().panes[0].active = true;
-    assert!(chart.order_render_probe(7, "TEST").is_some());
-    assert!(chart.order_render_probe(8, "TEST").is_none());
-    assert!(chart.order_render_probe(7, "OTHER").is_none());
+    assert!(chart.order_render_probe(7, "TEST", 42).is_some());
+    assert!(chart.order_render_probe(8, "TEST", 42).is_none());
+    assert!(chart.order_render_probe(7, "OTHER", 42).is_none());
     engine.set_scene_visible(false);
-    assert!(chart.order_render_probe(7, "TEST").is_none());
+    assert!(chart.order_render_probe(7, "TEST", 42).is_none());
     engine.set_scene_visible(true);
     engine.set_historical(true);
-    assert!(chart.order_render_probe(7, "TEST").is_none());
+    assert!(chart.order_render_probe(7, "TEST", 42).is_none());
 }

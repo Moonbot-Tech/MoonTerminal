@@ -2130,6 +2130,8 @@ fn coalesced_turns_preserve_every_line_reprice_for_both_publications() {
             FeedMsg::OrderLines(payload)
         });
         assert_eq!(prices(&core), prices(&sequential));
+        assert_eq!(core.order_lines.rev, sequential.order_lines.rev);
+        assert!(core.order_lines.rev > core.order_lines_rev);
     }
 }
 

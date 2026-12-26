@@ -174,8 +174,8 @@ impl Runtime {
             && chart.is_scene_visible()
             && match self.config.script {
                 config::Script::ChartSmoke => true,
-                config::Script::OrderCancelLag { core, .. } => chart
-                    .order_render_probe(core, self.config.market.trim())
+                config::Script::OrderCancelLag { core, uid } => chart
+                    .order_render_probe(core, self.config.market.trim(), uid)
                     .is_some(),
             }
             && self.probe.as_ref().is_none_or(|(_, owner)| owner == &chart)

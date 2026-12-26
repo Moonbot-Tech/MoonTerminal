@@ -666,7 +666,9 @@ impl ChartDataState {
                     pr.last_order_strategies_rev = core_st.strategies_rev;
                     pr.last_order_schema_rev = core_st.schema_rev;
                     pr.last_order_lines_sync_ms = now;
-                    pr.pending_order_gpu_rev = Some(order_lines_rev);
+                    // A single publication can advance the underlying store several times.
+                    // A closed order is stamped with that store revision, not the cache key.
+                    pr.pending_order_gpu_rev = Some(order_lines.rev);
                     pr.last_order_highlight_uid = highlight_uid;
                     pr.last_order_drag_preview = drag_preview_sig;
                     pr.last_figures_sig = figures_sig;

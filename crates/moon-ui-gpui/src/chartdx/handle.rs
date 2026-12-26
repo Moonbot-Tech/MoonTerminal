@@ -9,6 +9,7 @@ pub struct ChartDataHandle {
 
 #[derive(Clone, Copy, Debug)]
 pub struct OrderRenderProbe {
+    pub has_order: bool,
     pub order_lines_rev: u64,
     pub order_lines_sync_ms: f64,
     pub gpu_rev: u64,
@@ -235,6 +236,7 @@ impl ChartDataHandle {
         &self,
         core: CoreId,
         market: &str,
+        uid: u64,
     ) -> Option<crate::chartdx::OrderRenderProbe> {
         let inner = self.inner.upgrade()?;
         let data = inner.borrow();
@@ -247,6 +249,7 @@ impl ChartDataHandle {
             .iter()
             .find(|pane| pane.active && pane.core == Some(core) && pane.market == market)
             .map(|pane| OrderRenderProbe {
+                has_order: pane.order_labels.iter().any(|label| label.uid == uid),
                 order_lines_rev: pane.last_order_lines_rev,
                 order_lines_sync_ms: pane.last_order_lines_sync_ms,
                 gpu_rev: pane.last_order_gpu_rev,

@@ -38,3 +38,33 @@ fn changing_main_stops_the_test() {
     assert!(!same_main(Some((7, "Y".into())), 7, "X"));
     assert!(!same_main(None, 7, "X"));
 }
+
+#[test]
+fn an_unpainted_or_older_frame_cannot_confirm_cancellation() {
+    use super::{display_delay, shows_buy};
+    let mut probe = crate::chartdx::OrderRenderProbe {
+        has_order: true,
+        order_lines_rev: 1,
+        order_lines_sync_ms: 110.0,
+        gpu_rev: u64::MAX,
+        gpu_ms: 120.0,
+        present_rev: u64::MAX,
+        present_ms: 130.0,
+    };
+    assert_eq!(display_delay(&probe, 2, 100.0), None);
+    assert!(!shows_buy(&probe, 1, 2));
+    probe.gpu_rev = 3;
+    assert_eq!(display_delay(&probe, 2, 100.0), None);
+    probe.present_rev = 1;
+    assert_eq!(display_delay(&probe, 2, 100.0), None);
+    probe.present_rev = 2;
+    assert_eq!(display_delay(&probe, 2, 120.0), Some((10.0, false)));
+    assert!(!shows_buy(&probe, 1, 3));
+    probe.present_rev = 3;
+    assert!(shows_buy(&probe, 1, 3));
+    probe.has_order = false;
+    assert!(!shows_buy(&probe, 1, 3));
+    probe.present_ms = 200.0;
+    assert_eq!(display_delay(&probe, 2, 120.0), Some((80.0, true)));
+    assert_eq!(display_delay(&probe, 2, 210.0), None);
+}

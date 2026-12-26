@@ -49,6 +49,34 @@ fn same_main(target: Option<(u64, String)>, core: u64, market: &str) -> bool {
     target.is_some_and(|(id, name)| id == core && name == market)
 }
 
+/// Do not time the removal of an entry Main has not shown yet.
+fn shows_buy(probe: &crate::chartdx::OrderRenderProbe, cache: u64, store: u64) -> bool {
+    probe.has_order
+        && cache != u64::MAX
+        && store != u64::MAX
+        && probe.gpu_ms >= probe.order_lines_sync_ms
+        && probe.present_ms > 0.0
+        && probe.order_lines_rev == cache
+        && probe.gpu_rev == store
+        && probe.present_rev == store
+}
+
+/// The first sampled frame may already include a later turn. A reset pane starts
+/// at MAX and an old frame on a reused pane predates this cancellation.
+fn display_delay(
+    probe: &crate::chartdx::OrderRenderProbe,
+    closed_rev: u64,
+    closed_ms: f64,
+) -> Option<(f64, bool)> {
+    let ready = (closed_rev..u64::MAX).contains(&probe.gpu_rev)
+        && (closed_rev..u64::MAX).contains(&probe.present_rev)
+        && probe.present_ms >= closed_ms;
+    ready.then_some((
+        probe.present_ms - closed_ms,
+        probe.present_rev != closed_rev,
+    ))
+}
+
 /// Stage `order_cancel_lag`.
 pub(in crate::firetest) fn run(
     runtime: &mut Runtime,
@@ -88,7 +116,7 @@ impl Runtime {
         let probe = self
             .probe
             .as_ref()
-            .and_then(|(_, chart)| chart.order_render_probe(core, market))
+            .and_then(|(_, chart)| chart.order_render_probe(core, market, uid))
             .ok_or("order_cancel_lag: the test chart is no longer visible. Check open orders.")?;
         let Some(run) = &self.order_cancel else {
             let Some(order) = test_buy(&data.orders, uid, market)? else {
@@ -98,11 +126,15 @@ impl Runtime {
             if !data
                 .order_lines
                 .order_state(uid)
-                .is_some_and(|state| state.active)
+                .is_some_and(|state| state.active && state.fill_pct <= 0.0)
             {
                 return Err(format!(
                     "order_cancel_lag: uid={uid} has no active chart line. Check open orders."
                 ));
+            }
+            if !shows_buy(&probe, data.order_lines_rev, data.order_lines.rev) {
+                self.wait_log("order_cancel_lag waiting for the open BUY to be drawn");
+                return Ok(false);
             }
             let submitted_ms = now_unix_ms_i64();
             if let Err(error) = backend.session.cancel_order(core, order) {
@@ -128,19 +160,26 @@ impl Runtime {
                 state.closed_reason
             ));
         }
-        if probe.gpu_rev != closed_rev || probe.present_rev != closed_rev {
+        let Some((display_lag_ms, upper_bound)) = display_delay(&probe, closed_rev, closed_ms)
+        else {
             self.wait_log("order_cancel_lag waiting for a frame with the cancelled order");
             return Ok(false);
-        }
-        let display_lag_ms = (probe.present_ms - closed_ms).max(0.0);
-        let sync_to_gpu_ms = (probe.gpu_ms - probe.order_lines_sync_ms).max(0.0);
-        let gpu_to_present_ms = (probe.present_ms - probe.gpu_ms).max(0.0);
+        };
         let cancel_to_visible_ms = (probe.present_ms - run.submitted_ms as f64).max(0.0);
         firetest_info(&format!(
-            "[firetest] order_cancel_lag result uid={uid} core={core} market={market} closed_order_lines_rev={closed_rev} probe_order_lines_rev={} display_lag_ms={display_lag_ms:.1} sync_to_gpu_ms={sync_to_gpu_ms:.1} gpu_to_present_ms={gpu_to_present_ms:.1} cancel_to_visible_ms={cancel_to_visible_ms:.1}",
-            probe.order_lines_rev
+            "[firetest] order_cancel_lag result uid={uid} core={core} market={market} closed_order_lines_rev={closed_rev} probe_cache_rev={} present_rev={} upper_bound={upper_bound} display_lag_ms={display_lag_ms:.1} cancel_to_visible_ms={cancel_to_visible_ms:.1}",
+            probe.order_lines_rev, probe.present_rev
         ));
         if display_lag_ms > self.config.order_cancel_max_display_lag_ms {
+            if upper_bound {
+                // Another revision reached the screen before the sample. Its time
+                // cannot prove that the first frame missed the budget.
+                self.finish();
+                firetest_info(
+                    "[firetest] result=INCONCLUSIVE order_cancel_lag only a later frame was sampled",
+                );
+                std::process::exit(3);
+            }
             return Err(format!(
                 "order_cancel_lag display_lag_ms {display_lag_ms:.1} > {:.1}",
                 self.config.order_cancel_max_display_lag_ms
