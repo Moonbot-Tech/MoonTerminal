@@ -242,10 +242,6 @@ pub(crate) fn telegram_labels(host: crate::HostKind) -> std::collections::BTreeM
         let path = format!("telegram.{key}");
         labels.insert((*key).to_string(), t!(&path).to_string());
     }
-    for (kind, panel_key) in moon_core::feed::fault_keys::FAULT_KIND_SHORT_KEYS {
-        let path = (*panel_key).to_string();
-        labels.insert(format!("mini_fault_{kind}"), t!(&path).to_string());
-    }
     if host == crate::HostKind::Station {
         for key in STATION_WORDED {
             let path = format!("telegram.{key}_station");
@@ -425,7 +421,6 @@ const MINI_LABEL_KEYS: &[&str] = &[
     "mini_cpu",
     "mini_unit_ms",
     "mini_unit_pct",
-    "mini_fault",
     "mini_balance_stale",
     "mini_balance_awaiting",
     "mini_balance_unpriced",

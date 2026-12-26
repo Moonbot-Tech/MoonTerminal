@@ -590,6 +590,13 @@ pub(super) fn core_list_version(core: &CoreData) -> Option<String> {
         .map(|v| fmt::core_build_named(v, core.server_version_suffix.as_deref()))
 }
 
+/// Without a recorded fault the page shows the connection state, including startup progress.
+pub(super) fn core_list_fault(core: &CoreData) -> Option<String> {
+    let fault = core.fault.as_ref()?;
+    let verdict = moon_core::feed::diagnose(&core.status, Some(fault), &core.startup)?;
+    Some(crate::t!(fault_keys::failure_short_key(&verdict.class)).to_string())
+}
+
 /// Core status and balances in canonical order. Only the owner follows pending cancellations.
 ///
 /// The grand total and each exchange section use [`aggregate_account_figures`] over those same
@@ -619,7 +626,7 @@ pub(super) fn mini_cores(host: &dyn TgHost, chat_id: i64) -> Result<CoresDto, Mi
                 (
                     core.status.clone(),
                     core.sys,
-                    core.fault.clone(),
+                    core_list_fault(core),
                     reading,
                     coins,
                 )
@@ -645,9 +652,7 @@ pub(super) fn mini_cores(host: &dyn TgHost, chat_id: i64) -> Result<CoresDto, Mi
             exch_ping_ms: sys.order_api_latency_ms.map(u32::from),
             cpu_proc: sys.process_cpu_percent.map(f32::from),
             cpu_sys: sys.system_cpu_percent.map(f32::from),
-            fault: fault
-                .as_ref()
-                .map(|fault| fault_keys::fault_kind(&fault.kind).to_string()),
+            fault,
             trading: run.trading,
             auto_detect: run.auto_detect,
             // A filled long is also a buy. Count only the phases the command targets.

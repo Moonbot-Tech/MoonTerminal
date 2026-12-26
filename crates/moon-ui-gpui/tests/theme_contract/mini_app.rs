@@ -74,7 +74,7 @@ fn read_mini_app_css() -> String {
 
 /// Quoted `mini_*` keys in the page's modules that are whole label names.
 ///
-/// A prefix such as `mini_fault_` is concatenated with a runtime kind and is not
+/// A prefix such as `mini_core_` is concatenated with a runtime state and is not
 /// itself a key. The shell keys are included: the page calls `tr` on them even
 /// though they are inserted beside `MINI_LABEL_KEYS`.
 fn page_label_keys(js: &str) -> BTreeSet<String> {

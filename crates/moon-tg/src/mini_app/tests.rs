@@ -1614,6 +1614,37 @@ use super::dto::{
 use super::reads::coin_rows;
 use super::{by_section, natural_cmp, scope_targets};
 
+#[test]
+fn core_list_distinguishes_silence_from_unrecognized_packets() {
+    use super::reads::core_list_fault;
+    use moon_core::feed::{ConnFault, ConnFaultKind, ConnStatus};
+    let _locale = crate::test_locale::force("en");
+    let mut core = moon_core::session::store::CoreData::new();
+    core.status = ConnStatus::Connecting;
+    assert_eq!(core_list_fault(&core), None);
+    core.status = ConnStatus::Failed("timeout".into());
+    core.fault = Some(ConnFault {
+        kind: ConnFaultKind::ConnectTimedOut { timeout_ms: 500 },
+        identity: Default::default(),
+        startup: Default::default(),
+    });
+    assert_eq!(
+        core_list_fault(&core),
+        Some(crate::t!("core_status.fault.short.no_response").to_string())
+    );
+    core.fault
+        .as_mut()
+        .unwrap()
+        .startup
+        .current_port_received_packets = 2;
+    assert_eq!(
+        core_list_fault(&core),
+        Some(crate::t!("core_status.fault.short.unparsed").to_string())
+    );
+    core.status = ConnStatus::Ready;
+    assert_eq!(core_list_fault(&core), None);
+}
+
 /// The core list prints a named build as `7.71 R3`. `mini_cores` fills that cell through
 /// [`super::reads::core_list_version`].
 #[test]
