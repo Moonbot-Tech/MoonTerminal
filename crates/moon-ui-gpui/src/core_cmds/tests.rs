@@ -211,6 +211,27 @@ fn whitespace_port_submits_the_validated_address(cx: &mut gpui::TestAppContext) 
     });
 }
 
+#[test]
+fn only_changing_command_clocks_need_a_pulse() {
+    use super::view::shows_clock;
+    let mut facts = super::pages::tests::facts();
+    let now = std::time::Instant::now();
+    facts.checked_at = Some(now);
+    assert!(shows_clock(Cmd::Status, &facts));
+    for cmd in [Cmd::Status, Cmd::RetryLogin, Cmd::Log, Cmd::Stop] {
+        facts.phases.insert(
+            cmd,
+            CmdPhase::Running {
+                since: now,
+                seen: None,
+            },
+        );
+        assert_eq!(shows_clock(cmd, &facts), cmd == Cmd::RetryLogin);
+    }
+    facts.phases.insert(Cmd::RetryLogin, CmdPhase::Done);
+    assert!(!shows_clock(Cmd::RetryLogin, &facts));
+}
+
 /// Recreating the window must not replace the completed retry's duration with an unknown value.
 #[gpui::test]
 fn retry_state_uses_its_completed_phase_duration(cx: &mut gpui::TestAppContext) {

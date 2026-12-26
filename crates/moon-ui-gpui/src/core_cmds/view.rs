@@ -33,7 +33,6 @@ pub(super) struct CoreCmdsView {
     pub(super) confirm: Option<Confirm>,
     pub(super) picker: Entity<MoonSelectState<Cmd>>,
     pub(super) log_picker: Entity<MoonSelectState<LogLines>>,
-    pub(super) elapsed: Option<std::time::Duration>,
     pub(super) service_attempt: Option<Cmd>,
     pub(super) exchange_handled: Option<u64>,
     pub(super) subscriptions: Vec<Subscription>,
@@ -69,6 +68,19 @@ impl CoreCmdsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::pulse::arm_every(std::time::Duration::from_secs(1), cx, |this, cx| {
+            if let Some(backend) = &this.backend
+                && backend
+                    .read(cx)
+                    .core_cmds
+                    .facts
+                    .get(&this.uid)
+                    .is_some_and(|facts| shows_clock(this.cmd, facts))
+            {
+                cx.notify();
+            }
+            true
+        });
         let mut view = Self::controls(uid, cmd, window, cx);
         view.subscriptions.push(cx.observe(&backend, |this, _, cx| {
             this.follow_exchange_switch(cx);
@@ -154,7 +166,6 @@ impl CoreCmdsView {
             confirm: None,
             picker,
             log_picker,
-            elapsed: None,
             service_attempt: None,
             exchange_handled: None,
             subscriptions,
@@ -214,7 +225,6 @@ impl CoreCmdsView {
         }
         if self.cmd != cmd {
             self.clear_keys(window, cx);
-            self.elapsed = None;
         }
         self.cmd = cmd;
         if matches!(cmd, Cmd::Start | Cmd::Stop | Cmd::Restart) {
@@ -598,8 +608,8 @@ impl CoreCmdsView {
             .unwrap_or((version, latest));
         let elapsed = match facts.phases.get(&self.cmd) {
             Some(CmdPhase::Running { since, .. }) => Some(since.elapsed()),
-            _ if self.cmd == Cmd::RetryLogin => facts.retry_elapsed.or(self.elapsed),
-            _ => self.elapsed,
+            _ if self.cmd == Cmd::RetryLogin => facts.retry_elapsed,
+            _ => None,
         };
         let elapsed = elapsed
             .map(|d| format!("{}:{:02}", d.as_secs() / 60, d.as_secs() % 60))
@@ -1239,8 +1249,21 @@ fn snapshot(facts: &CoreFacts, cmd: Cmd) -> CoreFacts {
     }
 }
 
+/// Only these two pages display time that changes without a backend event.
+pub(super) fn shows_clock(cmd: Cmd, facts: &CoreFacts) -> bool {
+    let phase = facts.phases.get(&cmd);
+    match cmd {
+        Cmd::RetryLogin => matches!(phase, Some(CmdPhase::Running { .. })),
+        Cmd::Status => {
+            facts.status.is_some()
+                && facts.checked_at.is_some()
+                && !matches!(phase, Some(CmdPhase::Running { .. } | CmdPhase::Failed(_)))
+        }
+        _ => false,
+    }
+}
+
 impl Render for CoreCmdsView {
-    /// Running commands request a frame so their elapsed clock advances while facts are unchanged.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let backend = self.backend.clone();
         let fallback = empty_facts();
@@ -1277,10 +1300,6 @@ impl Render for CoreCmdsView {
             });
             set_key_placeholders(&self.key_input, &self.secret_input, window, cx);
             self.nav_signature = Some(signature);
-        }
-        if let Some(CmdPhase::Running { since, .. }) = facts.phases.get(&self.cmd) {
-            self.elapsed = Some(since.elapsed());
-            window.request_animation_frame();
         }
         self.frame(facts, window, cx)
     }
