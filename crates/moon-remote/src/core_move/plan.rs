@@ -78,7 +78,11 @@ pub struct Plan {
 
 impl Plan {
     /// Gather everything the move takes; see the module docs. `say` hears the progress.
-    pub fn build(request: &Request, say: &mut dyn FnMut(MoveStep)) -> anyhow::Result<Plan> {
+    pub fn build(
+        request: &Request,
+        say: &mut dyn FnMut(MoveStep),
+        cancelled: &dyn Fn() -> bool,
+    ) -> anyhow::Result<Plan> {
         let core = matches!(request.key, KeySource::Core(_));
         anyhow::ensure!(
             request.zip.is_some() || core,
@@ -168,11 +172,13 @@ impl Plan {
                 let (packet, host, port) = old.as_ref().ok_or_else(|| {
                     anyhow::anyhow!("the core's key names no address: give its address")
                 })?;
-                let taken =
-                    snapshot::download(config(packet, host, *port)?, CORE_TIMEOUT, &mut |bytes| {
-                        say(MoveStep::SnapshotReceiving { bytes })
-                    })
-                    .with_context(|| format!("take the settings snapshot from {host}:{port}"))?;
+                let taken = snapshot::download(
+                    config(packet, host, *port)?,
+                    CORE_TIMEOUT,
+                    &mut |bytes| say(MoveStep::SnapshotReceiving { bytes }),
+                    cancelled,
+                )
+                .with_context(|| format!("take the settings snapshot from {host}:{port}"))?;
                 say(MoveStep::SnapshotTaken {
                     bytes: taken.bytes.len(),
                     exchange: taken.exchange.clone(),
@@ -269,10 +275,14 @@ impl Plan {
 
     /// An earlier snapshot is never evidence that this request reached
     /// the source. Without contact, defer to a service check or the owner.
-    pub fn stop_old(&self, say: &mut dyn FnMut(MoveStep)) -> anyhow::Result<StopAnswer> {
+    pub fn stop_old(
+        &self,
+        say: &mut dyn FnMut(MoveStep),
+        cancelled: &dyn Fn() -> bool,
+    ) -> anyhow::Result<StopAnswer> {
         let (packet, host, port) = self.old.as_ref().context("unknown source address")?;
         say(MoveStep::StopRequested);
-        let answer = old_core::request_stop(config(packet, host, *port)?, CORE_TIMEOUT)
+        let answer = old_core::request_stop(config(packet, host, *port)?, CORE_TIMEOUT, cancelled)
             .with_context(|| format!("stop the old core at {host}:{port}"))?;
         match answer {
             StopAnswer::Refused { open_deals } => say(MoveStep::OldRefused { open_deals }),

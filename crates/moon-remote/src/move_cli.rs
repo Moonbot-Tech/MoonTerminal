@@ -196,7 +196,7 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
     let (conn, privilege) = connect(&target, args)?;
     args.done()?;
 
-    let mut plan = Plan::build(&request, say)
+    let mut plan = Plan::build(&request, say, &|| false)
         .map_err(with_zip_hint)
         .map_err(with_exchange_hint)?;
     // `--old-stopped` stands in for the stop only where the move cannot stop the old core itself.
@@ -257,7 +257,7 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
         loop {
             // Read again before every request: the old core kept trading meanwhile.
             plan.refresh_strategies(say);
-            let open_deals = match plan.stop_old(say).with_context(pending)? {
+            let open_deals = match plan.stop_old(say, &|| false).with_context(pending)? {
                 StopAnswer::Stopped => break,
                 StopAnswer::Refused { open_deals } => open_deals,
                 StopAnswer::NotReached => anyhow::bail!(

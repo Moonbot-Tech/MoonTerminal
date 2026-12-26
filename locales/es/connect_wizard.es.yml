@@ -337,7 +337,7 @@ connect_wizard.move.refused_title: "Esperando a que el núcleo antiguo se deteng
 connect_wizard.move.refused_sub: "El núcleo nuevo ya está instalado y espera. Lo iniciaremos solo cuando el antiguo se detenga: dos núcleos con una misma clave se estorban."
 connect_wizard.move.retry_help: "Comprobar ahora: si ya cerraste las operaciones manualmente."
 connect_wizard.move.wait_help: "Esperar en segundo plano: el traslado continuará solo en cuanto se cierren las operaciones. Puedes cerrar la ventana."
-connect_wizard.move.cancel_help: "Cancelar el traslado: el núcleo nuevo se elimina del servidor y el antiguo sigue funcionando como antes."
+connect_wizard.move.cancel_help: "Cancela los siguientes pasos. La parada solicitada no se puede revocar. Conserve las dos copias."
 connect_wizard.move.wait: "Esperar de fondo"
 connect_wizard.move.cancel: "Cancelar"
 connect_wizard.move.waiting_title: "Esperando a que el núcleo antiguo se detenga"

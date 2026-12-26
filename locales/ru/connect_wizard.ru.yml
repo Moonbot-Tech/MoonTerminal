@@ -337,7 +337,7 @@ connect_wizard.move.refused_title: "Ждём, пока старое ядро о�
 connect_wizard.move.refused_sub: "Новое ядро уже установлено и ждёт. Запустим его, только когда старое остановится, — два ядра на одном ключе мешают друг другу."
 connect_wizard.move.retry_help: "Проверить сейчас — если вы уже закрыли сделки вручную."
 connect_wizard.move.wait_help: "Ждать в фоне — перенос продолжится сам, как только сделки закроются. Окно можно закрыть."
-connect_wizard.move.cancel_help: "Отменить перенос — новое ядро удалим с сервера, старое продолжит работать как было."
+connect_wizard.move.cancel_help: "Прекратить следующие шаги. Отправленную просьбу остановки отозвать нельзя. Сохраните обе копии."
 connect_wizard.move.wait: "Ждать в фоне"
 connect_wizard.move.cancel: "Отменить"
 connect_wizard.move.waiting_title: "Ждём, пока старое ядро остановится"

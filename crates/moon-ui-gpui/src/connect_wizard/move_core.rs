@@ -318,6 +318,7 @@ impl ConnectWizardView {
             MovePhase::Running => Screen::new(t!("connect_wizard.move.running_title"))
                 .sub(t!("connect_wizard.move.running_sub"))
                 .child(steps::checklist(rows, cx))
+                .left(self.answer_button(uid, Answer::Cancel, cx))
                 .with_log(),
             MovePhase::Check { reason, confirm } => {
                 let mut screen = Screen::new(t!("connect_wizard.move.running_title"))

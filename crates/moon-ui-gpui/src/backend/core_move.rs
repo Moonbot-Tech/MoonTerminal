@@ -281,7 +281,14 @@ impl Backend {
         };
         let answerable = match command {
             Command::Confirm => matches!(job.phase, MovePhase::Check { confirm: true, .. }),
-            Command::Retry | Command::Cancel => {
+            Command::Cancel => matches!(
+                job.phase,
+                MovePhase::Running
+                    | MovePhase::Refused
+                    | MovePhase::Waiting
+                    | MovePhase::Check { .. }
+            ),
+            Command::Retry => {
                 matches!(
                     job.phase,
                     MovePhase::Refused | MovePhase::Waiting | MovePhase::Check { .. }
@@ -289,7 +296,7 @@ impl Backend {
             }
             Command::WaitForStop => matches!(job.phase, MovePhase::Refused),
         };
-        if job.answering || !answerable {
+        if (job.answering && command != Command::Cancel) || !answerable {
             return;
         }
         if let Some(commands) = job.commands.as_ref()

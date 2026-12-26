@@ -75,3 +75,14 @@ fn waiting_repeats_shutdown_until_a_click_or_cancellation() {
     drop(send);
     assert_eq!(decide(), Command::Cancel);
 }
+
+#[test]
+fn cancellation_beats_an_earlier_click_and_survives_a_lost_owner() {
+    let (send, answers) = std::sync::mpsc::channel();
+    assert!(!super::cancellation_requested(&answers));
+    send.send(super::Command::Retry).unwrap();
+    send.send(super::Command::Cancel).unwrap();
+    assert!(super::cancellation_requested(&answers));
+    drop(send);
+    assert!(super::cancellation_requested(&answers));
+}

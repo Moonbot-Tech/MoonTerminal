@@ -62,13 +62,14 @@ pub fn download(
     cfg: ClientConfig,
     timeout: Duration,
     received: &mut dyn FnMut(u64),
+    cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<CoreSnapshot> {
     let temp = std::env::temp_dir();
     remove_stale(&temp);
     let file = download_target(&temp)?;
     let client = super::strategies::connect(cfg, timeout)?;
     let exchange = reported_exchange(&client);
-    let result = fetch(&client, &file.0, received);
+    let result = fetch(&client, &file.0, received, cancelled);
     // The library holds the file open until its runtime thread ends; a removal before that only
     // marks it, so `file` is dropped after the thread has exited and the copy is gone on return.
     let _ = client.disconnect();
@@ -164,7 +165,9 @@ fn fetch(
     client: &MoonClient,
     path: &Path,
     received: &mut dyn FnMut(u64),
+    cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<Zeroizing<Vec<u8>>> {
+    anyhow::ensure!(!cancelled(), "move cancelled");
     client
         .settings()
         .download_settings_snapshot(path.to_path_buf())
@@ -172,6 +175,7 @@ fn fetch(
     let mut progress = Progress::new(Instant::now());
     let mut events = Vec::new();
     loop {
+        anyhow::ensure!(!cancelled(), "move cancelled");
         client.drain_events_into(&mut events);
         for event in events.drain(..) {
             let Event::Settings(SettingsEvent::SettingsSnapshotDownloaded {

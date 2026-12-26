@@ -181,10 +181,19 @@ pub(super) fn run(
     let progress = Progress::new(tx);
     let mut say = |step: MoveStep| progress.saw(&step);
     let mut stage = Stage::Nothing;
+    let interrupted = Cell::new(false);
+    let cancelled = || {
+        if cancellation_requested(answers) {
+            interrupted.set(true);
+        }
+        interrupted.get()
+    };
     let moved = run_move(
         uid, &mut form, old, reports, initial, tx, answers, &progress, &mut say, &mut stage,
+        &cancelled,
     );
     let event = match moved {
+        _ if interrupted.get() => Event::Cancelled,
         Ok(event) => event,
         Err(e) => {
             // A refused password names the login that was tried, in the user's language,
@@ -243,6 +252,7 @@ fn run_move(
     progress: &Progress,
     say: &mut dyn FnMut(MoveStep),
     stage: &mut Stage,
+    cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<Event> {
     let send = |event: Event| {
         let _ = tx.send(event);
@@ -270,7 +280,8 @@ fn run_move(
         public_ip: form.public_ip,
         proto_port: form.proto_port,
     };
-    let mut plan = Plan::build(&request, say)?;
+    let mut plan = Plan::build(&request, say, cancelled)?;
+    anyhow::ensure!(!cancelled(), "move cancelled");
     anyhow::ensure!(
         plan.has_old_core(),
         "the old core's address is not known, so the move cannot stop it"
@@ -319,6 +330,7 @@ fn run_move(
         },
     );
     progress.mark(StepId::Install, StepState::Running, StepNote::Installing);
+    anyhow::ensure!(!cancelled(), "move cancelled");
     let installed = core_move::install(
         &conn,
         &privilege,
@@ -350,6 +362,7 @@ fn run_move(
     // before the old core's stop, which may wait for hours with no session to do it through.
     // The start after it, and a failure's removal, log in again: with the terminal's key once
     // the provider's password stopped working.
+    anyhow::ensure!(!cancelled(), "move cancelled");
     if form.close_password {
         let done = close_password(&conn, &privilege, &form.target, &form.first, &form.pin);
         send(Event::Line(done.line));
@@ -368,9 +381,12 @@ fn run_move(
     let mut waiting = false;
     loop {
         progress.mark(StepId::StopOld, StepState::Running, StepNote::Stopping);
+        anyhow::ensure!(!cancelled(), "move cancelled");
         plan.refresh_strategies(say);
         before = report_stamp();
-        let open_deals = match plan.stop_old(say) {
+        let answer = plan.stop_old(say, cancelled);
+        anyhow::ensure!(!cancelled(), "move cancelled");
+        let open_deals = match answer {
             Ok(StopAnswer::Stopped) => break,
             Ok(StopAnswer::Refused { open_deals }) => open_deals,
             answer => {
@@ -419,6 +435,7 @@ fn run_move(
         {
             Err(anyhow::anyhow!("{}", t!("core_move.report_pending")))
         } else {
+            anyhow::ensure!(!cancelled(), "move cancelled");
             plan.copy_report(&conn, &privilege, &dir, say)
         };
         if report.as_ref().is_ok_and(Option::is_some) {
@@ -446,10 +463,14 @@ fn run_move(
             _ => return Ok(Event::Cancelled),
         }
     }
+    anyhow::ensure!(!cancelled(), "move cancelled");
     *stage = Stage::Started(dir.clone());
     core_move::start(&conn, &privilege, &dir, say)?;
+    anyhow::ensure!(!cancelled(), "move cancelled");
     let logged_in = settle(&conn, &privilege, &dir, &send);
+    anyhow::ensure!(!cancelled(), "move cancelled");
     plan.carry_strategies(say)?;
+    anyhow::ensure!(!cancelled(), "move cancelled");
     core_move::finish(&conn, &privilege, &dir, say)?;
     progress.mark(
         StepId::StartNew,
@@ -464,6 +485,18 @@ fn run_move(
     Ok(Event::Started {
         address: format!("{}:{}", form.public_ip, form.proto_port),
     })
+}
+
+/// The owner may close a wizard while the backend remains. Only an
+/// explicit cancellation or loss of the backend itself stops the worker.
+fn cancellation_requested(answers: &mpsc::Receiver<Command>) -> bool {
+    loop {
+        match answers.try_recv() {
+            Ok(Command::Cancel) | Err(mpsc::TryRecvError::Disconnected) => return true,
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Ok(_) => {}
+        }
+    }
 }
 
 /// Both the background timer and the button repeat the actual request.

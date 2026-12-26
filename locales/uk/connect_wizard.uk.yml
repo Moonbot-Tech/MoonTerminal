@@ -337,7 +337,7 @@ connect_wizard.move.refused_title: "Чекаємо, поки старе ядро
 connect_wizard.move.refused_sub: "Нове ядро вже встановлене і чекає. Запустимо його, лише коли старе зупиниться, — два ядра на одному ключі заважають одне одному."
 connect_wizard.move.retry_help: "Перевірити зараз — якщо ви вже закрили угоди вручну."
 connect_wizard.move.wait_help: "Чекати у фоні — перенесення продовжиться саме, щойно угоди закриються. Вікно можна закрити."
-connect_wizard.move.cancel_help: "Скасувати перенесення — нове ядро видалимо з сервера, старе працюватиме як раніше."
+connect_wizard.move.cancel_help: "Зупинити наступні кроки. Надісланий запит зупинки не відкликати. Збережіть обидві копії."
 connect_wizard.move.wait: "Чекати у фоні"
 connect_wizard.move.cancel: "Скасувати"
 connect_wizard.move.waiting_title: "Чекаємо, поки старе ядро зупиниться"

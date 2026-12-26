@@ -42,10 +42,16 @@ pub enum StopAnswer {
 /// Ask the core at `cfg` to shut down and see whether it does. `timeout` bounds the connect the
 /// request goes over; a core that cannot be connected to is checked with [`is_silent`]:
 /// [`StopAnswer::NotReached`] when it is silent, an error when it answers.
-pub fn request_stop(cfg: ClientConfig, timeout: Duration) -> anyhow::Result<StopAnswer> {
+pub fn request_stop(
+    cfg: ClientConfig,
+    timeout: Duration,
+    cancelled: &dyn Fn() -> bool,
+) -> anyhow::Result<StopAnswer> {
+    anyhow::ensure!(!cancelled(), "move cancelled");
     let client = match super::strategies::connect(cfg.clone(), timeout) {
         Ok(client) => client,
         Err(e) => {
+            anyhow::ensure!(!cancelled(), "move cancelled");
             return if is_silent(cfg) {
                 Ok(StopAnswer::NotReached)
             } else {
@@ -55,6 +61,10 @@ pub fn request_stop(cfg: ClientConfig, timeout: Duration) -> anyhow::Result<Stop
     };
     // The handshake's own lifecycle events are still queued: only what follows the request
     // tells whether the link was lost.
+    if cancelled() {
+        close(client);
+        anyhow::bail!("move cancelled");
+    }
     let mut events = Vec::new();
     client.drain_lifecycle_events_into(&mut events);
     if events
@@ -68,11 +78,12 @@ pub fn request_stop(cfg: ClientConfig, timeout: Duration) -> anyhow::Result<Stop
         .settings()
         .request_core_shutdown()
         .map_err(|e| anyhow::anyhow!("ask the old core to stop: {e}"))?;
-    let lost = wait_for_loss(&client, GRACE);
+    let lost = wait_for_loss(&client, GRACE, cancelled);
     // Read after the wait: the core resyncs its orders after Ready, and the retained snapshot
     // keeps them past a lost link.
     let open_deals = open_deals(&client);
     close(client);
+    anyhow::ensure!(!cancelled(), "move cancelled");
     if lost && is_silent(cfg) {
         Ok(StopAnswer::Stopped)
     } else {
@@ -127,10 +138,10 @@ fn answers(cfg: ClientConfig) -> bool {
 }
 
 /// Whether the client lost its established link to the core within `grace`.
-fn wait_for_loss(client: &MoonClient, grace: Duration) -> bool {
+fn wait_for_loss(client: &MoonClient, grace: Duration, cancelled: &dyn Fn() -> bool) -> bool {
     let deadline = Instant::now() + grace;
     let mut events = Vec::new();
-    while Instant::now() < deadline {
+    while !cancelled() && Instant::now() < deadline {
         client.drain_lifecycle_events_into(&mut events);
         if events
             .drain(..)
