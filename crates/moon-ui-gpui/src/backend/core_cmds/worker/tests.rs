@@ -1047,3 +1047,31 @@ fn retarget_recovery_preserves_ownership_and_refreshes_active_state() {
     assert!(location.ours);
     assert_eq!(location.active, Some(false));
 }
+
+#[test]
+fn login_failures_distinguish_a_changed_host_from_a_rejected_key() {
+    use moon_remote::ssh::OpenError;
+    assert!(matches!(
+        ssh_failure(
+            OpenError::HostKeyChanged {
+                pinned: "old".into(),
+                presented: "new".into()
+            }
+            .into()
+        ),
+        CmdError::HostKeyChanged
+    ));
+    assert!(matches!(
+        ssh_failure(
+            OpenError::Refused {
+                password_offered: false
+            }
+            .into()
+        ),
+        CmdError::LoginRefused
+    ));
+    assert!(matches!(
+        ssh_failure(OpenError::Unreachable(anyhow::anyhow!("offline")).into()),
+        CmdError::Ssh(_)
+    ));
+}

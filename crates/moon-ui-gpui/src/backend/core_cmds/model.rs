@@ -37,6 +37,8 @@ pub(crate) enum StreamPortState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CmdError {
     Ssh(String),
+    LoginRefused,
+    HostKeyChanged,
     NoCore { port: u16 },
     Refused(String),
     Timeout,

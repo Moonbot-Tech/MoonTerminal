@@ -28,6 +28,16 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Option<Page> {
     }?;
     let mut page = Page::new(Kind::Failed, title(view.cmd));
     let (tone, heading, why, retry) = match error {
+        CmdError::LoginRefused | CmdError::HostKeyChanged => {
+            page.footer_right
+                .push(Button::new("core_cmds.error.add_login", Action::AddLogin).primary());
+            let reason = if matches!(error, CmdError::LoginRefused) {
+                t!("station.error.login_refused")
+            } else {
+                t!("connect_wizard.review.changed", addr = facts.target)
+            };
+            (Tone::Bad, reason.to_string(), String::new(), false)
+        }
         CmdError::Ssh(_) => (
             Tone::Bad,
             t!("core_cmds.error.ssh").to_string(),

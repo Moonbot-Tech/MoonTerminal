@@ -666,3 +666,19 @@ fn command_state_uses_the_current_language() {
     let retry = build(&facts, &state(Cmd::RetryLogin));
     assert!(retry.body.iter().any(|block| matches!(block, Block::State(_, _, why) if why.contains(&super::state_text(&CoreState::NeedsKeys)))));
 }
+
+#[test]
+fn an_outdated_login_offers_the_wizard_instead_of_repeating_the_same_attempt() {
+    let _locale = crate::test_locale::force("en");
+    for failure in [CmdError::LoginRefused, CmdError::HostKeyChanged] {
+        let mut facts = facts();
+        facts.phases.insert(Cmd::Status, CmdPhase::Failed(failure));
+        let page = build(&facts, &state(Cmd::Status));
+        assert!(
+            page.footer_right
+                .iter()
+                .any(|b| b.action == Action::AddLogin)
+        );
+        assert!(!page.footer_right.iter().any(|b| b.action == Action::Run));
+    }
+}
