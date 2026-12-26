@@ -536,3 +536,15 @@ fn a_count_without_a_date_reaches_the_column() {
         super::ApiKeyState::Days(2)
     );
 }
+
+#[test]
+fn low_quota_pins_the_server_without_changing_key_expiry() {
+    let mut core = key_row(1, [10, 0, 0, 1], super::ApiKeyState::Perpetual);
+    for active in [false, true, false] {
+        core.api_quota_warn = active;
+        let groups = aggregate_servers(std::slice::from_ref(&core));
+        assert_eq!(groups[0].has_warn(), active);
+        assert_eq!(groups[0].api_key, super::ApiKeyState::Perpetual);
+        assert!(!groups[0].cores[0].api_warn);
+    }
+}

@@ -323,12 +323,9 @@ pub(super) struct ServerStatusGroup {
     pub(super) ping_warn: bool,
     /// Exch-ping warning: any core on this server has a sustained above-baseline core→exchange ping.
     pub(super) exch_warn: bool,
-    /// API-key warning: any core on this server has a key inside the warning horizon. The key
-    /// belongs to the core, so the server row only carries the attention state, like ping.
+    /// A key-expiry or quota warning on any core pins this server.
     pub(super) api_warn: bool,
-    /// Whether any core on this server has a key inside the purely visual notice horizon. Decided
-    /// together with `api_warn` from the same cores so the two halves of the API aggregate cannot
-    /// drift apart.
+    /// Whether any key is inside the purely visual notice horizon.
     pub(super) api_notice: bool,
     /// The most urgent key among this server's cores — the one the server row shows and sorts by.
     /// A real day count wins whenever any core has one; `Unknown` when none does and at least one
@@ -465,10 +462,11 @@ fn finish_group(group: &mut ServerStatusGroup) {
     group.logical_cpu_count =
         freshest_metric(&group.cores, |sys| sys.logical_cpu_count).map(|(_, value)| value);
 
-    // All three halves of the API-key aggregate derive from the rows this group already holds, so
-    // they are decided together — the displayed key and the flags beside it cannot drift apart.
     group.api_key = soonest_key(&group.cores);
-    group.api_warn = group.cores.iter().any(|core| core.api_warn);
+    group.api_warn = group
+        .cores
+        .iter()
+        .any(|core| core.api_warn || core.api_quota_warn);
     group.api_notice = group.cores.iter().any(|core| core.api_notice);
     group.version = group_version(&group.cores);
     // A collapsed row may only be marked about the build it actually DISPLAYS. `Mixed` prints an

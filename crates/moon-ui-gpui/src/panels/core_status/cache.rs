@@ -484,7 +484,8 @@ impl CoreStatusView {
                 || b.warn.core_mem_warn(id)
                 || ping_warn
                 || b.warn.core_exch_warn(id)
-                || api_warn;
+                || api_warn
+                || b.warn.core_api_quota_warn(id);
             // Keep the hidden path free of full table rows, names and warning history.
             attention += usize::from(health::needs_attention(
                 core.is_some_and(|core| core.status == ConnStatus::Ready),
