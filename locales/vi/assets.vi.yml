@@ -149,3 +149,4 @@ assets.compact_note_tip: "Lõi Compact chỉ tải các thị trường trong da
 assets.transfer_changed: "Lõi ví đã thay đổi. Chưa gửi lệnh chuyển."
 assets.insufficient_free: "Không đủ số dư khả dụng. Lệnh mở có thể khóa tiền."
 assets.close_position: "Đóng toàn bộ vị thế theo giá thị trường, gồm cả hai chiều phòng hộ?"
+assets.start_warning: "Nếu giao dịch đang tạm dừng, lệnh này sẽ khởi động toàn bộ lõi và đặt lại các chế độ dừng tự động. Chiến lược có thể mở lệnh ở thị trường khác ngay cả khi bán thất bại."

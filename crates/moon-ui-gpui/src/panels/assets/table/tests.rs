@@ -350,7 +350,7 @@ fn the_order_button_limit_closes_a_position_and_opens_the_sell_window_on_spot() 
         .find("super::spot_order::open_spot_order(")
         .expect("a spot holding opens the sell window");
     let close = handler
-        .find(".limit_close_position(core, market.clone(), carried)")
+        .find("limit_close(b, core, &market)")
         .expect("a position sends the limit close of the whole position");
     assert!(
         spot < window && window < close,
@@ -378,17 +378,14 @@ fn the_order_button_limit_closes_a_position_and_opens_the_sell_window_on_spot() 
 fn the_order_button_carries_the_positions_stop_onto_the_cores_close() {
     let source = include_str!("../table.rs");
     let handler = source
-        .split_once("MoonButton::new(order_id)")
-        .expect("the Order button must exist")
-        .1
-        .split_once(".render()")
-        .expect("the handler ends before render")
-        .0;
+        .split_once("fn limit_close(")
+        .expect("shared limit close")
+        .1;
     let carry = handler
-        .find("b.queue_position_stop_carry(core, &market)")
+        .find("b.queue_position_stop_carry(core, market)")
         .expect("the position's stop must be queued for the core's new order");
     let close = handler
-        .find(".limit_close_position(core, market.clone(), carried)")
+        .find(".limit_close_position(core, market.to_string(), carried)")
         .expect("a position sends the limit close of the whole position");
     assert!(carry < close, "the stop is queued before the close is sent");
 }
@@ -402,5 +399,110 @@ fn a_first_start_fits_the_columns_to_the_tab(cx: &mut gpui::TestAppContext) {
         assets_columns(&AssetCol::ALL),
         &Default::default(),
         &[1_902.0, 1_552.0, 1_700.0],
+    );
+}
+
+/// Selling while stopped can restart the whole account even if the sale fails. A running
+/// core in passive mode does not undergo this transition.
+#[test]
+fn sale_warns_before_starting_a_stopped_core() {
+    use moon_core::session::CoreRunState;
+    let mut run = CoreRunState::default();
+    assert!(!super::needs_start_warning(run));
+    run.online = true;
+    assert!(super::needs_start_warning(run));
+    run.started = Some(false);
+    run.started_confirmed = true;
+    assert!(super::needs_start_warning(run));
+    run.started = Some(true);
+    run.auto_detect = Some(false);
+    assert!(!super::needs_start_warning(run));
+}
+
+/// Draw both confirmation paths with a disconnected test backend and no order channel.
+#[test]
+fn the_restart_warning_fits_above_the_confirm_button() {
+    use crate::test_support::fixtures;
+    use gpui::{AppContext as _, VisualTestContext, px, size};
+    use moon_ui::MoonWindowExt as _;
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::the_restart_warning_fits_above_the_confirm_button"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let _locale = crate::test_locale::force("ru");
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend(Vec::new(), cx));
+                app.update(|cx| {
+                    backend.update(cx, |b, _| {
+                        let store = b.session.store_mut();
+                        store.ensure(7);
+                        store.core_mut(7).unwrap().status = moon_core::feed::ConnStatus::Ready;
+                    })
+                });
+                let mut panel = None;
+                let window = app.open_window(size(px(820.), px(600.)), |window, cx| {
+                    let view = cx.new(|cx| {
+                        super::AssetsView::new(
+                            backend.clone(),
+                            AssetsScope::All,
+                            true,
+                            false,
+                            window,
+                            cx,
+                        )
+                    });
+                    panel = Some(view.clone());
+                    moon_ui::Root::new(view, window, cx)
+                });
+                let mut visual = VisualTestContext::from_window(window.into(), &app);
+                let view = panel.unwrap();
+                for spot in [false, true] {
+                    visual.update(|window, cx| {
+                        if spot {
+                            super::super::spot_order::open_spot_order(
+                                view.clone(),
+                                7,
+                                "COINUSDT".into(),
+                                "COIN".into(),
+                                super::super::collect::SpotAmount::Wallet(3.0),
+                                window,
+                                cx,
+                            );
+                        } else {
+                            super::open_market_sell_confirm(
+                                view.clone(),
+                                7,
+                                "COINUSDT".into(),
+                                super::Sale::LimitClose,
+                                "COIN".into(),
+                                window,
+                                cx,
+                            );
+                        }
+                    });
+                    for _ in 0..3 {
+                        visual.update(|window, cx| {
+                            window.refresh();
+                            let _ = window.draw(cx);
+                        });
+                        visual.simulate_frame();
+                    }
+                    let warning = visual
+                        .debug_bounds("assets-start-warning")
+                        .expect("warning");
+                    let actions = visual.debug_bounds("assets-sale-actions").expect("actions");
+                    assert!(
+                        warning.size.height > px(24.) && warning.bottom() <= actions.top(),
+                        "{warning:?} {actions:?}"
+                    );
+                    assert!(actions.bottom() <= px(600.));
+                    visual.update(|window, cx| window.close_dialog(cx));
+                }
+            })
+        },
     );
 }

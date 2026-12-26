@@ -149,3 +149,4 @@ assets.compact_note_tip: "Compact çekirdek yalnızca işaretli stratejilerin be
 assets.transfer_changed: "Cüzdan çekirdeği değişti. Transfer gönderilmedi."
 assets.insufficient_free: "Kullanılabilir bakiye yetersiz. Açık emirler bakiyeyi kilitleyebilir."
 assets.close_position: "Hedge işleminin her iki tarafı da dahil tüm pozisyon piyasa fiyatından kapatılsın mı?"
+assets.start_warning: "İşlem duraklatıldıysa tüm çekirdek başlar ve otomatik durdurmalar sıfırlanır. Satış başarısız olsa bile stratejiler başka piyasalarda emir açabilir."

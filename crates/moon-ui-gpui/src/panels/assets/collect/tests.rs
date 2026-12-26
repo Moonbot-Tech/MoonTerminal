@@ -286,9 +286,12 @@ fn wallet_totals_do_not_become_the_sale_amount() {
     let mut position = row(1);
     position.pos_size = 5.0;
     position.hedge = Some((5.0, 0.0002));
-    let question = super::super::table::close_question(Some(&position), "COIN");
-    assert!(
-        question.contains("Long 5") && question.contains("Short 0.0002"),
-        "{question}"
-    );
+    for limit in [false, true] {
+        let question = super::super::table::close_question(Some(&position), "COIN", limit);
+        assert!(
+            question.contains("Long 5") && question.contains("Short 0.0002"),
+            "{question}"
+        );
+        assert_eq!(question.contains("at market"), !limit, "{question}");
+    }
 }

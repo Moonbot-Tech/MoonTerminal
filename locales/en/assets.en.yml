@@ -149,3 +149,4 @@ assets.compact_note_tip: "A Compact core loads only the markets from the whiteli
 assets.transfer_changed: "The wallet core changed. No transfer was sent."
 assets.insufficient_free: "Not enough free balance. Open orders can lock funds."
 assets.close_position: "Close the entire position at market, including both sides of any hedge?"
+assets.start_warning: "If trading is paused, this starts the entire core and resets automatic stops. Strategies may open new orders on other markets even if the sale fails."

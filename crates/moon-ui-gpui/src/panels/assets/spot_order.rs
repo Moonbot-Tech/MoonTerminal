@@ -209,6 +209,13 @@ pub(super) fn open_spot_order(
         let body_view = view.clone();
         let ok_draft = draft.clone();
         let ok_view = view.clone();
+        let warned = super::table::needs_start_warning(
+            view.read(cx)
+                .backend
+                .read(cx)
+                .session
+                .core_run_state(draft.core),
+        );
         let title = format!(
             "{} · {}",
             moon_core::feed::core_label(draft.core),
@@ -216,10 +223,15 @@ pub(super) fn open_spot_order(
         );
         crate::panels::order_dialog_chrome(dialog, 380.0, title, cx)
             .content(move |content, _window, cx| {
-                content.child(dialog_body(&body_draft, &body_view, cx))
+                content.child(
+                    v_flex()
+                        .child(dialog_body(&body_draft, &body_view, cx))
+                        .when(warned, |body| body.child(super::table::start_warning())),
+                )
             })
             .footer(
                 h_flex()
+                    .debug_selector(|| "assets-sale-actions".into())
                     .w_full()
                     .justify_end()
                     .gap_2()
@@ -236,14 +248,16 @@ pub(super) fn open_spot_order(
                         MoonButton::new("assets-spot-order-ok")
                             .variant(MoonButtonVariant::Blue)
                             .label("OK")
-                            .on_click(move |_, window, cx| match submit(&ok_draft, &ok_view, cx) {
-                                Ok(()) => window.close_dialog(cx),
-                                Err(error) => {
-                                    log::warn!("assets spot order: {error:#}");
-                                    window.push_notification(
-                                        MoonNotification::warning(error.to_string()),
-                                        cx,
-                                    );
+                            .on_click(move |_, window, cx| {
+                                match submit(&ok_draft, &ok_view, warned, cx) {
+                                    Ok(()) => window.close_dialog(cx),
+                                    Err(error) => {
+                                        log::warn!("assets spot order: {error:#}");
+                                        window.push_notification(
+                                            MoonNotification::warning(error.to_string()),
+                                            cx,
+                                        );
+                                    }
                                 }
                             })
                             .render(),
@@ -352,6 +366,7 @@ fn dialog_body(
 fn submit(
     draft: &std::rc::Rc<SpotOrderDraft>,
     view: &Entity<AssetsView>,
+    warned: bool,
     cx: &mut App,
 ) -> anyhow::Result<()> {
     let size = parse_positive(&draft.size_input.read(cx).value())
@@ -372,6 +387,9 @@ fn submit(
             )
         {
             anyhow::bail!(t!("assets.market_sell_scope_changed").to_string());
+        }
+        if !warned && super::table::needs_start_warning(b.session.core_run_state(draft.core)) {
+            anyhow::bail!(t!("assets.start_warning").to_string());
         }
         let free = draft.available(b);
         if !free.is_finite() || size > free {

@@ -149,3 +149,4 @@ assets.compact_note_tip: "Um núcleo Compact carrega só os mercados das listas 
 assets.transfer_changed: "O núcleo da carteira mudou. A transferência não foi enviada."
 assets.insufficient_free: "Saldo livre insuficiente. Ordens abertas podem bloquear fundos."
 assets.close_position: "Fechar toda a posição a mercado, incluindo os dois lados do hedge?"
+assets.start_warning: "Se a negociação estiver pausada, todo o núcleo será iniciado e as paradas automáticas serão redefinidas. As estratégias poderão abrir ordens em outros mercados mesmo se a venda falhar."

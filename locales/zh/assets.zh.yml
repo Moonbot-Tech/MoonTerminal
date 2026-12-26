@@ -149,3 +149,4 @@ assets.compact_note_tip: "Compact 内核只加载已勾选策略白名单中的�
 assets.transfer_changed: "钱包内核已切换。未发送转账请求。"
 assets.insufficient_free: "可用余额不足。挂单可能占用资金。"
 assets.close_position: "是否按市价平掉全部仓位，包括对冲的多空双方？"
+assets.start_warning: "若交易已暂停，此操作将启动整个内核并重置自动停止设置。即使卖出失败，策略也可能在其他市场开新单。"
