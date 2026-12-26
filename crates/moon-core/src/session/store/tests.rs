@@ -1940,9 +1940,10 @@ fn raw_server_log_keeps_the_newest_512_of_a_long_batch() {
         cd.server_log_raw.back().map(|line| line.msg.as_str()),
         Some("5999")
     );
-    let snapshot = cd.raw_server_log_snapshot(300);
+    let (snapshot, _, gap) = cd.raw_server_log_since(cd.log_seq - 300);
+    assert!(!gap);
     let expected: Vec<String> = (5_700..6_000).map(|index| index.to_string()).collect();
-    let got: Vec<String> = snapshot.into_iter().map(|line| line.msg).collect();
+    let got: Vec<String> = snapshot.map(|line| line.msg.clone()).collect();
     assert_eq!(got, expected);
 }
 

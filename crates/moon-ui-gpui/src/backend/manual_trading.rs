@@ -64,19 +64,6 @@ impl Backend {
             .map_err(|refusal| manual_order_refusal_text(&refusal, market))
     }
 
-    /// See [`ManualView::manual_order_size_base_for_usd`].
-    pub(crate) fn manual_order_size_base_for_usd(
-        &self,
-        core: CoreId,
-        market: &str,
-        price: f64,
-        usd: f64,
-    ) -> Option<(f64, f64)> {
-        self.manual()
-            .manual_order_size_base_for_usd(core, market, price, usd)
-            .ok()
-    }
-
     /// See [`ManualEdit::set_order_size_value`]; the write goes to the group's active trading
     /// core when that core keeps its own generation.
     pub(crate) fn set_order_size_value(&mut self, group: &str, ix: usize, value: f64) {

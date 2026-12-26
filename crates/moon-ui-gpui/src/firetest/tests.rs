@@ -63,20 +63,13 @@ fn names(plan: &'static [StageDef]) -> Vec<&'static str> {
 }
 
 #[test]
-fn chart_smoke_runs_every_phase() {
-    // Deliberately `chart-smoke` alone, not the union of both tables: a check that only ever runs
-    // under the narrow order script is a side test, which is exactly what the general run exists
-    // to prevent. `order-cancel-lag` may only reuse phases chart-smoke already has.
+fn chart_smoke_runs_every_non_trading_phase() {
     let placed: Vec<Phase> = CHART_SMOKE.iter().map(|stage| stage.phase).collect();
     let mut unique: Vec<usize> = placed.iter().map(|phase| *phase as usize).collect();
     unique.sort_unstable();
     unique.dedup();
-    assert_eq!(
-        unique.len(),
-        Phase::StageCount as usize,
-        "every FireTest phase must appear in chart-smoke; a phase placed anywhere else is a side \
-         test the general run never exercises"
-    );
+    assert!(!placed.contains(&Phase::OrderCancelLag));
+    assert_eq!(unique.len() + 1, Phase::StageCount as usize);
     assert!(
         !placed.contains(&Phase::StageCount),
         "the phase-count sentinel is not a runtime stage"
@@ -127,7 +120,6 @@ fn chart_smoke_stage_plan_is_one_contiguous_scenario() {
             "price_scale_20",
             "price_scale_auto",
             "price_scale_verify_auto",
-            "order_cancel_lag",
             "gpu_recovery",
             "cooldown",
             "result",
@@ -142,15 +134,37 @@ fn order_cancel_lag_script_is_a_narrow_order_only_run() {
         "moonterminal".to_string(),
         "--debug-script".to_string(),
         "order-cancel-lag".to_string(),
+        "7".to_string(),
+        "XALPHAUSDT".to_string(),
+        "42".to_string(),
     ])
     .expect("order-cancel-lag args must parse")
     .expect("order-cancel-lag must create FireTest config");
 
-    assert_eq!(config.script, Script::OrderCancelLag);
-    assert!(
-        config.order_cancel_lag,
-        "order-cancel-lag must enable the real order-lag stage itself"
-    );
+    assert_eq!(config.script, Script::OrderCancelLag { core: 7, uid: 42 });
+    assert_eq!(config.market, "XALPHAUSDT");
+    for args in [
+        vec!["order-cancel-lag"],
+        vec!["order-cancel-lag", "7", "XALPHAUSDT"],
+        vec!["order-cancel-lag", "7", "XALPHAUSDT", "0"],
+        vec![
+            "chart-smoke",
+            "--debug-script",
+            "order-cancel-lag",
+            "7",
+            "XALPHAUSDT",
+            "42",
+        ],
+    ] {
+        assert!(
+            Config::from_args(
+                std::iter::once("--debug-script")
+                    .chain(args)
+                    .map(str::to_owned)
+            )
+            .is_err()
+        );
+    }
     assert_eq!(
         names(plan_for(config.script)),
         vec![
@@ -302,7 +316,6 @@ fn the_columns_match_the_run_they_replaced() {
             // is the shape this list exists to require a backstop for.
             ("arrival_flash", "arrival_flash did not finish"),
             ("flash_storm", "flash_storm did not finish"),
-            ("order_cancel_lag", "order_cancel_lag timed out"),
             (
                 "gpu_recovery",
                 "native GPU recovery did not restore both dense consumers"
@@ -319,6 +332,10 @@ fn the_narrow_script_reuses_chart_smokes_rows_rather_than_copying_them() {
     // copy that drifted in its name, its present mode or its deadline fails here instead of
     // quietly measuring something else under a familiar log line.
     for stage in ORDER_CANCEL_LAG_PLAN {
+        if stage.phase == Phase::OrderCancelLag {
+            assert!(stage.timeout.is_some());
+            continue;
+        }
         let twin = CHART_SMOKE
             .iter()
             .find(|other| other.phase == stage.phase)

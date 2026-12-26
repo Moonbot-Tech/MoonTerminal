@@ -55,6 +55,11 @@ impl Runtime {
 
         let target_market = self.config.market.trim();
         let candidate = backend.config.servers.iter().find_map(|server| {
+            if let crate::firetest::config::Script::OrderCancelLag { core, .. } = self.config.script
+                && (server.id != core || !backend.session.core_run_state(core).online)
+            {
+                return None;
+            }
             backend
                 .workspace_core_availability(&server.group, server.id)
                 .is_available()
@@ -69,6 +74,11 @@ impl Runtime {
         backend.follow = true;
         backend.follow_persistent = false;
         self.opened_group = Some(group.clone());
+        self.opened_incarnation = backend
+            .session
+            .store()
+            .core(core)
+            .map(|data| data.operation_incarnation());
         firetest_info(&format!(
             "[firetest] open chart: core={core} group={group} name={name} market={market}"
         ));

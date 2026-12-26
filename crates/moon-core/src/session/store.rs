@@ -369,7 +369,7 @@ pub struct CoreData {
     pub log: VecDeque<LogLine>,
     /// Raw server-log lines capped at 512.
     ///
-    /// The only reader is FireTest through [`Self::raw_server_log_snapshot`]. The formatted
+    /// Diagnostic consumers use [`Self::raw_server_log_since`]. The formatted
     /// [`Self::log`] stays the UI ring at [`MAX_LOG`].
     pub server_log_raw: VecDeque<crate::feed::CoreLogLine>,
     /// Latest typed core resource telemetry from protocol-v4 `Event::KernelHealth`.
@@ -1106,12 +1106,6 @@ impl CoreData {
                 "timed out".to_string(),
             );
         }
-    }
-
-    /// Return the latest raw server-log lines from oldest to newest for diagnostic measurements.
-    pub fn raw_server_log_snapshot(&self, max: usize) -> Vec<crate::feed::CoreLogLine> {
-        let start = self.server_log_raw.len().saturating_sub(max);
-        self.server_log_raw.iter().skip(start).cloned().collect()
     }
 
     /// Read raw diagnostic lines by the same absolute cursor as formatted logs, reporting gaps.
