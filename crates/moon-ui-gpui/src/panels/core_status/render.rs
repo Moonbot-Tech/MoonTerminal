@@ -193,7 +193,7 @@ impl Render for CoreStatusView {
                         model.server_names.clone(),
                         &self.updates_table_state,
                         &model.zone,
-                        now_ms,
+                        std::time::Instant::now(),
                         weak,
                         &self.backend,
                         cx,

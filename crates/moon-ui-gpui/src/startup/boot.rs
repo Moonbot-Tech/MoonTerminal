@@ -829,8 +829,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
             // closes out an in-flight campaign gracefully -- `on_app_quit` is itself skipped by
             // `std::process::exit`, so a crash, a forced termination, or a power loss still drops
             // the queue with no `Abandoned` record (see `SessionManager::abandon_core_updates`).
-            b.session
-                .abandon_core_updates(moon_chart::paint::now_unix_ms() as i64);
+            b.session.abandon_core_updates();
             // The full final authorities supersede any debounced snapshot already in flight.
             // The serial worker receives this request behind prior work, so no second writer
             // can race the same atomic temp paths during shutdown.

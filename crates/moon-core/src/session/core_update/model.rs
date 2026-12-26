@@ -16,7 +16,7 @@ use super::*;
 pub(super) const SEND_TO_DROP_TIMEOUT_MS: i64 = 180_000;
 
 /// How long a `Waiting` core may stay away before this gives up (`Failed(Timeout)`, which stalls
-/// the lane). Measured from `sent_at_ms`, never from `left_at_ms` -- a core that takes its time
+/// the lane). Measured from `sent_at`, never from `left_at_ms` -- a core that takes its time
 /// leaving `Ready` must not effectively earn extra time to come back.
 ///
 /// Same measurement as [`SEND_TO_DROP_TIMEOUT_MS`].
@@ -24,6 +24,19 @@ pub(super) const DROP_TO_READY_TIMEOUT_MS: i64 = 900_000;
 
 /// Retained history ring size -- about ten full campaigns on a 200-core fleet.
 pub(super) const HISTORY_CAP: usize = 2_000;
+
+/// The same event in wall time for display and monotonic time for elapsed waits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UpdateTime {
+    pub unix_ms: i64,
+    pub instant: Instant,
+}
+
+impl UpdateTime {
+    pub(super) fn elapsed_since(self, since: Instant) -> i64 {
+        self.instant.saturating_duration_since(since).as_millis() as i64
+    }
+}
 
 /// Phase of one core's update attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +53,7 @@ pub enum CoreUpdatePhase {
         /// from enqueue would defeat the not-Ready grace window for exactly the deep-queue case
         /// it exists for. Cleared back to `None` the moment the core is seen Ready at a pop, so
         /// two blips hours apart never accumulate toward one bound.
-        not_ready_since: Option<i64>,
+        not_ready_since: Option<Instant>,
     },
     /// The update command was sent; the core has not yet been observed leaving `Ready`. An
     /// addressed update also returns here from `Waiting` when the link came back to the same
@@ -61,7 +74,7 @@ pub enum CoreUpdatePhase {
         /// queued, and a baseline taken then would misread that unrelated departure as the
         /// update's.
         epoch0: u64,
-        sent_at_ms: i64,
+        sent_at: UpdateTime,
         /// `CoreData::update_rejects` read at the same instant as `from` and `epoch0`, above. A
         /// rejection is attributed to THIS attempt only if the counter has moved past this
         /// baseline -- the same snapshot/compare idiom `epoch0` already uses, and for the same
@@ -98,7 +111,7 @@ pub enum CoreUpdatePhase {
         /// Letter paired with `from`, carried from `Sent`.
         from_suffix: Option<String>,
         epoch0: u64,
-        sent_at_ms: i64,
+        sent_at: UpdateTime,
         left_at_ms: i64,
         /// Carried from `Sent`: a link that drops and returns to the SAME process still reports
         /// the request's stage, which is how a mere network drop is told from the update.
