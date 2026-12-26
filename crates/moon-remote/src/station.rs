@@ -1569,38 +1569,30 @@ pub fn install_release_binary(
     Ok(())
 }
 
-/// Put the terminal's USDT valuation cache (`snapshot`, a consistent copy of its
-/// `valuation.sqlite`) on a new station before it first starts: its cached rates spare the new
-/// station years of minute rates asked from the exchanges again (hours on one vCPU); the values
-/// themselves the station re-derives from its own replica. Sent gzipped; the service is left
-/// stopped for the caller to start.
+/// Seed an empty station before its first start. A station already valuing
+/// on its own needs no local snapshot and no upload.
 pub fn put_valuation(
     target: &Target,
-    snapshot: &std::path::Path,
+    source: &std::path::Path,
     say: &mut dyn FnMut(Progress),
 ) -> anyhow::Result<()> {
-    use std::io::Write;
-    let plain = std::fs::read(snapshot).with_context(|| format!("read {}", snapshot.display()))?;
-    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    gz.write_all(&plain)?;
-    let packed = gz.finish()?;
-    say(Progress::step(
-        Step::ValuationSend,
-        format!(
-            "valuation cache: {} MB, {} MB to send",
-            plain.len() / 1_000_000,
-            packed.len() / 1_000_000
-        ),
-    ));
     let conn = admin_conn(target)?;
-    // A station already valuing on its own (a server set up anew over a running one) keeps it.
-    if script::value(&current_helper_status(&conn)?, "valuation") == Some("yes") {
+    let status = current_helper_status(&conn)?;
+    let Some((bytes, packed)) = valuation_archive(&status, source)? else {
         say(Progress::step(
             Step::ValuationKept,
             "valuation cache: the station has its own, kept",
         ));
         return Ok(());
-    }
+    };
+    say(Progress::step(
+        Step::ValuationSend,
+        format!(
+            "valuation cache: {} MB, {} MB to send",
+            bytes / 1_000_000,
+            packed.len() / 1_000_000
+        ),
+    ));
     let out = script::checked(conn.run(
         &script::helper("put-valuation", &[]),
         &packed,
@@ -1614,6 +1606,31 @@ pub fn put_valuation(
         "valuation cache written",
     ));
     Ok(())
+}
+
+/// Snapshot the live cache only after the destination said it needs one.
+fn valuation_archive(
+    status: &str,
+    source: &std::path::Path,
+) -> anyhow::Result<Option<(u64, Vec<u8>)>> {
+    if script::value(status, "valuation") == Some("yes") {
+        return Ok(None);
+    }
+    let mut bytes = [0; 8];
+    getrandom::getrandom(&mut bytes)?;
+    let snapshot = std::env::temp_dir().join(format!(
+        "moon-valuation-snapshot-{:016x}.sqlite",
+        u64::from_le_bytes(bytes)
+    ));
+    let result = (|| {
+        moon_core::db::maint::backup_db(source, &snapshot)?;
+        let mut file = std::fs::File::open(&snapshot)?;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let size = std::io::copy(&mut file, &mut gz)?;
+        Ok(Some((size, gz.finish()?)))
+    })();
+    let _ = std::fs::remove_file(snapshot);
+    result
 }
 
 pub mod access;

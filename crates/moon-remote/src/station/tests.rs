@@ -1647,3 +1647,14 @@ fn install_gap_comes_only_from_the_helpers_own_none_lines() {
     assert!(InstallGap::of("").is_complete());
     assert!(InstallGap::of("active=active\nenabled=enabled\n").is_complete());
 }
+
+#[test]
+fn valuation_on_the_station_skips_even_opening_the_local_cache() {
+    let blocker = std::env::temp_dir();
+    assert!(
+        valuation_archive("valuation=yes", &blocker)
+            .unwrap()
+            .is_none()
+    );
+    assert!(valuation_archive("valuation=no", &blocker).is_err());
+}

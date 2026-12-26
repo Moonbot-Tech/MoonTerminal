@@ -1386,14 +1386,7 @@ fn send_valuation(target: &Target, say: &mut dyn FnMut(Progress)) {
         ));
         return;
     }
-    let snapshot = std::env::temp_dir().join(format!(
-        "moon-valuation-snapshot-{}.sqlite",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_file(&snapshot);
-    let sent = moon_core::db::maint::backup_db(&source, &snapshot)
-        .and_then(|()| station::put_valuation(target, &snapshot, say));
-    let _ = std::fs::remove_file(&snapshot);
+    let sent = station::put_valuation(target, &source, say);
     if let Err(e) = sent {
         say(Progress::Text(
             rust_i18n::t!(
