@@ -69,12 +69,15 @@ fn bench_status_rows() -> Vec<super::CoreStatusRow> {
 fn bench_s_core_status_rebuild_200() {
     let rows = bench_status_rows();
     let names = Default::default();
+    let addresses: Vec<_> = (1..=20)
+        .map(|i| std::net::IpAddr::from([10, 0, 0, i]))
+        .collect();
     bench::measure(
         "core_status_rebuild_200_cold_server_aggregation",
         24,
         || {
             let mut groups = super::model::aggregate_servers(&rows);
-            super::ordering::assign_server_names(&mut groups, &names);
+            super::ordering::assign_server_names(&mut groups, &names, &addresses);
             assert_eq!(groups.len(), 20);
             assert_eq!(
                 groups.iter().map(|group| group.cores.len()).sum::<usize>(),
@@ -238,5 +241,28 @@ fn server_names_sort_naturally() {
             "Server 2",
             "Server 10"
         ]
+    );
+}
+
+#[test]
+fn a_filtered_server_keeps_its_fleet_number() {
+    let _locale = crate::test_locale::force("en");
+    let mut store = fixtures::core_store(4, 0, 0, 0, 0);
+    for (id, addr) in [(1, 3), (2, 1), (3, 2), (4, 1)] {
+        store.core_mut(id).unwrap().endpoint = Some(moon_core::feed::CoreEndpoint {
+            address: [10, 0, 0, addr].into(),
+            port: 1000,
+        });
+    }
+    let addresses = super::ordering::reported_server_addresses(&fixtures::app_config(4), &store);
+    let mut rows = super::layout_fixture::cores();
+    let row = &mut rows[4];
+    row.endpoint.as_mut().unwrap().address = [10, 0, 0, 3].into();
+    let mut groups = super::model::aggregate_servers(std::slice::from_ref(row));
+    let names = Default::default();
+    super::ordering::assign_server_names(&mut groups, &names, &addresses);
+    assert_eq!(
+        groups[0].display_name,
+        super::ordering::server_display_name([10, 0, 0, 3].into(), 3, &names)
     );
 }

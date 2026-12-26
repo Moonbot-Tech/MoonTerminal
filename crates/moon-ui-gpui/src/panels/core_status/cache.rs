@@ -664,9 +664,9 @@ impl CoreStatusView {
             let b = backend.read(cx);
             let api_axis_on = b.warn_axes().api;
             let rows = self.collect(b, api_axis_on);
-            let names = b.layout.core_server_names.clone();
+            let addresses = ordering::reported_server_addresses(&b.config, b.session.store());
             let mut groups = aggregate_servers(&rows);
-            assign_server_names(&mut groups, &names);
+            assign_server_names(&mut groups, &b.layout.core_server_names, &addresses);
             // All three warning axes come from the backend engine's current state.
             for group in &mut groups {
                 group.cpu_warn = group.address.is_some_and(|ip| b.warn.server_cpu_warn(ip));

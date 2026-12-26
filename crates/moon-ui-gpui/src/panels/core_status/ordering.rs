@@ -175,34 +175,34 @@ fn version_rank(version: Option<u32>, suffix: Option<&str>) -> (u8, u32, Option<
     }
 }
 
-/// Fill each group's display name from a custom name or a stable `Server N` ordinal.
-///
-/// Ordinals rank address servers by sorted address so a name stays put under attention-first
-/// reordering. Unknown-endpoint servers keep a core-qualified fallback label.
-///
-/// Args:
-///     groups: Aggregated server snapshots to name in place.
-///     names: Custom names keyed by endpoint IP string.
-///
-/// Returns:
-///     Nothing; `display_name` is set on every group.
+/// A name must survive changes of group, preset and local core filter.
+/// Config-only machines follow these on the rail, so they cannot shift an endpoint's number.
+pub(crate) fn reported_server_addresses(
+    config: &moon_core::config::AppConfig,
+    store: &moon_core::session::CoreStore,
+) -> Vec<IpAddr> {
+    let mut addresses: Vec<_> = config
+        .servers
+        .iter()
+        .filter_map(|server| Some(store.core(server.id)?.endpoint?.address))
+        .collect();
+    addresses.sort_unstable();
+    addresses.dedup();
+    addresses
+}
+
+/// Give visible groups the same names as the rail, preserving the unknown-endpoint fallback.
 pub(super) fn assign_server_names(
     groups: &mut [ServerStatusGroup],
     names: &HashMap<String, String>,
+    addresses: &[IpAddr],
 ) {
-    let mut addresses = groups
-        .iter()
-        .filter_map(|group| group.address)
-        .collect::<Vec<IpAddr>>();
-    addresses.sort();
     for group in groups.iter_mut() {
         group.display_name = match group.address {
             Some(address) => {
                 let ordinal = addresses
-                    .iter()
-                    .position(|candidate| *candidate == address)
-                    .map(|index| index + 1)
-                    .unwrap_or(0);
+                    .binary_search(&address)
+                    .map_or(0, |index| index + 1);
                 server_display_name(address, ordinal, names)
             }
             None => {
