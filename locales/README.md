@@ -165,7 +165,7 @@ Industry standard / tech metrics we leave as they are in every language:
     ATH · ATL (the all-time high and low on auto-figure lines)
     Max/Min (the high and the low of a period, in the name of an auto-figure row)
     UTC (the time standard the auto-figure calendar periods are cut in)
-    the status-bar metrics line (ticks / book / fps / present / CPU / RAM)
+    the status-bar metrics line (ticks / book / UI FPS / present / CPU / RAM)
     technical Report columns: ID · TaskID · ExOrderID · Strat · BaseCur · Sell set
     three-letter city codes in the header clock (WAW · NYC · TYO …) — they are like tickers;
     the city NAMES themselves we do translate, they live in `city.<lang>.yml`

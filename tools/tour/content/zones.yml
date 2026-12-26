@@ -216,9 +216,9 @@ maps:
       en: Status bar
     body:
       ru: 'Соединение: зелёный — все ядра готовы, красный — хотя бы одно отвалилось, жёлтый — ещё подключаются.
-        Дальше лицензия, глубина стакана, FPS и расход CPU / GPU / RAM.'
+        Дальше лицензия, глубина стакана, частота перерисовки окна (UI FPS) и расход CPU / GPU / RAM.'
       en: 'Connection: green when every core is ready, red when one failed, amber while they are still connecting.
-        Then licence, order-book depth, FPS and CPU / GPU / RAM usage.'
+        Then licence, order-book depth, window redraw rate (UI FPS) and CPU / GPU / RAM usage.'
     src:
       code: shell/status_bar.rs
 
@@ -432,10 +432,10 @@ maps:
       en: Status bar
     body:
       ru: 'Соединение: зелёный — все ядра готовы, красный — хотя бы одно отвалилось, жёлтый — ещё подключаются.
-        Дальше лицензия, глубина стакана, FPS и расход CPU / GPU / RAM. Выбранное на рейке ядро эти цифры
+        Дальше лицензия, глубина стакана, частота перерисовки окна (UI FPS) и расход CPU / GPU / RAM. Выбранное на рейке ядро эти цифры
         не сужает.'
       en: 'Connection: green when every core is ready, red when one failed, amber while they are still connecting.
-        Then licence, order-book depth, FPS and CPU / GPU / RAM usage. The rail''s selected core does not
+        Then licence, order-book depth, window redraw rate (UI FPS) and CPU / GPU / RAM usage. The rail''s selected core does not
         narrow these figures.'
     src:
       code: shell/status_bar.rs; docs/ARCHITECTURE.md — Auto status bar

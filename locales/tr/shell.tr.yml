@@ -21,6 +21,7 @@ status.license: "Lisans: %{value}"
 # for a build with no release tag reachable from HEAD) — a value, not prose, so it is not stored
 # here. This is the full build line a tester is asked to quote, matching what startup.rs logs.
 status.version_tooltip: "Sürüm %{release} · derleme %{build} · MoonUI %{moonui}"
+status.ui_fps_hint: "Ana pencerenin saniyedeki yenilenme sayısı. Grafikler ayrı olarak güncellenir."
 # Active trading-core selector in the header: text shown when the group has no cores.
 header.no_cores: "çekirdek yok"
 # Visible core's emulator vs real mode, in the header cluster beside the core pill.

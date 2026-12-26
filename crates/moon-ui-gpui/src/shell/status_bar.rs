@@ -360,7 +360,7 @@ impl Shell {
         let group_gap = if compact { 5.0 } else { 10.0 };
         let tooltip_text = if compact {
             let mut text = format!(
-                "{status_text}\n{license_text}\nBOOK {book_levels} · FPS {fps:.0}\n\
+                "{status_text}\n{license_text}\nBOOK {book_levels} · UI FPS {fps:.0}\n\
                  CPU APP/SYS {:.1}% / {:.1}% · GPU {}\n\
                  RAM {:.1} MiB · Δ5s {:+.1} MiB",
                 snap.cpu_process,
@@ -506,7 +506,8 @@ impl Shell {
             MoonStatusItem::new(format!("{book_levels}"))
                 .color(p.text_soft)
                 .gap_after(value_gap),
-            MoonStatusItem::new("FPS")
+            MoonStatusItem::new("UI FPS")
+                .tooltip(t!("status.ui_fps_hint").to_string())
                 .color(p.text_muted)
                 .gap_after(inner_gap),
             MoonStatusItem::new(format!("{fps:.0}"))

@@ -765,7 +765,7 @@ fn status_bar_keeps_three_glanceable_groups() {
         (groups[0], ["status_text", "license_text"].as_slice()),
         (
             groups[1],
-            ["\"BOOK\"", "book_levels", "\"FPS\"", "fps"].as_slice(),
+            ["\"BOOK\"", "book_levels", "\"UI FPS\"", "fps"].as_slice(),
         ),
         (
             groups[2],

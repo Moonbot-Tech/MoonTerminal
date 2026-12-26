@@ -21,6 +21,7 @@ status.license: "许可证：%{value}"
 # for a build with no release tag reachable from HEAD) — a value, not prose, so it is not stored
 # here. This is the full build line a tester is asked to quote, matching what startup.rs logs.
 status.version_tooltip: "正式版 %{release} · 构建 %{build} · MoonUI %{moonui}"
+status.ui_fps_hint: "主窗口每秒重绘次数。图表单独刷新。"
 # Active trading-core selector in the header: text shown when the group has no cores.
 header.no_cores: "无内核"
 # Visible core's emulator vs real mode, in the header cluster beside the core pill.
