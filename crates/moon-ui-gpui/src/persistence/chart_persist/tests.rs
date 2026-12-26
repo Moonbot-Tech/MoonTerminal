@@ -132,18 +132,18 @@ fn a_spec_without_arrival_frame_looks_loads_as_unset_and_a_chosen_pair_round_tri
 /// treats it as a parse failure never commits its marker.
 #[test]
 fn an_empty_charts_array_is_not_unreadable() {
-    let none: [ChartTabSpec; 0] = [];
-    assert!(
-        !empty_load_is_unreadable(true, &none, "[]"),
-        "[] is a valid empty tab list"
-    );
-    assert!(
-        !empty_load_is_unreadable(false, &none, ""),
-        "a missing file is not a parse failure"
-    );
-    assert!(
-        empty_load_is_unreadable(true, &none, "{not json"),
-        "garbage with a non-zero length is unreadable"
+    use crate::test_support::fixtures;
+    fixtures::in_own_data_dir(
+        concat!(module_path!(), "::an_empty_charts_array_is_not_unreadable"),
+        || {
+            let path = paths::charts_path();
+            assert!(load_all().is_empty() && !moon_core::config::is_sealed(&path));
+            for text in ["[]", "", "{not json"] {
+                std::fs::write(&path, text).unwrap();
+                assert!(load_all().is_empty());
+                assert_eq!(moon_core::config::is_sealed(&path), text == "{not json");
+            }
+        },
     );
 }
 

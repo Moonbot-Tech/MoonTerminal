@@ -452,36 +452,13 @@ where
 pub fn load_all() -> Vec<ChartTabSpec> {
     let path = paths::charts_path();
     match moon_core::config::read_config_text(&path, "charts.json") {
+        Ok(Some(s)) if s.is_empty() => Vec::new(),
         Ok(Some(s)) => serde_json::from_str(&s).unwrap_or_else(|e| {
             moon_core::config::preserve_unreadable_config(&path);
             log::warn!("charts.json битый ({e}) → без сохранённых вкладок");
             Vec::new()
         }),
         Ok(None) | Err(_) => Vec::new(),
-    }
-}
-
-/// Whether an empty `load_all` result is a MALFORMED file rather than a genuine empty list.
-///
-/// `load_all` maps a parse failure to `[]`, the same as "no tabs". A one-shot migration that
-/// treats those the same either rewrites a recoverable file as empty or refuses to commit its
-/// marker on a valid `[]`.
-///
-/// Args:
-///     has_content: Whether `charts.json` existed and had a non-zero length at load time.
-///     loaded: What [`load_all`] returned.
-///     text: The file bytes as text, when they could be read.
-///
-/// Returns:
-///     True when the file had bytes that did not parse as a JSON array of tab specs. A valid
-///     empty array is not unreadable.
-pub fn empty_load_is_unreadable(has_content: bool, loaded: &[ChartTabSpec], text: &str) -> bool {
-    if !loaded.is_empty() || !has_content {
-        return false;
-    }
-    match serde_json::from_str::<serde_json::Value>(text) {
-        Ok(serde_json::Value::Array(items)) if items.is_empty() => false,
-        Ok(_) | Err(_) => true,
     }
 }
 

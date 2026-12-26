@@ -695,130 +695,41 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
     // before a `charts.json` write that then fails would skip those tabs on every future launch,
     // permanently. Repeating the pass costs nothing by comparison — `theme.toml` is untouched, so a
     // second run resolves the same values.
-    // Whether `charts.json` holds anything at all. Read ONCE, before either migration: both have to
-    // tell "no saved tabs" from "the file did not parse" — `chart_persist::load_all` reports the
-    // two the same way — and the answer cannot change between them.
-    let charts_file_has_content = std::fs::metadata(moon_core::config::paths::charts_path())
-        .map(|m| m.len() > 0)
-        .unwrap_or(false);
+    let charts_unreadable = moon_core::config::is_sealed(&moon_core::config::paths::charts_path());
     if graphics_migration::migrate_chart_graphics_from_theme(&mut layout, &mut saved_chart_specs) {
-        // An EMPTY spec list is ambiguous: `chart_persist::load_all` maps a parse failure to an
-        // empty vec, so it means EITHER "no saved tabs" OR "charts.json is malformed". The two need
-        // opposite handling and the list alone cannot tell them apart, so ask the file.
-        //
-        // Genuinely empty -> nothing to stamp, so skip the write (writing `[]` over a
-        // malformed-but-recoverable file would destroy every saved tab) and commit the marker.
-        // Malformed -> defer everything, marker included: those tabs DO have `chart_graphics`
-        // overrides that never got stamped, and a marker claiming otherwise would deny them the
-        // migration forever if the file is later recovered.
-        // ...but never defer without a source for the retry to read. `unlock::start` below reaches
-        // `ChartThemeSet::load`, which strips the six keys from `theme.toml` in this same launch, so
-        // a deferral is only recoverable while the pre-migration copy exists. With no copy, taking
-        // the partial migration beats losing the values outright.
+        // If the source could not be backed up, retrying after the theme
+        // rewrite would replace the carried graphics with defaults.
         let can_retry = moon_core::config::theme_legacy::backup_path().exists();
-        let specs_ok = if saved_chart_specs.is_empty() {
-            if charts_file_has_content && can_retry {
-                log::warn!(
-                    "перенос настроек графики чарта отложен: charts.json не разобран, \
-                     вкладки не обновлены; повторю при следующем запуске"
-                );
-                false
-            } else {
-                true
-            }
-        } else {
-            chart_persist::save_all(&saved_chart_specs)
-        };
-        if specs_ok {
-            layout.chart_graphics_from_theme_migrated = true;
-            if !layout.save() {
-                // The values are in `charts.json` but the marker is not durable, so the next launch
-                // migrates again. That is safe rather than merely tolerable: the reader falls back
-                // to the `.bak` copy, so a retry resolves the same values even after `theme.toml`
-                // has been rewritten without the legacy keys.
-                log::warn!(
-                    "перенос настроек графики чарта записан в charts.json, но метка в layout.toml \
-                     не сохранена; повторю при следующем запуске"
-                );
-            }
-        } else {
-            log::warn!(
-                "перенос настроек графики чарта не зафиксирован: charts.json не записан, \
-                 повторю при следующем запуске"
-            );
-        }
+        commit_chart_migration(
+            &mut layout,
+            &saved_chart_specs,
+            !saved_chart_specs.is_empty(),
+            charts_unreadable && can_retry,
+            |layout| layout.chart_graphics_from_theme_migrated = true,
+        );
     }
-    // The market buttons became captions, so the per-tab positions that used to place them have
-    // nowhere to be read from. Carried across right here, after the graphics pass and before
-    // anything reads a caption set.
     if let Some(carried) =
         action_buttons_migration::migrate_action_buttons(&mut layout, &mut saved_chart_specs)
     {
-        // Same ambiguity the pass above resolves, for the same reason: `chart_persist::load_all`
-        // maps a parse failure to an empty list, so an empty one means EITHER "no saved tabs" OR
-        // "charts.json is malformed". Only the file itself can tell them apart, and the second case
-        // must DEFER — those tabs do carry positions this pass never saw, and a marker claiming
-        // otherwise would deny them the migration forever if the file is later recovered.
-        let specs_ok = if saved_chart_specs.is_empty() {
-            !charts_file_has_content
-        } else if carried.specs_changed {
-            chart_persist::save_all(&saved_chart_specs)
-        } else {
-            // Nothing in any tab to record — a fresh profile, or one whose buttons all sat where
-            // the shipped pair already draws them. The marker still commits; the file is not
-            // rewritten to say nothing changed.
-            true
-        };
-        if specs_ok {
-            layout.chart_action_buttons_migrated = true;
-            if !layout.save() {
-                // The rows are in `charts.json` but the marker is not durable. A repeat pass is
-                // harmless rather than merely survivable: every caption set it touched now HOLDS a
-                // button, and the pass refuses to add a second one to a set that does.
-                log::warn!("кнопки чарта перенесены, но метка не сохранена; повторю при запуске");
-            }
-        } else {
-            log::warn!("кнопки чарта: charts.json не разобран; повторю при следующем запуске");
-        }
+        commit_chart_migration(
+            &mut layout,
+            &saved_chart_specs,
+            carried.specs_changed,
+            charts_unreadable,
+            |layout| layout.chart_action_buttons_migrated = true,
+        );
     }
-    // The skip-reason overlay became a caption, so a profile written before that module existed
-    // would keep drawing none of it. Inserted here, after the button pass and before anything
-    // reads a caption set.
     if let Some(carried) =
         strategy_filters_migration::migrate_strategy_filters(&mut layout, &mut saved_chart_specs)
     {
-        let specs_ok = if !saved_chart_specs.is_empty() {
-            if carried.specs_changed {
-                chart_persist::save_all(&saved_chart_specs)
-            } else {
-                true
-            }
-        } else if !charts_file_has_content {
-            true
-        } else {
-            match std::fs::read_to_string(moon_core::config::paths::charts_path()) {
-                Ok(text) => {
-                    !chart_persist::empty_load_is_unreadable(true, &saved_chart_specs, &text)
-                }
-                Err(_) => false,
-            }
-        };
-        if specs_ok {
-            layout.chart_strategy_filters_migrated = true;
-            if !layout.save() {
-                log::warn!(
-                    "фильтры стратегий перенесены, но метка не сохранена; повторю при запуске"
-                );
-            }
-        } else {
-            log::warn!("фильтры стратегий: charts.json не разобран; повторю при следующем запуске");
-        }
+        commit_chart_migration(
+            &mut layout,
+            &saved_chart_specs,
+            carried.specs_changed,
+            charts_unreadable,
+            |layout| layout.chart_strategy_filters_migrated = true,
+        );
     }
-    // The global "show path" toggle of `orders.toml` is retired (#612): a user who had the
-    // repricing history off keeps it off through the per-tab flag, on every default and override.
-    // Same write protocol as the passes above: `charts.json` first, the marker only once the tabs
-    // are on disk. `orders.toml` is read here, ahead of `AppConfig::load`, because the marker
-    // gates the pass and the file it reads is left untouched — a retry finds the same value.
     if !layout.chart_path_visibility_migrated {
         let orders = moon_core::config::OrdersStyleSet::load();
         if let Some(carried) = path_visibility_migration::migrate_path_visibility(
@@ -826,34 +737,13 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
             &mut saved_chart_specs,
             &orders,
         ) {
-            let specs_ok = if !saved_chart_specs.is_empty() {
-                if carried.specs_changed {
-                    chart_persist::save_all(&saved_chart_specs)
-                } else {
-                    true
-                }
-            } else if !charts_file_has_content {
-                true
-            } else {
-                match std::fs::read_to_string(moon_core::config::paths::charts_path()) {
-                    Ok(text) => {
-                        !chart_persist::empty_load_is_unreadable(true, &saved_chart_specs, &text)
-                    }
-                    Err(_) => false,
-                }
-            };
-            if specs_ok {
-                layout.chart_path_visibility_migrated = true;
-                if !layout.save() {
-                    log::warn!(
-                        "видимость пути ордера перенесена во вкладки, но метка не сохранена; повторю при запуске"
-                    );
-                }
-            } else {
-                log::warn!(
-                    "видимость пути ордера: charts.json не разобран; повторю при следующем запуске"
-                );
-            }
+            commit_chart_migration(
+                &mut layout,
+                &saved_chart_specs,
+                carried.specs_changed,
+                charts_unreadable,
+                |layout| layout.chart_path_visibility_migrated = true,
+            );
         }
     }
     // The app-wide book width of `settings.toml` moved into the per-tab chart graphics: a user who
@@ -881,14 +771,7 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
             )
         {
             layout.chart_book_width_migrated = true;
-            let specs_unreadable = saved_chart_specs.is_empty()
-                && charts_file_has_content
-                && std::fs::read_to_string(moon_core::config::paths::charts_path())
-                    .map(|text| {
-                        chart_persist::empty_load_is_unreadable(true, &saved_chart_specs, &text)
-                    })
-                    .unwrap_or(true);
-            if specs_unreadable {
+            if charts_unreadable {
                 log::warn!(
                     "order book width: charts.json was not parsed; its tabs keep the default width"
                 );
@@ -914,24 +797,13 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
         let unconsumed = layout.clone();
         let layout_changed = layout.carry_lines_into_graphics();
         let specs_changed = lines_migration::carry_specs(&layout, &kinds, &mut saved_chart_specs);
-        // An EMPTY spec list is ambiguous, as the passes above note: `load_all` maps a parse
-        // failure to an empty vec. Tabs that did not load were not carried, and they may hold
-        // graphics of their own that need the kinds' old switches — which the layout pass has
-        // just consumed. So the file is asked, the way the sibling passes ask it.
-        let specs_unreadable = saved_chart_specs.is_empty()
-            && charts_file_has_content
-            && std::fs::read_to_string(moon_core::config::paths::charts_path())
-                .map(|text| {
-                    chart_persist::empty_load_is_unreadable(true, &saved_chart_specs, &text)
-                })
-                .unwrap_or(true);
         // `charts.json` first, as the passes above do. The specs pass reads the kinds' old
         // switches, which the layout pass has just consumed — so if the specs cannot be written
         // (or could not be read), the layout must not be committed either, or the next launch's
         // specs pass would find no kind carrying anything: the layout goes back to the copy that
         // still carries its keys, and both are carried again next launch. The tabs in memory keep
         // what they were given.
-        if specs_unreadable {
+        if charts_unreadable {
             log::warn!(
                 "переключатели линий: charts.json не разобран, вкладки не перенесены; \
                  повторю при следующем запуске"
@@ -1024,6 +896,27 @@ mod open_file_limit;
 mod path_visibility_migration;
 mod strategy_filters_migration;
 mod unlock;
+
+/// Empty saved tabs are valid. Only a failed read or write keeps a
+/// repeatable migration pending. Persist the chart changes before its marker.
+fn commit_chart_migration(
+    layout: &mut WindowLayout,
+    specs: &[chart_persist::ChartTabSpec],
+    changed: bool,
+    unreadable: bool,
+    mark: impl FnOnce(&mut WindowLayout),
+) {
+    if unreadable {
+        log::warn!("chart migration deferred: charts.json could not be read");
+    } else if changed && !chart_persist::save_all(specs) {
+        log::warn!("chart migration deferred: charts.json could not be saved");
+    } else {
+        mark(layout);
+        if !layout.save() {
+            log::warn!("chart migration marker could not be saved to layout.toml");
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests;

@@ -309,3 +309,52 @@ fn a_tab_that_hid_both_buttons_keeps_them_hidden() {
         "and everything else it drew is still there"
     );
 }
+
+#[test]
+fn empty_saved_tabs_commit_the_buttons_once_and_a_failed_write_keeps_the_marker_clear() {
+    use crate::persistence::chart_persist;
+    use crate::test_support::fixtures;
+    use moon_core::config::{ProfileAge, paths};
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::empty_saved_tabs_commit_the_buttons_once_and_a_failed_write_keeps_the_marker_clear"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let path = paths::charts_path();
+                std::fs::write(&path, "[]").unwrap();
+                let mut layout = old_layout();
+                let mut specs = chart_persist::load_all();
+                let carried = migrate_action_buttons(&mut layout, &mut specs).unwrap();
+                super::super::commit_chart_migration(
+                    &mut layout,
+                    &specs,
+                    carried.specs_changed,
+                    moon_core::config::is_sealed(&path),
+                    |layout| layout.chart_action_buttons_migrated = true,
+                );
+                assert!(layout.chart_action_buttons_migrated);
+                layout.chart_labels = old_layout().chart_labels;
+                assert!(layout.save());
+                for _ in 0..2 {
+                    let mut next = WindowLayout::load(ProfileAge::Established);
+                    assert!(migrate_action_buttons(&mut next, &mut specs).is_none());
+                    assert!(buttons(&next.chart_labels).is_empty());
+                    assert!(next.save());
+                }
+                std::fs::remove_file(&path).unwrap();
+                std::fs::create_dir(&path).unwrap();
+                let mut retry = old_layout();
+                super::super::commit_chart_migration(
+                    &mut retry,
+                    &[spec(1, None, None)],
+                    true,
+                    false,
+                    |layout| layout.chart_action_buttons_migrated = true,
+                );
+                assert!(!retry.chart_action_buttons_migrated);
+            });
+        },
+    );
+}
