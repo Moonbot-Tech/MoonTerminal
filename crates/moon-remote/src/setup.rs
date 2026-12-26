@@ -154,10 +154,10 @@ pub(crate) fn trusted_pin(
 /// The download and remote checks can take minutes. Apply this change to
 /// the latest file so a core login added in the meantime survives.
 fn record_admin(path: &std::path::Path, addr: &str, pin: &str, admin: &str) -> anyhow::Result<()> {
-    let mut hosts = Hosts::load(path)?;
-    hosts.pin(addr, pin)?;
-    hosts.set_admin(addr, admin)?;
-    hosts.save(path)
+    Hosts::edit(path, |hosts| {
+        hosts.pin(addr, pin)?;
+        hosts.set_admin(addr, admin)
+    })
 }
 
 /// Prepare the server. `say` receives typed steps and separate helper diagnostics.
@@ -246,14 +246,14 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
     let ufw_before = script::value(&probe, "ufw").unwrap_or("none").to_owned();
     if pinned.as_deref() != Some(pin.as_str()) {
         // The stale pin of a setup that never finished gives way to the key the user confirmed.
-        let mut hosts = Hosts::load(&hosts_path)?;
-        anyhow::ensure!(
-            hosts.get(&addr) == known.as_ref(),
-            crate::hosts::HostEditError::Changed
-        );
-        hosts.forget(&addr);
-        hosts.pin(&addr, &pin)?;
-        hosts.save(&hosts_path)?;
+        Hosts::edit(&hosts_path, |hosts| {
+            anyhow::ensure!(
+                hosts.get(&addr) == known.as_ref(),
+                crate::hosts::HostEditError::Changed
+            );
+            hosts.forget(&addr);
+            hosts.pin(&addr, &pin)
+        })?;
         say(Progress::step(Step::Pin, format!("host key pinned: {pin}")));
     }
     // The release's binary is fetched now, before anything on the server changes: no release for

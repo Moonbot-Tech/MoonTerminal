@@ -101,6 +101,20 @@ impl Hosts {
         .with_context(|| format!("save {}", path.display()))
     }
 
+    /// Serialize the local read/edit/save only. No network calls under the lock.
+    pub fn edit(
+        path: &Path,
+        change: impl FnOnce(&mut Hosts) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = WRITER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut hosts = Self::load(path)?;
+        change(&mut hosts)?;
+        hosts.save(path)
+    }
+
     pub fn get(&self, addr: &str) -> Option<&Host> {
         self.hosts.iter().find(|h| h.addr == addr)
     }

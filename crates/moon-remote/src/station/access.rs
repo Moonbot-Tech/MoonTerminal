@@ -50,10 +50,9 @@ pub fn change_address(change: &AddressChange) -> anyhow::Result<()> {
         },
         &change.fingerprint,
     )?;
-    let path = Hosts::path();
-    let mut hosts = Hosts::load(&path)?;
-    hosts.change_address(&change.source, &change.target.addr(), &change.fingerprint)?;
-    hosts.save(&path)
+    Hosts::edit(&Hosts::path(), |hosts| {
+        hosts.change_address(&change.source, &change.target.addr(), &change.fingerprint)
+    })
 }
 
 /// Removal facts the UI must distinguish, especially after the remote wipe already succeeded.
@@ -116,11 +115,8 @@ pub fn remove_station(source: &Host) -> anyhow::Result<()> {
     if script::value(&out.stdout_text(), "removed") != Some("yes") {
         return Err(RemovalError::Unconfirmed.into());
     }
-    let mut hosts = Hosts::load(&path).context(RemovalError::LocalForgetFailed)?;
-    hosts
-        .remove_station(source)
-        .context(RemovalError::LocalForgetFailed)?;
-    hosts.save(&path).context(RemovalError::LocalForgetFailed)
+    Hosts::edit(&path, |hosts| hosts.remove_station(source))
+        .context(RemovalError::LocalForgetFailed)
 }
 
 #[cfg(test)]

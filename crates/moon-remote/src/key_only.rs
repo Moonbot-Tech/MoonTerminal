@@ -153,17 +153,17 @@ fn authorize_app_key(
 /// changed station key is the station's own address-change or forget step to settle.
 fn remember_key_login(target: &Target, user: &str, pin: &str) -> anyhow::Result<()> {
     let path = Hosts::path();
-    let mut hosts = Hosts::load(&path)?;
-    let addr = target.addr();
-    let stale = hosts
-        .get(&addr)
-        .is_some_and(|known| known.fingerprint != pin && known.admin.is_none());
-    if stale {
-        hosts.forget(&addr);
-    }
-    hosts.pin(&addr, pin)?;
-    hosts.set_key_login(&addr, user)?;
-    hosts.save(&path)
+    Hosts::edit(&path, |hosts| {
+        let addr = target.addr();
+        let stale = hosts
+            .get(&addr)
+            .is_some_and(|known| known.fingerprint != pin && known.admin.is_none());
+        if stale {
+            hosts.forget(&addr);
+        }
+        hosts.pin(&addr, pin)?;
+        hosts.set_key_login(&addr, user)
+    })
 }
 
 /// What the `key-only` step reported on its `sshd=` line.

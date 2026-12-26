@@ -588,12 +588,12 @@ impl SettingsView {
             return;
         }
         let path = moon_remote::hosts::Hosts::path();
-        let forgotten = moon_remote::hosts::Hosts::load(&path).and_then(|mut hosts| {
+        let forgotten = moon_remote::hosts::Hosts::edit(&path, |hosts| {
             if hosts.get(&source.addr) != Some(&source) {
                 return Err(moon_remote::hosts::HostEditError::Changed.into());
             }
             hosts.forget(&source.addr);
-            hosts.save(&path)
+            Ok(())
         });
         if let Err(e) = forgotten {
             self.server_bot_run(Err(crate::backend::station::text::error(&e)), cx);

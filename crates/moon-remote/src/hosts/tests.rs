@@ -145,3 +145,23 @@ fn removing_a_station_keeps_its_verified_login_until_forget() {
     assert!(hosts.forget("server:2022"));
     assert!(hosts.app_login_by_ip("server").is_none());
 }
+
+#[test]
+fn simultaneous_enrolments_keep_both_servers_and_reject_an_unreadable_file() {
+    let path = std::env::temp_dir().join(format!("moon-enrol-{}.toml", std::process::id()));
+    assert!(!path.exists());
+    std::thread::scope(|scope| {
+        for addr in ["a:22", "b:22"] {
+            let path = &path;
+            scope.spawn(move || Hosts::edit(path, |hosts| hosts.pin(addr, addr)).unwrap());
+        }
+    });
+    let saved = Hosts::load(&path).unwrap();
+    for addr in ["a:22", "b:22"] {
+        assert_eq!(saved.get(addr).unwrap().fingerprint, addr);
+    }
+    std::fs::write(&path, "[").unwrap();
+    assert!(Hosts::edit(&path, |hosts| hosts.pin("c:22", "c")).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "[");
+    std::fs::remove_file(path).unwrap();
+}

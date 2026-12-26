@@ -14,6 +14,10 @@ use zeroize::Zeroizing;
 
 /// Load the app key, or create and seal a new one.
 pub fn load_or_create() -> anyhow::Result<PrivateKey> {
+    static FIRST_USE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = FIRST_USE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = moon_core::config::paths::remote_dir().join("app_key.enc");
     match std::fs::read(&path) {
         Ok(sealed) => {
