@@ -409,3 +409,34 @@ fn an_inverse_take_caption_shows_the_contracts_value() {
         );
     }
 }
+
+/// A stop drag and its pinned exit are one interaction even after the pointer leaves.
+#[test]
+fn stop_preview_keeps_both_pinned_exit_captions() {
+    crate::test_locale::warm();
+    let order = row(1, false);
+    let mut store = OrderLineStore::default();
+    store.update(&[order], 0);
+    let (mut labels, mut book) = (Vec::new(), Vec::new());
+    build_order_labels(
+        &mut labels,
+        &mut book,
+        &store,
+        "XALPHAUSDT",
+        &Default::default(),
+        None,
+        false,
+        0.0,
+        Some((1, super::LineKind::Stop, 9.5)),
+        None,
+        &[],
+        1_000,
+    );
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|label| label.pinned && label.interacting)
+            .count(),
+        2
+    );
+}

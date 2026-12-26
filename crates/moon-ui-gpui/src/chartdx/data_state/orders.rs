@@ -975,12 +975,7 @@ fn build_order_labels(
                 .map(|(_, _, price)| price)
                 .or_else(|| o.lines[kind as usize].current_price())
         };
-        let line_forced =
-            |kind: LineKind| preview.is_some_and(|(_, preview_kind, _)| preview_kind == kind);
-        // The flags are functions of the LINE and the order, so the caller names the line and not
-        // the flags: `force` is "this is the leg being dragged", `highlighted` is "this order is
-        // under the pointer", and `pinned` is `line_is_pinned`'s answer for it — the same one the
-        // geometry and the hit test get.
+        let interacting = preview.is_some() || highlight_uid == Some(o.uid);
         let mut push = |kind: LineKind,
                         price: f32,
                         text: String,
@@ -996,9 +991,7 @@ fn build_order_labels(
                     above,
                     color,
                     priority,
-                    force: line_forced(kind),
-                    interacting: preview.is_some() || highlight_uid == Some(o.uid),
-                    highlighted: highlight_uid == Some(o.uid),
+                    interacting,
                     pinned: moon_chart::order_geometry::line_is_pinned(o, kind),
                     age,
                     age_drawn: false,
@@ -1063,7 +1056,7 @@ fn build_order_labels(
             if sp.is_finite() && sp > 0.0 {
                 book_out.push(OrderBookLabel {
                     uid: o.uid,
-                    interacting: preview.is_some() || highlight_uid == Some(o.uid),
+                    interacting,
                     price: sp,
                     short,
                     notional: None,
