@@ -72,6 +72,7 @@ pub(crate) fn find_coin_places<'a>(
     cores: impl IntoIterator<Item = (CoreId, &'a CoreData)>,
     coin_of: impl Fn(CoreId) -> String,
     base_of: impl Fn(CoreId, &str) -> Option<String>,
+    pending_for: impl Fn(CoreId) -> std::collections::HashMap<Option<u64>, (bool, String)>,
 ) -> Vec<CoinPlace> {
     let mut cores: Vec<(CoreId, &CoreData)> = cores.into_iter().collect();
     cores.sort_by_key(|(id, _)| *id);
@@ -79,13 +80,19 @@ pub(crate) fn find_coin_places<'a>(
     for (core, data) in cores {
         let coin = coin_of(core);
         let coin = coin.as_str();
-        if let Some(settings) = data.client_settings.as_ref()
-            && coin_list::contains(&settings.blacklist_text, coin)
-        {
-            out.push(CoinPlace::Core {
-                core,
-                list_enabled: settings.use_blacklist,
+        let pending = pending_for(core);
+        let held = pending
+            .get(&None)
+            .map(|(on, text)| (*on, text.as_str()))
+            .or_else(|| {
+                data.client_settings
+                    .as_ref()
+                    .map(|cs| (cs.use_blacklist, cs.blacklist_text.as_str()))
             });
+        if let Some((list_enabled, text)) = held
+            && coin_list::contains(text, coin)
+        {
+            out.push(CoinPlace::Core { core, list_enabled });
         }
         for (market, until_ms) in data.temp_bans() {
             if base_of(core, market).is_some_and(|base| base.eq_ignore_ascii_case(coin)) {
@@ -97,7 +104,10 @@ pub(crate) fn find_coin_places<'a>(
             }
         }
         for row in &data.strategies {
-            if strategy_lists(row, coin) {
+            let text = pending
+                .get(&Some(row.id))
+                .map_or_else(|| coins_black_list(row), |(_, text)| text.as_str());
+            if coin_list::strategy_contains(text, coin) {
                 out.push(CoinPlace::Strategy {
                     core,
                     sid: row.id,
@@ -127,15 +137,6 @@ pub(super) fn coins_black_list(row: &StrategyRow) -> &str {
         .unwrap_or("")
 }
 
-/// Whether this strategy's `CoinsBlackList` text lists `coin`.
-///
-/// A missing field is the empty list: the server omits a field that still has its default. The
-/// text is split like every strategy list — `ANC GALA` lists both coins — because the core
-/// honours that spelling there, unlike on the comma-only core-wide list.
-fn strategy_lists(row: &StrategyRow, coin: &str) -> bool {
-    coin_list::strategy_contains(coins_black_list(row), coin)
-}
-
 /// Blacklist places for one coin on cores that currently have a session.
 ///
 /// The market catalogue is cloned before the store is borrowed. Resolving a temporary-ban market
@@ -160,10 +161,32 @@ pub(super) fn listed_places(backend: &Backend, names: &CoinNames) -> Vec<CoinPla
         .iter()
         .filter_map(|id| store.core(*id).map(|data| (*id, data)));
     let coin_of = |core| names.coin_or_clicked(core).to_string();
-    find_coin_places(cores, coin_of, |core, market| {
-        let label = source.market_label(core, market).coin;
-        if label.is_empty() { None } else { Some(label) }
-    })
+    let mut places = find_coin_places(
+        cores,
+        coin_of,
+        |core, market| {
+            let label = source.market_label(core, market).coin;
+            if label.is_empty() { None } else { Some(label) }
+        },
+        |core| backend.session.pending_blacklists(core),
+    );
+    // A pending lift hides a published ban. A new ban is a place only after the
+    // core has actually reported a row.
+    places.retain_mut(|place| {
+        if let CoinPlace::Temp {
+            core,
+            market,
+            until_ms,
+        } = place
+        {
+            let Some(deadline) = backend.session.effective_temp_ban_until_ms(*core, market) else {
+                return false;
+            };
+            *until_ms = deadline;
+        }
+        true
+    });
+    places
 }
 
 /// How many places were found, and on how many distinct cores.

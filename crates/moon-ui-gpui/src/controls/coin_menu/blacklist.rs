@@ -272,12 +272,12 @@ fn held_ban(core: CoreId, group: &[CoreId], b: &Backend, names: &CoinNames) -> H
         let Some(data) = store.core(target) else {
             continue;
         };
-        let Some(left) = data.temp_ban_left(&symbol, now) else {
+        let Some(until) = b.session.effective_temp_ban_until_ms(target, &symbol) else {
             continue;
         };
         if target == core {
             let stale = data.client_settings_state() != moon_core_settings::CoreConfigState::Live;
-            held.here = Some((u64::try_from(left.as_millis()).unwrap_or(u64::MAX), stale));
+            held.here = Some((until.saturating_sub(now).max(0) as u64, stale));
         }
         held.cores.push(target);
     }

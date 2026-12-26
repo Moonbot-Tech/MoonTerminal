@@ -263,6 +263,9 @@ fn workspace_action_allows_cores(backend: &Backend, group: Option<&str>, cores: 
 /// Returns the current core-wide blacklist as `(enabled, list text)`. A missing settings snapshot
 /// yields `(false, "")`.
 fn core_blacklist(b: &Backend, core: CoreId) -> (bool, String) {
+    if let Some(sent) = b.session.pending_blacklists(core).remove(&None) {
+        return sent;
+    }
     b.session
         .store()
         .core(core)
@@ -310,6 +313,9 @@ pub(crate) fn write_core_blacklist(
 /// Returns the strategy's read-only `CoinsBlackList` snapshot. The server omits fields equal to the
 /// schema default, so a missing value is treated as empty and the first token starts a new list.
 fn strategy_blacklist(b: &Backend, core: CoreId, sid: u64) -> String {
+    if let Some((_, text)) = b.session.pending_blacklists(core).remove(&Some(sid)) {
+        return text;
+    }
     b.session
         .store()
         .core(core)

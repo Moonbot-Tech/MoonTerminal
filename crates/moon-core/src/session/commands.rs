@@ -1854,6 +1854,28 @@ impl SessionManager {
         )
     }
 
+    /// Edits still ahead of the published lists, keyed by strategy (None for
+    /// the whole core). Take the lock once even when a menu scans every strategy.
+    pub fn pending_blacklists(&self, core: CoreId) -> HashMap<Option<u64>, (bool, String)> {
+        let sent = self
+            .blacklists_sent
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let mut pending = HashMap::new();
+        for (&key, entry) in sent.iter() {
+            if key.0 == core
+                && !entry.before.is_empty()
+                && entry.at.elapsed() < BLACKLIST_ECHO_WAIT
+                && self
+                    .blacklist_snapshot(key)
+                    .is_ok_and(|current| entry.pending(&current))
+            {
+                pending.insert(key.1, entry.sent.clone());
+            }
+        }
+        pending
+    }
+
     /// Set the core's coin-blacklist state and text.
     pub fn set_blacklist(&self, core: CoreId, on: bool, text: String) -> Result<()> {
         let key = (core, None);

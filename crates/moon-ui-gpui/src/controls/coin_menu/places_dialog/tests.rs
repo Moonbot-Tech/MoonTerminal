@@ -1,4 +1,4 @@
-//! Pure hide/authorize rules, and a layout pass of the places column in every locale.
+//! Removal outcomes, and a layout pass of the places column in every locale.
 //!
 //! The column is the same function the dialog renders. A backend is not required: the face is
 //! data. Single-line runs must fit their measured width; wrapping runs must fit their full height.
@@ -13,97 +13,21 @@ use moon_core::config::{Language, UiThemeMode};
 use moon_ui::MoonTheme;
 use rust_i18n::t;
 
-use super::super::places::CoinPlace;
 use super::{
-    ConfirmKind, FaceAction, FaceConfirm, FaceRow, HIDE_MS, HiddenPlace, PlaceKey, PlacesFace,
-    RemovalUi, confirm_text, measure_text, note_removal, places_column, reconcile_hidden,
-    removal_ui, visible_places,
+    ConfirmKind, FaceAction, FaceConfirm, FaceRow, PlacesFace, confirm_text, measure_text,
+    places_column, removal_confirmation,
 };
 use crate::test_locale::force;
 
-fn core_place(core: u64) -> CoinPlace {
-    CoinPlace::Core {
-        core,
-        list_enabled: true,
-    }
-}
-
-fn strategy_place(core: u64, sid: u64) -> CoinPlace {
-    CoinPlace::Strategy {
-        core,
-        sid,
-        folder: String::new(),
-        strategy: "UNIT_01".to_string(),
-    }
-}
-
-/// A refused removal must not invent a hide. The row the user still sees is the store's row.
 #[test]
-fn a_refused_removal_keeps_the_row() {
-    let places = vec![core_place(1)];
-    let mut hidden = Vec::new();
-    assert!(!note_removal(&mut hidden, PlaceKey::Core(1), false, 0));
-    assert!(hidden.is_empty());
-    assert_eq!(visible_places(&places, &hidden).len(), 1);
-}
-
-/// An accepted removal hides that place until the store drops it. A later snapshot that no
-/// longer lists it ends the hide, including when the echo is the only change.
-#[test]
-fn a_late_echo_drops_the_hide_once_the_place_is_gone() {
-    let mut hidden = vec![HiddenPlace {
-        key: PlaceKey::Core(1),
-        at_ms: 0,
-    }];
-    note_removal(&mut hidden, PlaceKey::Core(1), true, 0);
-    reconcile_hidden(&mut hidden, &[], 1_000);
-    assert!(hidden.is_empty());
-}
-
-/// A snapshot that still lists the hidden place, and lists something else too, is not evidence
-/// the removal landed. The hide stays and the other row stays visible.
-#[test]
-fn an_unrelated_update_keeps_the_hidden_place_hidden() {
-    let current = vec![core_place(1), strategy_place(1, 7)];
-    let mut hidden = vec![HiddenPlace {
-        key: PlaceKey::Core(1),
-        at_ms: 0,
-    }];
-    reconcile_hidden(&mut hidden, &current, 1_000);
-    assert_eq!(hidden.len(), 1);
-    let shown = visible_places(&current, &hidden);
-    assert_eq!(shown.len(), 1);
-    assert!(matches!(shown[0], CoinPlace::Strategy { sid: 7, .. }));
-}
-
-/// The hide lasts through 15 seconds and not one millisecond past it. The place is still listed,
-/// so dropping the hide puts the row back.
-#[test]
-fn a_hide_stays_at_fifteen_seconds_and_the_row_returns_after() {
-    let current = vec![core_place(1)];
-    let mut hidden = vec![HiddenPlace {
-        key: PlaceKey::Core(1),
-        at_ms: 0,
-    }];
-    reconcile_hidden(&mut hidden, &current, HIDE_MS);
+fn a_noop_does_not_report_another_removal_and_a_refusal_is_visible() {
+    use ConfirmKind::{Refused, RemovedCore};
     assert_eq!(
-        hidden.len(),
-        1,
-        "an age of exactly {HIDE_MS} ms stays hidden"
+        removal_confirmation(Ok(true), RemovedCore),
+        Some(RemovedCore)
     );
-    assert!(visible_places(&current, &hidden).is_empty());
-    reconcile_hidden(&mut hidden, &current, HIDE_MS + 1);
-    assert!(hidden.is_empty());
-    assert_eq!(visible_places(&current, &hidden).len(), 1);
-}
-
-/// A write that changed the list hides the row and confirms. A write that changed nothing hides
-/// the row with no sentence. A refusal keeps the row; the refused sentence is the failure key.
-#[test]
-fn removal_ui_hides_a_noop_without_a_confirm_and_keeps_a_refusal() {
-    assert_eq!(removal_ui(Ok(true)), RemovalUi::HideWithConfirm);
-    assert_eq!(removal_ui(Ok(false)), RemovalUi::HideSilent);
-    assert_eq!(removal_ui(Err(())), RemovalUi::KeepFailed);
+    assert_eq!(removal_confirmation(Ok(false), RemovedCore), None);
+    assert_eq!(removal_confirmation(Err(()), RemovedCore), Some(Refused));
 }
 
 /// Each outcome draws its own key. The oracle is `t!` of that key, not a string copied out of

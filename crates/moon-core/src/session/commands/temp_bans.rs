@@ -162,6 +162,19 @@ fn temp_undo_matches(current: TempBanState, clicked: TempBanState) -> bool {
 }
 
 impl SessionManager {
+    /// The deadline a new menu click would replace, including an unconfirmed lift.
+    pub fn effective_temp_ban_until_ms(&self, core: CoreId, symbol: &str) -> Option<i64> {
+        self.store
+            .temp_ban_intents
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .effective(
+                &(core, symbol.to_ascii_uppercase()),
+                self.temp_ban_snapshot(core, symbol),
+            )
+            .deadline
+    }
+
     /// Reconcile temp-ban writes at publication time, including echoes between UI clicks.
     pub(in crate::session) fn observe_temp_ban_echo(&self, core: CoreId) {
         self.store

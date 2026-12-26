@@ -95,6 +95,7 @@ fn find(cores: &[(CoreId, &CoreData)], coin: &str) -> Vec<CoinPlace> {
         cores.iter().map(|(id, data)| (*id, *data)),
         |_| coin.to_string(),
         base_of,
+        |_| Default::default(),
     )
 }
 
@@ -118,6 +119,7 @@ fn each_core_is_searched_for_its_own_spelling() {
             _ => "1000xalpha".to_string(),
         },
         base_of,
+        |_| Default::default(),
     );
     assert_eq!(
         places,
@@ -354,8 +356,31 @@ fn a_market_named_after_its_coin_is_a_real_temporary_ban() {
         [(CORE_A, &data)],
         |_| "XALPHA".to_string(),
         |_, market| Some(market.to_owned()),
+        |_| Default::default(),
     );
     assert!(
         matches!(&places[..], [CoinPlace::Temp { core: CORE_A, market, .. }] if market == "XALPHA")
     );
+}
+
+#[test]
+fn places_resolve_the_same_pending_core_and_strategy_edits_as_the_menu() {
+    let data = core_with(
+        Some((true, "XALPHA")),
+        vec![strategy(11, "Manual", "", None)],
+        &[],
+    );
+    let places = find_coin_places(
+        [(CORE_A, &data)],
+        |_| "XALPHA".into(),
+        base_of,
+        |_| {
+            [
+                (None, (true, String::new())),
+                (Some(11), (true, "XALPHA".into())),
+            ]
+            .into()
+        },
+    );
+    assert!(matches!(&places[..], [CoinPlace::Strategy { sid: 11, .. }]));
 }
