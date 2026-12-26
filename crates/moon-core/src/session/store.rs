@@ -1874,6 +1874,11 @@ impl CoreData {
             FeedMsg::RunStateForgotten | FeedMsg::CoreProcessRestarted => {
                 if matches!(msg, FeedMsg::CoreProcessRestarted) {
                     self.operation_incarnation = NEXT_INCARNATION.fetch_add(1, Ordering::Relaxed);
+                    self.assets = Default::default();
+                    self.assets_stale = true;
+                    self.assets_rev = self.assets_rev.wrapping_add(1);
+                    self.transfer_assets = Default::default();
+                    self.transfer_rev = self.transfer_rev.wrapping_add(1);
                 }
                 self.strategy_runtime_origin = None;
                 self.strategy_snapshot_origin = None;

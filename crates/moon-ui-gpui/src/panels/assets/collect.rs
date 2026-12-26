@@ -104,7 +104,7 @@ impl SpotAmount {
             Self::Market(_) => 0.0,
             Self::Wallet(_) => data
                 .transfer_assets
-                .spot
+                .wallet(WalletKind::Spot)
                 .iter()
                 .find(|wallet| wallet.currency.eq_ignore_ascii_case(coin))
                 .map_or(0.0, |wallet| wallet.amount),
@@ -338,7 +338,7 @@ impl AssetsView {
                 // Also expose spot-wallet pricing: a zero value for an indexed asset indicates that
                 // the exact-indexed and canonical-token pricing cascade both failed, causing dust
                 // filtering.
-                for w in &cd.transfer_assets.spot {
+                for w in cd.transfer_assets.wallet(WalletKind::Spot) {
                     log::error!(
                         "[assets_diag]   wallet-spot currency={} total={} amount={} value={:.2}",
                         w.currency,
@@ -396,7 +396,7 @@ impl AssetsView {
                 let quote_up = quote.to_ascii_uppercase();
                 // Hoisted: the family is a property of the core, not of the row.
                 let exchange = b.session.market_source().exchange_of(id);
-                for w in &cd.transfer_assets.spot {
+                for w in cd.transfer_assets.wallet(WalletKind::Spot) {
                     let coin_up = w.currency.to_ascii_uppercase();
                     if seen_coin.contains(&coin_up) {
                         continue;

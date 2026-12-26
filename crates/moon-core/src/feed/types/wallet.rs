@@ -286,6 +286,11 @@ pub struct TransferAssetsSnapshot {
 impl TransferAssetsSnapshot {
     /// Return the assets for the selected wallet tree branch.
     pub fn wallet(&self, kind: WalletKind) -> &[TransferAssetRow] {
+        // A restarted core can retain lists from the previous account until
+        // each wallet answers. Another wallet's reply does not validate this one.
+        if self.arrived_at(kind).is_none() {
+            return &[];
+        }
         match kind {
             WalletKind::Spot => &self.spot,
             WalletKind::Futures => &self.futures,

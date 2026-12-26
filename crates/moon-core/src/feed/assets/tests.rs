@@ -26,7 +26,7 @@ fn quote_balance(
     build_assets(
         &MarketsState::new(),
         Default::default(),
-        &balances,
+        Some(&balances),
         &info,
         None,
     )
@@ -216,4 +216,20 @@ fn signed_holdings_keep_both_equal_hedge_legs_visible_as_a_position() {
     assert_eq!(held_size(0.0, OrderType::Sell, 5.0, 6.0), -6.0);
     assert_eq!(held_size(0.0, OrderType::Sell, 0.0, 0.0), 0.0);
     assert!(held_size(f64::NAN, OrderType::Sell, 1.0, 0.0).is_nan());
+}
+
+/// A fresh spot wallet still needs its own quote and catalog before the balance snapshot arrives.
+#[test]
+fn an_unconfirmed_balance_publishes_only_market_metadata() {
+    let info = ServerInfo {
+        base_currency_name: Some("USDC".into()),
+        exchange_type_mask: Some(ExchangeTypeMask::SPOT),
+        ..Default::default()
+    };
+    let names = std::sync::Arc::new(["COINUSDC".to_owned()].into_iter().collect());
+    let assets = build_assets(&MarketsState::new(), names, None, &info, None);
+    assert!(!assets.futures_account);
+    assert_eq!(assets.base_currency, "USDC");
+    assert!(assets.markets.contains("COINUSDC"));
+    assert!(assets.rows.is_empty() && !assets.global.usd_rate_known);
 }

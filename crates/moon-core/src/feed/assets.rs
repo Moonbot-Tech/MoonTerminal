@@ -210,15 +210,25 @@ pub(crate) fn held_size(net: f64, dir: OrderType, long: f64, short: f64) -> f64 
 /// records whether its published free/total USD valuation is complete and finite.
 /// `names` shares the catalog across asset publications until its revision changes.
 /// Read the venue, base currency and account identity from the same snapshot as the balances.
+/// After a process restart a wallet can answer first. Keep its market catalog available
+/// without presenting retained market balances from the previous account.
 pub(super) fn build_assets(
     markets: &MarketsState,
     names: Arc<HashSet<String>>,
-    balances: &BalancesState,
+    balances: Option<&BalancesState>,
     info: &moonproto::ServerInfo,
     identity: Option<AccountIdentity>,
 ) -> AssetsSnapshot {
     let base_currency = info.base_currency_name.as_deref().unwrap_or_default();
     let futures_account = info.supports(moonproto::ExchangeTypeMask::FUTURES);
+    let Some(balances) = balances else {
+        return AssetsSnapshot {
+            futures_account,
+            base_currency: base_currency.trim().to_string(),
+            markets: names,
+            ..Default::default()
+        };
+    };
     // The capability mask can include both Spot and Futures. Only the venue identifies
     // the account whose balance this snapshot carries.
     let account = info.exchange_code.and_then(|code| venue(code.stable_id()));

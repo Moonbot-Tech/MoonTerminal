@@ -423,6 +423,7 @@ pub(super) fn run(
     let mut market_names_cache = None;
     // The account the retained balances belong to while the core confirms its identity again.
     let mut last_balance_identity = None;
+    let mut waiting_for_balance = false;
     // Coalesced repair requests for account changes that need a fresh balance or wallet snapshot,
     // plus the recurring API-key expiration poll.
     let mut account_reconciliation = AccountReconciliation::new(Instant::now());
@@ -1026,6 +1027,8 @@ pub(super) fn run(
                     // keeps them. Republish them as never answered: the replacement may run
                     // another account, and only its own answer may date them again.
                     wallet_arrivals.forget();
+                    last_balance_identity = None;
+                    waiting_for_balance = true;
                     last_transfer_rev = u64::MAX;
                     // The retained version and account belong to the departed process until
                     // MoonProto confirms the new pair.
@@ -3618,7 +3621,14 @@ pub(super) fn run(
         } else {
             Duration::from_secs(5)
         };
-        if account && should_publish_assets(&events, last_assets.elapsed(), assets_every) {
+        if account
+            && should_publish_assets(
+                &events,
+                last_assets.elapsed(),
+                assets_every,
+                waiting_for_balance,
+            )
+        {
             last_assets = Instant::now();
             if let Some(snap) = client.snapshot() {
                 let names = cached_market_names(
@@ -3631,11 +3641,18 @@ pub(super) fn run(
                             .collect()
                     },
                 );
-                let identity = balance_identity(snap.auth_info(), &mut last_balance_identity);
+                if waiting_for_balance
+                    && loop_helpers::replacement_balance_arrived(&events, boundary_pass)
+                {
+                    waiting_for_balance = false;
+                }
+                let balances = (!waiting_for_balance).then(|| snap.balances());
+                let identity = balances
+                    .and_then(|_| balance_identity(snap.auth_info(), &mut last_balance_identity));
                 let assets = build_assets(
                     snap.markets(),
                     names,
-                    snap.balances(),
+                    balances,
                     snap.server_info(),
                     identity,
                 );
