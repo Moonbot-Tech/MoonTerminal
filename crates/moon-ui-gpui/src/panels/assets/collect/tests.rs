@@ -64,10 +64,8 @@ fn row(ix: usize) -> AssetRow {
         value_usdt: if ix.is_multiple_of(10) { 5.0 } else { 0.1 },
         min_lot_usd: 0.0,
         is_quote_asset: false,
-        mark_price: 0.0,
         pos_size: 0.0,
-        pos_price: 0.0,
-        liq_price: 0.0,
+        hedge: None,
         leverage: 0,
         pnl_usdt: 0.0,
         pnl_live: false,
@@ -247,5 +245,50 @@ fn bench_assets_per_core_modes_200() {
     println!(
         "bench_assets_per_core_modes_200: {} ns/iter",
         started.elapsed().as_nanos() / iterations
+    );
+}
+
+/// The held quantity and the sale quantity must remain distinct even when all coins are locked.
+#[test]
+fn wallet_totals_do_not_become_the_sale_amount() {
+    let _locale = crate::test_locale::force("en");
+    for free in [3.0, 0.0] {
+        let wallet = moon_core::feed::TransferAssetRow {
+            currency: "COIN".into(),
+            amount: free,
+            total: 10.0,
+            value_usdt: 10.0,
+        };
+        let holding = super::wallet_asset_row(&wallet, "USDT", false, "COINUSDT".into());
+        assert_eq!(holding.qty, free);
+        let entry = super::AssetEntry {
+            core: 1,
+            core_name: "test".into(),
+            row: holding,
+            value: 10.0,
+            display_value: 10.0,
+            free: Some(super::SpotAmount::Wallet(free)),
+            market_exists: true,
+        };
+        assert_eq!(super::super::columns::row_qty(&entry), 10.0);
+        assert_eq!(entry.free.map(super::SpotAmount::qty), Some(free));
+        let mut data = moon_core::session::store::CoreData::new();
+        data.transfer_assets.spot.push(wallet);
+        assert_eq!(
+            super::SpotAmount::Wallet(free).available(&data, "COINUSDT", "COIN"),
+            free
+        );
+        assert_eq!(
+            super::SpotAmount::Market(free).available(&data, "COINUSDT", "COIN"),
+            0.0
+        );
+    }
+    let mut position = row(1);
+    position.pos_size = 5.0;
+    position.hedge = Some((5.0, 0.0002));
+    let question = super::super::table::close_question(Some(&position), "COIN");
+    assert!(
+        question.contains("Long 5") && question.contains("Short 0.0002"),
+        "{question}"
     );
 }

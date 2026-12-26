@@ -426,13 +426,12 @@ pub(super) fn build_assets(
         };
         let size = held_size(bp.pos_size, bp.pos_dir, bp.long_pos_size, bp.short_pos_size);
         let pos_size = shown(size);
-        let pos_price = if bp.pos_size != 0.0 {
-            bp.pos_price
-        } else if size < 0.0 {
-            bp.short_pos_price
-        } else {
-            bp.long_pos_price
-        };
+        let hedge = (bp.long_pos_size != 0.0 && bp.short_pos_size != 0.0).then(|| {
+            (
+                shown(bp.long_pos_size.abs()),
+                shown(bp.short_pos_size.abs()),
+            )
+        });
         rows.push(AssetRow {
             market,
             coin,
@@ -444,10 +443,8 @@ pub(super) fn build_assets(
             value_usdt,
             min_lot_usd,
             is_quote_asset,
-            mark_price: price.mark_price,
             pos_size,
-            pos_price,
-            liq_price: bp.liq_price,
+            hedge,
             leverage: lev,
             pnl_usdt,
             pnl_live,

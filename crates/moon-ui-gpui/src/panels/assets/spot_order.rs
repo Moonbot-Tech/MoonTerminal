@@ -23,6 +23,7 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::AssetsView;
+use super::collect::SpotAmount;
 use super::table::market_sell_core_is_authorized;
 use crate::Backend;
 use crate::design::{self, moon};
@@ -32,8 +33,8 @@ struct SpotOrderDraft {
     core: CoreId,
     market: String,
     coin: String,
-    /// The holding at open time; `Max` restores it.
-    holding: f64,
+    incarnation: u64,
+    holding: SpotAmount,
     size_input: Entity<MoonInputState>,
     price_input: Entity<MoonInputState>,
 }
@@ -85,7 +86,7 @@ fn parse_positive(s: &str) -> Option<f64> {
 /// wallet-derived row prices in USDT, which is not the book this order must sit in. Read at open
 /// for the seed and on every render for the "Current:" figure, so a dialog left open does not show
 /// a number the book has already left.
-fn live_price(backend: &Backend, core: CoreId, market: &str) -> Option<f64> {
+pub(super) fn live_price(backend: &Backend, core: CoreId, market: &str) -> Option<f64> {
     backend
         .session
         .market_source()
@@ -93,6 +94,29 @@ fn live_price(backend: &Backend, core: CoreId, market: &str) -> Option<f64> {
         .ok()
         .map(f64::from)
         .filter(|p| p.is_finite() && *p > 0.0)
+}
+
+impl SpotOrderDraft {
+    /// A vanished holding or a replaced core has no available amount for this draft.
+    fn available(&self, backend: &Backend) -> f64 {
+        backend
+            .session
+            .store()
+            .core(self.core)
+            .filter(|data| data.operation_incarnation() == self.incarnation)
+            .map_or(0.0, |data| {
+                self.holding.available(data, &self.market, &self.coin)
+            })
+    }
+}
+
+/// Preserve the whole available amount without rounding above it.
+fn size_seed(free: f64) -> String {
+    if free.is_finite() && free > 0.0 {
+        free.to_string()
+    } else {
+        String::new()
+    }
 }
 
 /// The live order Moonbot would open the window on: the LAST live order of this core on this
@@ -131,7 +155,7 @@ pub(super) fn open_spot_order(
     core: CoreId,
     market: String,
     coin: String,
-    holding: f64,
+    holding: SpotAmount,
     window: &mut Window,
     app: &mut App,
 ) {
@@ -162,12 +186,20 @@ pub(super) fn open_spot_order(
     let input = |window: &mut Window, cx: &mut App, v: f64| {
         cx.new(|cx| MoonInputState::new(window, cx).default_value(fmt_seed(v)))
     };
-    let size_input = input(window, app, holding);
+    let incarnation = backend
+        .read(app)
+        .session
+        .store()
+        .core(core)
+        .map_or(0, |data| data.operation_incarnation());
+    let size_input =
+        app.new(|cx| MoonInputState::new(window, cx).default_value(size_seed(holding.qty())));
     let price_input = input(window, app, price_seed.unwrap_or(0.0));
     let draft = std::rc::Rc::new(SpotOrderDraft {
         core,
         market,
         coin,
+        incarnation,
         holding,
         size_input,
         price_input,
@@ -177,7 +209,11 @@ pub(super) fn open_spot_order(
         let body_view = view.clone();
         let ok_draft = draft.clone();
         let ok_view = view.clone();
-        let title = t!("assets.order_dialog.title", coin = draft.coin.as_str()).to_string();
+        let title = format!(
+            "{} · {}",
+            moon_core::feed::core_label(draft.core),
+            t!("assets.order_dialog.title", coin = draft.coin.as_str())
+        );
         crate::panels::order_dialog_chrome(dialog, 380.0, title, cx)
             .content(move |content, _window, cx| {
                 content.child(dialog_body(&body_draft, &body_view, cx))
@@ -249,11 +285,12 @@ fn dialog_body(
     // Re-read per render: the figure is labelled "Current" and must be.
     let current_price = live_price(view.read(cx).backend.read(cx), draft.core, &draft.market);
     let max_draft = draft.clone();
+    let max_view = view.clone();
     let max = MoonButton::new("assets-spot-order-max")
         .ghost()
         .label(t!("assets.order_dialog.max").to_string())
         .on_click(move |_, window, cx| {
-            let holding = fmt_seed(max_draft.holding);
+            let holding = size_seed(max_draft.available(max_view.read(cx).backend.read(cx)));
             max_draft
                 .size_input
                 .update(cx, |s, c| s.set_value(holding, window, c));
@@ -324,12 +361,21 @@ fn submit(
     view.update(cx, |this, cx| {
         let b = this.backend.read(cx);
         let effective_scope = this.effective_scope(b);
-        if !market_sell_core_is_authorized(
-            &this.scope,
-            effective_scope.as_ref().map(|scope| scope.ids()),
-            draft.core,
-        ) {
+        if b.session
+            .store()
+            .core(draft.core)
+            .is_none_or(|data| data.operation_incarnation() != draft.incarnation)
+            || !market_sell_core_is_authorized(
+                &this.scope,
+                effective_scope.as_ref().map(|scope| scope.ids()),
+                draft.core,
+            )
+        {
             anyhow::bail!(t!("assets.market_sell_scope_changed").to_string());
+        }
+        let free = draft.available(b);
+        if !free.is_finite() || size > free {
+            anyhow::bail!(t!("assets.insufficient_free").to_string());
         }
         b.session
             .limit_sell_token(draft.core, draft.market.clone(), size, price)?;

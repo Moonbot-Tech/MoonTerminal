@@ -304,7 +304,7 @@ fn a_spot_market_sell_reads_a_live_price_before_dispatch() {
         .expect("Market Sell Yes callback must exist")
         .1;
     let live = callback
-        .find(".latest_price(core, &market_c)")
+        .find("super::spot_order::live_price(")
         .expect("Yes must re-read the live quote price");
     let token = callback
         .find(".market_sell_token(")
