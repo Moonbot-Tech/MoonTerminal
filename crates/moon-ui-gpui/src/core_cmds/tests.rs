@@ -64,15 +64,18 @@ fn completed_exchange_switch_opens_api_keys_once(cx: &mut gpui::TestAppContext) 
         let mut view = CoreCmdsView::controls(1, Cmd::SwitchExchange, window, cx);
         let mut facts = super::pages::tests::facts();
         facts.phases.insert(Cmd::SwitchExchange, CmdPhase::Done);
-        facts.exchange_attempt = 1;
-        facts.exchange_switched = Some(1);
+        facts.exchange_switched = true;
         view.fixture = Some(facts);
         view.follow_exchange_switch(cx);
         assert_eq!(view.cmd, Cmd::ApiKeys);
 
-        view.cmd = Cmd::SwitchExchange;
-        view.follow_exchange_switch(cx);
-        assert_eq!(view.cmd, Cmd::SwitchExchange);
+        let mut next = CoreCmdsView::controls(1, Cmd::SwitchExchange, window, cx);
+        next.fixture = view.fixture.take();
+        next.follow_exchange_switch(cx);
+        assert_eq!(next.cmd, Cmd::SwitchExchange);
+        next.fixture.as_mut().unwrap().exchange_switched = true;
+        next.follow_exchange_switch(cx);
+        assert_eq!(next.cmd, Cmd::ApiKeys);
         view
     });
     cx.update(|app| {
@@ -95,13 +98,12 @@ fn reselected_exchange_switch_opens_api_keys_after_completion(cx: &mut gpui::Tes
                 seen: None,
             },
         );
-        facts.exchange_attempt = 1;
         view.fixture = Some(facts);
         view.select(Cmd::SwitchExchange, false, window, cx);
         assert!(view.sent.is_empty());
         let facts = view.fixture.as_mut().expect("facts");
         facts.phases.insert(Cmd::SwitchExchange, CmdPhase::Done);
-        facts.exchange_switched = Some(1);
+        facts.exchange_switched = true;
         view.follow_exchange_switch(cx);
         assert_eq!(view.cmd, Cmd::ApiKeys);
         view

@@ -291,6 +291,8 @@ impl Backend {
                 }
             ) {
                 facts.begin_exchange_attempt();
+            } else if cmd == Cmd::ApiKeys {
+                facts.exchange_switched = false;
             }
             if let CmdRequest::Run {
                 cmd: Cmd::LogDay,
@@ -799,7 +801,7 @@ impl CoreFacts {
             }
             worker::Event::Exchanges(exchanges) => self.exchanges = Some(exchanges),
             worker::Event::ExchangeSwitched => {
-                self.exchange_switched = Some(self.exchange_attempt);
+                self.exchange_switched = true;
             }
             worker::Event::AddressChanged { .. } | worker::Event::ExchangeKey(_) => return false,
         }
@@ -808,8 +810,7 @@ impl CoreFacts {
 
     /// Start a new confirmed exchange selection, retiring earlier switch and key-save results.
     fn begin_exchange_attempt(&mut self) {
-        self.exchange_attempt = self.exchange_attempt.wrapping_add(1);
-        self.exchange_switched = None;
+        self.exchange_switched = false;
         self.phases.insert(Cmd::ApiKeys, CmdPhase::Idle);
     }
 
@@ -833,7 +834,7 @@ impl CoreFacts {
         self.checked_at = None;
         self.retry_elapsed = None;
         self.retarget_recovery = false;
-        self.exchange_switched = None;
+        self.exchange_switched = false;
         self.day_log = DayLog::default();
         self.stream_port = None;
         for phase in self.phases.values_mut() {
@@ -894,8 +895,7 @@ fn core_facts(target: String, port: u16) -> CoreFacts {
         checked_at: None,
         retry_elapsed: None,
         retarget_recovery: false,
-        exchange_attempt: 0,
-        exchange_switched: None,
+        exchange_switched: false,
         day_log: DayLog::default(),
         stream_port: None,
     }

@@ -459,7 +459,7 @@ fn worker_invalidation_clears_endpoint_dependent_facts() {
     facts.key = Some(Zeroizing::new("TEST_CONNECTION_KEY".into()));
     facts.exchanges = Some(Vec::new());
     facts.checked_at = Some(Instant::now());
-    facts.exchange_attempt = 3;
+    facts.exchange_switched = true;
     facts.phases.insert(
         Cmd::RetryLogin,
         CmdPhase::Running {
@@ -482,7 +482,7 @@ fn worker_invalidation_clears_endpoint_dependent_facts() {
     assert!(facts.key.is_none());
     assert!(facts.exchanges.is_none());
     assert!(facts.checked_at.is_none());
-    assert_eq!(facts.exchange_attempt, 3, "window attempt IDs stay unique");
+    assert!(!facts.exchange_switched);
     for cmd in [Cmd::RetryLogin, Cmd::Start] {
         assert!(matches!(facts.phases.get(&cmd), Some(CmdPhase::Idle)));
     }
@@ -585,7 +585,7 @@ fn exchange_dispatch_resets_keys_and_requests_reconnect() {
 
     assert!(effects.changed);
     assert_eq!(reconnect, [7]);
-    assert_eq!(state.facts.get(&7).unwrap().exchange_switched, Some(2));
+    assert!(state.facts.get(&7).unwrap().exchange_switched);
 }
 
 /// A newer login failure must retire the earlier successful Retry page and its duration.

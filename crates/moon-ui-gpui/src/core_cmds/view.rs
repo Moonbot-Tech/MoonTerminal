@@ -35,7 +35,6 @@ pub(super) struct CoreCmdsView {
     pub(super) log_picker: Entity<MoonSelectState<LogLines>>,
     pub(super) elapsed: Option<std::time::Duration>,
     pub(super) service_attempt: Option<Cmd>,
-    pub(super) exchange_handled: Option<u64>,
     pub(super) subscriptions: Vec<Subscription>,
     pub(super) hosts: moon_remote::hosts::Hosts,
     pub(super) nav_signature: Option<(MenuForm, Option<bool>, String)>,
@@ -156,7 +155,6 @@ impl CoreCmdsView {
             log_picker,
             elapsed: None,
             service_attempt: None,
-            exchange_handled: None,
             subscriptions,
             hosts: Default::default(),
             nav_signature: None,
@@ -247,38 +245,23 @@ impl CoreCmdsView {
 
     /// Move a completed hot exchange switch to the promised API-key form exactly once.
     pub(super) fn follow_exchange_switch(&mut self, cx: &mut Context<Self>) {
-        let completion = self
-            .backend
-            .as_ref()
-            .and_then(|backend| backend.read(cx).core_cmds.facts.get(&self.uid))
-            .map(|facts| {
-                (
-                    facts.exchange_attempt,
-                    facts.exchange_switched,
-                    matches!(facts.phases.get(&Cmd::SwitchExchange), Some(CmdPhase::Done)),
-                )
-            });
-        #[cfg(test)]
-        let completion = completion.or_else(|| {
-            self.fixture.as_ref().map(|facts| {
-                (
-                    facts.exchange_attempt,
-                    facts.exchange_switched,
-                    matches!(facts.phases.get(&Cmd::SwitchExchange), Some(CmdPhase::Done)),
-                )
-            })
-        });
-        let Some((attempt, switched, done)) = completion else {
-            return;
-        };
-        if self.cmd != Cmd::SwitchExchange
-            || !done
-            || switched != Some(attempt)
-            || self.exchange_handled == Some(attempt)
-        {
+        if self.cmd != Cmd::SwitchExchange {
             return;
         }
-        self.exchange_handled = Some(attempt);
+        let take = |facts: &mut CoreFacts| {
+            matches!(facts.phases.get(&Cmd::SwitchExchange), Some(CmdPhase::Done))
+                && std::mem::take(&mut facts.exchange_switched)
+        };
+        let switched = self.backend.as_ref().is_some_and(|backend| {
+            backend.update(cx, |backend, _| {
+                backend.core_cmds.facts.get_mut(&self.uid).is_some_and(take)
+            })
+        });
+        #[cfg(test)]
+        let switched = switched || self.fixture.as_mut().is_some_and(take);
+        if !switched {
+            return;
+        }
         self.cmd = Cmd::ApiKeys;
         self.confirm = None;
         self.picker.update(cx, |picker, _| {
@@ -1179,8 +1162,7 @@ fn empty_facts() -> CoreFacts {
         checked_at: None,
         retry_elapsed: None,
         retarget_recovery: false,
-        exchange_attempt: 0,
-        exchange_switched: None,
+        exchange_switched: false,
         day_log: Default::default(),
         stream_port: None,
     }
@@ -1230,7 +1212,6 @@ fn snapshot(facts: &CoreFacts, cmd: Cmd) -> CoreFacts {
             .collect(),
         retry_elapsed: facts.retry_elapsed,
         retarget_recovery: facts.retarget_recovery,
-        exchange_attempt: facts.exchange_attempt,
         exchange_switched: facts.exchange_switched,
         // The command window has no page for the day pull; the Log tab reads it from the backend.
         day_log: Default::default(),

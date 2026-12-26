@@ -40,8 +40,7 @@ pub(in crate::core_cmds) fn facts() -> CoreFacts {
         checked_at: Some(Instant::now()),
         retry_elapsed: None,
         retarget_recovery: false,
-        exchange_attempt: 0,
-        exchange_switched: None,
+        exchange_switched: false,
         day_log: Default::default(),
         stream_port: None,
     }
