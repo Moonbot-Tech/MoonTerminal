@@ -787,15 +787,10 @@ pub(super) fn drain_commands(
                 }
             }
             Ok(CoreCmd::DeleteFolder { path }) => {
-                if let Err(error) = handle_delete_folder(client, &path) {
-                    log::warn!(
-                        "core {} delete folder {path} failed: {error}",
-                        crate::feed::core_label(server.id)
-                    );
-                }
-                log::info!(
-                    "core {} delete folder {path}",
-                    crate::feed::core_label(server.id)
+                trade::report(
+                    server.id,
+                    format_args!("delete folder {path}"),
+                    handle_delete_folder(client, &path),
                 );
             }
             Ok(CoreCmd::DeleteEmptyFolder {
@@ -889,27 +884,24 @@ pub(super) fn drain_commands(
                 to,
             }) => {
                 // Transfer strictly within THIS core because the client belongs to one core.
-                if let Err(error) = client.balances().transfer_asset(
+                let result = client.balances().transfer_asset(
                     &asset,
                     qty,
                     to_exchange_kind(from),
                     to_exchange_kind(to),
-                ) {
-                    log::warn!(
-                        "core {} transfer {qty} {asset} {from:?}->{to:?} failed: {error}",
-                        crate::feed::core_label(server.id)
-                    );
+                );
+                if result.is_ok() {
+                    if let Err(error) = client.balances().refresh_transfer_assets() {
+                        log::warn!(
+                            "core {} refresh transfer assets failed: {error}",
+                            crate::feed::core_label(server.id)
+                        );
+                    }
                 }
-                // Request a fresh list after the transfer so the UI sees the new balances.
-                if let Err(error) = client.balances().refresh_transfer_assets() {
-                    log::warn!(
-                        "core {} refresh transfer assets failed: {error}",
-                        crate::feed::core_label(server.id)
-                    );
-                }
-                log::info!(
-                    "core {} transfer {qty} {asset} {from:?}->{to:?}",
-                    crate::feed::core_label(server.id)
+                trade::report(
+                    server.id,
+                    format_args!("transfer {qty} {asset} {from:?}->{to:?}"),
+                    result,
                 );
             }
             Ok(CoreCmd::RefreshTransferAssets) => {
@@ -945,19 +937,16 @@ pub(super) fn drain_commands(
             }
             Ok(CoreCmd::ConvertDust) => {
                 // Convert small balances to BNB through the Engine API; this is irreversible.
-                if let Err(error) = client.balances().convert_dust_bnb() {
-                    log::warn!(
-                        "core {} convert dust failed: {error}",
-                        crate::feed::core_label(server.id)
-                    );
+                let result = client.balances().convert_dust_bnb();
+                if result.is_ok() {
+                    if let Err(error) = client.balances().refresh_transfer_assets() {
+                        log::warn!(
+                            "core {} refresh transfer assets failed: {error}",
+                            crate::feed::core_label(server.id)
+                        );
+                    }
                 }
-                if let Err(error) = client.balances().refresh_transfer_assets() {
-                    log::warn!(
-                        "core {} refresh transfer assets failed: {error}",
-                        crate::feed::core_label(server.id)
-                    );
-                }
-                log::info!("core {} convert dust", crate::feed::core_label(server.id));
+                trade::report(server.id, format_args!("convert dust"), result);
             }
             Ok(CoreCmd::ChartAlertUpsert {
                 market,
