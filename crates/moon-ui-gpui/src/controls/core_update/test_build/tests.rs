@@ -1,6 +1,6 @@
 use moon_core::feed::{CoreTestBuild, CoreTestBuildStatus, CoreTestBuildVersion};
 
-use super::{OfferedBuild, ScopeCore, TestBuildNote, TestBuildOffer};
+use super::{ScopeCore, TestBuildNote, TestBuildOffer};
 
 fn build(status: CoreTestBuildStatus, suffix: Option<&str>, error: &str) -> CoreTestBuild {
     CoreTestBuild {
@@ -15,11 +15,10 @@ fn build(status: CoreTestBuildStatus, suffix: Option<&str>, error: &str) -> Core
     }
 }
 
-fn offered(suffix: &str) -> OfferedBuild {
-    OfferedBuild {
-        display: format!("7.73 {suffix}"),
-        install_name: format!("MoonBot-{suffix}"),
-    }
+fn offered(suffix: &str) -> CoreTestBuildVersion {
+    build(CoreTestBuildStatus::Ready, Some(suffix), "")
+        .latest
+        .unwrap()
 }
 
 /// Fold cores given as (discovery, version, letter), connected and numbered from 1 in order.
@@ -186,4 +185,25 @@ fn a_running_check_leaves_nobody_to_ask_but_keeps_the_button() {
         (Some(&ready), Some(772), Some("")),
     ]);
     assert_eq!(mixed.check, vec![2]);
+}
+
+#[test]
+fn one_install_name_shows_the_newest_offered_version_in_either_order() {
+    let older = build(CoreTestBuildStatus::Ready, Some("N8"), "");
+    let mut newer = older.clone();
+    let n8 = newer.latest.as_mut().unwrap();
+    n8.version = 774;
+    n8.display = "7.74 N8".into();
+    let other = build(CoreTestBuildStatus::Ready, Some("A1"), "");
+    for pair in [[&older, &newer], [&newer, &older]] {
+        let offer = fold_offer(
+            pair.into_iter()
+                .chain([&other])
+                .map(|build| (Some(build), Some(772), Some(""))),
+        );
+        assert_eq!(offer.builds.len(), 2);
+        assert_eq!(offer.builds[0].display, "7.74 N8");
+        assert_eq!(offer.builds[0].install_name, "MoonBot-N8");
+        assert_eq!(offer.builds[1].install_name, "MoonBot-A1");
+    }
 }
