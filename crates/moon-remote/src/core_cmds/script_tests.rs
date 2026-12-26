@@ -89,6 +89,7 @@ cat "$MB_TEST_ROOT/journal"
 
 const SYSTEMD_ESCAPE_STUB: &str = r#"#!/bin/sh
 case "$*" in
+*--unescape*moonbot-b) cat "$MB_TEST_ROOT/unescape_b" ;;
 *--unescape*) cat "$MB_TEST_ROOT/unescape" ;;
 *) printf 'moonbot@root-moonbot-a.service\n' ;;
 esac
@@ -537,10 +538,15 @@ fn locate_finds_ours_by_marker() {
     sandbox.executable(&dir.join("mb"), "#!/bin/sh\nexit 0\n");
     sandbox.answer(
         "systemctl_list_units",
-        "moonbot@root-moonbot-a.service loaded active running MoonBot\n",
+        "moonbot@root-moonbot-a.service loaded inactive dead MoonBot\n",
     );
     let dir_text = sandbox.posix(&dir);
     sandbox.answer("unescape", &format!("{dir_text}\n"));
+    sandbox.answer("active_state", "inactive\n");
+    sandbox.answer(
+        "systemctl_moonbot_units",
+        "moonbot@root-moonbot-a.service disabled\n",
+    );
 
     let output = sandbox.run(&["locate", "3302"]);
 
@@ -1696,4 +1702,36 @@ fn a_lost_start_reply_is_resolved_without_starting_or_overwriting_the_destinatio
             .read(&sandbox.root.join("systemctl_calls"))
             .contains("enable")
     );
+}
+
+#[test]
+fn a_live_owner_wins_over_stale_markers_and_two_stopped_owners_are_ambiguous() {
+    let Some(sandbox) = Sandbox::new() else {
+        return;
+    };
+    let a = sandbox.instance("moonbot-a");
+    let b = sandbox.instance("moonbot-b");
+    for dir in [&a, &b] {
+        sandbox.answer_at(&dir.join(".moonterminal-move"), "3302\n");
+    }
+    sandbox.answer("unescape", &sandbox.posix(&a));
+    sandbox.answer("unescape_b", &sandbox.posix(&b));
+    sandbox.answer("active_state", "inactive\n");
+    sandbox.answer(
+        "systemctl_list_units",
+        "moonbot@root-moonbot-a.service loaded inactive dead\n",
+    );
+    sandbox.answer(
+        "systemctl_moonbot_units",
+        "moonbot@root-moonbot-a.service disabled\nmoonbot@root-moonbot-b.service disabled\n",
+    );
+    assert!(!sandbox.run(&["locate", "3302"]).status.success());
+    sandbox.live_owner(&b, "moonbot@root-moonbot-b.service", "MoonBot");
+    let reply = sandbox.run(&["locate", "3302"]);
+    assert_ok(&reply);
+    assert!(stdout(&reply).contains("LOCATE_SERVICE=moonbot@root-moonbot-b.service"));
+    sandbox.answer("ss_ulnp", "");
+    sandbox.answer("systemctl_moonbot_units", "");
+    sandbox.answer("active_state", "active\n");
+    assert!(!sandbox.run(&["locate", "3302"]).status.success());
 }

@@ -124,42 +124,51 @@ locate_port() {
     dir=''
     unit=''
     ours=0
+    # A stale marker cannot override a live socket or identify a process we cannot inspect.
+    owners=$(ss -H -ulnp "sport = :$1") || exit 1
+    if test -n "$owners"; then
+        pid=$(printf '%s\n' "$owners" | grep -o 'pid=[0-9][0-9]*' | cut -d= -f2 | sort -u)
+        case $pid in ''|*[!0-9]*) return 1 ;; esac
+        dir=$(readlink "$PROC/$pid/cwd") || return 1
+        nl=$(printf '\n_')
+        nl=${nl%_}
+        case $dir in *"$nl"*) return 1;; esac
+        exe=$(readlink "$PROC/$pid/exe") || exe=''
+        case ${exe##*/} in
+        MoonBot) ;;
+        *) test -x "$dir/MoonBot" || return 1 ;;
+        esac
+        unit=$(sed -n 's|.*/\([^/]*\.service\)$|\1|p' "$PROC/$pid/cgroup" | tail -n 1)
+        test -n "$unit" || return 1
+        test "$(systemctl show -p MainPID --value -- "$unit")" = "$pid" || return 1
+        if test -f "$dir/$marker" && test "$(head -n 1 "$dir/$marker")" = "$1"; then
+            ours=1
+        fi
+        return 0
+    fi
     units=$(
         {
             systemctl list-units --all --plain --no-legend -- 'moonbot@*.service' 2>/dev/null || true
             systemctl list-unit-files --plain --no-legend -- 'moonbot@*.service' 2>/dev/null || true
-        } | awk '{print $1}' | grep '^moonbot@.*\.service$' || true
+        } | awk '$1 ~ /^moonbot@.*\.service$/ && !seen[$1]++ {print $1}'
     )
-    for unit in $units; do
-        instance=${unit#moonbot@}
+    for candidate_unit in $units; do
+        instance=${candidate_unit#moonbot@}
         instance=${instance%.service}
         test -n "$instance" || continue
         candidate=$(systemd-escape --unescape --path "$instance") || continue
         if test -f "$candidate/$marker" && test "$(head -n 1 "$candidate/$marker")" = "$1"; then
+            test -z "$dir" || { echo "Multiple installations for UDP $1" >&2; exit 1; }
+            case "$(systemctl show -p ActiveState --value -- "$candidate_unit")" in
+            inactive|failed) ;;
+            *) echo "Check the owner of UDP $1" >&2; exit 1 ;;
+            esac
             dir=$candidate
+            unit=$candidate_unit
             ours=1
-            return 0
         fi
     done
-    unit=''
-    pid=$(ss -H -ulnp "sport = :$1" | sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p' | head -n 1)
-    test -n "$pid" || return 1
-    dir=$(readlink "$PROC/$pid/cwd") || return 1
-    nl=$(printf '\n_')
-    nl=${nl%_}
-    case $dir in *"$nl"*) return 1;; esac
-    exe=$(readlink "$PROC/$pid/exe") || exe=''
-    case ${exe##*/} in
-    MoonBot) ;;
-    *) test -x "$dir/MoonBot" || return 1 ;;
-    esac
-    unit=$(sed -n 's|.*/\([^/]*\.service\)$|\1|p' "$PROC/$pid/cgroup" | tail -n 1)
-    test -n "$unit" || return 1
-    test "$(systemctl show -p MainPID --value -- "$unit")" = "$pid" || return 1
-    if test -f "$dir/$marker" && test "$(head -n 1 "$dir/$marker")" = "$1"; then
-        ours=1
-    fi
-    return 0
+    test -n "$dir"
 }
 
 # Set dir, and unit when a core owns UDP port $1, for the log steps. The directory hint $2 is used
@@ -1332,7 +1341,7 @@ locate)
     validate_port "${1:-}"
     if locate_port "$p"; then
         print_locate
-    elif ! locate_stopped "$p"; then
+    elif test -n "$owners" || ! locate_stopped "$p"; then
         echo LOCATE_NONE=1
     fi
     ;;
@@ -1453,7 +1462,7 @@ service)
     case $action in start|stop|restart);; *) exit 2;; esac
     validate_port "${2:-}"
     if ! locate_port "$p"; then
-        test "$action" = start || exit 1
+        test "$action" = start && test -z "$owners" || exit 1
         hint=${3:-}
         case $hint in *.service) unit=$hint;; *) exit 1;; esac
         case $unit in -*) exit 1;; esac
