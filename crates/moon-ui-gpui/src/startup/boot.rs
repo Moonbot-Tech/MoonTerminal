@@ -1086,6 +1086,9 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     if b.tick_panic_local() {
                         b.mark_backend_dirty(cx);
                     }
+                    if b.manual_mut().tick_ignore_sell() {
+                        b.mark_backend_dirty(cx);
+                    }
                     // The favourite star's own overrides, reconciled on the same tick and for the
                     // same three reasons; see `Backend::tick_fav_local`.
                     if b.tick_fav_local() {

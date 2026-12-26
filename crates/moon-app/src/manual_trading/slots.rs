@@ -2,7 +2,7 @@
 
 use super::state::{ManualEdit, ManualView};
 use super::terms::effective_ignore_sell;
-use super::types::IgnoreSellLocal;
+use super::types::{IGNORE_SELL_LOCAL_TTL, IgnoreSellLocal};
 use moon_core::config::{DEFAULT_ORDER_SIZES_USD, MANUAL_STRAT_SLOTS, StratSlot};
 use moon_core::session::CoreId;
 use moon_core_settings::FieldMask;
@@ -91,17 +91,32 @@ impl ManualEdit<'_> {
         true
     }
 
+    /// Once acknowledged, a click must not mask a later change made on the core.
+    pub fn tick_ignore_sell(&mut self) -> bool {
+        let pending = &mut self.state.ignore_sell_local;
+        let before = pending.len();
+        pending.retain(|core, local| {
+            local.at.elapsed() < IGNORE_SELL_LOCAL_TTL
+                && self
+                    .session
+                    .store()
+                    .core(*core)
+                    .is_some_and(|data| local.pending(data))
+        });
+        pending.len() != before
+    }
+
     /// Set the core's "ignore a manual strategy's own sell price" flag.
     ///
     /// The one manual-block field that is NOT local: it changes what the core does with the toolbar
     /// TP and S slots while a manual strategy is active, so it travels as a narrow shared-config
     /// write and is confirmed by the core's echo like every other core-owned setting.
     pub fn set_ignore_strat_sell_price(&mut self, core: CoreId, on: bool) {
-        let Some(mut cfg) = self
+        let Some((mut cfg, sent_rev)) = self
             .session
             .store()
             .core(core)
-            .and_then(|data| data.core_config.clone())
+            .and_then(|data| Some((data.core_config.clone()?, data.ignore_sell_rev)))
         else {
             log::warn!("ignore strat sell price: core={core} has not reported its configuration");
             return;
@@ -125,10 +140,27 @@ impl ManualEdit<'_> {
         self.state.ignore_sell_local.insert(
             core,
             IgnoreSellLocal {
+                sent_rev,
                 want: on,
                 at: Instant::now(),
             },
         );
+    }
+}
+
+impl IgnoreSellLocal {
+    /// The old checkbox can already match a rapid second click. One
+    /// transition to the opposite value is still the first click's echo.
+    /// Two transitions necessarily passed through the requested value.
+    fn pending(self, data: &moon_core::session::store::CoreData) -> bool {
+        match data.ignore_sell_rev.wrapping_sub(self.sent_rev) {
+            0 => true,
+            1 => data
+                .core_config
+                .as_ref()
+                .is_some_and(|cfg| cfg.manual.ignore_strat_sell_price != self.want),
+            _ => false,
+        }
     }
 }
 
@@ -139,18 +171,13 @@ impl<'a> ManualView<'a> {
     /// `None` before the core has reported its configuration at all — there is nothing to show and
     /// nothing to write onto.
     pub fn ignore_strat_sell_price(self, core: CoreId) -> Option<bool> {
-        let core_value = self
-            .session
-            .store()
-            .core(core)?
-            .core_config
-            .as_ref()?
-            .manual
-            .ignore_strat_sell_price;
+        let data = self.session.store().core(core)?;
+        let core_value = data.core_config.as_ref()?.manual.ignore_strat_sell_price;
         Some(effective_ignore_sell(
             self.state
                 .ignore_sell_local
                 .get(&core)
+                .filter(|local| local.pending(data))
                 .map(|local| (local.want, local.at.elapsed())),
             core_value,
         ))

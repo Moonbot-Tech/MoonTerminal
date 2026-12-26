@@ -96,6 +96,70 @@ impl Host {
     }
 }
 
+#[test]
+fn an_acknowledged_or_expired_sell_price_request_stops_overriding_the_core() {
+    use super::super::types::{IGNORE_SELL_LOCAL_TTL, IgnoreSellLocal};
+    use moon_core_settings::{SharedConfig, core_config_from_proto};
+
+    let mut host = Host::new(false, false);
+    let publish = |host: &mut Host, value, target| {
+        let mut config = core_config_from_proto(&SharedConfig::default());
+        config.manual.ignore_strat_sell_price = value;
+        config.general.take_profit_pct = target;
+        let store = host.session.store_mut();
+        store.ensure(CORE);
+        store
+            .core_mut(CORE)
+            .unwrap()
+            .apply(moon_core::feed::FeedMsg::CoreConfig {
+                config,
+                from_full_snapshot: true,
+            });
+    };
+    let click = |host: &mut Host, want| {
+        host.state.ignore_sell_local.insert(
+            CORE,
+            IgnoreSellLocal {
+                sent_rev: host.session.store().core(CORE).unwrap().ignore_sell_rev,
+                want,
+                at: Instant::now(),
+            },
+        );
+    };
+    publish(&mut host, false, 1.0);
+    click(&mut host, true);
+    publish(&mut host, false, 2.0);
+    assert!(!host.edit().tick_ignore_sell());
+    assert_eq!(host.edit().view().ignore_strat_sell_price(CORE), Some(true));
+    // Both changes can be delivered by a single drain before the next tick.
+    publish(&mut host, true, 2.0);
+    publish(&mut host, false, 2.0);
+    assert_eq!(
+        host.edit().view().ignore_strat_sell_price(CORE),
+        Some(false)
+    );
+    assert!(host.edit().tick_ignore_sell());
+
+    // A quick reversal cannot be acknowledged by the pre-click false.
+    click(&mut host, true);
+    click(&mut host, false);
+    assert!(!host.edit().tick_ignore_sell());
+    publish(&mut host, true, 3.0);
+    assert!(!host.edit().tick_ignore_sell());
+    assert_eq!(
+        host.edit().view().ignore_strat_sell_price(CORE),
+        Some(false)
+    );
+    publish(&mut host, false, 3.0);
+    assert!(host.edit().tick_ignore_sell());
+
+    click(&mut host, true);
+    host.state.ignore_sell_local.get_mut(&CORE).unwrap().at -= IGNORE_SELL_LOCAL_TTL;
+    assert!(host.edit().tick_ignore_sell());
+    assert!(host.state.ignore_sell_local.is_empty());
+    assert_eq!(host.state.panic_rev, 0);
+}
+
 /// A group write lands in the live config AND in the open Settings draft, and schedules a save;
 /// a write its guard refuses does neither.
 ///

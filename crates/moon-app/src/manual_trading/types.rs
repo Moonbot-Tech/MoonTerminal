@@ -35,6 +35,7 @@ pub const IGNORE_SELL_LOCAL_TTL: Duration = Duration::from_secs(35);
 /// One in-flight request for a core's `ignore_strat_sell_price`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct IgnoreSellLocal {
+    pub sent_rev: u64,
     /// The value the trader asked for.
     pub want: bool,
     /// When it was queued, for the TTL above.
