@@ -999,6 +999,8 @@ fn an_unchecked_replica_is_set_aside_and_the_parked_writer_records_into_a_fresh_
         .tx
         .send(super::super::DbMsg::ValuationAck { through_seq: 7 });
 
+    assert!(!handle.tx.flush(Duration::ZERO));
+
     // The move fails: the recovery directory cannot be created.
     let blocker = paths::damaged_reports_dir();
     std::fs::write(&blocker, b"not a directory").unwrap();
@@ -1045,7 +1047,8 @@ fn an_unchecked_replica_is_set_aside_and_the_parked_writer_records_into_a_fresh_
         forget: false,
         done,
     });
-    assert_eq!(answered.recv_timeout(Duration::from_secs(10)), Ok(true));
+    assert!(handle.tx.flush(Duration::from_secs(10)));
+    assert_eq!(answered.try_recv(), Ok(true));
     let reader = super::super::open_reader().expect("the fresh replica is readable");
     assert!(
         reader

@@ -540,6 +540,9 @@ pub fn spawn_writer(permit: report_recovery::ReportWritePermit) -> Option<Report
                 // acknowledgements below; everything else publishes here.
                 for action in post_commit {
                     match action {
+                        PostCommit::Flushed(done) => {
+                            let _ = done.try_send(());
+                        }
                         PostCommit::SyncComplete { core_uid, done } => {
                             rep::commit_sync_complete(core_uid, &done);
                         }
@@ -716,6 +719,7 @@ pub fn spawn_writer(permit: report_recovery::ReportWritePermit) -> Option<Report
 /// then holds no checkpoint, and publishing the map's checkpoint afterwards would hand the next
 /// feed an epoch SQLite has discarded, costing another wipe and a full catch-up.
 pub(in crate::db) enum PostCommit {
+    Flushed(std::sync::mpsc::SyncSender<()>),
     /// Log a finished catch-up. The checkpoint deliberately follows with its alive map.
     SyncComplete {
         core_uid: u64,
@@ -744,7 +748,10 @@ pub(in crate::db) enum PostCommit {
     },
     /// A catch-up page reached SQLite with its frontier: a reconnect later in this session resumes
     /// after it. Ordered with the replica reset, so a wipe later in the same batch wins.
-    PageApplied { core_uid: u64, last_rec_id: i64 },
+    PageApplied {
+        core_uid: u64,
+        last_rec_id: i64,
+    },
     /// An alive map reached SQLite: publish the checkpoint it committed with.
     AliveMap {
         core_uid: u64,
@@ -1098,6 +1105,9 @@ fn apply_msg_prepared(
                     done: done.clone(),
                 }),
             )
+        }
+        DbMsg::Flush(done) => {
+            Ok(ApplyEffect::maintenance().publishing(PostCommit::Flushed(done.clone())))
         }
         DbMsg::ValuationAck { through_seq } => {
             valuation::ack_outbox(conn, *through_seq)?;

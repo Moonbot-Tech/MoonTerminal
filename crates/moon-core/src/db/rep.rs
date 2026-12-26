@@ -69,6 +69,8 @@ pub(crate) enum ReportStart {
 
 /// Message for the SQLite writer, the sole owner of the write connection.
 pub enum DbMsg {
+    /// Confirm writes accepted before a core move rebuilds its final report.
+    Flush(SyncSender<()>),
     /// Append-only core replica schema used to create or extend columns.
     Schema {
         core_uid: u64,
@@ -218,6 +220,14 @@ impl ReportSink {
         if self.tx.send(msg).is_err() && !self.send_failed.swap(true, Ordering::AcqRel) {
             log::error!("reports: writer channel closed; replica event was not persisted");
         }
+    }
+
+    /// Wait on a worker thread only. A full queue or a lost writer cannot
+    /// certify the copy, and a successful fence says nothing about packets
+    /// the feed never received.
+    pub fn flush(&self, timeout: std::time::Duration) -> bool {
+        let (done, answer) = std::sync::mpsc::sync_channel(1);
+        self.tx.try_send(DbMsg::Flush(done)).is_ok() && answer.recv_timeout(timeout).is_ok()
     }
 
     /// Where this core's replication starts, or `None` while the writer has not got that far.
