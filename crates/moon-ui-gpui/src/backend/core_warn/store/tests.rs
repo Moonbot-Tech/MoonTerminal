@@ -13,6 +13,7 @@ use super::{
     read_episodes_for_server, read_recent_episodes_for_scope,
 };
 use crate::backend::core_warn::{WarnAxis, WarnEpisode, WarnSnapshot};
+use crate::test_support::fixtures::warning_database;
 
 /// A store backed by a throwaway in-memory database.
 fn store() -> WarnStore {
@@ -30,16 +31,6 @@ fn old_schema_store() -> WarnStore {
         )
         .unwrap();
     store
-}
-
-/// Give every file-backed test its own SQLite file without sharing WAL sidecars.
-fn database_path() -> std::path::PathBuf {
-    static NEXT_PATH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let unique = NEXT_PATH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "moon-warn-b2-{}-{unique}.sqlite",
-        std::process::id()
-    ))
 }
 
 /// Distinguish lock contention from a migration that returned without consulting its busy policy.
@@ -75,7 +66,7 @@ fn wait_for_series_migration_lock(_attempt: i32) -> bool {
 /// A missing index must wait for the writer before its no-op DROP can establish a read snapshot.
 #[test]
 fn mandatory_series_migration_waits_before_read_to_write_upgrade() {
-    let path = database_path();
+    let (_guard, path) = warning_database();
     let store = WarnStore::from_connection(Connection::open(&path).unwrap()).unwrap();
     store.insert_series(1, 0, "server", 0, &[(1, 2)]).unwrap();
     store
@@ -117,13 +108,12 @@ fn mandatory_series_migration_waits_before_read_to_write_upgrade() {
         Some(vec![(1, 2)])
     );
     drop((store, blocker));
-    std::fs::remove_file(path).unwrap();
 }
 
 /// Reopening a current store must not rebuild its series index or alter the schema cookie.
 #[test]
 fn ordinary_open_keeps_series_index_unchanged() {
-    let path = database_path();
+    let (_guard, path) = warning_database();
     let store = WarnStore::open(&path).unwrap();
     store.insert_series(1, 0, "server", 0, &[(1, 2)]).unwrap();
     store.flush_writer().unwrap();
@@ -143,12 +133,11 @@ fn ordinary_open_keeps_series_index_unchanged() {
         Some(vec![(1, 2)])
     );
     drop((store, reopened));
-    std::fs::remove_file(path).unwrap();
 }
 
 /// Hold SQLite's writer lock to prove captures/pruning queue behind either index job.
 fn assert_pending_maintenance_order(rebuild_series: bool) {
-    let path = database_path();
+    let (_guard, path) = warning_database();
     let store = WarnStore::open(&path).unwrap();
     let old = store
         .insert_episode(&episode(WarnAxis::SysCpu, [192, 0, 2, 1], None, 1, 2, 3))
@@ -242,7 +231,6 @@ fn assert_pending_maintenance_order(rebuild_series: bool) {
         Some(vec![(7, 8)])
     );
     drop((store, blocker));
-    std::fs::remove_file(path).unwrap();
 }
 
 /// Rebuilding legacy uniqueness must preserve badges, replacement, and pruning order off-thread.
@@ -260,7 +248,7 @@ fn missing_read_indexes_queue_captures_and_startup_prune() {
 /// A failed mandatory index must reject unsafe captures while still draining episodes and pruning.
 #[test]
 fn failed_series_migration_preserves_safe_writes_and_cleanup() {
-    let path = database_path();
+    let (_guard, path) = warning_database();
     let store = WarnStore::open(&path).unwrap();
     store
         .insert_episode(&episode(
@@ -310,7 +298,6 @@ fn failed_series_migration_preserves_safe_writes_and_cleanup() {
     assert_eq!(store.prune_slices(5).unwrap(), 0);
     assert_eq!(store.forget_core(1).unwrap(), 2);
     drop((store, blocker));
-    std::fs::remove_file(path).unwrap();
 }
 
 /// A failed optional read index must leave queued episodes/captures/pruning and later deletion usable.
@@ -318,7 +305,7 @@ fn failed_series_migration_preserves_safe_writes_and_cleanup() {
 /// only after the rows are committed, so a panel cannot cache an incomplete read under the new revision.
 #[test]
 fn optional_index_failure_drains_episodes_and_preserves_commit_revisions() {
-    let path = database_path();
+    let (_guard, path) = warning_database();
     let store = WarnStore::open(&path).unwrap();
     let old = store
         .insert_episode(&episode(
@@ -411,13 +398,12 @@ fn optional_index_failure_drains_episodes_and_preserves_commit_revisions() {
     assert_eq!(store.forget_core(7).unwrap(), 4);
     assert_eq!(store.series_for_episode(first, 8, "core").unwrap(), None);
     drop((store, blocker));
-    std::fs::remove_file(path).unwrap();
 }
 
 /// One rejected queued slice must not discard later captures after a successful index upgrade.
 #[test]
 fn queued_slice_error_does_not_disable_later_captures() {
-    let path = database_path();
+    let (_guard, path) = warning_database();
     let store = WarnStore::open(&path).unwrap();
     store.insert_series(1, 0, "server", 0, &[(1, 2)]).unwrap();
     store.flush_writer().unwrap();
@@ -458,7 +444,6 @@ fn queued_slice_error_does_not_disable_later_captures() {
         Some(vec![123])
     );
     drop((store, blocker));
-    std::fs::remove_file(path).unwrap();
 }
 
 /// Manual one-time startup/index-build timings on private synthetic histories; excluded from CI
@@ -467,7 +452,7 @@ fn queued_slice_error_does_not_disable_later_captures() {
 #[ignore = "manual 100000/1000000-row index timing probe"]
 fn bench_warning_index_startup() {
     for rows in [100_000, 1_000_000] {
-        let path = database_path();
+        let (_guard, path) = warning_database();
         let store = WarnStore::open(&path).unwrap();
         store.conn.execute_batch(&format!(
             "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < {rows}) \
@@ -497,9 +482,8 @@ fn bench_warning_index_startup() {
             total.as_micros()
         );
         drop(store);
-        std::fs::remove_file(path).unwrap();
     }
-    let path = database_path();
+    let (_guard, path) = warning_database();
     let store = WarnStore::open(&path).unwrap();
     store
         .conn
@@ -545,13 +529,12 @@ fn bench_warning_index_startup() {
         "series_index_max rows=100000 explicit_forget_wait_us={}",
         maximum_wait.as_micros()
     );
-    std::fs::remove_file(path).unwrap();
 }
 
 /// Removing WAL makes the zero-timeout insert fail while a background snapshot is held.
 #[test]
 fn background_read_snapshot_does_not_block_episode_insert() {
-    let path = database_path();
+    let (_guard, path) = warning_database();
     let store = WarnStore::open(&path).unwrap();
     let row = episode(WarnAxis::SysCpu, [192, 0, 2, 1], None, 1, 2, 3);
     store.insert_episode(&row).unwrap();
@@ -607,7 +590,6 @@ fn background_read_snapshot_does_not_block_episode_insert() {
         64 * 1024 * 1024
     );
     drop(store);
-    std::fs::remove_file(path).unwrap();
 }
 
 /// Deferring the indexes must preserve the frozen query's rows, including boundary ties.
@@ -972,12 +954,7 @@ fn episode_mutations_advance_the_store_revision() {
 /// The background entry point must read the writer's rows through its own read-only connection.
 #[test]
 fn read_only_scoped_query_matches_writer_side_rows() {
-    static NEXT_PATH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let unique = NEXT_PATH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "moon-warn-read-{}-{unique}.sqlite",
-        std::process::id()
-    ));
+    let (_guard, path) = warning_database();
     let store = WarnStore::open(&path).unwrap();
     store
         .insert_episode(&episode(
@@ -1001,7 +978,6 @@ fn read_only_scoped_query_matches_writer_side_rows() {
         expected.iter().map(|row| row.id).collect::<Vec<_>>()
     );
     drop(store);
-    std::fs::remove_file(path).unwrap();
 }
 
 /// A persisted ±1 min history slice must round-trip by episode id and subject; an absent subject or
@@ -1331,7 +1307,7 @@ fn episode_capture_rolls_back_when_any_slice_fails() {
 /// Opening an old database must add the retention index and use it for the cutoff subquery.
 #[test]
 fn old_database_gains_retention_index_and_query_plan() {
-    let path = database_path();
+    let (_guard, path) = warning_database();
     let legacy = WarnStore::from_connection(Connection::open(&path).unwrap()).unwrap();
     legacy
         .conn
@@ -1370,13 +1346,12 @@ fn old_database_gains_retention_index_and_query_plan() {
         "unindexed plan: {plan}"
     );
     drop(store);
-    std::fs::remove_file(path).unwrap();
 }
 
 /// Independent chart and hover readers must return the same committed episode and three series.
 #[test]
 fn background_chart_and_hover_reads_match_committed_rows() {
-    let path = database_path();
+    let (_guard, path) = warning_database();
     let store = WarnStore::open(&path).unwrap();
     let row = episode(WarnAxis::SysCpu, [192, 0, 2, 1], None, 1_000, 2_000, 90);
     let id = store
@@ -1405,5 +1380,22 @@ fn background_chart_and_hover_reads_match_committed_rows() {
         }
     );
     drop(store);
-    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn temporary_warning_db_does_not_leak_sidecars_on_unwind() {
+    let (guard, path) = warning_database();
+    for file in [
+        &path,
+        &path.with_extension("sqlite-wal"),
+        &path.with_extension("sqlite-shm"),
+    ] {
+        std::fs::File::create_new(file).unwrap();
+    }
+    let result = std::panic::catch_unwind(move || {
+        let _guard = guard;
+        panic!("simulate a failing warning test");
+    });
+    assert!(result.is_err());
+    assert!(!path.parent().unwrap().exists());
 }

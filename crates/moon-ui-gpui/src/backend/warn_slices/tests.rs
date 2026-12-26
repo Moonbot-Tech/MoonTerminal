@@ -8,16 +8,7 @@ use super::capture_topology;
 use crate::backend::core_warn::store::{WarnStore, read_episode_series, read_episodes_for_server};
 use crate::backend::core_warn::{WarnAxis, WarnEpisode, WarnSnapshot};
 use crate::backend::server_chart::CoreMetrics;
-
-/// Return a unique file for one synthetic warning database.
-fn database_path() -> std::path::PathBuf {
-    static NEXT_PATH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let unique = NEXT_PATH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "moon-warn-scale-{}-{unique}.sqlite",
-        std::process::id()
-    ))
-}
+use crate::test_support::fixtures::warning_database;
 
 /// Build one closed synthetic warning episode.
 fn episode() -> WarnEpisode {
@@ -43,7 +34,7 @@ fn median(mut samples: Vec<Duration>) -> Duration {
 #[test]
 #[ignore = "manual 100000-episode warning UI timing probe"]
 fn bench_warning_sqlite_ui_paths_100000() {
-    let path = database_path();
+    let (_guard, path) = warning_database();
     let store = WarnStore::open(&path).unwrap();
     let seed = rusqlite::Connection::open(&path).unwrap();
     seed.execute_batch(
@@ -141,5 +132,4 @@ fn bench_warning_sqlite_ui_paths_100000() {
         median(prune_background).as_secs_f64() * 1000.0,
     );
     drop((store, seed));
-    std::fs::remove_file(path).unwrap();
 }
