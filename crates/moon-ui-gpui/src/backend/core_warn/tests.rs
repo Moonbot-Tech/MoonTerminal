@@ -942,9 +942,14 @@ fn sustained_reconnecting_opens_one_server_episode() {
     assert_eq!(first.opened, [WarnAxis::Unreachable]);
     assert!(engine.server_conn_warn(ip));
     down.status = ConnStatus::Stage("connecting…".into());
-    let again = engine.tick(&[down], 7000);
+    down.ip = None;
+    down.sys = Default::default();
+    let retry = engine.tick(std::slice::from_ref(&down), 7000);
+    assert!(retry.closed.is_empty());
+    down.ip = Some(ip);
+    let again = engine.tick(&[down], 14000);
     assert!(again.opened.is_empty());
-    let up = engine.tick(&[sample_conn(1, IP, ConnStatus::Ready)], 8000);
+    let up = engine.tick(&[sample_conn(1, IP, ConnStatus::Ready)], 15000);
     assert_eq!(up.closed.len(), 1);
 }
 
@@ -976,6 +981,36 @@ fn missing_health_immediately_releases_old_cpu_and_memory() {
             .cpu,
         20
     );
+}
+
+#[test]
+fn sustained_link_and_exchange_latency_keep_their_reference_for_an_hour() {
+    let mut engine = CoreWarnEngine::default();
+    let pair = |ms: u16| {
+        [
+            sample_rtt(1, IP, Some(u32::from(ms))),
+            sample_exch(2, IP, Some(ms)),
+        ]
+    };
+    for second in 1..=62 {
+        engine.tick(&pair(50), second * 1000);
+    }
+    for second in 63..=3662 {
+        engine.tick(&pair(500), second * 1000);
+        assert_eq!(
+            engine.core_ping_level(1),
+            LatencySeverity::Critical,
+            "second {second}"
+        );
+        assert_eq!(
+            engine.core_exch_level(2),
+            LatencySeverity::Critical,
+            "second {second}"
+        );
+    }
+    engine.tick(&pair(500), 3663000);
+    assert_eq!(engine.core_ping_level(1), LatencySeverity::Normal);
+    assert_eq!(engine.core_exch_level(2), LatencySeverity::Normal);
 }
 
 #[test]
@@ -1013,4 +1048,69 @@ fn wall_clock_steps_do_not_stop_warnings_or_reverse_episode_time() {
         engine.tick_with_samples(301000, 3000, || vec![sample_conn(1, IP, ConnStatus::Ready)]);
     assert_eq!(finished.closed[0].start_ms, 900000);
     assert_eq!(finished.closed[0].end_ms, Some(902000));
+}
+
+#[test]
+fn elevated_latency_survives_a_short_reconnect_and_clears_on_recovery() {
+    let pair = |ms: u16| {
+        [
+            sample_rtt(1, IP, Some(u32::from(ms))),
+            sample_exch(2, IP, Some(ms)),
+        ]
+    };
+    for (ms, expected) in [
+        (400, LatencySeverity::Warning),
+        (500, LatencySeverity::Critical),
+    ] {
+        let mut engine = CoreWarnEngine::default();
+        for sec in 1..=62 {
+            engine.tick(&pair(50), sec * 1000);
+        }
+        for sec in 63..=134 {
+            engine.tick(&pair(ms), sec * 1000);
+        }
+        assert_eq!(engine.core_ping_level(1), expected);
+        assert_eq!(engine.core_exch_level(2), expected);
+        engine.tick(
+            &[
+                sample_conn(1, IP, ConnStatus::Connecting),
+                sample_conn(2, IP, ConnStatus::Connecting),
+            ],
+            135000,
+        );
+        assert!(!engine.core_ping_warn(1));
+        assert!(!engine.core_exch_warn(2));
+        engine.tick(&pair(ms), 136000);
+        assert_eq!(engine.core_ping_level(1), expected);
+        assert_eq!(engine.core_exch_level(2), expected);
+        engine.tick(&pair(50), 137000);
+        assert_eq!(engine.core_ping_level(1), LatencySeverity::Normal);
+        assert_eq!(engine.core_exch_level(2), LatencySeverity::Normal);
+    }
+}
+
+#[test]
+fn latency_history_belongs_to_the_last_known_server() {
+    for (ip, expected) in [
+        (IP, LatencySeverity::Critical),
+        ([10, 0, 0, 2], LatencySeverity::Normal),
+    ] {
+        let mut engine = CoreWarnEngine::default();
+        let sample = |ip, ms| {
+            let mut point = sample_rtt(5, ip, Some(ms));
+            point.sys.order_api_latency_ms = Some(ms as u16);
+            point
+        };
+        for sec in 1..=62 {
+            engine.tick(&[sample(IP, 50)], sec * 1000);
+        }
+        engine.tick(&[sample(IP, 500)], 63000);
+        let mut unknown = sample_conn(5, IP, ConnStatus::Connecting);
+        unknown.ip = None;
+        unknown.sys = Default::default();
+        engine.tick(&[unknown], 64000);
+        engine.tick(&[sample(ip, 500)], 65000);
+        assert_eq!(engine.core_ping_level(5), expected);
+        assert_eq!(engine.core_exch_level(5), expected);
+    }
 }
