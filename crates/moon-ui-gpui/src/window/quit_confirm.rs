@@ -35,17 +35,34 @@ const DIALOG_ID: &str = "quit-confirm";
 /// there (`window::tray`), or else quit it as [`quit`] does.
 #[cfg(windows)]
 pub(crate) fn close(backend: Entity<Backend>, app: &mut App) {
-    if crate::window::tray::takes_over(&backend, app) {
-        crate::window::tray::hide(&backend, app);
-    } else {
-        quit(app);
+    if !defer_terminal_close(&backend, app) {
+        finish_terminal_close(&backend, app);
     }
 }
 
-/// Quit for a button that closes the terminal by what it says, the tray's "Quit" among them: it
-/// asks nothing, as the button already said what it does.
-pub(crate) fn quit(app: &mut App) {
-    app.quit();
+/// Transfer a pending close to Settings if it has a draft to settle.
+fn defer_terminal_close(backend: &Entity<Backend>, app: &mut App) -> bool {
+    let current = backend.clone();
+    crate::settings::defer_exit(backend, app, None, move |app| {
+        finish_terminal_close(&current, app)
+    })
+}
+
+/// Save can replace every group window and change the tray policy. Complete
+/// the requested terminal action against the current backend, not a retired handle.
+fn finish_terminal_close(backend: &Entity<Backend>, app: &mut App) {
+    if crate::window::tray::takes_over(backend, app) {
+        crate::window::tray::hide(backend, app);
+    } else {
+        app.quit();
+    }
+}
+
+/// An explicit Quit skips the general confirmation but still protects a Settings draft.
+pub(crate) fn quit(backend: &Entity<Backend>, app: &mut App) {
+    if !crate::settings::defer_exit(backend, app, None, |app| app.quit()) {
+        app.quit();
+    }
 }
 
 /// What a main window's close request does.
@@ -125,18 +142,27 @@ pub(crate) fn install(window: &mut Window, backend: Entity<Backend>, cx: &App) {
         let b = backend.read(app);
         let last =
             closes_last_main_window(b.group_windows.values().map(|h| h.window_id()), closing);
-        // A core here runs on: the terminal goes into the tray instead, and nothing is asked, since
-        // it does not quit. This window closes by itself; the rest go with it.
-        if last && !b.quitting && crate::window::tray::takes_over(&backend, app) {
-            crate::window::tray::hide(&backend, app);
-            return true;
-        }
-        let b = backend.read(app);
-        match decide(b.config.confirm_quit, b.quitting, last) {
-            CloseRequest::Close => true,
+        let tray = last && !b.quitting && crate::window::tray::takes_over(&backend, app);
+        match decide(b.config.confirm_quit && !tray, b.quitting, last) {
             CloseRequest::Ask => {
-                ask(window, app);
+                ask(window, app, backend.clone());
                 false
+            }
+            CloseRequest::Close if b.quitting => true,
+            CloseRequest::Close if last => {
+                if defer_terminal_close(&backend, app) {
+                    return false;
+                }
+                if tray {
+                    crate::window::tray::hide(&backend, app);
+                }
+                true
+            }
+            CloseRequest::Close => {
+                let handle = window.window_handle();
+                !crate::settings::defer_exit(&backend, app, Some(closing), move |app| {
+                    let _ = handle.update(app, |_, window, _| window.remove_window());
+                })
             }
         }
     });
@@ -149,12 +175,13 @@ pub(crate) fn install(window: &mut Window, backend: Entity<Backend>, cx: &App) {
 ///
 /// The window is activated first: a close from the taskbar can arrive while it is minimized or
 /// behind other windows, and a question nobody can see reads as a cross that does nothing.
-fn ask(window: &mut Window, app: &mut App) {
+fn ask(window: &mut Window, app: &mut App, backend: Entity<Backend>) {
     window.activate_window();
     let title = t!("shell.quit_confirm.title").to_string();
     let body = t!("shell.quit_confirm.body").to_string();
     window.open_unique_moon_dialog(DIALOG_ID, app, move |dialog, _, cx| {
         let body = body.clone();
+        let backend = backend.clone();
         crate::panels::order_dialog_chrome(dialog, 420.0, title.clone(), cx)
             // Scaled with the UI zoom, like the text inside it.
             .w(design::ui_px(cx, 420.0))
@@ -175,9 +202,11 @@ fn ask(window: &mut Window, app: &mut App) {
                         MoonButton::new("quit-confirm-quit")
                             .variant(MoonButtonVariant::Danger)
                             .label(t!("shell.quit_confirm.quit").to_string())
-                            .on_click(|_, window, cx| {
+                            .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
-                                window.remove_window();
+                                if !defer_terminal_close(&backend, cx) {
+                                    window.remove_window();
+                                }
                             })
                             .render(),
                     ),

@@ -287,7 +287,7 @@ fn on_event(backend: &Entity<Backend>, event: &TrayIconEvent, cx: &mut App) {
         TrayIconEvent::Click | TrayIconEvent::DoubleClick => show(backend, cx),
         TrayIconEvent::MenuItem(id) => match id.as_ref() {
             OPEN => show(backend, cx),
-            QUIT => crate::window::quit_confirm::quit(cx),
+            QUIT => crate::window::quit_confirm::quit(backend, cx),
             id => match parse(id) {
                 Some((LocalAct::Stop, uid)) => ask_stop(backend, uid, cx),
                 Some((act, uid)) => start(backend, uid, act, cx),

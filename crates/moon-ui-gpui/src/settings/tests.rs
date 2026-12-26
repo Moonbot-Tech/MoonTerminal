@@ -310,3 +310,63 @@ fn empty_and_foreign_imports_open_an_error_even_without_a_save_bar() {
         },
     );
 }
+
+#[test]
+fn cancelling_a_parent_close_keeps_the_settings_draft() {
+    use crate::test_support::fixtures;
+    use gpui::AnyWindowHandle;
+    use moon_ui::MoonWindowExt as _;
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::cancelling_a_parent_close_keeps_the_settings_draft"
+        ),
+        1,
+        |backend, cx| {
+            super::open(backend.clone(), None, None, cx);
+            let settings = backend.read(cx).settings_window.unwrap();
+            assert!(!super::defer_exit(&backend, cx, None, |_| panic!(
+                "a clean draft needs no callback"
+            )));
+            backend.update(cx, |b, cx| {
+                let preview = b.preview.as_mut().unwrap();
+                preview.confirm_quit = !b.config.confirm_quit;
+                cx.notify();
+            });
+            let owner = settings.window_id();
+            assert!(!super::defer_exit(&backend, cx, Some(owner), |_| panic!(
+                "unrelated group"
+            )));
+            settings
+                .update(cx, |root, _, cx| {
+                    let view = root
+                        .view()
+                        .clone()
+                        .downcast::<super::SettingsView>()
+                        .ok()
+                        .unwrap();
+                    view.update(cx, |view, _| view.owner_id = Some(owner));
+                })
+                .unwrap();
+            for closing in [Some(owner), None] {
+                assert!(super::defer_exit(&backend, cx, closing, |_| panic!(
+                    "cancelled exit"
+                )));
+                assert_eq!(
+                    settings
+                        .update(cx, |root, _, _| root.active_dialog_count())
+                        .unwrap(),
+                    1
+                );
+                AnyWindowHandle::from(settings)
+                    .update(cx, |_, window, cx| window.close_dialog(cx))
+                    .unwrap();
+                assert!(super::backend_dirty(backend.read(cx)));
+                assert!(backend.read(cx).settings_window.is_some());
+            }
+            settings
+                .update(cx, |_, window, _| window.remove_window())
+                .unwrap();
+        },
+    );
+}

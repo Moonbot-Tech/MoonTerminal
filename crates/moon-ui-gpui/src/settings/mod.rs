@@ -449,7 +449,7 @@ pub struct SettingsView {
     storage_ui: storage::StorageUi,
     sounds_ui: trade_sounds::SoundsUi,
     /// "Save and close" sent the station draft and waits for the station's answer to close.
-    close_after_station: bool,
+    close_after_station: Option<common::Action>,
     /// Save status as `(message, is_error)`.
     status: Option<(StatusMsg, bool)>,
     iface: Iface,
@@ -945,8 +945,10 @@ impl SettingsView {
         window.on_window_should_close(cx, move |window, app| {
             let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Close, "settings")
                 .with_window(|| window.window_handle().window_id().as_u64());
-            view.update(app, |this, cx| this.should_close(window, cx))
-                .unwrap_or(true)
+            view.update(app, |this, cx| {
+                this.should_close(window, cx, std::rc::Rc::new(|w, _| w.remove_window()))
+            })
+            .unwrap_or(true)
         });
 
         // Dropping the window view discards the draft and restores the saved theme, cancelling
@@ -1012,7 +1014,7 @@ impl SettingsView {
             telegram_ui: Default::default(),
             storage_ui,
             sounds_ui: Default::default(),
-            close_after_station: false,
+            close_after_station: None,
             idle_last_secs: std::cell::Cell::new(0),
             import: None,
             security: security_ed,
@@ -1481,6 +1483,39 @@ fn nav_counts(b: &Backend) -> nav::NavCounts {
 
 #[cfg(test)]
 mod tests;
+
+/// Main-window and tray teardown bypass the child window's native close hook.
+/// Resume the requested action only after Settings has accepted its own close.
+pub(crate) fn defer_exit(
+    backend: &Entity<Backend>,
+    app: &mut App,
+    owner: Option<WindowId>,
+    resume: impl Fn(&mut App) + Clone + 'static,
+) -> bool {
+    let Some(handle) = backend.read(app).settings_window else {
+        return false;
+    };
+    AnyWindowHandle::from(handle)
+        .update(app, |_, window, app| {
+            let Ok(view) = Root::read(window, app)
+                .view()
+                .clone()
+                .downcast::<SettingsView>()
+            else {
+                return false;
+            };
+            // A non-final group closes only its own tool windows.
+            if owner.is_some() && view.read(app).owner_id != owner {
+                return false;
+            }
+            let finish: common::Action = std::rc::Rc::new(move |window, app| {
+                window.remove_window();
+                app.defer(resume.clone());
+            });
+            !view.update(app, |view, cx| view.should_close(window, cx, finish))
+        })
+        .unwrap_or(false)
+}
 
 /// Open Settings in a separate OS window backed by a live-preview draft, for a control that names no
 /// page: a new window starts on the Cores page, an open one is only brought forward.
