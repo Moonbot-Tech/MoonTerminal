@@ -8,6 +8,7 @@ use moonproto::MoonClient;
 use super::account_reconciliation::BALANCE_TRACE_LEVEL;
 use super::client_settings::{ClientSettingsSequence, ManualOrder, ManualOrderKind};
 use super::market_role::MarketRoleState;
+use super::service::report_rejection;
 use super::shared_config::LiveSharedConfig;
 use super::telegram;
 use crate::config::ServerConfig;
@@ -787,15 +788,10 @@ pub(super) fn drain_commands(
                 }
             }
             Ok(CoreCmd::DeleteFolder { path }) => {
-                if let Err(error) = handle_delete_folder(client, &path) {
-                    log::warn!(
-                        "core {} delete folder {path} failed: {error}",
-                        crate::feed::core_label(server.id)
-                    );
-                }
-                log::info!(
-                    "core {} delete folder {path}",
-                    crate::feed::core_label(server.id)
+                trade::report(
+                    server.id,
+                    format_args!("delete folder {path}"),
+                    handle_delete_folder(client, &path),
                 );
             }
             Ok(CoreCmd::DeleteEmptyFolder {
@@ -882,34 +878,34 @@ pub(super) fn drain_commands(
                 let outcome = ops::reorder::reorder(client, strategy_placements, &order);
                 log_sync(server.id, "reorder", outcome);
             }
-            Ok(CoreCmd::TransferAsset {
-                asset,
-                qty,
-                from,
-                to,
-            }) => {
+            Ok(
+                ref cmd @ CoreCmd::TransferAsset {
+                    ref asset,
+                    qty,
+                    from,
+                    to,
+                },
+            ) => {
                 // Transfer strictly within THIS core because the client belongs to one core.
-                if let Err(error) = client.balances().transfer_asset(
-                    &asset,
+                let result = client.balances().transfer_asset(
+                    asset,
                     qty,
                     to_exchange_kind(from),
                     to_exchange_kind(to),
-                ) {
-                    log::warn!(
-                        "core {} transfer {qty} {asset} {from:?}->{to:?} failed: {error}",
-                        crate::feed::core_label(server.id)
-                    );
+                );
+                report_rejection(tx, cmd, &result);
+                if result.is_ok() {
+                    if let Err(error) = client.balances().refresh_transfer_assets() {
+                        log::warn!(
+                            "core {} refresh transfer assets failed: {error}",
+                            crate::feed::core_label(server.id)
+                        );
+                    }
                 }
-                // Request a fresh list after the transfer so the UI sees the new balances.
-                if let Err(error) = client.balances().refresh_transfer_assets() {
-                    log::warn!(
-                        "core {} refresh transfer assets failed: {error}",
-                        crate::feed::core_label(server.id)
-                    );
-                }
-                log::info!(
-                    "core {} transfer {qty} {asset} {from:?}->{to:?}",
-                    crate::feed::core_label(server.id)
+                trade::report(
+                    server.id,
+                    format_args!("transfer {qty} {asset} {from:?}->{to:?}"),
+                    result,
                 );
             }
             Ok(CoreCmd::RefreshTransferAssets) => {
@@ -943,21 +939,19 @@ pub(super) fn drain_commands(
                     );
                 }
             }
-            Ok(CoreCmd::ConvertDust) => {
+            Ok(ref cmd @ CoreCmd::ConvertDust) => {
                 // Convert small balances to BNB through the Engine API; this is irreversible.
-                if let Err(error) = client.balances().convert_dust_bnb() {
-                    log::warn!(
-                        "core {} convert dust failed: {error}",
-                        crate::feed::core_label(server.id)
-                    );
+                let result = client.balances().convert_dust_bnb();
+                report_rejection(tx, cmd, &result);
+                if result.is_ok() {
+                    if let Err(error) = client.balances().refresh_transfer_assets() {
+                        log::warn!(
+                            "core {} refresh transfer assets failed: {error}",
+                            crate::feed::core_label(server.id)
+                        );
+                    }
                 }
-                if let Err(error) = client.balances().refresh_transfer_assets() {
-                    log::warn!(
-                        "core {} refresh transfer assets failed: {error}",
-                        crate::feed::core_label(server.id)
-                    );
-                }
-                log::info!("core {} convert dust", crate::feed::core_label(server.id));
+                trade::report(server.id, format_args!("convert dust"), result);
             }
             Ok(CoreCmd::ChartAlertUpsert {
                 market,
@@ -1011,6 +1005,7 @@ pub(super) fn drain_commands(
             // the feed loop for an immediate best-effort snapshot publish; that snapshot may still
             // precede an asynchronous mutation or omit a newly created row.
             Ok(CoreCmd::PlaceOrder {
+                arm,
                 market,
                 short,
                 price,
@@ -1027,6 +1022,7 @@ pub(super) fn drain_commands(
                     size,
                     strategy_id,
                     exit,
+                    arm,
                     kind: ManualOrderKind::Immediate { planned_sell },
                     sync_exit,
                 });
@@ -1050,6 +1046,7 @@ pub(super) fn drain_commands(
                     size,
                     strategy_id,
                     exit,
+                    arm: None,
                     kind: ManualOrderKind::Pending,
                     sync_exit,
                 });
@@ -1144,17 +1141,52 @@ pub(super) fn drain_commands(
                 trade::set_click_immunity(client, server.id, target, on);
                 *orders_mutated = true;
             }
-            Ok(CoreCmd::MarketSellPosition { market }) => {
-                trade::market_sell_position(client, server.id, market);
+            Ok(ref cmd @ CoreCmd::MarketSellPosition { ref market }) => {
+                let result = trade::market_sell_position(client, server.id, market);
+                report_rejection(tx, cmd, &result);
             }
-            Ok(CoreCmd::LimitClosePosition { market }) => {
-                trade::limit_close_position(client, server.id, market);
+            Ok(CoreCmd::LimitClosePosition { market, arms }) => {
+                let known = if arms.is_empty() {
+                    Vec::new()
+                } else {
+                    client
+                        .snapshot()
+                        .map(|snapshot| trade::market_uids(&snapshot, &market))
+                        .unwrap_or_default()
+                };
+                match trade::limit_close_position(client, server.id, &market) {
+                    Ok(()) => {
+                        for arm in arms {
+                            let _ = arm.try_send((std::time::Instant::now(), known.clone()));
+                        }
+                    }
+                    Err(error) => super::service::command_failed(
+                        tx,
+                        "shell.engine_action.limit_close",
+                        market,
+                        error,
+                    ),
+                }
             }
-            Ok(CoreCmd::MarketSellToken { market, qty, price }) => {
-                trade::market_sell_token(client, server.id, market, qty, price);
+            Ok(
+                ref cmd @ CoreCmd::MarketSellToken {
+                    ref market,
+                    qty,
+                    price,
+                },
+            ) => {
+                let result = trade::market_sell_token(client, server.id, market, qty, price);
+                report_rejection(tx, cmd, &result);
             }
-            Ok(CoreCmd::LimitSellToken { market, qty, price }) => {
-                trade::limit_sell_token(client, server.id, market, qty, price);
+            Ok(
+                ref cmd @ CoreCmd::LimitSellToken {
+                    ref market,
+                    qty,
+                    price,
+                },
+            ) => {
+                let result = trade::limit_sell_token(client, server.id, market, qty, price);
+                report_rejection(tx, cmd, &result);
             }
             Ok(CoreCmd::CancelMarketBuys { market }) => {
                 trade::cancel_market_buys(client, server.id, &market);
@@ -1187,9 +1219,8 @@ pub(super) fn drain_commands(
                 market,
                 min_price,
                 max_price,
-                short,
             }) => {
-                trade::sells_to_zone(client, server.id, market, min_price, max_price, short);
+                trade::sells_to_zone(client, server.id, market, min_price, max_price);
             }
             Ok(CoreCmd::EditClientSettings(edit)) => {
                 client_settings_sequence.enqueue_edit(edit);
@@ -1211,40 +1242,31 @@ pub(super) fn drain_commands(
             Ok(CoreCmd::SyncGroupExit(exit)) => {
                 client_settings_sequence.enqueue_group_exit(exit);
             }
-            Ok(CoreCmd::SetHedgeMode(on)) => {
+            Ok(ref cmd @ CoreCmd::SetHedgeMode(on)) => {
                 // This performs a REAL exchange action through the Engine API. Ignore the ticket;
                 // its outcome arrives as an `Event::EngineAction`, NOT as a HedgeModeUpdated —
                 // only `refresh_hedge_mode` produces that one. The event loop therefore re-reads
                 // the mode when the action reports success; see the `Event::EngineAction` arm.
-                match client.account().set_hedge_mode(on) {
-                    Ok(_ticket) => log::info!(
-                        "core {} set hedge mode -> {on}",
-                        crate::feed::core_label(server.id)
-                    ),
-                    Err(error) => {
-                        log::warn!(
-                            "core {} set hedge mode -> {on} failed: {error}",
-                            crate::feed::core_label(server.id)
-                        )
-                    }
-                }
+                let result = client.account().set_hedge_mode(on);
+                report_rejection(tx, cmd, &result);
+                trade::report(server.id, format_args!("set hedge mode -> {on}"), result);
             }
-            Ok(CoreCmd::SetLeverage { market, leverage }) => {
+            Ok(
+                ref cmd @ CoreCmd::SetLeverage {
+                    ref market,
+                    leverage,
+                },
+            ) => {
                 // This performs a REAL exchange action through the Engine API. Ignore the ticket;
                 // the new leverage arrives in a market balance push (`leverage_x`) and updates
                 // the leverage map in Assets.
-                match client.account().set_leverage(&market, leverage) {
-                    Ok(_ticket) => {
-                        log::info!(
-                            "core {} set leverage {market} -> {leverage}x",
-                            crate::feed::core_label(server.id)
-                        )
-                    }
-                    Err(error) => log::warn!(
-                        "core {} set leverage {market} -> {leverage}x failed: {error}",
-                        crate::feed::core_label(server.id)
-                    ),
-                }
+                let result = client.account().set_leverage(market, leverage);
+                report_rejection(tx, cmd, &result);
+                trade::report(
+                    server.id,
+                    format_args!("set leverage {market} -> {leverage}x"),
+                    result,
+                );
             }
             Ok(CoreCmd::RestartNow) => {
                 // Start or restart the runtime; the result reaches the store via RuntimeStateUpdated.
@@ -1651,25 +1673,15 @@ pub(super) fn drain_commands(
                     }
                 }
             }
-            Ok(CoreCmd::CancelAllOrders) => {
-                // This performs a REAL exchange action. Ignore the ticket; the result arrives in
-                // an order snapshot.
-                match client.account().cancel_all_orders() {
-                    Ok(_ticket) => log::info!(
-                        "core {} cancel_all_orders sent",
-                        crate::feed::core_label(server.id)
-                    ),
-                    Err(error) => {
-                        log::warn!(
-                            "core {} cancel_all_orders failed: {error}",
-                            crate::feed::core_label(server.id)
-                        )
-                    }
-                }
+            Ok(ref cmd @ CoreCmd::CancelAllOrders) => {
+                let result = client.account().cancel_all_orders();
+                report_rejection(tx, cmd, &result);
+                trade::report(server.id, format_args!("cancel_all_orders"), result);
             }
-            Ok(CoreCmd::CancelAllExchangeBuys) => {
+            Ok(ref cmd @ CoreCmd::CancelAllExchangeBuys) => {
                 // No `orders_mutated`: nothing local changes, the core's order updates do.
-                trade::cancel_all_exchange_buys(client, server.id);
+                let result = trade::cancel_all_exchange_buys(client, server.id);
+                report_rejection(tx, cmd, &result);
             }
             Ok(CoreCmd::SetBlacklist { on, text }) => {
                 client_settings_sequence.enqueue_blacklist(on, text);
@@ -1707,7 +1719,7 @@ pub(super) fn drain_commands(
                 if !market_probes.chart_active() && chart_text.due(std::time::Instant::now()) {
                     chart_text.send(client, server.id);
                 }
-                *orders_mutated |= client_settings_sequence.drive(client, server.id);
+                *orders_mutated |= client_settings_sequence.drive(client, server.id, tx);
                 // Held back while a compact settings write is unechoed: a full-config packet
                 // built on the stale retained snapshot would revert it. See
                 // `ClientSettingsSequence::is_idle`.
@@ -1733,7 +1745,7 @@ pub(super) fn drain_commands(
                 client,
                 server.id,
             );
-            *orders_mutated |= client_settings_sequence.drive(client, server.id);
+            *orders_mutated |= client_settings_sequence.drive(client, server.id, tx);
             if client_settings_sequence.is_idle() || shared_config_sequence.automation_pending() {
                 shared_config_sequence.drive(client, server.id, core_config_events);
             } else {

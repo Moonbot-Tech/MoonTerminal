@@ -240,13 +240,25 @@ pub(super) fn usd_to_base_amount(usd: f64, rate: Option<f64>) -> Option<f64> {
     (size.is_finite() && size > 0.0).then_some(size)
 }
 
-/// Why a manual order was refused before any of its terms were resolved.
+/// Why a manual order could not be prepared for dispatch.
 ///
 /// A value rather than a sentence: the words belong to whoever shows the refusal — the terminal
 /// renders it through its own dictionary in the trader's language at the moment of the click —
 /// so this logic carries no dictionary of its own and any host can phrase it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ManualOrderRefusal {
+    /// The selected core no longer has a trading configuration.
+    MissingCore,
+    /// The toolbar or override did not provide a positive size.
+    MissingSize,
+    /// Market units and minimums have not arrived.
+    MarketUnknown,
+    /// No usable conversion between the requested USD amount and the market's unit.
+    NoRate,
+    /// Never round the order up to the venue's minimum without the trader's consent.
+    BelowMinimum { usd: f64, minimum: f64 },
+    /// A selected Manual strategy cannot be resolved on this core.
+    MissingStrategy(String),
     /// A Compact core did not load this market, and would drop the order without an answer.
     CompactMissing {
         /// The core the order was for.

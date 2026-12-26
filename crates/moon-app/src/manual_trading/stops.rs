@@ -3,13 +3,12 @@
 use super::state::{ManualEdit, ManualTrading, ManualView};
 use super::terms::{signed_stop_pct, stop_write_is_redundant};
 use super::types::{
-    ManualStop, PENDING_STOP_TTL, PIN_MATCH_TTL, PendingStop, PinStep, StopIntent,
+    ManualStop, PENDING_STOP_TTL, PIN_MATCH_TTL, PendingStop, PinStep, StopEntry, StopIntent,
     pin_at_fill_step, stop_price,
 };
 use moon_core::config::{GroupExitSettings, ManualStratState};
 use moon_core::feed::OrderLinePriceKind;
 use moon_core::session::{CoreId, SessionManager};
-use std::time::Instant;
 
 impl ManualView<'_> {
     /// Whether this core repeats Moonbot's own stop rule for manual-strategy orders.
@@ -100,7 +99,7 @@ impl ManualEdit<'_> {
     ///     exit: Visible exit generation the order was composed under.
     ///
     /// Returns:
-    ///     Whether a stop was queued, so a failed send cancels this click's and nobody else's.
+    ///     The receipt to release when this click reaches the trading client.
     pub fn queue_visible_stop(
         &mut self,
         core: CoreId,
@@ -108,15 +107,18 @@ impl ManualEdit<'_> {
         price: f64,
         short: bool,
         exit: GroupExitSettings,
-    ) -> bool {
+    ) -> Option<moon_core::feed::StopArm> {
         let Some(strategy_id) = self.view().manual_strat_active(core) else {
-            return self.desk().queue_bare_stop(core, market, short, exit);
+            let entry = self.view().manual_expected_fill(core, market, price, short);
+            return self
+                .desk()
+                .queue_bare_stop(core, market, price, entry, short, exit);
         };
         // Moonbot's own rule, and the default: a manual-strategy order's stop is the strategy's (or
         // its hook's), full stop. There is nothing to override because nothing here was editable —
         // `manual_stop_locked` held the SL control shut — so the whole per-order write is off.
         if self.view().ms_mb_logic(core) {
-            return false;
+            return None;
         }
         // What the trader SEES while MS is on, which is the overlay — the saved generation is not
         // on screen in this mode and must not be what the order gets.
@@ -135,7 +137,8 @@ impl ManualEdit<'_> {
         // is how a visible -3% silently became the hook's -4.51% on 2026-09-01. A hook that names no
         // row here answers `None`, and an unknown stop is never equal to the visible one: the write
         // goes out.
-        if let Some(source) = self.view().exit_source_strategy(core, strategy_id)
+        let hook = self.view().exit_source_strategy(core, strategy_id);
+        if let Some(source) = hook
             && let Some((strat_on, strat_pct, _)) = self.view().strategy_exit(core, source)
         {
             // Exact equality because both sides come out of `signed_stop_pct`: the overlay compared
@@ -148,7 +151,7 @@ impl ManualEdit<'_> {
                      write",
                     moon_core::feed::core_label(core)
                 );
-                return false;
+                return None;
             }
         }
         // From where the order is expected to FILL, not from the click: a long clicked above the
@@ -166,7 +169,7 @@ impl ManualEdit<'_> {
                  per-order write",
                 moon_core::feed::core_label(core)
             );
-            return false;
+            return None;
         }
         let form = moon_core::feed::OrderStopsForm {
             sl: Some(moon_core::feed::StopGroupEdit {
@@ -175,13 +178,25 @@ impl ManualEdit<'_> {
                 // from the wire, the strategy, or ClientSettings — and the strategy is exactly the
                 // source this exists to override.
                 fixed: stop_on && level.is_some(),
-                price: level.unwrap_or(0.0),
+                level: level.unwrap_or(0.0),
             }),
             ..Default::default()
         };
-        self.desk()
-            .queue_stop_intent(core, market, short, StopIntent::Now(form));
-        true
+        let order = StopEntry {
+            price,
+            tick: self
+                .session
+                .market_source()
+                .price_tick(core, market)
+                .unwrap_or_default(),
+            marketable: entry != price,
+            strategy: strategy_id,
+            hook,
+        };
+        Some(
+            self.desk()
+                .queue_stop_intent(core, market, short, Some(order), StopIntent::Now(form)),
+        )
     }
 
     /// Queue the stop-loss a position's closing orders hold, so the limit close the core is about
@@ -199,35 +214,33 @@ impl ManualEdit<'_> {
     ///     market: Core market name the close command addresses.
     ///
     /// Returns:
-    ///     How many stops were queued, so a close that failed to send can take back exactly those.
-    pub fn queue_position_stop_carry(&mut self, core: CoreId, market: &str) -> usize {
+    ///     The receipts to release together when the close reaches the trading client.
+    pub fn queue_position_stop_carry(
+        &mut self,
+        core: CoreId,
+        market: &str,
+    ) -> Vec<moon_core::feed::StopArm> {
         let stops = self
             .session
             .store()
             .core(core)
             .map(|data| super::selectors::position_stops_to_carry(&data.orders, market))
             .unwrap_or_default();
-        for &(short, price) in &stops {
+        stops.into_iter().map(|(short, price)| {
             log::info!(
                 "core {} market {market}: carrying the position's stop {price} (short={short}) onto \
                  its limit close",
                 moon_core::feed::core_label(core)
             );
             self.desk()
-                .queue_stop_intent(core, market, short, StopIntent::Carry(price));
-        }
-        stops.len()
-    }
-
-    /// Drop a queued visible stop whose order never went out; see [`StopDesk::cancel_pending_stop`].
-    pub fn cancel_pending_stop(&mut self, core: CoreId, market: &str) {
-        self.desk().cancel_pending_stop(core, market);
+                .queue_stop_intent(core, market, short, None, StopIntent::Carry(price))
+        }).collect()
     }
 
     /// Apply each queued stop to the manual order it belongs to; see [`StopDesk::tick`].
     ///
-    /// Returns whether anything was applied, so the caller knows to repaint.
-    pub fn tick_pending_stops(&mut self) -> bool {
+    /// Returns whether to repaint and which markets need a manual stop check.
+    pub fn tick_pending_stops(&mut self) -> (bool, Vec<(CoreId, String)>) {
         self.desk().tick()
     }
 
@@ -264,39 +277,58 @@ impl StopDesk<'_> {
     /// Args:
     ///     core: Core the order goes to.
     ///     market: Market it is placed on.
+    ///     price: Submitted limit.
+    ///     entry: Expected fill used to price the exits.
     ///     short: Position side; a short's stop sits ABOVE its entry.
     ///     exit: Exit generation the order waits behind.
     ///
     /// Returns:
-    ///     Whether a stop was queued, so a failed send cancels this order's and nobody else's.
+    ///     This order's own stop receipt, if a stop was requested.
     pub fn queue_bare_stop(
         &mut self,
         core: CoreId,
         market: &str,
+        price: f64,
+        entry: f64,
         short: bool,
         exit: GroupExitSettings,
-    ) -> bool {
+    ) -> Option<moon_core::feed::StopArm> {
         // A stop switched off goes out off through the barrier and has nothing to pin; a zero
         // distance is no stop either. The percent is the one the barrier stores in the core —
         // snapped to its 0.1% grid — so the pin lands on the very price the core arms and the
         // line does not move.
         let pct = GroupExitSettings::wire_stop_loss_pct(exit.stop_loss_pct).unwrap_or(0.0);
-        if exit.stop_loss_enabled && pct < 0.0 {
-            self.queue_stop_intent(core, market, short, StopIntent::AtFill { pct });
-            return true;
-        }
-        false
+        (exit.stop_loss_enabled && pct < 0.0).then(|| {
+            let order = StopEntry {
+                price,
+                tick: self
+                    .session
+                    .market_source()
+                    .price_tick(core, market)
+                    .unwrap_or_default(),
+                marketable: entry != price,
+                strategy: 0,
+                hook: None,
+            };
+            self.queue_stop_intent(core, market, short, Some(order), StopIntent::AtFill { pct })
+        })
     }
 
     /// Remember what to write to the next order of this side that appears in `market`.
     ///
     /// Queued per click, not one per market: two quick clicks must each find their own order,
     /// or the first order takes the second click's stop and the second keeps none.
-    fn queue_stop_intent(&mut self, core: CoreId, market: &str, short: bool, intent: StopIntent) {
-        let before_uids = self
-            .session
-            .store()
-            .core(core)
+    fn queue_stop_intent(
+        &mut self,
+        core: CoreId,
+        market: &str,
+        short: bool,
+        entry: Option<StopEntry>,
+        intent: StopIntent,
+    ) -> moon_core::feed::StopArm {
+        let (arm, dispatch) = std::sync::mpsc::sync_channel(1);
+        let owner = self.session.store().core(core);
+        let before_uids = owner
             .map(|data| {
                 data.order_lines
                     .iter_market(market)
@@ -310,39 +342,14 @@ impl StopDesk<'_> {
             .or_default()
             .push_back(PendingStop {
                 before_uids,
+                incarnation: owner.map(|data| data.operation_incarnation()),
+                entry,
                 short,
                 intent,
-                at: Instant::now(),
+                dispatch,
+                at: None,
             });
-    }
-
-    /// Drop a queued visible stop whose order never went out.
-    ///
-    /// A pending stop waits for the next order to appear in its market, so an order command that
-    /// failed to send must take its stop with it rather than leave it to catch an unrelated one.
-    pub fn cancel_pending_stop(&mut self, core: CoreId, market: &str) {
-        let key = (core, market.to_string());
-        // The click that failed is the one queued last; earlier clicks still wait for theirs.
-        let dropped = self
-            .state
-            .pending_stops
-            .get_mut(&key)
-            .and_then(|queue| queue.pop_back())
-            .is_some();
-        if self
-            .state
-            .pending_stops
-            .get(&key)
-            .is_some_and(|queue| queue.is_empty())
-        {
-            self.state.pending_stops.remove(&key);
-        }
-        if dropped {
-            log::debug!(
-                "core {} market {market}: dropped the queued stop, its order never went out",
-                moon_core::feed::core_label(core)
-            );
-        }
+        arm
     }
 
     /// Apply each queued stop to the manual order it belongs to: an override the moment the core
@@ -358,88 +365,95 @@ impl StopDesk<'_> {
     /// order's pin waits for the fill instead, with no deadline: a limit clicked away from the book
     /// may rest for hours, and its stop must still be measured from wherever it finally fills.
     ///
-    /// Returns whether anything was applied, so the caller knows to repaint.
-    pub fn tick(&mut self) -> bool {
+    /// Returns whether to repaint and which markets need a manual stop check.
+    pub fn tick(&mut self) -> (bool, Vec<(CoreId, String)>) {
+        let mut check = Vec::new();
         if self.state.pending_stops.is_empty() && self.state.stops_at_fill.is_empty() {
-            return false;
+            return (false, check);
         }
         let mut applied = Vec::new();
-        for ((core, market), queue) in &self.state.pending_stops {
-            // Uids already given to an earlier click of this tick, or already waiting for a pin:
-            // each order takes ONE intent, the oldest still looking for it.
-            let mut claimed: Vec<u64> = Vec::new();
-            for (index, pending) in queue.iter().enumerate() {
+        let bound = &mut self.state.stop_bound_uids;
+        self.state.pending_stops.retain(|(core, market), queue| {
+            let mut uncertain = false;
+            let data = self.session.store().core(*core);
+            queue.retain_mut(|pending| {
+                let at = match pending.submitted() {
+                    Ok(at) => at,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => return false,
+                };
                 let ttl = match pending.intent {
                     StopIntent::Now(_) | StopIntent::Carry(_) => PENDING_STOP_TTL,
                     StopIntent::AtFill { .. } => PIN_MATCH_TTL,
                 };
-                if pending.at.elapsed() >= ttl {
-                    applied.push((*core, market.clone(), index, None));
-                    continue;
-                }
-                let uid = self.session.store().core(*core).and_then(|data| {
-                    data.order_lines
-                        .iter_market(market)
-                        .find(|order| {
-                            order.closed_ms.is_none()
+                let current =
+                    data.is_some_and(|d| Some(d.operation_incarnation()) == pending.incarnation);
+                let keep = current && at.elapsed() < ttl;
+                uncertain |= !keep;
+                keep
+            });
+            if let Some(data) = data {
+                let accepts =
+                    |pending: &PendingStop,
+                     order: &moon_core::session::order_lines::RetainedOrder| {
+                        pending.at.is_some()
+                            && order.is_short == pending.short
                             && !pending.before_uids.contains(&order.uid)
-                            && !claimed.contains(&order.uid)
-                            && !self.state.stop_bound_uids.contains(&(*core, order.uid))
-                            // A pin is for a BARE order: a bot or strategy order opening on the
-                            // same market inside the window must never take a manual click's stop.
-                            && (!matches!(pending.intent, StopIntent::AtFill { .. })
-                                || order.strat_id == 0)
-                            // A carried position stop is for the core's limit close, which holds
-                            // the position the moment it appears; a fresh entry of a bot or a click
-                            // opening on this market inside the window does not, and must not take
-                            // the old position's stop. Read from the order table: the lines carry
-                            // no phase. A close the table has not published yet waits a tick.
-                            && (!matches!(pending.intent, StopIntent::Carry(_))
-                                || data
+                            && match &pending.entry {
+                                Some(entry) => entry.matches(order),
+                                // A replacement limit close holds a position from its first
+                                // publication. Wait for the order table to confirm it.
+                                None => data
                                     .orders
                                     .iter()
-                                    .any(|row| row.uid == order.uid && row.filled))
-                            // A stop is queued only for an IMMEDIATE order, so a row still waiting on
-                            // its trigger is never that order. The core publishes a pending in the
-                            // ordinary order stream the moment it is created, so without this a
-                            // pending gesture fired within the TTL of an immediate click would take
-                            // that order's absolute stop — computed for an entry the pending has not
-                            // reached — and leave the order it was meant for unstopped.
-                            //
-                            // `pending` clears when the trigger FIRES, so this flag alone leaves a
-                            // window; the side below narrows what is left, and it is the same
-                            // pre-existing race any other new row in the market has always been in.
-                            // The full answer is to pick by lowest `seq` among side-matching
-                            // candidates — see the plan's debt list.
+                                    .any(|row| row.uid == order.uid && row.filled),
+                            }
+                    };
+                let mut retired = Vec::new();
+                for (index, pending) in queue.iter().enumerate() {
+                    if pending.at.is_none() {
+                        continue;
+                    }
+                    let mut matches = data.order_lines.iter_market(market).filter(|order| {
+                        order.closed_ms.is_none()
                             && !order.pending
-                            && order.is_short == pending.short
-                        })
-                        .map(|order| order.uid)
-                });
-                if let Some(uid) = uid {
-                    claimed.push(uid);
-                    applied.push((*core, market.clone(), index, Some((uid, pending.intent))));
+                            && !bound.contains(&(*core, order.uid))
+                            && accepts(pending, order)
+                    });
+                    let Some(order) = matches.next() else {
+                        continue;
+                    };
+                    retired.push(index);
+                    // Two identical clicks may bind in either order. More matching
+                    // orders than clicks, or different stop instructions, are ambiguous.
+                    let mut equivalent = 0;
+                    let conflict =
+                        queue
+                            .iter()
+                            .filter(|other| accepts(other, order))
+                            .any(|other| {
+                                equivalent += 1;
+                                other.intent != pending.intent
+                            });
+                    if conflict || matches.count() >= equivalent {
+                        uncertain = true;
+                        continue;
+                    }
+                    bound.insert((*core, order.uid));
+                    applied.push((*core, market.clone(), order.uid, pending.intent));
+                }
+                for index in retired.into_iter().rev() {
+                    queue.remove(index);
                 }
             }
-        }
-        // Remove from the back so earlier indices stay valid.
-        applied.sort_by(|a, b| (a.0, &a.1, b.2).cmp(&(b.0, &b.1, a.2)));
+            if uncertain {
+                log::warn!("check stops for core={core} market={market}: no reliable order match");
+                check.push((*core, market.clone()));
+            }
+            !queue.is_empty()
+        });
         let mut sent = false;
-        for (core, market, index, target) in applied {
-            let key = (core, market.clone());
-            if let Some(queue) = self.state.pending_stops.get_mut(&key) {
-                queue.remove(index);
-                if queue.is_empty() {
-                    self.state.pending_stops.remove(&key);
-                }
-            }
-            let Some((uid, intent)) = target else {
-                log::warn!("pending stop for core={core} market={market} expired unapplied");
-                continue;
-            };
-            // Whatever happens next, this order has had its click: a later intent queued before it
-            // appeared must not bind to it again.
-            self.state.stop_bound_uids.insert((core, uid));
+        for (core, market, uid, intent) in applied {
             let result = match intent {
                 StopIntent::Now(form) => self.session.update_order_stops(core, uid, form),
                 StopIntent::Carry(price) => self.session.move_order_stop_price(
@@ -468,7 +482,7 @@ impl StopDesk<'_> {
         }
         let pinned = self.pin_filled_stops();
         self.forget_closed_bound_uids();
-        sent | pinned
+        (sent | pinned, check)
     }
 
     /// Forget bound uids whose orders have closed, so the set stays as small as the number of live

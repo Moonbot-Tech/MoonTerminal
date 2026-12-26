@@ -17,7 +17,7 @@ use crate::venue::CoreVenue;
 
 use super::{
     ConnSummary, CoreId, CoreSession, CoreStore, DrainStats, LicenseSummary, SessionManager,
-    conn_sig, key_dial, orderbook_kind_for_exchange,
+    conn_sig, key_dial,
 };
 
 mod catchup_markets;
@@ -719,8 +719,6 @@ impl SessionManager {
                         crate::market::tape_recorder::core_exchange(sess.id, exchange_key);
                         self.core_venue.insert(sess.id, venue);
                         stats.identity = true;
-                        self.market_source
-                            .set_orderbook_kind(sess.id, orderbook_kind_for_exchange(id));
                         stats.ui_state = true;
                     }
                     FeedMsg::IdentityStale(cause) => {

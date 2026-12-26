@@ -188,21 +188,47 @@ pub(super) fn balance_identity(
     last.clone()
 }
 
+/// A single market row shows a signed net position or, with separate legs, the larger
+/// exposure. Equal legs must remain visible. Direction applies only to a net amount.
+pub(crate) fn held_size(net: f64, dir: OrderType, long: f64, short: f64) -> f64 {
+    if net != 0.0 {
+        if dir == OrderType::Sell {
+            -net.abs()
+        } else {
+            net
+        }
+    } else if short.abs() > long.abs() {
+        -short.abs()
+    } else {
+        long.abs()
+    }
+}
+
 /// Build one core's asset snapshot from nonempty market balances and positions.
 ///
 /// Empty markets are omitted, while dust filtering remains a UI concern. The global row also
 /// records whether its published free/total USD valuation is complete and finite.
 /// `names` shares the catalog across asset publications until its revision changes.
 /// Read the venue, base currency and account identity from the same snapshot as the balances.
+/// After a process restart a wallet can answer first. Keep its market catalog available
+/// without presenting retained market balances from the previous account.
 pub(super) fn build_assets(
     markets: &MarketsState,
     names: Arc<HashSet<String>>,
-    balances: &BalancesState,
+    balances: Option<&BalancesState>,
     info: &moonproto::ServerInfo,
     identity: Option<AccountIdentity>,
 ) -> AssetsSnapshot {
     let base_currency = info.base_currency_name.as_deref().unwrap_or_default();
     let futures_account = info.supports(moonproto::ExchangeTypeMask::FUTURES);
+    let Some(balances) = balances else {
+        return AssetsSnapshot {
+            futures_account,
+            base_currency: base_currency.trim().to_string(),
+            markets: names,
+            ..Default::default()
+        };
+    };
     // The capability mask can include both Spot and Futures. Only the venue identifies
     // the account whose balance this snapshot carries.
     let account = info.exchange_code.and_then(|code| venue(code.stable_id()));
@@ -395,11 +421,6 @@ pub(super) fn build_assets(
         // `0.0` that reads as a flat position, and a hedge whose second leg has no entry price
         // yields half the truth — neither qualifies.
         let pnl_live = have_position_pnl && legs_complete && rate > 0.0 && pnl_usdt.is_finite();
-        // Row position size/price: use net `pos_size`; if the core keeps legs SEPARATELY
-        // (hedge mode, or the server stores the short in `short_pos_size` while net = 0), use
-        // the net of the legs (short is negative). Otherwise a real futures short with
-        // `pos_size=0` fails the UI's `is_position` check and disappears from Assets (a
-        // derivative has no coin balance).
         // The choice compares the raw wire sizes. The PUBLISHED size converts at the last price the
         // row carries, not at the entry: `pos_size × price` then gives back an inverse position's
         // notional `contracts × contract` — the figure its minimum lot is stated in — up to one
@@ -413,15 +434,14 @@ pub(super) fn build_assets(
             };
             contracts_to_coins(size, contract_usd, at)
         };
-        let (pos_size, pos_price) = if bp.pos_size != 0.0 {
-            (shown(bp.pos_size), bp.pos_price)
-        } else if bp.short_pos_size.abs() > bp.long_pos_size.abs() {
-            (-shown(bp.short_pos_size.abs()), bp.short_pos_price)
-        } else if bp.long_pos_size != 0.0 {
-            (shown(bp.long_pos_size.abs()), bp.long_pos_price)
-        } else {
-            (bp.pos_size, bp.pos_price)
-        };
+        let size = held_size(bp.pos_size, bp.pos_dir, bp.long_pos_size, bp.short_pos_size);
+        let pos_size = shown(size);
+        let hedge = (bp.long_pos_size != 0.0 && bp.short_pos_size != 0.0).then(|| {
+            (
+                shown(bp.long_pos_size.abs()),
+                shown(bp.short_pos_size.abs()),
+            )
+        });
         rows.push(AssetRow {
             market,
             coin,
@@ -433,10 +453,8 @@ pub(super) fn build_assets(
             value_usdt,
             min_lot_usd,
             is_quote_asset,
-            mark_price: price.mark_price,
             pos_size,
-            pos_price,
-            liq_price: bp.liq_price,
+            hedge,
             leverage: lev,
             pnl_usdt,
             pnl_live,

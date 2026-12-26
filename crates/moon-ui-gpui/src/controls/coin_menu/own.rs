@@ -166,11 +166,18 @@ pub(super) fn cancel_order(
     .tone(MoonTone::Danger)
     .on_click(move |_, window, app| {
         window.close_context_menu(app);
-        backend_c.update(app, |b, _| {
-            if workspace_action_allows_cores(b, workspace_group.as_deref(), &[core]) {
-                let _ = b.session.cancel_order(core, order);
-            }
+        let sent = backend_c.update(app, |b, _| {
+            workspace_action_allows_cores(b, workspace_group.as_deref(), &[core])
+                && b.session.cancel_order(core, order).is_ok()
         });
+        if !sent {
+            window.push_notification(
+                moon_ui::MoonNotification::warning(
+                    t!("shell.engine_action.cancel_unavailable").to_string(),
+                ),
+                app,
+            );
+        }
     })
 }
 

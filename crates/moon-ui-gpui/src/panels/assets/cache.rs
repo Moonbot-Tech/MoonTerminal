@@ -104,11 +104,10 @@ pub(super) fn mix(assets: u64, sale: u64) -> u64 {
     assets.wrapping_mul(31).wrapping_add(sale)
 }
 
-/// Selects cores awaiting their first transfer snapshot, retaining input order and duplicate ids.
-pub(super) fn missing_transfer_cores(
-    cores: impl Iterator<Item = (CoreId, u64)>,
-) -> impl Iterator<Item = CoreId> {
-    cores.filter_map(|(id, rev)| (rev == 0).then_some(id))
+/// A publication is not a reply: it can be empty, retained from the old connection,
+/// or contain only a different wallet. Ask once for all wallets on each ready connection.
+fn wallet_request_due(last: Option<(u64, u64)>, ready: bool, connection: (u64, u64)) -> bool {
+    ready && last != Some(connection)
 }
 
 /// Folds scoped order revisions in canonical core order for sale-marker invalidation.
@@ -173,6 +172,8 @@ impl AssetsView {
                     .wrapping_add(c.assets_rev)
                     .wrapping_mul(31)
                     .wrapping_add(c.transfer_rev)
+                    .wrapping_mul(31)
+                    .wrapping_add(c.operation_incarnation())
                     // Hash the rendered trust state rather than selected ingredients. Status
                     // transitions bump no data revision, but they can change `balance_state()`
                     // and must therefore invalidate the rendered balance immediately.
@@ -221,16 +222,12 @@ impl AssetsView {
         let valid: Vec<CoreId> = cores.iter().map(|(core, _)| *core).collect();
         let query_cores = self.query_cores(b);
         let effective: Vec<CoreId> = query_cores.iter().map(|(core, _)| *core).collect();
-        if super::reconcile_retained_assets_state(
+        super::reconcile_retained_assets_state(
             &valid,
             &effective,
             &mut self.sel_cores,
             &mut self.selected_core,
-        ) {
-            self.cached_wallet_key = None;
-        }
-        let effective_wallet_core = self.effective_wallet_core(b);
-        self.invalidate_pending_transfer_for_wallet_core(effective_wallet_core);
+        );
         self.cached_cores = query_cores;
         let store = b.session.store();
         self.cached_compact_cores = self
@@ -286,19 +283,25 @@ impl AssetsView {
         self.cache_sig = Some(self.cache_key(sig));
     }
 
-    /// Requests transfer assets again for scoped cores that have not delivered a snapshot
-    /// (`transfer_rev == 0`). The initial request in `new` may precede connection, so cache rebuilds
-    /// retry until the first response. A positive revision stops retries even for an empty wallet.
-    /// The upper table needs this because some exchanges expose purchased coins only via transfer
-    /// assets.
-    pub(super) fn request_missing_transfers(&self, b: &Backend) {
+    /// Opening the panel and returning from a disconnection share the same initial request.
+    pub(super) fn request_missing_transfers(&mut self, b: &Backend) {
         let store = b.session.store();
-        let cores = &self.cached_cores;
-        let revisions = cores
-            .iter()
-            .map(|(id, _)| (*id, store.core(*id).map_or(0, |cd| cd.transfer_rev)));
-        for id in missing_transfer_cores(revisions) {
-            let _ = b.session.refresh_transfer_assets(id);
+        for &(id, _) in &self.cached_cores {
+            let Some(data) = store.core(id) else { continue };
+            let ready = matches!(data.status, moon_core::feed::ConnStatus::Ready);
+            let connection = (data.operation_incarnation(), data.conn_epoch);
+            if !wallet_request_due(self.wallet_requests.get(&id).copied(), ready, connection) {
+                continue;
+            }
+            match b.session.refresh_transfer_assets(id) {
+                Ok(()) => {
+                    self.wallet_requests.insert(id, connection);
+                }
+                Err(error) => log::warn!(
+                    "assets initial refresh failed for core {}: {error}",
+                    moon_core::feed::core_label(id)
+                ),
+            }
         }
     }
 
@@ -314,22 +317,25 @@ impl AssetsView {
     ///     transfer revision.
     pub(super) fn wallet_cache_key(&self, b: &Backend) -> WalletCacheKey {
         let selected_core = self.effective_wallet_core(b);
-        let transfer_rev = selected_core
-            .and_then(|core| b.session.store().core(core).map(|cd| cd.transfer_rev))
-            .unwrap_or(0);
+        let data = selected_core.and_then(|core| b.session.store().core(core));
         let brand = selected_core.and_then(|core| core_brand(b, core));
         (
             selected_core,
             brand,
-            transfer_rev,
+            data.map_or(0, |cd| cd.transfer_rev),
             self.min_value_usd.to_bits(),
+            data.map_or(0, |cd| cd.operation_incarnation()),
         )
     }
 
+    /// Refresh displayed wallets and retire open transfers only when the host changes.
     pub(super) fn rebuild_wallet_cache(&mut self, b: &Backend) {
         let key = self.wallet_cache_key(b);
         if self.cached_wallet_key == Some(key) {
             return;
+        }
+        if self.cached_wallet_key.map(|k| (k.0, k.4)) != Some((key.0, key.4)) {
+            self.wallet_revision = self.wallet_revision.wrapping_add(1);
         }
         let Some(core) = key.0 else {
             self.cached_wallets = Rc::new(Vec::new());

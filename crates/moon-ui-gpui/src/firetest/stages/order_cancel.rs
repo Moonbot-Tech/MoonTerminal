@@ -1,46 +1,80 @@
-//! Stage `order_cancel_lag`: place a real limit order below the market, cancel it, and measure how
-//! long the chart keeps showing the old state.
-//!
-//! Opt-in, because it sends real trading commands. What it measures is the whole chain
-//! `cancel_order` → incoming orders/server log → `OrderLineStore` → chart userdata → GPU prepare →
-//! chart present, and it goes red when the cancellation reached the store but the picture lagged
-//! behind it. The order is priced well below the market so the test measures display, not a fill.
+//! Measure the time from cancellation of an explicitly identified test BUY to the
+//! chart frame showing its removal. This stage never creates an order.
 
-use std::collections::HashSet;
-
-use moon_core::feed::CoreLogLine;
+use gpui::Context;
+use moon_core::feed::{OrderRow, OrderTarget};
 use moon_core::session::order_lines::OrderCloseReason;
 use moon_core::util::now_unix_ms_i64;
 
 use crate::Backend;
-
-use gpui::Context;
-
 use crate::firetest::Runtime;
+use crate::firetest::config::Script;
 use crate::firetest::logging::firetest_info;
 use crate::firetest::plan::StageStep;
 
 #[cfg(test)]
 mod tests;
 
-/// Prefer the raw override; otherwise resolve quote money through manual sizing and fail closed.
-/// `Ok(None)` preserves the normal preset path when neither override is configured.
-fn order_cancel_size_override(
-    raw: Option<f64>,
-    quote: Option<f64>,
-    size_for_usd: impl FnOnce(f64) -> Option<(f64, f64)>,
-) -> Result<Option<f64>, String> {
-    if let Some(size) = raw {
-        return Ok(Some(size));
+/// A sent cancellation is never repeated, even if the next order snapshot is delayed.
+pub(in crate::firetest) struct OrderCancelRun {
+    uid: u64,
+    submitted_ms: i64,
+}
+
+/// Resolve only the requested resting entry. Preserve the observed phase for the client.
+fn test_buy(orders: &[OrderRow], uid: u64, market: &str) -> Result<Option<OrderTarget>, String> {
+    let mut matches = orders.iter().filter(|row| row.uid == uid);
+    let Some(row) = matches.next() else {
+        return Ok(None);
+    };
+    if matches.next().is_some()
+        || row.market != market
+        || row.is_short
+        || row.status != "BuySet"
+        || row.job_is_done
+        || row.pending
+        || row.filled
+        || row.fill_pct != 0.0
+        || row.target.uid() != uid
+    {
+        return Err(format!(
+            "order_cancel_lag: {market} uid={uid} is not a unique unfilled test BUY. Check open orders."
+        ));
     }
-    quote
-        .map(|usd| {
-            size_for_usd(usd).map(|(size, _)| size).ok_or_else(|| {
-                "invalid quote amount, missing sizing data, or amount below the venue minimum"
-                    .to_string()
-            })
-        })
-        .transpose()
+    Ok(Some(row.target))
+}
+
+/// Opening Main is asynchronous and a trader can select a different chart before dispatch.
+fn same_main(target: Option<(u64, String)>, core: u64, market: &str) -> bool {
+    target.is_some_and(|(id, name)| id == core && name == market)
+}
+
+/// Do not time the removal of an entry Main has not shown yet.
+fn shows_buy(probe: &crate::chartdx::OrderRenderProbe, cache: u64, store: u64) -> bool {
+    probe.has_order
+        && cache != u64::MAX
+        && store != u64::MAX
+        && probe.gpu_ms >= probe.order_lines_sync_ms
+        && probe.present_ms > 0.0
+        && probe.order_lines_rev == cache
+        && probe.gpu_rev == store
+        && probe.present_rev == store
+}
+
+/// The first sampled frame may already include a later turn. A reset pane starts
+/// at MAX and an old frame on a reused pane predates this cancellation.
+fn display_delay(
+    probe: &crate::chartdx::OrderRenderProbe,
+    closed_rev: u64,
+    closed_ms: f64,
+) -> Option<(f64, bool)> {
+    let ready = (closed_rev..u64::MAX).contains(&probe.gpu_rev)
+        && (closed_rev..u64::MAX).contains(&probe.present_rev)
+        && probe.present_ms >= closed_ms;
+    ready.then_some((
+        probe.present_ms - closed_ms,
+        probe.present_rev != closed_rev,
+    ))
 }
 
 /// Stage `order_cancel_lag`.
@@ -56,322 +90,101 @@ pub(in crate::firetest) fn run(
     }
 }
 
-/// Where the scenario currently is: waiting for the placed order, or for the cancelled one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OrderCancelStep {
-    WaitOrder,
-    WaitClosed,
-}
-
-/// The in-flight order-latency run: what was placed, and every timestamp collected so far.
-pub(in crate::firetest) struct OrderCancelRun {
-    core: u64,
-    market: String,
-    before_uids: HashSet<u64>,
-    price: f64,
-    size: f64,
-    place_submit_ms: i64,
-    uid: Option<u64>,
-    order_seen_ms: Option<i64>,
-    cancel_submit_ms: Option<i64>,
-    closed_store_ms: Option<i64>,
-    closed_order_lines_rev: Option<u64>,
-    closed_reason: Option<OrderCloseReason>,
-    server_log: Option<CoreLogLine>,
-    step: OrderCancelStep,
-}
-
 impl Runtime {
-    /// Size quote overrides through manual-order rules, place the test order, and capture old uids.
-    fn start_order_cancel_lag(&self, backend: &Backend) -> Result<OrderCancelRun, String> {
-        let group = self
-            .opened_group
-            .as_ref()
-            .ok_or_else(|| "order_cancel_lag has no opened chart group".to_string())?;
-        let (core, market) = backend.main_chart_target(group).ok_or_else(|| {
-            format!("order_cancel_lag has no main chart target for group={group}")
-        })?;
-        let latest_price = backend
-            .session
-            .market_source()
-            .latest_price(core, &market)
-            .map_err(|reason| {
-                format!("order_cancel_lag has no live-correct latest price for {market}: {reason}")
-            })?;
-        let price = (latest_price as f64 * self.config.order_cancel_price_mult).max(1e-8);
-        let size_override = order_cancel_size_override(
-            self.config.order_cancel_size,
-            self.config.order_cancel_quote_size,
-            |usd| backend.manual_order_size_base_for_usd(core, &market, price, usd),
-        )
-        .map_err(|reason| format!("order_cancel_lag cannot size {market}: {reason}"))?;
-        let terms = backend
-            .manual_order_terms(core, &market, price, false, size_override)?
-            .ok_or_else(|| {
-                format!(
-                    "order_cancel_lag core={core} has no complete local terms or valid order size"
-                )
-            })?;
-        let size = terms.size_base;
-        if !(size.is_finite() && size > 0.0) {
-            return Err(format!("order_cancel_lag invalid order size {size}"));
-        }
-        let before_uids: HashSet<u64> = backend
+    /// Fail closed if the requested core, market or Main chart changed during warm-up.
+    fn tick_order_cancel_lag(&mut self, backend: &mut Backend) -> Result<bool, String> {
+        let Script::OrderCancelLag { core, uid } = self.config.script else {
+            return Err("order cancellation requires the dedicated script".into());
+        };
+        let group = self.opened_group.as_deref().ok_or("no test group")?;
+        let market = self.config.market.trim();
+        let target = backend.main_chart_target(group);
+        let data = backend
             .session
             .store()
             .core(core)
-            .map(|core| core.orders.iter().map(|order| order.uid).collect())
-            .unwrap_or_default();
-        let feed_log_enabled = backend
-            .config
-            .servers
-            .iter()
-            .find(|server| server.id == core)
-            .is_some_and(|server| server.feed.log);
-        if !feed_log_enabled {
-            firetest_info(&format!(
-                "[firetest] order_cancel_lag warning core={core} feed.log=false server_log_metrics=missing"
+            .ok_or("test core disappeared")?;
+        if self.opened_incarnation != Some(data.operation_incarnation())
+            || !backend.session.core_run_state(core).online
+            || !backend.workspace_action_allows_core(Some(group), core)
+            || !same_main(target, core, market)
+        {
+            return Err(format!(
+                "order_cancel_lag: target changed for core={core} market={market} uid={uid}. Check open orders."
             ));
         }
-        let place_submit_ms = now_unix_ms_i64();
-        backend
-            .session
-            .place_order(
-                core,
-                market.clone(),
-                false,
-                price,
-                size,
-                terms.strategy_id,
-                terms.exit,
-                terms.planned_sell.unwrap_or(0.0),
-                terms.sync_exit,
-            )
-            .map_err(|error| format!("order_cancel_lag place order failed: {error:#}"))?;
-        firetest_info(&format!(
-            "[firetest] order_cancel_lag place core={core} market={market} price={price:.8} size={size:.8} quote_size={} latest_price={latest_price:.8}",
-            opt_f64(self.config.order_cancel_quote_size)
-        ));
-        Ok(OrderCancelRun {
-            core,
-            market,
-            before_uids,
-            price,
-            size,
-            place_submit_ms,
-            uid: None,
-            order_seen_ms: None,
-            cancel_submit_ms: None,
-            closed_store_ms: None,
-            closed_order_lines_rev: None,
-            closed_reason: None,
-            server_log: None,
-            step: OrderCancelStep::WaitOrder,
-        })
-    }
-
-    /// Advances the opt-in order-cancel latency scenario.
-    ///
-    /// Returns `Ok(true)` when the scenario is disabled or complete, `Ok(false)` while it
-    /// is waiting for state, and an error when setup, cancellation, rendering, or latency
-    /// validation fails.
-    pub(in crate::firetest) fn tick_order_cancel_lag(
-        &mut self,
-        backend: &mut Backend,
-    ) -> Result<bool, String> {
-        if !self.config.order_cancel_lag {
-            firetest_info(
-                "[firetest] order_cancel_lag skipped (set MOON_FIRETEST_ORDER_CANCEL=1 to enable real order test)",
-            );
-            return Ok(true);
-        }
-
-        let mut run = match self.order_cancel.take() {
-            Some(run) => run,
-            None => {
-                self.order_cancel = Some(self.start_order_cancel_lag(backend)?);
+        let probe = self
+            .probe
+            .as_ref()
+            .and_then(|(_, chart)| chart.order_render_probe(core, market, uid))
+            .ok_or("order_cancel_lag: the test chart is no longer visible. Check open orders.")?;
+        let Some(run) = &self.order_cancel else {
+            let Some(order) = test_buy(&data.orders, uid, market)? else {
+                self.wait_log(&format!("order_cancel_lag waiting for core={core} market={market} uid={uid}. Check open orders if it does not arrive."));
+                return Ok(false);
+            };
+            if !data
+                .order_lines
+                .order_state(uid)
+                .is_some_and(|state| state.active && state.fill_pct <= 0.0)
+            {
+                return Err(format!(
+                    "order_cancel_lag: uid={uid} has no active chart line. Check open orders."
+                ));
+            }
+            if !shows_buy(&probe, data.order_lines_rev, data.order_lines.rev) {
+                self.wait_log("order_cancel_lag waiting for the open BUY to be drawn");
                 return Ok(false);
             }
+            let submitted_ms = now_unix_ms_i64();
+            if let Err(error) = backend.session.cancel_order(core, order) {
+                return Err(format!("order_cancel_lag uid={uid} not sent: {error:#}"));
+            }
+            self.order_cancel = Some(OrderCancelRun { uid, submitted_ms });
+            firetest_info(&format!(
+                "[firetest] order_cancel_lag cancel core={core} market={market} uid={uid}"
+            ));
+            return Ok(false);
         };
-        match run.step {
-            OrderCancelStep::WaitOrder => {
-                let Some(core) = backend.session.store().core(run.core) else {
-                    return Err(format!("order_cancel_lag core={} disappeared", run.core));
-                };
-                let found = core
-                    .orders
-                    .iter()
-                    .filter(|order| {
-                        order.market == run.market
-                            && !run.before_uids.contains(&order.uid)
-                            && !order.is_short
-                            && !order.job_is_done
-                            // A cancel aimed at `None` is skipped once the limit rests.
-                            && order.status == "BuySet"
-                            && (order.buy_price - run.price).abs()
-                                <= run.price.abs().mul_add(0.03, 1e-8)
-                    })
-                    .max_by_key(|order| order.uid)
-                    .map(|order| order.target);
-                let Some(order) = found else {
-                    self.wait_log("order_cancel_lag waiting for placed order snapshot");
-                    self.order_cancel = Some(run);
-                    return Ok(false);
-                };
-                let uid = order.uid();
-                let now = now_unix_ms_i64();
-                backend
-                    .session
-                    .cancel_order(run.core, order)
-                    .map_err(|error| {
-                        format!("order_cancel_lag cancel order {uid} failed: {error:#}")
-                    })?;
-                run.uid = Some(uid);
-                run.order_seen_ms = Some(now);
-                run.cancel_submit_ms = Some(now_unix_ms_i64());
-                run.step = OrderCancelStep::WaitClosed;
-                firetest_info(&format!(
-                    "[firetest] order_cancel_lag cancel uid={uid} place_to_seen_ms={} core={} market={}",
-                    now - run.place_submit_ms,
-                    run.core,
-                    run.market
-                ));
-            }
-            OrderCancelStep::WaitClosed => {
-                let uid = run
-                    .uid
-                    .ok_or_else(|| "order_cancel_lag waiting closed without uid".to_string())?;
-                let Some(core) = backend.session.store().core(run.core) else {
-                    return Err(format!("order_cancel_lag core={} disappeared", run.core));
-                };
-                if run.server_log.is_none() {
-                    run.server_log = find_order_cancel_log(
-                        core.raw_server_log_snapshot(300),
-                        uid,
-                        run.cancel_submit_ms.unwrap_or_default(),
-                    );
-                }
-                if run.closed_store_ms.is_none()
-                    && let Some(state) = core.order_lines.order_state(uid)
-                    && let (Some(closed_store_ms), Some(closed_rev)) =
-                        (state.closed_store_ms, state.closed_rev)
-                {
-                    let closed_ms_i64 = closed_store_ms.round() as i64;
-                    run.closed_store_ms = Some(closed_ms_i64);
-                    run.closed_order_lines_rev = Some(closed_rev);
-                    run.closed_reason = state.closed_reason;
-                    firetest_info(&format!(
-                        "[firetest] order_cancel_lag closed uid={uid} order_lines_rev={} reason={:?} cancel_to_order_lines_ms={}",
-                        closed_rev,
-                        state.closed_reason,
-                        closed_ms_i64 - run.cancel_submit_ms.unwrap_or(closed_ms_i64)
-                    ));
-                }
-                let Some(closed_rev) = run.closed_order_lines_rev else {
-                    self.wait_log("order_cancel_lag waiting for cancelled order snapshot");
-                    self.order_cancel = Some(run);
-                    return Ok(false);
-                };
-                let Some(group) = self.opened_group.as_ref() else {
-                    return Err("order_cancel_lag has no opened group".into());
-                };
-                #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
-                let probe = backend
-                    .debug_main_chart_handles
-                    .get(group)
-                    .and_then(|chart| chart.order_render_probe(run.core, &run.market));
-                #[cfg(not(any(debug_assertions, moon_profile_debug, feature = "debug-tools")))]
-                let probe: Option<crate::chartdx::OrderRenderProbe> = {
-                    let _ = (backend, group);
-                    None
-                };
-                let Some(probe) = probe else {
-                    self.wait_log("order_cancel_lag waiting for chart order render probe");
-                    self.order_cancel = Some(run);
-                    return Ok(false);
-                };
-                if probe.gpu_rev != closed_rev {
-                    self.wait_log("order_cancel_lag waiting for chart GPU userdata revision");
-                    self.order_cancel = Some(run);
-                    return Ok(false);
-                }
-                if probe.present_rev != closed_rev {
-                    self.wait_log(
-                        "order_cancel_lag waiting for chart present after order revision",
-                    );
-                    self.order_cancel = Some(run);
-                    return Ok(false);
-                }
-                if run.closed_reason != Some(OrderCloseReason::Cancel) {
-                    return Err(format!(
-                        "order_cancel_lag uid={uid} closed with {:?}, expected explicit Cancel",
-                        run.closed_reason
-                    ));
-                }
-
-                let closed_store_ms = run.closed_store_ms.unwrap_or_default() as f64;
-                let display_lag_ms = (probe.present_ms - closed_store_ms).max(0.0);
-                let sync_to_gpu_ms = (probe.gpu_ms - probe.order_lines_sync_ms).max(0.0);
-                let gpu_to_present_ms = (probe.present_ms - probe.gpu_ms).max(0.0);
-                let cancel_to_chart_ms =
-                    (probe.present_ms - run.cancel_submit_ms.unwrap_or_default() as f64).max(0.0);
-                let server_log = run.server_log.as_ref();
-                let server_to_recv_ms = server_log.map(|line| line.recv_ms - line.time_ms);
-                let log_recv_to_chart_ms =
-                    server_log.map(|line| (probe.gpu_ms - line.recv_ms as f64).max(0.0));
-                firetest_info(&format!(
-                    "[firetest] order_cancel_lag result uid={uid} core={} market={} price={:.8} size={} closed_order_lines_rev={} probe_order_lines_rev={} display_lag_ms={display_lag_ms:.1} sync_to_gpu_ms={sync_to_gpu_ms:.1} gpu_to_present_ms={gpu_to_present_ms:.1} cancel_to_visible_ms={cancel_to_chart_ms:.1} server_to_recv_ms={} log_recv_to_chart_ms={} server_log={}",
-                    run.core,
-                    run.market,
-                    run.price,
-                    run.size,
-                    closed_rev,
-                    probe.order_lines_rev,
-                    opt_i64(server_to_recv_ms),
-                    opt_f64(log_recv_to_chart_ms),
-                    server_log
-                        .map(|line| crate::display_text::flatten_lines(&line.msg))
-                        .unwrap_or_else(|| "missing".to_string())
-                ));
-                if display_lag_ms > self.config.order_cancel_max_display_lag_ms {
-                    return Err(format!(
-                        "order_cancel_lag display_lag_ms {display_lag_ms:.1} > {:.1}",
-                        self.config.order_cancel_max_display_lag_ms
-                    ));
-                }
-                return Ok(true);
-            }
+        let Some(state) = data.order_lines.order_state(run.uid) else {
+            self.wait_log("order_cancel_lag waiting for the tracked order");
+            return Ok(false);
+        };
+        let (Some(closed_ms), Some(closed_rev)) = (state.closed_store_ms, state.closed_rev) else {
+            self.wait_log("order_cancel_lag waiting for cancellation");
+            return Ok(false);
+        };
+        if state.closed_reason != Some(OrderCloseReason::Cancel) {
+            return Err(format!(
+                "order_cancel_lag uid={uid} closed with {:?}, expected Cancel",
+                state.closed_reason
+            ));
         }
-        self.order_cancel = Some(run);
-        Ok(false)
+        let Some((display_lag_ms, upper_bound)) = display_delay(&probe, closed_rev, closed_ms)
+        else {
+            self.wait_log("order_cancel_lag waiting for a frame with the cancelled order");
+            return Ok(false);
+        };
+        let cancel_to_visible_ms = (probe.present_ms - run.submitted_ms as f64).max(0.0);
+        firetest_info(&format!(
+            "[firetest] order_cancel_lag result uid={uid} core={core} market={market} closed_order_lines_rev={closed_rev} probe_cache_rev={} present_rev={} upper_bound={upper_bound} display_lag_ms={display_lag_ms:.1} cancel_to_visible_ms={cancel_to_visible_ms:.1}",
+            probe.order_lines_rev, probe.present_rev
+        ));
+        if display_lag_ms > self.config.order_cancel_max_display_lag_ms {
+            if upper_bound {
+                // Another revision reached the screen before the sample. Its time
+                // cannot prove that the first frame missed the budget.
+                self.finish();
+                firetest_info(
+                    "[firetest] result=INCONCLUSIVE order_cancel_lag only a later frame was sampled",
+                );
+                std::process::exit(3);
+            }
+            return Err(format!(
+                "order_cancel_lag display_lag_ms {display_lag_ms:.1} > {:.1}",
+                self.config.order_cancel_max_display_lag_ms
+            ));
+        }
+        Ok(true)
     }
-}
-
-/// The most recent server log line that plausibly reports this cancellation.
-///
-/// Matched by uid or by a cancel wording in either language, and bounded to lines received around
-/// the cancel submission so an older cancellation of another order cannot be picked up.
-fn find_order_cancel_log(lines: Vec<CoreLogLine>, uid: u64, since_ms: i64) -> Option<CoreLogLine> {
-    let uid_text = uid.to_string();
-    lines.into_iter().rev().find(|line| {
-        if line.recv_ms < since_ms.saturating_sub(500) {
-            return false;
-        }
-        let msg = line.msg.to_ascii_lowercase();
-        line.msg.contains(&uid_text) || msg.contains("cancel") || msg.contains("отмен")
-    })
-}
-
-/// Format an optional integer for this stage's log line, with an explicit `NA` for absent.
-fn opt_i64(value: Option<i64>) -> String {
-    value
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| "NA".to_string())
-}
-
-/// Format an optional float for this stage's log line, with an explicit `NA` for absent.
-fn opt_f64(value: Option<f64>) -> String {
-    value
-        .map(|value| format!("{value:.1}"))
-        .unwrap_or_else(|| "NA".to_string())
 }

@@ -432,6 +432,12 @@ impl Shell {
             armed::Press::Send(armed::ArmedAction::CancelAll, core) => {
                 if let Err(error) = b.session.cancel_all_orders(core) {
                     log::warn!("cancel all orders failed: {error:#}");
+                    let name = group_core_name(b, &self.group, core);
+                    window.push_notification(
+                        MoonNotification::warning(t!("core_expert.svc_not_sent").to_string())
+                            .title(format!("{name}: {}", t!("core_settings.cancel_all"))),
+                        cx,
+                    );
                 }
             }
             armed::Press::Send(armed::ArmedAction::ExchangeEntries, core) => {

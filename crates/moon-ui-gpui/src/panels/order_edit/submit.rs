@@ -19,6 +19,36 @@ pub(super) fn order_edit_core_is_authorized(
     !workspace_owned || effective_core_ids.contains(&core)
 }
 
+/// Validate the trailing percentage before either the price move or stop set can be queued.
+/// A disabled field never supplies a percentage, even if it still contains an earlier draft.
+pub(super) fn trailing_edit(
+    was_on: bool,
+    initial: Option<f64>,
+    on: bool,
+    fixed: bool,
+    text: &str,
+) -> anyhow::Result<Option<StopGroupEdit>> {
+    let level = if on && fixed {
+        let text = text.trim();
+        let parsed = parse_num(text.strip_suffix('%').unwrap_or(text).trim());
+        // A legacy order can still report a positive fixed level. Opening and saving its
+        // editor must not silently turn that level into a different trailing percentage.
+        if let Some(level) = initial
+            && parsed == initial
+        {
+            return Ok((!was_on).then_some(StopGroupEdit { on, fixed, level }));
+        }
+        let pct = parsed
+            .filter(|v| v.is_finite() && *v != 0.0)
+            .ok_or_else(|| anyhow::anyhow!("{}", t!("orders.edit.invalid_ts")))?;
+        -pct.abs()
+    } else {
+        0.0
+    };
+    let changed = on != was_on || (on && fixed.then_some(level) != initial);
+    Ok(changed.then_some(StopGroupEdit { on, fixed, level }))
+}
+
 /// Builds and submits edits from the dialog draft. A changed, positive, finite active-leg price is
 /// sent through `move_order`; each changed stop group is included in `OrderStopsForm`, while an
 /// untouched group remains `None`. `update_order_stops` treats an entirely empty form as a no-op.
@@ -55,20 +85,16 @@ pub(super) fn apply(state: &Entity<OrderEditState>, cx: &mut App) -> anyhow::Res
             form.sl = Some(StopGroupEdit {
                 on: s.sl_on,
                 fixed: s.sl_fixed,
-                price: sl_price,
+                level: sl_price,
             });
         }
-        let ts_price = val(&s.ts_input).unwrap_or(0.0);
-        if s.ts_on != init.ts_on
-            || s.ts_fixed != init.ts_fixed
-            || (s.ts_on && s.ts_fixed && differs(ts_price, init.ts_price))
-        {
-            form.ts = Some(StopGroupEdit {
-                on: s.ts_on,
-                fixed: s.ts_fixed,
-                price: ts_price,
-            });
-        }
+        form.ts = trailing_edit(
+            init.ts_on,
+            init.ts_pct,
+            s.ts_on,
+            s.ts_fixed,
+            &s.ts_input.read(cx).value(),
+        )?;
         let tp_price = val(&s.tp_input).unwrap_or(0.0);
         if s.tp_on != init.tp_on || (s.tp_on && differs(tp_price, init.tp_price)) {
             form.tp = Some(TakeProfitEdit {

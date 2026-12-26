@@ -1,9 +1,7 @@
 //! Which script to run and every knob it accepts.
 //!
-//! Only the script name is a CLI argument; everything else is an environment variable, so a run
-//! can be re-aimed (market, storm length, order size) without changing the command the docs and CI
-//! spell out. Every knob is validated here rather than at the point of use: a nonsensical value
-//! falls back to the default instead of reaching a stage that would fail for the wrong reason.
+//! The trading script requires its complete target on the command line. Performance
+//! settings can come from the environment and fall back to defaults.
 
 use std::time::Duration;
 
@@ -20,7 +18,7 @@ const DEFAULT_FLASH: Duration = Duration::from_millis(5000);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Script {
     ChartSmoke,
-    OrderCancelLag,
+    OrderCancelLag { core: u64, uid: u64 },
 }
 
 /// Everything a run needs beyond the live app: which market, how hard to storm, and the opt-in
@@ -34,10 +32,6 @@ pub(crate) struct Config {
     pub(super) text_labels: usize,
     /// How long the arrival-flash stage keeps every live chart flashing.
     pub(super) flash: Duration,
-    pub(super) order_cancel_lag: bool,
-    pub(super) order_cancel_size: Option<f64>,
-    pub(super) order_cancel_quote_size: Option<f64>,
-    pub(super) order_cancel_price_mult: f64,
     pub(super) order_cancel_max_display_lag_ms: f64,
 }
 
@@ -63,16 +57,41 @@ impl Config {
     {
         let mut args = args.into_iter();
         let mut script = None;
+        let mut test_market = None;
         while let Some(arg) = args.next() {
             if arg != "--debug-script" {
                 continue;
             }
+            anyhow::ensure!(script.is_none(), "only one --debug-script may be selected");
             let Some(value) = args.next() else {
                 anyhow::bail!("--debug-script requires a script name");
             };
             script = Some(match value.as_str() {
                 "chart-smoke" => Script::ChartSmoke,
-                "order-cancel-lag" => Script::OrderCancelLag,
+                "order-cancel-lag" => {
+                    let Some(core) = args
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .filter(|id| *id != 0)
+                    else {
+                        anyhow::bail!(
+                            "order-cancel-lag requires a test core ID, market and test BUY UID"
+                        );
+                    };
+                    test_market = Some(
+                        args.next()
+                            .filter(|market| !market.trim().is_empty() && !market.starts_with('-'))
+                            .ok_or_else(|| anyhow::anyhow!("missing test market"))?,
+                    );
+                    let Some(uid) = args
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .filter(|id| *id != 0)
+                    else {
+                        anyhow::bail!("missing or invalid test BUY UID");
+                    };
+                    Script::OrderCancelLag { core, uid }
+                }
                 other => anyhow::bail!("unknown --debug-script {other:?}"),
             });
         }
@@ -80,8 +99,8 @@ impl Config {
         let Some(script) = script else {
             return Ok(None);
         };
-        let market = std::env::var("MOON_FIRETEST_MARKET")
-            .ok()
+        let market = test_market
+            .or_else(|| std::env::var("MOON_FIRETEST_MARKET").ok())
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| {
                 moon_core::fixture::active()
@@ -109,21 +128,6 @@ impl Config {
             .ok()
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or(STATIC_TEXT_LABELS);
-        let order_cancel_lag =
-            script_enables_order_cancel(script, env_flag("MOON_FIRETEST_ORDER_CANCEL"));
-        let order_cancel_size = std::env::var("MOON_FIRETEST_ORDER_SIZE")
-            .ok()
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|v| v.is_finite() && *v > 0.0);
-        let order_cancel_quote_size = std::env::var("MOON_FIRETEST_ORDER_QUOTE_SIZE")
-            .ok()
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|v| v.is_finite() && *v > 0.0);
-        let order_cancel_price_mult = std::env::var("MOON_FIRETEST_ORDER_PRICE_MULT")
-            .ok()
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|v| v.is_finite() && *v > 0.0 && *v < 1.0)
-            .unwrap_or(0.98);
         let order_cancel_max_display_lag_ms =
             std::env::var("MOON_FIRETEST_ORDER_CANCEL_MAX_DISPLAY_MS")
                 .ok()
@@ -137,35 +141,12 @@ impl Config {
             mouse_hz,
             text_labels,
             flash,
-            order_cancel_lag,
-            order_cancel_size,
-            order_cancel_quote_size,
-            order_cancel_price_mult,
             order_cancel_max_display_lag_ms,
         }))
     }
 
     /// Whether this run is the narrow order-only script rather than the full perf run.
     pub(super) fn is_order_cancel_script(&self) -> bool {
-        matches!(self.script, Script::OrderCancelLag)
+        matches!(self.script, Script::OrderCancelLag { .. })
     }
-}
-
-/// Whether the real place/cancel order stage runs: the narrow script always enables it, the
-/// general run only on an explicit opt-in, because the stage sends a real trading command.
-fn script_enables_order_cancel(script: Script, env_enabled: bool) -> bool {
-    env_enabled || matches!(script, Script::OrderCancelLag)
-}
-
-/// Read a boolean environment flag; anything other than an explicit truthy value is `false`.
-fn env_flag(name: &str) -> bool {
-    std::env::var(name)
-        .ok()
-        .map(|value| {
-            matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
-        })
-        .unwrap_or(false)
 }

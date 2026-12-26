@@ -74,6 +74,7 @@ orders.edit.sell_price: "Giá SELL"
 orders.edit.current: "Hiện tại: %{p}"
 orders.edit.stops: "Stop"
 orders.edit.fixed: "Fixed"
+orders.edit.invalid_ts: "Nhập tỷ lệ trailing khác 0, ví dụ -3%."
 orders.edit.vol_lt: "Vol <"
 
 # Move rows opened on Main to the top (two mutually exclusive checkboxes plus off).

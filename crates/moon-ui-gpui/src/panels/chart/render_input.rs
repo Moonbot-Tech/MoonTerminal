@@ -120,9 +120,10 @@ fn grab_order_line(
 fn release_order_drag(
     this: &mut ChartPanel,
     button: TradeMouseButton,
+    release_y: Option<f32>,
     cx: &mut Context<ChartPanel>,
 ) -> bool {
-    let released = this.finish_order_drag(button, cx);
+    let released = this.finish_order_drag(button, release_y, cx);
     if released {
         this.sync_native_cursor(cx);
         cx.notify();
@@ -750,7 +751,8 @@ pub(super) fn mouse_up_left(
     }
     // A draw-drag-release gesture (Command/Ctrl down, drag, release) completes a segment/channel
     // without a second click. A stationary click is not a drag gesture and waits for click two.
-    if let Some((pos, within)) = this.chart_local(e.position) {
+    let release = this.chart_local(e.position);
+    if let Some((pos, within)) = release {
         if this.fig_drag.is_some() {
             this.update_fig_pointer(pos, within, true, e.modifiers.secondary(), cx);
         }
@@ -767,7 +769,12 @@ pub(super) fn mouse_up_left(
         cx.stop_propagation();
         return;
     }
-    if release_order_drag(this, TradeMouseButton::Left, cx) {
+    if release_order_drag(
+        this,
+        TradeMouseButton::Left,
+        release.map(|(pos, _)| pos.1),
+        cx,
+    ) {
         this.book_zone_press = None;
         return;
     }

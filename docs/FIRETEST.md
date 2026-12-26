@@ -13,9 +13,9 @@ Remove-Item -ErrorAction SilentlyContinue firetest.log, logs\render_diag.log
 .\target\x86_64-pc-windows-msvc\debug\moonterminal.exe --debug-script chart-smoke
 ```
 
-`chart-smoke` is one connected behavioural run. It waits for the application to start, opens the BTC chart, resolves the chart's real bounds, gives the live chart a short settle phase, warms a high-present baseline without a cursor, then for 5 seconds moves the system mouse over the chart with a frequent native mousemove storm. After that it turns on static text stress on the chart and repeats the mouse storm. Only after the hot chart path FireTest checks the runtime contract of command-delivery errors into the core, opens the Settings/Strategies/Assets tool windows and checks their dedup, checks the Root-owned overlay layer on a real window, then switches the interface language through the live apply path (`rust_i18n::set_locale` + `refresh_windows`) and checks that it lands without recreating tool windows, checks that scale `50% → 20% → Auto` reaches the active chart state, and then may run an opt-in test of placing and cancelling a real BTC order. On Windows the storm is done through a real `SetCursorPos` into the window's client area, on macOS — through CoreGraphics mouse move events. In both cases this is a real windowed input path, not a direct call of the chart API.
+`chart-smoke` is one connected behavioural run. It waits for the application to start, opens the BTC chart, resolves the chart's real bounds, gives the live chart a short settle phase, warms a high-present baseline without a cursor, then for 5 seconds moves the system mouse over the chart with a frequent native mousemove storm. After that it turns on static text stress on the chart and repeats the mouse storm. Only after the hot chart path FireTest checks the runtime contract of command-delivery errors into the core, opens the Settings/Strategies/Assets tool windows and checks their dedup, checks the Root-owned overlay layer on a real window, then switches the interface language through the live apply path (`rust_i18n::set_locale` + `refresh_windows`) and checks that it lands without recreating tool windows, checks that scale `50% → 20% → Auto` reaches the active chart state. The smoke script has no trading stage and ignores the old `MOON_FIRETEST_ORDER_CANCEL` flag. On Windows the storm is done through a real `SetCursorPos` into the window's client area, on macOS — through CoreGraphics mouse move events. In both cases this is a real windowed input path, not a direct call of the chart API.
 
-`order-cancel-lag` is a separate narrow scenario for investigating the order path only. It does `start → open_chart → wait_chart_probe → settle → order_cancel_lag → cooldown` and automatically turns on the real place/cancel test without mouse storm, static text and tool-window stages. Use it only deliberately: the scenario sends a trading command into the selected core.
+The separate `--debug-script order-cancel-lag <core-id> <market> <buy-uid>` scenario sends **one real cancellation**. Use it only on an isolated test core with a known, unfilled test BUY. Supply the exact market and the order UID shown by that core. A placement ticket cannot identify the worker. The scenario opens that core's Main chart, checks the destination, UID and phase, and waits for a frame containing that BUY before cancelling. It never places orders or chooses one by price. If it stops or times out, check that test order on the core before retrying.
 
 On a macOS test machine the terminal/application may need the Accessibility or Input Monitoring right: that is macOS policy for programmatically sending mouse events.
 
@@ -64,11 +64,7 @@ Details of the set's layout and regeneration are in the internal documentation.
 - `MOON_FIRETEST_TEXT_LABELS` — number of retained text labels in static text stress, default `10000`.
 - `MOON_FIRETEST_FLASH_MS` — duration of the `arrival_flash` stage window, default `5000` (the same as `idle_floor` measures — the windows are compared with each other). The first 1200 ms of the window are not sampled, so by default ~4 seconds count; if you want more points — raise this variable, do not expect more from the default.
 - `MOON_ARRIVAL_FLASH=0` — globally turns off the arrival frame of a new chart (`0`/`false`/`no`/`off`). This is NOT a FireTest variable: the application itself reads it once at start and it also applies to a normal launch. The control side of the frame A/B measurement.
-- `MOON_FIRETEST_ORDER_CANCEL=1` — turns on the real place/cancel order test on the open BTC chart. Off by default, so ordinary FireTest does not send trading commands.
-- `MOON_FIRETEST_ORDER_SIZE` — explicit raw size sent to the core: quote-currency collateral on linear/spot markets, coin collateral on inverse markets. This override bypasses the normal size conversion and venue-minimum check. If both size overrides are unset, the effective group-local or per-core USD preset goes through `manual_order_size_base`: inverse markets divide by the order price; linear/spot markets divide by the account currency's USD rate. Missing sizing data or an amount below the reported venue minimum refuses the order.
-- `MOON_FIRETEST_ORDER_QUOTE_SIZE` — USD-equivalent amount, used only when `MOON_FIRETEST_ORDER_SIZE` is unset. It goes through the same sizing and venue-minimum check as the manual-order preset: linear/spot markets convert by the account currency's USD rate (unchanged for USD-stable quotes), while inverse markets divide by the order price into coin collateral. Missing sizing data or an amount below the reported venue minimum refuses the order.
-- `MOON_FIRETEST_ORDER_PRICE_MULT` — multiplier on the last price for the test long-limit order, default `0.98`. The order is placed below the market so the test checks display/cancel, not accidental fill.
-- `MOON_FIRETEST_ORDER_CANCEL_MAX_DISPLAY_MS` — allowed delay from applying a cancelled order in the store to the first chart present/draw with that order-line revision, default `750`.
+- `MOON_FIRETEST_ORDER_CANCEL_MAX_DISPLAY_MS` — allowed delay from the cancellation in the store to the first chart draw of that revision, default `750`. If a later revision is already on screen, both reported delays are upper bounds (`upper_bound=true`). A bound within budget passes. A bound over budget is inconclusive (exit code 3). The real cancellation is never repeated.
 Static text stress is part of standard `chart-smoke`: FireTest itself turns on
 `10000` retained text labels after the first mouse storm. This does not mean
 “draw every string over one viewport”: the layer bakes the whole set,
@@ -209,7 +205,7 @@ WITHOUT a cursor is measured by the cold stage `arrival_flash` (+10/s per chart)
 - the Root-owned overlay layer must open a context menu, close it when a dialog opens, replace a unique dialog by id, show a notification and clear without hanging overlays;
 - an interface-language change must reach the global rust-i18n locale live and MUST NOT recreate tool windows (redraw only);
 - a scale choice from the toolbar-path must reach the active chart state: `50%`, then `20%`, then `Auto`;
-- the opt-in place/cancel order test must measure the path `cancel_order` → inbound orders/server-log → `OrderLineStore` → chart userdata → GPU prepare → chart present/draw, and go red if the cancelled order reached the store but the chart keeps showing the old state for a long time;
+- the dedicated cancellation script measures `cancel_order` → order update → `OrderLineStore` → chart userdata → GPU prepare → chart present, and fails if the chart keeps showing the old state beyond the configured limit.
 - cursor-only mousemove must not do `cx.notify()` for chart input/canvas;
 - static text stress over the chart must not break the mouse/input hot path and the GPU frame budget;
 - Shell and Orders GPUI render hold an absolute ceiling (measured: 5.7/s avg, 11/s peak);
@@ -256,7 +252,6 @@ Each stage writes a log of the form:
 [firetest] stage=price_scale_20
 [firetest] stage=price_scale_auto
 [firetest] stage=price_scale_verify_auto
-[firetest] stage=order_cancel_lag
 [firetest] stage=gpu_recovery
 [firetest] stage=cooldown
 ```

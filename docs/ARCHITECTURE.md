@@ -534,9 +534,10 @@ A core publishes two things about the exchange it is connected to: a platform or
 spelling belongs to that core build — `Binance Quarterly`, `FBybit`, `Gate.io`. The ordinal is the
 identity; the name is a caption. `moon_core::venue` is the one table that turns the ordinal into
 everything the terminal decides about a venue: its brand (which logo), its market kind
-(Spot/Futures/Quarterly), the naming family `symbol::parse` spells its markets with, and which order
-book its provider pulls. `Exchange::from_code` and `session::orderbook_kind_for_exchange` are
-projections of that table rather than tables of their own.
+(Spot/Futures/Quarterly) and the naming family `symbol::parse` spells its markets with.
+`Exchange::from_code` projects that same table. On every venue the terminal and the station
+read the primary order book (`OrderBookKind::Futures`), even on spot. The secondary book can
+use a different quote currency, so it cannot stand in for a missing primary book.
 
 A core's venue arrives once per MoonProto client, on `FeedMsg::Identity { id, dex, reported }`, and
 `SessionManager` retains one `CoreVenue` per identified core. MoonProto's own link reconnect and a

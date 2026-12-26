@@ -74,6 +74,7 @@ orders.edit.sell_price: "Sell fiyatı"
 orders.edit.current: "Güncel: %{p}"
 orders.edit.stops: "Stoplar"
 orders.edit.fixed: "Fixed"
+orders.edit.invalid_ts: "Sıfırdan farklı bir takip yüzdesi gir, örneğin -3%."
 orders.edit.vol_lt: "Vol <"
 
 # Move rows opened on Main to the top (two mutually exclusive checkboxes plus off).

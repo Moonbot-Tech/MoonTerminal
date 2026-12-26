@@ -422,6 +422,17 @@ fn a_both_sides_row_takes_the_side_that_holds_its_leg() {
         );
     }
 
+    // A pair of long exits may be joined, but a Buy-only gesture must keep its own side.
+    let two_entries = [
+        leg_order("BTCUSDT", OrderWorkerStatus::BuySet, true, false),
+        leg_order("BTCUSDT", OrderWorkerStatus::BuySet, false, false),
+        leg_order("BTCUSDT", OrderWorkerStatus::SellSet, false, false),
+        leg_order("BTCUSDT", OrderWorkerStatus::SellSet, false, false),
+    ];
+    let legs = MovableLegs::of(two_entries.iter().copied(), "BTCUSDT");
+    assert_eq!(legs.side_for(moves[1], true), Some(MoveSide::Short));
+    assert_eq!(legs.side_for(moves[0], true), Some(MoveSide::Long));
+
     let take_on_both = [
         leg_order("BTCUSDT", OrderWorkerStatus::SellSet, false, false),
         leg_order("BTCUSDT", OrderWorkerStatus::SellSet, true, false),
@@ -458,4 +469,23 @@ fn coin_wide_immunity_takes_the_placed_orders_of_that_market() {
     ];
     assert_eq!(placed_orders(orders.into_iter(), "BTCUSDT"), [1, 2]);
     assert!(placed_orders(orders.into_iter(), "SOLUSDT").is_empty());
+}
+
+/// A zero placeholder for general trailing must supersede a previously remembered fixed drop.
+#[test]
+fn trailing_toggle_restores_fixed_until_global_is_selected() {
+    let core = 930_174;
+    let uid = 56;
+    let kind = OrderStopKind::Trailing;
+    let restore = |wire_on, force| {
+        resolve_stop_group(
+            core, uid, kind, force, wire_on, false, 0.0, 0.0, false, None, None,
+        )
+    };
+    remember_stop_params(core, uid, kind, true, -3.0, 0.2);
+    assert_eq!(restore(false, Some(true)), Some((true, true, -3.0, 0.2)));
+    assert_eq!(restore(true, None), Some((true, false, 0.0, 0.0)));
+    remember_stop_params(core, uid, kind, false, 0.0, 0.0);
+    assert_eq!(restore(false, Some(true)), Some((true, false, 0.0, 0.0)));
+    forget_stop_core(core);
 }

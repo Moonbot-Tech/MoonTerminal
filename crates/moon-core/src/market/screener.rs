@@ -407,7 +407,12 @@ impl MarketDataSource {
                     // every market it omits, so `Some(0.0)` lands here.
                     let session = mh.with(|m| {
                         row.core_pnl = m.total_profit();
-                        row.pos_size = m.pos_size;
+                        row.pos_size = crate::feed::assets::held_size(
+                            m.pos_size,
+                            m.pos_dir,
+                            m.long_pos_size,
+                            m.short_pos_size,
+                        );
                         if m.leverage_x != 0 {
                             row.leverage_x = m.leverage_x;
                             row.isolated = Some(m.position_type.is_isolated());

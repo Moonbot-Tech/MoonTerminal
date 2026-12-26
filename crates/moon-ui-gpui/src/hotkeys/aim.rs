@@ -69,21 +69,49 @@ pub(super) fn select_target(
 ///     backend: Shared state holding the hovered chart.
 ///     group: Group of the window that holds the keyboard.
 ///     window: What that window offers with the pointer on no chart.
+///     detached: Whether the fallback belongs to an independent chart window.
+///     press: The key press and its repeat state.
 ///     cx: Application context.
 ///
 /// Returns:
-///     The pointed chart's market, else `window` unchanged.
+///     The pointed chart's market, else the window target. A stale chart consumes
+///     the press without redirecting it to the keyboard window.
 pub(crate) fn aimed_target(
     backend: &Entity<Backend>,
     group: &str,
     window: WindowTarget,
-    cx: &App,
-) -> WindowTarget {
-    let hovered = hovered_chart(backend, cx).and_then(|chart| chart.read(cx).target_at_cursor());
+    detached: bool,
+    press: &super::HotkeyPress,
+    cx: &mut App,
+) -> Option<WindowTarget> {
+    let chart = hovered_chart(backend, cx);
+    let hovered = chart
+        .as_ref()
+        .and_then(|panel| panel.read(cx).target_at_cursor());
+    let b = backend.read(cx);
     let in_group = hovered
         .as_ref()
-        .is_some_and(|(core, _)| backend.read(cx).core_belongs_to_group(group, *core));
-    select_target(hovered, in_group, window)
+        .is_some_and(|(core, _)| b.core_belongs_to_group(group, *core));
+    let target = select_target(hovered, in_group, window);
+    let scope = if in_group {
+        chart
+            .as_ref()
+            .and_then(|panel| panel.read(cx).main_workspace())
+    } else {
+        (!detached && !b.tab_charts.contains_key(group)).then_some(group)
+    };
+    if let WindowTarget::Market((core, market)) = &target
+        && !b.workspace_action_allows_core(scope, *core)
+    {
+        if !press.repeat {
+            warn_in_active_window(
+                cx,
+                rust_i18n::t!("errors.order_scope", market = market).to_string(),
+            );
+        }
+        return None;
+    }
+    Some(target)
 }
 
 /// Refuse a market key that cannot tell which of several charts is meant.

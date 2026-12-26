@@ -175,6 +175,7 @@ fn closed_order(
         strat_name: String::new(),
         is_short,
         emulator: false,
+        first_entry_price: 0.0,
         size: 0.0,
         remaining_size: 0.0,
         fill_pct: if reason == OrderCloseReason::Cancel {

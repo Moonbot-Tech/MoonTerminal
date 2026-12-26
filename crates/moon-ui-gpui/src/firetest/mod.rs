@@ -83,6 +83,7 @@ pub(crate) struct Runtime {
     /// because the bench shape was captured before it and charts arrive mid-run.
     flash_charts: Option<usize>,
     opened_group: Option<String>,
+    opened_incarnation: Option<u64>,
     tool_window_ids: Option<(String, String, String)>,
     /// Real retained status panel and its row generation before the existing quiet tail.
     core_status_probe: Option<(gpui::Entity<crate::panels::CoreStatusView>, u64)>,
@@ -117,7 +118,7 @@ impl Runtime {
             // Recorded per run because it is the A/B variable: a log line that does not say which
             // side of the comparison it is cannot be pooled with nine others.
             crate::chartdx::arrival_flash_enabled(),
-            config.order_cancel_lag
+            config.is_order_cancel_script()
         ));
         firetest_info(&format!(
             "[firetest] stage={}",
@@ -136,6 +137,7 @@ impl Runtime {
             flash: None,
             flash_charts: None,
             opened_group: None,
+            opened_incarnation: None,
             tool_window_ids: None,
             core_status_probe: None,
             application_probe: None,
@@ -170,6 +172,12 @@ impl Runtime {
         }
         if self.current_stage().is_some_and(|stage| stage.wants_probe)
             && chart.is_scene_visible()
+            && match self.config.script {
+                config::Script::ChartSmoke => true,
+                config::Script::OrderCancelLag { core, uid } => chart
+                    .order_render_probe(core, self.config.market.trim(), uid)
+                    .is_some(),
+            }
             && self.probe.as_ref().is_none_or(|(_, owner)| owner == &chart)
         {
             self.probe = Some((probe, chart));

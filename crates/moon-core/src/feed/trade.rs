@@ -60,6 +60,16 @@ pub(crate) fn untradable_reason(client: &MoonClient, market: &str) -> Option<&'s
     }
 }
 
+/// Orders already present immediately before the trading client accepts a click.
+pub(super) fn market_uids(snapshot: &moonproto::MoonStateSnapshot, market: &str) -> Vec<u64> {
+    snapshot
+        .orders()
+        .iter()
+        .filter(|o| o.market_name == market)
+        .map(|o| o.uid)
+        .collect()
+}
+
 /// The one place `short` becomes a wire side.
 ///
 /// Both order builders in this file used to spell the ternary out, and `join_sells` a third time;
@@ -81,23 +91,23 @@ fn order_side(short: bool) -> OrderSide {
 pub(super) fn place_order(
     client: &MoonClient,
     server_id: u64,
-    market: String,
+    market: &str,
     short: bool,
     price: f64,
     size: f64,
     strategy_id: Option<u64>,
     use_market_stop: bool,
     planned_sell: f64,
-) {
-    if let Some(why) = untradable_reason(client, &market) {
+) -> Result<(), String> {
+    if let Some(why) = untradable_reason(client, market) {
         log::warn!(
             "core {} place order {market} short={short} {price}/{size} not sent: {why}",
             crate::feed::core_label(server_id)
         );
-        return;
+        return Err(why.into());
     }
     let params = new_order_params(
-        market.clone(),
+        market.to_string(),
         short,
         price,
         size,
@@ -108,19 +118,15 @@ pub(super) fn place_order(
     // What actually RIDES, not what was asked for: `new_order_params` drops a target that is not
     // finite and positive, so logging the request would name a sell the order does not carry.
     let sent_sell = params.planned_sell_price;
-    match client.trade().new_order(params) {
-        Ok(_ticket) => log::info!(
-            "core {} place order {market} short={short} {price}/{size} strat={strategy_id:?} sell={sent_sell}",
-            crate::feed::core_label(server_id)
+    let result = client.trade().new_order(params);
+    report(
+        server_id,
+        format_args!(
+            "place order {market} short={short} {price}/{size} strat={strategy_id:?} sell={sent_sell}"
         ),
-        // The same facts as the success line: a placement that FAILED is the one that needs them.
-        Err(error) => {
-            log::warn!(
-                "core {} place order {market} short={short} {price}/{size} strat={strategy_id:?} sell={sent_sell} failed: {error}",
-                crate::feed::core_label(server_id)
-            )
-        }
-    }
+        result.as_ref(),
+    );
+    result.map(|_| ()).map_err(|error| error.to_string())
 }
 
 /// Build complete MoonProto order parameters, including per-order stop-market semantics.
@@ -157,39 +163,38 @@ fn new_order_params(
 pub(super) fn place_pending_order(
     client: &MoonClient,
     server_id: u64,
-    market: String,
+    market: &str,
     short: bool,
     trigger_price: f64,
     size: f64,
     strategy_id: Option<u64>,
     use_market_stop: bool,
-) {
-    if let Some(why) = untradable_reason(client, &market) {
+) -> Result<(), String> {
+    if let Some(why) = untradable_reason(client, market) {
         log::warn!(
             "core {} place pending order {market} short={short} trigger={trigger_price}/{size} \
              not sent: {why}",
             crate::feed::core_label(server_id)
         );
-        return;
+        return Err(why.into());
     }
     let params = pending_order_params(
-        market.clone(),
+        market.to_string(),
         short,
         trigger_price,
         size,
         strategy_id,
         use_market_stop,
     );
-    // Through `report`, unlike `place_order` beside it: that one logs what actually RODE, because
-    // its builder drops a non-positive sell target. This builder drops nothing.
+    let result = client.trade().new_pending_order(params);
     report(
         server_id,
-        format!(
-            "place pending order {market} short={short} trigger={trigger_price}/{size} \
-             strat={strategy_id:?}"
+        format_args!(
+            "place pending order {market} short={short} trigger={trigger_price}/{size} strat={strategy_id:?}"
         ),
-        client.trade().new_pending_order(params),
+        result.as_ref(),
     );
+    result.map(|_| ()).map_err(|error| error.to_string())
 }
 
 /// Build complete MoonProto pending-order parameters.
@@ -255,12 +260,14 @@ pub(super) fn force_cancel_order(client: &MoonClient, server_id: u64, order: Ord
 /// entry/exit filter, orders placed outside MoonBot included, and leaves core-only pending orders
 /// alone. No local market or order is enumerated and nothing is cleared here — `Ok` means queued,
 /// and the core's own order updates say what the exchange did.
-pub(super) fn cancel_all_exchange_buys(client: &MoonClient, server_id: u64) {
+pub(super) fn cancel_all_exchange_buys(client: &MoonClient, server_id: u64) -> Result<(), String> {
+    let result = client.trade().cancel_all_exchange_buys();
     report(
         server_id,
         "cancel all exchange entry orders",
-        client.trade().cancel_all_exchange_buys(),
+        result.as_ref(),
     );
+    result.map_err(|error| error.to_string())
 }
 
 /// Toggles panic sell for a market, matching the chart button's market-level semantics.
@@ -288,17 +295,23 @@ pub(super) fn turn_order_panic_sell(client: &MoonClient, server_id: u64, uid: u6
 
 /// Closes a market POSITION (`TDoClosePositionCommand`, market_sell=true), as triggered by the
 /// Assets row's `Market sell` button for an open position. The runtime determines the side.
-pub(super) fn market_sell_position(client: &MoonClient, server_id: u64, market: String) {
+pub(super) fn market_sell_position(
+    client: &MoonClient,
+    server_id: u64,
+    market: &str,
+) -> Result<(), String> {
+    let result = client
+        .trade()
+        // `::new()`/`limit_orders()` performs a LIMIT close (market_sell=false), which might
+        // remain unfilled and make `Market sell` appear ineffective. The button must close AT
+        // MARKET, so use `market_order()` (market_sell=true); the runtime determines the side.
+        .close_position(ClosePositionParams::market_order(market));
     report(
         server_id,
-        format!("market close position {market}"),
-        client
-            .trade()
-            // `::new()`/`limit_orders()` performs a LIMIT close (market_sell=false), which might
-            // remain unfilled and make `Market sell` appear ineffective. The button must close AT
-            // MARKET, so use `market_order()` (market_sell=true); the runtime determines the side.
-            .close_position(ClosePositionParams::market_order(market)),
+        format_args!("market close position {market}"),
+        result.as_ref(),
     );
+    result.map_err(|error| error.to_string())
 }
 
 /// Re-places the closing order of a market POSITION (`TDoClosePositionCommand`,
@@ -306,14 +319,20 @@ pub(super) fn market_sell_position(client: &MoonClient, server_id: u64, market: 
 /// sell orders on the market and places a limit close for the whole position at its own offset
 /// from the market price; the runtime determines the side. Unlike [`market_sell_position`], the
 /// order may rest unfilled — that is the button's purpose: a limit re-placed where the price is now.
-pub(super) fn limit_close_position(client: &MoonClient, server_id: u64, market: String) {
+pub(super) fn limit_close_position(
+    client: &MoonClient,
+    server_id: u64,
+    market: &str,
+) -> Result<(), String> {
+    let result = client
+        .trade()
+        .close_position(ClosePositionParams::limit_orders(market));
     report(
         server_id,
-        format!("limit close position {market}"),
-        client
-            .trade()
-            .close_position(ClosePositionParams::limit_orders(market)),
+        format_args!("limit close position {market}"),
+        result.as_ref(),
     );
+    result.map_err(|error| error.to_string())
 }
 
 /// Fraction of the market price a spot `Market sell` prices its limit order at.
@@ -363,24 +382,26 @@ fn market_sell_terms(qty: f64, price: f64) -> Option<(f64, f64)> {
 pub(super) fn market_sell_token(
     client: &MoonClient,
     server_id: u64,
-    market: String,
+    market: &str,
     qty: f64,
     price: f64,
-) {
+) -> Result<(), String> {
     let Some((limit, size)) = market_sell_terms(qty, price) else {
         log::warn!(
             "core {} market sell token {market}: qty={qty} price={price} yields no sendable order terms, nothing sent",
             crate::feed::core_label(server_id)
         );
-        return;
+        return Err("invalid sell terms".to_string());
     };
+    let result = client
+        .trade()
+        .sell_order(SellOrderParams::new(market, limit, size));
     report(
         server_id,
-        format!("market sell token {market} qty={qty} size={size} limit={limit}"),
-        client
-            .trade()
-            .sell_order(SellOrderParams::new(market, limit, size)),
+        format_args!("market sell token {market} qty={qty} size={size} limit={limit}"),
+        result.as_ref(),
     );
+    result.map_err(|error| error.to_string())
 }
 
 /// Sells a market's SPOT TOKEN with a limit order at the trader's own `price`
@@ -391,24 +412,26 @@ pub(super) fn market_sell_token(
 pub(super) fn limit_sell_token(
     client: &MoonClient,
     server_id: u64,
-    market: String,
+    market: &str,
     qty: f64,
     price: f64,
-) {
+) -> Result<(), String> {
     if !qty.is_finite() || qty <= 0.0 || !price.is_finite() || price <= 0.0 {
         log::warn!(
             "core {} limit sell token {market}: qty={qty} price={price} yields no sendable order terms, nothing sent",
             crate::feed::core_label(server_id)
         );
-        return;
+        return Err("invalid sell terms".to_string());
     }
+    let result = client
+        .trade()
+        .sell_order(SellOrderParams::new(market, price, qty));
     report(
         server_id,
-        format!("limit sell token {market} qty={qty} price={price}"),
-        client
-            .trade()
-            .sell_order(SellOrderParams::new(market, price, qty)),
+        format_args!("limit sell token {market} qty={qty} price={price}"),
+        result.as_ref(),
     );
+    result.map_err(|error| error.to_string())
 }
 
 /// Cancels a market's pending buy orders (`Cancel Buy`). Takes an OWNED snapshot, selects
@@ -689,23 +712,15 @@ pub(super) fn sells_to_zone(
     market: String,
     min_price: f64,
     max_price: f64,
-    short: bool,
 ) {
-    // The side comes from the market's own position, exactly as `join_sells` above takes it: a zone
-    // drawn on a short's chart addresses that short's exits, not a long's that happens to share the
-    // market. moonproto's PriceZone candidate check ignores the side, but the wire carries it and
-    // the core reads it.
-    let side = if short {
-        PositionFilter::Short
-    } else {
-        PositionFilter::Long
-    };
+    // The gesture names a band, not a side. Let the core choose using its current
+    // price and live exits, even when both sides of a hedge are open.
     report(
         server_id,
-        format!("sells to zone {market} {min_price:.8}..{max_price:.8} short={short}"),
+        format!("sells to zone {market} {min_price:.8}..{max_price:.8}"),
         client.trade().move_all_sells(
             market,
-            MoveAllSellsParams::price_zone(min_price, max_price, side),
+            MoveAllSellsParams::price_zone(min_price, max_price, PositionFilter::Both),
         ),
     );
 }
@@ -810,9 +825,8 @@ pub(super) fn split_order_for_market(
 /// - `update_stops` carries the ENTIRE StopSettings: the neighboring group (SL↔TS) is assembled
 ///   from EFFECTIVE parameters, or toggling SL would overwrite strategy TS with zeroes and vice
 ///   versa;
-/// - an enabled stop's level comes from wire (≠0) → disable memory → strategy field
-///   ("StopLoss"/"TrailingStop", whose strategy percentages are negative → abs) → ClientSettings
-///   default (SL `price_drop_level` / TS `trailing_drop`). VStop uses wire/memory only.
+/// - SL falls back from wire and disable memory to strategy and settings. Trailing without
+///   a fixed percentage uses the general setting directly. VStop uses wire/memory only.
 ///
 /// The runtime compares against the live model through send-if-changed. SL/TS → `update_stops`,
 /// VStop → `update_vstop`.
@@ -886,9 +900,6 @@ pub(super) fn set_order_stop(
                 o.strat_id == 0 && cs_ts != 0.0
             });
             let strat_sl_level = super::strategies::strat_field_double(&snap, strat_id, "StopLoss");
-            let strat_ts_level =
-                super::strategies::strat_field_double(&snap, strat_id, "TrailingStop")
-                    .or_else(|| super::strategies::strat_field_double(&snap, strat_id, "Trailing"));
             let sl_resolve = |forced: Option<bool>| {
                 resolve_stop_group(
                     server_id,
@@ -915,24 +926,12 @@ pub(super) fn set_order_stop(
                     stops.trailing_level(),
                     stops.trailing_spread(),
                     strat_ts_on,
-                    strat_ts_level,
-                    Some(cs_ts),
+                    None,
+                    None,
                 )
             };
             let sl = sl_resolve((kind == OrderStopKind::StopLoss).then_some(on));
-            let mut ts = ts_resolve((kind == OrderStopKind::Trailing).then_some(on));
-            // TS: no level was found (trailing_drop is often 0 for manual orders without a
-            // manual strategy), but MB enables trailing without a configured level and lets the
-            // core supply its own default. Send enable with level=0. SL CANNOT do this because the
-            // core rejects enable-with-zero, as confirmed by the 14:05 TAG log. If the core rejects
-            // TS too, the log will show it and wire ts will remain false.
-            if kind == OrderStopKind::Trailing && on && ts.is_none() {
-                log::info!(
-                    "core {} set order stop {uid} Trailing->on: уровень не найден — пробуем enable с level=0 (дефолт ядра)",
-                    crate::feed::core_label(server_id)
-                );
-                ts = Some((true, false, 0.0, 0.0));
-            }
+            let ts = ts_resolve((kind == OrderStopKind::Trailing).then_some(on));
             // The toggled group must resolve, or nothing is sent. If the neighboring group has no
             // level, preserve its wire state (no worse than before) but emit a warning.
             let (target, other) = if kind == OrderStopKind::StopLoss {
@@ -985,8 +984,7 @@ pub(super) fn set_order_stop(
                 let enable = if kind == OrderStopKind::StopLoss {
                     sl_resolve(Some(true))
                 } else {
-                    // TS primer: without a level, enable at level=0 (the core default; see above).
-                    ts_resolve(Some(true)).or(Some((true, false, 0.0, 0.0)))
+                    ts_resolve(Some(true))
                 };
                 if let Some((true, ..)) = enable {
                     let primer = if kind == OrderStopKind::StopLoss {
@@ -1097,7 +1095,8 @@ pub(super) fn set_order_stop(
 /// packet carries the whole StopSettings, so a neighbour resolved as `wire_on || strat_on` re-armed
 /// SL in the core while the table, reading the wire, still showed it OFF.
 ///
-/// Returns `None` when the group should be enabled but no level can be found.
+/// Only SL needs a fallback level from strategy/settings. TS retains its signed drop or
+/// the general mode, including a zero placeholder. Returns `None` for an unresolved SL.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_stop_group(
     server_id: u64,
@@ -1117,6 +1116,16 @@ pub(super) fn resolve_stop_group(
         .unwrap_or(wire_on || strat_on);
     if !enabled {
         return Some((false, false, 0.0, 0.0));
+    }
+    // A global TS may legitimately carry zero. Keep its mode even when an older fixed
+    // percentage is in memory, and only consult that memory when re-enabling.
+    if kind == OrderStopKind::Trailing {
+        if !wire_on && !wire_fixed && forced == Some(true) {
+            if let Some((fixed, level, spread)) = stop_memory_get(server_id, uid, kind) {
+                return Some((true, fixed, level, spread));
+            }
+        }
+        return Some((true, wire_fixed, wire_level, wire_spread));
     }
     // Level precedence: wire → disable memory → strategy (strategy percentages are negative,
     // `drop by N%` → abs) → ClientSettings default.
@@ -1257,6 +1266,17 @@ fn stop_memory_get(server_id: u64, uid: u64, kind: OrderStopKind) -> Option<(boo
         .copied()
 }
 
+impl super::OrderRow {
+    /// Seed the editor with the same percentage a table toggle restores after an explicit OFF.
+    pub fn trailing_edit_pct(&self, core: u64) -> Option<f64> {
+        if self.ts_on || self.ts_fixed_pct.is_some() {
+            return self.ts_fixed_pct;
+        }
+        let (fixed, pct, _) = stop_memory_get(core, self.uid, OrderStopKind::Trailing)?;
+        fixed.then_some(pct)
+    }
+}
+
 /// Maps stop kinds to their shared override-array and stop-memory indices.
 pub(in crate::feed) fn stop_kind_tag(kind: OrderStopKind) -> u8 {
     match kind {
@@ -1275,7 +1295,7 @@ fn remember_stop_params(
     level: f64,
     extra: f64,
 ) {
-    if level != 0.0 && level.is_finite() {
+    if (level != 0.0 || kind == OrderStopKind::Trailing) && level.is_finite() {
         stop_memory()
             .lock()
             .unwrap()
@@ -1379,7 +1399,7 @@ fn placed_orders<'a>(
 /// The stop-loss of an open position goes out alone and waits in `stop_moves` for the core's
 /// receipt ([`stop_move::confirmed_path`] decides). What follows describes the other path.
 ///
-/// SL/TS become FIXED price stops through `with_stop_loss_fixed`/`with_trailing_fixed`, preserving the current spread;
+/// SL becomes a fixed price stop, preserving the current spread;
 /// take-profit uses `with_take_profit_price`. Other order stops remain unchanged because each
 /// StopSettings builder touches only its own field group. The runtime gates the send through
 /// send-if-changed against the live model.
@@ -1426,7 +1446,6 @@ pub(super) fn move_order_stop_price(
     let stops = stop_moves.latest(uid, o.stops);
     let next = match kind {
         OrderLinePriceKind::StopLoss => stops.with_stop_loss_fixed(price, stops.stop_loss_spread()),
-        OrderLinePriceKind::Trailing => stops.with_trailing_fixed(price, stops.trailing_spread()),
         OrderLinePriceKind::TakeProfit => stops.with_take_profit_price(price),
     };
     report(

@@ -4,7 +4,7 @@ use crate::feed::stop_loss_confirm_supported;
 /// The confirmed command goes only to a core whose build answers it, for the stop line of an order
 /// MoonProto accepts it on. Anything else keeps the whole-set write.
 ///
-/// Breaks on: sending trailing or take profit this way (it would move the stop instead), dropping
+/// Breaks on: sending take profit this way (it would move the stop instead), dropping
 /// the build check (an N10 core ignores the request and the stop never moves), or widening the
 /// phases to an unfilled entry (MoonProto refuses it, where the old write is applied).
 #[test]
@@ -43,9 +43,7 @@ fn only_the_stop_of_an_open_position_on_a_new_core_is_confirmed() {
             "{old:?}"
         );
     }
-    for kind in [Kind::Trailing, Kind::TakeProfit] {
-        assert!(!path(n11, kind, Status::SellSet, false, false), "{kind:?}");
-    }
+    assert!(!path(n11, Kind::TakeProfit, Status::SellSet, false, false));
     for status in [
         Status::None,
         Status::BuySet,

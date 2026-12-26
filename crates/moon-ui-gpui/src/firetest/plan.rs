@@ -67,7 +67,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(10_000);
 const STAGE_GAP: Duration = Duration::from_millis(200);
 /// How long the static text layer bakes before the second storm starts.
 const TEXT_WARMUP: Duration = Duration::from_millis(2500);
-/// How long the whole place/cancel/observe chain may take before the order stage gives up.
+/// How long the cancellation and observation may take before the order stage gives up.
 const ORDER_CANCEL_TIMEOUT: Duration = Duration::from_millis(15_000);
 
 /// One stage of a FireTest run.
@@ -267,7 +267,7 @@ const SETTLE_LIVE_CHART: StageDef = StageDef::new(Phase::Settle, "settle_live_ch
 .hot()
 .probes();
 
-/// The opt-in real place/cancel measurement. Skipped — as a pass — unless it was asked for.
+/// Measure cancellation of the test BUY explicitly designated for the narrow script.
 const ORDER_CANCEL_LAG: StageDef = StageDef::new(
     Phase::OrderCancelLag,
     "order_cancel_lag",
@@ -452,7 +452,6 @@ pub(super) const CHART_SMOKE: &[StageDef] = &[
         stages::price_scale::verify_auto,
     )
     .dwell(STAGE_GAP),
-    ORDER_CANCEL_LAG,
     StageDef::new(Phase::GpuRecovery, "gpu_recovery", |runtime, _backend, cx| {
         let Some(run) = &mut runtime.dense else {
             super::logging::firetest_info("[firetest] gpu_recovery skipped: select --fixture dense for frozen generated history");
@@ -486,6 +485,6 @@ pub(super) const ORDER_CANCEL_LAG_PLAN: &[StageDef] = &[
 pub(super) fn plan_for(script: Script) -> &'static [StageDef] {
     match script {
         Script::ChartSmoke => CHART_SMOKE,
-        Script::OrderCancelLag => ORDER_CANCEL_LAG_PLAN,
+        Script::OrderCancelLag { .. } => ORDER_CANCEL_LAG_PLAN,
     }
 }

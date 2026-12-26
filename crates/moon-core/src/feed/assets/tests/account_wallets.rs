@@ -30,7 +30,7 @@ fn published(
     build_assets(
         &MarketsState::new(),
         Default::default(),
-        &balances,
+        Some(&balances),
         &info,
         AccountIdentity::from_auth("", "", 777),
     )

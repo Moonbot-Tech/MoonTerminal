@@ -520,7 +520,10 @@ impl AssetsView {
                             if let Err(error) =
                                 this.backend.read(cx).session.refresh_transfer_assets(cid)
                             {
-                                log::warn!("assets refresh failed for core {cid}: {error}");
+                                log::warn!(
+                                    "assets refresh failed for core {}: {error}",
+                                    moon_core::feed::core_label(cid)
+                                );
                                 window.push_notification(
                                     MoonNotification::error(error.to_string()),
                                     cx,
@@ -536,7 +539,10 @@ impl AssetsView {
                 if this.selected_core != Some(cid) {
                     this.selected_core = Some(cid);
                     if let Err(error) = this.backend.read(cx).session.refresh_transfer_assets(cid) {
-                        log::warn!("assets refresh failed for core {cid}: {error}");
+                        log::warn!(
+                            "assets refresh failed for core {}: {error}",
+                            moon_core::feed::core_label(cid)
+                        );
                         window.push_notification(MoonNotification::error(error.to_string()), cx);
                     }
                     let backend = this.backend.clone();
@@ -1393,7 +1399,7 @@ fn assets_row(
             },
             // The amount no open order holds; a position has no free amount of its own.
             AssetCol::Free => match e.free {
-                Some(free) => MoonDataCell::text(moon_core::util::fmt::qty(free)),
+                Some(free) => MoonDataCell::text(moon_core::util::fmt::qty(free.qty())),
                 None => MoonDataCell::text("–").tone(MoonTone::Muted),
             },
             // The value column and the footer's Σ read the SAME field — see
@@ -1604,12 +1610,7 @@ fn coin_cell(
 fn actions_cell(e: &AssetEntry, view: &Entity<AssetsView>, is_position: bool) -> MoonDataCell {
     // An open position or positive spot balance is sellable only when its `<coin><quote>` market
     // actually exists on the core. For example, a USDC account may have no USDTUSDC market.
-    let qty = if e.row.qty.abs() > 0.0 {
-        e.row.qty.abs()
-    } else {
-        e.row.qty_full.abs()
-    };
-    let sellable = is_position || qty > 0.0;
+    let sellable = is_position || super::columns::row_qty(e) > 0.0;
     if !sellable || e.row.market.is_empty() || !e.market_exists {
         let tooltip = if !sellable {
             t!("assets.actions.unavailable_qty", coin = e.row.coin.as_str()).to_string()
@@ -1648,7 +1649,8 @@ fn actions_cell(e: &AssetEntry, view: &Entity<AssetsView>, is_position: bool) ->
     let coin_order = e.row.coin.clone();
     // A position closes through its own command and carries no quantity; a spot holding sells this
     // one, which rides as the order size unchanged.
-    let spot_qty = (!is_position).then_some(qty);
+    let spot_qty = e.free;
+    let locked = spot_qty.is_some_and(|amount| !amount.qty().is_finite() || amount.qty() <= 0.0);
     let el = h_flex()
         .w_full()
         .h_full()
@@ -1660,6 +1662,10 @@ fn actions_cell(e: &AssetEntry, view: &Entity<AssetsView>, is_position: bool) ->
                 .label(t!("assets.market_sell").to_string())
                 .size(MoonSize::Xs)
                 .variant(MoonButtonVariant::Danger)
+                .disabled(locked)
+                .when(locked, |button| {
+                    button.tooltip(t!("assets.insufficient_free").to_string())
+                })
                 .on_click(move |_, window, app| {
                     // Require confirmation before the irreversible market close; only the dialog's
                     // Yes button submits the sale.
@@ -1667,7 +1673,7 @@ fn actions_cell(e: &AssetEntry, view: &Entity<AssetsView>, is_position: bool) ->
                         view_ms.clone(),
                         core,
                         market_ms.clone(),
-                        spot_qty,
+                        spot_qty.map_or(Sale::Close, Sale::Spot),
                         coin_ms.clone(),
                         window,
                         app,
@@ -1698,27 +1704,24 @@ fn actions_cell(e: &AssetEntry, view: &Entity<AssetsView>, is_position: bool) ->
                         );
                         return;
                     }
-                    // One press, no dialog, as in Moonbot: the result is a resting limit order the
-                    // trader can cancel, not an irreversible fill. The toast is the feedback the
-                    // Assets row itself cannot give, and it claims only what `Ok` means here — the
-                    // command reached the core's channel; what the core did with it shows in
-                    // Orders and its log (`feed::trade::report`).
-                    //
-                    // The core builds that limit with its stop-loss OFF, so a stop the position had
-                    // is queued first and written onto the new order once it appears; a close that
-                    // never left takes its queued stops back with it.
-                    let res = view_order.update(app, |this, cx| {
-                        this.backend.update(cx, |b, _| {
-                            let carried = b.queue_position_stop_carry(core, &market);
-                            let res = b.session.limit_close_position(core, market.clone());
-                            if res.is_err() {
-                                for _ in 0..carried {
-                                    b.cancel_pending_stop(core, &market);
-                                }
-                            }
-                            res
-                        })
-                    });
+                    let b = view_order.read(app).backend.read(app);
+                    if needs_start_warning(b.session.core_run_state(core)) {
+                        open_market_sell_confirm(
+                            view_order.clone(),
+                            core,
+                            market.clone(),
+                            Sale::LimitClose,
+                            coin_order.clone(),
+                            window,
+                            app,
+                        );
+                        return;
+                    }
+                    let res = view_order
+                        .read(app)
+                        .backend
+                        .clone()
+                        .update(app, |b, _| limit_close(b, core, &market));
                     let note = match res {
                         Ok(()) => MoonNotification::info(
                             t!("assets.order_sent", coin = coin_order.as_str()).to_string(),
@@ -1737,6 +1740,34 @@ fn actions_cell(e: &AssetEntry, view: &Entity<AssetsView>, is_position: bool) ->
     MoonDataCell::element(el)
 }
 
+/// A stopped core can resume trading before the sale succeeds. Unconfirmed run state
+/// needs the same conditional warning, but an offline core cannot accept the action.
+pub(super) fn needs_start_warning(run: moon_core::session::CoreRunState) -> bool {
+    run.online && !(run.started_confirmed && run.started == Some(true))
+}
+
+/// Keep the pause warning in the normal dialog flow so it wraps above the action.
+pub(super) fn start_warning() -> impl IntoElement {
+    div()
+        .w_full()
+        .debug_selector(|| "assets-start-warning".into())
+        .child(t!("assets.start_warning").to_string())
+}
+
+#[derive(Clone, Copy)]
+enum Sale {
+    Spot(super::collect::SpotAmount),
+    Close,
+    LimitClose,
+}
+
+/// Carry a position's existing stops onto the replacement limit on either confirmation path.
+fn limit_close(b: &mut Backend, core: CoreId, market: &str) -> anyhow::Result<()> {
+    let carried = b.queue_position_stop_carry(core, market);
+    b.session
+        .limit_close_position(core, market.to_string(), carried)
+}
+
 /// Why a confirmed Market Sell was not sent, so the window can name the guard that stopped it.
 enum MarketSellRefusal {
     /// Navigation removed the captured core from the panel's live scope.
@@ -1744,6 +1775,12 @@ enum MarketSellRefusal {
     /// No live price, and `TDoSellOrderCommand` has no market-order flag to send instead: a
     /// priceless order is the very input that made the core invent a quantity of its own.
     NoPrice,
+    /// The balance fell below the confirmed amount.
+    InsufficientFree,
+    /// Trading stopped after the confirmation was drawn.
+    Stopped,
+    /// The core or its local command channel was unavailable.
+    NotSent,
 }
 
 impl MarketSellRefusal {
@@ -1751,7 +1788,10 @@ impl MarketSellRefusal {
     fn message(&self) -> String {
         match self {
             Self::ScopeChanged => t!("assets.market_sell_scope_changed").to_string(),
+            Self::InsufficientFree => t!("assets.insufficient_free").to_string(),
+            Self::Stopped => t!("assets.start_warning").to_string(),
             Self::NoPrice => t!("assets.market_sell_no_price").to_string(),
+            Self::NotSent => t!("core_expert.svc_not_sent").to_string(),
         }
     }
 }
@@ -1774,19 +1814,47 @@ pub(super) fn market_sell_core_is_authorized(
         || effective_core_ids.is_some_and(|cores| cores.contains(&core))
 }
 
-/// Open the Market Sell confirmation dialog directly from the button click's mutable app context.
+/// A position close takes the actual position at execution, including both legs of a hedge.
+pub(super) fn close_question(row: Option<&AssetRow>, coin: &str, limit: bool) -> String {
+    let mut question = if limit {
+        t!("assets.order_hint", coin = coin).to_string()
+    } else {
+        t!("assets.close_position").to_string()
+    };
+    if let Some(row) = row {
+        let sizes = match row.hedge {
+            Some((long, short)) if long.is_finite() && short.is_finite() => {
+                format!(
+                    "{} {long} / {} {short}",
+                    t!("report.side.long"),
+                    t!("report.side.short")
+                )
+            }
+            None if row.pos_size.is_finite() && row.pos_size != 0.0 => {
+                let side = if row.pos_size < 0.0 {
+                    t!("report.side.short")
+                } else {
+                    t!("report.side.long")
+                };
+                format!("{side} {}", row.pos_size.abs())
+            }
+            _ => return question,
+        };
+        question.push_str(&format!(" ≈ {sizes} {coin}"));
+    }
+    question
+}
+
+/// Confirm a market sale or a limit close that could restart a paused core.
 ///
-/// Only the Yes button submits the irreversible action: `market_sell_position` closes a position,
-/// while `market_sell_token` sells a spot balance. A group-owned dialog revalidates its captured
-/// core against the current effective workspace scope immediately before either command, and a
-/// spot sale additionally reads a live price, without which the core invents a quantity.
+/// Only Yes submits the action. A group-owned dialog revalidates its captured core against
+/// the effective workspace scope. A spot sale also requires a live price and free balance.
 ///
 /// Args:
 ///     view: Assets entity retaining host scope and Backend authority.
 ///     core: Core captured from the rendered row.
 ///     market: Resolved market submitted on confirmation.
-///     spot_qty: Coin quantity of a spot holding, sent as the order size; `None` closes a
-///         position instead.
+///     sale: Spot quantity or the kind of position close being confirmed.
 ///     coin: Display token interpolated into the confirmation question.
 ///     window: Window that owns the unique dialog and refusal notification.
 ///     app: Application context used to build the dialog.
@@ -1797,11 +1865,17 @@ fn open_market_sell_confirm(
     view: Entity<AssetsView>,
     core: CoreId,
     market: String,
-    spot_qty: Option<f64>,
+    sale: Sale,
     coin: String,
     window: &mut Window,
     app: &mut App,
 ) {
+    let b = view.read(app).backend.read(app);
+    let incarnation = b
+        .session
+        .store()
+        .core(core)
+        .map(|data| data.operation_incarnation());
     window.open_unique_moon_dialog(
         "assets-market-sell-confirm",
         app,
@@ -1809,7 +1883,27 @@ fn open_market_sell_confirm(
             let p = MoonPalette::active(cx);
             let confirm_view = view.clone();
             let market_c = market.clone();
-            let question = t!("assets.market_sell_q", coin = coin.clone()).to_string();
+            let coin_c = coin.clone();
+            let b = view.read(cx).backend.read(cx);
+            let warned = needs_start_warning(b.session.core_run_state(core));
+            let question = if let Sale::Spot(amount) = sale {
+                let qty = amount.qty();
+                let mut question =
+                    t!("assets.market_sell_q", coin = format!("{qty} {coin}")).to_string();
+                if let Some(price) = super::spot_order::live_price(b, core, &market) {
+                    let quote = b.session.market_source().market_label(core, &market).quote;
+                    question.push_str(&format!(" ≈ {} {quote}", fmt::qty(qty * price)));
+                }
+                question
+            } else {
+                let row = b
+                    .session
+                    .store()
+                    .core(core)
+                    .and_then(|data| data.assets.rows.iter().find(|row| row.market == market));
+                close_question(row, &coin, matches!(sale, Sale::LimitClose))
+            };
+            let destination = format!("{} · {market}", moon_core::feed::core_label(core));
             dialog
                 .w(px(320.0))
                 .close_button(true)
@@ -1835,23 +1929,31 @@ fn open_market_sell_confirm(
                             )
                         })
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(t!("assets.market_sell_confirm").to_string()),
+                        .child(if matches!(sale, Sale::LimitClose) {
+                            t!("assets.order").to_string()
+                        } else {
+                            t!("assets.market_sell_confirm").to_string()
+                        }),
                 )
                 .content(move |content, _window, cx| {
                     let p = MoonPalette::active(cx);
                     content.child(
-                        div()
+                        v_flex()
+                            .gap_2()
+                            .child(destination.clone())
                             // MIXED NODE: `assets.market_sell_q` welds the COIN TICKER into the
                             // question, and a ticker must read the same here as in the table the
                             // user just came from. Half a node cannot be styled, so the value wins.
                             .font_family(design::mono())
                             .text_size(design::t_body(cx))
                             .text_color(rgb(p.text))
-                            .child(question.clone()),
+                            .child(question.clone())
+                            .when(warned, |body| body.child(start_warning())),
                     )
                 })
                 .footer(
                     h_flex()
+                        .debug_selector(|| "assets-sale-actions".into())
                         .w_full()
                         .gap_2()
                         .justify_end()
@@ -1872,32 +1974,48 @@ fn open_market_sell_confirm(
                                     let refusal = confirm_view.update(cx, |this, cx| {
                                         let b = this.backend.read(cx);
                                         let effective_scope = this.effective_scope(b);
-                                        if !market_sell_core_is_authorized(
+                                        if b.session.store().core(core).is_none_or(|data| {
+                                            Some(data.operation_incarnation()) != incarnation
+                                        }) || !market_sell_core_is_authorized(
                                             &this.scope,
                                             effective_scope.as_ref().map(|scope| scope.ids()),
                                             core,
                                         ) {
                                             return Some(MarketSellRefusal::ScopeChanged);
                                         }
-                                        // Close a position at market, or sell the remaining spot
-                                        // token. The price guard runs here rather than in the
-                                        // feed: only this side can say why nothing was sent.
-                                        let res = match spot_qty {
-                                            None => b
+                                        // A pause since the last render needs fresh consent.
+                                        if !warned
+                                            && needs_start_warning(b.session.core_run_state(core))
+                                        {
+                                            return Some(MarketSellRefusal::Stopped);
+                                        }
+                                        let res = match sale {
+                                            Sale::LimitClose => this
+                                                .backend
+                                                .update(cx, |b, _| limit_close(b, core, &market_c)),
+                                            Sale::Close => b
                                                 .session
                                                 .market_sell_position(core, market_c.clone()),
-                                            Some(qty) => {
+                                            Sale::Spot(amount) => {
+                                                let qty = amount.qty();
                                                 // The LIVE quote-denominated price, not the one
                                                 // rendered into the row: a wallet-derived row
                                                 // prices in USDT, and a confirmation left open
                                                 // goes stale against the book it must cross.
-                                                let price = b
-                                                    .session
-                                                    .market_source()
-                                                    .latest_price(core, &market_c)
-                                                    .ok()
-                                                    .map(f64::from)
-                                                    .filter(|p| p.is_finite() && *p > 0.0);
+                                                let free = b.session.store().core(core).map_or(
+                                                    0.0,
+                                                    |data| {
+                                                        amount.available(data, &market_c, &coin_c)
+                                                    },
+                                                );
+                                                if !free.is_finite() || qty > free {
+                                                    return Some(
+                                                        MarketSellRefusal::InsufficientFree,
+                                                    );
+                                                }
+                                                let price = super::spot_order::live_price(
+                                                    b, core, &market_c,
+                                                );
                                                 let Some(price) = price else {
                                                     return Some(MarketSellRefusal::NoPrice);
                                                 };
@@ -1910,9 +2028,8 @@ fn open_market_sell_confirm(
                                             }
                                         };
                                         if let Err(err) = res {
-                                            log::warn!(
-                                                "assets market sell {market_c} failed: {err:#}"
-                                            );
+                                            log::warn!("assets sale {market_c} failed: {err:#}");
+                                            return Some(MarketSellRefusal::NotSent);
                                         }
                                         cx.notify();
                                         None

@@ -365,6 +365,7 @@ fn chart_trades_are_never_coalesced_and_chart_reads_leave_the_generation_alone()
             command: ChartTradeDto::Join {
                 core: 1,
                 market: "XALPHAUSDT".into(),
+                short: false,
             },
             reply,
         }
@@ -458,6 +459,7 @@ fn an_intent_read_queues_behind_the_write_before_it() {
             command: ChartTradeDto::Join {
                 core: 1,
                 market: "XALPHAUSDT".into(),
+                short: false,
             },
             reply,
         },

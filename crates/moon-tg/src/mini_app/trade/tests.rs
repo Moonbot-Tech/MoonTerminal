@@ -94,12 +94,15 @@ fn a_chart_tap_is_the_terminal_order_for_a_known_rule() {
         ManualTrading::manual_order_collateral_size(1, "BTCUSDT", 50.0, 64000.0, linear, || {
             Some(1.0)
         });
-    assert_eq!(size, Some(50.0));
+    assert_eq!(size, Ok(50.0));
     assert_eq!(
         ManualTrading::manual_order_collateral_size(1, "BTCUSDT", 4.99, 64000.0, linear, || {
             Some(1.0)
         }),
-        None,
+        Err(moon_app::manual_trading::ManualOrderRefusal::BelowMinimum {
+            usd: 4.99,
+            minimum: 5.0
+        }),
         "below the minimum is refused, not rounded up to $5"
     );
     // Coin-margined contracts: the size is the coin, usd / price.
@@ -116,7 +119,7 @@ fn a_chart_tap_is_the_terminal_order_for_a_known_rule() {
             inverse,
             || { None }
         ),
-        Some(0.02)
+        Ok(0.02)
     );
 
     // A resting long at 64000 (the ask is above it, so it fills at its own price), take 1.5 %,
@@ -303,6 +306,14 @@ fn chart_trade_live_over_a_synthetic_core() {
     let early = trade(&mut host, 7, "tap-early-1", order(TradeSideDto::Long, 50.0))
         .expect("owner may trade");
     assert_eq!(early.error, Some(CommandErrorDto::Offline));
+    assert_eq!(
+        control::cancel_order(&mut host, 7, 1, 5, "BuySet"),
+        Err(control::Refusal::Offline)
+    );
+    assert_eq!(
+        control::panic_market(&mut host, 7, 1, "BTCUSDT", true),
+        Err(control::Refusal::Offline)
+    );
     assert_eq!(mini_cores(&host, 7).unwrap().cores[0].pending_buys, None);
 
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -383,13 +394,6 @@ fn chart_trade_live_over_a_synthetic_core() {
             },
         ),
         (
-            "tap-join-01",
-            ChartTradeDto::Join {
-                core: 1,
-                market: "BTCUSDT".into(),
-            },
-        ),
-        (
             "tap-split-1",
             ChartTradeDto::Split {
                 core: 1,
@@ -401,8 +405,22 @@ fn chart_trade_live_over_a_synthetic_core() {
         assert!(result.ok, "{intent}: {result:?}");
     }
 
+    // The fixture has no single side with a pair of joinable exits.
+    let join = trade(
+        &mut host,
+        7,
+        "tap-join-01",
+        ChartTradeDto::Join {
+            core: 1,
+            market: "BTCUSDT".into(),
+            short: false,
+        },
+    )
+    .expect("owner may trade");
+    assert_eq!(join.refusal, Some(TradeRefusalDto::NoSuchLine));
+
     // One own order: a filled one's entry is history, its exit moves.
-    let (uid, phase, filled, stop) = {
+    let (uid, phase, filled, stop, market) = {
         let core = host.session.store().core(1).expect("core");
         let row = core
             .orders
@@ -414,9 +432,18 @@ fn chart_trade_live_over_a_synthetic_core() {
             row.status.clone(),
             row.filled,
             row.stop_loss.is_some(),
+            row.market.clone(),
         )
     };
     println!("[live] order uid={uid} filled={filled} stop={stop}");
+    assert_eq!(
+        control::panic_market(&mut host, 7, 1, &market, false),
+        Ok(false)
+    );
+    assert_eq!(
+        control::panic_market(&mut host, 8, 1, &market, true),
+        Err(control::Refusal::NotOwner)
+    );
     let mv = |line| ChartTradeDto::Move {
         core: 1,
         uid,
@@ -524,6 +551,7 @@ fn chart_trade_live_over_a_synthetic_core() {
         ChartTradeDto::Join {
             core: 1,
             market: "BTCUSDT".into(),
+            short: false,
         },
     )
     .expect("owner");
@@ -540,6 +568,34 @@ fn chart_trade_live_over_a_synthetic_core() {
         (read.state, read.result),
         (moon_core::telegram::web::dto::IntentStateDto::Absent, None)
     );
+    // A lone short exit is the position the phone shows. Its Join must not
+    // merge the two long exits. An unfilled short entry instead leaves the long visible.
+    let mut rows = vec![crate::mini_app::tests::resting_order(99.0, 101.0); 3];
+    for (i, row) in rows.iter_mut().enumerate() {
+        row.market = "BTCUSDT".into();
+        row.uid = 41 + i as u64;
+        row.filled = true;
+        row.status = "SellSet".into();
+    }
+    rows[0].is_short = true;
+    host.session.store_mut().core_mut(1).unwrap().orders = rows;
+    let join = |short| ChartTradeDto::Join {
+        core: 1,
+        market: "BTCUSDT".into(),
+        short,
+    };
+    assert_eq!(position(&host, 1, "BTCUSDT").unwrap().side, "short");
+    let refused = trade(&mut host, 7, "shown-short", join(true)).unwrap();
+    assert_eq!(refused.refusal, Some(TradeRefusalDto::NoSuchLine));
+    let entry = &mut host.session.store_mut().core_mut(1).unwrap().orders[0];
+    entry.status = "BuySet".into();
+    entry.filled = false;
+    assert_eq!(position(&host, 1, "BTCUSDT").unwrap().side, "long");
+    let stale = trade(&mut host, 7, "stale-short", join(true)).unwrap();
+    assert_eq!(stale.refusal, Some(TradeRefusalDto::NoSuchLine));
+    let sent = trade(&mut host, 7, "shown-long", join(false)).unwrap();
+    assert!(sent.ok && sent.refusal.is_none());
+
     if let Some(hit) = found.markets.first() {
         let market = super::mini_chart_market(&host, 7, 1, &hit.market);
         println!("[live] market {} -> {market:?}", hit.market);

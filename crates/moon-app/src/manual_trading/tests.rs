@@ -47,7 +47,7 @@ fn manual_quote_guard_runs_before_any_terms_are_resolved() {
     assert!(sizing.contains(".filter(|data| !data.core_config_stale)"));
     assert!(sizing.contains(".map(|config| config.special.auto_margin_borrow)"));
     let guard = sizing.find("if manual_quote_mismatch(").unwrap();
-    let resolve = sizing.find("Ok(self.resolve_manual_order_terms(").unwrap();
+    let resolve = sizing.find("self.resolve_manual_order_terms(").unwrap();
     assert!(
         guard < resolve,
         "guard must precede sizing and strategy resolution"
@@ -788,7 +788,7 @@ fn panic_reconciliation_repaints_from_the_slow_tick() {
 
 /// A retained order row as the live feed builds one: a long limit buy resting on the exchange —
 /// `pending` is false because moonproto clears the buy condition once the order is placed.
-fn resting_buy(uid: u64, market: &str) -> OrderRow {
+pub(super) fn resting_buy(uid: u64, market: &str) -> OrderRow {
     OrderRow {
         market: market.into(),
         market_display: market.into(),
@@ -801,7 +801,7 @@ fn resting_buy(uid: u64, market: &str) -> OrderRow {
         ts_on: false,
         vstop_on: false,
         sl_fixed: false,
-        ts_fixed: false,
+        ts_fixed_pct: None,
         vstop_fixed: false,
         vstop_level: 0.0,
         vstop_vol: 0.0,
@@ -1081,4 +1081,111 @@ fn the_core_prices_the_sell_only_where_it_matches_the_screen() {
         false,
         true
     ));
+}
+
+/// A delayed click cannot claim an order already present at submission, nor can a
+/// discarded sibling remove its receipt.
+#[test]
+fn stops_wait_for_their_own_dispatch_and_exclude_intervening_orders() {
+    use super::types::{PendingStop, StopIntent};
+    use std::sync::mpsc::{TryRecvError, sync_channel};
+    let pending = || {
+        let (arm, dispatch) = sync_channel(1);
+        (
+            arm,
+            PendingStop {
+                dispatch,
+                before_uids: [7].into_iter().collect(),
+                incarnation: Some(1),
+                entry: None,
+                short: false,
+                intent: StopIntent::Carry(95.0),
+                at: None,
+            },
+        )
+    };
+    let (first, mut lost) = pending();
+    let (second, mut kept) = pending();
+    drop(first);
+    assert_eq!(lost.submitted(), Err(TryRecvError::Disconnected));
+    assert_eq!(kept.submitted(), Err(TryRecvError::Empty));
+    let sent = Instant::now();
+    second.send((sent, vec![8])).unwrap();
+    drop(second);
+    assert_eq!(kept.submitted(), Ok(sent));
+    assert_eq!(kept.before_uids, [7, 8].into_iter().collect());
+    assert_eq!(kept.submitted(), Ok(sent));
+}
+
+/// An opposing entry and snapshot order never select the exit side.
+#[test]
+fn join_needs_one_side_with_a_pair() {
+    use super::selectors::join_side;
+    let exit = |uid, short| OrderRow {
+        is_short: short,
+        status: "SellSet".into(),
+        ..resting_buy(uid, "BTCUSDT")
+    };
+    let mut rows = vec![
+        OrderRow {
+            is_short: true,
+            ..resting_buy(1, "BTCUSDT")
+        },
+        exit(2, false),
+    ];
+    let side = |rows: &[OrderRow]| join_side(rows, "BTCUSDT");
+    assert_eq!(side(&rows), None);
+    rows.push(exit(3, false));
+    for _ in 0..2 {
+        assert_eq!(side(&rows), Some(false));
+        rows.reverse();
+    }
+    rows.push(exit(4, true));
+    assert_eq!(side(&rows), Some(false));
+    rows.push(exit(5, true));
+    assert_eq!(side(&rows), None);
+    rows[1].emulator = true;
+    assert_eq!(side(&rows), Some(true));
+    rows[1].emulator = false;
+    rows[1].job_is_done = true;
+    assert_eq!(side(&rows), Some(true));
+    rows[3].immune_for_clicks = true;
+    assert_eq!(side(&rows), None);
+}
+
+/// The order may switch to its hook, round to a tick or cross the spread before its first publication.
+#[test]
+fn a_visible_stop_follows_its_limit_and_strategy() {
+    use super::types::StopEntry;
+    use moon_core::session::order_lines::OrderLineStore;
+    let buy = |uid, price| OrderRow {
+        buy_price: price,
+        strat_id: 7,
+        ..resting_buy(uid, "BTCUSDT")
+    };
+    let click = |price| StopEntry {
+        price,
+        tick: 0.01,
+        marketable: false,
+        strategy: 7,
+        hook: Some(11),
+    };
+    let matches = |entry: &StopEntry, row: &OrderRow| {
+        let mut lines = OrderLineStore::default();
+        lines.update(std::slice::from_ref(row), 0);
+        lines.iter_market("BTCUSDT").any(|o| entry.matches(o))
+    };
+    let mut other = buy(3, 90.01);
+    assert!(!matches(&click(90.0), &other));
+    other.strat_id = 8;
+    assert!(!matches(&click(90.008), &other));
+    other.strat_id = 11;
+    assert!(matches(&click(90.008), &other));
+    let crossing = StopEntry {
+        marketable: true,
+        ..click(100.0)
+    };
+    assert!(!matches(&crossing, &other));
+    other.fill_pct = 100.0;
+    assert!(matches(&crossing, &other));
 }

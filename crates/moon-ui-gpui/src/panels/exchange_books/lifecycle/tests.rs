@@ -31,21 +31,25 @@ fn placed(at_ms: u64) -> OrderStatus {
     }
 }
 
-/// A repeat must not replace the row, the initial UID set or the deadline.
+/// A repeat click has its own price, known orders and deadline even if the first has no reply.
 #[test]
-fn repeat_click_keeps_the_original_placement() {
+fn a_repeat_click_starts_new_feedback() {
     let mut status = OrderStatus::Idle;
-    assert!(status.begin(123, LIMIT, 500, [7, 8]));
-    assert!(status.is_locked());
-    assert!(!status.begin(456, LIMIT, 1_000, []));
-    status.observe(35_499, [candidate(8)]);
-    assert_eq!(status.placing_price(), Some(123));
-    status.observe(35_500, [candidate(7), candidate(8)]);
-    assert_eq!(status, OrderStatus::NotPlaced { at_ms: 35_500 });
-    assert!(!status.is_locked());
-    status.observe(65_499, [candidate(9)]);
-    assert_eq!(status, OrderStatus::NotPlaced { at_ms: 35_500 });
-    status.observe(65_500, []);
+    status.begin(123, LIMIT, 500, [7]);
+    status.begin(
+        456,
+        SentOrder {
+            price: 4.56,
+            ..LIMIT
+        },
+        1_000,
+        [7, 8],
+    );
+    status.observe(35_500, [candidate(9)]);
+    assert_eq!(status.placing_price(), Some(456));
+    status.observe(36_000, [candidate(7), candidate(8)]);
+    assert_eq!(status, OrderStatus::NotPlaced { at_ms: 36_000 });
+    status.tick(66_000);
     assert_eq!(status, OrderStatus::Idle);
 }
 
@@ -70,11 +74,11 @@ fn deadline_is_inclusive_for_new_orders() {
     status.begin(123, LIMIT, 0, []);
     status.observe(35_000, [candidate(1)]);
     assert_eq!(status, placed(35_000));
-    assert!(status.begin(456, LIMIT, 36_000, [1]));
+    status.begin(456, LIMIT, 36_000, [1]);
     assert_eq!(status.placing_price(), Some(456));
     status.observe(71_001, [candidate(1), candidate(2)]);
     assert_eq!(status, OrderStatus::NotPlaced { at_ms: 71_001 });
-    assert!(status.begin(789, LIMIT, 72_000, [1, 2]));
+    status.begin(789, LIMIT, 72_000, [1, 2]);
 }
 
 /// A coin change must prevent unrelated orders from confirming the old placement.
@@ -233,7 +237,6 @@ fn ambiguous_matches_lock_until_unique_or_timeout() {
     };
     status.observe(100, [trigger(1), trigger(2)]);
     assert!(status.is_locked());
-    assert!(!status.begin(51, sent, 200, []));
     let mut stuck = status.clone();
     stuck.observe(34_999, [trigger(1), trigger(2), trigger(3)]);
     assert!(stuck.is_locked());

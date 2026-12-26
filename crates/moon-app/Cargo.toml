@@ -15,6 +15,7 @@ moon-core-settings = { path = "../moon-core-settings" }
 log = "0.4"
 
 [dev-dependencies]
+moon-core = { path = "../moon-core", default-features = false, features = ["test-support"] }
 # `tests/boundary.rs` reads this manifest as TOML (already in the lock through moon-core).
 toml = "0.8"
 

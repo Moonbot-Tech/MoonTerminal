@@ -12,7 +12,7 @@ use moonproto::MoonClient;
 
 use super::convert::{apply_client_settings_edit, client_settings_from_proto};
 use crate::config::{GroupExitSettings, TakeProfitMode};
-use crate::feed::{ClientSettingsEdit, trade};
+use crate::feed::{ClientSettingsEdit, FeedTx, trade};
 
 /// What the queued order becomes on the wire, and what its price MEANS.
 ///
@@ -32,6 +32,8 @@ pub(super) enum ManualOrderKind {
 /// One manual order waiting behind its group-settings generation.
 #[derive(Clone, Debug)]
 pub(super) struct ManualOrder {
+    /// Released only after this click passes the settings barrier and reaches the trading client.
+    pub arm: Option<crate::feed::StopArm>,
     /// Target market on the selected core.
     pub market: String,
     /// Position side.
@@ -218,51 +220,28 @@ impl ClientSettingsSequence {
         self.attempts = 0;
     }
 
-    /// Drop every order and mutation whose confirmation path ended with the lost connection.
-    ///
-    /// Called for an in-loop reconnect as well as a new run. Keeping either kind of work would let a
-    /// stale price or a settings generation built from the old snapshot reach the replacement link.
-    pub(in crate::feed) fn drop_lost_connection(&mut self, server_id: u64) {
-        let orders = self
-            .queue
-            .iter()
-            .filter(|op| matches!(op, SequenceOp::Order(_)))
-            .count();
-        if orders > 0 {
-            log::warn!(
-                "core {} lost its connection: dropping {orders} queued manual order(s)",
-                crate::feed::core_label(server_id),
-            );
+    /// A reconnect or process restart ends the confirmation path for every queued order.
+    /// Dropping an order also disconnects its stop receipt without affecting later clicks.
+    pub(in crate::feed) fn drop_lost_connection(&mut self, server_id: u64, tx: &FeedTx) {
+        for op in self.queue.drain(..) {
+            if let SequenceOp::Order(order) = op {
+                log::warn!(
+                    "core {} lost connection before placing {}",
+                    crate::feed::core_label(server_id),
+                    order.market
+                );
+                super::service::command_failed(
+                    tx,
+                    super::service::entry_key(
+                        order.short,
+                        matches!(order.kind, ManualOrderKind::Pending),
+                    ),
+                    order.market,
+                    "dropped: the core is not connected".into(),
+                );
+            }
         }
         self.prepare_reconnect();
-    }
-
-    /// Drop everything queued for a core process that is going away.
-    ///
-    /// The mirror of the rule the shared-config sequence states beside it: a queued packet
-    /// describes the instance it was built against. A queued ORDER describes more than that — a
-    /// price the trader read off the chart moments ago — so letting it survive onto a REPLACEMENT
-    /// MoonBot would place a live order at a price that belongs to a process no longer running.
-    pub(in crate::feed) fn forget_queue(&mut self, server_id: u64) {
-        // Said out loud, like the other abandonment path: a click that produces nothing is exactly
-        // the silence this queue exists to break, and only the count separates "the core replaced
-        // itself between two clicks" from "the terminal lost them".
-        let orders = self
-            .queue
-            .iter()
-            .filter(|op| matches!(op, SequenceOp::Order(_)))
-            .count();
-        if orders > 0 {
-            log::warn!(
-                "core {} restarted: dropping {orders} manual order(s) queued for the process that went away",
-                crate::feed::core_label(server_id),
-            );
-        }
-        self.queue.clear();
-        self.prepare_reconnect();
-        // Nothing is left to spend the budget on, and the next order queued for the REPLACEMENT
-        // process must start with a full one.
-        self.attempts = 0;
     }
 
     /// Queue a targeted ClientSettings edit without dropping it when no snapshot exists yet.
@@ -369,17 +348,17 @@ impl ClientSettingsSequence {
     ///
     /// Returns whether at least one order was submitted so the caller may publish a best-effort
     /// order snapshot immediately.
-    pub(super) fn drive(&mut self, client: &MoonClient, server_id: u64) -> bool {
-        let Some(settings) = client
-            .snapshot()
-            .and_then(|snapshot| snapshot.settings().client_settings.clone())
-        else {
+    pub(super) fn drive(&mut self, client: &MoonClient, server_id: u64, tx: &FeedTx) -> bool {
+        let Some(snapshot) = client.snapshot() else {
+            return false;
+        };
+        let Some(settings) = snapshot.settings().client_settings.as_ref() else {
             return false;
         };
 
         let mut order_submitted = false;
         loop {
-            match self.next_action(&settings, server_id) {
+            match self.next_action(settings, server_id) {
                 SequenceAction::Idle => return order_submitted,
                 SequenceAction::Send {
                     settings: next,
@@ -404,11 +383,16 @@ impl ClientSettingsSequence {
                     return order_submitted;
                 }
                 SequenceAction::Place(order) => {
-                    match order.kind {
+                    // Exclude orders that appeared while this click waited for settings.
+                    let known = order
+                        .arm
+                        .as_ref()
+                        .map(|_| trade::market_uids(&snapshot, &order.market));
+                    let result = match order.kind {
                         ManualOrderKind::Immediate { planned_sell } => trade::place_order(
                             client,
                             server_id,
-                            order.market,
+                            &order.market,
                             order.short,
                             order.price,
                             order.size,
@@ -422,15 +406,31 @@ impl ClientSettingsSequence {
                         ManualOrderKind::Pending => trade::place_pending_order(
                             client,
                             server_id,
-                            order.market,
+                            &order.market,
                             order.short,
                             order.price,
                             order.size,
                             order.strategy_id,
                             order.exit.use_stop_market,
                         ),
+                    };
+                    match result {
+                        Ok(()) => {
+                            if let Some((arm, known)) = order.arm.zip(known) {
+                                let _ = arm.try_send((std::time::Instant::now(), known));
+                            }
+                            order_submitted = true;
+                        }
+                        Err(error) => super::service::command_failed(
+                            tx,
+                            super::service::entry_key(
+                                order.short,
+                                matches!(order.kind, ManualOrderKind::Pending),
+                            ),
+                            order.market,
+                            error,
+                        ),
                     }
-                    order_submitted = true;
                 }
             }
         }

@@ -446,6 +446,9 @@ fn flag_toggle_cell(
         .text_color(rgb(tone.color(p)))
         .font_weight(FontWeight::MEDIUM)
         .child(label)
+        .when_some(e.row.ts_fixed_pct.filter(|_| on && kind == OrderStopKind::Trailing), |cell, pct| {
+            cell.tooltip(crate::panels::common::text_tooltip_value(format!("TS {pct}%")))
+        })
         .on_click(move |_, _window, app| {
             log::info!(
                 "orders UI click toggle stop core={} uid={uid} kind={kind:?} on={on} -> {}",

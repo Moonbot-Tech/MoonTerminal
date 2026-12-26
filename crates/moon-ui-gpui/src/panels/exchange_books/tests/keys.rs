@@ -67,7 +67,7 @@ impl Bench {
         });
         BookOrderSent {
             placed: true,
-            quote_refusal: None,
+            refusal: None,
         }
     }
 }
@@ -249,7 +249,7 @@ impl Stand {
         self.orders.take()
     }
 
-    /// Forget the order in flight, which would lock the column for the next press.
+    /// Start the next case with no status or click history.
     fn settle(&mut self) {
         let panel = self.panel.upgrade().expect("panel");
         self.visual.update(|_, cx| {
@@ -364,10 +364,11 @@ fn a_key_over_a_row_places_the_order_of_a_click_there() {
                             };
                             assert_eq!(orders, [expected], "{row}");
                             assert_eq!(said, Vec::<String>::new(), "{row}");
-                            // The result shows in the column, which takes no second order.
+                            // Neither a repeated key nor a mouse click waits for an order update.
                             draw(&mut stand.visual);
-                            stand.refuses(row, "Placing");
-                            stand.settle();
+                            let (again, said) = stand.press(short);
+                            assert_eq!(again, orders, "{row}");
+                            assert!(said.is_empty(), "{row}");
                             assert_eq!(stand.click(short, at), orders, "{row}");
                             stand.settle();
                         }

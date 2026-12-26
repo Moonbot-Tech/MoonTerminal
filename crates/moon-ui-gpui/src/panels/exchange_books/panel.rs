@@ -8,7 +8,7 @@ use moon_ui::{DockArea, DockEvent, Panel, PanelEvent, PanelState};
 use super::ExchangeBooksPanel;
 use super::access::CoreAccess;
 use super::adapter::{BookFeed, Feedback, RowBinding, known_uids};
-use super::lifecycle::{OrderStatus, SentOrder};
+use super::lifecycle::SentOrder;
 use super::{
     header::{self, Header},
     view,
@@ -355,12 +355,7 @@ impl ExchangeBooksPanel {
         let current_band = self.current_band(cx);
         let backend = self.backend.upgrade()?;
         let sent = backend.update(cx, |b, bcx| {
-            if !crate::workspace::should_persist_normal_dock(b.workspace_mode(&self.group))
-                || self
-                    .status
-                    .get(&target.venue)
-                    .is_some_and(OrderStatus::is_locked)
-            {
+            if !crate::workspace::should_persist_normal_dock(b.workspace_mode(&self.group)) {
                 return None;
             }
             let intent = intent(self, b)?;
@@ -381,7 +376,7 @@ impl ExchangeBooksPanel {
                 self.last_press = None;
                 return Some(BookOrderSent {
                     placed: false,
-                    quote_refusal: Some(rust_i18n::t!("exchange_books.price_moved").to_string()),
+                    refusal: Some(rust_i18n::t!("exchange_books.price_moved").to_string()),
                 });
             }
             let core = target.core;
@@ -397,12 +392,12 @@ impl ExchangeBooksPanel {
                             crate::hotkeys::market_entry(b, bcx, Some(target), Some(group), side)
                         },
                     ) else {
-                        // Market entry already displays its own refusal. Do not start a lock.
+                        // Market entry already displays its own refusal.
                         return Some(BookOrderSent::default());
                     };
                     let sent = BookOrderSent {
                         placed: true,
-                        quote_refusal: None,
+                        refusal: None,
                     };
                     (short, false, price, sent)
                 }
@@ -436,7 +431,7 @@ impl ExchangeBooksPanel {
             }
             Some(sent)
         })?;
-        if let Some(reason) = sent.quote_refusal.clone() {
+        if let Some(reason) = sent.refusal.clone() {
             crate::hotkeys::warn_in_active_window(cx, reason);
         }
         if sent.placed {

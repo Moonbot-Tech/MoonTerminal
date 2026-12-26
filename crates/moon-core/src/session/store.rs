@@ -369,7 +369,7 @@ pub struct CoreData {
     pub log: VecDeque<LogLine>,
     /// Raw server-log lines capped at 512.
     ///
-    /// The only reader is FireTest through [`Self::raw_server_log_snapshot`]. The formatted
+    /// Diagnostic consumers use [`Self::raw_server_log_since`]. The formatted
     /// [`Self::log`] stays the UI ring at [`MAX_LOG`].
     pub server_log_raw: VecDeque<crate::feed::CoreLogLine>,
     /// Latest typed core resource telemetry from protocol-v4 `Event::KernelHealth`.
@@ -1106,12 +1106,6 @@ impl CoreData {
                 "timed out".to_string(),
             );
         }
-    }
-
-    /// Return the latest raw server-log lines from oldest to newest for diagnostic measurements.
-    pub fn raw_server_log_snapshot(&self, max: usize) -> Vec<crate::feed::CoreLogLine> {
-        let start = self.server_log_raw.len().saturating_sub(max);
-        self.server_log_raw.iter().skip(start).cloned().collect()
     }
 
     /// Read raw diagnostic lines by the same absolute cursor as formatted logs, reporting gaps.
@@ -1880,6 +1874,11 @@ impl CoreData {
             FeedMsg::RunStateForgotten | FeedMsg::CoreProcessRestarted => {
                 if matches!(msg, FeedMsg::CoreProcessRestarted) {
                     self.operation_incarnation = NEXT_INCARNATION.fetch_add(1, Ordering::Relaxed);
+                    self.assets = Default::default();
+                    self.assets_stale = true;
+                    self.assets_rev = self.assets_rev.wrapping_add(1);
+                    self.transfer_assets = Default::default();
+                    self.transfer_rev = self.transfer_rev.wrapping_add(1);
                 }
                 self.strategy_runtime_origin = None;
                 self.strategy_snapshot_origin = None;
@@ -2180,8 +2179,21 @@ impl CoreData {
                 self.stop_moves_failed = self.stop_moves_failed.wrapping_add(stops);
                 // A periodic request's answers are not news to toast; what they brought is
                 // already in the state they refreshed.
-                self.engine_actions
-                    .extend(results.into_iter().filter(|r| !r.kind.is_silent()));
+                for result in results.into_iter().filter(|r| !r.kind.is_silent()) {
+                    // A bulk entry cancellation fans out by market. Keep all destinations in
+                    // one notification per refusal without coalescing unrelated account replies.
+                    if let EngineActionKind::CancelMarketBuys { markets } = &result.kind {
+                        if let Some(previous) = self.engine_actions.iter_mut().find_map(|r| match &mut r.kind {
+                            EngineActionKind::CancelMarketBuys { markets } if r.error_msg == result.error_msg => Some(markets),
+                            _ => None,
+                        }) {
+                            previous.push_str(", ");
+                            previous.push_str(markets);
+                            continue;
+                        }
+                    }
+                    self.engine_actions.push_back(result);
+                }
                 while self.engine_actions.len() > MAX_ENGINE_ACTIONS {
                     self.engine_actions.pop_front();
                 }

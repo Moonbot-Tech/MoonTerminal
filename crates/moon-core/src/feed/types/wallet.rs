@@ -118,18 +118,15 @@ pub struct AssetRow {
     /// Whether this row's coin is the account quote currency, such as USDT for a USDT bot. Its
     /// balance is cash rather than a purchased coin, so the UI hides the row from the assets table.
     pub is_quote_asset: bool,
-    /// Futures mark price; `0` means unavailable.
-    pub mark_price: f64,
-    /// Position size in COINS, signed: `pos_size`, or the net of the hedge legs. An inverse
+    /// Position size in COINS, signed: net size, or the larger hedge leg. An inverse
     /// (coin-margined) market reports contracts; the feed converts them at [`Self::price`] (the
     /// mark while no last price exists), so `pos_size × price` is the position's value — on an
     /// inverse market its USD notional `contracts × contract`, up to rounding. `NaN` when an
     /// inverse position has no price to convert at.
     pub pos_size: f64,
-    /// Position price from `pos_price`.
-    pub pos_price: f64,
-    /// Position liquidation price from `liq_price`; `0` means unavailable.
-    pub liq_price: f64,
+    /// Both open legs in coins when the market holds a hedge. A whole-position close
+    /// addresses both even though the table has room for a single signed size.
+    pub hedge: Option<(f64, f64)>,
     /// Market leverage for this core from `Market.leverage_x`. This per-core account field appears
     /// in the toolbar because Lev depends on both the core and coin; `0` means unknown.
     pub leverage: i32,
@@ -289,6 +286,11 @@ pub struct TransferAssetsSnapshot {
 impl TransferAssetsSnapshot {
     /// Return the assets for the selected wallet tree branch.
     pub fn wallet(&self, kind: WalletKind) -> &[TransferAssetRow] {
+        // A restarted core can retain lists from the previous account until
+        // each wallet answers. Another wallet's reply does not validate this one.
+        if self.arrived_at(kind).is_none() {
+            return &[];
+        }
         match kind {
             WalletKind::Spot => &self.spot,
             WalletKind::Futures => &self.futures,

@@ -3,3 +3,12 @@
 _version: 1
 errors.manual_order_quote: "%{core} giao dịch bằng %{account}; %{market} được định giá bằng %{quote}. Lệnh chưa được gửi."
 errors.manual_order_compact_missing: "%{core} là core Compact và chưa tải %{market}: core chỉ giữ các coin trong danh sách trắng của các chiến lược đã chọn. Lệnh chưa được gửi."
+errors.order_scope: "Cửa sổ này không thể giao dịch %{market} trên lõi đã chọn."
+errors.order_core: "Chưa gửi lệnh %{market}. Lõi không khả dụng."
+errors.order_size: "Chưa gửi lệnh %{market}. Nhập số lượng lớn hơn 0."
+errors.order_rules: "Chưa gửi lệnh %{market}. Chưa có quy tắc khối lượng của thị trường."
+errors.order_rate: "Chưa gửi lệnh %{market}. Thiếu tỷ giá quy đổi USD."
+errors.order_minimum: "Chưa gửi lệnh %{market}. %{usd} USD thấp hơn mức tối thiểu %{minimum} USD."
+errors.order_strategy: "Chưa gửi lệnh %{market}. Chiến lược thủ công %{name} không khả dụng."
+errors.join_side: "%{market}: cần hai lệnh bán phù hợp ở đúng một phía để gộp."
+errors.check_stops: "Kiểm tra dừng lỗ trên %{core} · %{market}. Thiết bị không xác định được lệnh cần đặt dừng lỗ."

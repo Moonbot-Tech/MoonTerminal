@@ -14,8 +14,7 @@
 //! An unknown future ordinal resolves to `None` here rather than to a neighbour's answer: callers
 //! fall back to the core's reported name for a caption and simply draw no logo — a new exchange
 //! must look unbranded, never like the wrong brand. Where an answer is unavoidable, the caller
-//! states its own default rather than the directory guessing one; `session::orderbook_kind_for_
-//! exchange` picks the futures book, which is also moonproto's default.
+//! states its own default rather than the directory guessing one.
 
 use crate::account::{AccountIdentity, AccountKey};
 use crate::feed::ExchangeId;

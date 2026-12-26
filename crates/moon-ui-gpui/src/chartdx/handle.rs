@@ -9,6 +9,7 @@ pub struct ChartDataHandle {
 
 #[derive(Clone, Copy, Debug)]
 pub struct OrderRenderProbe {
+    pub has_order: bool,
     pub order_lines_rev: u64,
     pub order_lines_sync_ms: f64,
     pub gpu_rev: u64,
@@ -230,19 +231,25 @@ impl ChartDataHandle {
         true
     }
 
+    /// The cancellation diagnostic measures the active pane of a visible live chart.
     pub fn order_render_probe(
         &self,
         core: CoreId,
         market: &str,
+        uid: u64,
     ) -> Option<crate::chartdx::OrderRenderProbe> {
         let inner = self.inner.upgrade()?;
-        let render = inner.borrow().render.clone();
-        render
+        let data = inner.borrow();
+        if !data.scene_visible || data.historical {
+            return None;
+        }
+        data.render
             .borrow()
             .panes
             .iter()
-            .find(|pane| pane.core == Some(core) && pane.market == market)
+            .find(|pane| pane.active && pane.core == Some(core) && pane.market == market)
             .map(|pane| OrderRenderProbe {
+                has_order: pane.order_labels.iter().any(|label| label.uid == uid),
                 order_lines_rev: pane.last_order_lines_rev,
                 order_lines_sync_ms: pane.last_order_lines_sync_ms,
                 gpu_rev: pane.last_order_gpu_rev,
