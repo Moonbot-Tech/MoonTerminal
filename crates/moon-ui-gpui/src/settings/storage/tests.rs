@@ -825,3 +825,16 @@ fn storage_number_fields_show_their_digits(cx: &mut gpui::TestAppContext) {
         }
     }
 }
+
+#[test]
+fn lower_bounds_belong_to_the_numbers() {
+    let mut count = TapeCount {
+        with_tape: 41,
+        long: 9,
+        incomplete_markets: 1,
+    };
+    let text = super::tape_facts(&count);
+    assert!(text.contains("≥ 41") && text.contains("≥ 9"), "{text}");
+    count.incomplete_markets = 0;
+    assert_eq!(text.replace("≥ ", ""), super::tape_facts(&count));
+}

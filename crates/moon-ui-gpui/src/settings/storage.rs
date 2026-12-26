@@ -769,6 +769,23 @@ fn plural(base: &str, n: i64) -> String {
     t!(key.as_str(), n = n).to_string()
 }
 
+/// Bind the lower-bound sign to each number inside its translated phrase.
+fn tape_facts(count: &TapeCount) -> String {
+    let number = |n: usize| {
+        if count.incomplete_markets > 0 {
+            t!("storage.facts.lower_bound", value = n).to_string()
+        } else {
+            n.to_string()
+        }
+    };
+    let key = crate::display_text::plural_key("storage.facts.trades", count.with_tape as u64);
+    format!(
+        "{} · {}",
+        t!(key.as_str(), n = number(count.with_tape)),
+        t!("storage.facts.trades_long", n = number(count.long))
+    )
+}
+
 /// The four database rows: name, figures, size.
 fn db_rows(info: &StorageInfo, width: f32, cx: &App) -> AnyElement {
     let counting = || t!("storage.counting").to_string();
@@ -787,27 +804,7 @@ fn db_rows(info: &StorageInfo, width: f32, cx: &App) -> AnyElement {
         Some(Err(_)) | None => "—".to_string(),
     };
     let trades = match &info.tape {
-        Some(Ok(c)) => format!(
-            "{} \u{b7} {}",
-            if c.incomplete_markets > 0 {
-                t!(
-                    "storage.facts.lower_bound",
-                    value = plural("storage.facts.trades", c.with_tape as i64)
-                )
-                .to_string()
-            } else {
-                plural("storage.facts.trades", c.with_tape as i64)
-            },
-            if c.incomplete_markets > 0 {
-                t!(
-                    "storage.facts.lower_bound",
-                    value = t!("storage.facts.trades_long", n = c.long)
-                )
-                .to_string()
-            } else {
-                t!("storage.facts.trades_long", n = c.long).to_string()
-            }
-        ),
+        Some(Ok(c)) => tape_facts(c),
         Some(Err(_)) => "—".to_string(),
         None => counting(),
     };
