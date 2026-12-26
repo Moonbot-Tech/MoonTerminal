@@ -14,7 +14,7 @@ use super::presentation::{
     LoadLevel, api_expiry_level, api_expiry_text, api_expiry_tooltip, api_quota_level,
     api_quota_text, build_parts, card_attention_color, connection_presentation, cpu_level,
     free_mem_level, lat_level, level_color, memory_u16, percent, ping, ping_cell_level,
-    status_level, update_badge, update_tooltip, version_behind_tooltip, version_color,
+    update_badge, update_tooltip, version_behind_tooltip, version_color,
 };
 use super::startup::{
     startup_cell, startup_cell_text, startup_facts, startup_level, startup_tooltip,
@@ -1074,7 +1074,7 @@ pub(super) fn cell_text_for(row: &CoreStatusRow, key: &str) -> String {
 /// Critical is the alarm level. Connecting and a ready core that still holds a fault are not
 /// offline: the first is in progress, the second is healthy.
 fn is_offline(row: &CoreStatusRow) -> bool {
-    matches!(status_level(&row.status), LoadLevel::Critical)
+    matches!(row.link_level(), LoadLevel::Critical)
 }
 
 /// Columns whose text is a number or a metric phrase that goes stale when the core drops.
@@ -1255,7 +1255,7 @@ fn cpu_bar_cell(
 /// would leave a healthy dot looking uncolored, so that one case uses the palette green. Warning
 /// and critical use [`level_color`].
 fn status_dot(r: &CoreStatusRow, p: MoonPalette) -> Div {
-    let level = status_level(&r.status);
+    let level = r.link_level();
     let color = if matches!(level, LoadLevel::Normal) {
         p.green
     } else {
@@ -1394,7 +1394,7 @@ fn problem_reason(r: &CoreStatusRow, diag: Option<&Diagnosis>) -> Option<(String
             LoadLevel::Warning,
         ));
     }
-    let level = status_level(&r.status);
+    let level = r.link_level();
     if matches!(level, LoadLevel::Normal) {
         return None;
     }

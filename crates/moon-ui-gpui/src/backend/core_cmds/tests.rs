@@ -321,6 +321,31 @@ fn stale_worker_event_is_rejected_by_dispatch() {
     assert!(reconnect.is_empty());
 }
 
+#[test]
+fn restart_grace_is_scoped_to_the_current_worker() {
+    let mut state = CoreCmdsState::default();
+    state.workers.insert(7, command_worker("203.0.113.7", 3302));
+    let started = Instant::now();
+    let mut dispatch = |uid, generation, port| {
+        state
+            .apply_event(
+                uid,
+                generation,
+                worker::Event::RestartWindow {
+                    started,
+                    refused: false,
+                },
+                Some(("203.0.113.7".into(), port)),
+                &mut Vec::new(),
+            )
+            .restart
+    };
+    assert_eq!(dispatch(7, 1, 3302), Some((started, false)));
+    assert_eq!(dispatch(8, 1, 3302), None);
+    assert_eq!(dispatch(7, 2, 3302), None);
+    assert_eq!(dispatch(7, 1, 3303), None);
+}
+
 /// A state with one core, its worker, and the day revision it starts from.
 fn day_state() -> (CoreCmdsState, u64) {
     let mut state = CoreCmdsState::default();

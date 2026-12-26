@@ -4,7 +4,74 @@ use super::*;
 use crate::feed::AccountWallet;
 use crate::session::balances::{AccountReading, BalanceFigures, ReportedWallet};
 
+const LOSS_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
+
 impl CoreData {
+    pub(in crate::session) fn expect_market_switch(&mut self) {
+        // A second venue switch can wait for the existing respawn throttle.
+        self.reconnect_grace = Some((
+            std::time::Instant::now()
+                + crate::session::identity_respawn::MIN_RESPAWN_GAP
+                + LOSS_DELAY,
+            None,
+        ));
+    }
+
+    pub(super) fn expect_engine_switch(&mut self, kind: EngineActionKind) {
+        if self.status == ConnStatus::Ready {
+            self.reconnect_grace = Some((
+                std::time::Instant::now() + restart::RESTART_WAIT,
+                Some(kind),
+            ));
+        }
+    }
+
+    pub(in crate::session) fn service_restart(
+        &mut self,
+        started: std::time::Instant,
+        refused: bool,
+    ) {
+        let until = started + restart::RESTART_WAIT;
+        if refused {
+            if self.reconnect_grace == Some((until, None)) {
+                self.reconnect_grace = None;
+            }
+        } else if self.status == ConnStatus::Ready
+            || self.lost_at.is_some_and(|lost| lost >= started)
+        {
+            self.reconnect_grace = Some((until, None));
+        }
+    }
+
+    pub(in crate::session) fn lost_connection(&self, now: std::time::Instant) -> bool {
+        if self.status == ConnStatus::Ready
+            || self
+                .reconnect_grace
+                .as_ref()
+                .is_some_and(|(until, _)| now < *until)
+        {
+            return false;
+        }
+        if let Some(since) = self.lost_at {
+            let elapsed = now.saturating_duration_since(since);
+            return elapsed
+                >= if self.restart.is_some() {
+                    restart::RESTART_WAIT
+                } else {
+                    LOSS_DELAY
+                };
+        }
+        // A locally replaced feed does not start the timer. A failed replacement of a
+        // previously working connection must still be reported.
+        self.conn_epoch > 0
+            && self.restart.is_none()
+            && (self.link_lost
+                || matches!(
+                    self.status,
+                    ConnStatus::Disconnected | ConnStatus::Failed(_)
+                ))
+    }
+
     /// Health counters are observations of this connection. Compact mode is
     /// configuration and remains meaningful while the link is reconnecting.
     pub fn live_sys(&self) -> crate::feed::CoreSysStatus {

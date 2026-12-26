@@ -302,6 +302,12 @@ pub struct CoreData {
     /// the wait instead. Deliberately NOT reset by [`Self::begin_connection_attempt`]: a monotonic
     /// episode counter that resets on a retry is not one.
     pub conn_epoch: u64,
+    /// Monotonic edge of a working connection dropping, retained across retries.
+    lost_at: Option<std::time::Instant>,
+    /// Grace deadline and, for an SDK switch, the request a refusal must match.
+    reconnect_grace: Option<(std::time::Instant, Option<EngineActionKind>)>,
+    /// Sustained link loss, refreshed by the status sampler even without feed events.
+    pub link_lost: bool,
     /// Monotonic count of `FeedMsg::CoreUpdateRejected` this core has reported, wrapping on
     /// overflow.
     ///
@@ -877,6 +883,9 @@ impl CoreData {
             server_version_suffix: None,
             api_key: None,
             conn_epoch: 0,
+            lost_at: None,
+            reconnect_grace: None,
+            link_lost: false,
             update_rejects: 0,
             last_update_refusal: None,
             log_delivery_ignored: false,
@@ -1277,7 +1286,10 @@ impl CoreData {
     /// Returns:
     ///     Nothing; status becomes connecting and Core Status inputs are cleared in place.
     pub(crate) fn begin_connection_attempt(&mut self) {
+        // Replacing the feed is a local action. Preserve any outage that preceded it.
+        let loss = self.lost_at;
         self.apply(FeedMsg::Status(ConnStatus::Connecting));
+        self.lost_at = loss;
         let inputs_changed =
             self.endpoint.take().is_some() || self.sys != crate::feed::CoreSysStatus::default();
         self.sys = crate::feed::CoreSysStatus::default();
@@ -1489,6 +1501,11 @@ impl CoreData {
                 // red verdict beside a healthy core for the rest of the session.
                 if matches!(s, ConnStatus::Ready) {
                     self.fault = None;
+                    self.lost_at = None;
+                    self.link_lost = false;
+                    if self.status != ConnStatus::Ready {
+                        self.reconnect_grace = None;
+                    }
                 }
                 // The reported BUILD describes the connection that reported it. MoonProto
                 // publishes the snapshot behind it only at Ready, so a core that has left Ready has
@@ -1514,6 +1531,10 @@ impl CoreData {
                     // declare an update complete that never started. This is the
                     // highest-blast-radius line in the whole feature.
                     if matches!(self.status, ConnStatus::Ready) {
+                        self.lost_at = Some(std::time::Instant::now());
+                        if self.dex_switch.is_some() {
+                            self.expect_market_switch();
+                        }
                         self.conn_epoch = self.conn_epoch.wrapping_add(1);
                     }
                     self.strategy_runtime_origin = None;
@@ -2169,7 +2190,18 @@ impl CoreData {
                     self.api_quota_rev = self.api_quota_rev.wrapping_add(1);
                 }
             }
+            FeedMsg::ReconnectExpected(kind) => self.expect_engine_switch(kind),
             FeedMsg::EngineActions(results) => {
+                for result in &results {
+                    if result.success && matches!(result.kind, EngineActionKind::ExtremeMemoryMode { .. }) {
+                        self.expect_engine_switch(result.kind.clone());
+                    } else if !result.success
+                        && self.reconnect_grace.as_ref().is_some_and(|(_, action)| action.as_ref() == Some(&result.kind))
+                        && !result.switch_reply_missing()
+                    {
+                        self.reconnect_grace = None;
+                    }
+                }
                 // Counted here, not at the toast drain: the drain names the core by its display
                 // name, while every Report panel must learn which core refused so it can drop
                 // that core's selection and read again.

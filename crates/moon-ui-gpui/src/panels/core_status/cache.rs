@@ -595,6 +595,7 @@ impl CoreStatusView {
                 version_behind: b.session.core_release_offer(id),
                 update: b.session.core_update_phase(id).cloned(),
                 restarting: core.is_some_and(|core| core.restart.is_some()),
+                link_lost: core.is_some_and(|core| core.link_lost),
                 moon_streamer: core.map(|core| core.moon_streamer).unwrap_or_default(),
             });
         }

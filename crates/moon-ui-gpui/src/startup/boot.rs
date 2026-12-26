@@ -1132,6 +1132,9 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     let now_ms_f = moon_chart::paint::now_unix_ms();
                     let now_ms = now_ms_f as i64;
                     let telemetry_tick = b.warn.tick_due(now_ms);
+                    if telemetry_tick && b.session.refresh_link_warnings(Instant::now()) {
+                        b.mark_backend_dirty(cx);
+                    }
                     b.tick_core_warnings(now_ms);
                     if telemetry_tick {
                         b.core_status_revision.update(cx, |_, cx| cx.notify());

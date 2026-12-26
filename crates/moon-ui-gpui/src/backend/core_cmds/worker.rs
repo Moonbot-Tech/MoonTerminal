@@ -21,6 +21,11 @@ mod tests;
 /// A fact or lifecycle transition produced by a core command.
 pub(crate) enum Event {
     Phase(Cmd, CmdPhase),
+    /// A command that may interrupt the service has begun, or was refused.
+    RestartWindow {
+        started: Instant,
+        refused: bool,
+    },
     Located(Located),
     Status(CoreStatus),
     Settling(CoreStatus),
@@ -415,6 +420,27 @@ fn run_with(
     ok
 }
 
+/// Expect a drop only at the service call, after location and argument checks.
+/// A later readback failure cannot undo an accepted restart.
+fn restarting<T>(
+    emit: &mut dyn FnMut(Event),
+    run: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let started = Instant::now();
+    emit(Event::RestartWindow {
+        started,
+        refused: false,
+    });
+    let result = run();
+    if result.is_err() {
+        emit(Event::RestartWindow {
+            started,
+            refused: true,
+        });
+    }
+    result
+}
+
 /// Run the command a request names against the located core.
 fn run_request(
     runner: &dyn Runner,
@@ -507,7 +533,13 @@ fn run_request(
                 _ => unreachable!(),
             };
             let hint = (cmd == Cmd::Start).then_some(located.unit.as_str());
-            match runner.service(action, port, hint) {
+            let run = || runner.service(action, port, hint);
+            let result = if cmd == Cmd::Restart {
+                restarting(emit, run)
+            } else {
+                run()
+            };
+            match result {
                 Ok(_) => info_after(
                     runner,
                     cmd,
@@ -536,7 +568,7 @@ fn run_request(
                         emit,
                     );
                 };
-                match runner.select_exchange(&located.dir, &name) {
+                match restarting(emit, || runner.select_exchange(&located.dir, &name)) {
                     Ok(()) => {
                         emit(Event::ExchangeSwitched);
                         // The exchange comes with MoonProto settings of its own — none for a fresh
@@ -618,7 +650,7 @@ fn run_request(
         // core on it, and the fresh info shows whether it took.
         Cmd::Egress => match args {
             CmdArgs::None => info_after(runner, cmd, port, None, emit),
-            CmdArgs::Egress(address) => match runner.egress(port, address) {
+            CmdArgs::Egress(address) => match restarting(emit, || runner.egress(port, address)) {
                 Ok(()) => info_after(runner, cmd, port, None, emit),
                 Err(error) => {
                     // The script puts the previous binding back on a failure: show what stands.

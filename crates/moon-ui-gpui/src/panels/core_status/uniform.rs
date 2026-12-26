@@ -9,7 +9,7 @@
 //! never appeared in the table.
 
 use super::model::CoreStatusRow;
-use super::presentation::{LoadLevel, status_level};
+use super::presentation::LoadLevel;
 
 use super::time_offset::{
     TzOffsetCell, tz_offset_cell, tz_offset_cell_text, tz_offset_facts, tz_offset_tooltip,
@@ -53,10 +53,10 @@ pub(super) fn uniform_columns(rows: &[CoreStatusRow]) -> Vec<UniformFact> {
 
 /// Whether this core's cells show reported numbers rather than the offline dash.
 ///
-/// Failed and dropped are the alarm colour ([`status_level`] returns [`LoadLevel::Critical`]).
+/// Failed and dropped are the alarm colour (the row returns [`LoadLevel::Critical`]).
 /// A core that is still connecting keeps whatever it has already reported.
 fn reports(row: &CoreStatusRow) -> bool {
-    status_level(&row.status) != LoadLevel::Critical
+    row.link_level() != LoadLevel::Critical
 }
 
 fn uniform_one(key: &'static str, rows: &[CoreStatusRow]) -> Option<UniformFact> {

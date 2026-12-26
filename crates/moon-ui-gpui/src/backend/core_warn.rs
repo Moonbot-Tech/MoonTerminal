@@ -5,10 +5,10 @@
 //! second, keeps the rolling CPU/memory history the warnings need, and turns the SUSTAINED/trend
 //! signals into WARNING EPISODES with a start and an end time.
 //!
-//! Six axes:
+//! Warning axes:
 //! - `SysCpu` — a machine's system CPU held at/above the threshold (per server IP).
 //! - `MemGrowth` — a core's used memory rising above its window minimum (per core).
-//! - `Unreachable` — a core that had reached Ready is now Disconnected/Failed — a real drop, on any
+//! - `Unreachable` — a previously ready core has a sustained, unexpected loss on any
 //!   server (per server IP), including a single-core server going fully down.
 //! - `Ping` — the client↔core UDP round-trip held ABOVE THE CORE'S OWN BASELINE (per core).
 //! - `ExchPing` — the core→exchange order-API latency held ABOVE THE CORE'S OWN BASELINE (per core).
@@ -16,9 +16,7 @@
 //! - `ApiQuota` — the core's remaining exchange API request quota is at or below the configured
 //!   floor (per core). Only HyperLiquid cores report a quota.
 //!
-//! `SysCpu` and `MemGrowth` are ported verbatim from the panel so their displayed warnings do not
-//! change; `Unreachable` uses the same connectivity rule the panel showed, now sourced here (so it
-//! also becomes an episode). `Ping`/`ExchPing` are PURELY RELATIVE: each is judged against that
+//! Link loss uses the same decision as the panel and status bar. Both latency axes use the
 //! core's rolling mean latency, so a link that is *always* slow makes that its own baseline and never
 //! warns, while a spike above the usual does — even on a fast link. All drive both the panel display
 //! and the episode log.
@@ -308,8 +306,9 @@ pub(crate) struct CoreSample {
     pub(crate) id: CoreId,
     /// Decoded endpoint address, or `None` until the store learns it.
     pub(crate) ip: Option<IpAddr>,
-    /// Latest connection state, for the connectivity (dropped-core) warning.
+    /// Whether this connection currently provides live telemetry.
     pub(crate) status: ConnStatus,
+    pub(crate) link_lost: bool,
     /// Latest process/machine telemetry.
     pub(crate) sys: CoreSysStatus,
     /// Days left on this core's exchange API key, or `None` when there is nothing to judge: the
@@ -575,9 +574,8 @@ pub(crate) struct CoreWarnEngine {
     sys_warn: HashSet<IpAddr>,
     /// Servers with a core that was up and has now dropped (the connectivity warning).
     conn_warn: HashSet<IpAddr>,
-    /// Cores that have reached `Ready` at least once, so a later drop is a real disconnect rather
-    /// than a never-connected core (which must not warn).
-    ever_ready: HashSet<CoreId>,
+    /// Group staggered disconnects into one audible warning.
+    last_link_sound: Option<i64>,
     /// Cores whose client↔core round-trip is sustained above their baseline (the ping warning).
     ping_warn: HashSet<CoreId>,
     /// Cores whose core→exchange latency is sustained above their baseline (the exch-ping warning).
@@ -598,6 +596,20 @@ pub(crate) struct CoreWarnEngine {
 }
 
 impl CoreWarnEngine {
+    /// One outage can reach the per-core reconnect thresholds on adjacent ticks.
+    pub(crate) fn admit_sound(&mut self, axis: WarnAxis) -> bool {
+        if axis == WarnAxis::Unreachable {
+            if self
+                .last_link_sound
+                .is_some_and(|last| self.last_sec - last < 5)
+            {
+                return false;
+            }
+            self.last_link_sound = Some(self.last_sec);
+        }
+        true
+    }
+
     /// Whether the clock has advanced past the last processed second, including rollback.
     pub(crate) fn tick_due(&self, now_ms: i64) -> bool {
         now_ms / 1000 > self.last_sec
@@ -764,28 +776,13 @@ impl CoreWarnEngine {
             }
         }
 
-        // Connectivity: a core that had reached Ready is now Disconnected/Failed — a real drop, on
-        // ANY server (a single-core server going fully down warns too). A never-connected core
-        // (Disconnected but never Ready, e.g. at startup or intentionally off) is NOT a drop, and a
-        // still-connecting core is not a drop.
         let present: HashSet<CoreId> = samples.iter().map(|sample| sample.id).collect();
-        for sample in samples {
-            if sample.status == ConnStatus::Ready {
-                self.ever_ready.insert(sample.id);
-            }
-        }
-        self.ever_ready.retain(|id| present.contains(id));
         self.conn_warn.clear();
         for sample in samples {
             let Some(ip) = sample.ip else {
                 continue;
             };
-            let dropped = self.ever_ready.contains(&sample.id)
-                && matches!(
-                    sample.status,
-                    ConnStatus::Disconnected | ConnStatus::Failed(_)
-                );
-            if self.enabled.conn && dropped {
+            if self.enabled.conn && sample.link_lost {
                 self.conn_warn.insert(ip);
             }
         }

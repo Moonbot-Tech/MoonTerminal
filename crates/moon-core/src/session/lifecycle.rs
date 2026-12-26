@@ -294,6 +294,33 @@ pub(super) fn insert_index(existing: &[CoreId], order: &[CoreId], id: CoreId) ->
 }
 
 impl SessionManager {
+    /// Bracket an actual service restart from either host. A refusal only cancels
+    /// the matching grace period. An outage already in progress stays visible.
+    pub fn service_restart(&mut self, id: CoreId, started: Instant, refused: bool) {
+        if let Some(data) = self.store.core_mut(id) {
+            data.service_restart(started, refused);
+        }
+    }
+
+    /// Publish one decision to the status bar, the panel and the warning engine.
+    /// Return whether a loss changed without a new status event.
+    pub fn refresh_link_warnings(&mut self, now: std::time::Instant) -> bool {
+        use super::core_update::CoreUpdatePhase;
+        let mut changed = false;
+        for session in &self.sessions {
+            let updating = matches!(
+                self.core_update_phase(session.id),
+                Some(CoreUpdatePhase::Sent { .. } | CoreUpdatePhase::Waiting { .. })
+            );
+            if let Some(data) = self.store.core_mut(session.id) {
+                let lost = !updating && data.lost_connection(now);
+                changed |= lost != data.link_lost;
+                data.link_lost = lost;
+            }
+        }
+        changed
+    }
+
     /// Register a session at its configured position for every insertion path.
     ///
     /// Also publishes the core's name for log labels: every line that identifies a core by id
@@ -733,6 +760,9 @@ impl SessionManager {
                         );
                         self.identity_respawns.request(sess.id);
                         if let Some(core) = self.store.core_mut(sess.id) {
+                            if cause == crate::feed::IdentityStaleCause::MarketChanged {
+                                core.expect_market_switch();
+                            }
                             core.forget_exchange_key();
                         }
                         Self::note_market_switch(&mut self.market_switches, sess.id, cause);

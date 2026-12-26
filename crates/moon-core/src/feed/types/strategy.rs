@@ -43,7 +43,7 @@ pub enum EngineActionKind {
     MoonStreamer(super::MoonStreamerAction),
     /// The Linux core's extreme RAM savings mode was saved (moonproto `set_extreme_memory_mode`,
     /// MoonBot 7.73 N7 and later); a changed mode restarts the core's service. The terminal does
-    /// not send this yet; another client of the same core can, and its result reaches here.
+    /// not need to receive the answer before the core restarts.
     ExtremeMemoryMode {
         on: bool,
     },
@@ -148,6 +148,16 @@ pub struct EngineActionResult {
 }
 
 impl EngineActionResult {
+    /// The service may already be restarting when the answer is lost.
+    pub(crate) fn switch_reply_missing(&self) -> bool {
+        self.error_code == 0
+            && matches!(
+                self.error_msg.as_str(),
+                "pending Engine API action timed out"
+                    | "pending Engine API action receiver closed before response"
+            )
+    }
+
     /// A failure for an action that never reached the core, so its toast still reports it.
     ///
     /// Args:

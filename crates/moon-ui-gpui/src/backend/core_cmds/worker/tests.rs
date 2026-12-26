@@ -403,7 +403,16 @@ fn switch_exchange_brings_moonproto_up_and_hands_its_key_on() {
             args: CmdArgs::Exchange("EX-YY".into()),
         },
     );
-    assert!(matches!(events.first(), Some(Event::ExchangeSwitched)));
+    assert!(matches!(
+        events.first(),
+        Some(Event::RestartWindow { refused: false, .. })
+    ));
+    assert!(matches!(events.get(1), Some(Event::ExchangeSwitched)));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::RestartWindow { refused: true, .. }))
+    );
     assert!(
         !events
             .iter()
@@ -544,6 +553,39 @@ fn start_after_stop_passes_cached_unit_hint() {
     assert_eq!(
         services,
         ["service:stop:3302:-", "service:start:3302:UNIT_01.service"]
+    );
+}
+
+#[test]
+fn only_an_actual_service_change_expects_a_disconnect() {
+    let runner = FakeRunner::new();
+    for (cmd, args, expected) in [
+        (Cmd::Restart, CmdArgs::None, true),
+        (Cmd::SwitchExchange, CmdArgs::None, false),
+        (Cmd::SwitchExchange, CmdArgs::Exchange("EX-YY".into()), true),
+        (Cmd::Egress, CmdArgs::None, false),
+        (Cmd::Egress, CmdArgs::Egress(None), true),
+        (Cmd::Status, CmdArgs::None, false),
+    ] {
+        let events = run(
+            &runner,
+            cached_snapshot(&runner),
+            CmdRequest::Run { cmd, args },
+        );
+        assert_eq!(
+            events
+                .iter()
+                .any(|ev| matches!(ev, Event::RestartWindow { refused: false, .. })),
+            expected,
+            "{cmd:?}"
+        );
+    }
+    let mut events = Vec::new();
+    let result =
+        super::restarting::<()>(&mut |event| events.push(event), || anyhow::bail!("refused"));
+    assert!(result.is_err());
+    assert!(
+        matches!(events.as_slice(),[Event::RestartWindow{started:a,refused:false},Event::RestartWindow{started:b,refused:true}] if a==b)
     );
 }
 
@@ -971,7 +1013,16 @@ fn selected_exchange_emits_switch_before_a_status_failure() {
         },
     );
 
-    assert!(matches!(events.first(), Some(Event::ExchangeSwitched)));
+    assert!(matches!(
+        events.first(),
+        Some(Event::RestartWindow { refused: false, .. })
+    ));
+    assert!(matches!(events.get(1), Some(Event::ExchangeSwitched)));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::RestartWindow { refused: true, .. }))
+    );
     assert!(matches!(
         phase(&events, Cmd::SwitchExchange),
         CmdPhase::Failed(CmdError::Ssh(_))

@@ -1740,3 +1740,38 @@ fn removing_the_failed_owner_releases_its_server_lane() {
     ));
     assert!(manager.core_update_history().is_empty());
 }
+
+#[test]
+fn a_planned_update_hides_loss_only_until_the_wait_ends() {
+    let ip = IpAddr::from([10, 0, 0, 49]);
+    let mut manager = manager();
+    ready_core_on_build(&mut manager, 1, ip, "N5");
+    let data = manager.store.core_mut(1).unwrap();
+    data.apply(FeedMsg::Status(ConnStatus::Stage("reconnecting…".into())));
+    let now = Instant::now() + std::time::Duration::from_secs(10);
+    manager.core_updates.phases.insert(
+        1,
+        CoreUpdatePhase::Waiting {
+            target: UpdateTarget::Named("MoonBot-N6".into()),
+            from: Some(773),
+            from_suffix: Some("N5".into()),
+            epoch0: 0,
+            sent_at: tick(0),
+            left_at_ms: 1,
+            addressed: None,
+        },
+    );
+    assert!(!manager.refresh_link_warnings(now));
+    manager.core_updates.phases.insert(
+        1,
+        CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(UpdateFailure::Timeout)),
+    );
+    assert!(manager.refresh_link_warnings(now));
+    assert!(manager.store.core(1).unwrap().link_lost);
+    manager
+        .store
+        .core_mut(1)
+        .unwrap()
+        .apply(FeedMsg::Status(ConnStatus::Ready));
+    assert!(!manager.store.core(1).unwrap().link_lost);
+}

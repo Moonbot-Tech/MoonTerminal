@@ -7,7 +7,7 @@
 use moon_core::feed::ConnStatus;
 
 use super::model::CoreStatusRow;
-use super::presentation::{LoadLevel, status_level};
+use super::presentation::LoadLevel;
 
 /// Whole day, in milliseconds. The alarm window is open on the left: a start exactly this far
 /// before `now` is already outside it.
@@ -64,7 +64,7 @@ pub(super) fn attention_count(rows: &[CoreStatusRow]) -> usize {
 pub(super) fn row_matches(row: &CoreStatusRow, filter: HealthFilter) -> bool {
     match filter {
         HealthFilter::Offline => {
-            status_level(&row.status) == LoadLevel::Critical
+            row.link_level() == LoadLevel::Critical
                 || (row.fault.is_some() && !matches!(row.status, ConnStatus::Ready))
         }
         HealthFilter::Ping => row.ping_warn,

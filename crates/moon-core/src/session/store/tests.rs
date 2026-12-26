@@ -44,6 +44,129 @@ fn live_health_waits_for_a_new_ping_but_keeps_compact() {
     assert!(data.live_sys().is_compact());
 }
 
+#[test]
+fn loss_is_timed_from_ready_across_reconnect_stages() {
+    use std::time::{Duration, Instant};
+    let mut core = CoreData::new();
+    let retry = || FeedMsg::Status(ConnStatus::Stage("reconnecting…".into()));
+    core.apply(retry());
+    assert!(!core.lost_connection(Instant::now() + Duration::from_secs(20)));
+    core.apply(FeedMsg::Status(ConnStatus::Ready));
+    core.apply(retry());
+    let start = core.lost_at.unwrap();
+    core.apply(FeedMsg::Status(ConnStatus::Stage("connecting…".into())));
+    assert!(!core.lost_connection(start + Duration::from_millis(4999)));
+    assert!(core.lost_connection(start + Duration::from_secs(5)));
+    core.begin_connection_attempt();
+    assert!(core.lost_connection(start + Duration::from_secs(6)));
+    core.apply(FeedMsg::Status(ConnStatus::Ready));
+    assert!(!core.lost_connection(start + Duration::from_secs(7)));
+    core.begin_connection_attempt();
+    assert!(!core.lost_connection(start + Duration::from_secs(8)));
+    core.apply(FeedMsg::Status(ConnStatus::Failed("failed".into())));
+    core.link_lost = core.lost_connection(start + Duration::from_secs(9));
+    assert!(core.link_lost);
+    core.begin_connection_attempt();
+    assert!(core.lost_connection(start + Duration::from_secs(11)));
+    core.apply(retry());
+    assert!(core.lost_connection(start + Duration::from_secs(14)));
+    core.apply(FeedMsg::Status(ConnStatus::Ready));
+    assert!(!core.lost_connection(start + Duration::from_secs(18)));
+}
+
+#[test]
+fn planned_reconnects_get_bounded_grace() {
+    use std::time::{Duration, Instant};
+    for operation in 0..4 {
+        let mut core = CoreData::new();
+        core.apply(FeedMsg::Status(ConnStatus::Ready));
+        match operation {
+            0 => core.apply(FeedMsg::CoreRestartSent(Ok(8))),
+            1 => core.apply(FeedMsg::DexSwitchSent("new".into())),
+            2 => core.expect_market_switch(),
+            _ => core.apply(FeedMsg::EngineActions(vec![
+                crate::feed::EngineActionResult {
+                    kind: crate::feed::EngineActionKind::ExtremeMemoryMode { on: true },
+                    success: true,
+                    error_code: 0,
+                    error_msg: String::new(),
+                },
+            ])),
+        }
+        core.apply(FeedMsg::Status(ConnStatus::Stage("reconnecting…".into())));
+        let now = Instant::now();
+        assert!(
+            !core.lost_connection(now + Duration::from_secs(60)),
+            "operation {operation}"
+        );
+        assert!(
+            core.lost_connection(now + Duration::from_secs(601)),
+            "operation {operation}"
+        );
+    }
+}
+
+#[test]
+fn quick_switches_can_restart_before_their_reply() {
+    use crate::feed::{EngineActionKind, EngineActionResult};
+    use std::time::{Duration, Instant};
+    for kind in [
+        EngineActionKind::ExtremeMemoryMode { on: true },
+        EngineActionKind::SpotCurrency {
+            currency: "USDC".into(),
+        },
+    ] {
+        for (reason, refused) in [
+            ("pending Engine API action timed out", false),
+            (
+                "pending Engine API action receiver closed before response",
+                false,
+            ),
+            ("exchange access timed out", true),
+            ("wrong mode", true),
+        ] {
+            let mut core = CoreData::new();
+            core.apply(FeedMsg::Status(ConnStatus::Ready));
+            core.apply(FeedMsg::ReconnectExpected(kind.clone()));
+            core.apply(FeedMsg::Status(ConnStatus::Connecting));
+            let now = Instant::now();
+            assert!(!core.lost_connection(now + Duration::from_secs(6)));
+            core.apply(FeedMsg::EngineActions(vec![EngineActionResult::not_sent(
+                kind.clone(),
+                reason.into(),
+            )]));
+            assert_eq!(core.lost_connection(now + Duration::from_secs(7)), refused);
+            assert!(core.lost_connection(now + Duration::from_secs(601)));
+        }
+    }
+}
+
+#[test]
+fn service_restart_cannot_hide_an_existing_or_later_outage() {
+    use std::time::{Duration, Instant};
+    let mut core = CoreData::new();
+    core.apply(FeedMsg::Status(ConnStatus::Ready));
+    let at = Instant::now();
+    core.service_restart(at, false);
+    core.apply(FeedMsg::Status(ConnStatus::Connecting));
+    core.begin_connection_attempt();
+    core.apply(FeedMsg::Status(ConnStatus::Failed("switching".into())));
+    assert!(!core.lost_connection(at + Duration::from_secs(6)));
+    assert!(core.lost_connection(at + Duration::from_secs(601)));
+    core.service_restart(at, true);
+    assert!(core.lost_connection(at + Duration::from_secs(7)));
+    core.service_restart(at + Duration::from_secs(8), false);
+    assert!(core.lost_connection(at + Duration::from_secs(9)));
+    core.apply(FeedMsg::Status(ConnStatus::Ready));
+    core.service_restart(at, false);
+    core.begin_connection_attempt();
+    core.apply(FeedMsg::Status(ConnStatus::Failed("old address".into())));
+    assert!(!core.lost_connection(at + Duration::from_secs(10)));
+    core.apply(FeedMsg::Status(ConnStatus::Ready));
+    core.apply(FeedMsg::Status(ConnStatus::Connecting));
+    assert!(core.lost_connection(at + Duration::from_secs(20)));
+}
+
 /// Dropping the shared bump, or bumping unchanged messages, must invalidate this fleet cache test.
 #[test]
 fn time_offset_epoch_bumps_only_on_changed_offset() {

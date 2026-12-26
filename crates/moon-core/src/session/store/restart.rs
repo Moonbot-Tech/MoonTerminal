@@ -19,6 +19,8 @@ use crate::feed::{ConnStatus, CoreStartupState};
 /// away, and an endless wait would hide the core's real state and keep the restart entry
 /// disabled. Past it the row shows the connection as it is and a new press is allowed again.
 pub const RESTART_WAIT_MS: i64 = 10 * 60 * 1000;
+pub(super) const RESTART_WAIT: std::time::Duration =
+    std::time::Duration::from_millis(RESTART_WAIT_MS as u64);
 
 /// A restart this terminal asked one core for and has not yet seen through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -36,6 +36,7 @@ fn row(name: &str, status: ConnStatus) -> CoreStatusRow {
         version_behind: None,
         update: None,
         restarting: false,
+        link_lost: false,
         moon_streamer: Default::default(),
     }
 }

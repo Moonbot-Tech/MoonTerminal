@@ -40,6 +40,7 @@ struct StatusSession<'a> {
     fault: Option<Cow<'a, ConnFault>>,
     startup: Option<CoreStartupStatus>,
     sync: Option<(ReportSyncProgress, bool)>,
+    link_lost: bool,
     paid_license: Option<bool>,
 }
 
@@ -58,6 +59,7 @@ impl<'a> StatusSession<'a> {
                 .filter(|_| ready)
                 .and_then(|core| core.report_sync)
                 .map(|sync| (sync, sync_visible(sync, now_ms))),
+            link_lost: down.is_some_and(|core| core.link_lost),
             paid_license: core
                 .and_then(|core| core.license)
                 .map(|license| license.paid_version),
@@ -73,6 +75,7 @@ impl<'a> StatusSession<'a> {
             fault: self.fault.map(|fault| Cow::Owned(fault.into_owned())),
             startup: self.startup,
             sync: self.sync,
+            link_lost: self.link_lost,
             paid_license: self.paid_license,
         }
     }
@@ -131,10 +134,10 @@ impl StatusModel {
         Self {
             total: conn.total,
             ready: conn.ready,
-            any_failed: conn
-                .down
-                .iter()
-                .any(|row| matches!(row.status, ConnStatus::Failed(_) | ConnStatus::Disconnected)),
+            any_failed: conn.down.iter().any(|row| {
+                matches!(row.status, ConnStatus::Failed(_) | ConnStatus::Disconnected)
+                    || input.store.core(row.id).is_some_and(|core| core.link_lost)
+            }),
             down_text: down_text.into(),
             sync_value: sync_value.map(Into::into),
             license_total: license.total,

@@ -58,6 +58,7 @@ impl Backend {
                         id: session.id,
                         ip: core.endpoint.map(|endpoint| endpoint.address),
                         status: core.status.clone(),
+                        link_lost: core.link_lost,
                         sys: core.live_sys(),
                         // Aged to NOW, exactly as the panel classifies it: judging the raw stored
                         // count here would let a key expire unnoticed on a core that went down, and
@@ -84,7 +85,9 @@ impl Backend {
             if !self.quiet_allows_warn(*axis) {
                 continue;
             }
-            if let Some(name) = self.warn_sound(*axis) {
+            if let Some(name) = self.warn_sound(*axis)
+                && self.warn.admit_sound(*axis)
+            {
                 crate::media::sound::play(&name);
             }
         }

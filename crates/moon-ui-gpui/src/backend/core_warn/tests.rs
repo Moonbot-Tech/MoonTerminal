@@ -63,6 +63,7 @@ fn sample(id: CoreId, ip: [u8; 4], cpu: Option<u8>, used: Option<u16>) -> CoreSa
         id,
         ip: Some(IpAddr::V4(Ipv4Addr::from(ip))),
         status: ConnStatus::Ready,
+        link_lost: false,
         sys: CoreSysStatus {
             system_cpu_percent: cpu,
             process_cpu_percent: cpu,
@@ -82,6 +83,7 @@ fn sample_rtt(id: CoreId, ip: [u8; 4], rtt: Option<u32>) -> CoreSample {
         id,
         ip: Some(IpAddr::V4(Ipv4Addr::from(ip))),
         status: ConnStatus::Ready,
+        link_lost: false,
         sys: CoreSysStatus {
             round_trip_ms: rtt,
             extreme_memory_mode: None,
@@ -99,6 +101,7 @@ fn sample_exch(id: CoreId, ip: [u8; 4], exch: Option<u16>) -> CoreSample {
         id,
         ip: Some(IpAddr::V4(Ipv4Addr::from(ip))),
         status: ConnStatus::Ready,
+        link_lost: false,
         sys: CoreSysStatus {
             order_api_latency_ms: exch,
             extreme_memory_mode: None,
@@ -127,6 +130,7 @@ fn sample_conn(id: CoreId, ip: [u8; 4], status: ConnStatus) -> CoreSample {
         id,
         ip: Some(IpAddr::V4(Ipv4Addr::from(ip))),
         status,
+        link_lost: false,
         sys: CoreSysStatus {
             extreme_memory_mode: None,
             updated_ms: 1,
@@ -314,6 +318,7 @@ fn tick_emits_server_and_core_ring_samples() {
         id,
         ip: Some(IpAddr::V4(Ipv4Addr::from(IP))),
         status: ConnStatus::Ready,
+        link_lost: false,
         sys: CoreSysStatus {
             system_cpu_percent: Some(40),
             process_cpu_percent: Some(proc_cpu),
@@ -354,6 +359,7 @@ fn core_ring_samples_carry_pings_only_while_ready() {
         id,
         ip: addressed.then_some(IpAddr::V4(Ipv4Addr::from(IP))),
         status,
+        link_lost: false,
         sys: CoreSysStatus {
             process_cpu_percent: cpu,
             used_memory_mb: Some(500),
@@ -428,7 +434,10 @@ fn dropped_core_opens_then_recovery_closes_connectivity_episode() {
     engine.tick(
         &[
             sample_conn(1, IP, ConnStatus::Ready),
-            sample_conn(2, IP, ConnStatus::Disconnected),
+            CoreSample {
+                link_lost: true,
+                ..sample_conn(2, IP, ConnStatus::Disconnected)
+            },
         ],
         2_000,
     );
@@ -478,7 +487,10 @@ fn solo_core_drop_warns_connectivity() {
     );
 
     engine.tick(
-        &[sample_conn(1, IP, ConnStatus::Failed("lost".into()))],
+        &[CoreSample {
+            link_lost: true,
+            ..sample_conn(1, IP, ConnStatus::Failed("lost".into()))
+        }],
         2_000,
     );
     assert!(
@@ -916,6 +928,23 @@ fn the_quota_episode_records_its_lowest_count() {
 }
 
 #[test]
+fn sustained_reconnecting_opens_one_server_episode() {
+    let mut engine = CoreWarnEngine::default();
+    let ip = IpAddr::from(IP);
+    engine.tick(&[sample_conn(1, IP, ConnStatus::Ready)], 1000);
+    let mut down = sample_conn(1, IP, ConnStatus::Stage("reconnecting…".into()));
+    down.link_lost = true;
+    let first = engine.tick(std::slice::from_ref(&down), 6000);
+    assert_eq!(first.opened, [WarnAxis::Unreachable]);
+    assert!(engine.server_conn_warn(ip));
+    down.status = ConnStatus::Stage("connecting…".into());
+    let again = engine.tick(&[down], 7000);
+    assert!(again.opened.is_empty());
+    let up = engine.tick(&[sample_conn(1, IP, ConnStatus::Ready)], 8000);
+    assert_eq!(up.closed.len(), 1);
+}
+
+#[test]
 fn missing_health_immediately_releases_old_cpu_and_memory() {
     let mut engine = CoreWarnEngine::default();
     for tick in 1..=12 {
@@ -943,4 +972,22 @@ fn missing_health_immediately_releases_old_cpu_and_memory() {
             .cpu,
         20
     );
+}
+
+#[test]
+fn staggered_server_failures_are_one_sound_but_distinct_episodes() {
+    let mut engine = CoreWarnEngine::default();
+    let dropped = |id, ip| CoreSample {
+        link_lost: true,
+        ..sample_conn(id, ip, ConnStatus::Stage("reconnecting…".into()))
+    };
+    let first = engine.tick(&[dropped(1, IP)], 6000);
+    assert!(engine.admit_sound(first.opened[0]));
+    let next = engine.tick(&[dropped(1, IP), dropped(2, [10, 0, 0, 2])], 8000);
+    assert!(!engine.admit_sound(next.opened[0]));
+    assert_eq!(engine.open_episodes().len(), 2);
+    assert!(engine.admit_sound(WarnAxis::Ping));
+    engine.tick(&[], 9000);
+    let later = engine.tick(&[dropped(1, IP)], 11000);
+    assert!(engine.admit_sound(later.opened[0]));
 }
