@@ -152,3 +152,65 @@ fn emulator_sales_hold_shutdown_and_entries_need_separate_attention() {
     assert!(!super::text::orders(None, None).contains("entries 0"));
     assert!(super::text::orders(None, Some(true)).contains("Cancel entry orders on exit — Yes"));
 }
+
+#[test]
+fn a_queued_start_reply_cannot_overrule_cancellation_or_restart_the_move() {
+    use crate::test_support::fixtures;
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::a_queued_start_reply_cannot_overrule_cancellation_or_restart_the_move"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend_with_cores(1, cx));
+                use super::{Command, Event, FailOutcome, MovePhase};
+                use std::sync::mpsc;
+                app.update(|cx| {
+                    backend.update(cx, |b, cx| {
+                        let uid = b.config.servers[0].uid;
+                        let before = b.config.servers[0].endpoint_override.clone();
+                        let (_worker, events) = mpsc::channel();
+                        let (commands, replies) = mpsc::channel();
+                        b.core_move_track(uid, MovePhase::Running, Some(commands), events, cx);
+                        let address = "192.0.2.45:3355".to_string();
+                        drop(replies);
+                        b.core_move_command(uid, Command::Cancel, cx);
+                        b.core_move_event(
+                            uid,
+                            Event::Started {
+                                address: address.clone(),
+                                interrupted: "both copies retained".to_owned(),
+                            },
+                            cx,
+                        );
+                        assert!(matches!(
+                            b.core_moves.get(uid).unwrap().phase,
+                            MovePhase::Cancelled(_)
+                        ));
+                        assert_eq!(b.config.servers[0].endpoint_override, before);
+                        b.retry_move_switch(uid, cx);
+                        assert_eq!(b.config.servers[0].endpoint_override, before);
+                        b.core_moves.jobs.get_mut(&uid).unwrap().phase = MovePhase::Failed {
+                            reason: "fixture".to_string(),
+                            outcome: FailOutcome::NotSwitched {
+                                address: address.clone(),
+                            },
+                        };
+                        b.retry_move_switch(uid, cx);
+                        let job = b.core_moves.get(uid).unwrap();
+                        assert!(
+                            matches!(job.phase, MovePhase::Done { .. }),
+                            "{:?}",
+                            job.phase
+                        );
+                        assert_eq!(b.config.servers[0].endpoint_override, address);
+                        assert!(job.station.is_some());
+                    })
+                });
+            });
+        },
+    );
+}

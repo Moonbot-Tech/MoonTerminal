@@ -138,6 +138,9 @@ pub(crate) struct MoveJob {
     pub(crate) phase: MovePhase,
     pub(crate) lines: Vec<String>,
     pub(crate) cleanup_warning: Option<String>,
+    pub(crate) auto_start: Option<String>,
+    pub(crate) orders: Option<String>,
+    pub(crate) station: Option<String>,
     /// The six steps the wizard shows.
     pub(crate) steps: Steps,
     /// The old core as the store knew it when the move proper started.
@@ -191,6 +194,7 @@ pub(super) enum Event {
     /// The new core runs at `address`; `uid`'s row is to point there.
     Started {
         address: String,
+        interrupted: String,
     },
     /// A step moved, `Duration` after the move's start.
     Step(StepEvent, Duration),
@@ -202,6 +206,7 @@ pub(super) enum Event {
     },
     Cancelled(String),
     CleanupWarning(String),
+    AutoStart(String),
 }
 
 /// A report feed can leave Ready once for the requested shutdown. A
@@ -324,9 +329,12 @@ impl Backend {
         if (job.answering && command != Command::Cancel) || !answerable {
             return;
         }
-        if let Some(commands) = job.commands.as_ref()
-            && commands.send(command).is_ok()
-        {
+        if let Some(commands) = job.commands.as_ref() {
+            let _ = commands.send(command);
+            if command == Command::Cancel {
+                // Even if Started is already in the UI queue, cancel the local switch.
+                job.commands = None;
+            }
             job.answering = true;
             cx.notify();
         }
@@ -349,6 +357,7 @@ impl Backend {
     pub(crate) fn core_move_note(&mut self, uid: u64, line: String) {
         log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {line}");
         if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
+            job.station = Some(line.clone());
             push_line(&mut job.lines, line.clone());
         }
         self.key_change_station_note(uid, line);
@@ -427,6 +436,9 @@ impl Backend {
                 lines,
                 steps: Steps::default(),
                 cleanup_warning: None,
+                auto_start: None,
+                orders: None,
+                station: None,
                 old,
                 started,
                 answering: false,
@@ -451,6 +463,12 @@ impl Backend {
         let Some(job) = self.core_moves.jobs.get_mut(&uid) else {
             return;
         };
+        let event = match event {
+            Event::Started { interrupted, .. } if job.commands.is_none() => {
+                Event::Cancelled(interrupted)
+            }
+            other => other,
+        };
         // Any report but a log line answers the last answer: the thread has moved on.
         if !matches!(
             event,
@@ -465,7 +483,9 @@ impl Backend {
                 let fingerprint = &key.fingerprint;
                 log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {} presents {fingerprint}", key.target.addr())
             }
-            Event::Line(line) => log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {line}"),
+            Event::Line(line) | Event::AutoStart(line) => {
+                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {line}")
+            }
             Event::Step(..) | Event::Check { .. } | Event::ReportStamp { .. } => {}
             Event::Refused { open_deals } => {
                 log::info!(target: CORE_MOVE_TARGET, "core move {uid}: the old core refuses to stop ({open_deals:?} open)")
@@ -474,7 +494,7 @@ impl Backend {
                 log::info!(target: CORE_MOVE_TARGET, "core move {uid}: waiting for the old core to stop")
             }
             Event::Resumed => log::info!(target: CORE_MOVE_TARGET, "core move {uid}: going on"),
-            Event::Started { address } => {
+            Event::Started { address, .. } => {
                 log::info!(target: CORE_MOVE_TARGET, "core move {uid}: new core runs at {address}")
             }
             Event::Failed { reason, .. } => {
@@ -493,12 +513,17 @@ impl Backend {
                 if before {
                     let note = self.move_order_note(uid);
                     if let Some(active) = self.core_moves.jobs.get_mut(&uid) {
+                        active.orders = Some(note.clone());
                         push_line(&mut active.lines, note);
                     }
                 }
                 let _ = reply.send(self.move_report_stamp(uid));
             }
             Event::Line(line) => push_line(&mut job.lines, line),
+            Event::AutoStart(line) => {
+                job.auto_start = Some(line.clone());
+                push_line(&mut job.lines, line);
+            }
             Event::Check { reason, confirm } => job.phase = MovePhase::Check { reason, confirm },
             Event::Step(step, at) => job.steps.apply(step, at),
             Event::Refused { .. } => job.phase = MovePhase::Refused,
@@ -533,7 +558,7 @@ impl Backend {
                 job.steps.apply(StepEvent::Cancelled, at);
                 job.phase = MovePhase::Cancelled(detail);
             }
-            Event::Started { address } => {
+            Event::Started { address, .. } => {
                 job.commands = None;
                 self.complete_move(uid, address, cx);
             }

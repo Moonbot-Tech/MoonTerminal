@@ -176,7 +176,15 @@ impl<'a> Progress<'a> {
             _ => {}
         }
         if let Some(line) = text::step(step) {
-            let _ = self.tx.send(Event::Line(line));
+            let event = if matches!(
+                step,
+                MoveStep::AutoStartOff | MoveStep::Warning(MoveWarning::CheckStartup, _)
+            ) {
+                Event::AutoStart(line)
+            } else {
+                Event::Line(line)
+            };
+            let _ = self.tx.send(event);
         }
     }
 }
@@ -211,6 +219,7 @@ pub(super) fn run(
     let event = match moved {
         _ if cancelled() => Event::Cancelled(stage.cancellation(&source, &destination, &form.dir)),
         Ok(true) => Event::Started {
+            interrupted: stage.cancellation(&source, &destination, &form.dir),
             address: destination,
         },
         Ok(false) => Event::Cancelled(stage.cancellation(&source, &destination, &form.dir)),
@@ -472,6 +481,15 @@ fn run_move(
                 say(MoveStep::AutoStartOff);
                 anyhow::ensure!(!cancelled(), "move cancelled");
             }
+            // A start may have succeeded before the reply was lost. The owner
+            // may have edited the destination while checking the two services.
+            if matches!(*stage, Stage::Running | Stage::Starting) && plan.strategies.is_some() {
+                match check(&t!("core_move.replace_strategies"), true) {
+                    Command::Confirm => {}
+                    action => return Ok(Some(action)),
+                }
+            }
+            anyhow::ensure!(!cancelled(), "move cancelled");
             let (conn, privilege) = setup::provider_login(&form.target, &form.first, &form.pin)?;
             let dest = core_move::destination(&conn, &privilege, &dir, Some(form.proto_port))?;
             let next = next_action(*stage, dest)?;

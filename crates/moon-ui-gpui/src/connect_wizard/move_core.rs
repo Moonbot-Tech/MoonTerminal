@@ -34,7 +34,32 @@ impl ConnectWizardView {
         match phase {
             None if !self.move_at_server => self.move_pick_screen(cx),
             None => self.move_server_screen(uid, cx),
-            Some(phase) => self.move_phase_screen(uid, phase, cx),
+            Some(phase) => {
+                let mut screen = self.move_phase_screen(uid, phase, cx);
+                if let Some(job) = self.backend.read(cx).core_moves.get(uid) {
+                    if job.phase.busy()
+                        && let Some(orders) = &job.orders
+                    {
+                        screen = screen.child(MoonAlert::warning("move-orders", orders.clone()));
+                    }
+                    if let Some(startup) = &job.auto_start {
+                        screen =
+                            screen.child(MoonAlert::warning("move-autostart", startup.clone()));
+                    }
+                    if let Some(cleanup) = &job.cleanup_warning {
+                        screen =
+                            screen.child(MoonAlert::warning("cw-move-cleanup", cleanup.clone()));
+                    }
+                    if matches!(job.phase, MovePhase::Done { .. }) {
+                        let status = job
+                            .station
+                            .clone()
+                            .unwrap_or_else(|| t!("core_move.station.wait").to_string());
+                        screen = screen.child(note(status, cx));
+                    }
+                }
+                screen
+            }
         }
     }
 
@@ -300,6 +325,7 @@ impl ConnectWizardView {
                             .child(t!("connect_wizard.move.secrets").to_string()),
                     )
                     .child(note(t!("connect_wizard.move.order"), cx))
+                    .child(note(t!("connect_wizard.move.pause"), cx))
                     .child(MoonAlert::warning(
                         "move-open-orders",
                         self.backend.read(cx).move_order_note(uid),
@@ -383,15 +409,6 @@ impl ConnectWizardView {
                     )
                     .title(t!("connect_wizard.move.done_head", address = &address).to_string()),
                 );
-                if let Some(warning) = self
-                    .backend
-                    .read(cx)
-                    .core_moves
-                    .get(uid)
-                    .and_then(|job| job.cleanup_warning.clone())
-                {
-                    screen = screen.child(MoonAlert::warning("cw-move-cleanup", warning));
-                }
                 if let Some(body) = stale_stream_text(&stale, &address) {
                     screen = screen.child(
                         MoonAlert::warning("cw-move-stream", body)
