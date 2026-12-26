@@ -720,12 +720,8 @@ struct Backend {
     /// Last processed detect sequence per core, used for detect and alert sound traversal.
     /// It may be seeded or advanced after observing a detect without playing a sound.
     last_detect_seq: std::collections::HashMap<CoreId, u64>,
-    /// Last observed `detects_rev` per core, gating `play_detect_sounds`.
-    /// The drain wakes hundreds of times per second while detects change infrequently; without this
-    /// gate, every wake would scan as many as 2,000 detects per core.
-    last_detect_rev: std::collections::HashMap<CoreId, u64>,
     /// Last observed `(orders_table_rev, order_lines_rev)` per core, gating
-    /// `play_price_alert_sounds` as `last_detect_rev` gates the detect scan.
+    /// `play_price_alert_sounds`.
     ///
     /// BOTH, because they answer different halves of the question: the table revision moves when
     /// the order SET changes, and the line revision is the one that moves when the PRICE under

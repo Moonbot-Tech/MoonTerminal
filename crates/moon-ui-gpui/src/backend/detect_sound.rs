@@ -73,27 +73,15 @@ impl Backend {
     /// the scheduler now orders them ahead of a waiting detect instead (#1447).
     pub(crate) fn play_detect_sounds(&mut self) {
         for (core, data) in self.session.store().cores() {
-            // Gate on revision because feed draining wakes this path hundreds of times per second
-            // while detects change infrequently. Leave the list untouched when nothing changed.
-            if self.last_detect_rev.get(&core) == Some(&data.detects_rev) {
+            // A re-enabled core can repeat its ring revision, but its sequence continues.
+            // Seed the first visit silently, then inspect only newly appended detects.
+            let cur_max = data.detects.back().map_or(0, |d| d.seq);
+            let cursor = self.last_detect_seq.entry(core).or_insert(cur_max);
+            if cur_max <= *cursor {
                 continue;
             }
-            self.last_detect_rev.insert(core, data.detects_rev);
+            let last = std::mem::replace(cursor, cur_max);
             crate::diag::bump(&crate::diag::DETECT_SCAN);
-            // `seq` is a client-side monotonic counter and detects are appended in ascending order,
-            // so the maximum is always at the back and requires no full traversal.
-            let cur_max = data.detects.back().map(|d| d.seq).unwrap_or(0);
-            let last = match self.last_detect_seq.get(&core) {
-                Some(v) => *v,
-                None => {
-                    // Seed the cursor silently on the first visit instead of playing the backlog.
-                    self.last_detect_seq.insert(core, cur_max);
-                    continue;
-                }
-            };
-            if cur_max <= last {
-                continue;
-            }
             // Find the newest eligible detect: use its strategy sound, or the default for an alert
             // firing without a strategy. Detects are ordered oldest to newest.
             let default_sound = self.alert_sound();
@@ -118,8 +106,8 @@ impl Backend {
                     }
                     // Quiet mode: skip the events it silences rather than returning early, so a
                     // muted detect cannot consume the pass that a bypassed one (an AddToChart
-                    // number the operator wants to be woken by) was entitled to. The cursors below
-                    // still advance to `cur_max`, so waking up does not spill the night's backlog.
+                    // number the operator wants to be woken by) was entitled to. The cursor has already
+                    // advanced, so waking up does not spill the night's backlog.
                     if !self.quiet_allows_detect(d.is_alert, d.add_to_chart) {
                         muted_by_quiet = true;
                         return None;
@@ -132,7 +120,6 @@ impl Backend {
                         None => None,
                     }
                 });
-            self.last_detect_seq.insert(core, cur_max);
             if let Some((name, is_alert)) = sound {
                 moon_core::detect_diag::line(&format!(
                     "[sound] core={} play={name}",

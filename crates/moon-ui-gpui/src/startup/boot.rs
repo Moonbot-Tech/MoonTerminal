@@ -568,7 +568,6 @@ pub(crate) fn new_backend(
         trade_playback: Default::default(),
         trade_sound_toast: None,
         last_detect_seq: std::collections::HashMap::new(),
-        last_detect_rev: std::collections::HashMap::new(),
         last_orders_alert_rev: std::collections::HashMap::new(),
         price_alert_near: std::collections::HashMap::new(),
         problem_sound: Default::default(),

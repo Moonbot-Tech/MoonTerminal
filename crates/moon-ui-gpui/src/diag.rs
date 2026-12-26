@@ -552,7 +552,7 @@ diag_counters!(
     DETECTS_RENDER_US => "detects_render_us",
     // Screener rebuilds, each a full pass over all markets; a positive rate means it is open.
     SCREENER_REBUILD => "screener_rebuild",
-    // Actual core-detect scans in `play_detect_sounds`, after its `detects_rev` gate. Counting before
+    // Actual core-detect scans in `play_detect_sounds`, after its sequence check. Counting before
     // that gate would show the feed-drain wake rate of roughly 250 Hz; this counts only revisions.
     DETECT_SCAN => "detect_scan",
     // `sync_orders_from_backend_notify` calls from chart-panel observers, multiplied by the number
