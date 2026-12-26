@@ -257,9 +257,12 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
         loop {
             // Read again before every request: the old core kept trading meanwhile.
             plan.refresh_strategies(say);
-            let StopAnswer::Refused { open_deals } = plan.stop_old(say).with_context(pending)?
-            else {
-                break;
+            let open_deals = match plan.stop_old(say).with_context(pending)? {
+                StopAnswer::Stopped => break,
+                StopAnswer::Refused { open_deals } => open_deals,
+                StopAnswer::NotReached => anyhow::bail!(
+                    "no shutdown request reached the source. Check the source service and its auto-start before continuing. The new installation is kept at {dir}"
+                ),
             };
             println!(
                 "The old core keeps running ({} unfinished deals). Stop it in Moonbot Classic; asking \

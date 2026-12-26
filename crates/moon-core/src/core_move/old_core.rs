@@ -34,9 +34,8 @@ pub enum StopAnswer {
     /// The core keeps running. `open_deals` counts the deals it had unfinished — the orders that
     /// make a core refuse to stop — or is `None` when it could not be read.
     Refused { open_deals: Option<usize> },
-    /// Nothing answers at the address at all. That is a stopped core only for a caller who has
-    /// seen this core answer there before; otherwise it may as well be a wrong address with the
-    /// core running elsewhere, and the caller must not take it as down.
+    /// There was no live connection to deliver the shutdown request.
+    /// Silence alone is not permission to start trading elsewhere.
     NotReached,
 }
 
@@ -56,7 +55,15 @@ pub fn request_stop(cfg: ClientConfig, timeout: Duration) -> anyhow::Result<Stop
     };
     // The handshake's own lifecycle events are still queued: only what follows the request
     // tells whether the link was lost.
-    client.drain_lifecycle_events_into(&mut Vec::new());
+    let mut events = Vec::new();
+    client.drain_lifecycle_events_into(&mut events);
+    if events
+        .iter()
+        .any(|event| matches!(event, LifecycleEvent::Reconnecting))
+    {
+        close(client);
+        return Ok(StopAnswer::NotReached);
+    }
     client
         .settings()
         .request_core_shutdown()

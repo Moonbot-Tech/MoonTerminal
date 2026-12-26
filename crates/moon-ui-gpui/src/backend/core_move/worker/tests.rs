@@ -60,3 +60,18 @@ fn the_snapshot_count_rides_the_settings_row_not_the_log() {
     );
     assert_eq!(steps.rows()[0].state, StepState::Failed);
 }
+
+#[test]
+fn waiting_repeats_shutdown_until_a_click_or_cancellation() {
+    use super::{Command, next_stop_attempt};
+    use std::time::Duration;
+    let (send, answers) = std::sync::mpsc::channel();
+    let decide = || next_stop_attempt(&answers, Duration::ZERO);
+    assert_eq!(decide(), Command::Retry);
+    send.send(Command::Retry).unwrap();
+    assert_eq!(decide(), Command::Retry);
+    send.send(Command::Cancel).unwrap();
+    assert_eq!(decide(), Command::Cancel);
+    drop(send);
+    assert_eq!(decide(), Command::Cancel);
+}

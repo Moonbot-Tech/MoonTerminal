@@ -74,9 +74,6 @@ pub struct Plan {
     strategies_off: bool,
     /// The old core's key and address, when it is known.
     old: Option<(ConnectionPacket, String, u16)>,
-    /// Whether the old core answered at that address during this move. Only then does silence
-    /// there mean it stopped, rather than a wrong address.
-    old_answered: bool,
 }
 
 impl Plan {
@@ -129,7 +126,6 @@ impl Plan {
             }
         };
         let packet = old_packet.with_endpoint(request.public_ip, request.proto_port);
-        let mut old_answered = false;
 
         // The exchange is the user's, else the one the old core reports for itself (a terminal
         // core); without either, `archive::compose` reads it off the strategy files. `asked` is
@@ -152,7 +148,6 @@ impl Plan {
                     };
                     match ask() {
                         Ok(name) => {
-                            old_answered = true;
                             asked = true;
                             name
                         }
@@ -182,7 +177,6 @@ impl Plan {
                     bytes: taken.bytes.len(),
                     exchange: taken.exchange.clone(),
                 });
-                old_answered = true;
                 (taken.bytes, taken.exchange, true)
             }
         };
@@ -207,7 +201,6 @@ impl Plan {
         let strategies = match uid {
             Some(_) if request.strategy_sync => {
                 let mut set = read_old_strategies(old.as_ref(), carry_required, say)?;
-                old_answered |= set.is_some();
                 // Switched off, the new core holds the strategies but trades none until someone
                 // checks them — a move that wants the new core verified before it trades.
                 if request.strategies_off {
@@ -238,7 +231,6 @@ impl Plan {
             carry_required,
             strategies_off: request.strategies_off,
             old,
-            old_answered,
         })
     }
 
@@ -261,7 +253,6 @@ impl Plan {
                     folders: set.folders.len(),
                 });
                 self.strategies = Some(set);
-                self.old_answered = true;
             }
             Ok(None) => {}
             Err(e) => say(MoveStep::Warning(
@@ -276,32 +267,17 @@ impl Plan {
         self.old.is_some()
     }
 
-    /// Ask the old core to stop and see whether it does: [`StopAnswer::Stopped`] or
-    /// [`StopAnswer::Refused`], never `NotReached` — silence counts as stopped only for a core
-    /// that answered at this address earlier in the move, and is an error otherwise.
-    pub fn stop_old(&mut self, say: &mut dyn FnMut(MoveStep)) -> anyhow::Result<StopAnswer> {
-        let (packet, host, port) = self
-            .old
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("the old core's address is not known"))?;
+    /// An earlier snapshot is never evidence that this request reached
+    /// the source. Without contact, defer to a service check or the owner.
+    pub fn stop_old(&self, say: &mut dyn FnMut(MoveStep)) -> anyhow::Result<StopAnswer> {
+        let (packet, host, port) = self.old.as_ref().context("unknown source address")?;
         say(MoveStep::StopRequested);
-        let answer = match old_core::request_stop(config(packet, host, *port)?, CORE_TIMEOUT)
-            .with_context(|| format!("stop the old core at {host}:{port}"))?
-        {
-            StopAnswer::NotReached if self.old_answered => StopAnswer::Stopped,
-            StopAnswer::NotReached => anyhow::bail!(
-                "nothing answers at {host}:{port}, where the old core is expected: if the address \
-                 is wrong, the old core may still run elsewhere. Check it; once the old core is \
-                 down, start the new one knowingly"
-            ),
-            answer => answer,
-        };
+        let answer = old_core::request_stop(config(packet, host, *port)?, CORE_TIMEOUT)
+            .with_context(|| format!("stop the old core at {host}:{port}"))?;
         match answer {
-            StopAnswer::Refused { open_deals } => {
-                self.old_answered = true;
-                say(MoveStep::OldRefused { open_deals });
-            }
-            _ => say(MoveStep::OldStopped),
+            StopAnswer::Refused { open_deals } => say(MoveStep::OldRefused { open_deals }),
+            StopAnswer::Stopped => say(MoveStep::OldStopped),
+            StopAnswer::NotReached => {}
         }
         Ok(answer)
     }

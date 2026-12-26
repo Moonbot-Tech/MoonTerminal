@@ -263,7 +263,7 @@ fn run_move(
         key: KeySource::Core(uid.to_string()),
         zip: None,
         exchange: None,
-        from: Some(from),
+        from: Some(from.clone()),
         report_db: true,
         strategy_sync: true,
         strategies_off: false,
@@ -365,70 +365,47 @@ fn run_move(
         rx.recv_timeout(Duration::from_secs(5)).ok().flatten()
     };
     let mut before;
-    'stop: loop {
-        // Read again before every request: the old core kept trading meanwhile.
+    let mut waiting = false;
+    loop {
         progress.mark(StepId::StopOld, StepState::Running, StepNote::Stopping);
         plan.refresh_strategies(say);
         before = report_stamp();
-        let StopAnswer::Refused { open_deals } = plan.stop_old(say)? else {
-            break;
+        let open_deals = match plan.stop_old(say) {
+            Ok(StopAnswer::Stopped) => break,
+            Ok(StopAnswer::Refused { open_deals }) => open_deals,
+            answer => {
+                let reason = match &answer {
+                    Ok(_) => t!("core_move.stop_unknown", old = &from, dir = &dir).to_string(),
+                    Err(error) => format!("{error:#}"),
+                };
+                match review_step(tx, answers, reason, answer.is_ok()) {
+                    Command::Retry => continue,
+                    Command::Confirm if plan.old_is_silent()? => break,
+                    Command::Confirm => continue,
+                    _ => return Ok(Event::Cancelled),
+                }
+            }
         };
         progress.mark(
             StepId::StopOld,
             StepState::Hold,
             StepNote::Refused { open_deals },
         );
-        // An answer still queued belongs to an earlier question and is dropped — except a
-        // cancel, which stands whenever it came.
-        while let Ok(stale) = answers.try_recv() {
-            if stale == Command::Cancel {
-                remove(form, &dir, say)?;
-                *stage = Stage::Nothing;
+        if !waiting {
+            send(Event::Refused { open_deals });
+            match answers.recv() {
+                Ok(Command::WaitForStop) => waiting = true,
+                Ok(Command::Retry) => {}
+                _ => return Ok(Event::Cancelled),
+            }
+        }
+        if waiting {
+            send(Event::Waiting);
+            if next_stop_attempt(answers, WATCH) != Command::Retry {
                 return Ok(Event::Cancelled);
             }
         }
-        send(Event::Refused { open_deals });
-        match answers.recv() {
-            Ok(Command::Retry) => send(Event::Resumed),
-            Ok(Command::WaitForStop) => {
-                send(Event::Waiting);
-                loop {
-                    match answers.recv_timeout(WATCH) {
-                        Ok(Command::Retry) => {
-                            send(Event::Resumed);
-                            continue 'stop;
-                        }
-                        Ok(Command::WaitForStop | Command::Confirm) => {}
-                        Ok(Command::Cancel) | Err(RecvTimeoutError::Disconnected) => {
-                            remove(form, &dir, say)?;
-                            *stage = Stage::Nothing;
-                            return Ok(Event::Cancelled);
-                        }
-                        // The old core answered at its address before (it refused): silence
-                        // there now is its user having stopped it.
-                        Err(RecvTimeoutError::Timeout) => {
-                            if plan.old_is_silent()? {
-                                // A cancel sent while the old core was being probed stands: it
-                                // was the user's last word before the move went on.
-                                if answers.try_iter().any(|c| c == Command::Cancel) {
-                                    remove(form, &dir, say)?;
-                                    *stage = Stage::Nothing;
-                                    return Ok(Event::Cancelled);
-                                }
-                                send(Event::Line(t!("core_move.old_stopped_by_hand").to_string()));
-                                send(Event::Resumed);
-                                break 'stop;
-                            }
-                        }
-                    }
-                }
-            }
-            Ok(Command::Cancel | Command::Confirm) | Err(_) => {
-                remove(form, &dir, say)?;
-                *stage = Stage::Nothing;
-                return Ok(Event::Cancelled);
-            }
-        }
+        send(Event::Resumed);
     }
     *stage = Stage::OldStopped(dir.clone());
     progress.mark(StepId::StopOld, StepState::Done, StepNote::OldStopped);
@@ -487,6 +464,15 @@ fn run_move(
     Ok(Event::Started {
         address: format!("{}:{}", form.public_ip, form.proto_port),
     })
+}
+
+/// Both the background timer and the button repeat the actual request.
+fn next_stop_attempt(answers: &mpsc::Receiver<Command>, delay: Duration) -> Command {
+    match answers.recv_timeout(delay) {
+        Ok(command) => command,
+        Err(RecvTimeoutError::Timeout) => Command::Retry,
+        Err(RecvTimeoutError::Disconnected) => Command::Cancel,
+    }
 }
 
 /// Leave the prepared installation in place while its owner checks a step.
