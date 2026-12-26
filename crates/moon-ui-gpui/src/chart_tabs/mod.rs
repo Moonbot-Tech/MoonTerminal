@@ -81,9 +81,6 @@ pub(crate) const CHART_SLOT_SIZE: (f32, f32) = (
     stack::DEFAULT_SCROLL_HEIGHT as f32,
 );
 
-/// Maximum candidates inspected while preserving a Main chart's market across Auto cores.
-const AUTO_MARKET_SEARCH_LIMIT: usize = 256;
-
 /// Return the concrete Auto core that may retarget one group's Main chart.
 ///
 /// Args:
@@ -240,31 +237,24 @@ impl AutoWorkspaceChartState {
 ///     candidates: Target-core market names paired with labels from the same market source.
 ///
 /// Returns:
-///     Exact market-name availability first, then the same match key and quote, then the same
-///     match key alone. `None` leaves the chart unchanged.
+///     Keep the exact contract only for the same coin. Otherwise follow the same
+///     catalog identity and quote policy as a cross-venue comparison.
 fn preferred_auto_workspace_market(
     current_market: &str,
     current_label: &MarketLabel,
     candidates: &[(String, MarketLabel)],
 ) -> Option<String> {
-    if let Some((market, _)) = candidates
-        .iter()
-        .find(|(market, _)| market == current_market)
-    {
-        return Some(market.clone());
+    let wanted = current_label.identity();
+    if candidates.iter().any(|(name, label)| {
+        name == current_market
+            && (label.identity() == wanted
+                || (current_label.canonic.is_empty()
+                    && label.coin.eq_ignore_ascii_case(&current_label.coin)))
+    }) {
+        return Some(current_market.to_string());
     }
-    let match_key = current_label.match_key();
-    candidates
-        .iter()
-        .find(|(_, label)| {
-            label.match_key() == match_key && label.quote.eq_ignore_ascii_case(&current_label.quote)
-        })
-        .or_else(|| {
-            candidates
-                .iter()
-                .find(|(_, label)| label.match_key() == match_key)
-        })
-        .map(|(market, _)| market.clone())
+    moon_core::market::pick_market_for_identity(candidates, &wanted, &current_label.quote)
+        .map(str::to_owned)
 }
 
 /// Return the chart-tab strip height in pixels.
@@ -876,7 +866,7 @@ impl ChartTabs {
     /// when any selected market falls outside the new concrete core.
     ///
     /// The current Main instrument is preserved only when the target core can actually serve it:
-    /// exact market name, then catalog match key plus quote, then match key alone. Construction
+    /// same coin by catalog identity, preferring the exact market name. Construction
     /// seeds the applied core only when the actual restored Main belongs to that core. Focus-only
     /// revisions compare equal, while a later Main move away from the selected core becomes a new
     /// retarget attempt. Overview clears the marker but deliberately leaves Main untouched.
@@ -912,19 +902,15 @@ impl ChartTabs {
             let backend = self.backend.read(cx);
             let source = backend.session.market_source();
             let current_label = source.market_label(current_core, &current_market);
-            let match_key = current_label.match_key();
-            let mut market_names = Vec::new();
-            for query in [&current_market, &current_label.coin, &match_key] {
-                for market in source.search_markets(target_core, query, AUTO_MARKET_SEARCH_LIMIT) {
-                    if !market_names.contains(&market) {
-                        market_names.push(market);
-                    }
-                }
+            let mut candidates = source.labelled_search(
+                target_core,
+                &current_label.identity(),
+                crate::controls::coin_search::COIN_MATCH_LIMIT,
+            );
+            // Without the source catalog a fallback coin can miss the exact contract.
+            if current_label.canonic.is_empty() {
+                candidates.extend(source.labelled_search(target_core, &current_market, 1));
             }
-            let names: Vec<&str> = market_names.iter().map(String::as_str).collect();
-            let labels = source.market_labels(target_core, &names);
-            let candidates: Vec<(String, MarketLabel)> =
-                market_names.into_iter().zip(labels).collect();
             preferred_auto_workspace_market(&current_market, &current_label, &candidates)
         };
         let Some(target_market) = target_market else {

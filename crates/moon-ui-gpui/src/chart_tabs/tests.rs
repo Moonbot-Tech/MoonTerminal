@@ -117,7 +117,7 @@ fn auto_market_selection_prefers_exact_then_pair_then_coin() {
     let candidates = vec![
         ("AAVEUSDT".to_string(), label("AAVE", "USDT")),
         ("AAVEUSD_PERP".to_string(), label("AAVE_RP", "USD")),
-        ("AAVEUSD".to_string(), label("AAVE", "USD")),
+        ("AAVEUSD".to_string(), label("AAVE_0925", "USD")),
     ];
 
     assert_eq!(
@@ -135,6 +135,37 @@ fn auto_market_selection_prefers_exact_then_pair_then_coin() {
     );
     assert_eq!(
         preferred_auto_workspace_market("MISSING", &label("SOL", "USDT"), &candidates),
+        None
+    );
+}
+
+/// Auto follows the catalog coin across multipliers, including when the old symbol was reused.
+#[test]
+fn auto_rejects_a_reused_name_and_resolves_the_catalog_coin() {
+    let current = MarketLabel {
+        canonic: "BONK".into(),
+        ..label("1000BONK", "USDT")
+    };
+    let candidates = vec![
+        ("1000BONKUSDT".into(), label("OTHER", "USDT")),
+        ("BONK-USDT".into(), label("BONK", "USDT")),
+    ];
+    assert_eq!(
+        preferred_auto_workspace_market("1000BONKUSDT", &current, &candidates).as_deref(),
+        Some("BONK-USDT")
+    );
+    assert_eq!(
+        preferred_auto_workspace_market("1000BONKUSDT", &current, &candidates[..1]),
+        None
+    );
+    let offline = label("1000BONK", "USDT");
+    let unchanged = [("1000BONKUSDT".into(), current.clone())];
+    assert_eq!(
+        preferred_auto_workspace_market("1000BONKUSDT", &offline, &unchanged).as_deref(),
+        Some("1000BONKUSDT")
+    );
+    assert_eq!(
+        preferred_auto_workspace_market("1000BONKUSDT", &offline, &candidates),
         None
     );
 }
