@@ -279,6 +279,7 @@ fn all_command_states_fit_locales_themes_and_window_sizes(cx: &mut gpui::TestApp
             UiThemeMode::Light,
             UiThemeMode::Dark,
             UiThemeMode::Graphite,
+            UiThemeMode::Obsidian,
             UiThemeMode::LightExperimental,
             UiThemeMode::DarkExperimental,
         ] {
