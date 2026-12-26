@@ -133,6 +133,15 @@ pub(super) fn danger_el(
         .into_any_element()
 }
 
+/// Unlike the stored address, the editable form must round-trip through parse_target.
+fn edit_address(target: &Target) -> String {
+    if target.host.contains(':') {
+        format!("[{}]:{}", target.host, target.port)
+    } else {
+        target.addr()
+    }
+}
+
 impl SettingsView {
     /// Start address editing from the known address, discarding a previous probe's consent.
     pub(super) fn station_address_begin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -146,7 +155,7 @@ impl SettingsView {
         let Some(target) = self.telegram.server.known() else {
             return;
         };
-        let addr = target.addr();
+        let addr = edit_address(target);
         let ed = &mut self.telegram.server.station_access;
         ed.clear();
         ed.editing = true;

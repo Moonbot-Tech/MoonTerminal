@@ -84,3 +84,16 @@ fn the_danger_zone_names_why_it_is_off() {
         Some("telegram.server.access_pending_handover")
     );
 }
+
+#[test]
+fn editing_the_known_address_preserves_the_ssh_port() {
+    for host in ["2001:db8::1", "192.0.2.1", "example.test"] {
+        let original = super::Target {
+            host: host.into(),
+            port: 2022,
+        };
+        let edited = super::parse_target(&super::edit_address(&original)).unwrap();
+        assert_eq!(edited.host, original.host);
+        assert_eq!(edited.port, original.port);
+    }
+}
