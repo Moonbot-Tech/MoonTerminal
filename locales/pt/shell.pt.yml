@@ -297,7 +297,6 @@ core_settings.as_restart_after: "Reiniciar depois de"
 core_settings.as_blink_title: "Destaque da cotação do BTC"
 core_settings.as_blink: "Destacar a cotação do BTC quando ela se move"
 core_settings.as_alarm: "Som quando a cotação do BTC se move"
-core_settings.as_alarm_no: "Som nº"
 
 # --- Chart tab / detached chart window ---
 chartwin.tab_title: "Gráfico %{n}"

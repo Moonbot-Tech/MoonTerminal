@@ -271,21 +271,24 @@ pub(super) fn flag(
 ///
 /// Returns:
 ///     The dropdown and its preview button.
-pub(super) fn sound_cell(
+pub(super) fn sound_cell<T>(
     id: &'static str,
-    current: i32,
+    current: T,
     view: &Entity<Shell>,
-    set: fn(&mut CoreConfig, i32),
+    set: fn(&mut CoreConfig, T),
     p: MoonPalette,
     cx: &App,
-) -> impl IntoElement {
-    let name = crate::media::sound::mb_sound_name(current);
+) -> impl IntoElement
+where
+    T: TryFrom<i32> + Into<i32> + Copy + Eq + std::fmt::Display + 'static,
+{
+    let name = crate::media::sound::mb_sound_name(current.into());
     let label = name.clone().unwrap_or_else(|| format!("#{current}"));
     let view = view.clone();
     // The catalog's ordinal table: Moonbot's numbering, or the user's archive's.
-    let options = crate::media::sound::ordinals()
+    let options = crate::media::sound::ordinals::<T>()
         .into_iter()
-        .map(|(ordinal, _stem, label)| {
+        .map(|(ordinal, label)| {
             (
                 ordinal,
                 SharedString::from(format!("{id}-{ordinal}")),

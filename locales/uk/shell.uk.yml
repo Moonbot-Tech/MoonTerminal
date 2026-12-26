@@ -297,7 +297,6 @@ core_settings.as_restart_after: "Рестарт через"
 core_settings.as_blink_title: "Підсвітка курсу BTC"
 core_settings.as_blink: "Підсвічувати курс BTC при зміні"
 core_settings.as_alarm: "Звук при зміні курсу BTC"
-core_settings.as_alarm_no: "№ звуку"
 
 # --- Chart tab / detached chart window ---
 chartwin.tab_title: "Графік %{n}"

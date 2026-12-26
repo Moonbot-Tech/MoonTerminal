@@ -297,7 +297,6 @@ core_settings.as_restart_after: "Khởi động lại sau"
 core_settings.as_blink_title: "Tô sáng giá BTC"
 core_settings.as_blink: "Tô sáng giá BTC khi nó dịch"
 core_settings.as_alarm: "Kêu khi giá BTC dịch"
-core_settings.as_alarm_no: "Số âm"
 
 # --- Chart tab / detached chart window ---
 chartwin.tab_title: "Biểu đồ %{n}"

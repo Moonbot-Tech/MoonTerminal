@@ -297,7 +297,6 @@ core_settings.as_restart_after: "Şundan sonra yeniden başlat"
 core_settings.as_blink_title: "BTC kuru vurgusu"
 core_settings.as_blink: "BTC kuru hareket edince vurgula"
 core_settings.as_alarm: "BTC kuru hareket edince ses"
-core_settings.as_alarm_no: "Ses no."
 
 # --- Chart tab / detached chart window ---
 chartwin.tab_title: "Grafik %{n}"

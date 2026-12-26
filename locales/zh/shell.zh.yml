@@ -297,7 +297,6 @@ core_settings.as_restart_after: "重启等待"
 core_settings.as_blink_title: "BTC 价格高亮"
 core_settings.as_blink: "BTC 价格变动时高亮"
 core_settings.as_alarm: "BTC 价格变动时发出声音"
-core_settings.as_alarm_no: "声音编号"
 
 # --- Chart tab / detached chart window ---
 chartwin.tab_title: "图表 %{n}"

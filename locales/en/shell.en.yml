@@ -297,7 +297,6 @@ core_settings.as_restart_after: "Restart after"
 core_settings.as_blink_title: "BTC rate highlight"
 core_settings.as_blink: "Highlight the BTC rate when it moves"
 core_settings.as_alarm: "Sound when the BTC rate moves"
-core_settings.as_alarm_no: "Sound no."
 
 # --- Chart tab / detached chart window ---
 chartwin.tab_title: "Chart %{n}"

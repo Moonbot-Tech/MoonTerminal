@@ -34,3 +34,21 @@ fn sound_archive_name_resolves_and_has_one_selected_catalog_row() {
         Some("hook")
     );
 }
+
+#[test]
+fn btc_alarm_options_preserve_custom_numbers_without_clamping_larger_ones() {
+    let mut catalog = Catalog::embedded();
+    for n in [42, 256] {
+        let mut entry = catalog.entries()[0].clone();
+        entry.ordinal = Some(n);
+        entry.stem = format!("alarm{n}");
+        entry.label = entry.stem.clone();
+        entry.source = Source::Folder;
+        catalog.add(entry).unwrap();
+    }
+    super::super::CATALOG.with(|slot| *slot.borrow_mut() = catalog);
+    let options = super::super::ordinals::<u8>();
+    assert_eq!(options[0].0, 1);
+    assert_eq!(options.last(), Some(&(42, "alarm42".to_string())));
+    assert_eq!(super::super::ordinals::<i32>().last().unwrap().0, 256);
+}

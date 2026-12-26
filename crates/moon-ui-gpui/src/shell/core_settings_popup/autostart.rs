@@ -30,7 +30,7 @@ use crate::shell::core_settings::draft::{
 use crate::shell::core_settings::resolve_core_settings_write;
 use crate::{Backend, design};
 
-use super::widgets::{caption, flag, num, slider};
+use super::widgets::{caption, flag, num, slider, sound_cell};
 use super::{SettingsWidgets, TabCtx};
 
 /// The core's report counter line plus its Reset button.
@@ -591,11 +591,14 @@ pub(super) fn autostart_tab(
                         view,
                         |d, on| d.btc_blink.alarm_btc = on,
                     ))
-                    // A number, not a picker: the protocol carries `alarm_type` as an opaque
-                    // ordinal and sends no list of sound names to label a dropdown with. A nested
-                    // menu would also close this popover — see `def_alert_strategy_row`.
-                    .child(caption(t!("core_settings.as_alarm_no").to_string(), p, cx))
-                    .children(num(widgets, "as-alarm-type", cx)),
+                    .child(sound_cell(
+                        "as-alarm-sound",
+                        blink.alarm_type,
+                        view,
+                        |d, v| d.btc_blink.alarm_type = v,
+                        p,
+                        cx,
+                    )),
             ),
     );
 
@@ -845,16 +848,6 @@ pub(super) fn field_specs(
                 }
             },
             60.0,
-        ),
-        (
-            "as-alarm-type",
-            b.alarm_type.to_string(),
-            |d, t| {
-                if let Some(v) = parse_num(t) {
-                    d.btc_blink.alarm_type = v.clamp(0.0, 255.0) as u8;
-                }
-            },
-            44.0,
         ),
     ]
 }

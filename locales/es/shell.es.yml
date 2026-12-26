@@ -297,7 +297,6 @@ core_settings.as_restart_after: "Reiniciar tras"
 core_settings.as_blink_title: "Resaltado del precio de BTC"
 core_settings.as_blink: "Resaltar el precio de BTC cuando cambia"
 core_settings.as_alarm: "Sonido cuando cambia el precio de BTC"
-core_settings.as_alarm_no: "N.º de sonido"
 
 # --- Chart tab / detached chart window ---
 chartwin.tab_title: "Gráfico %{n}"
