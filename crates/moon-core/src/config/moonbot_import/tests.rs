@@ -115,12 +115,12 @@ fn a_moonbot_buffer_lands_its_scales_and_keypad_keys_in_the_group() {
         trade.order_sizes_usd,
         [50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0]
     );
-    assert_eq!(trade.order_size_sel, 2); // bNum in `ui_body`
+    assert_eq!(trade.order_size_sel, 1); // bNum 2 in `ui_body`
     assert_eq!(
         trade.exit.fixed_sell_pcts,
         [0.3f32, 0.7, 1.2, 2.5, 4.0, 8.0].map(f64::from)
     );
-    assert_eq!(trade.exit.fixed_sell_slot, Some(2)); // sbNum 1 in `ui_body`
+    assert_eq!(trade.exit.fixed_sell_slot, None); // No Trading flag in this buffer.
     assert_eq!(cfg.group("desk-b").trade, GroupTradeSettings::default());
 
     // What was written survives the trip through the file and the load-time repair unchanged.

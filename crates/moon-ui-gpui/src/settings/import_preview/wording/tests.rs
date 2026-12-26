@@ -20,13 +20,14 @@ fn mb_config() -> MoonBotConfig {
     MoonBotConfig {
         config_version: 1,
         x_t_mode: false,
+        fixed_sell_mode: true,
         ui: UiBlock {
             hide_demo_button: false,
             confirm_close: false,
             new_markets_on_top: false,
             coins_sort_order: 0,
             hotkeys: HotkeysPublic {
-                filled: true,
+                filled: false,
                 ver: 2,
                 order_sizes: [111.0, 222.0, 333.0, 444.0, 555.0, 666.0],
                 order_size_sel: 3,
@@ -201,16 +202,12 @@ fn english_wording_preserves_warning_and_refusal_evidence() {
         "SplitParts = 25 exceeds the maximum 20; importing 20"
     );
     assert_eq!(
-        warning(&ImportWarning::HotkeysUnfilled),
-        "The clipboard Hotkeys block is unfilled; sizes, percentages and selected slots are not transferred"
-    );
-    assert_eq!(
         warning(&ImportWarning::OrderSizeSelection { value: -2 }),
-        "bNum = -2 is outside 0..=5; the selected preset is not transferred"
+        "bNum = -2 is outside 1..=6; the selected preset is not transferred"
     );
     assert_eq!(
-        warning(&ImportWarning::FixedSellSelection { value: 6 }),
-        "sbNum = 6 is outside 0..=5; the selected fixed sell slot is not transferred"
+        warning(&ImportWarning::FixedSellSelection { value: 7 }),
+        "sbNum = 7 is outside 1..=6; the selected fixed sell slot is not transferred"
     );
     assert_eq!(
         warning(&ImportWarning::InvalidFixedSellPrices {

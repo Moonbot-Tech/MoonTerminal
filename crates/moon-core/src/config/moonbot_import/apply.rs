@@ -202,8 +202,7 @@ fn apply_group_item(cfg: &mut AppConfig, item: &SettingChange, target_core_ids: 
             true
         }
         (PlannedValue::FixedSellSel(sel), "group.fixed_sell_sel") => {
-            // Moonbot's `sbNum` is 0-based; the group's slot is 1..=6 (`None` = main TP).
-            let slot = usize::from(*sel) + 1;
+            let slot = usize::from(*sel);
             for group in groups {
                 cfg.group_mut(&group).trade.exit.fixed_sell_slot = Some(slot);
             }

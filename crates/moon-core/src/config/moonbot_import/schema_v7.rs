@@ -91,7 +91,7 @@ pub struct HotkeysPublic {
     pub ver: u8,
     /// Six manual-order sizes (`OSize`).
     pub order_sizes: [f64; 6],
-    /// Selected size slot (`bNum`); the plan validates the 0..=5 range.
+    /// Selected size slot (`bNum`); the plan validates the 1..=6 range.
     pub order_size_sel: i32,
     /// Raw `TShortCut` hotkeys for size slots (`OKeys`).
     pub order_size_keys: [u16; 6],
@@ -172,6 +172,8 @@ pub struct MoonBotConfig {
     pub config_version: u16,
     /// Trading.xTMode, or false when the optional full decoder cannot read this payload.
     pub x_t_mode: bool,
+    /// sbNum is a selection only when Trading.FixedSellMode is explicitly enabled.
+    pub fixed_sell_mode: bool,
     pub ui: UiBlock,
     pub theme: ThemeBlock,
     pub ini: IniBlock,
@@ -253,14 +255,16 @@ pub fn parse_payload(payload: &[u8]) -> Result<MoonBotConfig, ImportError> {
             )));
         }
     }
-    // seen guarantees that 4/5/6 appeared exactly once. Unwraps would be safe, but avoid panic.
+    // The full decoder also checks blocks skipped here. Failure withholds only the
+    // optional Trading flags, leaving ordinary preset values importable.
+    let trading = moonproto::shared_config::parse_payload(payload)
+        .ok()
+        .map(|config| config.trading);
     match (ui, theme, ini) {
         (Some(ui), Some(theme), Some(ini)) => Ok(MoonBotConfig {
             config_version,
-            // MoonProto has stricter guards for blocks this importer historically skips.
-            // Failure only withholds the optional mode row; existing imports stay accepted.
-            x_t_mode: moonproto::shared_config::parse_payload(payload)
-                .is_ok_and(|config| config.trading.x_t_mode),
+            x_t_mode: trading.as_ref().is_some_and(|t| t.x_t_mode),
+            fixed_sell_mode: trading.is_some_and(|t| t.fixed_sell_mode),
             ui,
             theme,
             ini,

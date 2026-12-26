@@ -92,11 +92,10 @@ import.preview.reason.unknown_key: "未知按键（VK 0x%{vk}）"
 import.preview.reason.invalid_color: "值“%{value}”无法解析为颜色"
 import.preview.reason.color_alpha: "颜色带有 alpha 0x%{alpha}，目标字段不支持"
 import.preview.warning.split_parts_clamped: "SplitParts = %{parts} 超过最大值 %{max}，将导入 %{value}"
-import.preview.warning.hotkeys_unfilled: "剪贴板中的 Hotkeys 块未填写，大小、百分比和所选槽位不导入"
 import.preview.warning.invalid_order_sizes: "OSize (F1-F6) = %{values} 中有非数值、零或负值，大小不导入"
-import.preview.warning.order_size_selection: "bNum = %{value} 超出 0..=5 范围，所选预设不导入"
+import.preview.warning.order_size_selection: "bNum = %{value} 超出 1..=6 范围，所选预设不导入"
 import.preview.warning.invalid_fixed_sell_prices: "SPrice (S1-S6) = %{values} 中有非数值或负值，百分比不导入"
-import.preview.warning.fixed_sell_selection: "sbNum = %{value} 超出 0..=5 范围，所选 fixed sell 槽位不导入"
+import.preview.warning.fixed_sell_selection: "sbNum = %{value} 超出 1..=6 范围，所选 fixed sell 槽位不导入"
 
 
 import.preview.value.extended_take_profit: "TP 模式：扩展 ×10"
