@@ -358,9 +358,14 @@ impl Shell {
         let tooltip_text = if compact {
             let mut text = format!(
                 "{status_text}\n{license_text}\nBOOK {book_levels} · FPS {fps:.0}\n\
-                 CPU APP/SYS {:.1}% / {:.1}% · GPU {:.1}%\n\
+                 CPU APP/SYS {:.1}% / {:.1}% · GPU {}\n\
                  RAM {:.1} MiB · Δ5s {:+.1} MiB",
-                snap.cpu_process, snap.cpu_system, snap.gpu_process, snap.mem_mb, snap.mem_delta_mb
+                snap.cpu_process,
+                snap.cpu_system,
+                snap.gpu_process
+                    .map_or_else(|| "—".to_string(), |gpu| format!("{gpu:.1}%")),
+                snap.mem_mb,
+                snap.mem_delta_mb
             );
             if !status.down_text.is_empty() {
                 text.push_str("\n\n");
@@ -518,9 +523,12 @@ impl Shell {
             MoonStatusItem::new("GPU")
                 .color(p.text_muted)
                 .gap_after(inner_gap),
-            MoonStatusItem::new(format!("{:.0}%", snap.gpu_process))
-                .color(p.text_soft)
-                .gap_after(value_gap),
+            MoonStatusItem::new(
+                snap.gpu_process
+                    .map_or_else(|| "—".to_string(), |gpu| format!("{gpu:.0}%")),
+            )
+            .color(p.text_soft)
+            .gap_after(value_gap),
             MoonStatusItem::new("RAM")
                 .color(p.text_muted)
                 .gap_after(inner_gap),

@@ -1346,10 +1346,10 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                             // figures a "did the chart get more expensive" question is asked in,
                             // and the same sampler the status bar already pays for.
                             format!(
-                                "cpu={:.1} sys={:.1} gpu={:.1} mem={:.0} windows={} charts={} gapmax={:.0} drawmax={:.0} dirtymax={:.0}",
+                                "cpu={:.1} sys={:.1} gpu={} mem={:.0} windows={} charts={} gapmax={:.0} drawmax={:.0} dirtymax={:.0}",
                                 b.snap.cpu_process,
                                 b.snap.cpu_system,
-                                b.snap.gpu_process,
+                                b.snap.gpu_process.map_or_else(|| "-".to_string(),|gpu|format!("{gpu:.1}")),
                                 b.snap.mem_mb,
                                 windows,
                                 charts,

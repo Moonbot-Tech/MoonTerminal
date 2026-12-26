@@ -126,8 +126,8 @@ pub struct MetricsSnapshot {
     pub mem_mb: f32,
     /// Process memory change over `MEM_WINDOW` in MiB; positive values indicate growth.
     pub mem_delta_mb: f32,
-    /// Current process GPU usage from Windows GPU Engine counters; zero elsewhere.
-    pub gpu_process: f32,
+    /// Current process GPU usage from Windows GPU Engine counters, if available.
+    pub gpu_process: Option<f32>,
     /// Memory the machine can still hand out without swapping, in MiB.
     pub mem_available_mb: f32,
     /// The machine's memory, in MiB.
@@ -210,7 +210,7 @@ impl Metrics {
             .front()
             .map(|(_, m0)| mem_mb - *m0)
             .unwrap_or(0.0);
-        let gpu_process = self.gpu.sample().unwrap_or(self.snap.gpu_process);
+        let gpu_process = self.gpu.sample();
 
         const MIB: f32 = 1024.0 * 1024.0;
         self.snap = MetricsSnapshot {
@@ -332,7 +332,6 @@ struct GpuProcessSampler {
     pid_pattern: String,
     query: windows_sys::Win32::System::Performance::PDH_HQUERY,
     counter: windows_sys::Win32::System::Performance::PDH_HCOUNTER,
-    available: bool,
 }
 
 #[cfg(windows)]
@@ -365,7 +364,6 @@ impl GpuProcessSampler {
             pid_pattern: format!("pid_{pid}_"),
             query,
             counter,
-            available,
         }
     }
 
@@ -375,12 +373,11 @@ impl GpuProcessSampler {
             PdhGetFormattedCounterArrayW,
         };
 
-        if !self.available {
+        if self.query.is_null() {
             return None;
         }
         unsafe {
             if PdhCollectQueryData(self.query) != 0 {
-                self.available = false;
                 return None;
             }
 
@@ -411,23 +408,13 @@ impl GpuProcessSampler {
                 return None;
             }
 
-            let mut total = 0.0_f64;
-            let mut matched = false;
-            for item in items.iter().take(count as usize) {
-                if item.szName.is_null() || item.FmtValue.CStatus != 0 {
-                    continue;
+            gpu_total(items.iter().take(count as usize).filter_map(|item| {
+                if item.szName.is_null() {
+                    return None;
                 }
                 let name = wide_ptr_to_string(item.szName);
-                if !name.contains(&self.pid_pattern) {
-                    continue;
-                }
-                let value = item.FmtValue.Anonymous.doubleValue;
-                if value.is_finite() && value > 0.0 {
-                    total += value;
-                    matched = true;
-                }
-            }
-            matched.then_some(total.clamp(0.0, 100.0) as f32)
+                name.contains(&self.pid_pattern).then_some(&item.FmtValue)
+            }))
         }
     }
 }
@@ -467,6 +454,24 @@ impl GpuProcessSampler {
     }
 
     fn sample(&mut self) -> Option<f32> {
-        Some(0.0)
+        None
     }
 }
+
+#[cfg(windows)]
+fn gpu_total<'a>(
+    values: impl Iterator<Item = &'a windows_sys::Win32::System::Performance::PDH_FMT_COUNTERVALUE>,
+) -> Option<f32> {
+    use windows_sys::Win32::System::Performance::{PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA};
+    // A successful read of idle engines is zero. No usable sample for this
+    // process must not be displayed as idle or retain an older load.
+    values
+        .filter(|v| matches!(v.CStatus, PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA))
+        .map(|v| unsafe { v.Anonymous.doubleValue })
+        .filter(|value| value.is_finite() && *value >= 0.)
+        .reduce(|a, b| a + b)
+        .map(|v| v.min(100.) as f32)
+}
+
+#[cfg(all(windows, test))]
+mod tests;
