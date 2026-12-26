@@ -55,7 +55,7 @@ impl SentOrder {
     }
 }
 
-/// Only a pending placement locks the column. A timeout does not imply a core rejection.
+/// Feedback belongs to the latest click only. A matching order is not proof of who sent it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) enum OrderStatus {
     #[default]
@@ -78,27 +78,23 @@ pub(crate) enum OrderStatus {
 
 impl OrderStatus {
     /// Call only after successful enqueue with UIDs captured immediately before the send.
-    /// A repeat click cannot replace the original price, deadline or baseline.
+    /// A repeat click replaces the feedback, not the previous order.
     pub(crate) fn begin(
         &mut self,
         row_price_ticks: i64,
         sent: SentOrder,
         now: u64,
         known_uids: impl IntoIterator<Item = u64>,
-    ) -> bool {
-        if self.is_locked() {
-            return false;
-        }
+    ) {
         *self = Self::Placing {
             row_price_ticks,
             sent,
             since_ms: now,
             known: known_uids.into_iter().collect(),
         };
-        true
     }
 
-    /// Only one distinct matching new UID can confirm. Re-evaluate ambiguity on each snapshot
+    /// Display a possible match only for one distinct new UID. Re-evaluate ambiguity on each snapshot
     /// until it clears or the original deadline expires.
     pub(crate) fn observe(&mut self, now: u64, candidates: impl IntoIterator<Item = Candidate>) {
         match self {
@@ -145,7 +141,7 @@ impl OrderStatus {
         *self = Self::Idle;
     }
 
-    /// Whether a second click would overlap the pending order.
+    /// Whether a new snapshot could still show a matching order.
     pub(crate) fn is_locked(&self) -> bool {
         self.placing_price().is_some()
     }

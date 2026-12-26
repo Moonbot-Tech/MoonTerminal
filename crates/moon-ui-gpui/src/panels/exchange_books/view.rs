@@ -253,8 +253,8 @@ fn core_line(
     let line = detail(cx).debug_selector(|| format!("books-detail-{core}"));
     let status = match column.feedback {
         Feedback::Placing(_) => Some((t!("exchange_books.placing"), p.text)),
-        Feedback::Placed => Some((t!("exchange_books.placed"), design::positive_color(p))),
-        Feedback::NotPlaced => Some((t!("exchange_books.not_placed"), design::danger_color(p))),
+        Feedback::Placed => Some((t!("exchange_books.placed"), p.text)),
+        Feedback::NotPlaced => Some((t!("exchange_books.not_placed"), p.text_muted)),
         Feedback::Idle => None,
     };
     let has_status = status.is_some();
@@ -546,7 +546,7 @@ fn depth_cell(
         );
     }
     if placing {
-        return line.child(
+        line = line.child(
             div()
                 .flex_none()
                 .debug_selector(|| "books-placing".into())
@@ -858,7 +858,6 @@ pub(super) fn refusal(
         .flatten();
     let reason = match column {
         Some(column) if column.view_only() => t!("exchange_books.view_only"),
-        Some(column) if column.feedback.locked() => t!("exchange_books.placing"),
         Some(column) if column.rows.is_empty() || column.frozen() => state_text(column),
         _ => return t!("exchange_books.no_row").into_owned(),
     };

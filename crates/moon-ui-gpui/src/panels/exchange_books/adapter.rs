@@ -815,7 +815,7 @@ pub(super) enum Feedback {
 }
 
 impl Feedback {
-    /// Final outcomes are informational. Only the in-flight click locks the market.
+    /// Keep the selected destination stable while its feedback is visible.
     pub(super) fn locked(self) -> bool {
         matches!(self, Self::Placing(_))
     }
@@ -881,7 +881,7 @@ pub(super) struct BookColumn {
 impl BookColumn {
     /// Depth binds the column now and checks tick eligibility at the pointer later.
     pub(super) fn depth_binding(&self) -> Option<Rc<OrderTarget>> {
-        if self.frozen() || self.feedback.locked() {
+        if self.frozen() {
             return None;
         }
         self.binding.clone()
@@ -926,9 +926,9 @@ impl BookColumn {
             && self.market() == other.market()
     }
 
-    /// A coarse gap, a locked column and a frozen snapshot have no mouse handler.
+    /// A coarse gap and a frozen snapshot have no mouse handler.
     pub(super) fn bind(&self, row: &GridRow) -> Option<RowBinding> {
-        if self.frozen() || self.feedback.locked() || !(row.buy || row.sell) {
+        if self.frozen() || !(row.buy || row.sell) {
             return None;
         }
         Some(RowBinding {

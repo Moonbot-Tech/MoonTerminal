@@ -8,7 +8,7 @@ use moon_ui::{DockArea, DockEvent, Panel, PanelEvent, PanelState};
 use super::ExchangeBooksPanel;
 use super::access::CoreAccess;
 use super::adapter::{BookFeed, Feedback, RowBinding, known_uids};
-use super::lifecycle::{OrderStatus, SentOrder};
+use super::lifecycle::SentOrder;
 use super::{
     header::{self, Header},
     view,
@@ -355,12 +355,7 @@ impl ExchangeBooksPanel {
         let current_band = self.current_band(cx);
         let backend = self.backend.upgrade()?;
         let sent = backend.update(cx, |b, bcx| {
-            if !crate::workspace::should_persist_normal_dock(b.workspace_mode(&self.group))
-                || self
-                    .status
-                    .get(&target.venue)
-                    .is_some_and(OrderStatus::is_locked)
-            {
+            if !crate::workspace::should_persist_normal_dock(b.workspace_mode(&self.group)) {
                 return None;
             }
             let intent = intent(self, b)?;
