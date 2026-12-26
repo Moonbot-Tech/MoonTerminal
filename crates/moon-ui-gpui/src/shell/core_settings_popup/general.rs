@@ -28,7 +28,7 @@ use crate::shell::core_settings::{BlacklistReveal, coin_blacklist_remove_button}
 use super::widgets::{
     caption, def_alert_strategy_row, flag, num, slider, sound_cell, stretch_field,
 };
-use super::{SettingsWidgets, TabCtx, TextEditors};
+use super::{BLACKLIST_FIELD, SettingsWidgets, TabCtx};
 
 /// Editors this tab owns; see [`super::field_specs`] for the tuple's shape.
 ///
@@ -53,6 +53,12 @@ pub(super) fn field_specs(
                 }
             }) as fn(&mut CoreConfig, &str),
             48.0,
+        ),
+        (
+            BLACKLIST_FIELD,
+            draft.general.blacklist_text.clone(),
+            |d, text| d.general.blacklist_text = text.to_string(),
+            0.0,
         ),
         (
             "gen-lev-config",
@@ -218,7 +224,6 @@ pub(super) fn compact_blacklist_rows(
 ///     ctx: Popup-wide addressing and palette.
 ///     draft: Staged settings; every control reads and writes it.
 ///     widgets: Sliders prepared by Shell for this render.
-///     editors: Retained blacklist and strategy-filter editors.
 ///     view: Shell entity used to stage changes.
 ///     blacklist_expanded: Whether to render the multiline blacklist editor.
 ///     bl_reveal: Coin highlighted on this tab, when a reveal is showing.
@@ -233,7 +238,6 @@ pub(super) fn general_tab(
     ctx: &TabCtx<'_>,
     draft: &CoreConfig,
     widgets: &SettingsWidgets,
-    editors: &TextEditors<'_>,
     view: &Entity<Shell>,
     blacklist_expanded: bool,
     bl_reveal: Option<BlacklistReveal<'_>>,
@@ -318,22 +322,21 @@ pub(super) fn general_tab(
         .selected(blacklist_expanded)
         .on_click(move |_, w, app| on_toggle_blacklist(w, app))
         .render();
-    // Collapsed mode uses a single-line MoonInput so the hidden tail cannot stretch the field.
-    // Expanded mode uses a separate multiline state. Sharing one state is impossible: MoonTextArea
-    // permanently switches it to multiline, after which the collapsed input renders as a narrow
-    // strip. Shell synchronizes the two when the ellipsis is toggled, and both stage on Blur/Enter.
-    // `submit_on_enter` stages instead of inserting a newline because the token list is logically
-    // one line. The text area uses only the default Normal height, about three scrolling lines,
-    // because moonui does not re-export `MoonTextAreaSize::Custom`.
+    // Both modes edit the same draft on every change, even when the next
+    // click removes a token without blurring this input.
+    let editor = &widgets
+        .field(BLACKLIST_FIELD)
+        .expect("blacklist field on General")
+        .state;
     let bl_field: AnyElement = if blacklist_expanded {
         MoonTextArea::new("core-bl-area")
-            .state(editors.area)
+            .state(editor)
             .submit_on_enter(true)
             .mono(true)
             .into_any_element()
     } else {
         MoonInput::new("core-bl-text")
-            .state(editors.input)
+            .state(editor)
             .size(design::INPUT_SIZE)
             .into_any_element()
     };

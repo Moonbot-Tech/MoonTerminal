@@ -235,3 +235,77 @@ fn an_unchanged_page_needs_no_send_and_a_stale_page_cannot_back_an_edit() {
         },
     );
 }
+
+#[test]
+fn typing_into_the_blacklist_changes_the_draft_before_blur() {
+    use crate::shell::Shell;
+    use crate::test_support::fixtures;
+    use gpui::{AppContext, px};
+    use moon_core_settings::{SharedConfig, core_config_from_proto};
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::typing_into_the_blacklist_changes_the_draft_before_blur"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend_with_cores(2, cx));
+                let mut page = core_config_from_proto(&SharedConfig::default());
+                page.general.blacklist_text = "XONE".into();
+                let mut shell = None;
+                let window = app.open_window(gpui::size(px(1900.), px(1000.)), |window, cx| {
+                    let view = cx.new(|cx| {
+                        Shell::new(
+                            backend.clone(),
+                            "UNIT_01".into(),
+                            None,
+                            0.,
+                            Default::default(),
+                            window,
+                            cx,
+                        )
+                    });
+                    shell = Some(view.clone());
+                    moon_ui::Root::new(view, window, cx)
+                });
+                let shell = shell.unwrap();
+                let input = app.update(|cx| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            shell.update(cx, |s, cx| {
+                                s.core_settings_seed = Some(page.clone());
+                                s.core_settings_draft = Some(page);
+                                s.core_settings_widgets(window, cx);
+                                s.core_settings_editors
+                                    .input(super::BLACKLIST_FIELD)
+                                    .unwrap()
+                            })
+                        })
+                        .unwrap()
+                });
+                app.update(|cx| {
+                    input.update(cx, |field, cx| {
+                        field.sync_value("XONE,XTWO", cx);
+                        cx.emit(moon_ui::MoonInputEvent::Change);
+                    })
+                });
+                app.update(|cx| {
+                    let state = shell.read(cx);
+                    let draft = state.core_settings_draft.as_ref().unwrap();
+                    assert_eq!(draft.general.blacklist_text, "XONE,XTWO");
+                    assert_eq!(
+                        state
+                            .core_settings_seed
+                            .as_ref()
+                            .unwrap()
+                            .general
+                            .blacklist_text,
+                        "XONE"
+                    );
+                });
+            });
+        },
+    );
+}

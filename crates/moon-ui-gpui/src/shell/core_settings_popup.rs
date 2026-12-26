@@ -78,13 +78,9 @@ pub(crate) struct TabCtx<'a> {
     pub(crate) p: MoonPalette,
 }
 
-/// Retained text editors the General tab renders, all owned by Shell.
-pub(crate) struct TextEditors<'a> {
-    pub(crate) input: &'a Entity<MoonInputState>,
-    pub(crate) area: &'a Entity<MoonInputState>,
-}
+/// Shared key for the collapsed input and the expanded text area.
+pub(super) const BLACKLIST_FIELD: &str = "core-bl-text";
 
-/// One numeric editor already created for this render, paired with the width it should occupy.
 pub(crate) struct NumField {
     pub(crate) state: Entity<MoonInputState>,
     pub(crate) id: &'static str,
@@ -199,7 +195,6 @@ pub(crate) fn core_settings_tab_strip(
 ///     tab: Selected tab.
 ///     draft: Staged settings, absent until the core's configuration arrives.
 ///     widgets: Editors and sliders prepared by Shell for this render.
-///     editors: Retained blacklist and strategy-filter editors.
 ///     blacklist_expanded: Whether to render the multiline blacklist editor.
 ///     armed: The destructive action awaiting its confirming click, if any.
 ///     bl_reveal: Coin highlighted on the blacklist, when a reveal is showing.
@@ -220,7 +215,6 @@ pub(crate) fn core_settings_content(
     tab: CoreSettingsTab,
     draft: Option<&CoreConfig>,
     widgets: &SettingsWidgets,
-    editors: &TextEditors<'_>,
     blacklist_expanded: bool,
     armed: Option<ArmedAction>,
     bl_reveal: Option<BlacklistReveal<'_>>,
@@ -304,7 +298,6 @@ pub(crate) fn core_settings_content(
                 ctx,
                 draft,
                 widgets,
-                editors,
                 view,
                 blacklist_expanded,
                 bl_reveal,

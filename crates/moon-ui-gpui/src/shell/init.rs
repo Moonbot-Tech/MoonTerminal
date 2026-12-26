@@ -538,13 +538,6 @@ impl Shell {
         let tp_input = cx.new(|cx| MoonInputState::new(window, cx));
         let sl_input = cx.new(|cx| MoonInputState::new(window, cx));
         let lev_input = cx.new(|cx| MoonInputState::new(window, cx));
-        let blacklist_input = cx.new(|cx| MoonInputState::new(window, cx));
-        // Start in multiline mode, but make Enter submit rather than insert a newline.
-        let blacklist_area = cx.new(|cx| {
-            MoonInputState::new(window, cx)
-                .multi_line(true)
-                .submit_on_enter(true)
-        });
         // Quiet-mode schedule and bypass editors, committing the WHOLE popup (see `shell::quiet`).
         // NOT on Change: every keystroke of an `HH:MM` field is a valid time of its own ("2" is
         // 02:00), so a per-keystroke commit would make half-typed hours the live schedule and could
@@ -584,24 +577,6 @@ impl Shell {
             &sl_input,
             &lev_input,
         );
-
-        // Both blacklist editors STAGE into the popup's draft on Blur or Enter; nothing here writes
-        // to the core, because everything below the popup's tab strip commits under its OK.
-        let stage_bl = |this: &mut Self, ev: &MoonInputEvent, cx: &mut Context<Self>| {
-            if matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
-                this.stage_blacklist_text(cx);
-            }
-        };
-        cx.subscribe(
-            &blacklist_input,
-            move |this, _inp, ev: &MoonInputEvent, cx| stage_bl(this, ev, cx),
-        )
-        .detach();
-        cx.subscribe(
-            &blacklist_area,
-            move |this, _inp, ev: &MoonInputEvent, cx| stage_bl(this, ev, cx),
-        )
-        .detach();
 
         // Focus the window root immediately so hotkeys, including F keys, work even when Main is
         // empty and the dock has nothing else to focus; see the `focus` field.
@@ -667,8 +642,6 @@ impl Shell {
             core_settings_draft: None,
             core_settings_seed: None,
             core_settings_editors: Default::default(),
-            blacklist_input,
-            blacklist_area,
             open_metric_popup: None,
             focus,
             modifier_watch: moon_ui::MoonHotkeyModifierWatch::default(),

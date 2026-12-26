@@ -70,29 +70,30 @@ pub(crate) fn fmt_hhmm(minutes: u16) -> String {
 }
 
 impl Shell {
-    /// Seed the draft from the core the popup belongs to.
-    ///
-    /// Returns `false` when that core has no configuration yet, which is the normal state for the
-    /// first few seconds after connecting: the runtime is still fetching the full snapshot, and the
-    /// tabs render their waiting placeholder until it lands.
-    pub(super) fn seed_core_draft(&mut self, cx: &App) -> bool {
-        let Some(core) = self.core_settings_target.map(|target| target.core) else {
-            return false;
+    /// Follow the core while the user has no edits. Re-seeding an unchanged
+    /// page on every render would move the caret under their fingers.
+    pub(super) fn sync_core_draft(&mut self, cx: &App) {
+        if self.core_settings_draft != self.core_settings_seed {
+            return;
+        }
+        let Some(target) = self.core_settings_target else {
+            return;
         };
         let Some(config) = self
             .backend
             .read(cx)
             .session
             .store()
-            .core(core)
-            .and_then(|d| d.core_config.clone())
+            .core(target.core)
+            .and_then(|d| d.live_core_config())
         else {
-            return false;
+            return;
         };
-        self.core_settings_seed = Some(config.clone());
-        self.core_settings_draft = Some(config);
-        self.core_settings_editors.reseeded();
-        true
+        if self.core_settings_seed.as_ref() != Some(config) {
+            self.core_settings_seed = Some(config.clone());
+            self.core_settings_draft = Some(config.clone());
+            self.core_settings_editors.reseeded();
+        }
     }
 
     /// Apply one staged change to the draft, if a draft exists.
@@ -116,10 +117,6 @@ impl Shell {
 
     /// Send the draft to the core the popup belongs to and close the popup, as Moonbot's OK does.
     pub(crate) fn commit_core_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Clicking a button does not blur a MoonInput in this codebase, so the blacklist editor's
-        // Blur has NOT fired by the time OK runs: without this the popup would commit the text the
-        // field held when it was last blurred and silently discard what the user just typed.
-        self.stage_blacklist_text(cx);
         let (Some(draft), Some(seed)) = (
             self.core_settings_draft.as_ref(),
             self.core_settings_seed.as_ref(),
@@ -144,46 +141,6 @@ impl Shell {
         }
         self.close_core_settings_popup();
         cx.notify();
-    }
-
-    /// Re-seed an UNTOUCHED popup from the core's newest configuration.
-    ///
-    /// A write sends the whole projection, so a popup left open while a coin is blacklisted from
-    /// the context menu (or a toolbar control moves) would put the old page back on OK. Re-seeding
-    /// is safe only while the draft still equals what it was seeded with: once the user has changed
-    /// anything, their edits outrank the core's newer values, and overwriting them mid-edit is the
-    /// worse failure.
-    ///
-    /// Returns whether the draft was replaced, so the caller re-seeds the text editors bound to it
-    /// — and ONLY then: writing them on every render would move the caret while the user types.
-    pub(super) fn refresh_untouched_core_draft(&mut self, cx: &App) -> bool {
-        let Some(core) = self.core_settings_target.map(|target| target.core) else {
-            return false;
-        };
-        let untouched = match (&self.core_settings_draft, &self.core_settings_seed) {
-            (Some(draft), Some(seed)) => draft == seed,
-            _ => return false,
-        };
-        if !untouched {
-            return false;
-        }
-        let latest = self
-            .backend
-            .read(cx)
-            .session
-            .store()
-            .core(core)
-            .and_then(|d| d.core_config.clone());
-        let Some(latest) = latest else {
-            return false;
-        };
-        if self.core_settings_seed.as_ref() == Some(&latest) {
-            return false;
-        }
-        self.core_settings_seed = Some(latest.clone());
-        self.core_settings_draft = Some(latest);
-        self.core_settings_editors.reseeded();
-        true
     }
 
     /// Discard the draft and close the popup, as Moonbot's Cancel does.

@@ -202,13 +202,6 @@ pub(crate) struct Shell {
     tp_input: Entity<MoonInputState>,
     sl_input: Entity<MoonInputState>,
     lev_input: Entity<MoonInputState>,
-    /// Core-settings blacklist editor, staged into the popup's draft on Blur or Enter.
-    blacklist_input: Entity<MoonInputState>,
-    /// Separate multiline state for the expanded blacklist editor.
-    ///
-    /// It cannot share `blacklist_input`: turning a state into a textarea is irreversible and
-    /// would make the single-line field render as a narrow strip. Toggling synchronizes the text.
-    blacklist_area: Entity<MoonInputState>,
     /// The open toolbar-metric popup and the address from which its slider and field were seeded.
     ///
     /// One field keeps TP, SL, and leverage mutually exclusive. The address travels with the open
