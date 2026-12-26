@@ -87,33 +87,23 @@ impl ReplayAddress {
 pub(super) fn position_of(
     pos: &moonproto::state::MarketBalancePosition,
 ) -> (Option<f64>, f64, f64) {
-    let (size, price, liq) = if pos.pos_size != 0.0 {
-        (pos.pos_size, pos.pos_price, pos.liq_price)
-    } else if pos.short_pos_size.abs() > pos.long_pos_size.abs() {
-        (
-            -pos.short_pos_size.abs(),
-            pos.short_pos_price,
-            pos.short_liq_price,
-        )
-    } else if pos.long_pos_size != 0.0 {
-        (
-            pos.long_pos_size.abs(),
-            pos.long_pos_price,
-            pos.long_liq_price,
-        )
-    } else {
-        (0.0, 0.0, 0.0)
-    };
-    if !(size.is_finite() && size != 0.0) {
+    let size = crate::feed::assets::held_size(
+        pos.pos_size,
+        pos.pos_dir,
+        pos.long_pos_size,
+        pos.short_pos_size,
+    );
+    if !size.is_finite() || size == 0.0 {
         return (None, 0.0, 0.0);
     }
-    // Only the NET figure can be positive on a short; a leg's sign was decided above.
-    let net_short = pos.pos_size != 0.0 && pos.pos_dir == moonproto::OrderType::Sell;
-    let signed = match net_short {
-        true => -size.abs(),
-        false => size,
+    let (price, liq) = if pos.pos_size != 0.0 {
+        (pos.pos_price, pos.liq_price)
+    } else if size < 0.0 {
+        (pos.short_pos_price, pos.short_liq_price)
+    } else {
+        (pos.long_pos_price, pos.long_liq_price)
     };
-    (Some(signed), price, liq)
+    (Some(size), price, liq)
 }
 
 /// Deployer names out of one snapshot's `AuthCheck` response.

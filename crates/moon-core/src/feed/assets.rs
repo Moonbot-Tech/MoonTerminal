@@ -188,6 +188,22 @@ pub(super) fn balance_identity(
     last.clone()
 }
 
+/// A single market row shows a signed net position or, with separate legs, the larger
+/// exposure. Equal legs must remain visible. Direction applies only to a net amount.
+pub(crate) fn held_size(net: f64, dir: OrderType, long: f64, short: f64) -> f64 {
+    if net != 0.0 {
+        if dir == OrderType::Sell {
+            -net.abs()
+        } else {
+            net
+        }
+    } else if short.abs() > long.abs() {
+        -short.abs()
+    } else {
+        long.abs()
+    }
+}
+
 /// Build one core's asset snapshot from nonempty market balances and positions.
 ///
 /// Empty markets are omitted, while dust filtering remains a UI concern. The global row also
@@ -395,11 +411,6 @@ pub(super) fn build_assets(
         // `0.0` that reads as a flat position, and a hedge whose second leg has no entry price
         // yields half the truth — neither qualifies.
         let pnl_live = have_position_pnl && legs_complete && rate > 0.0 && pnl_usdt.is_finite();
-        // Row position size/price: use net `pos_size`; if the core keeps legs SEPARATELY
-        // (hedge mode, or the server stores the short in `short_pos_size` while net = 0), use
-        // the net of the legs (short is negative). Otherwise a real futures short with
-        // `pos_size=0` fails the UI's `is_position` check and disappears from Assets (a
-        // derivative has no coin balance).
         // The choice compares the raw wire sizes. The PUBLISHED size converts at the last price the
         // row carries, not at the entry: `pos_size × price` then gives back an inverse position's
         // notional `contracts × contract` — the figure its minimum lot is stated in — up to one
@@ -413,14 +424,14 @@ pub(super) fn build_assets(
             };
             contracts_to_coins(size, contract_usd, at)
         };
-        let (pos_size, pos_price) = if bp.pos_size != 0.0 {
-            (shown(bp.pos_size), bp.pos_price)
-        } else if bp.short_pos_size.abs() > bp.long_pos_size.abs() {
-            (-shown(bp.short_pos_size.abs()), bp.short_pos_price)
-        } else if bp.long_pos_size != 0.0 {
-            (shown(bp.long_pos_size.abs()), bp.long_pos_price)
+        let size = held_size(bp.pos_size, bp.pos_dir, bp.long_pos_size, bp.short_pos_size);
+        let pos_size = shown(size);
+        let pos_price = if bp.pos_size != 0.0 {
+            bp.pos_price
+        } else if size < 0.0 {
+            bp.short_pos_price
         } else {
-            (bp.pos_size, bp.pos_price)
+            bp.long_pos_price
         };
         rows.push(AssetRow {
             market,

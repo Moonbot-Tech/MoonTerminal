@@ -204,3 +204,16 @@ fn linear_sizes_pass_through_and_unpriced_inverse_sizes_are_unpriced() {
 
 /// Reported account wallets, from moonproto state to the total both surfaces show.
 mod account_wallets;
+
+/// Net shorts can arrive unsigned. A missing net direction must not reverse a hedge leg.
+#[test]
+fn signed_holdings_keep_both_equal_hedge_legs_visible_as_a_position() {
+    use super::held_size;
+    use moonproto::OrderType;
+    assert_eq!(held_size(5.0, OrderType::Sell, 0.0, 0.0), -5.0);
+    assert_eq!(held_size(-5.0, OrderType::Buy, 0.0, 0.0), -5.0);
+    assert_eq!(held_size(0.0, OrderType::Sell, 5.0, 5.0), 5.0);
+    assert_eq!(held_size(0.0, OrderType::Sell, 5.0, 6.0), -6.0);
+    assert_eq!(held_size(0.0, OrderType::Sell, 0.0, 0.0), 0.0);
+    assert!(held_size(f64::NAN, OrderType::Sell, 1.0, 0.0).is_nan());
+}

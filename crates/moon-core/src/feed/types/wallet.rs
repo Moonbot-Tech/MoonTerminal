@@ -120,7 +120,7 @@ pub struct AssetRow {
     pub is_quote_asset: bool,
     /// Futures mark price; `0` means unavailable.
     pub mark_price: f64,
-    /// Position size in COINS, signed: `pos_size`, or the net of the hedge legs. An inverse
+    /// Position size in COINS, signed: net size, or the larger hedge leg. An inverse
     /// (coin-margined) market reports contracts; the feed converts them at [`Self::price`] (the
     /// mark while no last price exists), so `pos_size × price` is the position's value — on an
     /// inverse market its USD notional `contracts × contract`, up to rounding. `NaN` when an
