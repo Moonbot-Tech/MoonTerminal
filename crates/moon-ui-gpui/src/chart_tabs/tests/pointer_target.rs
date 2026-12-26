@@ -287,7 +287,12 @@ impl Stand {
         for action in MARKET_KEYS {
             let (aimed, said) = self.press(action, HotkeyPress::POINTER);
             assert_eq!(aimed, [key(chart)], "{action:?}");
-            assert_eq!(said, Vec::<String>::new(), "{action:?}");
+            if action == HotkeyAction::PanicSellOne {
+                // The synthetic core has no live command channel.
+                assert_eq!(said, [rust_i18n::t!("core_expert.svc_not_sent").to_string()]);
+            } else {
+                assert_eq!(said, Vec::<String>::new(), "{action:?}");
+            }
         }
         // The synthetic cores have not named their exchange, so the entry stops there and names
         // the market it was about to buy.

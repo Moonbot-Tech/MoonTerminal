@@ -1750,6 +1750,8 @@ enum MarketSellRefusal {
     /// No live price, and `TDoSellOrderCommand` has no market-order flag to send instead: a
     /// priceless order is the very input that made the core invent a quantity of its own.
     NoPrice,
+    /// The core or its local command channel was unavailable.
+    NotSent,
 }
 
 impl MarketSellRefusal {
@@ -1758,6 +1760,7 @@ impl MarketSellRefusal {
         match self {
             Self::ScopeChanged => t!("assets.market_sell_scope_changed").to_string(),
             Self::NoPrice => t!("assets.market_sell_no_price").to_string(),
+            Self::NotSent => t!("core_expert.svc_not_sent").to_string(),
         }
     }
 }
@@ -1919,6 +1922,7 @@ fn open_market_sell_confirm(
                                             log::warn!(
                                                 "assets market sell {market_c} failed: {err:#}"
                                             );
+                                            return Some(MarketSellRefusal::NotSent);
                                         }
                                         cx.notify();
                                         None

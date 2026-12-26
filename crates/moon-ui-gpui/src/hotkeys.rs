@@ -1416,6 +1416,10 @@ pub fn apply(
             Some((core, market)) => {
                 if let Err(error) = b.session.market_sell_position(core, market) {
                     log::warn!("hotkey market sell position failed: {error}");
+                    warn_in_active_window(
+                        bcx,
+                        rust_i18n::t!("core_expert.svc_not_sent").to_string(),
+                    );
                 }
                 true
             }

@@ -223,6 +223,18 @@ fn order_inputs_ok(market: &str, price: f64, size: f64) -> bool {
 }
 
 impl SessionManager {
+    /// Reject an offline core before a trading dialog can mistake a local queue for delivery.
+    fn ready_core(&self, core: CoreId) -> Result<&super::store::CoreData> {
+        let data = self
+            .store
+            .core(core)
+            .ok_or_else(|| anyhow!("no such core"))?;
+        if !matches!(data.status, crate::feed::ConnStatus::Ready) {
+            return Err(anyhow!("core is not connected"));
+        }
+        Ok(data)
+    }
+
     /// Queue a typed command without exposing the transport handle to other application layers.
     pub(crate) fn send_core_cmd(&self, core: CoreId, cmd: CoreCmd, action: &str) -> Result<()> {
         let Some(s) = self.sessions.iter().find(|s| s.id == core) else {
@@ -860,6 +872,7 @@ impl SessionManager {
 
     /// Close a core market position at market from the Market Sell button on a position row.
     pub fn market_sell_position(&self, core: CoreId, market: String) -> Result<()> {
+        self.ready_core(core)?;
         self.send_core_cmd(
             core,
             CoreCmd::MarketSellPosition { market },
@@ -871,6 +884,7 @@ impl SessionManager {
     /// row: the core cancels its own sells on the market and places a limit close for the whole
     /// position. Same command as [`Self::market_sell_position`] without the market flag.
     pub fn limit_close_position(&self, core: CoreId, market: String) -> Result<()> {
+        self.ready_core(core)?;
         self.send_core_cmd(
             core,
             CoreCmd::LimitClosePosition { market },
@@ -880,9 +894,8 @@ impl SessionManager {
 
     /// Sell a core market's spot token at market from the Market Sell button on a holding row.
     ///
-    /// `qty` is the coin quantity, usually the full balance, and `price` the market's own last
-    /// price: the wire carries the order size in the account's balance currency, so the feed
-    /// multiplies the two. Passing a price from another market silently resizes the order.
+    /// `qty` is the available coin quantity and `price` the market's own last price.
+    /// The feed uses that price to place a crossing limit for the same quantity.
     pub fn market_sell_token(
         &self,
         core: CoreId,
@@ -890,6 +903,7 @@ impl SessionManager {
         qty: f64,
         price: f64,
     ) -> Result<()> {
+        self.ready_core(core)?;
         self.send_core_cmd(
             core,
             CoreCmd::MarketSellToken { market, qty, price },
@@ -907,6 +921,7 @@ impl SessionManager {
         qty: f64,
         price: f64,
     ) -> Result<()> {
+        self.ready_core(core)?;
         self.send_core_cmd(
             core,
             CoreCmd::LimitSellToken { market, qty, price },
@@ -1338,13 +1353,7 @@ impl SessionManager {
     ///     connected or is already restarting at this terminal's request, or a command channel
     ///     that did not accept it.
     pub fn restart_core_process(&self, core: CoreId) -> Result<()> {
-        let data = self
-            .store
-            .core(core)
-            .ok_or_else(|| anyhow!("no such core"))?;
-        if !matches!(data.status, crate::feed::ConnStatus::Ready) {
-            return Err(anyhow!("core is not connected"));
-        }
+        let data = self.ready_core(core)?;
         // A core still shutting down after an earlier press stays Ready for a while; sending the
         // same request again would only reach a process that is already leaving.
         if data.restart.is_some() {
@@ -1377,13 +1386,7 @@ impl SessionManager {
     ///     `Ok` once the command is queued; `Err` for an unsupported build, a core that is not
     ///     connected, or a command channel that did not accept it.
     pub fn set_core_compact_mode(&self, core: CoreId, on: bool) -> Result<()> {
-        let data = self
-            .store
-            .core(core)
-            .ok_or_else(|| anyhow!("no such core"))?;
-        if !matches!(data.status, crate::feed::ConnStatus::Ready) {
-            return Err(anyhow!("core is not connected"));
-        }
+        let data = self.ready_core(core)?;
         if !crate::feed::core_extreme_memory_supported(
             data.server_version,
             data.server_version_suffix.as_deref(),
@@ -2252,13 +2255,7 @@ impl SessionManager {
     /// Returns:
     ///     `Ok` once the command is queued; `Err` naming why it was not.
     pub fn set_core_spot_currency(&self, core: CoreId, currency: &str) -> Result<()> {
-        let data = self
-            .store
-            .core(core)
-            .ok_or_else(|| anyhow!("no such core"))?;
-        if !matches!(data.status, crate::feed::ConnStatus::Ready) {
-            return Err(anyhow!("core is not connected"));
-        }
+        self.ready_core(core)?;
         if !self
             .core_spot_currencies(core)
             .iter()
