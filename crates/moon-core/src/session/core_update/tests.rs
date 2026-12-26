@@ -1688,3 +1688,21 @@ fn typed_release_rows_round_trip_beside_old_ones() {
     let back: CoreUpdateRecord = serde_json::from_str(&text).expect("round trip");
     assert_eq!(back, row);
 }
+
+#[test]
+fn removing_the_failed_owner_releases_its_server_lane() {
+    let ip = IpAddr::from([10, 0, 0, 48]);
+    let mut manager = manager();
+    stalled_by(&mut manager, 7, 8, ip);
+    manager.sessions[0].id = 8;
+    assert!(manager.reconcile_vanished_updates(5));
+    let lane = &manager.core_updates.lanes[&ip];
+    assert_eq!(lane.active, None);
+    assert!(!lane.stalled);
+    assert_eq!(lane.order, VecDeque::from([8]));
+    assert!(matches!(
+        manager.core_update_phase(8),
+        Some(CoreUpdatePhase::Queued { held: false, .. })
+    ));
+    assert!(manager.core_update_history().is_empty());
+}

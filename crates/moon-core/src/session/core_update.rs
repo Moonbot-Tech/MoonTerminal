@@ -678,11 +678,8 @@ impl SessionManager {
                 }
             })
             .collect();
-        // A core removed from configuration keeps its terminal `Done` phase around forever
-        // otherwise -- `CoreId`s are never reused, so every remove-then-re-add cycle over a long
-        // session would leave one more dead entry. No history or lane side effects are owed: the
-        // record is already written and the lane was already settled when the phase became
-        // `Done`.
+        // The failed owner may still be holding its lane. Once removed, there
+        // is no longer a row on which the user can release the stall.
         let vanished_done: Vec<CoreId> = self
             .core_updates
             .phases
@@ -721,6 +718,7 @@ impl SessionManager {
             }
         }
         for core in vanished_done {
+            self.clear_stalled_lane(core);
             self.core_updates.phases.remove(&core);
             self.core_updates.attempts.remove(&core);
         }
