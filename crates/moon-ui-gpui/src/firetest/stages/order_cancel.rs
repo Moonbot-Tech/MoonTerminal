@@ -146,6 +146,7 @@ impl Runtime {
                 terms.exit,
                 terms.planned_sell.unwrap_or(0.0),
                 terms.sync_exit,
+                None,
             )
             .map_err(|error| format!("order_cancel_lag place order failed: {error:#}"))?;
         firetest_info(&format!(

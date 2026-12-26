@@ -6,6 +6,19 @@ use moonproto::state::{ServiceSettingsResult, ServiceSettingsState};
 
 use crate::feed::{CoreCmd, CoreServiceResult, FeedMsg, ServiceDomain};
 
+/// Report a command that failed before the trading client could accept it.
+pub(super) fn command_failed(
+    tx: &crate::feed::FeedTx,
+    key: &'static str,
+    target: String,
+    error: String,
+) {
+    let kind = crate::feed::EngineActionKind::Command { key, target };
+    let _ = tx.send(FeedMsg::EngineActions(vec![
+        crate::feed::EngineActionResult::not_sent(kind, error),
+    ]));
+}
+
 /// Label the same entry identically whether it failed before or after the settings barrier.
 pub(super) fn entry_key(short: bool, pending: bool) -> &'static str {
     match (short, pending) {

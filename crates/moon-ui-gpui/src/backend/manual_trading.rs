@@ -308,19 +308,18 @@ impl Backend {
         price: f64,
         short: bool,
         exit: GroupExitSettings,
-    ) -> bool {
+    ) -> Option<moon_core::feed::StopArm> {
         self.manual_mut()
             .queue_visible_stop(core, market, price, short, exit)
     }
 
     /// See [`ManualEdit::queue_position_stop_carry`].
-    pub(crate) fn queue_position_stop_carry(&mut self, core: CoreId, market: &str) -> usize {
+    pub(crate) fn queue_position_stop_carry(
+        &mut self,
+        core: CoreId,
+        market: &str,
+    ) -> Vec<moon_core::feed::StopArm> {
         self.manual_mut().queue_position_stop_carry(core, market)
-    }
-
-    /// See [`ManualEdit::cancel_pending_stop`].
-    pub(crate) fn cancel_pending_stop(&mut self, core: CoreId, market: &str) {
-        self.manual_mut().cancel_pending_stop(core, market);
     }
 
     /// See [`ManualEdit::tick_pending_stops`].

@@ -451,6 +451,10 @@ pub fn stop_inherited_from_strategy(entry_filled: bool, strat_on: bool) -> bool 
 #[cfg(test)]
 pub(crate) mod tests;
 
+/// Per-click receipt for a follow-up stop. Only a successful submission to the trading
+/// client releases the stop. Dropping an unsent command closes just its own receiver.
+pub type StopArm = std::sync::mpsc::SyncSender<(Instant, Vec<u64>)>;
+
 /// Order stop flag toggled by clicking a cell in the Orders table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OrderStopKind {
@@ -705,6 +709,7 @@ pub enum CoreCmd {
     /// that mode off ahead of the order instead (`live::client_settings`). This becomes moonproto
     /// `new_order`; see `feed::trade`.
     PlaceOrder {
+        arm: Option<StopArm>,
         market: String,
         short: bool,
         price: f64,
@@ -901,6 +906,7 @@ pub enum CoreCmd {
     /// [`Self::MarketSellPosition`] with the market flag off, and what Moonbot's `Order` button
     /// sends. This performs a live exchange action.
     LimitClosePosition {
+        arms: Vec<StopArm>,
         market: String,
     },
     /// Sell a market's spot token at market from the Market Sell button on an Assets holding row.
@@ -1474,7 +1480,7 @@ pub fn spawn(
             retry::run_with_delay(&server, &tx, &stop_rx, startup_delay, || {
                 // A new connection ends every confirmation path from the previous one. The run
                 // also clears the sequence the moment an established connection stops being ready.
-                client_settings_sequence.drop_lost_connection(server.id);
+                client_settings_sequence.drop_lost_connection(server.id, &tx);
                 shared_config_sequence.prepare_reconnect();
                 live::run(
                     &server,

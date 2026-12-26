@@ -1716,13 +1716,8 @@ fn actions_cell(e: &AssetEntry, view: &Entity<AssetsView>, is_position: bool) ->
                     let res = view_order.update(app, |this, cx| {
                         this.backend.update(cx, |b, _| {
                             let carried = b.queue_position_stop_carry(core, &market);
-                            let res = b.session.limit_close_position(core, market.clone());
-                            if res.is_err() {
-                                for _ in 0..carried {
-                                    b.cancel_pending_stop(core, &market);
-                                }
-                            }
-                            res
+                            b.session
+                                .limit_close_position(core, market.clone(), carried)
                         })
                     });
                     let note = match res {

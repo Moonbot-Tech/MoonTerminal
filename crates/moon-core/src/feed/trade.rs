@@ -60,6 +60,16 @@ pub(crate) fn untradable_reason(client: &MoonClient, market: &str) -> Option<&'s
     }
 }
 
+/// Orders already present immediately before the trading client accepts a click.
+pub(super) fn market_uids(snapshot: &moonproto::MoonStateSnapshot, market: &str) -> Vec<u64> {
+    snapshot
+        .orders()
+        .iter()
+        .filter(|o| o.market_name == market)
+        .map(|o| o.uid)
+        .collect()
+}
+
 /// The one place `short` becomes a wire side.
 ///
 /// Both order builders in this file used to spell the ternary out, and `join_sells` a third time;
@@ -81,23 +91,23 @@ fn order_side(short: bool) -> OrderSide {
 pub(super) fn place_order(
     client: &MoonClient,
     server_id: u64,
-    market: String,
+    market: &str,
     short: bool,
     price: f64,
     size: f64,
     strategy_id: Option<u64>,
     use_market_stop: bool,
     planned_sell: f64,
-) {
-    if let Some(why) = untradable_reason(client, &market) {
+) -> Result<(), String> {
+    if let Some(why) = untradable_reason(client, market) {
         log::warn!(
             "core {} place order {market} short={short} {price}/{size} not sent: {why}",
             crate::feed::core_label(server_id)
         );
-        return;
+        return Err(why.into());
     }
     let params = new_order_params(
-        market.clone(),
+        market.to_string(),
         short,
         price,
         size,
@@ -108,19 +118,15 @@ pub(super) fn place_order(
     // What actually RIDES, not what was asked for: `new_order_params` drops a target that is not
     // finite and positive, so logging the request would name a sell the order does not carry.
     let sent_sell = params.planned_sell_price;
-    match client.trade().new_order(params) {
-        Ok(_ticket) => log::info!(
-            "core {} place order {market} short={short} {price}/{size} strat={strategy_id:?} sell={sent_sell}",
-            crate::feed::core_label(server_id)
+    let result = client.trade().new_order(params);
+    report(
+        server_id,
+        format_args!(
+            "place order {market} short={short} {price}/{size} strat={strategy_id:?} sell={sent_sell}"
         ),
-        // The same facts as the success line: a placement that FAILED is the one that needs them.
-        Err(error) => {
-            log::warn!(
-                "core {} place order {market} short={short} {price}/{size} strat={strategy_id:?} sell={sent_sell} failed: {error}",
-                crate::feed::core_label(server_id)
-            )
-        }
-    }
+        result.as_ref(),
+    );
+    result.map(|_| ()).map_err(|error| error.to_string())
 }
 
 /// Build complete MoonProto order parameters, including per-order stop-market semantics.
@@ -157,39 +163,38 @@ fn new_order_params(
 pub(super) fn place_pending_order(
     client: &MoonClient,
     server_id: u64,
-    market: String,
+    market: &str,
     short: bool,
     trigger_price: f64,
     size: f64,
     strategy_id: Option<u64>,
     use_market_stop: bool,
-) {
-    if let Some(why) = untradable_reason(client, &market) {
+) -> Result<(), String> {
+    if let Some(why) = untradable_reason(client, market) {
         log::warn!(
             "core {} place pending order {market} short={short} trigger={trigger_price}/{size} \
              not sent: {why}",
             crate::feed::core_label(server_id)
         );
-        return;
+        return Err(why.into());
     }
     let params = pending_order_params(
-        market.clone(),
+        market.to_string(),
         short,
         trigger_price,
         size,
         strategy_id,
         use_market_stop,
     );
-    // Through `report`, unlike `place_order` beside it: that one logs what actually RODE, because
-    // its builder drops a non-positive sell target. This builder drops nothing.
+    let result = client.trade().new_pending_order(params);
     report(
         server_id,
-        format!(
-            "place pending order {market} short={short} trigger={trigger_price}/{size} \
-             strat={strategy_id:?}"
+        format_args!(
+            "place pending order {market} short={short} trigger={trigger_price}/{size} strat={strategy_id:?}"
         ),
-        client.trade().new_pending_order(params),
+        result.as_ref(),
     );
+    result.map(|_| ()).map_err(|error| error.to_string())
 }
 
 /// Build complete MoonProto pending-order parameters.

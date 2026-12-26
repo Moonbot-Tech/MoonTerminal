@@ -1005,6 +1005,7 @@ pub(super) fn drain_commands(
             // the feed loop for an immediate best-effort snapshot publish; that snapshot may still
             // precede an asynchronous mutation or omit a newly created row.
             Ok(CoreCmd::PlaceOrder {
+                arm,
                 market,
                 short,
                 price,
@@ -1021,6 +1022,7 @@ pub(super) fn drain_commands(
                     size,
                     strategy_id,
                     exit,
+                    arm,
                     kind: ManualOrderKind::Immediate { planned_sell },
                     sync_exit,
                 });
@@ -1044,6 +1046,7 @@ pub(super) fn drain_commands(
                     size,
                     strategy_id,
                     exit,
+                    arm: None,
                     kind: ManualOrderKind::Pending,
                     sync_exit,
                 });
@@ -1142,9 +1145,28 @@ pub(super) fn drain_commands(
                 let result = trade::market_sell_position(client, server.id, market);
                 report_rejection(tx, cmd, &result);
             }
-            Ok(ref cmd @ CoreCmd::LimitClosePosition { ref market }) => {
-                let result = trade::limit_close_position(client, server.id, market);
-                report_rejection(tx, cmd, &result);
+            Ok(CoreCmd::LimitClosePosition { market, arms }) => {
+                let known = if arms.is_empty() {
+                    Vec::new()
+                } else {
+                    client
+                        .snapshot()
+                        .map(|snapshot| trade::market_uids(&snapshot, &market))
+                        .unwrap_or_default()
+                };
+                match trade::limit_close_position(client, server.id, &market) {
+                    Ok(()) => {
+                        for arm in arms {
+                            let _ = arm.try_send((std::time::Instant::now(), known.clone()));
+                        }
+                    }
+                    Err(error) => super::service::command_failed(
+                        tx,
+                        "shell.engine_action.limit_close",
+                        market,
+                        error,
+                    ),
+                }
             }
             Ok(
                 ref cmd @ CoreCmd::MarketSellToken {
@@ -1698,7 +1720,7 @@ pub(super) fn drain_commands(
                 if !market_probes.chart_active() && chart_text.due(std::time::Instant::now()) {
                     chart_text.send(client, server.id);
                 }
-                *orders_mutated |= client_settings_sequence.drive(client, server.id);
+                *orders_mutated |= client_settings_sequence.drive(client, server.id, tx);
                 // Held back while a compact settings write is unechoed: a full-config packet
                 // built on the stale retained snapshot would revert it. See
                 // `ClientSettingsSequence::is_idle`.
@@ -1724,7 +1746,7 @@ pub(super) fn drain_commands(
                 client,
                 server.id,
             );
-            *orders_mutated |= client_settings_sequence.drive(client, server.id);
+            *orders_mutated |= client_settings_sequence.drive(client, server.id, tx);
             if client_settings_sequence.is_idle() || shared_config_sequence.automation_pending() {
                 shared_config_sequence.drive(client, server.id, core_config_events);
             } else {

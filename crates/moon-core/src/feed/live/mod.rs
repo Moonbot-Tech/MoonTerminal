@@ -1015,7 +1015,7 @@ pub(super) fn run(
                     shared_config_sequence.forget_queue();
                     // Same rule, higher stakes: this queue also holds manual ORDERS, priced off a
                     // chart the departed process was feeding.
-                    client_settings_sequence.forget_queue(server.id);
+                    client_settings_sequence.drop_lost_connection(server.id, tx);
                     // Telegram, the observers, the VPS Ubuntu state, the test build and the
                     // diagnostics are cleared by MoonProto itself, which announces it with
                     // `SettingsEvent::SessionReset`; the settings block re-reads them on it.
@@ -1077,7 +1077,7 @@ pub(super) fn run(
                     // The new market starts without balances; none of them is the old account's.
                     last_balance_identity = None;
                     shared_config_sequence.forget_queue();
-                    client_settings_sequence.forget_queue(server.id);
+                    client_settings_sequence.drop_lost_connection(server.id, tx);
                     ConnStatus::Stage("market change…".into())
                 }
                 LifecycleEvent::ConnectFailed { error } => {
@@ -1139,7 +1139,7 @@ pub(super) fn run(
                 // from the old connection may reach the next Ready.
                 if ready_since.take().is_some() {
                     market_probes.connection_lost();
-                    client_settings_sequence.drop_lost_connection(server.id);
+                    client_settings_sequence.drop_lost_connection(server.id, tx);
                     shared_config_sequence
                         .cancel_automation("connection lost before settings confirmation");
                 }
@@ -2088,7 +2088,7 @@ pub(super) fn run(
         let client_settings_arrived = client_settings.is_some();
         if let Some(settings) = client_settings {
             client_settings_sequence.observe_update();
-            client_settings_sequence.drive(&client, server.id);
+            client_settings_sequence.drive(&client, server.id, tx);
             if tx.send(FeedMsg::ClientSettings(settings)).is_err() {
                 break;
             }

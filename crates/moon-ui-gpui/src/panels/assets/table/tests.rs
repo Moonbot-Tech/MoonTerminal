@@ -350,7 +350,7 @@ fn the_order_button_limit_closes_a_position_and_opens_the_sell_window_on_spot() 
         .find("super::spot_order::open_spot_order(")
         .expect("a spot holding opens the sell window");
     let close = handler
-        .find(".limit_close_position(core, market.clone())")
+        .find(".limit_close_position(core, market.clone(), carried)")
         .expect("a position sends the limit close of the whole position");
     assert!(
         spot < window && window < close,
@@ -373,7 +373,7 @@ fn the_order_button_limit_closes_a_position_and_opens_the_sell_window_on_spot() 
 /// takes its queued stops back, or they would wait for an unrelated order.
 ///
 /// Mutation A: the carry call is dropped and the position is left without its stop again.
-/// Mutation B: it moves below the close. Mutation C: the failure branch stops unwinding the queue.
+/// Mutation B: it moves below the close. Mutation C: the close loses this click's stop receipts.
 #[test]
 fn the_order_button_carries_the_positions_stop_onto_the_cores_close() {
     let source = include_str!("../table.rs");
@@ -388,18 +388,9 @@ fn the_order_button_carries_the_positions_stop_onto_the_cores_close() {
         .find("b.queue_position_stop_carry(core, &market)")
         .expect("the position's stop must be queued for the core's new order");
     let close = handler
-        .find("b.session.limit_close_position(core, market.clone())")
+        .find(".limit_close_position(core, market.clone(), carried)")
         .expect("a position sends the limit close of the whole position");
     assert!(carry < close, "the stop is queued before the close is sent");
-    let failed = &handler[close..];
-    let unwind = failed
-        .find("if res.is_err()")
-        .expect("a failed close must be handled");
-    assert!(
-        failed[unwind..].contains("for _ in 0..carried")
-            && failed[unwind..].contains("b.cancel_pending_stop(core, &market)"),
-        "a close that never left takes back every stop it queued, and only those"
-    );
 }
 
 /// Dropping `common.rs:refit_on_resize` must fail: see the Orders test of the same name.

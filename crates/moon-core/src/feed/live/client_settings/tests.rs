@@ -38,6 +38,7 @@ fn next_settings(
 /// click's exits looks identical otherwise.
 fn waiting_order(price: f64, take_profit: f64) -> ManualOrder {
     ManualOrder {
+        arm: None,
         market: "BULLAUSDT".to_string(),
         short: false,
         price,
@@ -234,6 +235,7 @@ fn orders_release_after_their_own_confirmed_generation() {
     let second = exit_settings(20.0, true);
     let mut sequence = ClientSettingsSequence::new();
     sequence.enqueue_order(ManualOrder {
+        arm: None,
         market: "ETHBTC".to_string(),
         short: false,
         price: 0.04,
@@ -244,6 +246,7 @@ fn orders_release_after_their_own_confirmed_generation() {
         sync_exit: true,
     });
     sequence.enqueue_order(ManualOrder {
+        arm: None,
         market: "BTCUSDT".to_string(),
         short: true,
         price: 100_000.0,
@@ -278,6 +281,7 @@ fn an_order_is_released_after_its_generation_is_refused_three_times() {
     let core_settings = moonproto::ClientSettingsCommand::default();
     let mut sequence = ClientSettingsSequence::new();
     sequence.enqueue_order(ManualOrder {
+        arm: None,
         market: "BTCUSDT".to_string(),
         short: false,
         price: 100_000.0,
@@ -314,6 +318,7 @@ fn an_order_that_ignores_the_exit_generation_is_sent_immediately() {
     let core_settings = moonproto::ClientSettingsCommand::default();
     let mut sequence = ClientSettingsSequence::new();
     sequence.enqueue_order(ManualOrder {
+        arm: None,
         market: "BTCUSDT".to_string(),
         short: false,
         price: 100_000.0,
@@ -635,6 +640,7 @@ fn a_queued_ban_does_not_strand_an_order_whose_exits_were_refused() {
     let core_holds = moonproto::ClientSettingsCommand::default();
     let mut sequence = ClientSettingsSequence::new();
     sequence.enqueue_order(ManualOrder {
+        arm: None,
         market: "ADAUSDT".to_string(),
         short: false,
         price: 1.0,
@@ -763,7 +769,11 @@ fn a_core_restart_forgets_the_orders_queued_for_the_old_process() {
     let sent = next_settings(&mut sequence, &core_holds);
     sequence.observe_send_success(&sent, 1, Vec::new());
 
-    sequence.forget_queue(TEST_CORE);
+    let (tx, handle) = crate::feed::trade_sound_test_feed();
+    sequence.drop_lost_connection(TEST_CORE, &tx);
+    assert!(
+        matches!(handle.rx.try_recv(), Ok(crate::feed::FeedMsg::EngineActions(results)) if results.len() == 1)
+    );
 
     assert!(sequence.is_idle());
     match sequence.next_action(&core_holds, TEST_CORE) {
@@ -780,14 +790,26 @@ fn a_core_restart_forgets_the_orders_queued_for_the_old_process() {
 fn a_lost_connection_drops_waiting_orders_and_settings() {
     let core_holds = moonproto::ClientSettingsCommand::default();
     let mut sequence = ClientSettingsSequence::new();
-    sequence.enqueue_order(waiting_order(0.074, 16.0));
+    let (arm, receipt) = std::sync::mpsc::sync_channel(1);
+    sequence.enqueue_order(ManualOrder {
+        arm: Some(arm),
+        ..waiting_order(0.074, 16.0)
+    });
     sequence.enqueue_blacklist(true, "BTC".into());
     sequence.enqueue_temp_blacklist(
         vec![("ACEUSDT".into(), std::time::Duration::from_secs(3600))],
         Vec::new(),
     );
 
-    sequence.drop_lost_connection(TEST_CORE);
+    let (tx, handle) = crate::feed::trade_sound_test_feed();
+    sequence.drop_lost_connection(TEST_CORE, &tx);
+    assert!(
+        matches!(handle.rx.try_recv(), Ok(crate::feed::FeedMsg::EngineActions(results)) if results.len() == 1)
+    );
+    assert!(matches!(
+        receipt.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
 
     assert!(sequence.queue.is_empty());
     assert!(sequence.is_idle());

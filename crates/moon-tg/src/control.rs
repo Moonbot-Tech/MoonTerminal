@@ -746,7 +746,7 @@ pub(crate) fn chart_order(
     let placed = compose_order(order, futures, size, usd, exit, entry).map_err(TradeError::Rule)?;
     let (exit, planned_sell) = (placed.exit, placed.planned_sell);
     // Queued before the send, as the terminal does, so the order cannot appear before its stop is
-    // looking for it; taken back below when nothing went out. On the host's own desk — the
+    // looking for it. A dropped command never releases the stop. On the host's own desk — the
     // terminal's, where it hosts the bot — so one desk binds every bare order of this core.
     let queued = host
         .stop_desk()
@@ -761,10 +761,8 @@ pub(crate) fn chart_order(
         exit,
         planned_sell.unwrap_or(0.0),
         true,
+        queued,
     );
-    if sent.is_err() && queued {
-        host.stop_desk().cancel_pending_stop(core, market);
-    }
     sent.map_err(|_| TradeError::Command(Refusal::Unavailable))?;
     log::info!(
         "mini app chart order: core={} market={market} side={} price={} size={size} usd={usd} \

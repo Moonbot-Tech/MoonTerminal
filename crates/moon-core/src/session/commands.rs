@@ -746,7 +746,7 @@ impl SessionManager {
     /// `short` selects the Long or Short position side; `strategy_id=None` maps to `StratID=0`,
     /// which the core reads as "substitute my own manual strategy if that mode is on" rather than
     /// as "no strategy" — there is no way to spell a deliberate absence on the wire. Non-finite or
-    /// non-positive `price` or `size` values are ignored.
+    /// non-positive `price` or `size` values are refused.
     pub fn place_order(
         &self,
         core: CoreId,
@@ -758,13 +758,15 @@ impl SessionManager {
         exit: crate::config::GroupExitSettings,
         planned_sell: f64,
         sync_exit: bool,
+        arm: Option<crate::feed::StopArm>,
     ) -> Result<()> {
         if !order_inputs_ok(&market, price, size) {
-            return Ok(());
+            return Err(anyhow!("invalid order terms"));
         }
         self.send_core_cmd(
             core,
             CoreCmd::PlaceOrder {
+                arm,
                 market,
                 short,
                 price,
@@ -786,7 +788,7 @@ impl SessionManager {
     /// confirmed `exit` generation or from `strategy_id`, both computed by the core from the real
     /// entry. `strategy_id=None` creates a BARE pending: the core does not substitute its own manual
     /// strategy the way it may for [`Self::place_order`]. Non-finite or non-positive `trigger_price`
-    /// or `size` values are ignored.
+    /// or `size` values are refused.
     #[allow(clippy::too_many_arguments)]
     pub fn place_pending_order(
         &self,
@@ -800,7 +802,7 @@ impl SessionManager {
         sync_exit: bool,
     ) -> Result<()> {
         if !order_inputs_ok(&market, trigger_price, size) {
-            return Ok(());
+            return Err(anyhow!("invalid pending order terms"));
         }
         self.send_core_cmd(
             core,
@@ -884,11 +886,16 @@ impl SessionManager {
     /// Re-place the closing order of a core market position from the Order button on a position
     /// row: the core cancels its own sells on the market and places a limit close for the whole
     /// position. Same command as [`Self::market_sell_position`] without the market flag.
-    pub fn limit_close_position(&self, core: CoreId, market: String) -> Result<()> {
+    pub fn limit_close_position(
+        &self,
+        core: CoreId,
+        market: String,
+        arms: Vec<crate::feed::StopArm>,
+    ) -> Result<()> {
         self.ready_core(core)?;
         self.send_core_cmd(
             core,
-            CoreCmd::LimitClosePosition { market },
+            CoreCmd::LimitClosePosition { market, arms },
             "limit close position",
         )
     }

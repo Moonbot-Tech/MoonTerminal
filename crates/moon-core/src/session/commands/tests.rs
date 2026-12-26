@@ -711,7 +711,7 @@ fn disconnected_sell_refuses_before_queueing() {
         [
             s.market_sell_position(CORE, "BTCUSDT".into()),
             s.market_sell_token(CORE, "BTCUSDT".into(), 1.0, 100.0),
-            s.limit_close_position(CORE, "BTCUSDT".into()),
+            s.limit_close_position(CORE, "BTCUSDT".into(), vec![]),
             s.limit_sell_token(CORE, "BTCUSDT".into(), 1.0, 105.0),
         ]
     };

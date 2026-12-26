@@ -1596,7 +1596,7 @@ pub(crate) fn send_manual_limit(
     terms: &ManualOrderTerms,
 ) -> anyhow::Result<()> {
     let queued_stop = b.queue_visible_stop(core, market, price, short, terms.exit);
-    let sent = b.session.place_order(
+    b.session.place_order(
         core,
         market.to_string(),
         short,
@@ -1606,11 +1606,8 @@ pub(crate) fn send_manual_limit(
         terms.exit,
         terms.planned_sell.unwrap_or(0.0),
         terms.sync_exit,
-    );
-    if sent.is_err() && queued_stop {
-        b.cancel_pending_stop(core, market);
-    }
-    sent
+        queued_stop,
+    )
 }
 
 /// Resolve terms at the crossing price with no size override. Both market hotkeys and book
