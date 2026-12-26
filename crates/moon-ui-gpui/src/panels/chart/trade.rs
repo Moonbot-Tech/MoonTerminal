@@ -437,6 +437,14 @@ impl ChartPanel {
                 .is_some_and(|pos| self.glass_pane_at(pos).is_some())
     }
 
+    /// Only Main follows the Auto selection. Existing independent chart windows
+    /// keep their own market for exit commands after the group switches modes.
+    pub(crate) fn main_workspace(&self) -> Option<&str> {
+        self.workspace_group
+            .as_deref()
+            .filter(|_| self.num.is_none())
+    }
+
     /// The market a New Long press outside the book buys from this chart, with the workspace group
     /// that authorises it: the pane under the pointer and the group this chart trades for. `None`
     /// when the pointer rests on no pane that names a market.

@@ -655,11 +655,19 @@ impl Shell {
             }
             other => {
                 let own = self.chart_fallback(window, cx);
-                let target = crate::hotkeys::aimed_target(&self.backend, &group, own, cx);
-                if crate::hotkeys::refuse_several_charts(other, &target, press.repeat, cx) {
-                    return true;
-                }
-                let target = target.market();
+                let target = if other.addresses_market() {
+                    let Some(target) =
+                        crate::hotkeys::aimed_target(&self.backend, &group, own, false, &press, cx)
+                    else {
+                        return true;
+                    };
+                    if crate::hotkeys::refuse_several_charts(other, &target, press.repeat, cx) {
+                        return true;
+                    }
+                    target.market()
+                } else {
+                    None
+                };
                 self.backend.update(cx, |b, bcx| {
                     let active_core = b.active_trade_core(&group);
                     crate::hotkeys::apply(other, b, bcx, &group, target, active_core)

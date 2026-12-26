@@ -514,3 +514,70 @@ fn the_books_panel_shows_the_chart_the_pointer_rested_on() {
         },
     );
 }
+
+/// The focused window and the chart under the mouse can belong to different windows.
+#[test]
+fn a_stale_auto_chart_cannot_receive_a_key_from_a_detached_window() {
+    with_cores(
+        concat!(
+            module_path!(),
+            "::a_stale_auto_chart_cannot_receive_a_key_from_a_detached_window"
+        ),
+        |app, backend| {
+            let mut group = Stand::group(app, backend.clone());
+            let (mut detached, _) = Stand::detached(app, backend.clone(), &[FIRST]);
+            // Keep the previous Main visible as it is while the new catalog is missing.
+            group.point_at(MAIN);
+            group.visual.update(|window, cx| {
+                backend.update(cx, |b, _| {
+                    b.group_windows.insert(
+                        GROUP.into(),
+                        window.window_handle().downcast::<moon_ui::Root>().unwrap(),
+                    );
+                    b.layout
+                        .workspace_mode_by_group
+                        .insert(GROUP.into(), moon_core::config::WorkspaceMode::AutoTrading);
+                    b.layout
+                        .auto_workspace_core_by_group
+                        .insert(GROUP.into(), FIRST.0);
+                    assert!(!b.workspace_action_allows_core(Some(GROUP), MAIN.0));
+                    assert!(b.workspace_action_allows_core(Some(GROUP), FIRST.0));
+                })
+            });
+            assert_eq!(group.hovered(), Some(key(MAIN)));
+            let (aimed, said) = detached.press(HotkeyAction::CancelBuy, HotkeyPress::POINTER);
+            assert!(aimed.is_empty(), "{aimed:?}");
+            assert_eq!(
+                said,
+                [rust_i18n::t!("errors.order_scope", market = MAIN.1).to_string()]
+            );
+            detached.point_at(FIRST);
+            let (aimed, said) = group.press(HotkeyAction::CancelBuy, HotkeyPress::POINTER);
+            assert_eq!(aimed, [key(FIRST)]);
+            assert!(said.is_empty());
+
+            // A window detached in Classic keeps its own commands after Auto
+            // selects a different core, both with and without a hovered pane.
+            app.update(|cx| {
+                backend.update(cx, |b, _| {
+                    b.layout
+                        .auto_workspace_core_by_group
+                        .insert(GROUP.into(), MAIN.0);
+                    assert!(!b.workspace_action_allows_core(Some(GROUP), FIRST.0));
+                })
+            });
+            for hovered in [true, false] {
+                if hovered {
+                    detached.point_at(FIRST);
+                } else {
+                    detached.point_off_charts();
+                }
+                let (aimed, said) = detached.press(HotkeyAction::CancelBuy, HotkeyPress::POINTER);
+                assert_eq!(aimed, [key(FIRST)]);
+                assert!(said.is_empty());
+            }
+            detached.close();
+            group.close();
+        },
+    );
+}
