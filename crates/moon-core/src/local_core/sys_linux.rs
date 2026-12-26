@@ -321,6 +321,12 @@ pub(super) fn stop(core: &LocalCore) -> Result<(), Error> {
     stop().map_err(super::reach_error)
 }
 
+pub(super) fn auto_start_enabled(core: &LocalCore) -> bool {
+    unit(&core.dir).is_ok_and(|unit| {
+        systemctl(&["is-enabled", "--", &unit]).is_ok_and(|state| state.trim() == "enabled")
+    })
+}
+
 /// Let the service of `core` no longer start with the computer, behind the password.
 pub(super) fn keep_down(core: &LocalCore) -> Result<(), Error> {
     let dir = path_text(&core.dir)?;

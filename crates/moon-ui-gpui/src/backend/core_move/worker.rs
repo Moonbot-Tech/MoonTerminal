@@ -27,6 +27,8 @@ const WATCH: Duration = Duration::from_secs(30);
 
 /// What the user's form gives a move.
 pub(crate) struct MoveForm {
+    /// Bind the source installation before the terminal's saved address changes.
+    pub(crate) local: Option<moon_core::local_core::LocalCore>,
     pub(crate) target: Target,
     /// The host key the user confirmed.
     pub(crate) pin: String,
@@ -389,7 +391,12 @@ fn run_move(
         plan.refresh_strategies(say);
         before = None;
         *stage = Stage::Stopping;
-        let answer = plan.stop_old(say, cancelled, &mut || before = report_stamp(true));
+        let answer = plan.stop_old(
+            say,
+            cancelled,
+            &mut || before = report_stamp(true),
+            form.local.is_some(),
+        );
         anyhow::ensure!(!cancelled(), "move cancelled");
         let open_deals = match answer {
             Ok(StopAnswer::Stopped) => break,
@@ -443,10 +450,28 @@ fn run_move(
     let check =
         |reason: &str, confirm| review_step(tx, answers, format!("{locations}\n{reason}"), confirm);
     let mut retry = false;
+    let mut local_retired = false;
     loop {
         // Reconnect to the prepared installation. Never ask the stopped source for another archive.
         let attempt = (|| -> anyhow::Result<Option<Command>> {
             anyhow::ensure!(!cancelled(), "move cancelled");
+            if let Some(local) = &form.local
+                && !local_retired
+            {
+                local.keep_down().map_err(|error| {
+                    anyhow::anyhow!(
+                        "{}",
+                        t!(
+                            "local_core.left.autostart",
+                            folder = local.dir().display(),
+                            reason = error
+                        )
+                    )
+                })?;
+                local_retired = true;
+                say(MoveStep::AutoStartOff);
+                anyhow::ensure!(!cancelled(), "move cancelled");
+            }
             let (conn, privilege) = setup::provider_login(&form.target, &form.first, &form.pin)?;
             let dest = core_move::destination(&conn, &privilege, &dir, Some(form.proto_port))?;
             let next = next_action(*stage, dest)?;
@@ -485,7 +510,13 @@ fn run_move(
             anyhow::ensure!(!cancelled(), "move cancelled");
             // A delayed owner response or failed start invalidates an earlier
             // observation of silence. Recheck before another action.
-            if !plan.source_still_stopped()? && retry {
+            if let Some(local) = &form.local {
+                anyhow::ensure!(
+                    local.state()? == moon_core::local_core::State::Stopped,
+                    "{}",
+                    t!("core_move.recheck_source")
+                );
+            } else if !plan.source_still_stopped()? && retry {
                 match check(&t!("core_move.recheck_source"), true) {
                     Command::Confirm => {
                         anyhow::ensure!(plan.old_is_silent()?, "{}", t!("core_move.recheck_source"))

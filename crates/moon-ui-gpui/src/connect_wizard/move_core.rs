@@ -205,6 +205,7 @@ impl ConnectWizardView {
         // The login is in the move's hands now; the fields forget it.
         self.server.forget_secrets(window, cx);
         let form = MoveForm {
+            local: self.backend.read(cx).local_core(uid).cloned(),
             target: access.target,
             pin,
             first: access.first,

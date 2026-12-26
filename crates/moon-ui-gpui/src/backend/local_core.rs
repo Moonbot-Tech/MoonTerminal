@@ -7,7 +7,7 @@
 //! not when a row stops leading to it. A core whose row is deleted runs on unseen, as a server's
 //! core does; on Windows the wizard takes such a core up again instead of installing another
 //! ([`adopt_or_install`]). A core moved to a server no longer starts with the computer
-//! ([`Backend::local_core_moved_away`]): its copy there trades on the same account.
+//! ([`LocalCore::keep_down`]): its copy there trades on the same account.
 //!
 //! A core in the settings stands on this computer when it is reached at this computer's own address
 //! and at the port of a core installed here ([`Backend::local_core`]). Nothing else ties the two
@@ -431,35 +431,6 @@ impl Backend {
         led.iter().any(|(led, _)| led.dir() == core.dir())
     }
 
-    /// The move of core `uid` to a server has stopped it: it must not start with the computer any
-    /// more, while the server's core trades in its place on the same account. The system asks for
-    /// an administrator; a refusal is told, with what is left to do.
-    pub(crate) fn local_core_moved_away(&mut self, uid: u64, cx: &mut Context<Self>) {
-        let Some(core) = self.local_core(uid).cloned() else {
-            return;
-        };
-        let folder = core.dir().display().to_string();
-        log::info!(target: CORE_MOVE_TARGET, "local core in {folder}: moved away, no longer starts with the computer");
-        cx.spawn(async move |this, cx| {
-            let done = cx.background_spawn(async move { core.keep_down() }).await;
-            let Err(e) = done else {
-                return;
-            };
-            let reason = worded(e);
-            let text = t!(
-                "local_core.left.autostart",
-                folder = folder,
-                reason = reason
-            );
-            let note = MoonNotification::error(text.to_string())
-                .title(t!("local_core.failed.stops").to_string());
-            if let Some(window) = main_window(&this, cx).await {
-                tell(window, note, cx);
-            }
-        })
-        .detach();
-    }
-
     /// The ports on this computer the settings connect to already. A core here gets none of them: a
     /// row is known for its core by the port, and the Moonbot it leads to may just be closed now.
     fn local_ports(&self) -> Vec<u16> {
@@ -520,6 +491,19 @@ impl Backend {
         log::info!(target: CORE_MOVE_TARGET, "local core {uid}: {act:?}");
         cx.notify();
         cx.spawn(async move |this, cx| {
+            // Only startup runs without a window. A second row for a moved
+            // installation must not bring that same service back either.
+            #[cfg(target_os = "linux")]
+            if window.is_none() {
+                let source = core.clone();
+                if !cx
+                    .background_spawn(async move { source.auto_start_enabled() })
+                    .await
+                {
+                    let _ = this.update(cx, |b, cx| b.local_core_done(&core, cx));
+                    return;
+                }
+            }
             let done = carry_out(&this, uid, act, core.clone(), cx).await;
             let _ = this.update(cx, |b, cx| b.local_core_done(&core, cx));
             match done {

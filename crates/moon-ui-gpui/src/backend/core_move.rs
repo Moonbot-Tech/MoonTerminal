@@ -535,8 +535,6 @@ impl Backend {
             }
             Event::Started { address } => {
                 job.commands = None;
-                // The old core was stopped on the way, and the new one holds what it held.
-                self.local_core_moved_away(uid, cx);
                 self.complete_move(uid, address, cx);
             }
         }

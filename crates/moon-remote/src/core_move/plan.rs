@@ -285,9 +285,10 @@ impl Plan {
         say: &mut dyn FnMut(MoveStep),
         cancelled: &dyn Fn() -> bool,
         before_request: &mut dyn FnMut(),
+        local: bool,
     ) -> anyhow::Result<StopAnswer> {
         let (packet, host, port) = self.old.as_ref().context("unknown source address")?;
-        if self.service.is_none() {
+        if !local && self.service.is_none() {
             self.service = SourceService::identify(host, *port, packet);
             if self.service.is_none() {
                 say(MoveStep::Warning(
