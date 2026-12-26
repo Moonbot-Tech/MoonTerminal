@@ -68,10 +68,32 @@ impl CoreCmdsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self::controls(uid, cmd, window, cx);
-        view.subscriptions.push(cx.observe(&backend, |this, _, cx| {
-            this.follow_exchange_switch(cx);
-            cx.notify();
-        }));
+        use crate::backend::core_cmds::endpoint;
+        let b = backend.read(cx);
+        let mut revision = b.local_cores.revision;
+        let mut address = endpoint(&b.config.servers, uid);
+        view.subscriptions.push(cx.observe_in(
+            &backend,
+            window,
+            move |this, backend, window, cx| {
+                let b = backend.read(cx);
+                if revision != b.local_cores.revision {
+                    revision = b.local_cores.revision;
+                    let updated = endpoint(&b.config.servers, uid);
+                    if address != updated {
+                        // Only the command that moved this very service keeps its window.
+                        if !b.core_cmds_facts(uid).is_some_and(|f| f.retarget_recovery) {
+                            window.remove_window();
+                            return;
+                        }
+                        address = updated;
+                        this.confirm = None;
+                    }
+                }
+                this.follow_exchange_switch(cx);
+                cx.notify();
+            },
+        ));
         view.backend = Some(backend);
         view
     }

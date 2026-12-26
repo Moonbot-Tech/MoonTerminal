@@ -508,12 +508,23 @@ fn settings_reconciliation_invalidates_a_changed_endpoint_worker() {
         .facts
         .insert(7, core_facts("203.0.113.7:22".into(), 3302));
 
-    state.reconcile_workers(&before.servers);
+    let stop = || super::CmdRequest::Run {
+        cmd: Cmd::Stop,
+        args: CmdArgs::None,
+    };
+    state.pending.push((7, stop()));
+    state.reconcile_workers(&before.servers, &before.servers);
+    assert_eq!(state.pending.len(), 1);
     assert!(state.workers.contains_key(&7));
     state.workers.get_mut(&7).unwrap().address_changed(5502);
-    state.reconcile_workers(&config("203.0.113.7:5502").servers);
+    let same = config("203.0.113.7:5502");
+    state.reconcile_workers(&before.servers, &same.servers);
+    assert!(state.pending.is_empty());
+    assert!(state.facts.contains_key(&7));
     assert!(state.workers.contains_key(&7));
-    state.reconcile_workers(&after.servers);
+    state.pending.push((7, stop()));
+    state.reconcile_workers(&same.servers, &after.servers);
+    assert!(state.pending.is_empty());
     assert!(!state.workers.contains_key(&7));
     let late = state.apply_event(
         7,
@@ -523,7 +534,7 @@ fn settings_reconciliation_invalidates_a_changed_endpoint_worker() {
         &mut Vec::new(),
     );
     assert!(!late.changed);
-    assert!(state.facts.get(&7).unwrap().key.is_none());
+    assert!(!state.facts.contains_key(&7));
 }
 
 /// A partial retarget failure must leave the owned directory available to Retry.

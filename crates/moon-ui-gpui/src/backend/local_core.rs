@@ -406,7 +406,7 @@ impl Backend {
         // Which rows lead to which core, and their names, are what the tray shows of them.
         self.local_cores.revision += 1;
         cx.notify();
-        self.core_cmds_reconcile();
+        self.core_cmds_reconcile(before);
         let reports = self.reports.as_ref().map(|h| &h.tx);
         self.session.reconcile(&self.config, reports);
         super::report_adapters::publish_core_names(

@@ -140,8 +140,9 @@ impl Backend {
     }
 
     /// A move or a wizard changes the same endpoint as Settings.
-    pub(super) fn core_cmds_reconcile(&mut self) {
-        self.core_cmds.reconcile_workers(&self.config.servers);
+    pub(super) fn core_cmds_reconcile(&mut self, before: &[ServerConfig]) {
+        self.core_cmds
+            .reconcile_workers(before, &self.config.servers);
     }
 
     /// A login just confirmed in the wizard takes precedence over a refused app key.
@@ -582,20 +583,21 @@ impl CoreCmdsState {
     }
 
     /// Drop workers that still point at a previous endpoint.
-    fn reconcile_workers(&mut self, servers: &[ServerConfig]) {
-        let obsolete: Vec<_> = self
-            .workers
-            .iter()
-            .filter_map(|(&uid, worker)| {
-                let endpoint = servers
-                    .iter()
-                    .find(|row| row.uid == uid)
-                    .and_then(core_host_port);
-                (!worker_endpoint_matches(worker, endpoint)).then_some(uid)
-            })
-            .collect();
-        for uid in obsolete {
-            self.invalidate_worker(uid);
+    fn reconcile_workers(&mut self, before: &[ServerConfig], servers: &[ServerConfig]) {
+        let moved = |uid: u64| endpoint(before, uid) != endpoint(servers, uid);
+        self.pending.retain(|(uid, _)| !moved(*uid));
+        self.facts.retain(|&uid, _| {
+            !moved(uid)
+                || self
+                    .workers
+                    .get(&uid)
+                    .is_some_and(|worker| worker_endpoint_matches(worker, endpoint(servers, uid)))
+        });
+        let previous = self.workers.len();
+        self.workers
+            .retain(|&uid, worker| worker_endpoint_matches(worker, endpoint(servers, uid)));
+        if previous != self.workers.len() {
+            self.touch_day();
         }
     }
 
@@ -837,7 +839,7 @@ impl CoreFacts {
         self.retarget_recovery = true;
     }
 
-    /// Clear old-core facts while keeping attempt IDs monotonic for windows that outlive the edit.
+    /// Clear results tied to the old connection.
     fn invalidate_endpoint(&mut self) {
         self.located = None;
         self.status = None;
@@ -860,6 +862,13 @@ impl CoreFacts {
 /// Accept an event only from the worker generation currently registered for the core.
 fn worker_generation_matches(worker: Option<&CoreWorker>, generation: u64) -> bool {
     worker.is_some_and(|worker| worker.generation == generation)
+}
+
+pub(crate) fn endpoint(servers: &[ServerConfig], uid: u64) -> Option<(String, u16)> {
+    servers
+        .iter()
+        .find(|s| s.uid == uid)
+        .and_then(core_host_port)
 }
 
 /// Check that an address event still targets the saved endpoint its worker was created for.
