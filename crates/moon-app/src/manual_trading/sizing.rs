@@ -269,12 +269,7 @@ impl ManualView<'_> {
             !manual_on && marketable && self.core_sells_at_visible_take_profit(core, &exit);
         let planned_sell = (terminal_owns_sell && !core_prices_sell)
             .then(|| {
-                // The take profit the trader SEES: the manual-strategy overlay while it holds one,
-                // the saved generation otherwise.
-                let take_profit_pct = self
-                    .manual_exit_overlay(core)
-                    .and_then(|ms| ms.take_profit_pct)
-                    .unwrap_or_else(|| exit.effective_take_profit_pct());
+                let take_profit_pct = exit.effective_take_profit_pct();
                 // The take profit is a move of the PRICE on every core, whatever the core's own
                 // "use leverage for TP" says: a trader switching between cores must get the same
                 // sell for the same number (decided 2026-12-01).
@@ -382,10 +377,7 @@ impl ManualEdit<'_> {
         active_core: Option<CoreId>,
         edit: ClientSettingsEdit,
     ) -> bool {
-        // With a manual strategy selected the exits on screen belong to that strategy, not to the
-        // saved generation — see `manual_exit_overlay`. Absorbed before any config write so the
-        // group's (or the core's own) values are left exactly as the trader saved them.
-        if self.edit_manual_exit_overlay(group, active_core, edit) {
+        if self.edit_manual_exit_overlay(active_core, edit) {
             return true;
         }
         let write_core = self.view().manual_write_core(active_core);

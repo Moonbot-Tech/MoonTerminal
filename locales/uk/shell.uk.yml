@@ -74,6 +74,7 @@ toolbar.lev_unset_no_core: "Виберіть сервер, щоб побачит
 toolbar.lev_unset_no_market: "Плече задається для однієї монети. Відкрийте її на графіку Main або на окремій вкладці."
 toolbar.lev_unset_unreported: "Біржа не повідомляє плече для цього ринку."
 toolbar.sl_unset_tip: "Стоп задає стратегія, але його значення зараз недоступне від ядра."
+toolbar.tp_core: "TP ядра"
 toolbar.tp_main_active_hint: "Основний TP активний. Вибір комірки S перенесе синє підсвічування на неї."
 toolbar.tp_fixed_active_hint: "Комірка S%{n} активна. Натисніть TP, щоб повернути основний тейк."
 toolbar.scale: "Масштаб"

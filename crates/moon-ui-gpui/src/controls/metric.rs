@@ -255,12 +255,7 @@ impl TradeMetric {
             .unwrap_or(ManualStop::Free);
         let manual = manual_core.and_then(|core| b.manual_exit_overlay(core));
         match self {
-            TradeMetric::Tp => Some(
-                manual
-                    .and_then(|ms| ms.take_profit_pct)
-                    .unwrap_or_else(|| b.write_aligned_group_exit(group).take_profit_pct)
-                    as f32,
-            ),
+            TradeMetric::Tp => Some(b.write_aligned_group_exit(group).take_profit_pct as f32),
             TradeMetric::Sl => Some(match manual_stop {
                 ManualStop::Strategy { pct, .. } => pct,
                 // Never `None`, even with the value unreadable: this core resolves through

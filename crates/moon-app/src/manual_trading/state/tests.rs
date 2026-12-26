@@ -12,11 +12,11 @@ use moon_core::session::panic_override::PanicLocal;
 use std::time::Instant;
 
 /// The one core every case configures, in window group [`GROUP`].
-const CORE: u64 = 7;
+pub const CORE: u64 = 7;
 /// The window group [`CORE`] belongs to.
-const GROUP: &str = "UNIT_GROUP";
+pub const GROUP: &str = "UNIT_GROUP";
 /// A market name no core carries.
-const MARKET: &str = "XALPHAUSDT";
+pub const MARKET: &str = "XALPHAUSDT";
 
 /// A session manager with no cores, its data root moved to a scratch directory.
 ///
@@ -62,9 +62,9 @@ fn server(own_trade_config: bool) -> ServerConfig {
 }
 
 /// Everything a [`ManualEdit`] borrows, owned by the test.
-struct Host {
+pub struct Host {
     state: ManualTrading,
-    session: SessionManager,
+    pub session: SessionManager,
     config: AppConfig,
     preview: Option<AppConfig>,
     config_dirty: bool,
@@ -73,7 +73,7 @@ struct Host {
 impl Host {
     /// A host with one core and, when `draft` is set, a Settings window open on a copy of the
     /// config.
-    fn new(own_trade_config: bool, draft: bool) -> Self {
+    pub fn new(own_trade_config: bool, draft: bool) -> Self {
         let config = AppConfig::headless(vec![server(own_trade_config)]);
         Self {
             state: ManualTrading::default(),
@@ -85,7 +85,7 @@ impl Host {
     }
 
     /// The writer view over this host.
-    fn edit(&mut self) -> ManualEdit<'_> {
+    pub fn edit(&mut self) -> ManualEdit<'_> {
         ManualEdit {
             state: &mut self.state,
             session: &self.session,

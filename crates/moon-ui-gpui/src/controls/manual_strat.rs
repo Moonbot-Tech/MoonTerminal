@@ -353,7 +353,7 @@ pub fn manual_strategy_controls(
                 // Selecting a strategy also enables the mode, matching the Moonbot menu.
                 .on_click(move |_, _, cx| {
                     backend.update(cx, |b, bcx| {
-                        set_manual(b, core, true, sid);
+                        b.set_manual_strat(core, true, sid);
                         bcx.notify();
                     });
                 }),
@@ -380,7 +380,7 @@ pub fn manual_strategy_controls(
                     toggle_backend.update(app, |b, bcx| {
                         let (_, cur_id) = b.manual_strat_state(core);
                         // Disabling preserves the id so the next toggle restores the same strategy.
-                        set_manual(b, core, v, cur_id);
+                        b.set_manual_strat(core, v, cur_id);
                         bcx.notify();
                     });
                 }),
@@ -515,7 +515,7 @@ pub fn manual_strategy_controls(
             let btn = btn.on_click(move |_, _, app| {
                 let Some(sid) = sid else { return };
                 click_backend.update(app, |b, bcx| {
-                    set_manual(b, core, true, sid);
+                    b.set_manual_strat(core, true, sid);
                     bcx.notify();
                 });
             });
@@ -747,30 +747,11 @@ pub(crate) fn select_manual_strategy(b: &mut Backend, core: CoreId, ix: usize) -
     };
     match sid {
         Some(sid) => {
-            set_manual(b, core, true, sid);
+            b.set_manual_strat(core, true, sid);
             true
         }
         None => false,
     }
-}
-
-/// Store this core's manual-strategy mode. Nothing leaves the terminal.
-///
-/// Args:
-///     b: Backend whose per-core configuration is updated.
-///     core: Target core.
-///     on: Whether manual-strategy mode should be enabled.
-///     id: Selected strategy id, retained by name even when the mode is disabled.
-fn set_manual(b: &mut Backend, core: CoreId, on: bool, id: u64) {
-    // The id actually STORED, which is not always the one clicked: an id the snapshot cannot name
-    // keeps the previous selection rather than clearing it, and the exits must be seeded from what
-    // the order will really use.
-    let id = b.set_manual_strat(core, on, id);
-    // Selecting a strategy SEEDS the visible take profit and stop from it, once — the helper keeps
-    // the per-strategy overlay it already has. From then on the screen is authoritative (the order
-    // carries what the trader sees, not what the strategy holds), but starting from the strategy's
-    // own values is what makes the first order after a selection do what the strategy says it will.
-    b.seed_exit_from_strategy(core, id);
 }
 
 /// Build a Moonbot-style `Buy +0.00% Sell +0.50% SL ON TS OFF` parameter summary.

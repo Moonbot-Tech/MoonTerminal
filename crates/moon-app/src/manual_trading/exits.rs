@@ -1,223 +1,88 @@
 //! Strategy-sourced manual exits and hook selection.
 
 use super::state::{ManualEdit, ManualView};
-use super::terms::{
-    exit_source, hook_of, is_hook, resolve_manual_selection, signed_stop_pct, strat_field_value,
-};
-use super::types::{FIELD_USE_HOOK_STRATEGY, MsExitOverlay};
+use super::terms::{exit_source, hook_of, is_hook, signed_stop_pct, strat_field_value};
+use super::types::{FIELD_USE_HOOK_STRATEGY, ManualExit, MsExitOverlay};
 use moon_core::config::GroupExitSettings;
 use moon_core::feed::ClientSettingsEdit;
 use moon_core::session::CoreId;
 
-impl ManualEdit<'_> {
-    /// Seed the manual-strategy exit OVERLAY from a strategy's own values.
-    ///
-    /// An overlay rather than a write: while MS is on, the take profit and stop on screen belong to
-    /// the SELECTED STRATEGY, and the group's (or the core's own) saved values must survive
-    /// untouched underneath. Switch to another chart and those saved values are what show; switch
-    /// MS off and they come back here too.
-    ///
-    /// Keyed by `(core, strategy)`, so returning to a strategy restores what was last used with it
-    /// rather than re-reading the strategy over the trader's own adjustment.
-    pub fn seed_exit_from_strategy(&mut self, core: CoreId, strategy_id: u64) -> bool {
-        if strategy_id == 0 {
-            return false;
-        }
-        // The strategy the CORE will read these from, which is the selected one unless it defers to
-        // a MoonHook. `None` means a hook is named but its row is not here, so nothing on screen can
-        // be made to agree with the order: leave the saved generation showing rather than display
-        // the selected strategy's own numbers, which that order will not use.
-        let Some(source) = self.view().exit_source_strategy(core, strategy_id) else {
-            return false;
-        };
-        // Already holding this source's values, adjustments included — nothing to read. A DIFFERENT
-        // source is a different exit set altogether (the hook was changed or cleared), and that one
-        // is re-read over whatever is here.
-        if self
+impl ManualView<'_> {
+    /// A strategy owns the sell unless the core explicitly accepts toolbar targets.
+    pub fn strategy_owns_sell(self, core: CoreId) -> bool {
+        self.manual_strat_active(core).is_some()
+            && !self.ignore_strat_sell_price(core).unwrap_or(false)
+    }
+
+    /// Read the current source, including after a hook change or an external edit.
+    pub fn manual_exit_overlay(self, core: CoreId) -> Option<ManualExit> {
+        let strategy = self.manual_strat_active(core)?;
+        let source = self.exit_source_strategy(core, strategy)?;
+        let (on, pct, sell) = self.strategy_exit(core, source)?;
+        let local = self
             .state
             .ms_exit_local
-            .get(&(core, strategy_id))
-            .map(|ms| ms.source)
-            == Some(source)
-        {
-            return false;
-        }
-        let Some((stop_on, stop_pct, sell_pct)) = self.view().strategy_exit(core, source) else {
-            return false;
-        };
-        // Through the same clamp every other writer of this number uses, or a strategy carrying a
-        // stop outside the protocol range would be displayed and priced at a value that silently
-        // snaps to the boundary the first time the SL popup is touched.
-        let stop_pct = GroupExitSettings::canonical_stop_loss_pct(signed_stop_pct(Some(stop_pct)))
-            .unwrap_or(0.0);
-        // The take profit comes from the SELECTED strategy or from nowhere. The stop above may be
-        // the hook's — a hook has one — but a hook has no `SellPrice`, so a hooked strategy leaves
-        // this unseeded and the trader's own take profit stays on screen and on the order.
-        //
-        // A sell distance is a percentage forward from entry; anything non-finite or negative is
-        // not one, and `planned_sell_price` would turn it into a target below the buy.
-        let take_profit_pct = (source == strategy_id).then(|| {
-            if sell_pct.is_finite() && sell_pct >= 0.0 {
-                sell_pct
-            } else {
-                0.0
-            }
-        });
-        self.state.ms_exit_local.insert(
-            (core, strategy_id),
-            MsExitOverlay {
-                source,
-                stop_on,
-                stop_pct,
-                take_profit_pct,
-            },
-        );
-        true
-    }
-
-    /// Seed the exit overlay for a core whose manual-strategy mode is ALREADY on.
-    ///
-    /// The overlay is process-lifetime and used to be filled only by the click that selected a
-    /// strategy. After a restart there is no click: the toolbar showed the saved generation and the
-    /// first order carried it, while the header named a strategy whose values were never loaded.
-    /// This closes that window as soon as the strategy list makes the selection resolvable.
-    ///
-    /// Returns whether anything was seeded, so the caller knows to repaint.
-    pub fn tick_manual_exit_seed(&mut self) -> bool {
-        let mut pending: Vec<(CoreId, u64)> = Vec::new();
-        let mut checked: Vec<(CoreId, (u64, u64))> = Vec::new();
-        for server in &self.config.servers {
-            // Cheapest tests first: only a core whose mode is on and which names a strategy can
-            // need an overlay, and those are a handful even on a 200-core desk. Everything after
-            // this point costs a store lookup and a scan of that core's strategy list.
-            let Some(stored) = server.manual_strategy.as_ref() else {
-                continue;
-            };
-            if !stored.on || stored.strategy.trim().is_empty() {
-                continue;
-            }
-            let Some(data) = self.session.store().core(server.id) else {
-                continue;
-            };
-            // Both revisions this seed reads: the strategy list it resolves the selection against,
-            // and the schema without which a field left at its default cannot be told from one that
-            // has not arrived. Until one of them moves the answer cannot change, and re-deriving it
-            // ten times a second is the cost this gate exists to remove.
-            let key = (data.strategies_rev, data.schema_rev);
-            if self.state.manual_exit_checked.get(&server.id) == Some(&key) {
-                continue;
-            }
-            checked.push((server.id, key));
-            let Some(id) = resolve_manual_selection(&data.strategies, stored) else {
-                continue;
-            };
-            // No "already has an overlay" test here: an entry seeded off a source that no longer
-            // applies — the strategy was pointed at another hook — has to be re-read, and only
-            // `seed_exit_from_strategy` knows which source produced it. It answers cheaply.
-            pending.push((server.id, id));
-        }
-        for (core, key) in checked {
-            self.state.manual_exit_checked.insert(core, key);
-        }
-        let mut seeded = false;
-        for (core, id) in pending {
-            // Reports what it STORED, not what was attempted: a strategy whose fields have not
-            // arrived seeds nothing, and treating that as work done would repaint at 10 Hz forever.
-            seeded |= self.seed_exit_from_strategy(core, id);
-        }
-        seeded
-    }
-}
-
-impl ManualView<'_> {
-    /// The exit the toolbar must show and the order must use, while MS owns it.
-    ///
-    /// `None` whenever the saved generation is the one in force: MS off, no strategy selected, or
-    /// no overlay seeded for it yet.
-    pub fn manual_exit_overlay(self, core: CoreId) -> Option<MsExitOverlay> {
-        let strategy_id = self.manual_strat_active(core)?;
-        self.state.ms_exit_local.get(&(core, strategy_id)).copied()
+            .get(&(core, strategy))
+            .filter(|edit| edit.source == source && !self.ms_mb_logic(core));
+        Some(ManualExit {
+            strategy,
+            source,
+            stop_on: local.and_then(|edit| edit.stop_on).unwrap_or(on),
+            // Only user input is limited by the toolbar. Do not narrow an existing
+            // strategy stop to the range of the slider.
+            stop_pct: local
+                .and_then(|edit| edit.stop_pct)
+                .unwrap_or_else(|| signed_stop_pct(Some(pct))),
+            take_profit_pct: (source == strategy && sell.is_finite() && sell >= 0.0)
+                .then_some(sell),
+        })
     }
 }
 
 impl ManualEdit<'_> {
-    /// Apply an exit edit to the manual-strategy overlay instead of the saved generation.
-    ///
-    /// Returns whether the edit was absorbed here; `false` leaves it to the ordinary group/core
-    /// write, which is what happens with MS off.
-    ///
-    /// `active_core` is the group's active trading core, the one the overlay and the S-slot read
-    /// address.
+    /// Only stop overrides are local to a strategy. A free TP or S edit belongs to the
+    /// same saved generation as the next order. A locked edit must not fall through.
     pub(super) fn edit_manual_exit_overlay(
         &mut self,
-        group: &str,
         active_core: Option<CoreId>,
         edit: ClientSettingsEdit,
     ) -> bool {
         let Some(core) = active_core else {
             return false;
         };
-        let Some(strategy_id) = self.view().manual_strat_active(core) else {
-            return false;
-        };
-        // Moonbot's own rule, when this core follows it: the stop belongs to the strategy and is
-        // read-only here. ABSORBED rather than passed on — letting it fall through would write the
-        // saved generation instead, moving a number that is not the one on screen. The toolbar
-        // disables the same controls from `manual_stop_locked`, so this catches only what arrives by
-        // another route: a hotkey, or a popup opened before the mode came on.
-        if self.view().manual_stop_locked(core)
-            && matches!(
-                edit,
-                ClientSettingsEdit::PanicIfPriceDrop(_) | ClientSettingsEdit::StopLossPct(_)
-            )
-        {
-            log::debug!(
-                "core {}: the stop belongs to the manual strategy, edit ignored",
-                moon_core::feed::core_label(core)
-            );
-            return true;
-        }
-        // Seed first: an edit landing before the coordination tick would otherwise create the entry
-        // itself, and the freshness guard would then block the strategy's own values from ever being
-        // read into it. Idempotent, so this is a no-op once seeded.
-        self.seed_exit_from_strategy(core, strategy_id);
-        // Where the seed DECLINES — a hook owns the exits, or the schema has not arrived — there is
-        // no overlay to edit and none is invented here: the toolbar is showing the saved generation,
-        // so the edit belongs to it. Creating one would latch a set whose contents depend on whether
-        // the trader clicked before or after the strategy's fields arrived, and the `contains_key`
-        // guard would then block the strategy's own values forever.
-        let Some(mut current) = self.state.ms_exit_local.get(&(core, strategy_id)).copied() else {
-            return false;
-        };
-        match edit {
-            ClientSettingsEdit::PanicIfPriceDrop(on) => current.stop_on = on,
+        let (on, pct) = match edit {
+            ClientSettingsEdit::PanicIfPriceDrop(on) => (Some(on), None),
             ClientSettingsEdit::StopLossPct(pct) => {
-                let Some(pct) = GroupExitSettings::canonical_stop_loss_pct(pct) else {
-                    return true;
-                };
-                current.stop_pct = pct;
+                (None, GroupExitSettings::canonical_stop_loss_pct(pct))
             }
-            ClientSettingsEdit::TakeProfit { pct, .. }
-            | ClientSettingsEdit::ScalpTakeProfit(pct) => {
-                if !(pct.is_finite() && pct >= 0.0) {
-                    return true;
-                }
-                current.take_profit_pct = Some(pct);
-            }
-            // A fixed-sell preset is a take profit too, and the engaged one is what the order
-            // sells at: keeping it out would leave the readout and the order disagreeing.
-            ClientSettingsEdit::SelectFixedSellSlot(slot) if (1..=6).contains(&slot) => {
-                current.take_profit_pct = Some(
-                    self.view()
-                        .write_aligned_group_exit(group, active_core)
-                        .fixed_sell_pcts[slot - 1],
-                );
+            ClientSettingsEdit::TakeProfit { .. }
+            | ClientSettingsEdit::ScalpTakeProfit(_)
+            | ClientSettingsEdit::EngageMainTakeProfit
+            | ClientSettingsEdit::SelectFixedSellSlot(_)
+            | ClientSettingsEdit::SetFixedSellPct { .. } => {
+                return self.view().strategy_owns_sell(core);
             }
             _ => return false,
+        };
+        if self.view().manual_stop_locked(core) {
+            return true;
         }
-        self.state
+        let Some(current) = self.view().manual_exit_overlay(core) else {
+            return false;
+        };
+        let local = self
+            .state
             .ms_exit_local
-            .insert((core, strategy_id), current);
+            .entry((core, current.strategy))
+            .or_default();
+        if local.source != current.source {
+            *local = MsExitOverlay {
+                source: current.source,
+                ..Default::default()
+            };
+        }
+        local.stop_on = on.or(local.stop_on);
+        local.stop_pct = pct.or(local.stop_pct);
         true
     }
 }
@@ -259,7 +124,7 @@ impl ManualView<'_> {
     /// strategy (`Using (strategy <Y>) Sell Price`). Only the STOP is readable from here: a hook
     /// carries `UseStopLoss`/`StopLoss` like any strategy, but its sell lives in
     /// `HookSellLevel`/`HookSellFixed` rather than the `SellPrice` every other kind uses — see
-    /// [`MsExitOverlay::take_profit_pct`].
+    /// [`ManualExit::take_profit_pct`].
     ///
     /// Read from `UseHookStrategy`, whose picklist moonproto builds from the local MoonHook
     /// strategies with an empty first item.
@@ -347,7 +212,7 @@ impl ManualView<'_> {
     ///
     /// This writes to the CORE's own strategy, exactly as the Strategies panel's field editor does
     /// and through the same command — it is the same setting, reachable from the popup that already
-    /// names the strategy. Nothing local is touched: the exit overlay re-seeds itself off the new
+    /// names the strategy. Nothing local is touched: the exit overlay reads the new
     /// source once the core echoes the strategy back ([`MsExitOverlay::source`]), so a write the
     /// core refuses leaves the screen on the values still in force.
     ///
@@ -399,17 +264,20 @@ impl ManualView<'_> {
 
     /// The strategy whose exits a manual order on `strategy_id` will actually carry.
     ///
-    /// `Some(strategy_id)` with no hook set; the hook's own id when one is set and present in the
-    /// snapshot; `None` when a hook is NAMED but its row is not here — the one case where this
-    /// terminal cannot say what the order's exits will be, and must not guess.
+    /// A named hook with zero distance leaves the selected Manual in control.
+    /// A missing row cannot establish either strategy as the source.
     pub(super) fn exit_source_strategy(self, core: CoreId, strategy_id: u64) -> Option<u64> {
         let hook = self.strategy_hook(core, strategy_id);
-        let strategies = self
-            .session
-            .store()
-            .core(core)
-            .map(|data| data.strategies.as_slice())
-            .unwrap_or_default();
-        exit_source(strategies, &hook, strategy_id)
+        let data = self.session.store().core(core)?;
+        let source = exit_source(&data.strategies, &hook, strategy_id)?;
+        if source != strategy_id {
+            let row = data.strategies.iter().find(|row| row.id == source)?;
+            if strat_field_value(row, data.schema.as_ref(), "HookPriceDistance")
+                .is_some_and(|value| value.trim().parse::<i32>() == Ok(0))
+            {
+                return Some(strategy_id);
+            }
+        }
+        Some(source)
     }
 }

@@ -1107,13 +1107,6 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     if b.tick_manual_strat_seed() {
                         b.mark_backend_dirty(cx);
                     }
-                    // And the exits that mode implies: the overlay is process-lifetime and used to
-                    // be filled only by the click that picked a strategy, so after a restart the
-                    // toolbar showed the saved TP/SL and the first order carried them instead of
-                    // the strategy's own.
-                    if b.tick_manual_exit_seed() {
-                        b.mark_backend_dirty(cx);
-                    }
                     {
                         // A lock and a copy of five floats. The polling that used to happen
                         // HERE, blocking this thread for 12 to 27 ms once a second, now runs on

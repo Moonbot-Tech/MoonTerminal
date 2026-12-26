@@ -38,9 +38,9 @@ pub(crate) use manual_trading::{
     FIELD_USE_HOOK_STRATEGY, MANUAL_STRATEGY_KIND, ManualSource, ManualStop, ManualTrading,
     hook_of, manual_strategy_id, strat_field_value,
 };
-// Named only by the private UI-scene overlay, which keeps the manual-strategy exits it seeded.
+// Named only by the private UI-scene overlay, which keeps the trader's stop edits.
 #[cfg(uidoc)]
-pub(crate) use manual_trading::MsExitOverlay;
+pub(crate) use moon_app::manual_trading::MsExitOverlay;
 pub(crate) use open_request::{
     ChartHistoryScope, CompareWith, OpenCompareRequest, OpenMainRequest,
 };

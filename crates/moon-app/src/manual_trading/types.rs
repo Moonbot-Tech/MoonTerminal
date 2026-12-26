@@ -165,32 +165,24 @@ impl ManualStop {
     }
 }
 
-/// Exit values shown while a manual strategy owns them, seeded from that strategy.
-///
-/// Deliberately NOT written to the saved generation: switching charts, switching strategies, or
-/// turning MS off must all show what the trader saved for that core or group, not what a strategy
-/// left behind.
+/// Only the trader's explicit edits outlive a strategy update. The private scene
+/// recorder snapshots this map while arranging its UI examples.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MsExitOverlay {
-    /// Strategy these values were read FROM, which is the selected one or the MoonHook it defers
-    /// to (`ManualView::exit_source_strategy`).
-    ///
-    /// Kept so the seed can tell "already seeded" from "seeded off a source that no longer
-    /// applies": pointing a manual strategy at a different hook replaces its whole exit set, and
-    /// without this the first seed would hold the previous hook's numbers on screen forever.
+    /// The selected strategy or the hook that supplied the stop at edit time.
     pub source: u64,
-    /// Whether the stop is enabled (`UseStopLoss` at seed time).
+    pub stop_on: Option<bool>,
+    pub stop_pct: Option<f32>,
+}
+
+/// The current strategy exit plus any explicit adjustments to its stop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ManualExit {
+    pub strategy: u64,
+    pub source: u64,
     pub stop_on: bool,
-    /// Stop loss as the toolbar states it: signed percent.
     pub stop_pct: f32,
-    /// Take profit in percent (`SellPrice` at seed time), or `None` where the strategy has none to
-    /// read and the trader's own saved take profit stays in force.
-    ///
-    /// `None` is the hooked case, and it is not the same as zero: a MoonHook carries NO `SellPrice`
-    /// field at all — its sell lives in `HookSellLevel`/`HookSellFixed`, different fields with
-    /// different semantics (checked against 290 real MoonHook rows in two core dumps: `SellPrice`
-    /// present on none of them, `UseStopLoss`/`StopLoss` on all). Reading its absence as 0% would
-    /// send an order with no sell target whatsoever.
+    /// No SellPrice for a hook. Zero means the core's main target.
     pub take_profit_pct: Option<f64>,
 }
 

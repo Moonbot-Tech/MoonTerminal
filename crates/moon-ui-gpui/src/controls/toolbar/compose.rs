@@ -818,41 +818,21 @@ impl RowState {
         let core_config_edit = display_core
             .and_then(|core| b.session.store().core(core))
             .and_then(|data| data.core_config_edit.clone());
-        // Manual-strategy mode, and what it does to this row's exits — Moonbot's own arrangement:
-        //
-        // * the strategy owns the sell price and the stop, so both READOUTS come from it;
-        // * the TP popup (slider and field) is closed in this mode: a free-form take profit has
-        //   nowhere to go, since the strategy's sell price is a single value;
-        // * the S presets are the ONE way to change that sell price, and only while Moonbot's
-        //   "ignore the manual strategy's sell price" checkbox is on — with it off the strategy
-        //   alone decides and the strip is disabled;
-        // * the SL button and its toggle follow the same core's "Moonbot logic" switch: with it on
-        //   — the default — the stop is the strategy's and both controls only report it; with it
-        //   off they are editable and the visible stop is written to the order once it is placed.
-        // Locked only while the core sells a manual order at the STRATEGY's own price: there the
-        // terminal's TP and S presets reach nothing. With Moonbot's "ignore the manual strategy's
-        // sell price" checkbox on they are ordinary controls again — their value rides along with
-        // the order as `planned_sell_price` — so they stay live, slider and hotkeys included.
-        let manual_on = manual_core
-            .map(|c| {
-                b.manual_strat_active(c).is_some() && !b.ignore_strat_sell_price(c).unwrap_or(false)
-            })
-            .unwrap_or(false);
-        // The TP button always shows its own `take_profit_pct`, even while an S slot is engaged;
-        // selecting a slot must not replace the value displayed by TP.
-        // In manual-strategy mode both readouts come from the STRATEGY, because that is what the
-        // core will use for the order; the group's own values return the moment MS goes off.
-        // While a manual strategy owns the exits, BOTH readouts come from its overlay; with MS
-        // off — or on another chart — they are the saved generation, untouched underneath.
-        let manual_exit = manual_core.and_then(|c| b.manual_exit_overlay(c));
-        let tp_value = format!(
-            "{}%",
-            fmt_field2(
-                manual_exit
-                    .and_then(|ms| ms.take_profit_pct)
-                    .unwrap_or(exit.take_profit_pct) as f32
-            )
-        );
+        // With IgnoreSellPrice on, the saved TP or selected S preset travels with
+        // the order. Otherwise the strategy owns the sell, including a zero SellPrice
+        // that delegates to the core's main target.
+        let manual_on = manual_core.is_some_and(|core| b.manual().strategy_owns_sell(core));
+        let manual_exit = manual_core.and_then(|core| b.manual_exit_overlay(core));
+        let strategy_tp = manual_exit
+            .filter(|_| manual_on)
+            .and_then(|ms| ms.take_profit_pct);
+        let tp_value = match strategy_tp {
+            Some(0.0) => t!("toolbar.tp_core").to_string(),
+            _ => format!(
+                "{}%",
+                fmt_field2(strategy_tp.unwrap_or(exit.take_profit_pct) as f32)
+            ),
+        };
         let tp_engaged = exit.fixed_sell_slot.is_none() && !manual_on;
         // Who owns the stop, decided once and used for the value, the toggle and the lock alike —
         // three readings of one fact that must not diverge. Moonbot's own rule is on by default per

@@ -17,7 +17,7 @@ use std::time::Instant;
 use super::types::{IgnoreSellLocal, MsExitOverlay, PendingStop, SettleKey};
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// Everything manual trading keeps between calls: optimistic overrides, queued per-order stops,
 /// and the bookkeeping that keeps the coordination-tick passes from redoing settled work.
@@ -31,11 +31,6 @@ pub struct ManualTrading {
     /// Snapshot revisions `(strategies, client_settings)` the manual-strategy settle pass has
     /// already examined per core, so it re-runs only when one of them actually moves.
     pub(super) manual_strat_checked: HashMap<CoreId, SettleKey>,
-    /// Snapshot revisions `(strategies, schema)` the manual-EXIT seed has already examined per core.
-    ///
-    /// Separate from [`Self::manual_strat_checked`] because it answers a different question against
-    /// different inputs: which strategy this core fires versus what that strategy's exits are.
-    pub(super) manual_exit_checked: HashMap<CoreId, (u64, u64)>,
     /// In-flight `ignore_strat_sell_price` requests per core, so the checkbox that queued one shows
     /// it immediately instead of waiting out the slow channel's echo.
     pub(super) ignore_sell_local: HashMap<CoreId, IgnoreSellLocal>,
@@ -52,15 +47,7 @@ pub struct ManualTrading {
     /// Orders a queued stop has already been bound to, so a later click's intent never binds to
     /// them again; forgotten once the order leaves the snapshot.
     pub(super) stop_bound_uids: HashSet<(CoreId, u64)>,
-    /// Take profit and stop shown while a manual strategy owns them, keyed by `(core, strategy)`.
-    ///
-    /// An overlay, deliberately: the group's and the core's own saved exits stay untouched while MS
-    /// is on, so switching charts or turning MS off shows what the trader saved rather than what a
-    /// strategy left behind. Seeded from the strategy on selection, and on the coordination tick
-    /// for a mode that was already on at startup.
-    ///
-    /// Public, unlike its siblings, because the terminal's private UI-scene overlay (`cfg(uidoc)`)
-    /// snapshots and restores it around its scenes.
+    /// Explicit stop edits by (core, selected strategy), separate from saved TP and SL.
     pub ms_exit_local: HashMap<(CoreId, u64), MsExitOverlay>,
     /// Optimistic Panic Sell override by `(core, market)`: SYMMETRIC (records both arm and
     /// disarm), TTL-bounded, and takes precedence over the core snapshot while fresh. Reconciled

@@ -74,6 +74,7 @@ toolbar.lev_unset_no_core: "Выберите сервер, чтобы увиде
 toolbar.lev_unset_no_market: "Плечо задаётся для одной монеты. Откройте её на основном графике или на отдельной вкладке."
 toolbar.lev_unset_unreported: "Биржа не сообщает плечо для этого рынка."
 toolbar.sl_unset_tip: "Стоп задаёт стратегия, но её значение сейчас недоступно от ядра."
+toolbar.tp_core: "TP ядра"
 toolbar.tp_main_active_hint: "Основной TP активен. Выбор ячейки S перенесёт синюю подсветку на неё."
 toolbar.tp_fixed_active_hint: "Активна ячейка S%{n}. Нажмите TP, чтобы вернуть основной тейк-профит."
 toolbar.scale: "Масштаб"

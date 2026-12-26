@@ -1,7 +1,7 @@
 //! Manual stop overlays and pending stop reconciliation.
 
 use super::state::{ManualEdit, ManualTrading, ManualView};
-use super::terms::{signed_stop_pct, stop_write_is_redundant};
+use super::terms::stop_write_is_redundant;
 use super::types::{
     ManualStop, PENDING_STOP_TTL, PIN_MATCH_TTL, PendingStop, PinStep, StopIntent,
     pin_at_fill_step, stop_price,
@@ -42,29 +42,19 @@ impl ManualEdit<'_> {
 impl ManualView<'_> {
     /// Who owns this core's stop right now, and what it is.
     ///
-    /// Read LIVE from the strategy the core will apply, not from the exit overlay: while the rule
-    /// is on nothing here can edit the stop, so there is no local adjustment to preserve, and the
-    /// overlay is a snapshot that would keep reporting a number the strategy has since moved away
-    /// from. It also settles the case the overlay cannot express — the strategy is in force but its
-    /// value is unreadable — which must be STATED rather than filled in from the saved generation,
-    /// a different number that no order will carry.
+    /// A locked stop always comes from the current strategy, including when the
+    /// user made local adjustments before turning the lock on.
     pub fn manual_stop(self, core: CoreId) -> ManualStop {
-        if !self.ms_mb_logic(core) {
+        if self.manual_strat_active(core).is_none() {
             return ManualStop::Free;
         }
-        let Some(strategy_id) = self.manual_strat_active(core) else {
-            return ManualStop::Free;
-        };
-        let Some(source) = self.exit_source_strategy(core, strategy_id) else {
-            return ManualStop::Unknown;
-        };
-        let Some((on, pct, _)) = self.strategy_exit(core, source) else {
-            return ManualStop::Unknown;
-        };
-        ManualStop::Strategy {
-            on,
-            pct: GroupExitSettings::canonical_stop_loss_pct(signed_stop_pct(Some(pct)))
-                .unwrap_or(0.0),
+        match self.manual_exit_overlay(core) {
+            None => ManualStop::Unknown,
+            Some(_) if !self.ms_mb_logic(core) => ManualStop::Free,
+            Some(exit) => ManualStop::Strategy {
+                on: exit.stop_on,
+                pct: exit.stop_pct,
+            },
         }
     }
 
@@ -118,22 +108,19 @@ impl ManualEdit<'_> {
         if self.view().ms_mb_logic(core) {
             return false;
         }
-        // What the trader SEES while MS is on, which is the overlay — the saved generation is not
-        // on screen in this mode and must not be what the order gets.
-        let (stop_on, stop_pct) = self
-            .view()
-            .manual_exit_overlay(core)
-            .map(|ms| (ms.stop_on, ms.stop_pct))
-            .unwrap_or((exit.stop_loss_enabled, exit.stop_loss_pct));
+        // An unresolved hook or missing schema gives no authority to replace a
+        // strategy stop with the group's saved stop.
+        let Some(ms) = self.view().manual_exit_overlay(core) else {
+            return Default::default();
+        };
+        let (stop_on, stop_pct) = (ms.stop_on, ms.stop_pct);
         // The strategy already puts this exact stop on the order, so saying it again costs a round
         // trip and makes the line visibly jump from the strategy's level to an identical one. The
         // per-order write exists to OVERRIDE the strategy; with nothing to override there is
-        // nothing to send. Right after a selection this is the common case, because
-        // `seed_exit_from_strategy` sets the screen to the strategy's own values.
+        // nothing to send. An untouched stop follows the live strategy.
         // Against the strategy the core will ACTUALLY read the stop from — the hook's when one is
         // set. Comparing with the selected strategy's own number while a hook supplies the real one
-        // is how a visible -3% silently became the hook's -4.51% on 2026-09-01. A hook that names no
-        // row here answers `None`, and an unknown stop is never equal to the visible one: the write
+        // would treat a change of source as a local adjustment. Only an actual override
         // goes out.
         if let Some(source) = self.view().exit_source_strategy(core, strategy_id)
             && let Some((strat_on, strat_pct, _)) = self.view().strategy_exit(core, source)

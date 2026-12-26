@@ -13,7 +13,7 @@ mod tests;
 
 pub(crate) use moon_app::manual_trading::{
     FIELD_USE_HOOK_STRATEGY, IGNORE_SELL_LOCAL_TTL, MANUAL_STRATEGY_KIND, ManualSource, ManualStop,
-    ManualTrading, MsExitOverlay, hook_of, manual_strategy_id, strat_field_value,
+    ManualTrading, hook_of, manual_strategy_id, strat_field_value,
 };
 use moon_app::manual_trading::{ManualEdit, ManualOrderRefusal, ManualOrderTerms, ManualView};
 
@@ -96,18 +96,11 @@ impl Backend {
         self.manual_mut().edit_group_exit(group, active, edit)
     }
 
-    /// See [`ManualEdit::seed_exit_from_strategy`].
-    pub(crate) fn seed_exit_from_strategy(&mut self, core: CoreId, strategy_id: u64) -> bool {
-        self.manual_mut().seed_exit_from_strategy(core, strategy_id)
-    }
-
-    /// See [`ManualEdit::tick_manual_exit_seed`].
-    pub(crate) fn tick_manual_exit_seed(&mut self) -> bool {
-        self.manual_mut().tick_manual_exit_seed()
-    }
-
     /// See [`ManualView::manual_exit_overlay`].
-    pub(crate) fn manual_exit_overlay(&self, core: CoreId) -> Option<MsExitOverlay> {
+    pub(crate) fn manual_exit_overlay(
+        &self,
+        core: CoreId,
+    ) -> Option<moon_app::manual_trading::ManualExit> {
         self.manual().manual_exit_overlay(core)
     }
 
