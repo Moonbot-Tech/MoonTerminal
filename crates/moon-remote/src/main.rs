@@ -6,10 +6,8 @@
 //!             [--host-key <SHA256:...>]
 //! moon-remote --data <dir> station-bin --host <h> [--port 22] --bin <file>
 //! moon-remote --data <dir> station-update --host <h> [--port 22]
-//! Core picks only add; rename/key updates use the terminal's Cores on the station block.
-//! moon-remote --data <dir> cores  --host <h> [--port 22] (--from-terminal --core <name|uid>… | --dummy <uid>:<name>…)
 //! moon-remote --data <dir> cores  --host <h> [--port 22] --remove <uid>…
-//! Core pushes only add; removal keeps report history and requires a remaining core.
+//! Use Station in the terminal to add or update cores. Removal keeps report history.
 //! --remove of an absent uid is an idempotent credential cleanup and can race an add from
 //! another terminal; the terminal UI guards removal selections with removal_matches.
 //! moon-remote --data <dir> status --host <h> [--port 22] [--logs <n>]
@@ -37,7 +35,6 @@ use moon_core::config::Secret;
 use moon_remote::error::StationError;
 use moon_remote::setup::{FirstAccess, Setup};
 use moon_remote::ssh::Target;
-use moon_remote::station::CoreKey;
 use moon_remote::{app_key, hosts, keys, script, setup, station};
 use zeroize::Zeroizing;
 
@@ -180,38 +177,7 @@ fn run() -> anyhow::Result<()> {
             station::update_from_release(&target, &mut say)?;
         }
         "cores" => {
-            let from_terminal = args.flag("--from-terminal");
-            let picks = args.values("--core")?;
-            let dummies = args.values("--dummy")?;
-            let remove = args.values("--remove")?;
-            args.done()?;
-            if !remove.is_empty() {
-                anyhow::ensure!(
-                    !from_terminal && picks.is_empty() && dummies.is_empty(),
-                    "--remove takes no push options"
-                );
-                let uids = remove
-                    .iter()
-                    .map(|uid| uid.parse::<u64>())
-                    .collect::<Result<Vec<_>, _>>()?;
-                station::remove_cores(&target, &uids, &mut say)?;
-                return Ok(());
-            }
-            let cores = match (from_terminal, dummies.is_empty()) {
-                (true, true) => terminal_cores(&picks)?,
-                (false, false) => dummies
-                    .iter()
-                    .map(|d| dummy_core(d))
-                    .collect::<anyhow::Result<_>>()?,
-                _ => anyhow::bail!("give --from-terminal, --dummy <uid>:<name>, or --remove <uid>"),
-            };
-            let tape = if from_terminal {
-                confirm_keys(&target, &cores)?;
-                station::terminal_tape()
-            } else {
-                None
-            };
-            station::push_cores(&target, &cores, tape, &mut say)?;
+            station::remove_cores(&target, &removals(&mut args)?, &mut say)?;
         }
         "status" => {
             let logs = args.value("--logs")?;
@@ -293,76 +259,17 @@ fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The picked cores' keys from the terminal's `servers.enc`, read without writing anything
-/// back. Every core must be named: full-access keys leave this machine only by choice.
-fn terminal_cores(picks: &[String]) -> anyhow::Result<Vec<CoreKey>> {
+/// Reject retired push options before opening the station or the terminal profile.
+fn removals(args: &mut Args) -> anyhow::Result<Vec<u64>> {
+    let remove = args.values("--remove")?;
     anyhow::ensure!(
-        !picks.is_empty(),
-        "--from-terminal needs --core <name|uid> for each core to send"
+        !remove.is_empty() && args.0.is_empty(),
+        "cores only accepts --remove <uid>. Use Station in MoonTerminal to add or update cores."
     );
-    let all = moon_core::config::read_core_keys()?;
-    let mut cores = Vec::new();
-    for pick in picks {
-        // A uid, or a name in any case — refused when two names differ in case only.
-        let mut found = all
-            .iter()
-            .filter(|e| e.uid.to_string() == *pick || e.name.eq_ignore_ascii_case(pick));
-        let entry = found
-            .next()
-            .ok_or_else(|| anyhow::anyhow!("no core {pick:?} in servers.enc"))?;
-        anyhow::ensure!(
-            found.next().is_none(),
-            "{pick:?} names more than one core: give its uid"
-        );
-        anyhow::ensure!(
-            entry.uid != 0,
-            "core {:?} has no uid yet: start the terminal once",
-            entry.name
-        );
-        anyhow::ensure!(!entry.key.is_empty(), "core {:?} has no key", entry.name);
-        anyhow::ensure!(
-            entry.active,
-            "core {:?} is switched off in the terminal: switch it on or leave it out",
-            entry.name
-        );
-        cores.push(CoreKey {
-            uid: entry.uid,
-            name: entry.name.clone(),
-            transport: entry.transport,
-            key: entry.key.clone(),
-            endpoint_override: entry.endpoint_override.clone(),
-        });
-    }
-    Ok(cores)
-}
-
-/// A stand-in key: tests the path end to end without any real key leaving this machine.
-fn dummy_core(spec: &str) -> anyhow::Result<CoreKey> {
-    let (uid, name) = spec
-        .split_once(':')
-        .ok_or_else(|| anyhow::anyhow!("--dummy wants <uid>:<name>, got {spec:?}"))?;
-    let uid: u64 = uid.parse().with_context(|| format!("uid in {spec:?}"))?;
-    Ok(CoreKey {
-        uid,
-        name: name.to_owned(),
-        transport: None,
-        key: Secret::new(format!("dummy-not-a-key-{uid}")),
-        endpoint_override: String::new(),
-    })
-}
-
-/// Real keys leave this machine only on a typed "yes".
-fn confirm_keys(target: &Target, cores: &[CoreKey]) -> anyhow::Result<()> {
-    println!("These cores' FULL-ACCESS keys go to {}:", target.addr());
-    for core in cores {
-        println!("  {} (uid {})", core.name, core.uid);
-    }
-    print!("Type yes to send them: ");
-    std::io::Write::flush(&mut std::io::stdout())?;
-    let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer)?;
-    anyhow::ensure!(answer.trim() == "yes", "not sent");
-    Ok(())
+    remove
+        .iter()
+        .map(|uid| uid.parse().context("--remove expects a core uid"))
+        .collect()
 }
 
 fn read_key(path: &str) -> anyhow::Result<russh::keys::PrivateKey> {
@@ -420,3 +327,6 @@ impl Args {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

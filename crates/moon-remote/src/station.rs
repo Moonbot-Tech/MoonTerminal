@@ -889,97 +889,7 @@ pub fn push_telegram(
     Ok(())
 }
 
-/// Allocate fresh station identities for CLI adds to an existing station, then restart.
-/// A failed config write leaves credentials untouched; a failed credential write takes the added
-/// entries back out of the file while it is still this terminal's write ([`write_cores`]).
-pub fn push_cores(
-    target: &Target,
-    cores: &[CoreKey],
-    tape: Option<TapeWindow>,
-    say: &mut dyn FnMut(Progress),
-) -> anyhow::Result<()> {
-    validate_cores(cores)?;
-    let conn = admin_conn(target)?;
-    let helper = current_helper_status(&conn)?;
-    let cores = if script::value(&helper, "config") == Some("yes") {
-        let status = match api::call(&conn, &Request::Status)? {
-            Answer::Status(status) => status,
-            _ => anyhow::bail!("the station did not answer status"),
-        };
-        let listing = status
-            .cores
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("the station cannot list cores; update it first"))?;
-        let current =
-            script::checked(conn.run(&script::helper("get-config", &[]), &[], STEP_TIMEOUT)?)?
-                .stdout_text();
-        let file: toml::Table = toml::from_str(&current).context("the server's station.toml")?;
-        let floor = config_high_water(&file)?.max(status.core_uid_high_water.unwrap_or(0));
-        allocate_cli_cores(cores, listing, floor)?
-    } else {
-        cores
-            .iter()
-            .map(|core| CoreKey {
-                uid: core.uid,
-                name: core.name.clone(),
-                transport: core.transport,
-                key: core.key.clone(),
-                endpoint_override: core.endpoint_override.clone(),
-            })
-            .collect()
-    };
-    push_cores_with_add_flags(target, &cores, &vec![true; cores.len()], tape, say)
-}
-
-/// Keep CLI picks add-only, rejecting the peer's effective addresses and allocating above known uids.
-/// The push revalidates the floor before writing, so a concurrent allocation requires a retry.
-fn allocate_cli_cores(
-    cores: &[CoreKey],
-    listing: &[moon_core::station_api::ListedCore],
-    floor: u64,
-) -> anyhow::Result<Vec<CoreKey>> {
-    validate_cores(cores)?;
-    let mut largest = cores
-        .iter()
-        .map(|core| core.uid)
-        .chain(listing.iter().map(|core| core.uid))
-        .max()
-        .unwrap_or(0)
-        .max(floor);
-    cores
-        .iter()
-        .map(|core| {
-            let endpoint_override = if listing.iter().any(|core| core.endpoint_override.is_some()) {
-                core.endpoint_override.as_str()
-            } else {
-                ""
-            };
-            if let Some(address) =
-                moon_core::station_api::core_address(core.key.expose(), endpoint_override)
-            {
-                anyhow::ensure!(
-                    !listing
-                        .iter()
-                        .any(|listed| listed.address.as_ref() == Some(&address)),
-                    "core already on the station; use the terminal to update it"
-                );
-            }
-            largest = largest
-                .checked_add(1)
-                .filter(|uid| *uid <= i64::MAX as u64)
-                .ok_or_else(|| anyhow::anyhow!("station uid range exhausted"))?;
-            Ok(CoreKey {
-                uid: largest,
-                name: core.name.clone(),
-                transport: core.transport,
-                key: core.key.clone(),
-                endpoint_override: core.endpoint_override.clone(),
-            })
-        })
-        .collect()
-}
-
-/// Refuse invalid picks before any helper operation, including the CLI's allocation preflight.
+/// Refuse invalid picks before any helper operation.
 fn validate_cores(cores: &[CoreKey]) -> anyhow::Result<()> {
     anyhow::ensure!(!cores.is_empty(), StationError::NoCorePicked);
     let mut seen = std::collections::HashSet::new();
@@ -997,7 +907,7 @@ fn validate_cores(cores: &[CoreKey]) -> anyhow::Result<()> {
 /// Push reconciled cores, committing their uid allocation before writing any credential.
 /// The installed binary's capability controls override fields even before its first start;
 /// older stations receive the original key-only configuration.
-/// CLI picks and fresh installs mark every picked core as an add.
+/// Fresh installs mark every picked core as an add.
 pub fn push_cores_with_add_flags(
     target: &Target,
     cores: &[CoreKey],

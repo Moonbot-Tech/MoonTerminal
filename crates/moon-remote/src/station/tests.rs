@@ -173,63 +173,6 @@ fn a_bot_language_the_station_does_not_know_is_withheld() {
     assert!(silent.language.is_none());
 }
 
-/// Sending terminal uid 3 directly would reject a valid CLI add to a station whose floor is 12.
-#[test]
-fn cli_adds_allocate_above_retired_config_reports_and_both_uid_sets() {
-    let listing = [moon_core::station_api::ListedCore {
-        endpoint_override: None,
-        uid: 9,
-        name: "Keep".into(),
-        address: None,
-        key_fp: None,
-    }];
-    let cores = [
-        synthetic_core(3, "New", None),
-        synthetic_core(7, "Other", None),
-    ];
-    let allocated = allocate_cli_cores(&cores, &listing, 12).unwrap();
-    assert_eq!(
-        allocated.iter().map(|core| core.uid).collect::<Vec<_>>(),
-        [13, 14]
-    );
-    assert!(
-        merge_cores_with_add_flags(
-            Some("[[core]]\nuid = 9\nname = 'Keep'\n"),
-            &allocated,
-            &[true, true],
-            None,
-            Some(12)
-        )
-        .is_ok()
-    );
-    let old = allocate_cli_cores(&[synthetic_core(20, "New", None)], &listing, 0).unwrap();
-    assert_eq!(old[0].uid, 21);
-    let top = i64::MAX as u64;
-    assert_eq!(
-        allocate_cli_cores(&cores[..1], &[], top - 1).unwrap()[0].uid,
-        top
-    );
-    assert!(allocate_cli_cores(&cores[..1], &[], top).is_err());
-    assert!(allocate_cli_cores(&[synthetic_core(0, "Invalid", None)], &[], 12).is_err());
-}
-
-/// Renumbering a listed address as an add would open duplicate connections and split history.
-#[test]
-fn cli_adds_do_not_duplicate_an_existing_station_address() {
-    // Frozen synthetic key from the endpoint wire fixture; no real credentials or connections.
-    let key = "sX85BQAAAAD4HMdln7gLXlN0DqD1Qs810ml1VLTx0vkRfwzU9VrjS+XMkD1SzrhZWGd2JDVy92AArwH8gJLfmM/47yuKci+sFrrtNibJShbRnc1HGycnqLRazhICIMdoPAhGryNcv1KZClUCEhH6mRG/Np81EodJlA=="; // gitleaks:allow
-    let mut core = synthetic_core(3, "Already listed", None);
-    core.key = Secret::new(key);
-    let listing = [moon_core::station_api::ListedCore {
-        endpoint_override: None,
-        uid: 9,
-        name: "Keep".into(),
-        address: Some("198.51.100.42:4321".into()),
-        key_fp: None,
-    }];
-    assert!(allocate_cli_cores(&[core], &listing, 12).is_err());
-}
-
 /// Dropping the maximum during removal would reuse a retired uid after the service restarts.
 #[test]
 fn removed_uids_remain_retired_in_persisted_station_config() {
@@ -329,15 +272,6 @@ fn an_add_collision_is_refused_before_any_credential_write() {
     );
     merge_cores_with_add_flags(Some(config), &cores, &[true, false], None, None).unwrap();
     merge_cores_with_add_flags(None, &cores, &[true, true], None, None).unwrap();
-    let source = include_str!("../station.rs");
-    let cli_push = source
-        .split("pub fn push_cores(")
-        .nth(1)
-        .unwrap()
-        .split("pub fn push_cores_with_add_flags(")
-        .next()
-        .unwrap();
-    assert!(cli_push.contains("&vec![true; cores.len()]"));
 }
 
 /// Synthetic helper storage: commands enforce only the remote helper's config CAS protocol.
@@ -887,7 +821,7 @@ fn a_cores_merge_updates_only_named_uids_and_preserves_sections() {
 fn a_cores_push_never_drops_credentials() {
     let source = include_str!("../station.rs");
     let push = source
-        .split("pub fn push_cores(")
+        .split("pub fn push_cores_with_add_flags(")
         .nth(1)
         .unwrap()
         .split("pub fn remove_cores(")
