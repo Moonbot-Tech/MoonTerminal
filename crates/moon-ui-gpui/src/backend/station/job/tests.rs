@@ -700,3 +700,22 @@ fn station_tape_job_button_names_the_control_that_starts_it() {
     }
     assert_eq!(JobButton::Background.text(), "");
 }
+
+#[test]
+fn first_login_defaults_to_root_in_both_forms() {
+    let _locale = crate::test_locale::force("en");
+    use moon_remote::setup::FirstAccess;
+    let access = |login: &str| {
+        first_access(
+            login.into(),
+            Some(zeroize::Zeroizing::new("example".into())),
+            None,
+        )
+    };
+    for (login, expected) in [("", "root"), ("  ", "root"), (" admin ", "admin")] {
+        assert!(
+            matches!(access(login), Ok(FirstAccess::Password { user, .. }) if user == expected)
+        );
+    }
+    assert!(access("ad min").is_err());
+}

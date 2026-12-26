@@ -14,7 +14,7 @@ use rust_i18n::t;
 use zeroize::Zeroizing;
 
 use super::render::note;
-use crate::backend::station::job;
+use crate::backend::station::job::{self, effective_login};
 use crate::design;
 use crate::settings::telegram::server_bot::parse_target;
 
@@ -153,13 +153,10 @@ impl ServerFields {
         if !self.login_only && target.host.parse::<Ipv4Addr>().is_err() {
             return Err(t!("connect_wizard.server.need_ipv4").to_string());
         }
-        let typed_login = text(&self.login, cx);
-        let login = effective_login(&typed_login)
-            .ok_or_else(|| t!("connect_wizard.server.need_login").to_string())?;
         let key = self
             .by_key
             .then(|| (text(&self.key_path, cx), secret(&self.passphrase, cx)));
-        let first = job::first_access(login.to_owned(), secret(&self.password, cx), key)
+        let first = job::first_access(text(&self.login, cx), secret(&self.password, cx), key)
             .map_err(|e| format!("{e:#}"))?;
         Ok((target, first))
     }
@@ -309,16 +306,6 @@ impl ServerFields {
     ) {
         self.key_path
             .update(cx, |state, cx| state.set_value(path, window, cx));
-    }
-}
-
-/// Trim a provider login and default an empty value to root; reject whitespace inside it.
-fn effective_login(value: &str) -> Option<&str> {
-    let login = value.trim();
-    if login.contains(char::is_whitespace) {
-        None
-    } else {
-        Some(if login.is_empty() { "root" } else { login })
     }
 }
 

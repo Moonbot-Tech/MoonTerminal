@@ -1350,12 +1350,27 @@ fn picked_core_key(all: &[moon_core::config::CoreKeyEntry], uid: u64) -> anyhow:
     })
 }
 
+/// Trim a provider login and default an empty value to root; reject whitespace inside it.
+pub(crate) fn effective_login(value: &str) -> Option<&str> {
+    let login = value.trim();
+    if login.contains(char::is_whitespace) {
+        None
+    } else {
+        Some(if login.is_empty() { "root" } else { login })
+    }
+}
+
 /// How the user gets in the first time.
 pub(crate) fn first_access(
     login: String,
     password: Option<Zeroizing<String>>,
     key: Option<(String, Option<Zeroizing<String>>)>,
 ) -> anyhow::Result<FirstAccess> {
+    let login = effective_login(&login)
+        .ok_or_else(|| {
+            anyhow::anyhow!(rust_i18n::t!("connect_wizard.server.need_login").to_string())
+        })?
+        .to_owned();
     match key {
         Some((path, passphrase)) => {
             let text = std::fs::read_to_string(path.trim())
