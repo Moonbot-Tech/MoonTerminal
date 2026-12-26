@@ -29,7 +29,9 @@ mod tests;
 pub enum DiscoveryRetry {
     /// GitHub explicitly refused work because a primary or secondary limit was reached.
     RateLimited,
-    /// The request failed in transport or GitHub returned a temporary server failure.
+    /// The transport failed before a complete response arrived.
+    Transport,
+    /// GitHub returned a temporary server failure.
     Transient,
     /// The response violated the bounded updater metadata contract.
     Protocol,
@@ -461,7 +463,7 @@ fn github_release_list_page(
     }
     let mut response = request.call().map_err(|error| {
         DiscoveryError::new(
-            DiscoveryRetry::Transient,
+            DiscoveryRetry::Transport,
             None,
             anyhow!(error).context("request GitHub releases"),
         )
@@ -504,10 +506,19 @@ fn github_release_list_page(
         .limit(max_bytes)
         .read_to_vec()
         .map_err(|error| {
+            let retry = match error {
+                ureq::Error::Io(_) | ureq::Error::Timeout(_) | ureq::Error::BodyStalled => {
+                    DiscoveryRetry::Transport
+                }
+                _ => DiscoveryRetry::Protocol,
+            };
             DiscoveryError::new(
-                DiscoveryRetry::Protocol,
-                None,
-                anyhow!(error).context("decode bounded GitHub releases response"),
+                retry,
+                later_deadline(
+                    rate.rejected_not_before(),
+                    rate.success_defer_until(now_unix),
+                ),
+                anyhow!(error).context("read bounded GitHub releases response"),
             )
         })?;
     Ok(GithubListFetch {

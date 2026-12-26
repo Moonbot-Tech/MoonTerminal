@@ -260,3 +260,16 @@ fn an_update_goes_through_while_an_ai_client_runs_the_installed_executable() {
     assert!(!transaction.exists() && target.exists());
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn repeated_network_failures_do_not_delay_recovery_by_hours() {
+    let mut schedule = PollSchedule::new(100);
+    for now in [3601, 4600, 5600, 6600] {
+        let due = schedule.after_failure_hint(now, DiscoveryRetry::Transport, None);
+        assert!(
+            (now + POLL_WINDOW_SECONDS..=now + POLL_WINDOW_SECONDS + STARTUP_POLL_GAP_SECONDS)
+                .contains(&due)
+        );
+    }
+    assert!(schedule.after_failure_hint(7600, DiscoveryRetry::Transport, Some(20000)) > 20000);
+}
