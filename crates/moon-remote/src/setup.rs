@@ -141,6 +141,15 @@ pub(crate) fn trusted_pin(
     }
 }
 
+/// The download and remote checks can take minutes. Apply this change to
+/// the latest file so a core login added in the meantime survives.
+fn record_admin(path: &std::path::Path, addr: &str, pin: &str, admin: &str) -> anyhow::Result<()> {
+    let mut hosts = Hosts::load(path)?;
+    hosts.pin(addr, pin)?;
+    hosts.set_admin(addr, admin)?;
+    hosts.save(path)
+}
+
 /// Prepare the server. `say` receives typed steps and separate helper diagnostics.
 pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
     // A password is the first stdin line of `sudo -S`: a second line would spill into the
@@ -157,11 +166,11 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
         StationError::PasswordOneLine
     );
     let hosts_path = Hosts::path();
-    let mut hosts = Hosts::load(&hosts_path)?;
+    let hosts = Hosts::load(&hosts_path)?;
     let addr = setup.target.addr();
     let known = hosts.get(&addr).cloned();
     let pinned = known.as_ref().map(|h| h.fingerprint.clone());
-    let known_admin = known.and_then(|h| h.admin);
+    let known_admin = known.as_ref().and_then(|h| h.admin.clone());
     // Before the app key, before any login: no credential leaves for an unconfirmed key.
     let pin = trusted_pin(
         pinned.as_deref(),
@@ -222,6 +231,11 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
     let ufw_before = script::value(&probe, "ufw").unwrap_or("none").to_owned();
     if pinned.as_deref() != Some(pin.as_str()) {
         // The stale pin of a setup that never finished gives way to the key the user confirmed.
+        let mut hosts = Hosts::load(&hosts_path)?;
+        anyhow::ensure!(
+            hosts.get(&addr) == known.as_ref(),
+            crate::hosts::HostEditError::Changed
+        );
         hosts.forget(&addr);
         hosts.pin(&addr, &pin)?;
         hosts.save(&hosts_path)?;
@@ -261,8 +275,7 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
     say(Progress::step(Step::Helper, "step complete"));
     admin_works(&setup.target, &admin, &app, &pin)
         .context("the new administrator does not work")?;
-    hosts.set_admin(&addr, &admin)?;
-    hosts.save(&hosts_path)?;
+    record_admin(&hosts_path, &addr, &pin, &admin)?;
     say(Progress::step(
         Step::Admin,
         format!("{admin} logs in by the app key; sudo without a password and {HELPER_PATH} work"),

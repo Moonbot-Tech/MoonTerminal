@@ -620,3 +620,26 @@ fn inactive_firewall_is_preserved_for_running_and_prepared_cores_and_other_servi
     }
     assert!(firewall_rollback("", "inactive").is_none());
 }
+
+#[test]
+fn station_completion_keeps_an_intervening_core_login_and_checks_the_pin() {
+    let dir = std::env::temp_dir().join(format!("moon-host-admin-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("hosts.toml");
+    let mut hosts = crate::hosts::Hosts::default();
+    hosts.pin("first:22", "a").unwrap();
+    hosts.save(&path).unwrap();
+    hosts.pin("second:22", "b").unwrap();
+    hosts.set_key_login("second:22", "other").unwrap();
+    hosts.save(&path).unwrap();
+    assert!(super::record_admin(&path, "first:22", "changed", "moon").is_err());
+    super::record_admin(&path, "first:22", "a", "moon").unwrap();
+    let result = crate::hosts::Hosts::load(&path).unwrap();
+    assert_eq!(result.first_set_up().unwrap().addr, "first:22");
+    assert_eq!(
+        result.app_login_by_ip("second").unwrap().login_user(),
+        Some("other")
+    );
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
