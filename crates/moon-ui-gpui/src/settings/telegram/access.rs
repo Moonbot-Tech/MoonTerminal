@@ -551,7 +551,7 @@ impl SettingsView {
                 bcx.notify();
             }),
             ChatsOf::Station => {
-                if let Some(target) = super::server_bot::known_server() {
+                if let Some(target) = self.station_target(cx) {
                     self.server_bot_run(
                         Ok(crate::backend::station::job::Job::PairIssue { target }),
                         cx,
@@ -598,7 +598,7 @@ impl SettingsView {
             }),
             ChatsOf::Station => {
                 let base = self.telegram.server.access_seen().cloned();
-                if let (Some(target), Some(base)) = (super::server_bot::known_server(), base) {
+                if let (Some(target), Some(base)) = (self.station_target(cx), base) {
                     self.server_bot_run(
                         Ok(crate::backend::station::job::Job::Access {
                             target,

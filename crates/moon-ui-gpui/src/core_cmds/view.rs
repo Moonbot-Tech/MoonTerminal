@@ -36,7 +36,6 @@ pub(super) struct CoreCmdsView {
     pub(super) elapsed: Option<std::time::Duration>,
     pub(super) service_attempt: Option<Cmd>,
     pub(super) subscriptions: Vec<Subscription>,
-    pub(super) hosts: moon_remote::hosts::Hosts,
     pub(super) nav_signature: Option<(MenuForm, Option<bool>, String)>,
     #[cfg(test)]
     pub(super) fixture: Option<CoreFacts>,
@@ -73,13 +72,6 @@ impl CoreCmdsView {
             this.follow_exchange_switch(cx);
             cx.notify();
         }));
-        view.hosts = match moon_remote::hosts::Hosts::load(&moon_remote::hosts::Hosts::path()) {
-            Ok(hosts) => hosts,
-            Err(error) => {
-                log::warn!("core commands could not read host metadata: {error:#}");
-                Default::default()
-            }
-        };
         view.backend = Some(backend);
         view
     }
@@ -156,7 +148,6 @@ impl CoreCmdsView {
             elapsed: None,
             service_attempt: None,
             subscriptions,
-            hosts: Default::default(),
             nav_signature: None,
             #[cfg(test)]
             fixture: None,
@@ -526,17 +517,12 @@ impl CoreCmdsView {
         };
         let ip = {
             let b = backend.read(cx);
-            b.core_cmds_facts(self.uid)
-                .map(|facts| target_host(&facts.target).to_string())
-                .filter(|host| !host.is_empty())
-                .or_else(|| {
-                    b.config
-                        .servers
-                        .iter()
-                        .find(|server| server.uid == self.uid)
-                        .and_then(core_host_port)
-                        .map(|(host, _)| host)
-                })
+            b.config
+                .servers
+                .iter()
+                .find(|server| server.uid == self.uid)
+                .and_then(core_host_port)
+                .map(|(host, _)| host)
         };
         if let Some(ip) = ip {
             crate::connect_wizard::open_login(
@@ -589,14 +575,18 @@ impl CoreCmdsView {
             .unwrap_or_else(|| t!("core_cmds.status.unknown").to_string());
         let form = if let Some(backend) = &self.backend {
             let b = backend.read(cx);
-            let host = target_host(&facts.target);
-            let has_login = facts.located.is_some()
-                || self.hosts.app_login_by_ip(host).is_some()
-                || b.core_cmds.logins.contains_key(host);
-            crate::backend::core_cmds::menu_form(
-                has_login || facts.target.is_empty(),
-                facts.located.as_ref(),
-            )
+            let commands = &b.core_cmds;
+            let has_login = if let Some(worker) = commands.workers.get(&self.uid) {
+                commands.has_login(&worker.target.host)
+            } else {
+                b.config
+                    .servers
+                    .iter()
+                    .find(|server| server.uid == self.uid)
+                    .and_then(core_host_port)
+                    .is_some_and(|(host, _)| commands.has_login(&host))
+            };
+            crate::backend::core_cmds::menu_form(has_login, facts.located.as_ref())
         } else {
             form(facts)
         };
@@ -1103,22 +1093,6 @@ impl CoreCmdsView {
 /// missing-login error has its own page.
 fn form(facts: &CoreFacts) -> MenuForm {
     crate::backend::core_cmds::menu_form(true, facts.located.as_ref())
-}
-
-/// Read the IP part of the backend's SSH display address for session/admin login lookup.
-pub(super) fn target_host(target: &str) -> &str {
-    let address = target
-        .rsplit_once('@')
-        .map_or(target, |(_, address)| address);
-    if address.parse::<std::net::IpAddr>().is_ok() {
-        return address;
-    }
-    address
-        .rsplit_once(':')
-        .filter(|(_, port)| port.parse::<u16>().is_ok())
-        .map_or(address, |(host, _)| {
-            host.trim_start_matches('[').trim_end_matches(']')
-        })
 }
 
 /// Write the API-key fields' hints in the current language, at creation and on every change of it:

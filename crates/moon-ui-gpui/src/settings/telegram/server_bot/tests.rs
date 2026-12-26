@@ -126,3 +126,17 @@ fn the_station_draft_asks_for_what_the_station_knows() {
     assert!(!super::access_edited(Some(&draft), Some(&old)));
     assert_eq!(super::draft_access(&draft, &old).bot, None);
 }
+
+#[test]
+fn a_draft_is_bound_to_the_station_it_was_read_from() {
+    use super::draft_target;
+    let a = parse_target("192.0.2.1").unwrap();
+    let b = parse_target("192.0.2.1:2200").unwrap();
+    assert_eq!(
+        draft_target(Some(&a), Some(&a), false).unwrap().addr(),
+        a.addr()
+    );
+    assert!(draft_target(Some(&b), Some(&a), false).is_err());
+    assert!(draft_target(Some(&a), Some(&a), true).is_err());
+    assert!(draft_target(None, Some(&a), false).is_err());
+}

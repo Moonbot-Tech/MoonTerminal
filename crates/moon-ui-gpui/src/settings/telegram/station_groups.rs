@@ -9,7 +9,6 @@ use moon_ui::{MoonButton, MoonPalette, rgba_from, v_flex};
 use rust_i18n::t;
 
 use super::super::SettingsView;
-use super::server_bot::known_server;
 use crate::backend::station::job::Job;
 use crate::backend::station::{cores_sync, groups_sync::same_station_groups};
 use crate::design;
@@ -78,7 +77,7 @@ impl SettingsView {
                         .label(t!("telegram.server.groups_send").to_string())
                         .disabled(busy || ours.is_empty())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            let Some(target) = known_server() else {
+                            let Some(target) = this.station_target(cx) else {
                                 return;
                             };
                             let groups = this.backend.read(cx).config.core_groups.clone();

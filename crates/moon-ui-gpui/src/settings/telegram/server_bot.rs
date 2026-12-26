@@ -125,7 +125,7 @@ fn input<T: 'static>(
 /// Build the station's editors.
 ///
 /// Args:
-///     known: The server this terminal already set up ([`known_server`]); `None` shows the form.
+///     known: The server this terminal already set up; `None` shows the form.
 pub(in crate::settings) fn build<T: 'static>(
     window: &mut Window,
     cx: &mut Context<T>,
@@ -166,9 +166,19 @@ pub(in crate::settings) fn build<T: 'static>(
     }
 }
 
-/// The first server this terminal set up and closed.
-pub(in crate::settings) fn known_server() -> Option<Target> {
-    crate::backend::station::known_target()
+fn draft_target(
+    known: Option<&Target>,
+    draft: Option<&Target>,
+    unreadable: bool,
+) -> Result<Target, &'static str> {
+    if unreadable {
+        return Err("telegram.server.records_unreadable");
+    }
+    let target = known.ok_or("telegram.server.no_known_server")?;
+    if !draft.is_some_and(|ed| ed.host == target.host && ed.port == target.port) {
+        return Err("telegram.server.record_changed");
+    }
+    Ok(target.clone())
 }
 
 /// `host` or `host:port`; an IPv6 address goes in brackets when it names a port.
@@ -462,6 +472,22 @@ impl SettingsView {
             .collect()
     }
 
+    /// A draft belongs to the station it was read from. Never redirect it on a late click.
+    pub(super) fn station_target(&mut self, cx: &mut Context<Self>) -> Option<Target> {
+        let station = &self.backend.read(cx).station;
+        match draft_target(
+            station.known.as_ref(),
+            self.telegram.server.known(),
+            station.hosts_unreadable,
+        ) {
+            Ok(target) => Some(target),
+            Err(key) => {
+                self.server_bot_run(Err(t!(key).to_string()), cx);
+                None
+            }
+        }
+    }
+
     /// Hand `job` to the backend, or show why it cannot start.
     pub(super) fn server_bot_run(&mut self, job: Result<Job, String>, cx: &mut Context<Self>) {
         match job {
@@ -569,16 +595,11 @@ impl SettingsView {
             hosts.forget(&source.addr);
             hosts.save(&path)
         });
-        let outcome = match forgotten {
-            Ok(()) => {
-                self.telegram.server.known = known_server();
-                Ok(t!("telegram.server.forgotten", addr = source.addr).to_string())
-            }
-            Err(e) => {
-                self.server_bot_run(Err(crate::backend::station::text::error(&e)), cx);
-                return;
-            }
-        };
+        if let Err(e) = forgotten {
+            self.server_bot_run(Err(crate::backend::station::text::error(&e)), cx);
+            return;
+        }
+        let outcome = Ok(t!("telegram.server.forgotten", addr = source.addr).to_string());
         let ed = &mut self.telegram.server;
         ed.bot_asked = false;
         ed.access_seen = None;
@@ -590,6 +611,7 @@ impl SettingsView {
             b.station_forgotten(outcome);
             bcx.notify();
         });
+        self.telegram.server.known = self.backend.read(cx).station.known.clone();
         cx.notify();
     }
 
@@ -670,15 +692,15 @@ impl SettingsView {
                             // A replaced token keeps the server's Mini App; a first one takes
                             // the choice made here.
                             let mini_app = (!has_token).then(|| this.server_mini_choice(cx));
-                            let job = match (known_server(), token.is_empty()) {
-                                (_, true) => {
-                                    Err(t!("telegram.server.need_server_token").to_string())
-                                }
-                                (None, _) => Err(t!("telegram.server.no_known_server").to_string()),
-                                (Some(_), false) if local => {
+                            let Some(target) = this.station_target(cx) else {
+                                return;
+                            };
+                            let job = match token.is_empty() {
+                                true => Err(t!("telegram.server.need_server_token").to_string()),
+                                false if local => {
                                     Err(t!("telegram.server.token_is_local").to_string())
                                 }
-                                (Some(target), false) => Ok(Job::ServerToken {
+                                false => Ok(Job::ServerToken {
                                     target,
                                     token: Secret::new(token),
                                     change: this.server_bot_change(mini_app, cx),
@@ -695,10 +717,11 @@ impl SettingsView {
                                 t!("telegram.server.move_bot").to_string(),
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
-                                let job = match (known_server(), this.server_bot_transfer(cx)) {
-                                    (Some(target), Some(bot)) => Ok(Job::Bot { target, bot }),
-                                    _ => return,
-                                };
+                                let job =
+                                    match (this.station_target(cx), this.server_bot_transfer(cx)) {
+                                        (Some(target), Some(bot)) => Ok(Job::Bot { target, bot }),
+                                        _ => return,
+                                    };
                                 this.server_bot_run(job, cx);
                             }))
                             .render(),
@@ -708,7 +731,7 @@ impl SettingsView {
                         row.child(
                             button("server-bot-off", t!("telegram.server.bot_off").to_string())
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(target) = known_server() {
+                                    if let Some(target) = this.station_target(cx) {
                                         this.server_bot_run(
                                             Ok(Job::BotOff {
                                                 target,
@@ -805,7 +828,7 @@ impl SettingsView {
                     .label(t!("telegram.server.mini_app").to_string())
                     .description(t!("telegram.server.mini_app_hint").to_string())
                     .on_change(cx.listener(|this, v: &bool, _, cx| {
-                        if let Some(target) = known_server() {
+                        if let Some(target) = this.station_target(cx) {
                             this.server_bot_run(Ok(Job::MiniApp { target, on: *v }), cx);
                         }
                     })),
@@ -846,7 +869,7 @@ impl SettingsView {
     /// Returns:
     ///     Whether the job started; `false` with no station, no draft, or a job already running.
     pub(in crate::settings) fn apply_station_access(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(target) = known_server() else {
+        let Some(target) = self.station_target(cx) else {
             return false;
         };
         if self.backend.read(cx).station.busy() {

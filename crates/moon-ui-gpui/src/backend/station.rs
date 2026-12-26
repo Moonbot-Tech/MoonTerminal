@@ -814,7 +814,7 @@ impl Backend {
             return;
         }
         if let Some(tape) = step.push
-            && let Some(target) = known_target()
+            && let Some(target) = self.station.known.clone()
         {
             self.station_begin(
                 job::Job::Tape {
@@ -835,7 +835,10 @@ impl Backend {
         if !self.station.reconnect_due(now_ms) {
             return;
         }
-        if let Some((job, kind)) = self.station.reconnect_read(now_ms, known_target()) {
+        if let Some((job, kind)) = self
+            .station
+            .reconnect_read(now_ms, self.station.known.clone())
+        {
             self.station_begin(job, false, kind, cx);
         }
     }
@@ -872,10 +875,12 @@ impl Backend {
         if crate::analytics::tape_autoload::station_wake_due(now_ms) {
             self.station_tape.update(cx, |_, cx| cx.notify());
         }
-        // Checked first, on the cached state alone: `known_target` reads the hosts file only when
-        // the read is due, and the attempt is stamped whatever it finds.
+        // The attempt is stamped even when the cached station disappeared.
         if self.station.unfinished_read_due(now_ms) {
-            if let Some((job, kind)) = self.station.unfinished_read(now_ms, known_target()) {
+            if let Some((job, kind)) = self
+                .station
+                .unfinished_read(now_ms, self.station.known.clone())
+            {
                 self.station_begin(job, false, kind, cx);
             }
             return;
@@ -892,7 +897,7 @@ impl Backend {
             return;
         }
         self.station.tape_status_asked_ms = Some(now_ms);
-        if let Some((job, kind)) = self.station.bot_read(known_target()) {
+        if let Some((job, kind)) = self.station.bot_read(self.station.known.clone()) {
             self.station_begin(job, false, kind, cx);
         }
     }
@@ -908,7 +913,7 @@ impl Backend {
         let listing = groups_sync::listing(self.station.bot.as_ref());
         let Some(job) = self.station.groups_sync.take_job(
             self.station.running,
-            known_target(),
+            self.station.known.clone(),
             access,
             &self.config.core_groups,
             &here,
@@ -929,7 +934,7 @@ impl Backend {
     fn station_push_min_tail(&mut self, cx: &mut Context<Self>) {
         let Some(job) = self
             .station
-            .take_min_tail_job(known_target(), trade_replay::window())
+            .take_min_tail_job(self.station.known.clone(), trade_replay::window())
         else {
             return;
         };
@@ -959,7 +964,7 @@ impl Backend {
             self.resume_terminal_telegram();
             cx.notify();
         }
-        if let Some((job, kind)) = self.station.bot_read(known_target()) {
+        if let Some((job, kind)) = self.station.bot_read(self.station.known.clone()) {
             self.station_begin(job, false, kind, cx);
         }
     }
@@ -968,7 +973,7 @@ impl Backend {
     /// opening fires, so they show the station's bot, chats, notifications, menu, layout, cores
     /// and tape window at once. Nothing without a configured station; never repeated.
     pub(crate) fn station_prefetch(&mut self, cx: &mut Context<Self>) {
-        if let Some((job, kind)) = self.station.prefetch_read(known_target()) {
+        if let Some((job, kind)) = self.station.prefetch_read(self.station.known.clone()) {
             self.station_begin(job, false, kind, cx);
         }
     }
@@ -990,7 +995,7 @@ impl Backend {
         if self.station.running || !zone_push_due(access, &wanted) {
             return;
         }
-        let Some(target) = known_target() else {
+        let Some(target) = self.station.known.clone() else {
             return;
         };
         self.station.zone_pushed = Some(wanted.clone());
@@ -1010,6 +1015,7 @@ impl Backend {
         self.station.clear_known(outcome);
         // Address changes use this path too; re-read instead of assuming the last station is gone.
         self.station.refresh_target();
+        self.core_cmds.refresh_hosts();
         self.resume_terminal_telegram();
     }
 
@@ -1189,7 +1195,7 @@ impl Backend {
     /// Have the station follow a core moved to a new address or given a new key, behind whatever job
     /// runs now. A terminal with no station of its own says so to the core's move and sends nothing.
     pub(crate) fn station_follow_core(&mut self, uid: u64, cx: &mut Context<Self>) {
-        let Some(target) = known_target() else {
+        let Some(target) = self.station.known.clone() else {
             self.core_move_note(uid, t!("core_move.station.none").to_string());
             return;
         };
@@ -1268,7 +1274,7 @@ impl Backend {
         if !request_update && !terminal_version_due(status, own) {
             return;
         }
-        let Some(target) = known_target() else {
+        let Some(target) = self.station.known.clone() else {
             return;
         };
         self.station.terminal_version_sent = true;
@@ -1325,6 +1331,9 @@ impl Backend {
             job::Event::Done(done) => done,
         };
         self.station.refresh_target();
+        if self.station.kind == Kind::User {
+            self.core_cmds.refresh_hosts();
+        }
         self.gate_terminal_telegram();
         let handing_over = std::mem::take(&mut self.station.handing_over);
         let kind = self.station.kind;

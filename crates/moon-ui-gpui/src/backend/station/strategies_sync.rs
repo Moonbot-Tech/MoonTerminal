@@ -119,7 +119,7 @@ pub(crate) fn tick(backend: &Backend) {
 /// Launch attempt `n`: `false` when there is no station, or no thread to run on.
 fn spawn(backend: &Backend, n: u32) -> bool {
     // Read when due: a server set up meanwhile counts.
-    let Some(target) = super::known_target() else {
+    let Some(target) = backend.station.known.clone() else {
         return false;
     };
     let here = super::cores_sync::trace_cores(&backend.config);

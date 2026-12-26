@@ -786,7 +786,7 @@ fn the_tape_tick_reads_an_unfinished_install() {
         .find("self.station.unfinished_read_due(now_ms)")
         .expect("the tick asks");
     let read = tick
-        .find("self.station.unfinished_read(now_ms, known_target())")
+        .find(".unfinished_read(now_ms, self.station.known.clone())")
         .expect("the tick reads");
     assert!(due < read && read < tick.find("if !known_cached()").unwrap());
 }

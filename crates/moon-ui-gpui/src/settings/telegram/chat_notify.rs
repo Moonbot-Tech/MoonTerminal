@@ -36,7 +36,6 @@ use super::chat_notify_quotes::{
     QuoteList, QuoteRowEd, QuoteTexts, quote_hint, quote_row_w, quote_texts, refill_rows,
     rows_from, stored_texts,
 };
-use super::server_bot::known_server;
 use crate::backend::station::job::Job;
 use crate::design;
 
@@ -677,9 +676,10 @@ impl SettingsView {
             ChatsOf::Station => {
                 // This chat's row alone, on the chats and the menu exactly as last read: no zone
                 // (the terminal pushes it on its own) and no other chat's row.
-                let (Some(seen), Some(target)) =
-                    (self.telegram.server.access_seen().cloned(), known_server())
-                else {
+                let (Some(seen), Some(target)) = (
+                    self.telegram.server.access_seen().cloned(),
+                    self.station_target(cx),
+                ) else {
                     return;
                 };
                 // Nor the groups: sent back as read, they would take back a set another

@@ -13,7 +13,6 @@ use moon_core::config::{ServerConfig, parse_endpoint_override, target_from_key};
 use moon_remote::core_cmds::{Cmd, Login};
 use moon_remote::core_new::CoreState;
 use moon_remote::hosts::Hosts;
-use moon_remote::setup::FirstAccess;
 use moon_remote::ssh::Target;
 use zeroize::Zeroizing;
 
@@ -145,31 +144,18 @@ impl Backend {
         self.core_cmds.reconcile_workers(&self.config.servers);
     }
 
-    /// Prefer a confirmed session login, then fall back to the recorded app-key login for `ip`;
-    /// see [`Self::core_cmds_login_from`] for when a session password gives way.
+    /// A login just confirmed in the wizard takes precedence over a refused app key.
     pub(crate) fn core_cmds_login_for(&self, ip: &str) -> Option<Login> {
-        self.core_cmds_login_from(ip, &self.core_cmds.hosts)
-    }
-
-    /// Choose a session or app-key login using one already loaded host snapshot.
-    ///
-    /// A session password gives way to an app-key record made under the same host key: that
-    /// record is written right before a core install turns the server's password logins off, so
-    /// the password typed earlier this session may no longer get in. A record under another host
-    /// key is stale — the server was reinstalled — and the login the user just confirmed wins.
-    fn core_cmds_login_from(&self, ip: &str, hosts: &Hosts) -> Option<Login> {
-        let app = hosts.app_login_by_ip(ip);
-        let session = self.core_cmds.logins.get(ip).filter(|login| {
-            let yields = matches!(login.first, FirstAccess::Password { .. })
-                && app.is_some_and(|host| host.fingerprint == login.pin);
-            !yields
-        });
-        match session {
+        match self.core_cmds.logins.get(ip) {
             Some(login) => Some(Login::Provider {
                 first: login.first.clone(),
                 pin: login.pin.clone(),
             }),
-            None => app.map(|_| Login::Admin),
+            None => self
+                .core_cmds
+                .hosts
+                .app_login_by_ip(ip)
+                .map(|_| Login::Admin),
         }
     }
 
@@ -345,7 +331,7 @@ impl Backend {
             .iter()
             .find(|server| server.uid == uid)?;
         let (host, core_port) = core_host_port(server)?;
-        let login = self.core_cmds_login_from(&host, &self.core_cmds.hosts)?;
+        let login = self.core_cmds_login_for(&host)?;
         let fallback = format!("{host}:22");
         let (display, ssh_port) = match &login {
             Login::Provider { .. } => {
@@ -614,8 +600,36 @@ impl CoreCmdsState {
     }
 
     /// Refresh the cached host pins once per active backend tick or confirmed login.
-    fn refresh_hosts(&mut self) {
-        self.hosts = Hosts::load(&Hosts::path()).unwrap_or_default();
+    pub(crate) fn refresh_hosts(&mut self) {
+        match Hosts::load(&Hosts::path()) {
+            Ok(hosts) => self.update_hosts(hosts),
+            Err(error) => log::warn!("core commands: cannot refresh server logins: {error:#}"),
+        }
+    }
+
+    fn update_hosts(&mut self, hosts: Hosts) {
+        let changed = |ip: &str| self.hosts.app_login_by_ip(ip) != hosts.app_login_by_ip(ip);
+        // An install may just have switched this server to key-only access.
+        self.logins.retain(|ip, login| {
+            !changed(ip)
+                || ![self.hosts.app_login_by_ip(ip), hosts.app_login_by_ip(ip)]
+                    .into_iter()
+                    .flatten()
+                    .any(|host| host.fingerprint == login.pin)
+        });
+        let outdated: Vec<_> = self
+            .workers
+            .iter()
+            .filter_map(|(&uid, worker)| changed(&worker.target.host).then_some(uid))
+            .collect();
+        self.hosts = hosts;
+        for uid in outdated {
+            self.invalidate_worker(uid);
+        }
+    }
+
+    pub(crate) fn has_login(&self, ip: &str) -> bool {
+        self.logins.contains_key(ip) || self.hosts.app_login_by_ip(ip).is_some()
     }
 
     /// Hide only the connection key and cancel its reveal so late results cannot expose it.

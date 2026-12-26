@@ -65,7 +65,7 @@ pub(crate) fn tick(backend: &mut Backend, cx: &mut Context<Backend>) {
         Phase::Waiting(due, n) if Instant::now() < due => st.phase = Phase::Waiting(due, n),
         Phase::Waiting(_, n) => {
             // Read when due: a server set up meanwhile counts.
-            let Some(target) = super::known_target() else {
+            let Some(target) = backend.station.known.clone() else {
                 st.phase = Phase::Done;
                 return;
             };

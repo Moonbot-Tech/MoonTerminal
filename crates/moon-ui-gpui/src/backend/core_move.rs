@@ -440,6 +440,15 @@ impl Backend {
 
     /// Apply one event of core `uid`'s move.
     fn core_move_event(&mut self, uid: u64, event: Event, cx: &mut Context<Self>) {
+        if matches!(
+            &event,
+            Event::ReportStamp { before: true, .. }
+                | Event::Failed { .. }
+                | Event::Cancelled
+                | Event::Started { .. }
+        ) {
+            self.core_cmds.refresh_hosts();
+        }
         let Some(job) = self.core_moves.jobs.get_mut(&uid) else {
             return;
         };

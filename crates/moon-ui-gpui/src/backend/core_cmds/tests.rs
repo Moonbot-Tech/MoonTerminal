@@ -666,3 +666,34 @@ fn a_stream_port_answer_speaks_only_for_the_port_it_was_asked_about() {
     facts.invalidate_endpoint();
     assert_eq!(facts.stream_port_state(2503), StreamPortState::Idle);
 }
+
+#[test]
+fn host_updates_revoke_previous_workers_but_keep_a_fresh_login() {
+    let mut state = CoreCmdsState::default();
+    let host = "203.0.113.7";
+    let session = || super::SessionLogin {
+        target: format!("{host}:22"),
+        first: moon_remote::setup::FirstAccess::Password {
+            user: "fixture".into(),
+            password: Zeroizing::new("fixture".into()),
+        },
+        pin: "pinned".into(),
+    };
+    let saved = || {
+        let mut hosts = moon_remote::hosts::Hosts::default();
+        hosts.pin("203.0.113.7:22", "pinned").unwrap();
+        hosts.set_key_login("203.0.113.7:22", "fixture").unwrap();
+        hosts
+    };
+    state.logins.insert(host.into(), session());
+    state.workers.insert(7, command_worker(host, 3302));
+    state.update_hosts(saved());
+    assert!(state.has_login(host));
+    assert!(!state.logins.contains_key(host));
+    assert!(!state.workers.contains_key(&7));
+    state.logins.insert(host.into(), session());
+    state.update_hosts(saved());
+    assert!(state.logins.contains_key(host));
+    state.update_hosts(Default::default());
+    assert!(!state.has_login(host));
+}
