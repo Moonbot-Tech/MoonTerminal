@@ -1906,11 +1906,8 @@ fn the_movers_suggestion_offers_each_market_once() {
 /// expert window, whose cores are picked by name, from bypassing the shared send that guard hands
 /// the page to.
 ///
-/// `shell/core_settings.rs::resolve_core_settings_write` is a pure decision the unit tests in
-/// `shell/core_settings/tests.rs` exercise directly, but a call SITE reverted to a bare
-/// `b.active_trade_core(&group)` compiles and is invisible from there — the pure function stays
-/// green while the popup writes to whatever core is active at commit time instead of the one it
-/// was seeded from. This pins every call site instead.
+/// A Classic chart switch must not retarget the popup. Reads and actions in
+/// its renderer use the captured address even before the next repaint.
 ///
 /// Comments are stripped first: the doc comments beside these guards name
 /// `resolve_core_settings_write` in prose, so a raw substring search would stay green with the
@@ -1926,18 +1923,16 @@ fn core_settings_writes_go_through_the_guard_or_the_shared_send() {
         "shell/core_settings_popup/autostart.rs",
     ] {
         let src = code_only(&read_src(module));
-        // `(&group)` is the HANDLER shape and the one this guards: an event callback owns a cloned
-        // `String` and borrows it at commit time. A render-time read of the core to draw from takes
-        // the `&str` straight out of `TabCtx` and reads `(group)`, needs no seeded-target check, and
-        // must not be counted here — counting it made this assertion fail on a pure read.
-        let reads = src.matches("active_trade_core(&group)").count();
-        let guarded = src.matches("resolve_core_settings_write(seeded").count();
-        assert_eq!(
-            guarded, reads,
-            "every {module} handler reading the active core must pass it through \
-             resolve_core_settings_write(seeded, ..); found {reads} active-core reads but only \
-             {guarded} guarded by the seeded-target check"
+        assert!(
+            !src.contains("active_trade_core("),
+            "{module} must not follow the active chart"
         );
+        if module != "shell/core_settings_popup/general.rs" {
+            assert!(
+                src.contains("resolve_core_settings_write("),
+                "{module} must check the original target before acting"
+            );
+        }
     }
 
     let core_settings = code_only(&read_src("shell/core_settings.rs"));

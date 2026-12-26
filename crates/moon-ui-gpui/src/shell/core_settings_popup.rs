@@ -28,8 +28,8 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
+use crate::shell::core_settings::CoreSettingsTarget;
 use moon_core::feed::ClientSettingsEdit;
-use moon_core::session::CoreId;
 use moon_core_settings::CoreConfig;
 
 use crate::panels::popup_title;
@@ -74,7 +74,7 @@ pub(crate) struct TabCtx<'a> {
     pub(crate) backend: &'a Entity<Backend>,
     pub(crate) group: &'a str,
     /// Core the popup was seeded from; the only core it may write to.
-    pub(crate) seeded: Option<CoreId>,
+    pub(crate) seeded: Option<CoreSettingsTarget>,
     pub(crate) p: MoonPalette,
 }
 
@@ -235,7 +235,7 @@ pub(crate) fn core_settings_content(
         backend, group, p, ..
     } = *ctx;
     let b = backend.read(cx);
-    let core = b.active_trade_core(group);
+    let core = resolve_core_settings_write(ctx.seeded, b, group);
     let cd = core.and_then(|c| b.session.store().core(c));
     let cs = cd.and_then(|d| d.client_settings.clone());
     let profit = cd.and_then(|d| d.profit_state);
@@ -255,12 +255,35 @@ pub(crate) fn core_settings_content(
                 .w_full()
                 .items_center()
                 .gap(design::ui_px(cx, 8.0))
-                .child(popup_title(t!("core_settings.title"), p, cx))
+                .child(popup_title(
+                    core.map_or_else(
+                        || t!("core_settings.title").to_string(),
+                        |core| {
+                            format!(
+                                "{} · {}",
+                                group_core_name(b, group, core),
+                                t!("core_settings.title")
+                            )
+                        },
+                    ),
+                    p,
+                    cx,
+                ))
                 .child(widgets::runtime_status(run, p, cx)),
         )
         // Above the "no core" branch below: expert mode is a preference about the GEAR, not about
         // any one core, and a trader who has not connected yet must still be able to switch faces.
-        .child(expert_switch(ctx, view, cx));
+        .child(expert_switch(ctx, view, cx))
+        .when(
+            cd.is_some_and(|d| d.core_config.is_some() && d.live_core_config().is_none()),
+            |root| {
+                root.child(
+                    div()
+                        .text_color(rgb(p.text_muted))
+                        .child(t!("core_expert.stale").to_string()),
+                )
+            },
+        );
 
     // Show a placeholder when the core or its settings snapshot is unavailable.
     let Some(cs) = cs else {
@@ -378,13 +401,9 @@ fn action_row(
         p,
     } = *ctx;
     let on_armed = std::rc::Rc::new(on_armed);
-    // A RENDER-time read of the core to draw the exchange button for, resolved through the same
-    // guard the click re-runs: only the core the popup was opened over, and only while it is still
-    // the active one. Spelled `ctx.seeded` and `(group)` because it is a read, not a handler — the
-    // contract test counts the handler shape `(&group)` against `resolve_core_settings_write(seeded`.
     let (exchange_offer, exchange_core_name) = {
         let b = backend.read(cx);
-        let target = resolve_core_settings_write(ctx.seeded, b.active_trade_core(group));
+        let target = resolve_core_settings_write(ctx.seeded, b, group);
         (
             exchange_cancel_offer(b, target),
             target.map(|core| group_core_name(b, group, core)),
@@ -398,10 +417,10 @@ fn action_row(
             .variant(MoonButtonVariant::Blue)
             .padding_x(12.0)
             .on_click(move |_, _w, app| {
-                let active = backend.read(app).active_trade_core(&group);
+                let b = backend.read(app);
                 // Guarded like Cancel All beside it: the popup's two destructive actions must not
                 // disagree about which core they act on.
-                if let Some(core) = resolve_core_settings_write(seeded, active) {
+                if let Some(core) = resolve_core_settings_write(seeded, b, &group) {
                     // Through the shared run control, so this button and the ones in the Profit
                     // Monitor register the same pending intent instead of each tracking its own.
                     crate::controls::core_run::restart(&backend, core, app);

@@ -18,7 +18,6 @@ use moon_ui::{MoonButton, MoonButtonVariant, MoonCheckbox, MoonPalette, h_flex, 
 use rust_i18n::t;
 
 use moon_core::feed::ResetProfitKind;
-use moon_core::session::CoreId;
 use moon_core_settings::CoreConfig;
 
 use crate::panels::common::text_tooltip;
@@ -27,7 +26,7 @@ use crate::shell::Shell;
 use crate::shell::core_settings::draft::{
     ERRORS_LEVEL_BOUNDS, PING_LEVEL_BOUNDS, fmt_hhmm, parse_hhmm, parse_num,
 };
-use crate::shell::core_settings::resolve_core_settings_write;
+use crate::shell::core_settings::{CoreSettingsTarget, resolve_core_settings_write};
 use crate::{Backend, design};
 
 use super::widgets::{caption, flag, num, slider, sound_cell};
@@ -43,7 +42,7 @@ fn profit_line(
     reset_label: String,
     profit: Option<(f64, i32)>,
     kind: ResetProfitKind,
-    seeded: Option<CoreId>,
+    seeded: Option<CoreSettingsTarget>,
     backend: &Entity<Backend>,
     group: &str,
     p: MoonPalette,
@@ -66,7 +65,7 @@ fn profit_line(
             .variant(MoonButtonVariant::Soft)
             .on_click(move |_, _w, app| {
                 let b = backend.read(app);
-                if let Some(core) = resolve_core_settings_write(seeded, b.active_trade_core(&group))
+                if let Some(core) = resolve_core_settings_write(seeded, b, &group)
                     && let Err(e) = b.session.reset_profit(core, kind)
                 {
                     log::warn!("reset profit failed: {e:#}");

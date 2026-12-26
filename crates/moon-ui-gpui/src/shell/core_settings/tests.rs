@@ -3,8 +3,6 @@
 //! Explicit imports throughout: the parent re-exports `gpui::*`, whose own `test` shadows the
 //! built-in attribute and makes `#[test]` expand recursively.
 
-use moon_core::session::CoreId;
-
 use super::draft::{fmt_hhmm, parse_num};
 use super::{GotoAction, core_settings_goto_action, resolve_core_settings_write};
 
@@ -24,62 +22,49 @@ fn draft_time_formatter_keeps_hours_beyond_one_day() {
     assert_eq!(fmt_hhmm(1500), "25:00");
 }
 
-/// A core that has never been seen as `seeded` or `active` in any case below, so a wrongly
-/// permissive guard returning it would be visible rather than accidentally matching a fixture.
-const OTHER: CoreId = 999;
-
-const SEEDED: CoreId = 7;
-const ACTIVE_SAME: CoreId = 7;
-const ACTIVE_DIFFERENT: CoreId = 8;
-
-/// `file:symbol` this protects: `shell/core_settings.rs::resolve_core_settings_write`.
-///
-/// Plausible future edit: a later author "simplifies" the guard to `seeded.or(active)`, or drops
-/// the equality check and returns `active` whenever both are `Some`. Either shortcut lets a write
-/// seeded from one core land on whatever core is active at commit time — Global TP / Trailing /
-/// V-Stop / blacklist / checkbox edits for real money silently applied to the wrong core.
-///
-/// The four arms below are the guard's whole truth table.
 #[test]
-fn resolve_core_settings_write_only_permits_the_seeded_core() {
-    // Seeded and active agree: the popup still belongs to the core it opened against.
-    assert_eq!(
-        resolve_core_settings_write(Some(SEEDED), Some(ACTIVE_SAME)),
-        Some(SEEDED),
-        "a write must be permitted when the active core still matches the seeded one"
-    );
-
-    // Seeded and active disagree: the active core moved out from under the open popup.
-    assert_eq!(
-        resolve_core_settings_write(Some(SEEDED), Some(ACTIVE_DIFFERENT)),
-        None,
-        "a write must be refused once the active core no longer matches the seeded one"
-    );
-
-    // No seed at all: there is no displayed value to commit, regardless of what is active.
-    // This is the arm `seeded.or(active)` would break: an unseeded popup has nothing to write,
-    // but that shortcut would still hand back `active` as if any core were an acceptable target.
-    assert_eq!(
-        resolve_core_settings_write(None, Some(ACTIVE_DIFFERENT)),
-        None,
-        "an unseeded target must never fall through to whatever core is active"
-    );
-
-    // Seeded but nothing active (e.g. the group lost its last core): still refused.
-    assert_eq!(
-        resolve_core_settings_write(Some(SEEDED), None),
-        None,
-        "a seeded target with no live active core must be refused, not treated as still valid"
-    );
-
-    // Sanity: the guard never invents a third core out of nowhere.
-    assert_ne!(
-        resolve_core_settings_write(Some(SEEDED), Some(ACTIVE_SAME)),
-        Some(OTHER)
+fn a_classic_gear_follows_its_original_process_and_obeys_auto_access() {
+    use crate::test_support::fixtures;
+    use moon_core::config::WorkspaceMode;
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::a_classic_gear_follows_its_original_process_and_obeys_auto_access"
+        ),
+        2,
+        |backend, cx| {
+            backend.update(cx, |b, _| {
+                let group = b.config.servers[0].group.clone();
+                b.layout
+                    .workspace_mode_by_group
+                    .insert(group.clone(), WorkspaceMode::Classic);
+                b.layout.active_trade_core_by_group.insert(group.clone(), 1);
+                b.session.store_mut().ensure(1);
+                let target = super::CoreSettingsTarget::capture(b, &group);
+                assert_eq!(resolve_core_settings_write(None, b, &group), None);
+                assert_eq!(resolve_core_settings_write(target, b, &group), Some(1));
+                b.layout.active_trade_core_by_group.insert(group.clone(), 2);
+                assert_eq!(b.active_trade_core(&group), Some(2));
+                assert_eq!(resolve_core_settings_write(target, b, &group), Some(1));
+                b.layout
+                    .workspace_mode_by_group
+                    .insert(group.clone(), WorkspaceMode::AutoTrading);
+                b.layout
+                    .auto_workspace_core_by_group
+                    .insert(group.clone(), 2);
+                assert_eq!(resolve_core_settings_write(target, b, &group), None);
+                b.layout
+                    .workspace_mode_by_group
+                    .insert(group.clone(), WorkspaceMode::Classic);
+                b.session.store_mut().remove(1);
+                assert_eq!(resolve_core_settings_write(target, b, &group), None);
+                b.session.store_mut().ensure(1);
+                assert_eq!(resolve_core_settings_write(target, b, &group), None);
+            });
+        },
     );
 }
 
-/// The compact popup only when it can write this core. Every other case stays on the expert page.
 #[test]
 fn goto_action_uses_the_popup_only_for_the_active_core() {
     let target = 2u64;

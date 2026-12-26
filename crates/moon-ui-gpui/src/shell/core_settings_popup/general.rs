@@ -244,7 +244,6 @@ pub(super) fn general_tab(
     let TabCtx {
         backend, group, p, ..
     } = *ctx;
-    let core = backend.read(cx).active_trade_core(group);
     let g = &draft.general;
     let gap = design::ui_px(cx, 6.0);
 
@@ -502,7 +501,7 @@ pub(super) fn general_tab(
         v_flex()
             .w_full()
             .gap(gap)
-            .children(def_alert_strategy_row(core, backend, p, cx)),
+            .children(def_alert_strategy_row(ctx.seeded, group, backend, p, cx)),
     );
 
     // --- Moonbot's two price-approach alerts, laid out as its own page has them: the level inside

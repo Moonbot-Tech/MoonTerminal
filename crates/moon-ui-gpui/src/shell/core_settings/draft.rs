@@ -76,7 +76,7 @@ impl Shell {
     /// first few seconds after connecting: the runtime is still fetching the full snapshot, and the
     /// tabs render their waiting placeholder until it lands.
     pub(super) fn seed_core_draft(&mut self, cx: &App) -> bool {
-        let Some(core) = self.core_settings_target else {
+        let Some(core) = self.core_settings_target.map(|target| target.core) else {
             return false;
         };
         let Some(config) = self
@@ -116,9 +116,6 @@ impl Shell {
 
     /// Send the draft to the core the popup belongs to and close the popup, as Moonbot's OK does.
     ///
-    /// Refused outright when the active core has moved since the popup opened — the values on
-    /// screen describe the seeded core, and writing them into another one is exactly the confusion
-    /// [`resolve_core_settings_write`] exists to prevent.
     pub(crate) fn commit_core_draft(&mut self, cx: &mut Context<Self>) {
         // Clicking a button does not blur a MoonInput in this codebase, so the blacklist editor's
         // Blur has NOT fired by the time OK runs: without this the popup would commit the text the
@@ -161,7 +158,7 @@ impl Shell {
     /// Returns whether the draft was replaced, so the caller re-seeds the text editors bound to it
     /// — and ONLY then: writing them on every render would move the caret while the user types.
     pub(super) fn refresh_untouched_core_draft(&mut self, cx: &App) -> bool {
-        let Some(core) = self.core_settings_target else {
+        let Some(core) = self.core_settings_target.map(|target| target.core) else {
             return false;
         };
         let untouched = match (&self.core_settings_draft, &self.core_settings_seed) {
@@ -245,36 +242,20 @@ impl editors::CoreDraftHost for Shell {
 
 /// Send one staged page to the core it was seeded from, as Moonbot's OK does.
 ///
-/// The compact gear popup's send: it stages a whole projection of the group's ACTIVE core and must
-/// refuse to write it into a core that moved underneath it, so the [`resolve_core_settings_write`]
-/// guard sits here, in front of [`send_core_config_to`], which carries everything else.
-///
-/// Args:
-///     backend: Application state holding the session the page travels through.
-///     group: Group whose active trading core the seed is checked against.
-///     seeded: Core the page was seeded from; the only core it may reach.
-///     draft: Staged page, taken by value because the leverage clamp below rewrites it.
-///     seeded_from: The page `draft` was seeded with; see [`send_core_config_to`].
-///     cx: Application context used to read the session.
-///
-/// Returns:
-///     Whether the page actually reached the session for the seeded core. A caller that closes on
-///     OK must close only on `true`: closing on a refused write is indistinguishable from a save.
 pub(crate) fn send_core_config(
     backend: &Entity<Backend>,
     group: &str,
-    seeded: Option<CoreId>,
+    seeded: Option<super::CoreSettingsTarget>,
     draft: CoreConfig,
     seeded_from: &CoreConfig,
     sections: FieldMask,
     cx: &App,
 ) -> bool {
     let b = backend.read(cx);
-    let active = b.active_trade_core(group);
-    let Some(core) = resolve_core_settings_write(seeded, active) else {
+    let Some(core) = resolve_core_settings_write(seeded, b, group) else {
         // Silence here would be indistinguishable from a successful save: the surface closes either
         // way, and the user pressed OK expecting the values on screen to be applied.
-        log::warn!("core settings OK ignored: the active core moved since the page was seeded");
+        log::warn!("core settings OK ignored: the original core is no longer accessible");
         return false;
     };
     send_core_config_to(b, core, draft, seeded_from, sections)

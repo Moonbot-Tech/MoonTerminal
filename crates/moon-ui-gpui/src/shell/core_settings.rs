@@ -71,9 +71,8 @@ pub(crate) struct BlacklistReveal<'a> {
 /// How long the amber blacklist outline takes to fade.
 /// Choose the compact popup or the expert page for one blacklist reveal.
 ///
-/// The compact popup writes only through [`resolve_core_settings_write`], which requires the
-/// seeded core to be the active one, so it cannot host any other core. Expert mode and Auto
-/// Overview do not draw the popup at all.
+/// An already open popup stays bound to its original core. Other requests
+/// use the independent expert view without switching the trading chart.
 ///
 /// Args:
 ///     target: Core the reveal named.
@@ -134,29 +133,38 @@ pub(crate) fn coin_blacklist_remove_button(
         .into_any_element()
 }
 
-/// The core a core-settings write may address, or `None` when it must be dropped.
-///
-/// The gear popup's draft is SEEDED from one core when it opens and then lives on unchanged, while
-/// the active trading core can move underneath it — the header selector, a Main-chart coin switch
-/// through [`crate::Backend::active_trade_core`]'s fallback, or a core going away entirely.
-/// Resolving the core again at event time would write the values the user is looking at into a core
-/// they are not looking at.
-///
-/// [`Shell::reconcile_core_settings_popup`] takes such a popup off the screen, but only at the next
-/// render, and repaints pass three stacked throttles — a slider drag lands inside that window. So
-/// the check has to happen HERE too, at event time, exactly as [`crate::controls::MetricTarget`]
-/// does for the toolbar metric popups.
-///
-/// A `None` seed means the popup belongs to no core — the group had no active core when it opened.
-/// It is deliberately NOT treated as "any core will do": there is nothing on screen to commit.
-pub(crate) fn resolve_core_settings_write(
-    seeded: Option<CoreId>,
-    active: Option<CoreId>,
-) -> Option<CoreId> {
-    match (seeded, active) {
-        (Some(seeded), Some(active)) if seeded == active => Some(seeded),
-        _ => None,
+/// A Classic chart can move to a different core while this editor stays open.
+/// The popup belongs to the core process whose name is printed in its header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CoreSettingsTarget {
+    pub core: CoreId,
+    incarnation: u64,
+}
+
+impl CoreSettingsTarget {
+    fn capture(b: &crate::Backend, group: &str) -> Option<Self> {
+        let core = b.active_trade_core(group)?;
+        let incarnation = b.session.store().core(core)?.operation_incarnation();
+        Some(Self { core, incarnation })
     }
+}
+
+/// Recheck at the event, since the process or workspace may have changed
+/// before the next render. Auto grants access only to its chosen core.
+pub(crate) fn resolve_core_settings_write(
+    seeded: Option<CoreSettingsTarget>,
+    b: &crate::Backend,
+    group: &str,
+) -> Option<CoreId> {
+    let target = seeded?;
+    let core = target.core;
+    (b.session.store().core(core)?.operation_incarnation() == target.incarnation
+        && !b.core_settings_expert()
+        && b.core_belongs_to_group(group, core)
+        && b.core_displayed_in_group(group, core)
+        && (b.workspace_mode(group) != moon_core::config::WorkspaceMode::AutoTrading
+            || b.valid_auto_workspace_core(group) == Some(core)))
+    .then_some(core)
 }
 
 /// What the exchange-entries button offers for the core the popup may write to.
@@ -219,7 +227,8 @@ impl Shell {
         self.core_settings_armed = None;
         if open {
             self.core_settings_bl_expanded = false;
-            self.core_settings_target = self.backend.read(cx).active_trade_core(&self.group);
+            self.core_settings_target =
+                CoreSettingsTarget::capture(self.backend.read(cx), &self.group);
             // The draft stays empty when the core's full configuration has not arrived yet; the
             // next render seeds it once it does.
             if self.seed_core_draft(cx) {
@@ -250,9 +259,7 @@ impl Shell {
     /// Drop the gear popup once it no longer belongs to the core it was seeded from — or once the
     /// group has no single core for it to belong to at all.
     ///
-    /// The active trading core moves without producing an event to hang this on — the header
-    /// selector, a Main-chart coin switch, a core being disabled — so it is reconciled at render
-    /// like the state the panels poll, mirroring [`Shell::reconcile_metric_popup`].
+    /// A Classic chart switch alone leaves the original target and draft intact.
     ///
     /// The draft is DISCARDED rather than flushed: it was never confirmed with OK, and the core it
     /// describes is no longer the one on screen.
@@ -275,10 +282,12 @@ impl Shell {
             return;
         }
         let b = self.backend.read(cx);
-        let active = b.active_trade_core(&self.group);
-        let Some(core) = resolve_core_settings_write(self.core_settings_target, active) else {
+        let Some(core) = resolve_core_settings_write(self.core_settings_target, b, &self.group)
+        else {
             if self.core_settings_draft.is_some() {
-                log::info!("core settings popup closed with unsaved edits: the active core moved");
+                log::info!(
+                    "core settings popup closed with unsaved edits: the bound core is no longer accessible"
+                );
             }
             self.close_core_settings_popup();
             return;
@@ -414,10 +423,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let b = self.backend.read(cx);
-        let target = resolve_core_settings_write(
-            self.core_settings_target,
-            b.active_trade_core(&self.group),
-        );
+        let target = resolve_core_settings_write(self.core_settings_target, b, &self.group);
         let available = match pressed {
             // The session refuses an offline core itself, and Cancel All has no version gate.
             armed::ArmedAction::CancelAll => true,
@@ -485,7 +491,13 @@ impl Shell {
         else {
             return;
         };
-        let active = self.backend.read(cx).active_trade_core(&self.group);
+        let b = self.backend.read(cx);
+        // A reveal for B must not repurpose an existing draft for A.
+        let active = if self.core_settings_open {
+            resolve_core_settings_write(self.core_settings_target, b, &self.group)
+        } else {
+            b.active_trade_core(&self.group)
+        };
         let popup_available = !self.gear_popup_unavailable(cx);
         let mine = self
             .backend
@@ -570,7 +582,8 @@ impl Shell {
         };
         let Some(core) = resolve_core_settings_write(
             self.core_settings_target,
-            self.backend.read(cx).active_trade_core(&self.group),
+            self.backend.read(cx),
+            &self.group,
         ) else {
             return;
         };
@@ -678,14 +691,14 @@ impl Shell {
         let streamer = (self.core_settings_tab == CoreSettingsTab::General
             && crate::controls::moon_streamer::shows(
                 self.backend.read(cx),
-                self.core_settings_target,
+                self.core_settings_target.map(|target| target.core),
             ))
         .then(|| {
             let backend = self.backend.clone();
             let page = self.core_settings_streamer.get_or_insert_with(|| {
                 cx.new(|c| crate::controls::moon_streamer::MoonStreamerBlock::new(backend, c))
             });
-            let target = self.core_settings_target;
+            let target = self.core_settings_target.map(|target| target.core);
             page.update(cx, |page, c| page.set_core(target, None, c));
             AnyView::from(page.clone())
         });

@@ -250,7 +250,7 @@ pub(crate) struct Shell {
     /// `None` while the popup is closed, and also while it is open over a core that had nothing to
     /// seed from — in which case every write is refused rather than aimed at whatever core is
     /// active. See `core_settings::resolve_core_settings_write`.
-    core_settings_target: Option<moon_core::session::CoreId>,
+    core_settings_target: Option<core_settings::CoreSettingsTarget>,
     /// The popup's destructive action waiting for its confirming click — Cancel All Orders or
     /// Cancel Entries On Exchange. The first click arms it and the second sends it; one slot for
     /// both, so a click can only ever confirm the action that was armed.
