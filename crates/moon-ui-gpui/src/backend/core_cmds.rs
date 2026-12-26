@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gpui::Context;
-use moon_core::config::{AppConfig, ServerConfig, parse_endpoint_override, target_from_key};
+use moon_core::config::{ServerConfig, parse_endpoint_override, target_from_key};
 use moon_remote::core_cmds::{Cmd, Login};
 use moon_remote::core_new::CoreState;
 use moon_remote::hosts::Hosts;
@@ -140,9 +140,9 @@ impl Backend {
         self.core_cmds.request_status(uid);
     }
 
-    /// Invalidate command workers whose saved endpoint changed or disappeared.
-    pub(crate) fn core_cmds_reconcile(&mut self, before: &AppConfig) -> bool {
-        self.core_cmds.reconcile_workers(before, &self.config)
+    /// A move or a wizard changes the same endpoint as Settings.
+    pub(super) fn core_cmds_reconcile(&mut self) {
+        self.core_cmds.reconcile_workers(&self.config.servers);
     }
 
     /// Prefer a confirmed session login, then fall back to the recorded app-key login for `ip`;
@@ -406,11 +406,13 @@ impl Backend {
             &mut self.reconnect_request,
         );
         if let Some((host, port)) = effects.address.take() {
-            let (changed, saved) = self.core_cmds_address_changed(uid, &host, port, cx);
-            if saved && let Some(worker) = self.core_cmds.workers.get_mut(&uid) {
+            if let Some(worker) = self.core_cmds.workers.get_mut(&uid) {
+                // The worker already talks to this port. Reconciliation must
+                // keep the rest of its answer, including a firewall refusal.
                 worker.address_changed(port);
             }
-            effects.changed |= changed;
+            self.core_cmds_address_changed(uid, &host, port, cx);
+            effects.changed = true;
         }
         if let Some(key) = effects.exchange_key.take() {
             self.core_cmds_exchange_key(uid, &key, cx);
@@ -457,7 +459,7 @@ impl Backend {
         _listen_host: &str,
         port: u16,
         cx: &mut Context<Self>,
-    ) -> (bool, bool) {
+    ) {
         let connect_host = self
             .config
             .servers
@@ -477,7 +479,10 @@ impl Backend {
                 .ok_or_else(|| anyhow::anyhow!("the current core address is unavailable"))?;
             self.core_move_switch(uid, &format!("{host}:{port}"), cx)
         })();
-        let saved = result.is_ok();
+        if result.is_err() {
+            // Its command loop moved even though this profile did not.
+            self.core_cmds.invalidate_worker(uid);
+        }
         if let Some(facts) = self.core_cmds.facts.get_mut(&uid) {
             if let Err(error) = result {
                 facts.phases.insert(
@@ -488,7 +493,6 @@ impl Backend {
                 facts.address_changed(port);
             }
         }
-        (true, saved)
     }
 }
 
@@ -589,24 +593,22 @@ impl CoreCmdsState {
         changed
     }
 
-    /// Invalidate workers whose endpoint differs between two saved configuration snapshots.
-    fn reconcile_workers(&mut self, before: &AppConfig, after: &AppConfig) -> bool {
-        let endpoint = |config: &AppConfig, uid| {
-            config
-                .servers
-                .iter()
-                .find(|server| server.uid == uid)
-                .and_then(core_host_port)
-        };
-        let changed: Vec<_> = self
+    /// Drop workers that still point at a previous endpoint.
+    fn reconcile_workers(&mut self, servers: &[ServerConfig]) {
+        let obsolete: Vec<_> = self
             .workers
-            .keys()
-            .copied()
-            .filter(|uid| endpoint(before, *uid) != endpoint(after, *uid))
+            .iter()
+            .filter_map(|(&uid, worker)| {
+                let endpoint = servers
+                    .iter()
+                    .find(|row| row.uid == uid)
+                    .and_then(core_host_port);
+                (!worker_endpoint_matches(worker, endpoint)).then_some(uid)
+            })
             .collect();
-        changed
-            .into_iter()
-            .fold(false, |changed, uid| self.invalidate_worker(uid) | changed)
+        for uid in obsolete {
+            self.invalidate_worker(uid);
+        }
     }
 
     /// Refresh the cached host pins once per active backend tick or confirmed login.

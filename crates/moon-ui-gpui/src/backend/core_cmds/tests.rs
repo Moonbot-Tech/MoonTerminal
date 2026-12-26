@@ -508,11 +508,22 @@ fn settings_reconciliation_invalidates_a_changed_endpoint_worker() {
         .facts
         .insert(7, core_facts("203.0.113.7:22".into(), 3302));
 
-    state.reconcile_workers(&before, &after);
-
+    state.reconcile_workers(&before.servers);
+    assert!(state.workers.contains_key(&7));
+    state.workers.get_mut(&7).unwrap().address_changed(5502);
+    state.reconcile_workers(&config("203.0.113.7:5502").servers);
+    assert!(state.workers.contains_key(&7));
+    state.reconcile_workers(&after.servers);
     assert!(!state.workers.contains_key(&7));
-    let unchanged = state.reconcile_workers(&after, &after);
-    assert!(!unchanged);
+    let late = state.apply_event(
+        7,
+        1,
+        worker::Event::Key(Zeroizing::new("old".into())),
+        Some(("203.0.113.8".into(), 5502)),
+        &mut Vec::new(),
+    );
+    assert!(!late.changed);
+    assert!(state.facts.get(&7).unwrap().key.is_none());
 }
 
 /// A partial retarget failure must leave the owned directory available to Retry.

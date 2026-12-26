@@ -401,7 +401,6 @@ impl SettingsView {
             moon_core::util::fmt::set_notation(after.number_notation);
         }
         self.backend.update(cx, |b, bcx| {
-            b.core_cmds_reconcile(before);
             b.reconcile_telegram(&before.telegram);
             bcx.notify();
         });
