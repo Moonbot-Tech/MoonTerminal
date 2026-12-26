@@ -303,6 +303,14 @@ fn chart_trade_live_over_a_synthetic_core() {
     let early = trade(&mut host, 7, "tap-early-1", order(TradeSideDto::Long, 50.0))
         .expect("owner may trade");
     assert_eq!(early.error, Some(CommandErrorDto::Offline));
+    assert_eq!(
+        control::cancel_order(&mut host, 7, 1, 5, "BuySet"),
+        Err(control::Refusal::Offline)
+    );
+    assert_eq!(
+        control::panic_market(&mut host, 7, 1, "BTCUSDT", true),
+        Err(control::Refusal::Offline)
+    );
     assert_eq!(mini_cores(&host, 7).unwrap().cores[0].pending_buys, None);
 
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -402,7 +410,7 @@ fn chart_trade_live_over_a_synthetic_core() {
     }
 
     // One own order: a filled one's entry is history, its exit moves.
-    let (uid, phase, filled, stop) = {
+    let (uid, phase, filled, stop, market) = {
         let core = host.session.store().core(1).expect("core");
         let row = core
             .orders
@@ -414,9 +422,18 @@ fn chart_trade_live_over_a_synthetic_core() {
             row.status.clone(),
             row.filled,
             row.stop_loss.is_some(),
+            row.market.clone(),
         )
     };
     println!("[live] order uid={uid} filled={filled} stop={stop}");
+    assert_eq!(
+        control::panic_market(&mut host, 7, 1, &market, false),
+        Ok(false)
+    );
+    assert_eq!(
+        control::panic_market(&mut host, 8, 1, &market, true),
+        Err(control::Refusal::NotOwner)
+    );
     let mv = |line| ChartTradeDto::Move {
         core: 1,
         uid,

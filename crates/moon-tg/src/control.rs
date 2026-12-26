@@ -218,7 +218,7 @@ pub(crate) fn cancel_order(
     uid: u64,
     phase: &str,
 ) -> Result<(), Refusal> {
-    owner(host, chat)?;
+    trading_core(host, chat, core)?;
     let Some(order) = shown_leg(host.session().store(), core, uid, phase) else {
         return Err(Refusal::NotFound);
     };
@@ -239,7 +239,7 @@ pub(crate) fn panic_market(
     market: &str,
     on: bool,
 ) -> Result<bool, Refusal> {
-    owner(host, chat)?;
+    trading_core(host, chat, core)?;
     let Some(data) = host.session().store().core(core) else {
         return Err(Refusal::NotFound);
     };
