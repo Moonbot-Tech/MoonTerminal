@@ -85,13 +85,24 @@ impl Runtime {
                 "order_cancel_lag: target changed for core={core} market={market} uid={uid}. Check open orders."
             ));
         }
+        let probe = self
+            .probe
+            .as_ref()
+            .and_then(|(_, chart)| chart.order_render_probe(core, market))
+            .ok_or("order_cancel_lag: the test chart is no longer visible. Check open orders.")?;
         let Some(run) = &self.order_cancel else {
             let Some(order) = test_buy(&data.orders, uid, market)? else {
                 self.wait_log(&format!("order_cancel_lag waiting for core={core} market={market} uid={uid}. Check open orders if it does not arrive."));
                 return Ok(false);
             };
-            if !data.order_lines.order_state(uid).is_some_and(|state| state.active) {
-                return Err(format!("order_cancel_lag: uid={uid} has no active chart line. Check open orders."));
+            if !data
+                .order_lines
+                .order_state(uid)
+                .is_some_and(|state| state.active)
+            {
+                return Err(format!(
+                    "order_cancel_lag: uid={uid} has no active chart line. Check open orders."
+                ));
             }
             let submitted_ms = now_unix_ms_i64();
             if let Err(error) = backend.session.cancel_order(core, order) {
@@ -117,17 +128,6 @@ impl Runtime {
                 state.closed_reason
             ));
         }
-        #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
-        let probe = backend
-            .debug_main_chart_handles
-            .get(group)
-            .and_then(|chart| chart.order_render_probe(core, market));
-        #[cfg(not(any(debug_assertions, moon_profile_debug, feature = "debug-tools")))]
-        let probe: Option<crate::chartdx::OrderRenderProbe> = None;
-        let Some(probe) = probe else {
-            self.wait_log("order_cancel_lag waiting for chart order render probe");
-            return Ok(false);
-        };
         if probe.gpu_rev != closed_rev || probe.present_rev != closed_rev {
             self.wait_log("order_cancel_lag waiting for a frame with the cancelled order");
             return Ok(false);

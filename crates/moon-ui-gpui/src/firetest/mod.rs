@@ -172,6 +172,12 @@ impl Runtime {
         }
         if self.current_stage().is_some_and(|stage| stage.wants_probe)
             && chart.is_scene_visible()
+            && match self.config.script {
+                config::Script::ChartSmoke => true,
+                config::Script::OrderCancelLag { core, .. } => chart
+                    .order_render_probe(core, self.config.market.trim())
+                    .is_some(),
+            }
             && self.probe.as_ref().is_none_or(|(_, owner)| owner == &chart)
         {
             self.probe = Some((probe, chart));

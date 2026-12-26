@@ -480,3 +480,28 @@ fn each_chart_live_reanchors_a_chart_that_missed_the_pause() {
     with_view(&engine, |v| assert!(v.follow && v.is_live(later)));
     assert!(anchored_at(&engine, later));
 }
+
+/// The cancellation measurement must use a visible live pane with the exact target.
+#[test]
+fn order_probe_ignores_hidden_inactive_and_historical_panes() {
+    let mut engine = ChartEngine::new(0.0, ChartTheme::default());
+    let chart = engine.data_handle();
+    {
+        let mut pane = crate::chartdx::PaneRender::new();
+        pane.core = Some(7);
+        pane.market = "TEST".into();
+        pane.active = false;
+        engine.data.borrow().render.borrow_mut().panes.push(pane);
+    }
+    engine.set_scene_visible(true);
+    assert!(chart.order_render_probe(7, "TEST").is_none());
+    engine.data.borrow().render.borrow_mut().panes[0].active = true;
+    assert!(chart.order_render_probe(7, "TEST").is_some());
+    assert!(chart.order_render_probe(8, "TEST").is_none());
+    assert!(chart.order_render_probe(7, "OTHER").is_none());
+    engine.set_scene_visible(false);
+    assert!(chart.order_render_probe(7, "TEST").is_none());
+    engine.set_scene_visible(true);
+    engine.set_historical(true);
+    assert!(chart.order_render_probe(7, "TEST").is_none());
+}

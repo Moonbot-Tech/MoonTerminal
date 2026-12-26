@@ -230,18 +230,22 @@ impl ChartDataHandle {
         true
     }
 
+    /// The cancellation diagnostic measures the active pane of a visible live chart.
     pub fn order_render_probe(
         &self,
         core: CoreId,
         market: &str,
     ) -> Option<crate::chartdx::OrderRenderProbe> {
         let inner = self.inner.upgrade()?;
-        let render = inner.borrow().render.clone();
-        render
+        let data = inner.borrow();
+        if !data.scene_visible || data.historical {
+            return None;
+        }
+        data.render
             .borrow()
             .panes
             .iter()
-            .find(|pane| pane.core == Some(core) && pane.market == market)
+            .find(|pane| pane.active && pane.core == Some(core) && pane.market == market)
             .map(|pane| OrderRenderProbe {
                 order_lines_rev: pane.last_order_lines_rev,
                 order_lines_sync_ms: pane.last_order_lines_sync_ms,
