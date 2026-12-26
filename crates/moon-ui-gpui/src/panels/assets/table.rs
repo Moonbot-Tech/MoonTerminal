@@ -520,7 +520,10 @@ impl AssetsView {
                             if let Err(error) =
                                 this.backend.read(cx).session.refresh_transfer_assets(cid)
                             {
-                                log::warn!("assets refresh failed for core {cid}: {error}");
+                                log::warn!(
+                                    "assets refresh failed for core {}: {error}",
+                                    moon_core::feed::core_label(cid)
+                                );
                                 window.push_notification(
                                     MoonNotification::error(error.to_string()),
                                     cx,
@@ -536,7 +539,10 @@ impl AssetsView {
                 if this.selected_core != Some(cid) {
                     this.selected_core = Some(cid);
                     if let Err(error) = this.backend.read(cx).session.refresh_transfer_assets(cid) {
-                        log::warn!("assets refresh failed for core {cid}: {error}");
+                        log::warn!(
+                            "assets refresh failed for core {}: {error}",
+                            moon_core::feed::core_label(cid)
+                        );
                         window.push_notification(MoonNotification::error(error.to_string()), cx);
                     }
                     let backend = this.backend.clone();
