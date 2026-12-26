@@ -12,6 +12,7 @@ use moon_tg::{ReleaseCheck, ReleaseFailure};
 pub struct ReleaseWatch {
     discovery: Arc<Mutex<Option<ReleaseDiscovery>>>,
     latest: Arc<Mutex<Option<ReleaseCheck>>>,
+    // Dropping the station detaches an unfinished read. It owns only the discovery cache.
     worker: Option<JoinHandle<()>>,
     next_refresh: Option<SystemTime>,
 }
@@ -70,15 +71,6 @@ impl ReleaseWatch {
                         "no thread for the check: {error}"
                     ))));
             }
-        }
-    }
-}
-
-impl Drop for ReleaseWatch {
-    /// Join the one bounded discovery job when its station owner shuts down.
-    fn drop(&mut self) {
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
         }
     }
 }
