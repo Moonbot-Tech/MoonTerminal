@@ -105,22 +105,13 @@ pub(super) enum ApiKeyState {
     /// The check produced nothing to show: never asked, the core is down, the check failed, or the
     /// answer carried a date this terminal could not use.
     Unknown,
-    /// No expiration at all, or a lifetime long enough to read as none — see
-    /// [`API_PERPETUAL_DAYS`].
+    /// The core reported an unlimited key.
     Perpetual,
     /// Whole days remaining: zero means less than a day, negative means already expired. One
     /// variant rather than a separate `Expired`, so "how long ago" survives — two keys dead by a
     /// day and by a year must not compare equal in the column that ranks urgency.
     Days(i32),
 }
-
-/// A remaining lifetime of at least this many days reads as unlimited rather than as a number.
-///
-/// Two reasons. A count beyond a year is not information an operator acts on — the column exists
-/// to catch a key about to die. And a round `1000` is what two Bybit cores answer here (observed
-/// live, with `known == true`): too round to be a real date, most likely a core-side stand-in, and
-/// rendering it as "1000" would present that constant as a measurement.
-const API_PERPETUAL_DAYS: i32 = 365;
 
 /// Purely VISUAL horizon: a key inside it colours, but opens no episode, plays no sound and
 /// creates no setting. NOT a threshold the engine ever sees -- `WarnTuning::api_days` remains the
@@ -153,7 +144,6 @@ impl ApiKeyState {
             return Self::Perpetual;
         }
         match expiry.days_left_at(now_ms) {
-            Some(days) if days >= API_PERPETUAL_DAYS => Self::Perpetual,
             Some(days) => Self::Days(days),
             // Dated, but the date is unusable — a legacy answer outside the plausible range. Nothing
             // honest to show and nothing to warn on.

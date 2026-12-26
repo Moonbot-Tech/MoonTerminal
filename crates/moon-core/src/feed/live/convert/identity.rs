@@ -192,81 +192,64 @@ pub(in crate::feed::live) fn endpoint_fault(unresolved: bool) -> ConnFault {
     )
 }
 
-/// Convert one successful `CheckAPIExpirationTime` answer into terminal state.
-///
-/// The day count is the core's own (`reported_days_left`), because the terminal's clock plays no
-/// part in it. A legacy core that predates that field falls back to `days_until`, which compares
-/// moonproto's UNNORMALIZED server-local timestamp against the local clock and can therefore be a
-/// day out; that answer also carries no absolute date, so its reader ages the count instead.
-///
-/// An empty date field alone does NOT mean "no expiration": the parser zeroes the date whenever the
-/// core's timestamp is unusable, and still returns the count beside it. Only an empty date with no
-/// counting-down number is an unlimited key, and that is recorded as its own flag rather than
-/// re-derived downstream — see [`api_days_and_unlimited`].
-///
-/// A day count outside [`SANE_DAYS`] is dropped rather than displayed — see that constant for why
-/// the negative side is the narrow one. A current answer whose count N is in 1..=90 and whose date
-/// sits about N days in the past published that date backwards; [`kept_at_unix`] stores the count
-/// anchored on this receipt instead, so the column and the warning age one expiry.
-///
-/// Args:
-///     expiration: The parsed expiration from `AccountEvent::ApiExpirationUpdated`.
-///     now: Terminal clock used for the legacy fallback and the receipt stamp.
-///
-/// Returns:
-///     Terminal-side expiration state for the store.
+/// Project a successful expiry check. Ignore an implausible reply so it cannot
+/// replace an earlier valid reading. Legacy dates are server-local and may be
+/// a day out, so age their count instead of retaining an absolute timestamp.
 pub(in crate::feed::live) fn api_key_expiry_from_proto(
     expiration: moonproto::ApiExpirationTime,
     now: std::time::SystemTime,
-) -> ApiKeyExpiry {
+    exchange: Option<moonproto::ExchangeCode>,
+) -> Option<ApiKeyExpiry> {
     let known = expiration.is_known();
     let reported = expiration.reported_days_left();
-    // A CURRENT answer is the one that carries `reported_days_left`; only for those is the absolute
-    // date normalized to this terminal's clock. A legacy answer's date is the core's own local
-    // timestamp, which nothing corrects, so it is deliberately NOT kept: taking it would make the
-    // un-normalized value the preferred source and put a core in another time zone a day out.
-    let current = reported.is_some();
-    let dated_days = known.then(|| expiration.days_until(now)).flatten();
-    let (days_left, unlimited) = api_days_and_unlimited(known, reported, dated_days);
-    let checked_ms = crate::util::unix_ms_i64_of(now);
-    // Only a current answer's date is normalized to this terminal's clock. A legacy date stays out
-    // — see the comment on `current` above — and [`kept_at_unix`] then decides whether the date
-    // that did arrive is the one to store.
-    let published_unix = (known && current)
-        .then(|| expiration.unix_seconds())
+    let dated_days = (known && reported.is_none())
+        .then(|| expiration.days_until(now))
         .flatten();
-    let at_unix = kept_at_unix(checked_ms.div_euclid(1_000), days_left, published_unix);
-    ApiKeyExpiry {
+    let bybit = matches!(
+        exchange,
+        Some(moonproto::ExchangeCode::ByBit | moonproto::ExchangeCode::FBybit)
+    );
+    let (days_left, unlimited) = api_days_and_unlimited(known, reported, dated_days, bybit);
+    if !unlimited && days_left.is_none() {
+        return None;
+    }
+    let checked_ms = crate::util::unix_ms_i64_of(now);
+    let at_unix = if known && reported.is_some() && !unlimited {
+        Some(kept_at_unix(
+            checked_ms.div_euclid(1_000),
+            days_left?,
+            expiration.unix_seconds()?,
+            bybit,
+        )?)
+    } else {
+        None
+    };
+    Some(ApiKeyExpiry {
         unlimited,
         known,
         days_left,
         at_unix,
         checked_ms,
-    }
+    })
 }
 
-/// Decide the day count and the unlimited flag from the three facts one answer carries.
-///
-/// Split out as a pure function because the shape that matters most cannot be built through
-/// moonproto's public API: an answer with NO usable date but a real count. The parser produces it
-/// (it zeroes the date whenever the core's timestamp is unusable, yet still returns the count
-/// beside it), and gating the count on the date would render such a key as unlimited.
-///
-/// Unlimited is the absence of BOTH: no usable date and no count to run down. A zero count with no
-/// date is exactly how the wire spells "this key does not expire", so it is not kept as a number.
-///
-/// Args:
-///     known: Whether the answer carries a usable expiration date.
-///     reported: The core's own day count, when the answer carries that field.
-///     dated_days: Days derived from the date, for a legacy answer with no count field.
-///
-/// Returns:
-///     The day count to retain, and whether the key has no expiration at all.
+/// Bybit uses a thousand days for a perpetual key. A legacy answer
+/// has no count and may carry that interval as a date in the past.
 pub(super) fn api_days_and_unlimited(
     known: bool,
     reported: Option<i32>,
     dated_days: Option<i64>,
+    bybit: bool,
 ) -> (Option<i32>, bool) {
+    // Legacy core-local dates can be mirrored too, but cannot be kept as UTC.
+    let dated_days = if bybit {
+        dated_days.map(i64::saturating_abs)
+    } else {
+        dated_days
+    };
+    if bybit && reported.map(i64::from).or(dated_days) == Some(1000) {
+        return (None, true);
+    }
     // Decided BEFORE the plausibility filter: a core that sent a count said something about this
     // key's lifetime, even if the number is unusable. Deciding after would turn a rejected count
     // into "no expiry" — an infinity glyph built out of a value we threw away.
@@ -284,69 +267,23 @@ pub(super) fn api_days_and_unlimited(
 /// Whole seconds in one day. The sanity window and the backwards-date check both count in this unit.
 const SECONDS_PER_DAY: i64 = 86_400;
 
-/// Day counts a backwards-published date may be rewritten from.
-///
-/// The lower bound is 1: a non-positive count beside a past date is a key that really has expired.
-/// The upper bound is 90, the same cap as the warning horizon's maximum, and it excludes the round
-/// 1000-day stand-in two Bybit cores answer for a key with no expiry.
-const MIRRORED_DAYS: std::ops::RangeInclusive<i32> = 1..=90;
-
-/// Absolute expiry to store for one answer, or `None` when its date is not usable.
-///
-/// The date is kept only while it sits inside [`SANE_DAYS`] and the answer also kept a day count.
-/// The reader prefers the date, so an unchecked one would slip past the guard on the count.
-///
-/// When that date lies about N days before the receipt and N is inside [`MIRRORED_DAYS`], within
-/// one day, the core published the date backwards: the count and the date are one fact with the
-/// sign flipped. The stored expiry is then the count anchored on the receipt (`now + N days`),
-/// which still ages while the core is offline. Every other pair keeps the published date,
-/// including a genuinely past date beside a non-positive count. A 1000-day stand-in is outside
-/// [`MIRRORED_DAYS`], so a far-past date beside it stays dropped.
-///
-/// Args:
-///     now_secs: Unix seconds when the terminal received the answer.
-///     days_left: Day count retained from the answer, when it was plausible.
-///     published_unix: Absolute date the answer carried, when it had one.
-///
-/// Returns:
-///     Unix seconds to store, or `None` when there is no usable date.
+/// Current replies carry a signed date beside an unsigned day count.
+/// Only Bybit can report a mirrored date. An expired key on another
+/// exchange has the same shape, and must stay expired.
 pub(super) fn kept_at_unix(
     now_secs: i64,
-    days_left: Option<i32>,
-    published_unix: Option<i64>,
+    days_left: i32,
+    published: i64,
+    bybit: bool,
 ) -> Option<i64> {
-    let published = published_unix
-        .filter(|_| days_left.is_some())
-        .filter(|at_unix| {
-            let days = (at_unix - now_secs) / SECONDS_PER_DAY;
-            SANE_DAYS.contains(&days)
-        })?;
-    Some(forward_mirrored_date(now_secs, days_left, published))
-}
-
-/// Replace a backwards-published date with the day count anchored on the receipt.
-///
-/// Args:
-///     now_secs: Unix seconds when the terminal received the answer.
-///     days_left: Day count retained from the answer. `None` and any count outside
-///         [`MIRRORED_DAYS`] leave the date alone.
-///     published_unix: Absolute date that already passed the plausibility window.
-///
-/// Returns:
-///     `now_secs + N days` when the date is N days in the past within one day, otherwise
-///     `published_unix`.
-fn forward_mirrored_date(now_secs: i64, days_left: Option<i32>, published_unix: i64) -> i64 {
-    let Some(days) = days_left.filter(|days| MIRRORED_DAYS.contains(days)) else {
-        return published_unix;
-    };
-    let span = i64::from(days).saturating_mul(SECONDS_PER_DAY);
-    let mirrored = now_secs.saturating_sub(span);
-    // One day of skew, not one floored day-bucket: a timezone or a rounding step stays inside,
-    // and a date two days off the count still wins on its own.
-    if published_unix.abs_diff(mirrored) > SECONDS_PER_DAY.unsigned_abs() {
-        return published_unix;
+    let remaining = published.saturating_sub(now_secs);
+    let span = i64::from(days_left) * SECONDS_PER_DAY;
+    if bybit && remaining < 0 && span > 0 && remaining.abs_diff(-span) <= SECONDS_PER_DAY as u64 {
+        return Some(now_secs.saturating_add(span));
     }
-    now_secs.saturating_add(span)
+    SANE_DAYS
+        .contains(&(remaining / SECONDS_PER_DAY))
+        .then_some(published)
 }
 
 /// Plausible remaining lifetime of an exchange API key, in days.

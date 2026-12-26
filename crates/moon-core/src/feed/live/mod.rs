@@ -2634,7 +2634,18 @@ pub(super) fn run(
                     hedge_mode = hedge_mode.or(Some(*on));
                 }
                 Event::Account(AccountEvent::ApiExpirationUpdated { expiration, .. }) => {
-                    let expiry = convert::api_key_expiry_from_proto(*expiration, SystemTime::now());
+                    let exchange = client.server_info().and_then(|info| info.exchange_code);
+                    let Some(expiry) = convert::api_key_expiry_from_proto(
+                        *expiration,
+                        SystemTime::now(),
+                        exchange,
+                    ) else {
+                        log::warn!(
+                            "core {} ignored implausible API key expiry",
+                            crate::feed::core_label(server.id)
+                        );
+                        continue;
+                    };
                     // Logged because nothing else observes this path: the value changes about once
                     // a day, so a silent success is indistinguishable from a request that never
                     // left. Rare enough (once per connect, then six-hourly) to cost nothing. The
