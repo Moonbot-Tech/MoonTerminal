@@ -232,7 +232,6 @@ pub fn profile_age() -> ProfileAge {
             || paths::servers_path().exists()
             || paths::layout_path().exists()
             || paths::legacy_enc_path().exists()
-            || paths::legacy_toml_path().exists()
             // Durable state that OUTLIVES the configuration: a profile carrying any of it has been
             // used before, whatever happened to its `cfg/` files.
             || paths::docks_path().exists()
@@ -628,34 +627,6 @@ impl AppConfig {
             }
             return Ok(cfg);
         }
-        if paths::legacy_toml_path().exists() {
-            let mut cfg = migrate::from_legacy_toml(uid_floor)?;
-            cfg.theme = theme;
-            cfg.orders = orders;
-            cfg.badges = badges.clone();
-            cfg.charts_split_by_core = true;
-            cfg.chart_stack_height = schema::default_chart_stack_height();
-            cfg.log_to_file = true;
-            cfg.log_retention_days = 14;
-            cfg.ui_theme_mode = UiThemeMode::default();
-            cfg.ui_scale = schema::default_ui_scale();
-            // The serde default is `true` while the field's `Default` is `false`; `save()` below
-            // persists the selected value.
-            cfg.separate_control_zones = servers::default_true();
-            cfg.chart_memory_percent = schema::default_chart_memory_percent();
-            cfg.hotkeys = hotkeys_file.unwrap_or_default();
-            cfg.settings_unreadable = settings_unreadable;
-            if settings_unreadable {
-                log::error!(
-                    "settings.toml есть, но не прочитался — миграция из config.toml НЕ записана"
-                );
-            } else {
-                cfg.save()?;
-                log::info!("мигрировано из config.toml → servers.enc + settings.toml");
-            }
-            return Ok(cfg);
-        }
-
         log::warn!("конфиг не найден — добавь сервера в Настройках");
         // Asked BEFORE anything below can write: `profile_age` answers from the disk as it was at
         // launch, and `meta_load` from this process's own read.

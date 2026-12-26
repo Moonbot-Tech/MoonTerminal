@@ -70,8 +70,7 @@ fn config_from_legacy_enc(plain: &[u8], uid_floor: Option<u64>) -> anyhow::Resul
 
 /// Build one migrated core from what a legacy file stores about it.
 ///
-/// Both legacy formats predate every other [`ServerConfig`] field, so those start at one shared
-/// set of values here: a field added later gets its migrated value in one place.
+/// The legacy format predates the remaining [`ServerConfig`] fields.
 fn legacy_core(
     id: u64,
     name: String,
@@ -106,49 +105,4 @@ fn legacy_core(
         workspace_membership: servers::WorkspaceMembership::default(),
         total_mode: Default::default(),
     }
-}
-
-/// Migrate the oldest plaintext `config.toml` format containing one server.
-///
-/// Construction names `uid_floor` for the same reason as [`from_legacy_enc`].
-pub fn from_legacy_toml(uid_floor: Option<u64>) -> anyhow::Result<AppConfig> {
-    let text = std::fs::read_to_string(paths::legacy_toml_path())?;
-    config_from_legacy_toml(&text, uid_floor)
-}
-
-/// Parse the oldest plaintext `config.toml` into a complete runtime configuration.
-///
-/// Returns an error for malformed TOML and materializes the default server group's local manual
-/// controls before the caller persists the migrated config.
-fn config_from_legacy_toml(text: &str, uid_floor: Option<u64>) -> anyhow::Result<AppConfig> {
-    // Ignore host/port because the endpoint comes from the key.
-    #[derive(Deserialize)]
-    struct Legacy {
-        #[serde(default)]
-        key: String,
-        #[serde(default)]
-        market: String,
-    }
-
-    let l: Legacy = toml::from_str(text)?;
-    let market = if l.market.is_empty() {
-        servers::default_market()
-    } else {
-        l.market
-    };
-    let mut config = AppConfig {
-        servers: vec![legacy_core(
-            1,
-            "default".to_string(),
-            Secret::new(l.key),
-            servers::default_group(),
-            market,
-            servers::default_color(),
-        )],
-        groups: Vec::new(),
-        language: super::Language::default(),
-        ..AppConfig::blank(uid_floor)
-    };
-    super::ensure_server_group_configs(&config.servers, &mut config.groups);
-    Ok(config)
 }

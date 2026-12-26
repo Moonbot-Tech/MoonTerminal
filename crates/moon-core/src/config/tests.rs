@@ -547,3 +547,41 @@ fn a_settings_save_after_the_wizard_keeps_the_newcomer_exit() {
     assert_eq!(exit.effective_take_profit_pct(), 1.0);
     assert!(!preview.newcomer_exit_pending);
 }
+
+/// Keep process-wide paths, profile age and write protection private to one test.
+fn in_test_profile(run: impl FnOnce()) {
+    const CHILD: &str = "MOON_TEMP_PROFILE_TEST";
+    let test = std::thread::current();
+    if std::env::var(CHILD).ok().as_deref() == test.name() {
+        assert!(super::paths::set_data_dir_override(
+            std::env::current_dir().unwrap()
+        ));
+        return run();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test.name().unwrap(), "--nocapture"])
+        .current_dir(dir.path())
+        .env_remove("MOON_CONFIG_PLAINTEXT")
+        .env(CHILD, test.name().unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn foreign_working_directory_toml_is_not_a_profile() {
+    in_test_profile(|| {
+        std::fs::write("config.toml", "[unrelated").unwrap();
+        assert_eq!(super::profile_age(), super::ProfileAge::FirstRun);
+        let cfg = AppConfig::load(None, false).unwrap();
+        assert!(cfg.newcomer_exit_pending && cfg.servers.is_empty());
+        std::fs::write("config.toml", "other = true").unwrap();
+        assert!(AppConfig::load(None, false).unwrap().servers.is_empty());
+        assert!(!super::paths::servers_path().exists());
+    });
+}

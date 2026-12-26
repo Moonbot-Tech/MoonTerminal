@@ -1183,11 +1183,6 @@ pub fn legacy_enc_path() -> PathBuf {
     exe_dir().join("config.enc")
 }
 
-/// Oldest plaintext config used for one-time migration.
-pub fn legacy_toml_path() -> PathBuf {
-    PathBuf::from("config.toml")
-}
-
 /// One-time migration of user files from the bundle (beside the executable) to the user-data
 /// directory. On Windows, `data_dir() == exe_dir()`, so this is a no-op. A file is copied only
 /// when it exists beside the executable and is absent from its destination.
@@ -1212,8 +1207,8 @@ pub fn migrate_bundle_data() {
     // Older builds wrote all files flat beside the executable inside the bundle. Put each file
     // directly in its current location: secrets/databases in the data_dir root, settings/layout
     // in `cfg/`. This avoids orphaned root duplicates; otherwise a root `dst.exists()` would not
-    // see a file already moved to `cfg/` and would copy it again on every launch. Legacy
-    // config.enc/config.toml files migrate separately in AppConfig::load, which reads exe_dir directly.
+    // see a file already moved to `cfg/` and would copy it again on every launch.
+    // AppConfig::load migrates config.enc from beside the executable.
     let cfg_root = cfg_dir();
     let targets = ROOT_FILES
         .iter()
