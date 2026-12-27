@@ -410,7 +410,15 @@ impl StrategiesView {
                 this.clamp_selected_section(cx);
                 this.persist_session(cx);
                 cx.notify();
-            } else if marker_moved || order_dropped || drafts_dropped {
+            } else if marker_moved || order_dropped || drafts_dropped
+                // The writer can commit a version after the live strategy was displayed.
+                || (this.right_tab == super::right_tab::RightTab::Params
+                    && !this.versions.inflight
+                    && this.versions.key.is_some()
+                    && this.versions.db_gen != moon_core::strat_db::generation()
+                    && this.versions.key == logic::selected_key(this)
+                    && this.sel.len() <= 1)
+            {
                 // The arm above already repainted. This one covers the cases it does not reach:
                 // a core the preset HIDES connecting or leaving moves the marker's counts while
                 // `strategies_sig` — which folds only over cores the scope already shows — does
@@ -489,13 +497,16 @@ impl StrategiesView {
         })
         .detach();
 
-        // Report commits and valuation-mode changes wake only this dedicated channel, never the
-        // backend observer above. The distribution tab's profits and trades are report reads, so
-        // without this they would wait for an unrelated repaint to notice a new trade. Repaint
-        // only while that tab is open: nothing else in this window reads the reports.
+        // A trade can close after its version has been superseded. Only the expanded
+        // versions pane and the distribution tab need these figures.
         let report_revision = backend.read(cx).report_revision.clone();
         cx.observe(&report_revision, |this, _revision, cx| {
-            if this.right_tab == super::right_tab::RightTab::Distribution {
+            use super::right_tab::RightTab;
+            if this.right_tab == RightTab::Distribution
+                || (this.right_tab == RightTab::Params
+                    && !this.versions.collapsed
+                    && this.versions.key.is_some())
+            {
                 cx.notify();
             }
         })

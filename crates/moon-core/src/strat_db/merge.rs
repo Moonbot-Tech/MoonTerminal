@@ -611,16 +611,6 @@ pub(super) fn merge_chain(
             ])?;
         }
     }
-    // The per-version statistics cache is keyed by `valid_from`, which may just have moved.
-    match tx.execute(
-        "DELETE FROM version_stats WHERE core_uid=?1 AND strategy_id=?2",
-        params![core_uid, strategy_id],
-    ) {
-        Ok(_) => {}
-        Err(rusqlite::Error::SqliteFailure(_, Some(ref message)))
-            if message.contains("no such table") => {}
-        Err(error) => return Err(error.into()),
-    }
     let mut new_mirror = None;
     if let Some(head) = new_head {
         let content_hash = rows

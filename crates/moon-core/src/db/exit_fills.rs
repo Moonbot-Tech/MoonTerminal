@@ -12,7 +12,7 @@ use rusqlite::{
     params_from_iter,
 };
 
-use super::{FailCode, ReadFail, ReadResult, read_fail};
+use super::{ReadFail, ReadResult, read_fail};
 use crate::config::paths;
 
 const SCHEMA_VERSION: i64 = 1;
@@ -287,6 +287,53 @@ fn mark_gap(conn: &Connection, key: OrderKey) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// A restarted core can assign another order id to the same open position.
+/// Only an empty old link is replaceable. The first new fill already includes earlier sales.
+fn link_order(conn: &Connection, key: OrderKey, report_uid: i64) -> rusqlite::Result<()> {
+    let link = || {
+        let changed = conn
+            .prepare_cached(
+                "UPDATE exit_fill_orders SET report_uid=?4
+                 WHERE core_uid=?1 AND order_uid=?2 AND opened_ms=?3
+                 AND (report_uid IS NULL OR report_uid=?4)",
+            )?
+            .execute(params![
+                key.core_uid as i64,
+                key.order_uid as i64,
+                key.opened_ms,
+                report_uid
+            ])?;
+        if changed == 1 {
+            Ok(())
+        } else {
+            Err(rusqlite::Error::QueryReturnedNoRows)
+        }
+    };
+    // No extra query or explicit transaction on the ordinary path.
+    match link() {
+        Err(rusqlite::Error::SqliteFailure(code, _))
+            if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE => {}
+        result => return result,
+    }
+    let tx = conn.unchecked_transaction()?;
+    let released = tx.execute(
+        "DELETE FROM exit_fill_orders AS o
+         WHERE o.core_uid=?1 AND o.report_uid=?2 AND o.gapped=0
+         AND NOT EXISTS (SELECT 1 FROM exit_fills f WHERE f.core_uid=o.core_uid
+             AND f.order_uid=o.order_uid AND f.opened_ms=o.opened_ms)",
+        params![key.core_uid as i64, report_uid],
+    )?;
+    if released == 1 {
+        link()?;
+    } else {
+        log::warn!(
+            "exit fills: retaining earlier sales for core {} report {report_uid}",
+            key.core_uid
+        );
+    }
+    tx.commit()
+}
+
 /// Publish only after SQLite has committed. A second queued attempt for the same report
 /// is harmless, while a missing or differently linked parent cannot acknowledge the match.
 fn apply(conn: &Connection, event: &FillEvent) -> rusqlite::Result<()> {
@@ -330,21 +377,7 @@ fn apply(conn: &Connection, event: &FillEvent) -> rusqlite::Result<()> {
             if committed.load(Ordering::Acquire) {
                 return Ok(());
             }
-            let changed = conn
-                .prepare_cached(
-                    "UPDATE exit_fill_orders SET report_uid=?4
-                 WHERE core_uid=?1 AND order_uid=?2 AND opened_ms=?3
-                 AND (report_uid IS NULL OR report_uid=?4)",
-                )?
-                .execute(params![
-                    key.core_uid as i64,
-                    key.order_uid as i64,
-                    key.opened_ms,
-                    report_uid
-                ])?;
-            if changed != 1 {
-                return Err(rusqlite::Error::QueryReturnedNoRows);
-            }
+            link_order(conn, *key, *report_uid)?;
             committed.store(true, Ordering::Release);
         }
         FillEvent::ForgetCore { core_uid, .. } => {
@@ -696,22 +729,7 @@ fn read_archive<T: Default>(
         check_version(&tx)?;
         query(&tx)
     };
-    read().map_err(|error| {
-        let code = match &error {
-            rusqlite::Error::SqliteFailure(e, _) => FailCode::Sqlite {
-                primary: e.extended_code & 0xff,
-                extended: e.extended_code,
-            },
-            _ => FailCode::None,
-        };
-        ReadFail::failed(
-            read_fail::classify(&error),
-            error.to_string(),
-            path,
-            CTX,
-            code,
-        )
-    })
+    read().map_err(|error| read_fail::read_fail_at(CTX, path, error))
 }
 
 /// Resolve only requested reports, keeping each query below SQLite's variable limit.

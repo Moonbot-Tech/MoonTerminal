@@ -29,6 +29,7 @@ fn layout_page(layout: ReportLayout) -> Page {
         counted_orders: 2,
         ..Default::default()
     };
+    total.traded_volume.eligible_orders = 2;
     total.traded_volume.usdt = Some(1234.4);
     total.valuation = Some(ValuationCoverage {
         eligible_orders: 2,
@@ -678,6 +679,10 @@ fn full_total_is_the_tables_last_row_under_column_titles() {
     let _locale = crate::test_locale::force("en");
     let total = QuoteBreakdown {
         orders: 12,
+        traded_volume: moon_core::db::TradedVolume {
+            eligible_orders: 9,
+            ..Default::default()
+        },
         valuation: Some(ValuationCoverage {
             eligible_orders: 12,
             valued_orders: 12,
@@ -743,11 +748,7 @@ fn full_total_is_the_tables_last_row_under_column_titles() {
                 "<tr><th align=\"left\">{title}</th><th align=\"right\">Profit / loss</th><th align=\"right\">Trades</th></tr>"
             )), "{table}");
             let footer = &table[table.rfind("<tr>").unwrap()..];
-            let (profit, trades) = if empty {
-                ("0.00$", 0)
-            } else {
-                ("+123.45$", 12)
-            };
+            let (profit, trades) = if empty { ("0.00$", 0) } else { ("+123.45$", 9) };
             assert_eq!(
                 footer,
                 format!(
@@ -1825,8 +1826,7 @@ fn mini_app_newest_trades_do_not_read_the_whole_history() {
     }
 }
 
-/// Asking whether any row lies past the end of the period must not cost a read of every trade the
-/// replica holds, and least of all when there is none.
+/// A day report should only traverse that day.
 #[test]
 fn mini_app_report_of_a_day_does_not_read_the_whole_history() {
     use std::sync::atomic::Ordering;
@@ -1853,13 +1853,11 @@ fn mini_app_report_of_a_day_does_not_read_the_whole_history() {
         &Default::default(),
         Default::default(),
         super::TelegramReportAccess::Owner,
-        true,
         |rows| rows.sort_by_key(|(id, _)| *id),
         &mut crate::mini_app::read_clock::ReadClock::start("test"),
     )
     .unwrap();
     assert!(report.total.orders > 0);
-    assert_eq!(report.rows_after_to, Some(false));
     let steps = work.load(Ordering::Relaxed);
     assert!(
         steps <= 1_000,
@@ -1902,7 +1900,6 @@ fn mini_app_names_a_renamed_core_by_its_configured_name() {
         &names,
         Default::default(),
         super::TelegramReportAccess::Owner,
-        false,
         |rows| rows.sort_by_key(|(id, _)| *id),
         &mut crate::mini_app::read_clock::ReadClock::start("test"),
     )
@@ -2054,41 +2051,33 @@ fn mini_app_trades_carry_millisecond_fills() {
     );
 }
 
-/// A window ending now learns whether any closed row lies past its end, on the production query.
+/// A close a few seconds ahead belongs to today's total. Tomorrow's does not.
 #[test]
-fn a_window_ending_now_learns_whether_rows_lie_past_its_end() {
+fn mini_report_includes_the_whole_last_civil_day() {
     let conn = rusqlite::Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE TABLE orders_rep (core_uid INTEGER, core_name TEXT, id INTEGER, newrecid INTEGER, coin TEXT, closedate INTEGER, buydate INTEGER, profitbtc REAL, spentbtc REAL, basecurrency INTEGER, emulator INTEGER);
-        INSERT INTO orders_rep VALUES (1,'a',1,1,'BTC',150,120,7,100,0,0),(1,'a',2,2,'ETH',160,120,1,100,0,0),(2,'b',3,3,'SOL',170,120,2,100,0,0);").unwrap();
+        INSERT INTO orders_rep VALUES (1,'a',1,1,'BTC',150,120,7,100,0,0),(1,'a',2,2,'ETH',160,120,1,100,0,0),(2,'b',3,3,'SOL',86400,120,2,100,0,0);").unwrap();
     let names = moon_core::db::CoreNames::default();
-    let read = |to, ends_now| {
-        super::read_mini_report_on(
-            &conn,
-            100,
-            to,
-            &TimeZone::UTC,
-            &names,
-            Default::default(),
-            super::TelegramReportAccess::Owner,
-            ends_now,
-            |rows| rows.sort_by_key(|(id, _)| *id),
-            &mut crate::mini_app::read_clock::ReadClock::start("test"),
-        )
-        .unwrap()
-        .rows_after_to
-    };
+    let through = super::mini_report_end(155, &TimeZone::UTC).unwrap();
+    assert_eq!(through, 86_399);
     assert_eq!(
-        read(160, true),
-        Some(true),
-        "the row closed at 170 lies past 160"
+        super::mini_report_end(through, &TimeZone::UTC),
+        Some(through)
     );
-    assert_eq!(
-        read(170, true),
-        Some(false),
-        "the edge itself is inside the window"
-    );
-    assert_eq!(read(200, true), Some(false));
-    assert_eq!(read(160, false), None, "a fixed window does not ask");
+    let report = super::read_mini_report_on(
+        &conn,
+        100,
+        through,
+        &TimeZone::UTC,
+        &names,
+        Default::default(),
+        super::TelegramReportAccess::Owner,
+        |rows| rows.sort_by_key(|(id, _)| *id),
+        &mut crate::mini_app::read_clock::ReadClock::start("test"),
+    )
+    .unwrap();
+    assert_eq!(report.total.orders, 2);
+    assert_eq!(report.days[0].1.orders, 2);
 }
 
 /// Notification reads page past the Mini App cap, keep equal close times, and map the entry

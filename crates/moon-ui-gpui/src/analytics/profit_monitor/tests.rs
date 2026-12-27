@@ -2067,6 +2067,10 @@ fn only_a_core_that_traded_counts_as_an_arrival() {
     // quietly reappearing — the arrival a user is most likely waiting for.
     let (_, arrived) = super::arrivals(Some(&after), &summary().cores);
     assert_eq!(arrived, vec![2]);
+    let mut funding = summary().cores;
+    funding[1].trades = 0;
+    funding[1].last_close = 0;
+    assert!(super::arrivals(Some(&after), &funding).1.is_empty());
 }
 
 /// `profit_monitor/settings.rs:MonitorPrefs::restore` must treat an unset key as its default and a

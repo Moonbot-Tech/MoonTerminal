@@ -1,10 +1,9 @@
 //! Crash-resilient replacement of a confirmed-damaged reports replica.
 //!
-//! Recovery is copy-first: the main SQLite file and its WAL/SHM sidecars are copied into a
-//! staging directory, SHA-256 verified, described by versioned metadata, and published with one
-//! directory rename. Only that published snapshot authorizes atomically retiring the live sources
-//! into its `originals/` subdirectory. No damaged source is deleted. A completion marker lets the
-//! next process distinguish a finished recovery from a crash during finalization.
+//! Only a published manifest authorizes the main file and its WAL/SHM sidecars to move into
+//! that snapshot's originals/ directory. No second copy of the database has to fit on disk.
+//! An interrupted move resumes before SQLite can open a fresh replica with stale sidecars.
+//! Older snapshots carried a separate copy. Their hashes still protect files changed by hand.
 //!
 //! A full check that could not run is never a pass, so it moves nothing by itself. It parks the
 //! writer instead, and the user may set the unchecked set aside through the same snapshot path
@@ -123,8 +122,7 @@ const FRESH_REPLICA_CAUSE: &str = "The full integrity check could not run, and t
 
 /// How often a surface showing the running set-aside asks whether it has finished.
 ///
-/// The copy of a replica of several gigabytes takes minutes, and every answer repaints the
-/// window that asked, so this is slower than the integrity poll's first interval.
+/// Waiting for outstanding readers may take longer than the integrity poll's first interval.
 const FRESH_POLL_HINT: Duration = Duration::from_secs(2);
 
 /// Lifecycle of the user's fresh-replica action, one per process.
@@ -300,11 +298,11 @@ struct RecoveryMetadata {
     cause: String,
     /// SQLite diagnostics returned by the integrity check.
     diagnostics: Vec<String>,
-    /// Expected state and fingerprint of every main/WAL/SHM path.
+    /// Expected state of each main/WAL/SHM path.
     files: Vec<SnapshotFile>,
 }
 
-/// Fingerprint of one member of the reports-replica file set.
+/// Description of one member of the reports-replica file set.
 #[derive(Debug, Deserialize, Serialize)]
 struct SnapshotFile {
     /// Base file name, never a path.
@@ -313,7 +311,7 @@ struct SnapshotFile {
     present: bool,
     /// Exact source length, or zero for an absent member.
     size_bytes: u64,
-    /// Lowercase SHA-256, or an empty string for an absent member.
+    /// Legacy snapshots store the hash of their extra copy. Empty for rename-only recovery.
     sha256: String,
 }
 
@@ -395,7 +393,7 @@ pub(super) fn writer_stopped() {
 /// Set the current replica aside and start a fresh one, off the calling thread.
 ///
 /// The way out of a check that could not run, offered only while [`fresh_replica_offered`]. The
-/// main/WAL/SHM files are copied, verified and moved into a recovery snapshot exactly as for
+/// main/WAL/SHM files move to the recovery folder exactly as for
 /// confirmed damage; the parked writer then opens a new replica and every core's catch-up,
 /// which waited for it, is declared from the start. A check that could not run is still not a
 /// pass: nothing is written to the unchecked files.
@@ -483,8 +481,8 @@ fn run_fresh_replica() {
             // Reads reopen only over a complete live set; a half-moved one stays closed.
             READ_ACCESS_ENABLED.store(in_place, Ordering::Release);
             let detail = format!(
-                "the replica could not be set aside and its published copy could not be \
-                 withdrawn; the next start finishes the move: {error:#}"
+                "the replica could not be set aside and its recovery manifest could not be \
+                 withdrawn; the next start will inspect the file set: {error:#}"
             );
             log::error!("reports: {detail}");
             let _ = FRESH_NOTICE.set(RecoveryNotice::Failed { detail });
@@ -570,12 +568,11 @@ fn offer_fresh_replica(anchor: &Mutex<Option<Connection>>) -> bool {
 enum SetAside {
     /// Every member is in the finalized snapshot and the live paths are free.
     Done(PathBuf),
-    /// Nothing moved, or everything that moved was put back and its copy withdrawn: the live set
+    /// Nothing moved, or everything that moved was put back and its manifest withdrawn: the live set
     /// is as it was and no later start touches it.
     Untouched(anyhow::Error),
-    /// The published snapshot stays, unfinalized, so the next start's [`resume_pending`] finishes
-    /// what the user asked for; no retry may publish a second one. Either a member could not be
-    /// put back (`in_place` false) or every member is back but the copy could not be withdrawn.
+    /// The next start must resolve the pending manifest before another can be published.
+    /// A member could not be put back (`in_place` false) or the manifest could not be withdrawn.
     Stuck {
         /// Why the move stopped.
         error: anyhow::Error,
@@ -584,12 +581,7 @@ enum SetAside {
     },
 }
 
-/// Copy, verify and move an unchecked file set aside the way confirmed damage is, or put it back.
-///
-/// The usual reason the check could not run is that something holds the file, so the move is
-/// expected to fail now and then. A failed copy never touched the sources; a failed retirement
-/// is rolled back, and the published copy is withdrawn so that no later start completes a move
-/// the user saw fail. A copy that cannot be withdrawn makes the outcome stuck, not untouched.
+/// Retire the unchecked files, rolling back if any move fails.
 ///
 /// Args:
 ///     files: Current main/WAL/SHM paths.
@@ -600,18 +592,29 @@ enum SetAside {
 /// Returns:
 ///     Where the files are now.
 fn set_aside(files: &[PathBuf; 3], recovery_root: &Path, now_ms: i64, reason: String) -> SetAside {
-    let snapshot = match stage_and_publish(
+    retire(
         files,
         recovery_root,
         now_ms,
         FRESH_REPLICA_CAUSE,
         vec![reason],
-    ) {
+    )
+}
+
+/// Both manual and automatic replacement must roll back a failed move.
+fn retire(
+    files: &[PathBuf; 3],
+    recovery_root: &Path,
+    now_ms: i64,
+    cause: &str,
+    diagnostics: Vec<String>,
+) -> SetAside {
+    let snapshot = match stage_and_publish(files, recovery_root, now_ms, cause, diagnostics) {
         Ok(snapshot) => snapshot,
         Err(error) => return SetAside::Untouched(error),
     };
-    let error = match finalize_snapshot(files, &snapshot, now_ms) {
-        Ok(()) => return SetAside::Done(snapshot),
+    let error = match finalize_snapshot(files, &snapshot, now_ms, false) {
+        Ok(_) => return SetAside::Done(snapshot),
         Err(error) => error,
     };
     match restore_unfinalized(files, &snapshot) {
@@ -629,9 +632,7 @@ fn set_aside(files: &[PathBuf; 3], recovery_root: &Path, now_ms: i64, reason: St
 
 /// Put retired members back at their live paths and withdraw the published snapshot.
 ///
-/// Withdrawing renames the snapshot back to a staging name before anything is removed: an
-/// unpublished directory is one [`cleanup_abandoned_staging`] clears, never one
-/// [`resume_pending`] would finish by retiring the live files again.
+/// Withdrawing renames the manifest back to staging before any cleanup.
 ///
 /// Args:
 ///     files: Canonical main/WAL/SHM paths.
@@ -639,12 +640,15 @@ fn set_aside(files: &[PathBuf; 3], recovery_root: &Path, now_ms: i64, reason: St
 ///
 /// Returns:
 ///     Whether the snapshot was withdrawn, once every retired member is back at its live path.
-///     `false` leaves it published: the next start would finish the move, so the caller must
-///     not offer a retry that publishes a second one. A withdrawn copy whose removal failed is
-///     only logged — as staging, nothing will ever act on it.
+///     A failed withdrawal leaves a pending manifest. Do not create a second one.
 fn restore_unfinalized(files: &[PathBuf; 3], snapshot: &Path) -> anyhow::Result<bool> {
     let originals = paths::report_recovery_originals_dir(snapshot);
-    for source in files {
+    anyhow::ensure!(
+        std::fs::symlink_metadata(&originals)?.is_dir(),
+        "invalid recovery originals directory"
+    );
+    // Restore the main file last so an interrupted rollback cannot expose a split set.
+    for source in files.iter().rev() {
         let Some(name) = source.file_name() else {
             anyhow::bail!("report source has no file name: {}", source.display());
         };
@@ -673,7 +677,7 @@ fn restore_unfinalized(files: &[PathBuf; 3], snapshot: &Path) -> anyhow::Result<
     ));
     if let Err(error) = std::fs::rename(snapshot, &withdrawn) {
         log::error!(
-            "reports: the files are back in place, but the recovery copy {} could not be \
+            "reports: the files are back in place, but the recovery manifest {} could not be \
              withdrawn: {error}",
             snapshot.display()
         );
@@ -685,7 +689,7 @@ fn restore_unfinalized(files: &[PathBuf; 3], snapshot: &Path) -> anyhow::Result<
     };
     if let Err(error) = cleared {
         log::error!(
-            "reports: the files are back in place, but the unused recovery copy was not removed: \
+            "reports: the files are back in place, but the unused recovery manifest was not removed: \
              {error:#}"
         );
     }
@@ -842,6 +846,11 @@ fn startup_read_anchor(path: &Path) -> anyhow::Result<Option<Connection>> {
 /// Returns:
 ///     A private writer permit after the cheap gate, or `None` on a fail-closed decision.
 pub fn prepare() -> Option<ReportWritePermit> {
+    prepare_with_lease(|| {})
+}
+
+/// Run the station's UID history check after exclusion and before any replica replacement.
+pub fn prepare_with_lease(before_recovery: impl FnOnce()) -> Option<ReportWritePermit> {
     let lease = match acquire_lease(&paths::reports_recovery_lease_path()) {
         Ok(lease) => lease,
         Err(error) => {
@@ -860,8 +869,10 @@ pub fn prepare() -> Option<ReportWritePermit> {
         return None;
     }
 
+    before_recovery();
     let files = paths::reports_db_files();
     let recovery_root = paths::damaged_reports_dir();
+    integrity::begin_check();
     let decision = prepare_at(&files, &recovery_root, now_unix_ms_i64());
     match decision {
         Decision::Ready => {
@@ -998,7 +1009,6 @@ fn finish_background(decision: Decision, verdict: Integrity) -> bool {
         }
         Decision::Recovered(snapshot_dir) => {
             integrity::clear_after_recovery();
-            integrity::publish(Integrity::NotPresent);
             ACCESS_ENABLED.store(true, Ordering::Release);
             READ_ACCESS_ENABLED.store(true, Ordering::Release);
             log::warn!(
@@ -1075,8 +1085,7 @@ fn prepare_at(files: &[PathBuf; 3], recovery_root: &Path, now_ms: i64) -> Decisi
         Err(error) => return Decision::Failed(format!("{error:#}")),
     }
 
-    let verdict = integrity::active_damage().unwrap_or_else(|| integrity::quick(&files[0]));
-    decide_integrity(files, recovery_root, now_ms, verdict)
+    decide_integrity(files, recovery_root, now_ms, integrity::quick(&files[0]))
 }
 
 /// Remove only recognized files from unpublished staging left by a crashed recovery.
@@ -1194,9 +1203,17 @@ fn decide_integrity(
                 ),
                 snapshot_dir: Some(snapshot),
             },
-            Ok(None) => match create_snapshot(files, recovery_root, now_ms, diagnostics) {
-                Ok(snapshot) => Decision::Recovered(snapshot),
-                Err(error) => Decision::Failed(format!("{error:#}")),
+            Ok(None) => match retire(
+                files,
+                recovery_root,
+                now_ms,
+                "SQLite reported database corruption. Storage errors, interrupted writes, or file synchronization software can be involved.",
+                diagnostics,
+            ) {
+                SetAside::Done(snapshot) => Decision::Recovered(snapshot),
+                SetAside::Untouched(error) | SetAside::Stuck { error, .. } => {
+                    Decision::Failed(format!("{error:#}"))
+                }
             },
             Err(error) => Decision::Failed(format!("{error:#}")),
         },
@@ -1227,9 +1244,9 @@ fn resume_pending(
     let Some(snapshot) = pending.into_iter().next() else {
         return Ok(None);
     };
-    finalize_snapshot(files, &snapshot, now_ms)
+    let finished = finalize_snapshot(files, &snapshot, now_ms, true)
         .with_context(|| format!("resume recovery {}", snapshot.display()))?;
-    Ok(Some(snapshot))
+    Ok(finished.then_some(snapshot))
 }
 
 /// List published snapshots that lack the finalization marker.
@@ -1331,49 +1348,8 @@ fn recent_snapshot(recovery_root: &Path, now_ms: i64) -> anyhow::Result<Option<P
     Ok(newest.map(|(_, path)| path))
 }
 
-/// Copy, verify, publish, and finalize one confirmed-damaged file set.
-///
-/// Args:
-///     files: Current main/WAL/SHM paths.
-///     recovery_root: Directory for published snapshots.
-///     now_ms: Recovery timestamp.
-///     diagnostics: SQLite integrity diagnostics.
-///
-/// Returns:
-///     Published and finalized snapshot directory.
-fn create_snapshot(
-    files: &[PathBuf; 3],
-    recovery_root: &Path,
-    now_ms: i64,
-    diagnostics: Vec<String>,
-) -> anyhow::Result<PathBuf> {
-    let snapshot = stage_and_publish(
-        files,
-        recovery_root,
-        now_ms,
-        "SQLite reported database corruption. Storage errors, interrupted writes, or file \
-         synchronization software can be involved.",
-        diagnostics,
-    )?;
-    finalize_snapshot(files, &snapshot, now_ms)
-        .with_context(|| format!("finalize published snapshot {}", snapshot.display()))?;
-    Ok(snapshot)
-}
-
-/// Copy and verify one file set into staging, describe it, and publish it with one rename.
-///
-/// The sources are only read: until [`finalize_snapshot`] retires them, a failure anywhere here
-/// leaves the live set exactly as it was and removes the staging it built.
-///
-/// Args:
-///     files: Current main/WAL/SHM paths.
-///     recovery_root: Directory for published snapshots.
-///     now_ms: Recovery timestamp.
-///     cause: Generic explanation recorded in the metadata.
-///     diagnostics: What the integrity check reported.
-///
-/// Returns:
-///     Published, not yet finalized snapshot directory.
+/// Publish metadata before touching the live set. A crash while writing the manifest
+/// leaves only disposable staging, never a pending recovery without instructions.
 fn stage_and_publish(
     files: &[PathBuf; 3],
     recovery_root: &Path,
@@ -1404,96 +1380,36 @@ fn stage_and_publish(
         )
     })?;
 
-    let assembled = (|| -> anyhow::Result<RecoveryMetadata> {
-        let mut snapshots = Vec::with_capacity(files.len());
-        for source in files {
-            snapshots.push(copy_and_verify(source, &staging)?);
-        }
-        let metadata = RecoveryMetadata {
-            schema_version: METADATA_SCHEMA,
-            created_unix_ms: now_ms,
-            cause: cause.to_string(),
-            diagnostics,
-            files: snapshots,
-        };
-        write_metadata(&staging, &metadata)?;
-        Ok(metadata)
-    })();
-    if let Err(error) = assembled {
-        let _ = std::fs::remove_dir_all(&staging);
-        return Err(error);
-    }
-
-    match publish_snapshot(&staging, recovery_root, now_ms) {
-        Ok(snapshot) => Ok(snapshot),
-        Err(error) => {
-            let _ = std::fs::remove_dir_all(&staging);
-            Err(error)
-        }
-    }
+    let metadata = RecoveryMetadata {
+        schema_version: METADATA_SCHEMA,
+        created_unix_ms: now_ms,
+        cause: cause.to_string(),
+        diagnostics,
+        files: files
+            .iter()
+            .map(|source| describe_file(source))
+            .collect::<anyhow::Result<_>>()?,
+    };
+    write_metadata(&staging, &metadata)?;
+    publish_snapshot(&staging, recovery_root, now_ms)
 }
 
-/// Copy one source member and prove that the copy has identical length and SHA-256.
-///
-/// Args:
-///     source: Main, WAL, or SHM source path.
-///     staging: Unpublished snapshot directory.
-///
-/// Returns:
-///     Serializable source/copy fingerprint, including an explicit absent state.
-fn copy_and_verify(source: &Path, staging: &Path) -> anyhow::Result<SnapshotFile> {
+/// No SQLite open, checkpoint, data copy or rehash on the normal recovery path.
+fn describe_file(source: &Path) -> anyhow::Result<SnapshotFile> {
     let name = source
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or_else(|| {
-            anyhow::anyhow!("report source has no UTF-8 file name: {}", source.display())
-        })?
-        .to_string();
-    let source_metadata = match std::fs::symlink_metadata(source) {
-        Ok(metadata) if metadata.is_file() => metadata,
-        Ok(_) => anyhow::bail!("report source is not a file: {}", source.display()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(SnapshotFile {
-                name,
-                present: false,
-                size_bytes: 0,
-                sha256: String::new(),
-            });
-        }
-        Err(error) => {
-            return Err(anyhow::Error::from(error)
-                .context(format!("read report source {}", source.display())));
-        }
-    };
-    let destination = staging.join(&name);
-    let copied = std::fs::copy(source, &destination).with_context(|| {
-        format!(
-            "copy report source {} to {}",
-            source.display(),
-            destination.display()
-        )
-    })?;
-    std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&destination)?
-        .sync_all()?;
-    let source_hash = sha256_file(source)?;
-    let destination_hash = sha256_file(&destination)?;
-    if copied != source_metadata.len()
-        || source_metadata.len() != destination_hash.0
-        || source_hash != destination_hash
-    {
-        anyhow::bail!(
-            "report source changed while it was copied: {}",
-            source.display()
-        );
-    }
+        .context("missing report filename")?;
+    let present = regular_file_state(source)?;
     Ok(SnapshotFile {
-        name,
-        present: true,
-        size_bytes: source_hash.0,
-        sha256: source_hash.1,
+        name: name.to_owned(),
+        present,
+        size_bytes: if present {
+            std::fs::metadata(source)?.len()
+        } else {
+            0
+        },
+        sha256: String::new(),
     })
 }
 
@@ -1501,14 +1417,14 @@ fn copy_and_verify(source: &Path, staging: &Path) -> anyhow::Result<SnapshotFile
 ///
 /// Args:
 ///     snapshot: Staging snapshot directory.
-///     metadata: Complete file fingerprints and diagnostics.
+///     metadata: Expected file set and diagnostics.
 ///
 /// Returns:
 ///     Success after metadata bytes and their file handle are flushed.
 fn write_metadata(snapshot: &Path, metadata: &RecoveryMetadata) -> anyhow::Result<()> {
     let path = paths::report_recovery_metadata_path(snapshot);
     let bytes = serde_json::to_vec_pretty(metadata)?;
-    let mut file = std::fs::File::create(&path)
+    let mut file = std::fs::File::create_new(&path)
         .with_context(|| format!("create recovery metadata {}", path.display()))?;
     file.write_all(&bytes)?;
     file.write_all(b"\n")?;
@@ -1549,94 +1465,90 @@ fn publish_snapshot(staging: &Path, recovery_root: &Path, now_ms: i64) -> anyhow
     }
 }
 
-/// Atomically retire current sources into a published snapshot and mark it complete.
-///
-/// Args:
-///     files: Current main/WAL/SHM paths.
-///     snapshot: Published snapshot authorizing source retirement.
-///     finalized_ms: UTC Unix timestamp recorded when retirement completes.
-///
-/// Returns:
-///     Success after every expected source is retired and both copies verify.
+/// Check the entire set before moving a file. On restart, a manifest with nothing
+/// retired and the main file still in place authorizes no move: check the live DB anew.
 fn finalize_snapshot(
     files: &[PathBuf; 3],
     snapshot: &Path,
     finalized_ms: i64,
-) -> anyhow::Result<()> {
+    resuming: bool,
+) -> anyhow::Result<bool> {
     let metadata = read_metadata(snapshot)?;
     validate_metadata_files(files, &metadata)?;
-    validate_snapshot_files(snapshot, &metadata)?;
     let originals = paths::report_recovery_originals_dir(snapshot);
-    let originals_metadata = std::fs::symlink_metadata(&originals)
-        .with_context(|| format!("inspect recovery originals {}", originals.display()))?;
-    if !originals_metadata.is_dir() {
-        anyhow::bail!(
-            "recovery originals path is not a directory: {}",
-            originals.display()
-        );
-    }
-
+    anyhow::ensure!(
+        std::fs::symlink_metadata(&originals)?.is_dir(),
+        "invalid recovery originals directory"
+    );
+    let main_present = regular_file_state(&files[0])?;
+    let mut moves = Vec::new();
     for (source, expected) in files.iter().zip(&metadata.files) {
         let retired = originals.join(&expected.name);
-        let live_state = regular_file_state(source)?;
-        let retired_state = regular_file_state(&retired)?;
-        if !expected.present {
-            if live_state || retired_state {
-                anyhow::bail!(
-                    "unexpected report file appeared during recovery: {}",
-                    source.display()
-                );
+        let live = regular_file_state(source)?;
+        let moved = regular_file_state(&retired)?;
+        anyhow::ensure!(
+            !(moved && (live || main_present)),
+            "live file set conflicts with a retired member: {}",
+            source.display()
+        );
+        let copy = snapshot.join(&expected.name);
+        let legacy = !expected.sha256.is_empty();
+        anyhow::ensure!(
+            regular_file_state(&copy)? == legacy,
+            "unexpected or missing recovery copy: {}",
+            copy.display()
+        );
+        if legacy {
+            // An old copy may be the last one. Never withdraw it for a different live file.
+            verify_legacy_file(&copy, expected)?;
+            if live || moved {
+                verify_legacy_file(if live { source } else { &retired }, expected)?;
             }
-            continue;
-        }
-        if live_state && retired_state {
-            anyhow::bail!(
-                "report source exists at both live and retired paths: {}",
-                source.display()
+        } else if resuming && !main_present && (live || moved) {
+            let member = if live { source } else { &retired };
+            anyhow::ensure!(
+                std::fs::metadata(member)?.len() == expected.size_bytes,
+                "report file changed size during recovery: {}",
+                member.display()
             );
         }
-        if live_state {
-            std::fs::rename(source, &retired).with_context(|| {
-                format!(
-                    "retire report source {} into {}",
-                    source.display(),
-                    retired.display()
-                )
-            })?;
-        } else if !retired_state {
-            anyhow::bail!(
-                "report source is missing from both live and retired paths: {}",
-                source.display()
-            );
-        }
-        let current = sha256_file(&retired)?;
-        if current.0 != expected.size_bytes || current.1 != expected.sha256 {
-            anyhow::bail!(
-                "retired report source no longer matches published snapshot: {}",
-                retired.display()
-            );
+        anyhow::ensure!(
+            expected.present == (live || moved || (legacy && !main_present)),
+            "unexpected report file set at {}",
+            source.display()
+        );
+        if live {
+            moves.push((source, retired));
         }
     }
-    validate_snapshot_files(snapshot, &metadata)?;
+    if resuming && main_present {
+        anyhow::ensure!(
+            restore_unfinalized(files, snapshot)?,
+            "could not withdraw unused recovery"
+        );
+        return Ok(false);
+    }
+    for (source, retired) in moves {
+        std::fs::rename(source, &retired).with_context(|| {
+            format!(
+                "retire report source {} into {}",
+                source.display(),
+                retired.display()
+            )
+        })?;
+    }
     for source in files {
-        if regular_file_state(source)? {
-            anyhow::bail!(
-                "report source reappeared at its live path during recovery: {}",
-                source.display()
-            );
-        }
+        anyhow::ensure!(
+            !regular_file_state(source)?,
+            "report source reappeared at {}",
+            source.display()
+        );
     }
     write_finalized_marker(snapshot, finalized_ms)?;
-    Ok(())
+    Ok(true)
 }
 
-/// Return whether a path is a regular non-symlink file, rejecting every other existing type.
-///
-/// Args:
-///     path: Candidate live, retired, or snapshot path.
-///
-/// Returns:
-///     `true` for a regular file, `false` only when the path is absent.
+/// A link or a directory must never be moved as a database.
 fn regular_file_state(path: &Path) -> anyhow::Result<bool> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => Ok(true),
@@ -1646,40 +1558,13 @@ fn regular_file_state(path: &Path) -> anyhow::Result<bool> {
     }
 }
 
-/// Prove that published files still match the fingerprints authorizing source retirement.
-///
-/// Args:
-///     snapshot: Published snapshot directory.
-///     metadata: Parsed and schema-validated snapshot metadata.
-///
-/// Returns:
-///     Success when each present copy matches and each absent member remains absent.
-fn validate_snapshot_files(snapshot: &Path, metadata: &RecoveryMetadata) -> anyhow::Result<()> {
-    for expected in &metadata.files {
-        let copy = snapshot.join(&expected.name);
-        match std::fs::symlink_metadata(&copy) {
-            Ok(_current) if !expected.present => {
-                anyhow::bail!("unexpected file in recovery snapshot: {}", copy.display())
-            }
-            Ok(current) if !current.is_file() => {
-                anyhow::bail!("recovery snapshot member is not a file: {}", copy.display())
-            }
-            Ok(_) => {
-                let actual = sha256_file(&copy)?;
-                if actual.0 != expected.size_bytes || actual.1 != expected.sha256 {
-                    anyhow::bail!(
-                        "recovery snapshot member failed verification: {}",
-                        copy.display()
-                    );
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !expected.present => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                anyhow::bail!("recovery snapshot member is missing: {}", copy.display())
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
+fn verify_legacy_file(path: &Path, expected: &SnapshotFile) -> anyhow::Result<()> {
+    let (size, hash) = sha256_file(path)?;
+    anyhow::ensure!(
+        size == expected.size_bytes && hash == expected.sha256,
+        "report file no longer matches the published copy: {}",
+        path.display()
+    );
     Ok(())
 }
 
@@ -1692,6 +1577,11 @@ fn validate_snapshot_files(snapshot: &Path, metadata: &RecoveryMetadata) -> anyh
 ///     Parsed metadata with the supported schema version.
 fn read_metadata(snapshot: &Path) -> anyhow::Result<RecoveryMetadata> {
     let path = paths::report_recovery_metadata_path(snapshot);
+    anyhow::ensure!(
+        regular_file_state(&path)?,
+        "missing recovery metadata: {}",
+        path.display()
+    );
     let bytes = std::fs::read(&path)
         .with_context(|| format!("read recovery metadata {}", path.display()))?;
     let metadata: RecoveryMetadata = serde_json::from_slice(&bytes)

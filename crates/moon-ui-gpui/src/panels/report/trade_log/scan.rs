@@ -77,7 +77,6 @@ pub(crate) fn trade_log_request(
         task_id,
         labels,
         dates: log_dates(start, end, MAX_DAYS),
-        workspace: None,
     }
 }
 

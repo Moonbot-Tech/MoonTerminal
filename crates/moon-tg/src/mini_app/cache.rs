@@ -13,7 +13,6 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use moon_core::config::telegram_access::TelegramReportAccess;
 use moon_core::db::CoreNames;
@@ -26,7 +25,7 @@ use moon_core::venue::CoreVenue;
 #[cfg(doc)]
 use crate::TgHost;
 use crate::host::ReportRevision;
-use crate::report::{MiniReport, MiniTrade};
+use crate::report::MiniTrade;
 
 /// How long a finished read answers the same chat without its inputs being compared.
 pub(super) const REPORT_CACHE_TTL: Duration = Duration::from_secs(15);
@@ -60,61 +59,10 @@ pub(super) fn valid_until_ms(period: ReportPeriodDto, now: i64, zone: &TimeZone)
     display_time::day_start(last.tomorrow().ok()?, zone)?.checked_mul(1000)
 }
 
-/// The rows a report window selects, as a key two reads can be compared on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Window {
-    /// A window with both ends fixed: Yesterday, Last month.
-    Fixed { from: i64, to: i64 },
-    /// A window ending now (Today, Month) on the local day `day`. Its end moves on every request,
-    /// but a later end selects no other row while none lies past the earlier one — which is why
-    /// a read that found one is never filed under this key.
-    ToNow { from: i64, day: Date },
-}
-
-impl Window {
-    /// The key of the window `[from, to]` requested at `now`.
-    ///
-    /// Args:
-    ///     from: Inclusive window start, UTC seconds.
-    ///     to: Inclusive window end, UTC seconds.
-    ///     now: The instant the bounds were resolved at.
-    ///     zone: The report zone the day is read in.
-    ///
-    /// Returns:
-    ///     `ToNow` for a window that ends at `now`, `Fixed` otherwise; `None` when `to` has no
-    ///     civil date, where no read succeeds either.
-    pub(super) fn of(from: i64, to: i64, now: i64, zone: &TimeZone) -> Option<Self> {
-        if to != now {
-            return Some(Self::Fixed { from, to });
-        }
-        let day = moon_core::util::display_time::date(to, zone)?;
-        Some(Self::ToNow { from, day })
-    }
-
-    /// Whether this window ends at the request's instant.
-    pub(super) fn ends_now(self) -> bool {
-        matches!(self, Self::ToNow { .. })
-    }
-
-    /// Whether a read of this window may be filed under it.
-    ///
-    /// Args:
-    ///     rows_after_to: Whether the read found a closed row past its end; `None` when it did
-    ///         not find out.
-    pub(super) fn holds(self, rows_after_to: Option<bool>) -> bool {
-        match self {
-            Self::Fixed { .. } => true,
-            Self::ToNow { .. } => rows_after_to == Some(false),
-        }
-    }
-}
-
-/// Everything a report read is computed from besides its chat, period and grant.
+/// Everything a report read is computed from besides its chat, window and grant.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ReportInputs {
     pub(super) revision: ReportRevision,
-    pub(super) window: Window,
-    pub(super) zone: TimeZone,
     /// The process locale the exchange sections are captioned in.
     pub(super) locale: String,
     pub(super) names: CoreNames,
@@ -208,9 +156,8 @@ pub(crate) struct CachedReport {
     pub(super) at: Instant,
     /// What it was read from, or `None` when it may only answer within the TTL.
     pub(super) inputs: Option<ReportInputs>,
-    /// The report as read, built into an answer again past the TTL with the window's current end.
-    pub(super) report: MiniReport,
-    /// The answer as built when the read finished, served within the TTL.
+    pub(super) window: (i64, i64),
+    pub(super) zone: TimeZone,
     pub(super) dto: ReportDto,
 }
 

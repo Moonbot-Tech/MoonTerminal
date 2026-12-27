@@ -744,7 +744,8 @@ pub(super) fn summary_on(
     read_cores: bool,
 ) -> ReadResult<ProfitScope<Summary>> {
     let mut q = q.clone();
-    if q.from < 0 {
+    let all_history = q.from < 0;
+    if all_history {
         q.from = min_closedate(conn, &q.resolved_axis(conn)?)?;
     }
     // `min_closedate` resolves only the all-history sentinel; a persisted explicit bound can
@@ -786,7 +787,11 @@ pub(super) fn summary_on(
     let axis = q.resolved_axis(conn)?;
     // The comparison is best-effort because it must not hide a readable current
     // period; see `Summary::prev`.
-    let prev = previous_stats(conn, &src, &q, len, bucket, &decision, &axis);
+    let prev = if all_history {
+        None
+    } else {
+        previous_stats(conn, &src, &q, len, bucket, &decision, &axis)
+    };
     let raw_src = groups::raw_source(conn, &q)?;
     let parts = summary_stream::read(
         conn,

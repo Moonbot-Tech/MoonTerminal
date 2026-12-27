@@ -423,6 +423,11 @@ impl RefreshGate {
         self.pending_user |= urgency == RefreshUrgency::User;
     }
 
+    /// Request a background refresh without replacing the current page.
+    pub(super) fn request_writer(&mut self) {
+        self.request_refresh(Instant::now(), false, RefreshUrgency::Writer);
+    }
+
     /// Choose whether to refresh now, arm one timer, or wait for active database work.
     ///
     /// Args:

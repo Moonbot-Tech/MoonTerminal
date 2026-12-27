@@ -448,34 +448,54 @@ fn quit_drains_and_publishes_last_link() {
     drop(sink);
 }
 
-/// Missing parents and unique-index conflicts must not acknowledge an uncommitted link.
+/// Retry missing parents, replace empty links and never replay prior cumulative sales.
 #[test]
-fn only_successful_update_acknowledges_link() {
-    let conn = Connection::open_in_memory().unwrap();
-    init(&conn).unwrap();
-    let committed = Arc::<AtomicBool>::default();
-    let link = FillEvent::Link {
-        key: KEY,
-        report_uid: -9,
-        committed: committed.clone(),
-    };
-    assert!(apply(&conn, &link).is_err());
-    file(&conn, KEY, None);
-    file(
-        &conn,
-        OrderKey {
+fn a_restarted_position_only_replaces_an_empty_link() {
+    for sold in [false, true] {
+        let conn = Connection::open_in_memory().unwrap();
+        init(&conn).unwrap();
+        let committed = Arc::<AtomicBool>::default();
+        let link = FillEvent::Link {
+            key: KEY,
+            report_uid: -9,
+            committed: committed.clone(),
+        };
+        assert!(apply(&conn, &link).is_err());
+        assert!(!committed.load(Ordering::Acquire));
+        let old = OrderKey {
             order_uid: 12,
             ..KEY
-        },
-        Some(-9),
-    );
-    assert!(apply(&conn, &link).is_err());
-    assert!(!committed.load(Ordering::Acquire));
-    conn.execute("DELETE FROM exit_fill_orders WHERE order_uid=12", [])
-        .unwrap();
-    apply(&conn, &link).unwrap();
-    assert!(committed.load(Ordering::Acquire));
-    assert_eq!(read_many_on(&conn, 7, &[-9]).unwrap()[&-9].len(), 2);
+        };
+        save_order(&conn, old, &identity(), Some(-9), 0).unwrap();
+        if sold {
+            insert_fill(
+                &conn,
+                old,
+                &identity(),
+                Some(-9),
+                LEG,
+                StoredFill {
+                    seq: 0,
+                    t_ms: 110,
+                    qty: 2.0,
+                    price: 9.0,
+                },
+            )
+            .unwrap();
+        }
+        file(&conn, KEY, None);
+        apply(&conn, &link).unwrap();
+        apply(&conn, &link).unwrap();
+        assert!(committed.load(Ordering::Acquire));
+        let rows = read_many_on(&conn, 7, &[-9]).unwrap();
+        let fills = &rows[&-9];
+        assert_eq!(fills.len(), if sold { 1 } else { 2 });
+        assert_eq!(fills[0].t_ms, if sold { 110 } else { 150 });
+        assert_eq!(
+            fills.iter().map(|f| f.qty).sum::<f64>(),
+            if sold { 2.0 } else { 5.0 }
+        );
+    }
 }
 
 /// A UID lookup against the entire closed history would stall reconnects on large cores.

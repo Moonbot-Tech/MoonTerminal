@@ -1,7 +1,7 @@
 //! Report file export as semicolon-delimited CSV with a UTF-8 BOM or as a real Excel workbook
-//! produced by `rust_xlsxwriter`. Export runs its own SQLite query using the panel's CURRENT filter
+//! produced by `rust_xlsxwriter`. Export runs its own SQLite query using the filter captured on click
 //! (period preset or manual From/To dates, cores, exact strategy keys, strategy-name mask, coin,
-//! side, emulator, the deleted-trades checkbox, and the open-positions switch) and current sort.
+//! side, emulator, the deleted-trades checkbox, and the open-positions switch) and captured sort.
 //! It does
 //! not use the table's `MAX_REPORT_ROWS` cap: the panel shows the top 500 rows, while export writes
 //! every matching row up to [`EXPORT_MAX_ROWS`]. Whatever the grid is showing, the file shows —

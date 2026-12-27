@@ -130,17 +130,8 @@ impl ProfitMonitorView {
                         return;
                     }
                     this.busy_retries.reset();
-                    // A period boundary MOVES the query window — Today becomes another day,
-                    // Yesterday shifts back one. Every core's newest trade is replaced by a
-                    // different one, so the memory has to be dropped here even though the reload
-                    // keeps the visible rows: diffing across the boundary is comparing two
-                    // different questions.
-                    this.rebaseline_arrivals();
-                    // The wall-clock boundary replaces every value with another day's, so the
-                    // measured column is released here too — `reload(true, ..)` keeps the visible
-                    // rows and would otherwise carry yesterday's width into today.
-                    this.release_profit_width();
-                    this.reload(true, cx);
+                    // Midnight changes the row query. The days page stays on its chosen month.
+                    this.reload(this.days_open, cx);
                     this.start_clock_refresh(cx);
                 });
             });
@@ -232,8 +223,7 @@ impl ProfitMonitorView {
             // WRITER throughout: this window's timing is not what the urgency split was added
             // for, and it keeps exactly the behaviour it had before the gate learned to tell a
             // person from a commit stream.
-            self.refresh
-                .request_refresh(std::time::Instant::now(), false, RefreshUrgency::Writer);
+            self.refresh.request_writer();
             self.schedule_refresh(cx);
             return;
         }
@@ -265,7 +255,13 @@ impl ProfitMonitorView {
                     this.db_active = false;
                     if this.seq == request {
                         let error = result.as_ref().err().cloned();
-                        if !after_report || error.is_none() {
+                        let keep = after_report
+                            && error.as_ref().and_then(ReadFail::kind) == Some(FailKind::Busy)
+                            && matches!(
+                                this.data,
+                                ProfitLoadState::Ready { .. } | ProfitLoadState::Split(_)
+                            );
+                        if !keep {
                             this.data.apply(result.map(|snapshot| {
                                 this.currencies = snapshot.currencies;
                                 snapshot.scope
@@ -273,22 +269,14 @@ impl ProfitMonitorView {
                             this.observe_arrivals(cx);
                             this.invalidate_content(cx);
                         }
-                        if error.is_none() {
-                            this.refresh_error = None;
-                        } else {
-                            this.refresh_error.clone_from(&error);
-                        }
+                        this.refresh_error.clone_from(&error);
                         let newer_generation = report_result_is_stale(
                             started_generation,
                             this.current_generation(),
                             false,
                         );
                         if newer_generation {
-                            this.refresh.request_refresh(
-                                std::time::Instant::now(),
-                                false,
-                                RefreshUrgency::Writer,
-                            );
+                            this.refresh.request_writer();
                         }
                         this.settle_busy_retry(error.as_ref(), cx);
                     }
@@ -352,8 +340,7 @@ impl ProfitMonitorView {
         if self.busy_retries.claim() {
             // A bounded Busy retry keeps the quiet period: retrying at once would hammer a
             // database already under contention.
-            self.refresh
-                .request_refresh(std::time::Instant::now(), false, RefreshUrgency::Writer);
+            self.refresh.request_writer();
             self.schedule_refresh(cx);
         } else {
             log::warn!("profit monitor: automatic database retry budget exhausted");

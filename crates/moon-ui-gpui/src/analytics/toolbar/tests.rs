@@ -571,6 +571,10 @@ fn compare_label_counts_whole_days() {
     assert_eq!(whole_days((0, 30 * 86_400)), Some(30));
     assert_eq!(whole_days((0, 30 * 86_400 - 3_600)), Some(30));
     assert_eq!(whole_days((0, 5 * 3_600)), None);
+    assert_eq!(whole_days((-1, 20_800 * 86_400)), None);
+    for hours in [23, 25] {
+        assert_eq!(whole_days((0, hours * 3_600)), Some(1));
+    }
     assert_eq!(
         compare_label((0, 86_400)),
         "compare with the previous 1 day"

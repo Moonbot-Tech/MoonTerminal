@@ -376,12 +376,10 @@ fn spawn_writer() -> Option<StratSink> {
     Some(StratSink { tx, generation })
 }
 
-/// Tables in this store keyed by `core_uid`. `version_stats` is created lazily on the first
-/// stats read, so its absence is an ordinary state rather than a damaged schema.
-const CORE_UID_TABLES: [&str; 4] = [
+/// Tables in this store keyed by core uid.
+const CORE_UID_TABLES: [&str; 3] = [
     "strategies",
     "strategy_versions",
-    "version_stats",
     // After a whole core's purge this mark is all that is left of its uid; a new core given that
     // uid would have its older history refused by the sync.
     "strategy_forgotten",
@@ -391,7 +389,7 @@ const CORE_UID_TABLES: [&str; 4] = [
 ///
 /// Version history is the single copy and is never purged when a server is deleted, so a uid
 /// surviving here must not be reissued — a new core would otherwise inherit the deleted one's
-/// version history and cached per-version profit. Once the path passes its existence check, open
+/// version history. Once the path passes its existence check, open
 /// and query failures stay errors; `Ok(None)` means no accessible file or no rows in its keyed
 /// tables.
 ///

@@ -108,20 +108,6 @@ pub(super) fn forget(
             "DELETE FROM strategy_versions WHERE core_uid=?1 AND strategy_id=?2",
             rusqlite::params![uid, id],
         )?;
-        // `version_stats` is a CACHE the statistics reader creates lazily, on its own connection.
-        // Asking `sqlite_master` once before this loop was a TOCTOU: the reader can create the
-        // table between the probe and here, and the whole batch would then skip its cleanup. So the
-        // delete is unconditional and a missing table is simply nothing to purge — never created
-        // here, because a purge is not a schema migration.
-        match tx.execute(
-            "DELETE FROM version_stats WHERE core_uid=?1 AND strategy_id=?2",
-            rusqlite::params![uid, id],
-        ) {
-            Ok(_) => {}
-            Err(rusqlite::Error::SqliteFailure(_, Some(ref msg)))
-                if msg.contains("no such table") => {}
-            Err(e) => return Err(e),
-        }
         mark_forgotten(&tx, uid, *id)?;
         purged.push(*id);
     }
@@ -162,12 +148,6 @@ pub(super) fn forget_core(
     let tx = conn.unchecked_transaction()?;
     let heads = tx.execute("DELETE FROM strategies WHERE core_uid=?1", [uid])?;
     let versions = tx.execute("DELETE FROM strategy_versions WHERE core_uid=?1", [uid])?;
-    // Unconditional, a missing table being nothing to purge — see `forget`.
-    match tx.execute("DELETE FROM version_stats WHERE core_uid=?1", [uid]) {
-        Ok(_) => {}
-        Err(rusqlite::Error::SqliteFailure(_, Some(ref msg))) if msg.contains("no such table") => {}
-        Err(e) => return Err(e),
-    }
     mark_forgotten(&tx, uid, super::WHOLE_CORE)?;
     tx.commit()?;
     st.heads.retain(|(core, _), _| *core != uid);
@@ -179,7 +159,8 @@ pub(super) fn init(conn: &Connection, cfg: &StrategiesStoreCfg) -> rusqlite::Res
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     let _ = conn.busy_timeout(std::time::Duration::from_secs(3));
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS strategies (
+        "DROP TABLE IF EXISTS version_stats;
+        CREATE TABLE IF NOT EXISTS strategies (
             core_uid     INTEGER NOT NULL,
             strategy_id  INTEGER NOT NULL,
             core_name    TEXT NOT NULL DEFAULT '',

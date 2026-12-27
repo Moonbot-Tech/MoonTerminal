@@ -1112,40 +1112,27 @@ impl ReportPanel {
             return Err("report.trade_log.no_task");
         }
         let core_uid = data.core_uids.get(row).copied().unwrap_or(0);
-        let (config_name, workspace) = {
-            let backend = self.backend.read(cx);
-            let config_name = backend
-                .config
-                .servers
-                .iter()
-                .find(|server| server.id == core_uid)
-                .map(|server| server.name.clone());
-            let workspace = if self.standalone {
-                None
-            } else {
-                let revision = backend.workspace_revision();
-                Some(trade_log::TradeLogWorkspaceIdentity::new(
-                    self.group.clone(),
-                    core_uid,
-                    revision.read(cx).generation(),
-                ))
-            };
-            (config_name, workspace)
-        };
+        let config_name = self
+            .backend
+            .read(cx)
+            .config
+            .servers
+            .iter()
+            .find(|server| server.id == core_uid)
+            .map(|server| server.name.as_str());
         // Report dates are unix seconds; the log files are named from milliseconds.
         let secs_to_ms = |v: Option<i64>| v.unwrap_or(0).saturating_mul(1000);
         // With no name for the core there is no file to open at all, and the dialog could only ever
         // report "nothing found" for a reason it does not know — so that is refused below, named.
-        let mut request = trade_log::trade_log_request(
+        let request = trade_log::trade_log_request(
             &column("core_name").map(value_to_string).unwrap_or_default(),
-            config_name.as_deref(),
+            config_name,
             &column("coin").map(value_to_string).unwrap_or_default(),
             task_id,
             secs_to_ms(column("buydate").and_then(as_i64)),
             secs_to_ms(column("closedate").and_then(as_i64)),
             moon_core::util::now_unix_ms_i64(),
         );
-        request.workspace = workspace;
         if request.labels.is_empty() {
             return Err("report.trade_log.no_core");
         }
@@ -1338,19 +1325,19 @@ impl ReportPanel {
         }
     }
 
-    /// Prompt for a destination, then export the current filter and sort order.
+    /// Export the requested filter, sort, columns and time zone to the chosen destination.
     ///
     /// `all_cols` selects the full runtime schema instead of visible columns. A
     /// `NotReady` or `Failed` read aborts before any file write; completion or
     /// failure is reported in the originating window. Group scope is captured before the picker
-    /// and revalidated with a freshly rebuilt filter afterward; standalone explicit scope does not
+    /// and revalidated afterward. Standalone explicit scope does not
     /// inherit workspace generation changes.
     ///
     /// Args:
     ///     fmt: CSV or XLSX destination format.
     ///     all_cols: Whether to export the complete runtime schema instead of visible columns.
     ///     window: Originating window for the path picker and completion notification.
-    ///     cx: Panel context used to capture and later rebuild live export state.
+    ///     cx: Panel context used to capture the request and recheck its scope.
     ///
     /// Returns:
     ///     Nothing; cancellation, released panels, empty columns, or stale scope write no file.
@@ -1361,19 +1348,17 @@ impl ReportPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.export_columns(all_cols, cx).is_empty() {
+        let cols = self.export_columns(all_cols, cx);
+        if cols.is_empty() {
             log::warn!("report export has no columns (table empty?)");
             return;
         }
         let requested_scope = self.export_scope_identity(cx);
-        let suggested_filter = self.filter(cx);
-        let suggested = export::suggested_name(
-            &suggested_filter,
-            fmt,
-            all_cols,
-            self.report_axis().as_ref(),
-            &self.display_zone,
-        );
+        let filter = self.filter(cx);
+        let sort_key = self.sort_key.clone();
+        let sort_desc = self.sort_desc;
+        let zone = self.display_zone.clone();
+        let suggested = export::suggested_name(&filter, fmt, all_cols, &filter.axis, &zone);
         let handle = window.window_handle();
         let rx = cx.prompt_for_new_path(&export::default_dir(), Some(&suggested));
         cx.spawn(async move |this, cx| {
@@ -1381,34 +1366,18 @@ impl ReportPanel {
             let Ok(Ok(Some(path))) = rx.await else {
                 return;
             };
-            let Ok(Some((cols, filter, sort_key, sort_desc, zone))) = cx.update(|cx| {
+            let Ok(current) = cx.update(|cx| {
                 this.update(cx, |this, cx| {
                     let current_scope = this.export_scope_identity(cx);
-                    if !report_export_scope_is_current(&requested_scope, &current_scope) {
-                        log::warn!(
-                            "report export cancelled because its scope changed while choosing a destination"
-                        );
-                        return None;
-                    }
-                    let cols = this.export_columns(all_cols, cx);
-                    if cols.is_empty() {
-                        log::warn!("report export has no columns after destination selection");
-                        return None;
-                    }
-                    Some((
-                        cols,
-                        this.filter(cx),
-                        this.sort_key.clone(),
-                        this.sort_desc,
-                        this.display_zone.clone(),
-                    ))
+                    report_export_scope_is_current(&requested_scope, &current_scope)
                 })
             }) else {
                 return;
             };
-            let executor = cx.update(|cx| cx.background_executor().clone());
-            let result = executor
-                .spawn(async move {
+            let result = if current {
+                cx.background_spawn(async move {
+                    let path =
+                        crate::persistence::with_ending(path, &suggested, std::path::Path::exists);
                     export::run(
                         &path,
                         fmt,
@@ -1416,15 +1385,17 @@ impl ReportPanel {
                         &filter,
                         &sort_key,
                         sort_desc,
-                        // Taken off the FILTER, not rebuilt: this runs on a background thread
-                        // after the panel was last read, and the export must be stamped on the
-                        // same axis the query that produced its rows was built on.
                         &filter.axis,
                         &zone,
                     )
-                        .map(|n| (n, path))
+                    .map(|n| (n, path))
                 })
-                .await;
+                .await
+            } else {
+                Err(anyhow::anyhow!(
+                    t!("report.export.scope_changed").to_string()
+                ))
+            };
             let note = match result {
                 Ok((n, path)) => {
                     log::info!("report exported {n} rows -> {}", path.display());

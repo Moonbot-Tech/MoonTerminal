@@ -42,7 +42,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::read_fail::read_fail;
+use super::read_fail::{read_fail, read_fail_at, read_file, read_native_on};
 use super::{ReadFail, ReadResult};
 use crate::config::paths;
 use crate::feed::{ArchivedLineKind, ArchivedOrderTrace};
@@ -604,7 +604,7 @@ fn open_ro(path: &std::path::Path) -> ReadResult<Option<Connection>> {
         path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .map_err(|e| read_fail(CTX, e))?;
+    .map_err(|e| read_fail_at(CTX, path, e))?;
     let _ = conn.busy_timeout(Duration::from_secs(3));
     super::trace::install_on(&mut conn);
     Ok(Some(conn))
@@ -665,7 +665,7 @@ fn read_many_on(
     core_uid: u64,
     uids: &[i64],
 ) -> ReadResult<HashMap<i64, TraceEntry>> {
-    const CTX: &str = "order traces: read";
+    let fail = |e| read_file(conn, "order traces: read", e);
     let core = core_uid as i64;
     let mut out = HashMap::with_capacity(uids.len());
     let wanted = uids
@@ -686,32 +686,29 @@ fn read_many_on(
              WHERE a.core_uid=? AND a.report_uid IN ({placeholders})
              ORDER BY a.report_uid, l.seq"
         );
-        let mut statement = conn.prepare_cached(&sql).map_err(|e| read_fail(CTX, e))?;
+        let mut statement = conn.prepare_cached(&sql).map_err(fail)?;
         let mut rows = statement
             .query(rusqlite::params_from_iter(
                 std::iter::once(core).chain(chunk.iter().copied()),
             ))
-            .map_err(|e| read_fail(CTX, e))?;
+            .map_err(fail)?;
         let mut filed_lines: HashMap<i64, Vec<ArchivedOrderTrace>> = HashMap::new();
-        while let Some(row) = rows.next().map_err(|e| read_fail(CTX, e))? {
-            let uid: i64 = row.get(0).map_err(|e| read_fail(CTX, e))?;
-            let checked_at_ms = row.get(1).map_err(|e| read_fail(CTX, e))?;
-            let count: i64 = row.get(2).map_err(|e| read_fail(CTX, e))?;
+        while let Some(row) = rows.next().map_err(fail)? {
+            let uid: i64 = row.get(0).map_err(fail)?;
+            let checked_at_ms = row.get(1).map_err(fail)?;
+            let count: i64 = row.get(2).map_err(fail)?;
             if count == 0 {
                 out.insert(uid, TraceEntry::Empty { checked_at_ms });
                 continue;
             }
             let traces = filed_lines.entry(uid).or_default();
-            let Some(kind) = row
-                .get::<_, Option<i64>>(4)
-                .map_err(|e| read_fail(CTX, e))?
-            else {
+            let Some(kind) = row.get::<_, Option<i64>>(4).map_err(fail)? else {
                 continue;
             };
-            let own: i64 = row.get(3).map_err(|e| read_fail(CTX, e))?;
-            let stop_price = row.get(5).map_err(|e| read_fail(CTX, e))?;
-            let stop_time_ms: Option<i64> = row.get(6).map_err(|e| read_fail(CTX, e))?;
-            let blob: Vec<u8> = row.get(7).map_err(|e| read_fail(CTX, e))?;
+            let own: i64 = row.get(3).map_err(fail)?;
+            let stop_price = row.get(5).map_err(fail)?;
+            let stop_time_ms: Option<i64> = row.get(6).map_err(fail)?;
+            let blob: Vec<u8> = row.get(7).map_err(fail)?;
             let kind = match kind {
                 KIND_ENTRY => ArchivedLineKind::Entry,
                 KIND_EXIT => ArchivedLineKind::Exit,
@@ -768,7 +765,7 @@ fn backfill_candidates(
         "ATTACH DATABASE ?1 AS traces",
         [traces_path.to_string_lossy().as_ref()],
     )
-    .map_err(|e| read_fail(CTX, e))?;
+    .map_err(|e| read_fail_at(CTX, traces_path, e))?;
     backfill_candidates_on(&conn, core_uid, now_ms)
 }
 
@@ -808,7 +805,9 @@ fn backfill_candidates_on(conn: &Connection, core_uid: u64, now_ms: i64) -> Read
              AND (a.line_count > 0 OR a.checked_at_ms > ?3)) \
          ORDER BY r.closedate DESC LIMIT ?4"
     );
-    let mut stmt = conn.prepare(&sql).map_err(|e| read_fail(CTX, e))?;
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| read_native_on(conn, CTX, e))?;
     let rows = stmt
         .query_map(
             params![
@@ -819,10 +818,10 @@ fn backfill_candidates_on(conn: &Connection, core_uid: u64, now_ms: i64) -> Read
             ],
             |r| r.get::<_, i64>(0),
         )
-        .map_err(|e| read_fail(CTX, e))?;
+        .map_err(|e| read_native_on(conn, CTX, e))?;
     let mut out = Vec::new();
     for row in rows {
-        out.push(row.map_err(|e| read_fail(CTX, e))?);
+        out.push(row.map_err(|e| read_native_on(conn, CTX, e))?);
     }
     Ok(out)
 }

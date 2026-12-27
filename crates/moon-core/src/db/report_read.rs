@@ -7,7 +7,7 @@ use rusqlite::types::{Value, ValueRef};
 
 use crate::strategy_query::StrategyQuery;
 
-use super::read_fail::read_fail;
+use super::read_fail::{read_fail, read_fail_on, read_native_on};
 use super::rep;
 use super::sql_sum::{SumColumn, SumZero};
 use super::valuation::ValuationMode;

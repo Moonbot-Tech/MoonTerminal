@@ -87,11 +87,7 @@ pub enum DbMsg {
     },
     /// One core's clock offset was measured and must become durable.
     ///
-    /// Everything this adoption implies happens in ONE writer transaction, because the three
-    /// facts are one fact: the segment lands in `core_time_offset`, the `axis_gen` counter moves
-    /// so every cache keyed on the axis knows it is stale, and this core's already-valued rows are
-    /// staged for re-reconciliation. Committing the segment without the invalidation would leave
-    /// the report reading a NEW axis while the money beside it was still converted on the old one.
+    /// The offset and the rescan of this core's valuations commit together.
     CoreTimeOffset {
         core_uid: u64,
         /// Seconds east of UTC on the core's own clock.
@@ -287,10 +283,6 @@ pub(super) struct RepState {
     /// Initialization uses this set to purge legacy rows left by terminal versions
     /// that still wrote close-SQL reports; protocol v4 has no such write path.
     pub(super) synced: HashSet<u64>,
-    /// The legacy table was dropped, so the writer must VACUUM after committing
-    /// the batch; VACUUM is forbidden inside the transaction, and without it the
-    /// database retains the dropped table's allocated space.
-    pub(super) vacuum_pending: bool,
     /// Whether every replica index is guaranteed to exist, avoiding CREATE calls
     /// for every core schema.
     indexes_done: bool,
@@ -545,7 +537,6 @@ pub(super) fn init(
         starts,
         legacy_exists,
         synced,
-        vacuum_pending: false,
         indexes_done,
         awaiting_resync: HashMap::new(),
     };
@@ -593,7 +584,6 @@ fn drop_legacy_if_empty(conn: &Connection, st: &mut RepState) -> rusqlite::Resul
     if left == 0 {
         conn.execute("DROP TABLE closed_sell_reports", [])?;
         st.legacy_exists = false;
-        st.vacuum_pending = true;
         meta_set_i64(conn, "legacy_dropped", 1)?;
         log::info!(
             "отчёты(rep): легаси-таблица closed_sell_reports снесена — все ядра на typed-реплике"

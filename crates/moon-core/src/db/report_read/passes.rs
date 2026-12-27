@@ -94,7 +94,7 @@ pub(super) fn query_totals_attempt(
 /// Held together so the retry after a corrupt cache reruns the SAME request, differing in exactly
 /// the one flag the corruption bears on.
 struct ReportPass<'a> {
-    /// Optional exact row identity: the displayed `id` or the recorder's `newrecid`.
+    /// Optional Mini App selection applied before sorting and limiting.
     row_key: Option<RowKey>,
     /// Complete Report filter.
     filter: &'a ReportFilter,
@@ -223,13 +223,7 @@ fn run_row_pass(
     rows: RowScope,
     limit: usize,
 ) -> rusqlite::Result<Vec<(u64, i64, Vec<Value>)>> {
-    // The open block carries its OWN order, newest opening first, and does not follow the column
-    // the table is sorted by. It is not part of that ordering to begin with — it is a separate
-    // leading block of present state — and the question it answers is "what is running right
-    // now", whose natural reading is most-recent-first. Following an ascending sort would put the
-    // position opened weeks ago at the top of the panel, which is the least interesting row in
-    // the block. Falls back to the caller's own sort on a source too early in its schema to have
-    // `buydate`.
+    // Reserve the most recent positions first, even when the display order is ascending.
     let open_order = matches!(rows, RowScope::Open | RowScope::OpenIfCurrent)
         && pass.cols.iter().any(|col| col == "buydate");
     let (sort_col, desc) = if open_order {
@@ -263,7 +257,11 @@ fn run_row_pass(
         if let Some(split) = split {
             where_sql.push_str(split);
         }
-        if let Some(RowKey::Entry(entry_ms)) = pass.row_key {
+        if let Some(RowKey::Trades) = pass.row_key {
+            if src.cols.contains("sellreason") {
+                where_sql.push_str(" AND COALESCE(r.sellreason, '') <> 'Funding'");
+            }
+        } else if let Some(RowKey::Entry(entry_ms)) = pass.row_key {
             if !src.cols.contains("buydate") || !src.cols.contains("closedate") {
                 continue;
             }
@@ -437,24 +435,30 @@ fn run_row_pass(
             (None, _) => std::borrow::Cow::Owned(Value::Null),
         }
     }
-    let axis = date_sort.then_some(&scoped.axis);
-    merged.sort_by(|a, b| {
-        let (va, vb): (&Value, &Value) = (&key(a, sort_ix, axis), &key(b, sort_ix, axis));
-        match (matches!(va, Value::Null), matches!(vb, Value::Null)) {
-            (true, true) => std::cmp::Ordering::Equal,
-            (true, false) => std::cmp::Ordering::Greater,
-            (false, true) => std::cmp::Ordering::Less,
-            _ => {
-                let o = cmp_values(va, vb);
-                // `desc`, not `pass.desc`: this merge decides the ORDER THE USER SEES, so it must
-                // follow the same direction the pass just selected its rows by. Reading the
-                // caller's direction here would let SQL fetch the newest open positions and the
-                // merge then hand them back oldest-first.
-                if desc { o.reverse() } else { o }
+    let sort = |rows: &mut [(u64, i64, Vec<Value>)], sort_ix, desc, axis| {
+        rows.sort_by(|a, b| {
+            let (va, vb): (&Value, &Value) = (&key(a, sort_ix, axis), &key(b, sort_ix, axis));
+            match (matches!(va, Value::Null), matches!(vb, Value::Null)) {
+                (true, true) => std::cmp::Ordering::Equal,
+                (true, false) => std::cmp::Ordering::Greater,
+                (false, true) => std::cmp::Ordering::Less,
+                _ => {
+                    let o = cmp_values(va, vb);
+                    if desc { o.reverse() } else { o }
+                }
             }
-        }
-    });
+        });
+    };
+    let axis = date_sort.then_some(&scoped.axis);
+    sort(&mut merged, sort_ix, desc, axis);
     merged.truncate(limit);
+    // Missing close times cannot order open positions. For other headers, keep the
+    // reservation intact and preserve the newest-first tie break.
+    if open_order && pass.sort_col != "closedate" && !(pass.sort_col == "buydate" && pass.desc) {
+        let ix = pass.cols.iter().position(|col| col == pass.sort_col);
+        let axis = axis.filter(|_| matches!(pass.sort_col, "buydate" | "sellsetdate"));
+        sort(&mut merged, ix, pass.desc, axis);
+    }
     Ok(merged)
 }
 
@@ -483,13 +487,21 @@ pub fn query_reports(
     desc: bool,
     limit: usize,
 ) -> ReadResult<ReportTable> {
-    query_reports_with_columns(conn, f, sort_key, desc, limit, display_columns(conn)?)
+    query_projected_reports(
+        conn,
+        f,
+        sort_key,
+        desc,
+        limit,
+        (display_columns(conn)?, None),
+    )
 }
 
 /// Read closed Mini App trades with the Report's safe entry-notional conversion rate.
 ///
 /// The extra column is confined to this read, leaving desktop display/export columns intact.
-/// Missing inputs, inverse denomination, Funding and a COIN-M-shaped liquidation withhold the
+/// Funding is excluded before each source limit.
+/// Missing inputs, inverse denomination and a COIN-M-shaped liquidation withhold the
 /// rate (a linear liquidation rebuilds like any closed trade, see
 /// [`crate::db::quote::unpriceable_liquidation_expr`]); database
 /// failures retain the same `ReadFail` contract as [`query_reports`].
@@ -502,6 +514,7 @@ pub fn query_mini_trades(
         conn,
         f,
         limit,
+        Some(RowKey::Trades),
         &[
             MINI_ENTRY_VOLUME_RATE_COLUMN,
             "reportuid",
@@ -605,9 +618,11 @@ fn mini_trade_table_by(
     query_projected_reports(conn, filter, "closedate", true, 1, (cols, Some(key)))
 }
 
-/// Exact identity of one report row for a single-row read.
+/// Additional Mini App selection before each source limit.
 #[derive(Clone, Copy)]
 enum RowKey {
+    /// The trade list excludes funding payments.
+    Trades,
     /// The displayed `id` (`db_id` on a legacy source).
     Display(i64),
     /// The typed replica's immutable `newrecid`.
@@ -644,6 +659,7 @@ pub fn query_notify_trades(
         conn,
         f,
         limit,
+        None,
         &[
             MINI_ENTRY_VOLUME_RATE_COLUMN,
             NOTIFY_PROFIT_NATIVE_COLUMN,
@@ -672,6 +688,7 @@ fn query_closed_with(
     conn: &Connection,
     f: &ReportFilter,
     limit: usize,
+    row_key: Option<RowKey>,
     extra: &[&str],
 ) -> ReadResult<ReportTable> {
     let mut cols = bot_columns(conn)?;
@@ -680,7 +697,7 @@ fn query_closed_with(
         rows: RowScope::Closed,
         ..f.clone()
     };
-    query_reports_with_columns(conn, &closed, "closedate", true, limit, cols)
+    query_projected_reports(conn, &closed, "closedate", true, limit, (cols, row_key))
 }
 
 /// SQL for one of the bot's native-money columns against `src`, or `None` when `col` is not one.
@@ -724,18 +741,6 @@ pub(super) fn notify_column_expression(src: &ReadSource, col: &str) -> Option<St
     Some(sql)
 }
 
-/// Execute the shared row reader with a caller-specific column projection.
-fn query_reports_with_columns(
-    conn: &Connection,
-    f: &ReportFilter,
-    sort_key: &str,
-    desc: bool,
-    limit: usize,
-    cols: Vec<String>,
-) -> ReadResult<ReportTable> {
-    query_projected_reports(conn, f, sort_key, desc, limit, (cols, None))
-}
-
 /// Execute the shared row pass with an optional exact row identity and bounded output.
 fn query_projected_reports(
     conn: &Connection,
@@ -748,7 +753,7 @@ fn query_projected_reports(
     let _money = super::super::pin_money_read(conn);
     let (cols, row_key) = projection;
     let meta = report_strategy_meta(conn, f)
-        .map_err(|error| read_fail("reports: resolve strategy mask", error))?;
+        .map_err(|error| read_fail_on(conn, "reports: resolve strategy mask", error))?;
     let col = sort_column(&cols, sort_key);
     let sources = read_sources_res(conn)?;
     // Only ProfitAbs reads the spend basis; a projection without it skips the replica-wide probe.

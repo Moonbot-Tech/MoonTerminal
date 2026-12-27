@@ -378,7 +378,6 @@ fn probe_mini_reads_on_a_copied_replica() {
                 &Default::default(),
                 Default::default(),
                 TelegramReportAccess::Owner,
-                true,
                 &mut clock,
             )
             .unwrap();

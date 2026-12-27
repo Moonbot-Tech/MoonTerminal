@@ -1,7 +1,8 @@
 //! Unit tests for Versions-pane fact priority and narrow-width degradation.
 
 use jiff::tz::TimeZone;
-use moon_core::strat_db::stats::VersionInfo;
+use moon_core::db::{QuoteCurrency, QuoteTotal};
+use moon_core::strat_db::stats::{VersionInfo, VersionStats};
 use moon_core::util::fmt;
 use rust_i18n::t;
 
@@ -15,9 +16,15 @@ fn populated_version() -> VersionInfo {
         change_kind: "restored".to_string(),
         origin: Some("local".to_string()),
         n_changed: 3,
-        trades: 3,
-        profit: 12.5,
-        open_left: 0,
+        stats: Some(VersionStats {
+            trades: 3,
+            profit: Some(QuoteTotal {
+                currency: QuoteCurrency::usdt(),
+                profit: 12500.0,
+                orders: 3,
+            }),
+            open_left: 0,
+        }),
     }
 }
 
@@ -64,9 +71,9 @@ fn version_row_facts_keep_the_tail_clip_priority() {
 fn version_row_facts_degrade_money_before_adding_or_shortening_lines() {
     let _locale = crate::test_locale::force("en");
     let version = populated_version();
-    let full = t!("strat.version_profit", amount = "+12.50", n = 3).to_string();
-    let compact = "+12.50$".to_string();
-    let si = format!("+{}$", fmt::short(12.5, fmt::Form::Label));
+    let full = t!("strat.version_profit", amount = "+12500 USDT", n = 3).to_string();
+    let compact = "+12500 USDT".to_string();
+    let si = format!("+{} USDT", fmt::short(12500.0, fmt::Form::Label));
 
     let full_beside = version_row_facts(
         &version,
@@ -155,4 +162,17 @@ fn version_row_facts_degrade_money_before_adding_or_shortening_lines() {
         vec![vec!["a deliberately long stamp"], vec![si.as_str()]],
         "only a compact amount that cannot fit alone reaches the SI form"
     );
+}
+
+/// Small native amounts must remain visible and the tooltip must state the version scope.
+#[test]
+fn version_profit_preserves_small_native_amounts_and_hidden_trades() {
+    let _locale = crate::test_locale::force("en");
+    let mut version = populated_version();
+    let profit = version.stats.as_mut().unwrap().profit.as_mut().unwrap();
+    profit.currency = QuoteCurrency::btc();
+    profit.profit = 0.0004;
+    let fact = super::money_fact(&version, super::MoneyForm::Compact);
+    assert_eq!(fact.text, "+0.0004 BTC");
+    assert!(fact.spelled.unwrap().contains("hidden trades"));
 }

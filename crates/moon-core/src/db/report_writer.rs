@@ -642,21 +642,6 @@ pub fn spawn_writer(permit: report_recovery::ReportWritePermit) -> Option<Report
                     }
                 }
                 drop(_ack_guard);
-                // If this batch dropped the legacy table, run a one-off VACUUM outside the
-                // transaction to reclaim its hundreds of MB. Only the writer is blocked.
-                if rep_state.vacuum_pending {
-                    let t = std::time::Instant::now();
-                    match wal::vacuum(&conn) {
-                        Ok(_) => {
-                            rep_state.vacuum_pending = false;
-                            log::info!(
-                                "reports: post-legacy VACUUM completed in {}s",
-                                t.elapsed().as_secs()
-                            );
-                        }
-                        Err(e) => log::warn!("отчёты: VACUUM не удался: {e}"),
-                    }
-                }
                 // A passive checkpoint never waits for an Analytics reader. Inspect its
                 // returned progress instead of mistaking a busy result row for success.
                 if last_ckpt.elapsed() >= Duration::from_secs(60) {
@@ -978,7 +963,6 @@ fn apply_msg_prepared(
                 *observed_at_utc,
                 source,
             )?;
-            bump_axis_generation(conn)?;
             // The valuation cache is keyed on the RAW `closedate` and on `ALGORITHM_VERSION`,
             // neither of which moves when an offset is adopted, so nothing in `coverage_sql` can
             // notice on its own — already-valued rows would keep publishing a rate minute derived
@@ -1096,11 +1080,6 @@ fn apply_msg_prepared(
             done,
         } => {
             rep::apply_forget_core(conn, rep_state, *core_uid, resync.is_some(), *forget)?;
-            // The clock-offset segments went with a forgotten core: the axis moved, exactly as
-            // when a segment is stored, and every cache keyed on it must see that.
-            if *forget {
-                bump_axis_generation(conn)?;
-            }
             valuation::stage_rescan_core(conn, *core_uid)?;
             Ok(
                 ApplyEffect::immediate(false).publishing(PostCommit::CoreForgotten {

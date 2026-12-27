@@ -531,30 +531,12 @@ fn quote_breakdown_with_stage_on(
     materialize: bool,
 ) -> ReadResult<QuoteBreakdown> {
     let sources = super::super::read_sources_res(conn)?;
-    let valuation_attached = super::super::valuation::is_attached(conn);
-    match quote_breakdown_attempt(conn, q, &sources, valuation_attached, materialize) {
-        Ok(totals) => Ok(totals),
-        Err(error)
-            if valuation_attached
-                && super::super::valuation::prove_derived_corruption(conn, &error) =>
-        {
-            let _ = conn.execute(
-                &format!("DETACH DATABASE {}", super::super::valuation::SCHEMA),
-                [],
-            );
-            quote_breakdown_attempt(conn, q, &sources, false, materialize).map_err(|retry_error| {
-                super::super::read_fail::read_fail(
-                    "analytics: quote breakdown native retry",
-                    retry_error,
-                )
-            })
-        }
-        // The guard above already performed schema attribution for this exact error.
-        Err(error) => Err(super::super::read_fail::read_fail(
-            "analytics: quote breakdown",
-            error,
-        )),
-    }
+    super::super::report_read::with_valuation_fallback(
+        conn,
+        "analytics: quote breakdown",
+        "analytics: quote breakdown native retry",
+        |attached| quote_breakdown_attempt(conn, q, &sources, attached, materialize),
+    )
 }
 
 /// Execute one complete Analytics quote-total pass with fresh accumulators.
@@ -585,6 +567,7 @@ fn quote_breakdown_attempt(
     // where there is currently one value.
     let mask = StrategyMask::resolve(conn, q)?;
     let mut groups = Vec::new();
+    let mut trades = 0;
     let mut coverage = super::super::valuation::CoverageAggregate::default();
     // Loop-invariant: current-rate coverage is publishable without the cache; historical coverage
     // is publishable only while the derived cache is attached.
@@ -631,6 +614,12 @@ fn quote_breakdown_attempt(
             .map(|column| format!("r.\"{column}\""))
             .collect::<Vec<_>>()
             .join(", ");
+        // Every row needs a rate, including Funding. Only the trade counter excludes it.
+        let trade = if src.cols.contains("sellreason") {
+            "COALESCE(r.sellreason,'') <> 'Funding'"
+        } else {
+            "1"
+        };
         let normalized = super::super::valuation::CoverageInputs::report("r", &src.cols);
         let group_by = if src.cols.contains("basecurrency") {
             format!(" GROUP BY {}", inputs.quote)
@@ -642,11 +631,11 @@ fn quote_breakdown_attempt(
             .map(|where_sql| {
                 format!(
                     "SELECT * FROM (WITH normalized AS {stage} (
-                     SELECT {raw_columns}, {} AS {quote_name},
+                     SELECT {raw_columns}, {trade} AS is_trade, {} AS {quote_name},
                             {} AS {profit_name}, {} AS {spent_name}
                      FROM {} r WHERE {where_sql})
-                     SELECT {quote}, COALESCE(SUM({profit}), 0.0), COUNT(*)
-                            {coverage_columns}
+                     SELECT {quote}, COALESCE(SUM({profit}), 0.0), COUNT(*),
+                            COUNT(*) FILTER (WHERE r.is_trade) {coverage_columns}
                      FROM normalized r{joins}{group_by})",
                     normalized.quote,
                     normalized.profit,
@@ -674,12 +663,14 @@ fn quote_breakdown_attempt(
             let profit = row.get::<_, f64>(1)?;
             let orders = row.get::<_, i64>(2)?;
             groups.push((ordinal, profit, orders));
+            trades += row.get::<_, i64>(3)?;
             if valuation.is_some() {
-                coverage.add_row(row, 3)?;
+                coverage.add_row(row, 4)?;
             }
         }
     }
-    let totals = QuoteBreakdown::from_groups(groups);
+    let mut totals = QuoteBreakdown::from_groups(groups);
+    totals.traded_volume.eligible_orders = trades;
     // Publish coverage whenever the selected mode can build a projection: always for current rates,
     // and only with an attached cache for historical rates.
     Ok(if valuation_present {
@@ -851,7 +842,7 @@ pub(in crate::db) fn unified_from_mode(
     // Resolved ONCE above the source loop, for the same reason the totals pass does it: this
     // string is the rows half of a pair that must describe the same trades.
     let mask = StrategyMask::resolve(conn, q).map_err(|error| {
-        super::super::read_fail::read_fail("analytics: strategy name mask", error)
+        super::super::read_fail::read_fail_on(conn, "analytics: strategy name mask", error)
     })?;
     // Percent mode measures each trade as profit ÷ spent, so a trade without a positive
     // `spentbtc` has no percent at all.

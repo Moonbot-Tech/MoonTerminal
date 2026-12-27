@@ -10,6 +10,11 @@ use super::{other_name, with_ending};
 fn a_typed_name_gets_its_ending() {
     let of = |typed: &str| with_ending(PathBuf::from(typed), "Shots.zip", |_| false);
     assert_eq!(of("D:/out/mine"), PathBuf::from("D:/out/mine.zip"));
+    for ext in ["csv", "xlsx", "json"] {
+        let typed = PathBuf::from("october");
+        let named = with_ending(typed, &format!("out.{ext}"), |_| false);
+        assert_eq!(named, PathBuf::from(format!("october.{ext}")));
+    }
     assert_eq!(of("D:/out/mine.ZIP"), PathBuf::from("D:/out/mine.ZIP"));
     // A dot of a date is no ending.
     assert_eq!(of("D:/out/24.12"), PathBuf::from("D:/out/24.12.zip"));

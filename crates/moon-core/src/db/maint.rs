@@ -14,10 +14,20 @@ use rusqlite::Connection;
 ///     path: Database to compact; the reports path additionally requires the process lease.
 ///
 /// Returns:
-///     Success after VACUUM completes.
-fn compact_db(path: &Path) -> anyhow::Result<()> {
+///     Success after compaction or a deliberate skip.
+fn compact_db(path: &Path, has_room: impl FnOnce(&Path) -> bool) -> anyhow::Result<()> {
     let conn = Connection::open(path)?;
     let _ = conn.busy_timeout(Duration::from_secs(30));
+    if !needs_vacuum(&conn)? {
+        return Ok(());
+    }
+    if !has_room(path) {
+        log::warn!(
+            "daily compaction skipped for insufficient disk room: {}",
+            path.display()
+        );
+        return Ok(());
+    }
     super::wal::vacuum(&conn)?;
     Ok(())
 }
@@ -49,19 +59,10 @@ pub(crate) fn compact_due_at(now_ms: i64) -> anyhow::Result<crate::backups::DueO
             crate::config::paths::trades_db_path(),
         ],
         now_ms,
-        // The tape's own worker looks at the room, and only where it has to rewrite the file: one
-        // that gives its pages back is shortened in place.
-        |db| {
-            db == crate::config::paths::trades_db_path() || crate::disk_reserve::vacuum_has_room(db)
-        },
         |db| {
             if db == crate::config::paths::trades_db_path() {
                 return compact_daily_trades(crate::market::trade_replay::trade_cache::handle());
             }
-            // The replica's startup integrity check runs for minutes on a large file. Waiting
-            // for it here would hold the strategies and trades databases behind it for the whole
-            // slot; deferring only the replica lets them through, and the job's own retry comes
-            // back for it.
             if db == crate::config::paths::reports_db_path()
                 && super::report_recovery::write_access_pending()
             {
@@ -73,9 +74,19 @@ pub(crate) fn compact_due_at(now_ms: i64) -> anyhow::Result<crate::backups::DueO
                 &crate::config::paths::strategies_db_path(),
                 &crate::backups::STRATEGY_MAINTENANCE,
                 super::report_recovery::wait_for_write_access,
-                compact_db,
+                |path| compact_db(path, crate::disk_reserve::vacuum_has_room),
             )
         },
+    )
+}
+
+/// Small free lists are cheaper to reuse than to rewrite the entire database.
+fn needs_vacuum(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT freelist_count > 0 AND freelist_count * 10 >= page_count
+         FROM pragma_freelist_count, pragma_page_count",
+        [],
+        |row| row.get(0),
     )
 }
 
@@ -150,7 +161,6 @@ fn compact_due_into(
     marker: &Path,
     dbs: &[PathBuf],
     now_ms: i64,
-    room: impl Fn(&Path) -> bool,
     compact: impl Fn(&Path) -> anyhow::Result<()>,
 ) -> anyhow::Result<crate::backups::DueOutcome> {
     use crate::backups::{DueOutcome, due_slot_ms};
@@ -183,17 +193,10 @@ fn compact_due_into(
             done.insert(index);
             continue;
         }
-        if room(db) {
-            if let Err(error) = compact(db) {
-                log::warn!("daily compaction deferred for {}: {error:#}", db.display());
-                failed = Some(error);
-                continue;
-            }
-        } else {
-            log::warn!(
-                "daily compaction skipped for insufficient disk room: {}",
-                db.display()
-            );
+        if let Err(error) = compact(db) {
+            log::warn!("daily compaction deferred for {}: {error:#}", db.display());
+            failed = Some(error);
+            continue;
         }
         done.insert(index);
         let entries = done

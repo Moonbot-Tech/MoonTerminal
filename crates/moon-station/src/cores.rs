@@ -373,16 +373,14 @@ pub fn load(path: &Path) -> anyhow::Result<Station> {
             return Ok(station);
         }
         let creds = std::env::var_os("CREDENTIALS_DIRECTORY").map(std::path::PathBuf::from);
-        let mut station = from_station_file(&text, creds.as_deref())
-            .with_context(|| format!("parse {}", path.display()))?;
-        station.core_uid_high_water = observed_high_water(station.core_uid_high_water);
-        return Ok(station);
+        return from_station_file(&text, creds.as_deref())
+            .with_context(|| format!("parse {}", path.display()));
     }
     terminal_config(path)
 }
 
 /// Seed upgrades from retained report rows; unreadable history disables allocation safely.
-fn observed_high_water(configured: u64) -> u64 {
+pub fn observed_high_water(configured: u64) -> u64 {
     let reports =
         moon_core::db::open_readonly().and_then(|conn| moon_core::db::max_core_uid(&conn));
     high_water_from_reports(configured, reports)
@@ -614,9 +612,8 @@ fn terminal_config_with(text: &str) -> anyhow::Result<Option<Station>> {
     station.mcp = file.mcp;
     station.auto_update = file.update.auto.unwrap_or(true);
     station.terminal_version = file.terminal.release();
-    // The same floor a normal start applies: the file's, the terminal's uids, the report history.
-    station.core_uid_high_water =
-        observed_high_water(station.core_uid_high_water.max(file.core_uid_high_water));
+    // The main loop adds report history to the configured floor on both paths.
+    station.core_uid_high_water = station.core_uid_high_water.max(file.core_uid_high_water);
     Ok(Some(station))
 }
 

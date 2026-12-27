@@ -422,7 +422,7 @@ pub fn enabled_filter_bypassed(conn: &Connection, f: &ReportFilter) -> ReadResul
     if !f.enabled_strategies_only {
         return Ok(false);
     }
-    let meta = report_strategy_meta(conn, f).map_err(|error| read_fail(CTX, error))?;
+    let meta = report_strategy_meta(conn, f).map_err(|error| read_fail_on(conn, CTX, error))?;
     for src in read_sources_res(conn)? {
         let (mut where_sql, params) = build_where(f, &src.cols, &meta);
         match enabled_heads(f, &src.cols, &meta) {
@@ -450,10 +450,10 @@ pub fn enabled_filter_bypassed(conn: &Connection, f: &ReportFilter) -> ReadResul
         let sql = format!("SELECT 1 FROM {} r{where_sql} LIMIT 1", src.table);
         let refs: Vec<&dyn rusqlite::types::ToSql> =
             params.iter().map(|value| value.as_ref()).collect();
-        let mut stmt = conn.prepare(&sql).map_err(|e| read_fail(CTX, e))?;
+        let mut stmt = conn.prepare(&sql).map_err(|e| read_fail_on(conn, CTX, e))?;
         if stmt
             .exists(refs.as_slice())
-            .map_err(|e| read_fail(CTX, e))?
+            .map_err(|e| read_fail_on(conn, CTX, e))?
         {
             return Ok(true);
         }

@@ -917,8 +917,6 @@ pub struct ReportPanel {
     /// Every clock-drum step emits `Change`; the mirrors follow it immediately, but the read is
     /// issued once, when the popup closes.
     bounds_pending: bool,
-    /// Guards programmatic picker rewrites from being mistaken for user filter edits.
-    bound_write_in_progress: bool,
     /// Direction filter, persisted per host in `layout.report_filters`.
     ///
     /// This and the three fields below are the scope control's FILTER members: they decide which
@@ -995,8 +993,6 @@ pub struct ReportPanel {
     last_query_start: Option<std::time::Instant>,
     /// Durable state for writer-generation refreshes and restore catch-up.
     generation_refresh: query::GenerationRefreshGate,
-    /// Host of the last selected body render, cleared when the dock hides the panel.
-    rendered_window: Option<gpui::AnyWindowHandle>,
     /// Time when periodic selector metadata was last published.
     last_metadata_at: Option<std::time::Instant>,
     /// Canonical non-strategy filter scope of the last successfully published strategy catalog.

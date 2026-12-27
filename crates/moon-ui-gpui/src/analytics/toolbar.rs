@@ -121,9 +121,8 @@ mod tests;
 /// Returns:
 ///     The day count, or `None` for an empty or non-whole-day range.
 pub(super) fn whole_days(range: (i64, i64)) -> Option<usize> {
-    let secs = range.1 - range.0;
-    let days = (secs + 43_200).div_euclid(86_400);
-    (days > 0 && (secs - days * 86_400).abs() <= 3_600).then_some(days as usize)
+    let days = super::summary::states::period_days(range)?;
+    ((range.1 - range.0 - days * 86_400).abs() <= 3_600).then_some(days as usize)
 }
 
 /// Label of the Summary's compare toggle: "compare with the previous N days", or the generic
@@ -159,7 +158,11 @@ pub(super) fn summary_counter(
             false,
         ),
         ProfitLoadState::Split(totals) => (
-            t!("analytics.trades_count", n = totals.orders).to_string(),
+            t!(
+                "analytics.trades_count",
+                n = totals.traded_volume.eligible_orders
+            )
+            .to_string(),
             false,
         ),
         ProfitLoadState::NotReady => (String::new(), true),
@@ -1082,7 +1085,7 @@ impl AnalyticsView {
             }
             return recovered;
         };
-        match verdict {
+        match verdict.as_ref() {
             Integrity::Damaged(lines) => Some((
                 t!("analytics.integrity_damaged").to_string(),
                 lines.first().cloned().unwrap_or_default(),
@@ -1406,7 +1409,7 @@ impl AnalyticsView {
             + design::ui_value(cx, design::CHROME_GAP) * 2.0;
         // Summary only: the previous-period comparison toggle after the counter. It joins the row
         // when the row still fits with the presets collapsed; otherwise it takes its own line (J3).
-        let compare = (self.tab == Tab::Summary).then(|| {
+        let compare = (self.tab == Tab::Summary && self.data_range.0 >= 0).then(|| {
             let label = compare_label(self.data_range);
             let w = design::ui_caption_text_width(cx, &label, 400.0)
                 + design::ui_value(cx, COMPARE_TOGGLE_TRACK_W)
@@ -1433,50 +1436,27 @@ impl AnalyticsView {
         } else {
             self.presets_dropdown(active, cx).into_any_element()
         };
-        // Split scopes carry the real count outside the deliberately empty scalar payload.
-        let split_orders = match self.tab {
-            Tab::Summary => self.data.split(),
-            Tab::Strategies => self.strategy_data.split(),
-            Tab::Calendar => self.cal_days.split(),
-        }
-        .map(|totals| totals.orders);
         // Keep read failure distinct from both an empty count and loading.
-        let (counter, counter_failed) = if let Some(orders) = split_orders {
-            (t!("analytics.trades_count", n = orders).to_string(), false)
-        } else {
-            match self.tab {
-                Tab::Strategies => match &self.strategy_data {
-                    ProfitLoadState::Loading => ("…".to_string(), false),
-                    ProfitLoadState::Ready { data, .. } => (
-                        t!("analytics.trades_count", n = data.trades).to_string(),
-                        false,
-                    ),
-                    ProfitLoadState::Split(totals) => (
-                        t!("analytics.trades_count", n = totals.orders).to_string(),
-                        false,
-                    ),
-                    ProfitLoadState::NotReady => (String::new(), false),
-                    ProfitLoadState::Failed(_) => {
-                        (t!("common.db_read_failed_short").to_string(), true)
-                    }
-                },
-                Tab::Summary => (summary_counter(&self.data).0, false),
-                _ => match &self.data {
-                    ProfitLoadState::Loading => ("…".to_string(), false),
-                    ProfitLoadState::Ready { data, .. } => (
-                        t!("analytics.trades_count", n = data.cur.n).to_string(),
-                        false,
-                    ),
-                    ProfitLoadState::Split(totals) => (
-                        t!("analytics.trades_count", n = totals.orders).to_string(),
-                        false,
-                    ),
-                    ProfitLoadState::NotReady => (String::new(), false),
-                    ProfitLoadState::Failed(_) => {
-                        (t!("common.db_read_failed_short").to_string(), true)
-                    }
-                },
+        let (counter, counter_failed) = if self.tab == Tab::Strategies {
+            match &self.strategy_data {
+                ProfitLoadState::Loading => ("…".to_string(), false),
+                ProfitLoadState::Ready { data, .. } => (
+                    t!("analytics.trades_count", n = data.trades).to_string(),
+                    false,
+                ),
+                ProfitLoadState::Split(totals) => (
+                    t!(
+                        "analytics.trades_count",
+                        n = totals.traded_volume.eligible_orders
+                    )
+                    .to_string(),
+                    false,
+                ),
+                ProfitLoadState::NotReady => (String::new(), false),
+                ProfitLoadState::Failed(_) => (t!("common.db_read_failed_short").to_string(), true),
             }
+        } else {
+            (summary_counter(&self.data).0, false)
         };
         // The note is the ONLY atom that yields on this bar. With one beside it the counter must
         // stop being shrinkable, or two `min_w_0` siblings split the free space and the counter

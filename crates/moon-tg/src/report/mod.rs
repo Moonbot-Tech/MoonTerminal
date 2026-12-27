@@ -102,6 +102,7 @@ pub(crate) fn preview_table(layout: &ReportLayout) -> crate::preview::PreviewTab
             counted_orders: orders,
             ..Default::default()
         };
+        total.traded_volume.eligible_orders = orders;
         total.traded_volume.usdt = Some(volume);
         total.valuation = Some(ValuationCoverage {
             eligible_orders: orders,
@@ -822,10 +823,12 @@ pub(crate) struct MiniReport {
     pub by_core: Vec<(String, String, String, QuoteBreakdown)>,
     /// Every calendar day in the window, including days with no trades.
     pub days: Vec<(String, QuoteBreakdown)>,
-    /// Whether the snapshot holds a closed row of the scope past `to`: while it holds none, a
-    /// window reaching further on the same day reads exactly these rows. `None` when not asked
-    /// (a window with a fixed end) or when the check itself failed.
-    pub rows_after_to: Option<bool>,
+}
+
+/// Mini App windows include every recorded close on the last civil day, even from
+/// a core a few seconds ahead. The chat request retains its exact button bounds.
+pub(crate) fn mini_report_end(to: i64, zone: &TimeZone) -> Option<i64> {
+    display_time::next_bucket(to, 86_400, zone)?.checked_sub(1)
 }
 
 /// Read a Mini App report on one snapshot, the same connection `read_page` uses.
@@ -842,8 +845,6 @@ pub(crate) struct MiniReport {
 ///     names: Current configured core names, shown in place of the stored ones.
 ///     venues: Live venue of each core id.
 ///     access: Chat grant captured at admission.
-///     ends_now: Whether `to` is the instant of the request (Today, Month), so the read also
-///         says whether any row lies past it.
 ///     clock: Step times of the whole request this read belongs to.
 ///
 /// Returns:
@@ -857,7 +858,6 @@ pub(crate) fn read_mini_report(
     names: &db::CoreNames,
     venues: std::collections::HashMap<u64, moon_core::venue::CoreVenue>,
     access: TelegramReportAccess,
-    ends_now: bool,
     clock: &mut ReadClock,
 ) -> db::ReadResult<MiniReport> {
     // Every step ends before its error leaves, or a slow failure would be charged to the next one.
@@ -872,7 +872,6 @@ pub(crate) fn read_mini_report(
         names,
         venues,
         access,
-        ends_now,
         |cores| {
             order.sort_by(cores, |(id, _)| *id);
         },
@@ -899,7 +898,6 @@ fn read_mini_report_on(
     names: &db::CoreNames,
     venues: std::collections::HashMap<u64, moon_core::venue::CoreVenue>,
     access: TelegramReportAccess,
-    ends_now: bool,
     order: impl FnOnce(&mut [(u64, String)]),
     clock: &mut ReadClock,
 ) -> db::ReadResult<MiniReport> {
@@ -1005,20 +1003,6 @@ fn read_mini_report_on(
         }
     }
     let days = day_dates.into_iter().zip(sliced).collect::<Vec<_>>();
-    // The complement of the window's upper edge on the same snapshot and axis: `closedate > to`
-    // exactly where the window says `closedate <= to`. Asked only for a window ending now, and a
-    // failure here is not the report's: it only withholds the answer from later reuse.
-    let rows_after_to = ends_now
-        .then(|| {
-            let mut after = filter.clone();
-            after.date_from = Some(to.saturating_add(1));
-            after.date_to = None;
-            db::query_totals(&snap, &after)
-                .ok()
-                .map(|totals| totals.quotes.orders > 0)
-        })
-        .flatten();
-    clock.step("after");
     Ok(MiniReport {
         from,
         to,
@@ -1027,7 +1011,6 @@ fn read_mini_report_on(
         by_exchange,
         by_core,
         days,
-        rows_after_to,
     })
 }
 

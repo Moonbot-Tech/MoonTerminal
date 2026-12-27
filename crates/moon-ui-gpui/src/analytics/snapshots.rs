@@ -278,10 +278,6 @@ impl AnalyticsView {
                 self.data_dirty = !hit.fresh;
                 if snapshot_changed {
                     self.summary_derived = None;
-                    if let Some(data) = self.data.data() {
-                        let present = data.core_days.iter().map(|core| core.uid).collect();
-                        self.summary_ui.retain_picks(&present);
-                    }
                 }
                 self.restore_snapshot_metadata(&read.undated, read.cores.as_deref(), read.cores_at);
             }

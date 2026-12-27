@@ -475,6 +475,7 @@ pub(super) fn command_miss(error: CommandErrorDto) -> CommandResultDto {
 ///     The report, or `ReadFailed` when a window edge has no civil date.
 pub(super) fn report_dto(
     report: MiniReport,
+    as_of: i64,
     scope: String,
     valid_until_ms: i64,
 ) -> Result<ReportDto, MiniAppApiError> {
@@ -487,7 +488,7 @@ pub(super) fn report_dto(
         from,
         to,
         from_text: stamp(report.from, &zone),
-        to_text: stamp(report.to, &zone),
+        to_text: stamp(as_of, &zone),
         total: money_of(&report.total),
         by_exchange: report
             .by_exchange
@@ -518,7 +519,7 @@ pub(super) fn report_dto(
                     start,
                     usdt: money.usdt,
                     text: money.text,
-                    trades: money.orders,
+                    trades: money.trades,
                 }
             })
             .collect(),
@@ -533,7 +534,7 @@ pub(super) fn report_dto(
 ///
 /// Returns:
 ///     The stamp, or an empty string outside jiff's range.
-fn stamp(secs: i64, zone: &TimeZone) -> String {
+pub(super) fn stamp(secs: i64, zone: &TimeZone) -> String {
     display_time::at(secs, zone)
         .map(|value| value.strftime("%d.%m.%Y %H:%M").to_string())
         .unwrap_or_default()
@@ -551,40 +552,19 @@ fn iso_day(secs: i64, zone: &TimeZone) -> Option<String> {
     display_time::date(secs, zone).map(|date| date.to_string())
 }
 
-/// Chat-report money: `0.00$` when there are no closed trades, `None` when unvalued.
-///
-/// `total.orders` is that closed-trade count, the figure the chat report labels
-/// `telegram.report_trades`. It is not a count of open orders.
-///
-/// Args:
-///     total: Quote breakdown whose `orders` field counts closed trades.
-///
-/// Returns:
-///     Signed dollar text plus those counts, or no text when the total is unvalued.
+/// Keep a funding-only day visible even when it has no trades.
 fn money_of(total: &QuoteBreakdown) -> MoneyDto {
-    let orders = u64::try_from(total.orders).unwrap_or(0);
-    let unknown_orders = u64::try_from(total.unknown_orders).unwrap_or(0);
-    if total.orders == 0 {
-        return MoneyDto {
-            usdt: Some(0.0),
-            text: Some(signed_dollars(0.0)),
-            orders: 0,
-            unknown_orders: 0,
-        };
-    }
-    match total.unified_usdt() {
-        Some(amount) => MoneyDto {
-            usdt: Some(amount.profit),
-            text: Some(signed_dollars(amount.profit)),
-            orders,
-            unknown_orders,
-        },
-        None => MoneyDto {
-            usdt: None,
-            text: None,
-            orders,
-            unknown_orders,
-        },
+    let usdt = if total.orders == 0 {
+        Some(0.0)
+    } else {
+        total.unified_usdt().map(|amount| amount.profit)
+    };
+    MoneyDto {
+        usdt,
+        text: usdt.map(signed_dollars),
+        orders: u64::try_from(total.orders).unwrap_or(0),
+        trades: u64::try_from(total.traded_volume.eligible_orders).unwrap_or(0),
+        unknown_orders: u64::try_from(total.unknown_orders).unwrap_or(0),
     }
 }
 

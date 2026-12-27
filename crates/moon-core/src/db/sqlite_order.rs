@@ -13,7 +13,7 @@ use rusqlite::types::Value;
 /// Returns:
 ///     SQLite's ascending ordering, with integer/real pairs compared numerically rather than
 ///     through an `f64` conversion of the integer.
-pub(crate) fn compare(left: &Value, right: &Value) -> Ordering {
+pub fn compare(left: &Value, right: &Value) -> Ordering {
     rank(left)
         .cmp(&rank(right))
         .then_with(|| match (left, right) {

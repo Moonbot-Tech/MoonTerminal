@@ -284,3 +284,4 @@ report.trade_log.empty: "Log não encontrado: o arquivo do dia passou da retenç
 report.access_denied: "O acesso à réplica dos relatórios não está disponível."
 report.only_real: "Exibindo apenas operações reais."
 report.show_emu: "Mostrar operações do emulador"
+report.export.scope_changed: "A seleção de núcleos mudou. Escolha o relatório novamente."

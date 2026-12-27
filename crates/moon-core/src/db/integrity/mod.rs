@@ -13,8 +13,7 @@
 //! damage — that part is not the differentiator.)
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{OnceLock, RwLock, RwLockReadGuard};
+use std::sync::{Arc, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OpenFlags};
@@ -50,30 +49,17 @@ const POLL_HINT: Duration = Duration::from_millis(500);
 /// Poll interval once the check has run long enough for its still-running notice.
 const SLOW_POLL_HINT: Duration = Duration::from_secs(5);
 
-static RESULT: OnceLock<Integrity> = OnceLock::new();
-static LIVE_DAMAGE: OnceLock<Integrity> = OnceLock::new();
-static LIVE_DAMAGE_ACTIVE: AtomicBool = AtomicBool::new(false);
-pub(super) static WRITES_BLOCKED: AtomicBool = AtomicBool::new(false);
+static RESULT: RwLock<Option<Arc<Integrity>>> = RwLock::new(None);
+// The writer reads the verdict *inside* this barrier, so they must be distinct locks.
 static WRITE_BARRIER: RwLock<()> = RwLock::new(());
 #[cfg(test)]
 static TEST_STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Current verdict, or `None` before startup or while the check is pending.
 ///
-/// Borrows from the `OnceLock` rather than cloning: the Analytics window polls
-/// this from `render`, and `Damaged` carries a `Vec<String>` that would then be
-/// deep-cloned on every frame — including the frames a chart hover repaints.
-///
-/// Polled, never subscribed to, per the panel rules.
-///
-/// Returns:
-///     Published live damage first, then the one-shot background verdict.
-pub fn status() -> Option<&'static Integrity> {
-    if LIVE_DAMAGE_ACTIVE.load(Ordering::Acquire) {
-        LIVE_DAMAGE.get().or_else(|| RESULT.get())
-    } else {
-        RESULT.get()
-    }
+/// Analytics polls this from render. Share diagnostics rather than copying them every frame.
+pub fn status() -> Option<Arc<Integrity>> {
+    RESULT.read().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
 /// How long a poller should wait before asking [`status`] again.
@@ -93,34 +79,21 @@ pub fn poll_hint() -> Duration {
     }
 }
 
-/// Publish the first terminal verdict and block future writes after confirmed damage.
-///
-/// Args:
-///     verdict: Completed integrity-check outcome.
+/// A scan that started before a live corruption report cannot authorize writes over it.
 pub(super) fn publish(verdict: Integrity) {
-    if matches!(verdict, Integrity::Damaged(_)) {
-        let _barrier = WRITE_BARRIER.write().unwrap_or_else(|p| p.into_inner());
-        WRITES_BLOCKED.store(true, Ordering::Release);
-        let _ = RESULT.set(verdict);
-        return;
+    let _barrier = WRITE_BARRIER.write().unwrap_or_else(|p| p.into_inner());
+    let mut result = RESULT.write().unwrap_or_else(|p| p.into_inner());
+    if !matches!(result.as_deref(), Some(Integrity::Damaged(_))) {
+        *result = Some(Arc::new(verdict));
     }
-    let _ = RESULT.set(verdict);
 }
 
 /// Return whether confirmed in-session corruption has disabled the report writer.
 pub(super) fn writes_blocked() -> bool {
-    WRITES_BLOCKED.load(Ordering::Acquire)
-}
-
-/// Clone corruption already confirmed by a preflight read.
-///
-/// Returns:
-///     Active corruption verdict, or `None` after recovery or before any corrupt read.
-pub(super) fn active_damage() -> Option<Integrity> {
-    LIVE_DAMAGE_ACTIVE
-        .load(Ordering::Acquire)
-        .then(|| LIVE_DAMAGE.get().cloned())
-        .flatten()
+    matches!(
+        RESULT.read().unwrap_or_else(|p| p.into_inner()).as_deref(),
+        Some(Integrity::Damaged(_))
+    )
 }
 
 /// Hold the shared publication barrier while a committed batch is published and acknowledged.
@@ -150,20 +123,18 @@ pub(super) fn writer_should_stop(error: &rusqlite::Error) -> bool {
 /// Args:
 ///     error: Corruption-class SQLite error from a reader or writer.
 pub(super) fn record_corruption(error: &rusqlite::Error) {
-    let _barrier = WRITE_BARRIER.write().unwrap_or_else(|p| p.into_inner());
-    WRITES_BLOCKED.store(true, Ordering::Release);
-    let _ = LIVE_DAMAGE.set(Integrity::Damaged(vec![error.to_string()]));
-    LIVE_DAMAGE_ACTIVE.store(true, Ordering::Release);
+    publish(Integrity::Damaged(vec![error.to_string()]));
 }
 
-/// Clear a preflight corruption latch after its exact file set was safely recovered.
-///
-/// This is intentionally unavailable to ordinary callers: only recovery publication plus atomic
-/// source retirement can make the process safe to write again.
+/// Before admitting readers, only the leased file's own check can decide its fate.
+pub(super) fn begin_check() {
+    *RESULT.write().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
+/// Publish the replacement even when the user chose it after an incomplete check.
 pub(super) fn clear_after_recovery() {
     let _barrier = WRITE_BARRIER.write().unwrap_or_else(|p| p.into_inner());
-    LIVE_DAMAGE_ACTIVE.store(false, Ordering::Release);
-    WRITES_BLOCKED.store(false, Ordering::Release);
+    *RESULT.write().unwrap_or_else(|p| p.into_inner()) = Some(Arc::new(Integrity::NotPresent));
 }
 
 /// Serialize tests that exercise the process-global corruption latch.
@@ -175,8 +146,7 @@ pub(super) fn test_state_guard() -> std::sync::MutexGuard<'static, ()> {
 /// Restore the process-global corruption latch to an inactive state for one serialized test.
 #[cfg(test)]
 pub(super) fn reset_test_state() {
-    LIVE_DAMAGE_ACTIVE.store(false, Ordering::Release);
-    WRITES_BLOCKED.store(false, Ordering::Release);
+    begin_check();
 }
 
 /// Run the full check to completion, including replicas too large for the synchronous cheap gate.

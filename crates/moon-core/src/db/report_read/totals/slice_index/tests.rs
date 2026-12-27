@@ -1,7 +1,6 @@
 //! Frozen-loop parity for overlapping inclusive totals ranges.
 
-use super::super::{ReportAxis, TotalsSlice, compare};
-use super::SliceIndex;
+use super::{ReportAxis, SliceIndex, TotalsSlice, compare};
 use rusqlite::types::Value;
 use std::collections::HashSet;
 

@@ -383,7 +383,9 @@ pub enum ReportPeriodDto {
 pub struct MoneyDto {
     pub usdt: Option<f64>,
     pub text: Option<String>,
+    /// Closed report rows, including Funding. A funding-only report still has money.
     pub orders: u64,
+    pub trades: u64,
     pub unknown_orders: u64,
 }
 

@@ -1,7 +1,7 @@
 //! The transient newest-first day surface, with a separate total and the shared table typography.
 
 use super::*;
-use crate::load_state::LoadState;
+use crate::load_state::{LoadState, Note, note_el};
 use days_model::{DayReport, DayRow, current_month, period_label, step_month};
 use moon_core::db::{QuoteBreakdown, ReportFilter, RowScope};
 use moon_core::util::fmt;
@@ -52,8 +52,7 @@ impl ProfitMonitorView {
                 self.days_data = LoadState::default();
                 self.invalidate_content(cx);
             }
-            self.refresh
-                .request_refresh(std::time::Instant::now(), false, RefreshUrgency::Writer);
+            self.refresh.request_writer();
             self.schedule_refresh(cx);
             cx.notify();
             return;
@@ -97,15 +96,12 @@ impl ProfitMonitorView {
                     this.db_active = false;
                     if this.seq == request {
                         let error = result.as_ref().err().cloned();
-                        this.days_data.apply(result);
+                        let busy = error.as_ref().and_then(ReadFail::kind) == Some(FailKind::Busy);
+                        this.days_data.apply_or_keep(result, after_report && busy);
                         this.refresh_error.clone_from(&error);
                         this.invalidate_content(cx);
                         if report_result_is_stale(generation, this.current_generation(), false) {
-                            this.refresh.request_refresh(
-                                std::time::Instant::now(),
-                                false,
-                                RefreshUrgency::Writer,
-                            );
+                            this.refresh.request_writer();
                         }
                         this.settle_busy_retry(error.as_ref(), cx);
                     }
@@ -160,51 +156,18 @@ impl ProfitMonitorView {
                 },
             ),
         );
-        let body = match &self.days_data {
-            LoadState::Loading { stale: None } => {
+        let body = match self.days_data.view(|report| report.rows.is_empty()) {
+            Ok(report) => day_table(report, width, &self.zone, palette, cx),
+            Err(Note::Loading) => {
                 centered_message(t!("profit_monitor.days.loading").to_string(), palette, cx)
             }
-            LoadState::NotReady => {
+            Err(Note::NotReady) => {
                 centered_message(t!("profit_monitor.not_ready").to_string(), palette, cx)
             }
-            LoadState::Failed(_) => {
-                let retry = view.clone();
-                v_flex()
-                    .w_full()
-                    .items_center()
-                    .gap(design::ui_px(cx, 10.0))
-                    .p(design::ui_px(cx, 16.0))
-                    .font_family(design::ui_font())
-                    .child(
-                        div()
-                            .text_color(moon(palette.red))
-                            .child(t!("profit_monitor.days.failed").to_string()),
-                    )
-                    .child(
-                        MoonButton::new("profit-monitor-days-retry")
-                            .label(t!("profit_monitor.days.retry").to_string())
-                            .size(MoonButtonSize::density(cx))
-                            .variant(MoonButtonVariant::Soft)
-                            .on_click(move |_, _, app| {
-                                retry.update(app, |this, cx| {
-                                    this.busy_retries.reset();
-                                    this.reload(false, cx);
-                                })
-                            })
-                            .render(),
-                    )
-                    .into_any_element()
-            }
-            LoadState::Ready(report)
-            | LoadState::Loading {
-                stale: Some(report),
-            } if report.rows.is_empty() => {
+            Err(Note::Empty) => {
                 centered_message(t!("profit_monitor.days.empty").to_string(), palette, cx)
             }
-            LoadState::Ready(report)
-            | LoadState::Loading {
-                stale: Some(report),
-            } => day_table(report, width, &self.zone, palette, cx),
+            Err(note) => note_el("profit-monitor-days-error", note, 12., palette, cx),
         };
         v_flex()
             .size_full()
@@ -464,7 +427,11 @@ pub(super) fn day_table(
 
 /// Build the table's date, profit and count cells from one shared breakdown.
 fn day_cells(date: String, quotes: &QuoteBreakdown) -> [String; 3] {
-    [date, day_profit(quotes).0, quotes.orders.to_string()]
+    [
+        date,
+        day_profit(quotes).0,
+        quotes.traded_volume.eligible_orders.to_string(),
+    ]
 }
 
 /// Build the separate summary cells with the approved period-total caption.
@@ -473,7 +440,6 @@ fn total_cells(quotes: &QuoteBreakdown) -> [String; 3] {
 }
 
 /// Keep the current month visible during writer catch-up, but clear it for a different query.
-/// Completed failures still go through `LoadState::apply`, which always drops retained figures.
 fn begin_days_read(state: &mut LoadState<DayReport>, background: bool) {
     if background {
         state.begin();

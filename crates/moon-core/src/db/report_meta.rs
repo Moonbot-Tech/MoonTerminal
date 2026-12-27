@@ -27,33 +27,6 @@ pub(in crate::db) fn meta_set(conn: &Connection, key: &str, value: &str) -> rusq
     Ok(())
 }
 
-/// `app_meta` key holding the time-axis generation counter.
-pub(crate) const AXIS_GENERATION_KEY: &str = "axis_gen";
-
-/// Advance the time-axis generation counter.
-///
-/// A single integer, and deliberately the ONLY thing `app_meta` carries about the axis: the
-/// segments themselves live in their own normalized table, because packing an append-only list
-/// into a scalar store means a hand-rolled parser, a cap policy and malformed-value recovery
-/// inside something whose whole contract is "one value". What a counter IS good for is exactly
-/// this — a cache anywhere in the process can hold the generation it computed under and compare.
-///
-/// A missing or unparseable value restarts at 1 rather than failing. The counter's only use is
-/// INEQUALITY, so a reset makes every cache recompute once, which is the safe direction; refusing
-/// to write would instead leave caches believing they were current.
-///
-/// Args:
-///     conn: Open writer connection, already inside the caller's transaction.
-///
-/// Returns:
-///     Nothing; the stored counter advances by one.
-pub(crate) fn bump_axis_generation(conn: &Connection) -> rusqlite::Result<()> {
-    let next = meta_get_i64(conn, AXIS_GENERATION_KEY)
-        .unwrap_or(0)
-        .wrapping_add(1);
-    meta_set(conn, AXIS_GENERATION_KEY, &next.to_string())
-}
-
 /// Read one `app_meta` value as an integer, returning `None` when lookup or parsing fails.
 pub(in crate::db) fn meta_get_i64(conn: &Connection, key: &str) -> Option<i64> {
     conn.query_row("SELECT value FROM app_meta WHERE key=?1", [key], |r| {

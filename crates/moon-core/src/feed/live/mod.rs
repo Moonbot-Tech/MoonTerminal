@@ -1007,6 +1007,9 @@ pub(super) fn run(
                     // process that just went away, and the republish below must not resurrect it.
                     waiting_for_strategy_rows = true;
                     let _ = tx.send(FeedMsg::CoreProcessRestarted);
+                    if let Some((tracker, _)) = &mut exit_fills {
+                        tracker.server_restarted();
+                    }
                     run_state_seen = RunStateSeen::default();
                     // Queued settings describe the process that went away. This event does not
                     // return from `run`, so `prepare_reconnect` never fires for it — without this

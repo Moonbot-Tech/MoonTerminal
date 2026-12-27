@@ -98,9 +98,7 @@ fn repeated_snapshot_restore_guards_summary_and_strategy_render_invalidations() 
     assert!(range_reset.contains("self.summary_popup_hover.reset_for_reload(true);"));
     let (changed, after_changed) = guarded_block(summary, "if snapshot_changed {");
     assert!(changed.contains("self.summary_derived = None;"));
-    assert!(changed.contains("self.summary_ui.retain_picks(&present);"));
     assert_eq!(summary.matches("self.summary_derived = None;").count(), 1);
-    assert_eq!(summary.matches("self.summary_ui.retain_picks(").count(), 1);
     assert!(summary.contains("self.data.restore(&read.data);"));
     assert!(summary.contains("self.data_dirty = !hit.fresh;"));
     assert!(after_changed.contains("self.restore_snapshot_metadata("));

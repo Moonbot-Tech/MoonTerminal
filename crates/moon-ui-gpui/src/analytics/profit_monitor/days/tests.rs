@@ -13,7 +13,9 @@ use moon_ui::{MoonPalette, MoonTheme, v_flex};
 
 /// Synthetic valued money has an independent expected display amount and deal count.
 fn quotes(profit: f64, orders: i64) -> QuoteBreakdown {
-    QuoteBreakdown::from_groups([(Some(0), profit, orders)]).with_valuation(ValuationCoverage {
+    let mut total = QuoteBreakdown::from_groups([(Some(0), profit, orders)]);
+    total.traded_volume.eligible_orders = orders;
+    total.with_valuation(ValuationCoverage {
         eligible_orders: orders,
         valued_orders: orders,
         unavailable_orders: 0,
@@ -44,7 +46,9 @@ fn total_cells_use_the_approved_caption_instead_of_a_raw_translation_key() {
         assert_eq!(total_cells(&quotes(12.0, 3))[0], "Итого за период");
     }
     let _locale = crate::test_locale::force("en");
-    assert_eq!(total_cells(&quotes(12.0, 3))[0], "Total for period");
+    let mut day = quotes(12.0, 3);
+    day.traded_volume.eligible_orders = 0;
+    assert_eq!(total_cells(&day), ["Total for period", "+12.00$", "0"]);
 }
 
 /// Ascending reader order must not put old days above today's closes or a past month's last day.
@@ -106,7 +110,17 @@ fn background_read_retains_figures_but_navigation_and_failure_withhold_them() {
         state.data().is_some(),
         "the renderer must retain its month rows during catch-up"
     );
-    state.apply(Err(moon_core::db::ReadFail::IncomparableQuote));
+    let busy = moon_core::db::ReadFail::failed(
+        moon_core::db::FailKind::Busy,
+        "busy",
+        "reports.sqlite",
+        "test",
+        moon_core::db::FailCode::None,
+    );
+    state.apply_or_keep(Err(busy), true);
+    assert_eq!(state.data().unwrap().total.orders, 3);
+    begin_days_read(&mut state, true);
+    state.apply_or_keep(Err(moon_core::db::ReadFail::IncomparableQuote), false);
     assert!(
         state.data().is_none(),
         "a completed failure must remove figures even after catch-up"

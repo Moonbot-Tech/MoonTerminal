@@ -157,7 +157,7 @@ fn run_worker(
             record_progress(&mut status, &mut sink, ValuationStage::CurrentRates, now_ms);
         }
         if store.is_none() || !super::cache_is_healthy() {
-            // Windows cannot quarantine an attached valuation file while either pass retains it.
+            // Windows cannot delete an attached valuation file while either pass retains it.
             if let Some(state) = reconciliation.as_mut() {
                 state.reader = None;
             }

@@ -220,7 +220,7 @@ Rules that are easy to break unnoticed:
   otherwise a deleted server's uid would go to a new one together with its history.
 - **The counter is raised to a "floor" on every start** — the maximum uid that any
   durable store has ever seen: `reports.sqlite` (three tables keyed by `core_uid`), `strategies.sqlite`
-  (four), `order_traces.sqlite`, `exit_fills.sqlite`, plus `layout.toml`, `charts.json` and `figures.json`. The counter appeared
+  (three), `order_traces.sqlite`, `exit_fills.sqlite`, plus `layout.toml`, `charts.json` and `figures.json`. The counter appeared
   only in schema v15, and before that it was seeded from SURVIVING servers, while the deleted core's rows
   are never cleaned. The floor is computed by `startup::observed_uid_floor` and passed into `AppConfig::load`
   as a number — no "config → DB" dependency arises. What is easy to break:
@@ -288,18 +288,17 @@ Rules that are easy to break unnoticed:
   read-only WAL anchor held by the permit keeps early read-write preference readers from
   triggering a last-connection checkpoint before the writer opens; a writer that parks closes it,
   since its open handle would keep the main file from being moved.
-  Confirmed damage is never "repaired" in place:
-  `reports.sqlite`, `reports.sqlite-wal` and `reports.sqlite-shm` are copied to staging, checked
-  by size and SHA-256, given versioned metadata and published by one directory rename into
-  `data/damaged-reports/`. Only a published snapshot permits atomically renaming the originals
-  into its `originals/` subfolder and creating a clean replica; the source bytes are not deleted. The private
-  `ReportWritePermit` does not let `spawn_writer` be called around this order, and the same lease
-  closes access for readers and a manual VACUUM from a second process. If the full check finds
-  damage, new reads stop before the same copy-first recovery runs in the background.
-  `Blocked`/`Failed` leave no bypassing read-write path.
-  - The `finalized` marker makes the original transfer a resumable transaction: after a crash the next
-    start finds already-moved members, checks them against the published hashes and finishes
-    the operation. A differing file stays saved; the writer stays off.
+  Confirmed damage is never "repaired" in place.
+  A published manifest in `data/damaged-reports/` lists `reports.sqlite`, its WAL and its SHM.
+  Only then are the files renamed into its `originals/` directory in that order. The writer
+  needs no second copy of a damaged database on the same disk. The private `ReportWritePermit`
+  enforces this order and the lease keeps other writers and maintenance out. Background
+  replacement also closes new reads and drains outstanding readers first.
+  - The `finalized` marker closes a recovery. An interrupted move resumes before a new main
+    file can meet old sidecars. If the main file was never moved or a rollback restored it,
+    the next startup checks it anew. Older manifests include separate copies. Withdraw them
+    only after verifying the live files against the recorded sizes and hashes. Preserve a
+    sole surviving copy. Conflicting sets keep the writer off.
   - A new confirmed damage within 24 hours after a successful replacement trips the circuit breaker:
     the current set stays in place, so a filesystem or sync problem does not create
     an infinite chain of copies.
@@ -315,7 +314,7 @@ Rules that are easy to break unnoticed:
     fresh replica" (`report_notice::fresh_replica_action`) behind a confirmation; it is never
     offered while a check runs, and a second press while one runs is refused.
     `start_fresh_replica` runs off the UI thread: it closes reads and drains the reader budget,
-    then sets the three files aside through the same copy-verify-publish-retire path as confirmed
+    then sets the three files aside through the same manifest and rename path as confirmed
     damage, into a snapshot whose metadata says no damage was found (a user set-aside does not
     trip the 24-hour circuit breaker). On success write access opens, the parked writer drops
     whatever was queued for the old replica, numbers the fresh valuation outbox above the
@@ -323,10 +322,10 @@ Rules that are easy to break unnoticed:
     from the start; the notice becomes `FreshReplicaStarted` with the snapshot path. The check
     that could not run is still never treated as a pass: nothing is written to the unchecked files.
     - A failed move (the file held, too little space) puts back whatever it retired, withdraws
-      the published copy, reopens reads and shows `FreshReplicaFailed` with the action offered
-      again. A copy that cannot be withdrawn, or a member that cannot be put back, is stuck: the
+      the published manifest, reopens reads and shows `FreshReplicaFailed` with the action offered
+      again. A manifest that cannot be withdrawn, or a member that cannot be put back, is stuck: the
       notice is `Failed`, no retry is offered, reads reopen only over a complete live set, and the
-      next start's resume finishes the move. Report requeries when a set-aside ends, since reads
+      next start resolves the pending manifest. Report requeries when a set-aside ends, since reads
       were closed while it ran.
     - Settings → Storage → Data by core does not send a report delete to a writer that is not
       running (`report_recovery::recording_stopped`); it reports that recording is off in this
@@ -388,8 +387,8 @@ by the selected core.
 A scope change can happen between a click, a background-request reply, a native picker/dialog and sending
 the command. Therefore an async result must carry the identity of the current scope/revision and be accepted
 only on a match: a Report query compares its own sequence and filter, Analytics
-invalidates previous query identities, and Report export after path selection compares the group
-workspace generation and the effective core IDs. Deferred, mutating and destructive paths
+invalidates previous query identities, and Report export captures its parameters before opening the
+picker and rechecks the effective group scope and core IDs when it returns. Deferred, mutating and destructive paths
 (`Strategies`, tuner Save/Copy, order edit, Assets Market Sell, wallet transfer, Report export,
 Report delete/restore, Analytics purge) re-check the effective core immediately before
 the write or send. Report-only cleanup rechecks that scope after every wait. Once a whole
@@ -398,8 +397,10 @@ continuation still requires the original group's access, the same connection and
 confirmed strategy revision until removal, then the strategy must stay absent.
 A refusal does not move the action onto a new core: a stale
 Market Sell does not send the command, shows a warning and closes the confirmation; a stale wallet
-transfer clears the pending dialog without a command; a stale Report export writes a cancellation to the log and does not
-create a file; a purge stays in the visible failed state.
+transfer clears the pending dialog without a command. A stale Report export tells the user why
+it was cancelled and creates no file. A purge stays in the visible failed state.
+The read-only trade log belongs to its original row and dialog. It can finish after a workspace
+change while its displayed timestamps continue to follow the selected clock.
 
 Analytics retains immutable aggregate snapshots across window lifetimes in a process-owned LRU
 (12 entries, an estimated 32 MiB). Keys carry resolved periods, the report time axis, effective
@@ -1365,8 +1366,10 @@ Unknown denominations retain their core identities and counts but publish no mon
 
 A missing candle up to the current closed horizon is not a final "rate unavailable".
 `rate_searches` stores the reached horizon and the wall-clock time of the next attempt; the row stays
-pending, survives a restart and is retried without a hot loop. Changing `ALGORITHM_VERSION` moves
-the old derived-cache family into archive and fully rebuilds the valuations, without changing the report DBs.
+pending, survives a restart and is retried without a hot loop. Changing `ALGORITHM_VERSION` invalidates the
+old valuations. Recovery discards a damaged valuation cache, starting with its main file so any
+interruption leaves recognizable orphaned sidecars. The worker rebuilds it from the report rows.
+Report replicas have their own recovery protocol and are never discarded along with this cache.
 
 Both branches build the same `CoverageSql` through `valuation::projection(mode, attached, ...)`, so
 Report per-column values, the totals row, export, the Analytics summary, calendar, groups and

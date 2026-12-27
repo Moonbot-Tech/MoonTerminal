@@ -90,15 +90,6 @@ impl SummaryUi {
             self.lines = CoreLines::Selected;
         }
     }
-
-    /// Drop picks naming cores a freshly applied snapshot no longer has, so a pick cannot
-    /// linger invisibly and come back on a later period.
-    ///
-    /// Args:
-    ///     present: Core uids of the new snapshot.
-    pub(in crate::analytics) fn retain_picks(&mut self, present: &BTreeSet<u64>) {
-        self.picked.retain(|uid| present.contains(uid));
-    }
 }
 
 #[cfg(test)]

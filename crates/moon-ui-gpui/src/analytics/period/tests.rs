@@ -1,6 +1,6 @@
 //! Regression coverage for the minute-precise bounds of a custom Analytics period.
 
-use super::{Period, Tab, custom_bounds as zoned_custom_bounds, exact_secs_of_day, seed_period};
+use super::{Period, custom_bounds as zoned_custom_bounds, exact_secs_of_day};
 use crate::controls::date_range::{Bound, MINUTE, field_of_exclusive, secs_of_dt};
 
 /// UTC Unix seconds of a UTC civil time.
@@ -40,24 +40,23 @@ fn custom_bounds(
     to: Option<jiff::civil::DateTime>,
     tomorrow: i64,
 ) -> (i64, i64) {
-    zoned_custom_bounds(from, to, tomorrow, &jiff::tz::TimeZone::UTC)
+    zoned_custom_bounds(from, to, tomorrow, Period::All, &jiff::tz::TimeZone::UTC)
 }
 
-/// Replacing `seed_period`'s `Tab::Strategies => strat` arm with `summary` restores the wrong
-/// picker range after reopening Strategy Tuning, hiding its active custom filter from the user.
+/// Editing one picker in the new display zone must leave the other instant unchanged.
 #[test]
-fn seed_period_uses_the_reopened_tabs_persisted_axis() {
-    let summary = Period::Custom(1_701_000_000, 1_701_086_400);
-    let strategy = Period::Custom(1_702_000_000, 1_702_172_800);
-
-    assert!(
-        seed_period(Tab::Strategies, Some(summary), Some(strategy)) == Some(strategy),
-        "Strategy Tuning must reopen with its own custom period"
-    );
-    assert!(seed_period(Tab::Summary, Some(summary), Some(strategy)) == Some(summary));
-    assert!(seed_period(Tab::Calendar, Some(summary), Some(strategy)) == Some(summary));
-    assert!(seed_period(Tab::Strategies, Some(summary), None).is_none());
-    assert!(seed_period(Tab::Summary, None, Some(strategy)).is_none());
+fn a_custom_range_round_trips_in_either_header_zone() {
+    let from = utc_secs(2026, 1, 1, 23, 45, 0);
+    let to = from + 3_600;
+    for zone in ["Asia/Tokyo", "America/New_York"] {
+        let zone = jiff::tz::TimeZone::get(zone).unwrap();
+        let left = crate::controls::date_range::dt_of_secs(from, &zone);
+        let right = field_of_exclusive(to, &zone);
+        assert_eq!(
+            zoned_custom_bounds(left, right, to, Period::All, &zone),
+            (from, to)
+        );
+    }
 }
 
 /// Removing `exact_secs_of_day`'s civil-date identity check makes both cells resolve to December
@@ -283,4 +282,23 @@ fn the_period_label_names_the_last_minute_inside_the_range() {
         Period::Custom(midnight(2026, 8, 4), midnight(2026, 8, 5)).title(&jiff::tz::TimeZone::UTC);
 
     assert_eq!(label, "04.08.26 00:00 – 04.08.26 23:59");
+}
+
+/// 02:30 occurs twice in Warsaw. Editing the other field must keep the second occurrence.
+#[test]
+fn editing_one_bound_preserves_the_other_side_of_the_fold() {
+    let zone = jiff::tz::TimeZone::get("Europe/Warsaw").unwrap();
+    let from = utc_secs(2026, 10, 25, 1, 30, 0);
+    let to = from + 3600;
+    let left = Some(at(2026, 10, 25, 2, 30));
+    let right = field_of_exclusive(to, &zone);
+    let read = |right| zoned_custom_bounds(left, right, to, Period::Custom(from, to), &zone);
+    assert_eq!(read(right), (from, to));
+    assert_eq!(read(field_of_exclusive(to + 60, &zone)), (from, to + 60));
+    let early = from - 3600;
+    let right = field_of_exclusive(early, &zone);
+    assert_eq!(
+        zoned_custom_bounds(None, right, to, Period::Custom(0, early), &zone),
+        (-1, early)
+    );
 }

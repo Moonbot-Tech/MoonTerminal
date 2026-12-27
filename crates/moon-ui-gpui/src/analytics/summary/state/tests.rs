@@ -24,13 +24,18 @@ fn a_double_toggle_removes_the_pick_and_keeps_the_mode() {
     assert_eq!(ui.lines, CoreLines::Selected);
 }
 
-/// Picks of cores a fresh snapshot lacks are dropped; picks it still has stay. Keeping a stale
-/// pick leaves Selected mode drawing nothing while the hint believes something is picked.
+/// Periods without a series hide its line until the next matching query.
 #[test]
-fn retain_picks_drops_cores_the_snapshot_lacks() {
+fn a_pick_survives_an_empty_period_and_a_second_selection() {
+    use crate::analytics::summary::model::shown_cores;
+    use moon_core::db::analytics::CoreSeries;
     let mut ui = SummaryUi::default();
     ui.toggle_pick(7);
+    assert!(shown_cores(&[], ui.lines, &ui.picked).is_empty());
     ui.toggle_pick(9);
-    ui.retain_picks(&[9, 11].into_iter().collect());
-    assert_eq!(ui.picked.iter().copied().collect::<Vec<_>>(), [9]);
+    let present = [7, 9, 11].map(|uid| CoreSeries {
+        uid,
+        ..Default::default()
+    });
+    assert_eq!(shown_cores(&present, ui.lines, &ui.picked), [0, 1]);
 }

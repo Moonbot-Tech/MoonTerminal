@@ -12,7 +12,8 @@ pub fn query_report_wins(conn: &Connection, filter: &ReportFilter) -> ReadResult
         ..filter.clone()
     };
     let sources = read_sources_res(conn)?;
-    let meta = report_strategy_meta(conn, &filter).map_err(|error| read_fail(CTX, error))?;
+    let meta =
+        report_strategy_meta(conn, &filter).map_err(|error| read_fail_on(conn, CTX, error))?;
     let mut result = (0, 0);
     for src in sources {
         let (where_sql, params) = build_where(&filter, &src.cols, &meta);
@@ -25,7 +26,7 @@ pub fn query_report_wins(conn: &Connection, filter: &ReportFilter) -> ReadResult
             .query_row(&sql, rusqlite::params_from_iter(&params), |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
             })
-            .map_err(|error| read_fail(CTX, error))?;
+            .map_err(|error| read_fail_on(conn, CTX, error))?;
         result.0 += counts.0;
         result.1 += counts.1;
     }
@@ -149,12 +150,12 @@ pub fn strategy_purge_rows(
         let sql = format!("SELECT {rec_id} FROM {} r{where_sql}", src.table);
         let refs: Vec<&dyn rusqlite::types::ToSql> =
             params.iter().map(|value| value.as_ref()).collect();
-        let mut stmt = conn.prepare(&sql).map_err(|e| read_fail(CTX, e))?;
+        let mut stmt = conn.prepare(&sql).map_err(|e| read_fail_on(conn, CTX, e))?;
         let rows = stmt
             .query_map(refs.as_slice(), |row| row.get::<_, i64>(0))
-            .map_err(|e| read_fail(CTX, e))?;
+            .map_err(|e| read_fail_on(conn, CTX, e))?;
         for row in rows {
-            match row.map_err(|e| read_fail(CTX, e))? {
+            match row.map_err(|e| read_fail_on(conn, CTX, e))? {
                 0 => out.legacy_rows += 1,
                 rec_id => out.rec_ids.push(rec_id),
             }
@@ -185,7 +186,7 @@ pub fn strategy_purge_rows(
 pub fn query_totals(conn: &Connection, f: &ReportFilter) -> ReadResult<ReportTotals> {
     let _money = super::super::pin_money_read(conn);
     let meta = report_strategy_meta(conn, f)
-        .map_err(|error| read_fail("reports: resolve strategy mask", error))?;
+        .map_err(|error| read_fail_on(conn, "reports: resolve strategy mask", error))?;
     let sources = read_sources_res(conn)?;
     with_valuation_fallback(
         conn,
@@ -216,7 +217,7 @@ pub fn query_totals(conn: &Connection, f: &ReportFilter) -> ReadResult<ReportTot
 /// Errors:
 ///     Returns `Failed` when the first pass fails for any reason other than proven derived
 ///     corruption, and when the cache-free retry fails in turn.
-pub(super) fn with_valuation_fallback<T>(
+pub(in crate::db) fn with_valuation_fallback<T>(
     conn: &Connection,
     ctx: &'static str,
     retry_ctx: &'static str,
@@ -230,10 +231,9 @@ pub(super) fn with_valuation_fallback<T>(
                 &format!("DETACH DATABASE {}", crate::db::valuation::SCHEMA),
                 [],
             );
-            attempt(false).map_err(|retry_error| read_fail(retry_ctx, retry_error))
+            attempt(false).map_err(|retry_error| read_native_on(conn, retry_ctx, retry_error))
         }
-        // The guard above already performed schema attribution for this exact error.
-        Err(error) => Err(read_fail(ctx, error)),
+        Err(error) => Err(read_native_on(conn, ctx, error)),
     }
 }
 
@@ -446,12 +446,8 @@ impl EntrySpendSql {
 /// Build the entry-spend SQL for one source.
 ///
 /// A counted row is CLOSED (the caller already restricts the scope), non-Funding, with a positive
-/// numeric settled spend and a numeric settled profit. It takes the POSITIVE-SPEND half from the
-/// house average-order definition (`analytics::groups::avg_order`,
-/// `analytics::profit_monitor::average_order`) and ADDS the Funding exclusion on top — the two are
-/// deliberately NOT identical, because neither Analytics query filters `sellreason`, so a
-/// positive-spend Funding row moves their averages and not this one. Do not "restore parity" in
-/// either direction without deciding which surface is wrong. The numeric-profit and settled-spend
+/// numeric settled spend and a numeric settled profit. Funding affects the net result,
+/// while trade counts and the average order exclude it. The numeric-profit and settled-spend
 /// legs reuse [`crate::db::valuation::source_predicates`] so this cannot silently disagree with the
 /// valuation cache about which rows are eligible.
 ///

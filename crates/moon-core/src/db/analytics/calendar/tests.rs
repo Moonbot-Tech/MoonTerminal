@@ -76,7 +76,7 @@ fn buckets_by_utc_day_fills_gaps_and_counts_wins() {
         to: D0 + 3 * 86_400,
         ..Default::default()
     };
-    let days = calendar_cells_from(&c, &q, ProjectionMode::Native).unwrap();
+    let days = calendar_cells_from(&c, &q, ProjectionMode::Native, Grid::Days).unwrap();
     // Dense range: exactly three days, including empty day 1.
     assert_eq!(
         days.iter().map(|d| d.start).collect::<Vec<_>>(),
@@ -117,7 +117,8 @@ fn calendar_bucket_uses_the_selected_civil_day() {
         ..Default::default()
     };
 
-    let days = calendar_cells_from(&c, &q, ProjectionMode::Native).expect("calendar reads");
+    let days =
+        calendar_cells_from(&c, &q, ProjectionMode::Native, Grid::Days).expect("calendar reads");
 
     let populated: Vec<_> = days.iter().filter(|day| day.totals.trades != 0).collect();
     assert_eq!(populated.len(), 1);
@@ -137,7 +138,7 @@ fn empty_period_is_successful_empty() {
     };
     // A schema with no trades yields a successful empty calendar, not an infinite fill.
     assert_eq!(
-        calendar_cells_from(&c, &q, ProjectionMode::Native)
+        calendar_cells_from(&c, &q, ProjectionMode::Native, Grid::Days)
             .unwrap()
             .len(),
         0
@@ -155,7 +156,7 @@ fn respects_period_bounds_excluding_to() {
         to: D0 + 3 * 86_400,
         ..Default::default()
     };
-    let days = calendar_cells_from(&c, &q, ProjectionMode::Native).unwrap();
+    let days = calendar_cells_from(&c, &q, ProjectionMode::Native, Grid::Days).unwrap();
     assert_eq!(days.len(), 3);
     assert_eq!(days[0].totals.trades, 1);
     assert!(days.iter().all(|d| (d.totals.profit - 99.0).abs() > 1e-9)); // Day 3 is excluded.
@@ -309,7 +310,7 @@ fn percent_metric_is_profit_over_spent() {
         ..Default::default()
     };
     // USDT (default): raw money, 10 - 3 = 7.
-    let usd = calendar_cells_from(&c, &base, ProjectionMode::Native).unwrap();
+    let usd = calendar_cells_from(&c, &base, ProjectionMode::Native, Grid::Days).unwrap();
     assert!(
         (usd[0].totals.profit - 7.0).abs() < 1e-9,
         "usd={}",
@@ -323,6 +324,7 @@ fn percent_metric_is_profit_over_spent() {
             ..base.clone()
         },
         ProjectionMode::Percent,
+        Grid::Days,
     )
     .unwrap();
     assert!(
@@ -352,6 +354,7 @@ fn percent_metric_excludes_zero_spent() {
             ..Default::default()
         },
         ProjectionMode::Percent,
+        Grid::Days,
     )
     .unwrap();
     // Only the +5% trade survives: one trade, one win, +5% — the zero-spent row is gone from
@@ -372,6 +375,7 @@ fn percent_metric_excludes_zero_spent() {
             ..Default::default()
         },
         ProjectionMode::Native,
+        Grid::Days,
     )
     .unwrap();
     assert_eq!(usd[0].totals.trades, 2);
@@ -529,7 +533,7 @@ fn one_day(c: &Connection, projection: ProjectionMode) -> CellTotals {
         to: D0 + 86_400,
         ..Default::default()
     };
-    let days = calendar_cells_from(c, &q, projection).expect("calendar reads");
+    let days = calendar_cells_from(c, &q, projection, Grid::Days).expect("calendar reads");
     assert_eq!(days.len(), 1, "fixture seeds exactly one day");
     days[0].totals
 }
@@ -1158,11 +1162,35 @@ fn a_funding_only_day_is_not_empty() {
         to: D0 + 86_400,
         ..Default::default()
     };
-    let days = calendar_cells_from(&c, &q, ProjectionMode::Native).unwrap();
+    let days = calendar_cells_from(&c, &q, ProjectionMode::Native, Grid::Days).unwrap();
     assert_eq!(days.len(), 1);
     assert_eq!(days[0].totals.trades, 0);
     assert!(
         days[0].has_activity(),
         "money without a trade is still activity"
     );
+}
+
+/// Unselected cores may carry older history. Only an explicit range should show its leading gaps.
+#[test]
+fn all_history_begins_at_the_first_matching_day() {
+    let c = seed(&[
+        (D0 + 100, 1, 10.),
+        (D0 + 86400 + 100, 2, 1.),
+        (D0 + 3 * 86400 + 100, 2, 2.),
+    ]);
+    for (from, first, len) in [(-1, D0 + 86400, 3), (D0, D0, 4)] {
+        let query = Query {
+            from,
+            to: D0 + 4 * 86400,
+            cores: vec![2],
+            ..Default::default()
+        };
+        let period = calendar_period_from(&c, &query, None, false).unwrap();
+        let days = &period.data().unwrap().current;
+        assert_eq!((days[0].start, days.len()), (first, len));
+        assert_eq!(days[len - 2].totals.trades, 0);
+        let hourly = calendar_period_from(&c, &query, None, true).unwrap();
+        assert_eq!(hourly.data().unwrap().current.len(), 2);
+    }
 }

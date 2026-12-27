@@ -202,7 +202,9 @@ fn normalized_quote_breakdown_matches_unfenced_sql() {
                             ..Default::default()
                         };
                         query.floor_all_history();
-                        let old = unfenced_quote_breakdown(&conn, &query);
+                        let mut old = unfenced_quote_breakdown(&conn, &query);
+                        // The frozen projection has no trade column. Every fixture row is a trade.
+                        old.traded_volume.eligible_orders = old.orders;
                         let new = quote_breakdown_on(&conn, &query).unwrap();
                         assert_eq!(format!("{old:?}"), format!("{new:?}"));
                         let monitor = query::quote_breakdown_unfenced_on(&conn, &query).unwrap();
@@ -1302,6 +1304,10 @@ fn summary_omits_previous_stats_when_quote_changes() {
         summary.prev.is_none(),
         "USDT previous must not compare with USDC"
     );
+    let mut all = q(-1, day + 86400);
+    all.metric = ProfitMetric::Percent;
+    let summary = summary_on(&conn, &all, false, false).unwrap();
+    assert!(summary.data().unwrap().prev.is_none());
 
     drop(conn);
     remove_db(&path);

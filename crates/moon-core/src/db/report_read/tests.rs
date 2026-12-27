@@ -575,6 +575,38 @@ fn empty_core_filter_counts_distinct_counted_cores_once() {
     assert_eq!(sliced[0].quotes.counted_cores, own.quotes.counted_cores);
 }
 
+/// A page of funding payments must not displace the latest actual trades.
+#[test]
+fn mini_trade_limit_skips_funding_without_changing_notifications() {
+    let conn = traded_volume_report(1);
+    conn.execute_batch(
+        "INSERT INTO orders_rep (core_uid, newrecid, closedate, sellreason)
+         VALUES (1, 6, 1700000180, 'Funding'), (1, 7, 1700000240, 'Funding');",
+    )
+    .unwrap();
+    let mut filter = ReportFilter {
+        core_uids: vec![1],
+        ..Default::default()
+    };
+    assert_eq!(
+        super::query_mini_trades(&conn, &filter, 2).unwrap().rec_ids,
+        [2, 1]
+    );
+    assert_eq!(
+        super::query_notify_trades(&conn, &filter, 5)
+            .unwrap()
+            .rec_ids,
+        [7, 6, 4, 2, 1]
+    );
+    filter.date_from = Some(1700000120);
+    assert!(
+        super::query_mini_trades(&conn, &filter, 2)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+}
+
 /// Removing the exit leg, signing short quantity, reusing `spentbtc`, moving the closed/Funding
 /// predicates into `build_where`, or coupling volume completeness to profit coverage turns one of
 /// these exact assertions red and would misstate the current filtered Report footer.
@@ -596,21 +628,10 @@ fn filtered_traded_volume_is_unsigned_two_sided_and_uses_the_active_rate_mode() 
         .iter()
         .position(|c| c == super::MINI_ENTRY_VOLUME_RATE_COLUMN)
         .unwrap();
-    for (id, row) in mini.rec_ids.iter().zip(&mini.rows) {
-        assert_eq!(
-            row[rate_ix],
-            if *id == 4 {
-                Value::Null
-            } else {
-                Value::Real(1.0)
-            }
-        );
+    assert_eq!(mini.rec_ids, [2, 1]);
+    for row in &mini.rows {
+        assert_eq!(row[rate_ix], Value::Real(1.0));
     }
-    assert_eq!(
-        mini.rows.len(),
-        3,
-        "open and other-core decoys stay excluded"
-    );
     assert!(
         !super::display_columns(&current_conn)
             .unwrap()
@@ -679,15 +700,9 @@ fn filtered_traded_volume_is_unsigned_two_sided_and_uses_the_active_rate_mode() 
         .iter()
         .position(|c| c == super::MINI_ENTRY_VOLUME_RATE_COLUMN)
         .unwrap();
-    for (id, row) in mini.rec_ids.iter().zip(&mini.rows) {
-        assert_eq!(
-            row[rate_ix],
-            if *id == 4 {
-                Value::Null
-            } else {
-                Value::Real(0.5)
-            }
-        );
+    assert_eq!(mini.rec_ids, [2, 1]);
+    for row in &mini.rows {
+        assert_eq!(row[rate_ix], Value::Real(0.5));
     }
     let historical_result =
         query_totals(&historical_conn, &filter(super::ValuationMode::Historical))
@@ -3054,25 +3069,9 @@ fn chart_history_carries_the_strategy_id_and_tolerates_an_old_table() {
     );
 }
 
-/// `report_read/passes.rs:run_row_pass` — the open block carries its OWN leading order, newest opening
-/// first, independent of whatever column the table itself is sorted by, and independent of which
-/// physical source each open row lives in.
-///
-/// Two physical sources (`orders_rep` and the legacy `closed_sell_reports`) each contribute open
-/// rows, so the in-Rust merge — not just each source's own `ORDER BY` — has to interleave them
-/// correctly. `OPEN-LEGACY-MID` lands strictly between the two typed open rows by buydate: a
-/// single-source fixture would stay green even with the merge comparator's direction reversed,
-/// since each source's own SQL order would already be right on its own.
-///
-/// Breakage: dropping the `open_order` override so the open block falls back to the caller's own
-/// sort, or reverting any ONE of its three consumers (the SQL `dir`, the per-source `order`
-/// expression, or the merge comparator's `if desc { o.reverse() } else { o }`) back to the
-/// caller's original `pass.desc`/`pass.sort_col`. Either turns the block that exists to answer
-/// "what is running right now" into one led by the position opened weeks ago, while the closed
-/// rows below it must keep following the caller's own ascending order — proving the open block
-/// has its own rule rather than the whole query having been reversed.
+/// The leading positions and the closed rows follow the same arrow independently.
 #[test]
-fn open_block_stays_newest_first_across_both_sources_under_an_ascending_sort() {
+fn open_and_closed_blocks_follow_the_header_across_sources() {
     let conn = Connection::open_in_memory().expect("open row-order fixture");
     conn.execute_batch(
         "CREATE TABLE orders_rep (
@@ -3099,26 +3098,34 @@ fn open_block_stays_newest_first_across_both_sources_under_an_ascending_sort() {
     .expect("seed multi-source row-order fixture");
     super::super::test_support::rep_init(&conn);
 
-    let table = query_reports(&conn, &ReportFilter::default(), "buydate", false, 100)
-        .expect("query reports sorted ascending by buydate");
-
-    let coins: Vec<Option<String>> = (0..table.rows.len())
-        .map(|row| text(&table, row, "coin"))
-        .collect();
-
-    assert_eq!(
-        coins,
-        vec![
-            Some("OPEN-TYPED-NEW".to_string()),
-            Some("OPEN-LEGACY-MID".to_string()),
-            Some("OPEN-TYPED-OLD".to_string()),
-            Some("CLOSED-TYPED".to_string()),
-            Some("CLOSED-LEGACY".to_string()),
-        ],
-        "the open block, interleaved across both physical sources newest-opening-first, must \
-         lead, followed by the closed rows still in the caller's own ascending buydate order — \
-         proving the closed rows were never reversed, only the open block"
-    );
+    for (key, expected) in [
+        (
+            "buydate",
+            [
+                "OPEN-TYPED-OLD",
+                "OPEN-LEGACY-MID",
+                "OPEN-TYPED-NEW",
+                "CLOSED-TYPED",
+                "CLOSED-LEGACY",
+            ],
+        ),
+        (
+            "closedate",
+            [
+                "OPEN-TYPED-NEW",
+                "OPEN-LEGACY-MID",
+                "OPEN-TYPED-OLD",
+                "CLOSED-LEGACY",
+                "CLOSED-TYPED",
+            ],
+        ),
+    ] {
+        let table = query_reports(&conn, &ReportFilter::default(), key, false, 100).unwrap();
+        let coins: Vec<String> = (0..table.rows.len())
+            .map(|row| text(&table, row, "coin").unwrap())
+            .collect();
+        assert_eq!(coins, expected);
+    }
 }
 
 /// `db/report_read/passes.rs:run_row_pass` must retain an ASC `NULLS LAST` equivalent while optimizing

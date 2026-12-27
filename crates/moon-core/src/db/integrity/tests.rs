@@ -148,7 +148,7 @@ fn healthy_db_is_ok_and_damaged_db_is_reported() {
 
 /// `db/integrity/mod.rs:writer_should_stop` must latch corruption until safe recovery.
 ///
-/// Removing the `WRITES_BLOCKED.store` allows the sole writer to retry a malformed image forever
+/// Ignoring the live damage verdict allows the sole writer to retry a malformed image forever
 /// and lets later batches continue touching a replica that the background check condemned.
 /// Removing `clear_after_recovery`'s active-latch reset leaves the same damage banner and writer
 /// block behind after the exact malformed file set was safely retired.
@@ -166,11 +166,12 @@ fn corruption_latches_the_writer_block() {
 
     assert!(writer_should_stop(&error));
     assert!(writes_blocked());
-    assert!(matches!(active_damage(), Some(Integrity::Damaged(_))));
+    publish(Integrity::Ok);
+    assert!(matches!(status().as_deref(), Some(Integrity::Damaged(_))));
 
     clear_after_recovery();
     assert!(!writes_blocked());
-    assert!(active_damage().is_none());
+    assert_eq!(status().as_deref(), Some(&Integrity::NotPresent));
     reset_test_state();
 }
 

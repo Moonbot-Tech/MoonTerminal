@@ -112,6 +112,11 @@ fn total_lines(total: &QuoteBreakdown, label: &str) -> Vec<(String, QuoteBreakdo
                 QuoteBreakdown {
                     unknown_orders: orders,
                     orders,
+                    traded_volume: moon_core::db::TradedVolume {
+                        eligible_orders: total.traded_volume.unknown_orders,
+                        unknown_orders: total.traded_volume.unknown_orders,
+                        ..Default::default()
+                    },
                     ..QuoteBreakdown::default()
                 },
             ),
@@ -613,7 +618,7 @@ fn column_values(
         .filter_map(|column| {
             let (text, sign) = match column {
                 ReportColumn::Profit => profit_cell(total),
-                ReportColumn::Trades => (total.orders.to_string(), None),
+                ReportColumn::Trades => (total.traded_volume.eligible_orders.to_string(), None),
                 ReportColumn::Average => per_part(total, average_cell),
                 ReportColumn::Volume => per_part(total, volume_cell),
                 ReportColumn::Native if total_row => (String::new(), None),

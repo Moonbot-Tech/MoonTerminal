@@ -73,7 +73,7 @@ impl<'a> From<&'a Order> for Observation<'a> {
     }
 }
 
-/// A queued link reserves the match but is retried until the writer confirms it.
+/// Retry until the writer binds this order or confirms the report already has sales.
 struct Link {
     report_uid: i64,
     committed: Arc<AtomicBool>,
@@ -87,6 +87,7 @@ struct Tracked {
     leg: Option<LegState>,
     next_seq: u32,
     link: Option<Link>,
+    retired: bool,
 }
 
 impl Tracked {
@@ -285,6 +286,15 @@ impl ExitFillTracker {
         }
     }
 
+    /// The SDK will still emit the old removal images before the new orders.
+    /// Keep their last execution for End, but stop matching them to new reports.
+    pub(super) fn server_restarted(&mut self) {
+        self.removed.clear();
+        for order in self.orders.values_mut() {
+            order.retired = true;
+        }
+    }
+
     /// Consume every captured order image in packet order, including the final removal image.
     pub(super) fn observe<'a>(
         &mut self,
@@ -364,6 +374,7 @@ impl ExitFillTracker {
                         previous_entry: None,
                         leg,
                         next_seq,
+                        retired: false,
                         link: report_uid.map(|report_uid| Link {
                             report_uid,
                             committed: Arc::new(AtomicBool::new(true)),
@@ -381,7 +392,9 @@ impl ExitFillTracker {
                         last_seq: tracked.next_seq - 1,
                     });
                 }
-                self.removed.push_back((now_ms, tracked));
+                if !tracked.retired {
+                    self.removed.push_back((now_ms, tracked));
+                }
             }
         }
     }
@@ -441,7 +454,7 @@ impl ExitFillTracker {
             .orders
             .values_mut()
             .chain(self.removed.iter_mut().map(|(_, order)| order))
-            .filter(|order| entry.matches(order));
+            .filter(|order| !order.retired && entry.matches(order));
         let (Some(order), None) = (candidates.next(), candidates.next()) else {
             return None;
         };

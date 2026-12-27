@@ -35,7 +35,7 @@ use super::{mini_access, visible_cores};
 use super::cache::{
     CachedOrders, CachedReport, CachedStrategies, CachedTrades, OrderCoreInputs, OrderValueInputs,
     OrdersInputs, ReportInputs, Reuse, StrategiesInputs, StrategyCoreInputs, StrategyWaitInputs,
-    TradesInputs, Window, report_scope, reuse, valid_until_ms,
+    TradesInputs, report_scope, reuse, valid_until_ms,
 };
 use crate::labels::section_label;
 use crate::{HostKind, TgHost};
@@ -64,8 +64,11 @@ pub(super) fn mini_report(
     let now = moon_core::util::time::now_unix_secs() as i64;
     // Same `Period` values the Today / Yesterday / Month / Last month buttons construct.
     let request = ReportRequest::new(report_period(period), false);
-    let bounds = request.bounds(now, &zone);
-    let Some(deadline) = valid_until_ms(period, now, &zone) else {
+    let bounds = request
+        .bounds(now, &zone)
+        .and_then(|(from, to)| Some((from, to, crate::report::mini_report_end(to, &zone)?)));
+    let Some(((from, to, through), deadline)) = bounds.zip(valid_until_ms(period, now, &zone))
+    else {
         let _ = reply.try_send(Err(MiniAppApiError::ReadFailed));
         return;
     };
@@ -73,11 +76,8 @@ pub(super) fn mini_report(
     let order = CoreOrder::new(host.config());
     let names = CoreNames::from_servers(&host.config().servers);
     let venues = host.session().core_venues().clone();
-    let window = bounds.and_then(|(from, to)| Window::of(from, to, now, &zone));
-    let inputs = revision.zip(window).map(|(revision, window)| ReportInputs {
+    let inputs = revision.map(|revision| ReportInputs {
         revision,
-        window,
-        zone: zone.clone(),
         locale: rust_i18n::locale().to_string(),
         names: names.clone(),
         venues: venues.clone(),
@@ -88,7 +88,8 @@ pub(super) fn mini_report(
             cached.chat == chat_id
                 && cached.period == period
                 && cached.dto.valid_until_ms == deadline
-                && cached.report.zone == zone,
+                && cached.zone == zone
+                && cached.window == (from, through),
             cached.at.elapsed(),
             cached.access == access,
             cached.inputs.as_ref(),
@@ -97,18 +98,13 @@ pub(super) fn mini_report(
         None => Reuse::Read,
     };
     match verdict {
-        Reuse::Serve => {
+        Reuse::Serve | Reuse::Rebuild => {
             if let Some(cached) = &host.state().mini_report_last {
-                let _ = reply.try_send(Ok(cached.dto.clone()));
-            }
-            return;
-        }
-        Reuse::Rebuild => {
-            if let (Some(cached), Some((_, to))) = (&host.state().mini_report_last, bounds) {
-                // The rows as read, answered with the window's end as a read now would carry it.
-                let mut report = cached.report.clone();
-                report.to = to;
-                let _ = reply.try_send(report_dto(report, scope, deadline));
+                let mut dto = cached.dto.clone();
+                if verdict == Reuse::Rebuild {
+                    dto.to_text = super::dto::stamp(to, &zone);
+                }
+                let _ = reply.try_send(Ok(dto));
             }
             return;
         }
@@ -119,25 +115,19 @@ pub(super) fn mini_report(
         let _ = reply.try_send(Err(MiniAppApiError::Busy));
         return;
     }
-    let Some((from, to)) = bounds else {
-        let _ = reply.try_send(Err(MiniAppApiError::ReadFailed));
-        return;
-    };
     let read_access = access.clone();
-    let ends_now = window.is_some_and(Window::ends_now);
     host.state_mut().mini_report_pending = true;
     let mut clock = ReadClock::start("/api/report");
     host.spawn(Box::new(move || {
         clock.step("queue");
         let result = crate::report::read_mini_report(
             from,
-            to,
+            through,
             &zone,
             order,
             &names,
             venues,
             read_access,
-            ends_now,
             &mut clock,
         );
         Box::new(move |host: &mut dyn TgHost| {
@@ -150,22 +140,20 @@ pub(super) fn mini_report(
                 return;
             }
             match result {
-                Ok(report) => match report_dto(report.clone(), scope, deadline) {
+                Ok(report) => match report_dto(report, to, scope, deadline) {
                     Ok(dto) => {
-                        let rows_after_to = report.rows_after_to;
                         // The captions were drawn during the read: a language switched meanwhile
                         // leaves them in neither language the key could name.
                         let locale = rust_i18n::locale().to_string();
-                        let inputs = inputs.filter(|inputs| {
-                            inputs.window.holds(rows_after_to) && inputs.locale == locale
-                        });
+                        let inputs = inputs.filter(|inputs| inputs.locale == locale);
                         host.state_mut().mini_report_last = Some(CachedReport {
                             chat: chat_id,
                             period,
                             access,
                             at: Instant::now(),
                             inputs,
-                            report,
+                            window: (from, through),
+                            zone,
                             dto: dto.clone(),
                         });
                         let _ = reply.try_send(Ok(dto));

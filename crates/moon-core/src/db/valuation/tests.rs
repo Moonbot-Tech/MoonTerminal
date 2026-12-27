@@ -62,7 +62,7 @@ fn bundled_sqlite_contains_the_wal_reset_fix() {
 /// a corrupted rates page live, while touching broad sibling paths could mutate report rows or its
 /// durable outbox during a derived-cache reset.
 #[test]
-fn corrupted_cache_is_quarantined_without_touching_reports() {
+fn corrupted_cache_is_rebuilt_without_touching_reports() {
     // The corruption latch this test trips is process-global, and `test_state_guard` is what
     // serializes it against the tests that assert on it; without it this test can flip
     // `WRITES_BLOCKED` under an unrelated assertion.
@@ -126,77 +126,80 @@ fn corrupted_cache_is_quarantined_without_touching_reports() {
             .len(),
         1
     );
-    let archives = std::fs::read_dir(&damage_root)
-        .expect("read damage root")
-        .map(|entry| entry.expect("read archive entry").path())
-        .filter(|path| path != &pending)
-        .collect::<Vec<_>>();
-    assert_eq!(archives.len(), 1);
-    assert!(archives[0].join("valuation.sqlite").is_file());
-    assert!(!pending.exists());
+    assert!(!damage_root.exists());
 
     drop(recovered);
     drop(reports);
     std::fs::remove_dir_all(root).expect("remove corruption fixture");
 }
 
-/// Ignoring an existing pending directory in `open_recoverable_store` would abandon an already
-/// retired WAL member and could create a replacement beside an incomplete old family.
+/// Simulate a failure after removal of the main file and recover on the next start.
 #[test]
-fn interrupted_family_retirement_resumes_before_replacement() {
-    let (root, files, damage_root, pending) = recovery_fixture("pending");
-    std::fs::create_dir_all(&pending).expect("create pending retirement");
-    std::fs::write(&files[0], b"main").expect("seed main member");
-    std::fs::write(&files[1], b"wal").expect("seed WAL member");
-    std::fs::write(&files[2], b"shm").expect("seed SHM member");
-    std::fs::rename(&files[1], pending.join("valuation.sqlite-wal"))
-        .expect("simulate crash after WAL retirement");
-
-    let archive =
-        retire_store_family(&files, &damage_root, &pending).expect("resume interrupted retirement");
-    assert_eq!(
-        std::fs::read(archive.join("valuation.sqlite-wal")).expect("read retired WAL"),
-        b"wal"
-    );
-    assert_eq!(
-        std::fs::read(archive.join("valuation.sqlite-shm")).expect("read retired SHM"),
-        b"shm"
-    );
-    assert_eq!(
-        std::fs::read(archive.join("valuation.sqlite")).expect("read retired main"),
-        b"main"
-    );
-    assert!(files.iter().all(|path| !path.exists()));
-    assert!(!pending.exists());
-
-    std::fs::remove_dir_all(root).expect("remove pending fixture");
+fn orphaned_sidecars_are_discarded_before_replacement() {
+    let (root, files, damage_root, pending) = recovery_fixture("orphan");
+    std::fs::write(&files[0], b"main").unwrap();
+    std::fs::create_dir(&files[1]).unwrap();
+    std::fs::write(&files[2], b"shm").unwrap();
+    assert!(store::discard_cache(&files).is_err());
+    assert!(!files[0].exists());
+    assert!(files[1].is_dir());
+    assert!(files[2].exists());
+    std::fs::remove_dir(&files[1]).unwrap();
+    std::fs::write(&files[1], b"wal").unwrap();
+    drop(open_recoverable_store(files.clone(), &damage_root, &pending).unwrap());
+    assert!(files[0].exists());
+    assert!(!files[1].exists());
+    assert!(!files[2].exists());
+    assert!(!damage_root.exists());
+    std::fs::remove_dir_all(root).unwrap();
 }
 
-/// Accepting a damage root that is not a plain directory in `retire_store_family` would move the
-/// live family under a path the cache never created; the refusal must leave every member in place.
+/// A failed pending check must not expose a database separated from its WAL.
 #[test]
-fn retirement_refuses_a_damage_root_that_is_not_a_directory() {
-    let (root, files, damage_root, pending) = recovery_fixture("not-a-directory");
-    std::fs::write(&files[0], b"main").expect("seed main member");
-    std::fs::write(&damage_root, b"file").expect("seed a file where the damage root belongs");
+fn a_substituted_pending_member_blocks_reopening_the_cache() {
+    let (root, files, damage_root, pending) = recovery_fixture("bad-pending");
+    drop(open_store(&files[0]).unwrap());
+    std::fs::create_dir_all(pending.join("valuation.sqlite-wal")).unwrap();
+    assert!(open_recoverable_store(files.clone(), &damage_root, &pending).is_err());
+    assert!(files[0].exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
 
-    let error = retire_store_family(&files, &damage_root, &pending)
-        .expect_err("a file damage root must be refused");
+/// Finish a legacy interrupted WAL move and remove only obsolete cache files.
+#[test]
+fn old_cache_cleanup_preserves_foreign_files() {
+    let (root, files, damage_root, pending) = recovery_fixture("pending");
+    std::fs::create_dir_all(&pending).unwrap();
+    std::fs::write(pending.join("valuation.sqlite-wal"), b"wal").unwrap();
+    let old = damage_root.join("valuation-123456-7");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("valuation.sqlite"), b"old cache").unwrap();
+    let foreign = damage_root.join("valuation-user");
+    std::fs::create_dir(&foreign).unwrap();
+    std::fs::write(foreign.join("valuation.sqlite"), b"keep").unwrap();
+    std::fs::write(damage_root.join("notes.txt"), b"keep").unwrap();
+    let conn = open_store(&files[0]).unwrap();
+    seed_priced_trade(&conn, 14, 4, ("binance_spot", "EURUSDT", None));
+    drop(conn);
+    let cache = open_recoverable_store(files, &damage_root, &pending).unwrap();
     assert_eq!(
-        error,
-        format!(
-            "create {} failed: recovery path is not a plain directory: {}",
-            damage_root.display(),
-            damage_root.display()
-        )
+        cache
+            .query_row("SELECT COUNT(*) FROM rates", [], |row| row.get::<_, i64>(0))
+            .unwrap(),
+        0
     );
-    assert_eq!(
-        std::fs::read(&files[0]).expect("read untouched main"),
-        b"main"
-    );
+    drop(cache);
     assert!(!pending.exists());
-
-    std::fs::remove_dir_all(root).expect("remove not-a-directory fixture");
+    assert!(!old.exists());
+    assert_eq!(
+        std::fs::read(foreign.join("valuation.sqlite")).unwrap(),
+        b"keep"
+    );
+    assert_eq!(
+        std::fs::read(damage_root.join("notes.txt")).unwrap(),
+        b"keep"
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 /// Replacing `read_fail_on` with the generic report classifier would latch healthy report writes
@@ -327,7 +330,7 @@ fn attach_time_cache_corruption_stays_outside_report_integrity() {
 }
 
 /// Removing the `CACHE_LIFECYCLE.read()` guard from `valuation::attach_store` would let attachment
-/// inspect a file family while recovery renames it, reopening the TOCTOU path that can misattribute
+/// inspect a file family while recovery replaces it, reopening the TOCTOU path that can misattribute
 /// derived corruption to report main.
 #[test]
 fn attachment_waits_for_file_family_replacement() {
@@ -570,7 +573,8 @@ fn duplicate_capable_schema_is_retired_before_reader_attachment() {
     let malformed = Connection::open(&files[0]).expect("open malformed valuation fixture");
     malformed
         .execute_batch(
-            "CREATE TABLE rates (
+            "PRAGMA user_version = 1;
+             CREATE TABLE rates (
                  algorithm_version INTEGER NOT NULL,
                  quote_ordinal INTEGER NOT NULL,
                  minute_utc INTEGER NOT NULL,
@@ -634,12 +638,7 @@ fn duplicate_capable_schema_is_retired_before_reader_attachment() {
         "duplicate-capable storage must not survive recovery"
     );
     validate_store_schema(&recovered).expect("replacement retains exact key contracts");
-    assert_eq!(
-        std::fs::read_dir(&damage_root)
-            .expect("read malformed-schema quarantine")
-            .count(),
-        1
-    );
+    assert!(!damage_root.exists());
 
     drop(recovered);
     std::fs::remove_dir_all(root).expect("remove malformed-schema fixture");

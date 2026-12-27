@@ -295,6 +295,32 @@ fn unique_match_links_report_uid() {
     );
 }
 
+/// The old process's removal follows the restart notice. Clearing all orders
+/// there would admit that final image again and lose the new order's link.
+#[test]
+fn restart_ends_the_old_leg_without_competing_with_the_new_order() {
+    let mut tracker = ExitFillTracker::new(CORE_A);
+    tracker.fields = Some(FIELDS);
+    let mut out = Vec::new();
+    let mut old = order();
+    old.leg.remaining -= 1.0;
+    tracker.observe_order(old, false, 10, &mut out);
+    assert!(tracker.on_report_row(&report(), 11).is_some());
+    tracker.server_restarted();
+    assert!(tracker.on_report_row(&report(), 12).is_none());
+    tracker.observe_order(old, true, 13, &mut out);
+    assert!(matches!(
+        out.last(),
+        Some(FillEvent::End { last_seq: 0, .. })
+    ));
+    let new = Observation { uid: 43, ..old };
+    tracker.observe_order(new, false, 14, &mut out);
+    assert!(matches!(
+        tracker.on_report_row(&report(), 15),
+        Some(FillEvent::Link { key, .. }) if key.order_uid == 43
+    ));
+}
+
 /// A live candidate and a removed one are ambiguous even when the core has reused the UID.
 #[test]
 fn ambiguous_match_links_nothing() {

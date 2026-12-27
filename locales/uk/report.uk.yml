@@ -284,3 +284,4 @@ report.trade_log.empty: "Журнал не знайдено: файл за цю 
 report.access_denied: "Доступ до репліки звітів закрито."
 report.only_real: "Показано лише реальні угоди."
 report.show_emu: "Показати угоди емулятора"
+report.export.scope_changed: "Вибір ядер змінився. Виберіть звіт знову."

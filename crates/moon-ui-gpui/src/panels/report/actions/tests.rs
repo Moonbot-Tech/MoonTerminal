@@ -112,12 +112,9 @@ fn stale_group_export_scope_is_rejected_after_path_selection() {
     ));
 }
 
-/// `actions.rs:ReportPanel::export_report` must rebuild and validate live state after the picker.
-///
-/// Mutation: move `self.filter(cx)` back before `rx.await` or bypass the identity comparison. The
-/// ordered wiring assertion reddens before stale scope can reach `export::run`.
+/// Capture the parameters once but recheck ownership after the picker returns.
 #[test]
-fn export_rebuilds_live_filter_after_path_selection() {
+fn export_freezes_the_filter_and_rechecks_its_scope() {
     let source = include_str!("../actions.rs");
     let export = source
         .split_once("pub(super) fn export_report(")
@@ -133,13 +130,13 @@ fn export_rebuilds_live_filter_after_path_selection() {
         .find("report_export_scope_is_current(&requested_scope, &current_scope)")
         .expect("live scope identity must be validated");
     let filter = export
-        .find("this.filter(cx)")
-        .expect("live filter must be rebuilt");
+        .find("self.filter(cx)")
+        .expect("filter must be captured");
     let run = export
         .find("export::run(")
         .expect("export must remain reachable");
 
-    assert!(awaited < live_update && live_update < identity && identity < filter && filter < run);
+    assert!(filter < awaited && awaited < live_update && live_update < identity && identity < run);
 }
 
 /// Removing the live authority pass from `actions.rs:mutate_report_selection` must fail: a menu

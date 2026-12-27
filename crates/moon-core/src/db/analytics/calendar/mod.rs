@@ -273,11 +273,8 @@ pub(super) fn calendar_period_from(
     let current_projection = decision
         .projection()
         .expect("split decisions return before calendar construction");
-    let current = if hourly {
-        calendar_hours_from(conn, &current_query, current_projection)?
-    } else {
-        calendar_cells_from(conn, &current_query, current_projection)?
-    };
+    let grid = if hourly { Grid::Hours } else { Grid::days(q) };
+    let current = calendar_cells_from(conn, &current_query, current_projection, grid)?;
     let previous_projection = previous
         .map(|query| comparison_projection(conn, &decision, query))
         .transpose()?
@@ -395,6 +392,7 @@ pub(super) fn comparison_projection(
 pub fn calendar_cells(q: &Query) -> ReadResult<ProfitScope<Vec<DayCell>>> {
     let conn = super::super::open_reader()?;
     super::super::with_read_snapshot(&conn, |snapshot| {
+        let grid = Grid::days(q);
         let mut q = q.clone();
         if q.from < 0 {
             q.from = min_closedate(snapshot, &q.resolved_axis(snapshot)?)?;
@@ -411,55 +409,48 @@ pub fn calendar_cells(q: &Query) -> ReadResult<ProfitScope<Vec<DayCell>>> {
             .expect("split decisions return before calendar construction");
         Ok(scoped(
             decision,
-            calendar_cells_from(snapshot, &q, projection)?,
+            calendar_cells_from(snapshot, &q, projection, grid)?,
         ))
     })
 }
 
-/// Core of [`calendar_cells`] over an existing connection and the entry point for unit tests,
-/// which seed an in-memory `orders_rep` and verify bucketing, gaps, and win counts.
-///
-/// Callers (`calendar_cells`, `calendar_period_from`) already clamp `q` to the readable range
-/// before `scope_decision_on`, so a garbage bound never reaches here as a Split scope. This
-/// function keeps its OWN `max_cells` cap regardless, as the last-resort bound for any other
-/// direct caller and for the one thing the outer clamp cannot see: `last_grid` widens to
-/// whatever the DATA reports (`.max(last)`), so one replica row bucketing far outside the period
-/// must not be allowed to size the up-front allocation or drive the fill loop past the cap.
-///
-/// Args:
-///     conn: Existing SQLite connection whose snapshot should be queried.
-///     q: Report scope and time range to aggregate.
-///     projection: Money projection resolved by the caller's quote preflight.
-///
-/// Returns:
-///     Dense daily cells or a classified database read failure.
-///
-/// Errors:
-///     Returns a classified failure for an ordinary query or row failure, or once the grid
-///     needed to reach the last observed cell exceeds its span-derived bucket cap — never a
-///     silent truncation.
+/// All history is queried with a bounded start but drawn from its first matching day.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Grid {
+    Hours,
+    Days,
+    AllDays,
+}
+
+impl Grid {
+    fn days(q: &Query) -> Self {
+        if q.from < 0 {
+            Self::AllDays
+        } else {
+            Self::Days
+        }
+    }
+}
+
+/// Daily and hourly cells share the same money rules. Only days fill gaps here.
 fn calendar_cells_from(
     conn: &Connection,
     q: &Query,
     projection: ProjectionMode,
+    grid: Grid,
 ) -> ReadResult<Vec<DayCell>> {
     const CTX: &str = "analytics: calendar_cells";
-    let mut q = q.clone();
-    let all_history = q.from < 0;
-    if all_history {
-        q.from = min_closedate(conn, &q.resolved_axis(conn)?)?;
-    }
-    let Some(src) = unified_from_mode(conn, &q, projection)? else {
+    let width = if grid == Grid::Hours { 3600 } else { 86400 };
+    let Some(src) = unified_from_mode(conn, q, projection)? else {
         // Source schemas have not arrived yet, so return an empty calendar (as `summary`
         // returns its default), not an error; otherwise the tab would remain on Loading.
         return Ok(Vec::new());
     };
     let axis = q.resolved_axis(conn)?;
     super::time_zone::install(conn, &axis).map_err(|e| read_fail_on(conn, CTX, e))?;
-    // Daily bucket: profit, trades, wins, turnover, fee and duration for the card's four lines.
     let agg = agg_for(conn, projection)?;
     let sql = format!(
-        "SELECT mt_local_bucket(o.closedate, 86400, o.core_uid) AS d,
+        "SELECT mt_local_bucket(o.closedate, {width}, o.core_uid) AS d,
                 {agg}
          FROM {src} GROUP BY d ORDER BY d"
     );
@@ -472,17 +463,31 @@ fn calendar_cells_from(
             })
         })
         .map_err(|e| read_fail_on(conn, CTX, e))?;
-    let mut map: std::collections::HashMap<i64, DayCell> = std::collections::HashMap::new();
-    let (mut first, mut last) = (i64::MAX, i64::MIN);
-    for row in rows {
-        let cell = row.map_err(|e| read_fail_on(conn, CTX, e))?;
-        first = first.min(cell.start);
-        last = last.max(cell.start);
-        map.insert(cell.start, cell);
+    let mut cells = rows
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|error| read_fail_on(conn, CTX, error))?;
+    if cells.is_empty() {
+        return Ok(cells);
     }
-    if map.is_empty() {
-        return Ok(Vec::new()); // A period without trades has an empty calendar.
+    if grid != Grid::Hours {
+        cells = fill_days(conn, q, cells, grid == Grid::AllDays)?;
     }
+    let funding = funding_by_bucket(conn, q, projection, width)?;
+    apply_funding(&mut cells, &funding, projection != ProjectionMode::Percent);
+    Ok(cells)
+}
+
+/// Fill a nonempty, ordered set within the clamped period's allocation bound.
+fn fill_days(
+    conn: &Connection,
+    q: &Query,
+    cells: Vec<DayCell>,
+    all_history: bool,
+) -> ReadResult<Vec<DayCell>> {
+    const CTX: &str = "analytics: calendar_cells";
+    let first = cells[0].start;
+    let last = cells.last().unwrap().start;
+    let mut cells = cells.into_iter().peekable();
     // Dense-grid bounds start at the first day with data for All (avoiding years of empty
     // cells since the epoch), or at the requested period's start otherwise. Because `to` is
     // exclusive, the last day is day(to - 1); do not extend into the future.
@@ -497,7 +502,6 @@ fn calendar_cells_from(
         .unwrap_or(q.to - 1)
         .min(today0)
         .max(last);
-    let funding = funding_by_bucket(conn, &q, projection, 86_400)?;
     let day0 = day0.min(last_grid);
     // Exact, not a second policy constant: bounds the grid to what the clamped period can
     // actually hold. `last_grid` is `.max(last)` above, where `last` is DATA-derived — one
@@ -509,7 +513,7 @@ fn calendar_cells_from(
     let mut out = Vec::with_capacity(requested_cells.min(max_cells));
     let mut t = day0;
     while t <= last_grid && out.len() < max_cells {
-        out.push(map.remove(&t).unwrap_or(DayCell {
+        out.push(cells.next_if(|cell| cell.start == t).unwrap_or(DayCell {
             start: t,
             ..Default::default()
         }));
@@ -532,7 +536,6 @@ fn calendar_cells_from(
             ),
         ));
     }
-    apply_funding(&mut out, &funding, projection != ProjectionMode::Percent);
     Ok(out)
 }
 
@@ -558,54 +561,9 @@ pub fn calendar_hours(q: &Query) -> ReadResult<ProfitScope<Vec<DayCell>>> {
             .expect("split decisions return before calendar construction");
         Ok(scoped(
             decision,
-            calendar_hours_from(snapshot, q, projection)?,
+            calendar_cells_from(snapshot, q, projection, Grid::Hours)?,
         ))
     })
-}
-
-/// Core of [`calendar_hours`] over an existing connection or pinned read snapshot.
-///
-/// Args:
-///     conn: Existing SQLite connection whose snapshot should be queried.
-///     q: Report scope and one-day time range to aggregate.
-///     projection: Money projection resolved by the caller's quote preflight.
-///
-/// Returns:
-///     Sparse hourly cells or a classified database read failure.
-fn calendar_hours_from(
-    conn: &Connection,
-    q: &Query,
-    projection: ProjectionMode,
-) -> ReadResult<Vec<DayCell>> {
-    const CTX: &str = "analytics: calendar_hours";
-    let src = match unified_from_mode(conn, q, projection)? {
-        Some(s) => s,
-        None => return Ok(Vec::new()), // The schema has not arrived yet.
-    };
-    let axis = q.resolved_axis(conn)?;
-    super::time_zone::install(conn, &axis).map_err(|e| read_fail_on(conn, CTX, e))?;
-    let agg = agg_for(conn, projection)?;
-    let sql = format!(
-        "SELECT mt_local_bucket(o.closedate, 3600, o.core_uid) AS h,
-                {agg}
-         FROM {src} GROUP BY h ORDER BY h"
-    );
-    let mut stmt = conn.prepare(&sql).map_err(|e| read_fail_on(conn, CTX, e))?;
-    let rows = stmt
-        .query_map(rusqlite::params![q.from, q.to], |r| {
-            Ok(DayCell {
-                start: r.get(0)?,
-                totals: read_cell_totals(r, 1)?,
-            })
-        })
-        .map_err(|e| read_fail_on(conn, CTX, e))?;
-    let mut out = Vec::new();
-    for row in rows {
-        out.push(row.map_err(|e| read_fail_on(conn, CTX, e))?);
-    }
-    let funding = funding_by_bucket(conn, q, projection, 3_600)?;
-    apply_funding(&mut out, &funding, projection != ProjectionMode::Percent);
-    Ok(out)
 }
 
 /// Build hour-of-day profiles for several periods at once (current/week/month/90 days) for

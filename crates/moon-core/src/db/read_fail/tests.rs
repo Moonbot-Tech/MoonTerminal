@@ -43,6 +43,54 @@ fn failures_keep_their_kind_and_not_ready_has_none() {
     super::super::integrity::reset_test_state();
 }
 
+/// A standalone uid probe and an attached strategy lookup can touch the same broken page.
+#[test]
+fn unreadable_strategies_do_not_condemn_a_healthy_replica() {
+    use super::super::{integrity, report_read, test_support};
+    let _state = integrity::test_state_guard();
+    integrity::reset_test_state();
+    let path = test_support::temp_db("damaged-strategy");
+    let archive = rusqlite::Connection::open(&path).unwrap();
+    archive
+        .execute_batch(
+            "CREATE TABLE strategies(core_uid INTEGER, strategy_id INTEGER, name TEXT);
+                           INSERT INTO strategies VALUES(7, 2, 'old');",
+        )
+        .unwrap();
+    test_support::corrupt_leaf_page(archive, &path, "strategies");
+    let archive = rusqlite::Connection::open(&path).unwrap();
+    let failure = report_read::max_core_uid_in(&archive, "strategies", "uid probe").unwrap_err();
+    assert_eq!(failure.kind(), Some(FailKind::Corrupt));
+    assert!(!integrity::writes_blocked());
+    drop(archive);
+    let reports = rusqlite::Connection::open_in_memory().unwrap();
+    for (schema, file) in [
+        ("strat", "strategies.sqlite"),
+        ("traces", "order_traces.sqlite"),
+    ] {
+        reports
+            .execute(&format!("ATTACH ?1 AS {schema}"), [path.to_str().unwrap()])
+            .unwrap();
+        let error = reports
+            .query_row(
+                &format!("SELECT MAX(core_uid) FROM {schema}.strategies"),
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_err();
+        let failure = read_fail_on(&reports, "archive lookup", error);
+        assert_eq!(failure.kind(), Some(FailKind::Corrupt));
+        assert!(failure.path().unwrap().ends_with(file));
+        assert!(!integrity::writes_blocked());
+        reports.execute(&format!("DETACH {schema}"), []).unwrap();
+    }
+    reports
+        .execute_batch("CREATE TABLE intact(id INTEGER); INSERT INTO intact VALUES(1);")
+        .unwrap();
+    drop(reports);
+    test_support::remove_db(&path);
+}
+
 /// Weakening `read_fail_on` to suppress every corruption-class error would let genuine or
 /// inconclusive report-main damage continue accepting writes when no damaged valuation schema can
 /// be proven.

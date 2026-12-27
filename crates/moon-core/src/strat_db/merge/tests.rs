@@ -599,24 +599,3 @@ fn insert_as_is(conn: &Connection, state: &mut State, chain: IncomingChain) {
         },
     );
 }
-
-/// Moving a version's `valid_from` must not leave statistics keyed by the old one.
-#[test]
-fn the_statistics_cache_of_a_merged_chain_goes() {
-    let (conn, mut state) = setup();
-    apply_full_set(&conn, &mut state, CORE, "here", true, &[dump(1)]).unwrap();
-    conn.execute_batch(
-        "CREATE TABLE version_stats (core_uid INTEGER, strategy_id INTEGER, valid_from INTEGER);",
-    )
-    .unwrap();
-    conn.execute(
-        "INSERT INTO version_stats VALUES (?1, ?2, 1)",
-        params![CORE as i64, STRATEGY],
-    )
-    .unwrap();
-    merge_chain(&conn, &mut state, incoming(vec![version(100, 1)], true)).unwrap();
-    let left: i64 = conn
-        .query_row("SELECT COUNT(*) FROM version_stats", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(left, 0);
-}

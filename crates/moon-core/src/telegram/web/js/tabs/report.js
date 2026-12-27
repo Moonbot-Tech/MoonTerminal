@@ -152,7 +152,7 @@ function reportHero(data, withYear) {
     });
     const facts = hero.appendChild(el("div", "report-facts"));
     facts.append(el("span", "", edges.filter(Boolean).join(" – ")), " · " + tr("mini_report_col_trades") + " ",
-        el("b", "num", total.orders));
+        el("b", "num", total.trades ?? total.orders));
     if (total.unknown_orders > 0) facts.append(" · " + trf("mini_report_unvalued_n", { n: total.unknown_orders }));
     return hero;
 }
@@ -199,7 +199,7 @@ function breakdown(host, data) {
             section.className = "report-exchange";
             section.textContent = row.section;
         }
-        reportRow(body, row.name || row.key, row.money.orders ?? "—", row.money);
+        reportRow(body, row.name || row.key, row.money.trades ?? row.money.orders, row.money);
     }
     if (!reportExpanded && cores.length > MONEY_LIST_LIMIT) {
         const more = button("show-more", trf("mini_show_all", { n: cores.length }), () => {

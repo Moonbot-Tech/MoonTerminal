@@ -15,12 +15,11 @@ mod slice_index;
 use rusqlite::Connection;
 use rusqlite::types::{FromSql, FromSqlError, Value, ValueRef};
 
-use super::super::report_axis::ReportAxis;
 use super::super::sql_sum::{GroupKey, SqliteSum, SumColumn};
 use super::{
     CLOSEDATE, PeriodBasis, QuoteBreakdown, ReadResult, ReadSource, ReportFilter, ReportTotals,
     RowScope, StrategyMeta, TotalsSlice, ValuationMode, build_where, entry_spend_sql,
-    profit_column, read_fail, read_sources_res, report_strategy_meta, source_partition,
+    profit_column, read_fail_on, read_sources_res, report_strategy_meta, source_partition,
     traded_volume_sql, with_valuation_fallback,
 };
 
@@ -331,9 +330,8 @@ fn get<T: FromSql>(values: &[Value], index: usize) -> rusqlite::Result<T> {
 /// base period. A slice holding a sum [`SqliteSum`] cannot restate exactly -- a TEXT money cell,
 /// an integer overflow, a total whose value could depend on the order SQLite fed its rows -- is
 /// read by its own `query_totals`; so is every slice when the pass meets a row it cannot place
-/// (a non-integer quote key or core, a close date it cannot compare exactly) or the clock offsets
-/// move under it, and whenever the single pass does not apply at all. The answer never depends on
-/// which path produced it.
+/// (a non-integer quote key or core, a close date it cannot compare exactly), or whenever the single
+/// pass does not apply at all.
 ///
 /// Args:
 ///     conn: Open report reader or snapshot.
@@ -353,15 +351,14 @@ pub fn query_totals_sliced(
     let _money = super::super::pin_money_read(conn);
     if one_pass_serves(base, slices) {
         let meta = report_strategy_meta(conn, base)
-            .map_err(|error| read_fail("reports: resolve strategy mask", error))?;
+            .map_err(|error| read_fail_on(conn, "reports: resolve strategy mask", error))?;
         let sources = read_sources_res(conn)?;
-        let now = crate::util::now_unix_ms_i64().div_euclid(1_000);
         let sliced = with_valuation_fallback(
             conn,
             "reports: query_totals_sliced",
             "reports: query_totals_sliced native retry",
             |include_valuation| {
-                sliced_attempt(conn, base, slices, &sources, &meta, include_valuation, now)
+                sliced_attempt(conn, base, slices, &sources, &meta, include_valuation)
             },
         )?;
         if let Some(totals) = sliced {
@@ -431,14 +428,13 @@ fn sliced_attempt(
     sources: &[ReadSource],
     meta: &StrategyMeta,
     include_valuation: bool,
-    now: i64,
 ) -> rusqlite::Result<Option<Vec<Option<ReportTotals>>>> {
     let valuation_present = base.valuation == ValuationMode::Current || include_valuation;
     let passes = sources
         .iter()
         .map(|src| ClosedPass::new(src, base, include_valuation, meta))
         .collect::<Vec<_>>();
-    let mut indices: HashMap<i64, slice_index::SliceIndex> = HashMap::new();
+    let mut indices = HashMap::new();
     let mut matching = Vec::new();
     // slice -> source -> quote key -> one fold per column
     let mut folds: Vec<Vec<BTreeMap<GroupKey, Vec<SqliteSum>>>> =
@@ -469,9 +465,17 @@ fn sliced_attempt(
             for index in 0..width {
                 values.push(row.get::<_, Value>(3 + index)?);
             }
-            let index = indices.entry(core).or_insert_with(|| {
-                slice_index::SliceIndex::new(slices, core, core_offset(&base.axis, core, now))
-            });
+            // Use the segment at the stored close, as in the SQL predicate. Keeping one
+            // index per distinct offset preserves SQLite comparisons of fractional seconds.
+            let offset = match close {
+                Value::Integer(at) => base.axis.offset_secs(core as u64, at),
+                Value::Real(at) => base.axis.offset_secs(core as u64, at as i64),
+                _ => None,
+            }
+            .unwrap_or(0);
+            let index = indices
+                .entry((core, offset))
+                .or_insert_with(|| slice_index::SliceIndex::new(slices, core, offset));
             if index
                 .matching(has_close.then_some(&close), &mut matching)
                 .is_none()
@@ -498,16 +502,6 @@ fn sliced_attempt(
                 }
             }
         }
-    }
-    // Each statement of the base pass read the clock on its own. Had any measured core's offset
-    // moved between this read's instant and now -- a core with rows or one whose rows it shifted
-    // out -- the base pass and the slices could disagree about its window. An unmeasured core is
-    // the identity at every instant.
-    let later = crate::util::now_unix_ms_i64().div_euclid(1_000);
-    if base.axis.measured_cores().into_iter().any(|core| {
-        core_offset(&base.axis, core as i64, now) != core_offset(&base.axis, core as i64, later)
-    }) {
-        return Ok(None);
     }
     let mut totals = Vec::with_capacity(folds.len());
     for ((slice_folds, refused), cores) in folds.into_iter().zip(refused).zip(counted_cores) {
@@ -559,14 +553,6 @@ fn finish_slice(
         Vec::new(),
         counted_cores,
     )))
-}
-
-/// The offset `append_row_scope` shifts this core's bounds by: its measured offset at `now`, or
-/// the identity for a core never measured.
-fn core_offset(axis: &ReportAxis, core: i64, now: i64) -> i32 {
-    axis.groups(&[core as u64], now)
-        .first()
-        .map_or(0, |(offset, _)| *offset)
 }
 
 #[cfg(test)]

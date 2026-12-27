@@ -3,7 +3,7 @@
 //! relative to the live strategy by a slot badge derived from `valid_to` (never from row index),
 //! and always carries a restore affordance that stages the whole snapshot into the live strategy
 //! through `stage_version_into_current` — the one path also reachable from the params pane and the
-//! right-click menu. Profit comes from the lazy version_stats cache (`strat_db::stats`) computed
+//! right-click menu. Profit comes from the current report snapshot (`strat_db::stats`) read
 //! on the background executor. The Live row represents live editable mode; selecting any persisted
 //! snapshot row, including the current-version snapshot, supplies its fields to the read-only
 //! sections and parameters panes.
@@ -46,6 +46,8 @@ pub(super) struct VersionsState {
     pub key: Option<Key>,
     /// strat_db generation at load time; a new record triggers a reload.
     pub db_gen: u64,
+    /// Report generation at the start of the same read, including any late closes.
+    pub report_gen: u64,
     pub inflight: bool,
     /// `valid_from` of the selected persisted snapshot; None selects live editable mode.
     pub sel: Option<i64>,
@@ -164,10 +166,15 @@ impl StrategiesView {
     }
 
     /// Fire-and-forget reload of the version list after the selection or DB generation changes.
-    fn ensure_versions(&mut self, cx: &mut Context<Self>) {
+    fn ensure_versions(&mut self, retry: bool, cx: &mut Context<Self>) {
         let key = logic::selected_key(self);
         let db_gen = moon_core::strat_db::generation();
-        if self.versions.key == key && (self.versions.db_gen == db_gen || self.versions.inflight) {
+        let report_gen = self.backend.read(cx).reports.as_ref().map_or(0, |h| {
+            h.generation.load(std::sync::atomic::Ordering::Relaxed)
+        });
+        let current = self.versions.db_gen == db_gen
+            && (self.versions.collapsed || self.versions.report_gen == report_gen);
+        if self.versions.key == key && ((current && !retry) || self.versions.inflight) {
             return;
         }
         if self.versions.key != key {
@@ -177,8 +184,9 @@ impl StrategiesView {
         }
         self.versions.key = key;
         self.versions.db_gen = db_gen;
+        self.versions.report_gen = report_gen;
+        self.versions.inflight = key.is_some();
         let Some((core, id)) = key else { return };
-        self.versions.inflight = true;
         cx.spawn(async move |this, cx| {
             let executor = cx.update(|cx| cx.background_executor().clone());
             let list = executor
@@ -188,8 +196,11 @@ impl StrategiesView {
                 .await;
             cx.update(|cx| {
                 let _ = this.update(cx, |this, cx| {
-                    this.versions.inflight = false;
-                    if this.versions.key == Some((core, id)) {
+                    if this.versions.key == key
+                        && this.versions.db_gen == db_gen
+                        && this.versions.report_gen == report_gen
+                    {
+                        this.versions.inflight = false;
                         this.versions.list = list;
                         if let Some(selected) = this.versions.sel
                             && !selection_survives(
@@ -693,7 +704,7 @@ impl StrategiesView {
         let single = logic::selected_key(self).is_some() && effective.len() <= 1;
         if self.versions.collapsed {
             if single {
-                self.ensure_versions(cx); // Keep the count on the collapsed strip current.
+                self.ensure_versions(false, cx); // Keep the count on the collapsed strip current.
             }
             let count = single
                 .then_some(self.versions.list.len())
@@ -717,8 +728,14 @@ impl StrategiesView {
                 .text_size(design::t_body(cx))
                 .text_color(moon(p.text_muted))
                 .hover(move |s| s.bg(moon_alpha(p.panel, 0.74)))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     this.versions.collapsed = false;
+                    if single
+                        && (this.versions.list.is_empty()
+                            || this.versions.list.iter().any(|v| v.stats.is_none()))
+                    {
+                        this.ensure_versions(true, cx);
+                    }
                     this.save_panels(cx);
                     cx.notify();
                 }))
@@ -800,7 +817,7 @@ impl StrategiesView {
                 .child(hint(t!("strat.versions_multi").to_string()))
                 .into_any_element();
         }
-        self.ensure_versions(cx);
+        self.ensure_versions(false, cx);
         if self.versions.list.is_empty() {
             let text = if self.versions.inflight {
                 "…".to_string()
