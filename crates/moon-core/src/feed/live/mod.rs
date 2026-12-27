@@ -1984,10 +1984,12 @@ pub(super) fn run(
                         selection_guard.observe_checks(client.as_ref(), false);
                         let _ = tx.send(FeedMsg::StrategiesAck);
                     }
-                    StratEvent::EditSubmitted { .. } | StratEvent::EditTimedOut { .. } => {
+                    StratEvent::EditSubmitted { .. } | StratEvent::EditTimedOut { .. }
+                        if server.feed.strategies =>
+                    {
                         strat_edit_publish_pending = true;
                     }
-                    StratEvent::EditResolved { resolutions } => {
+                    StratEvent::EditResolved { resolutions } if server.feed.strategies => {
                         strat_edit_publish_pending = true;
                         let snapshot = client.snapshot();
                         record_strategy_edit_resolution(
