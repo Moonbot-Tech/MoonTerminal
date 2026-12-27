@@ -725,6 +725,11 @@ pub fn db_dir_path() -> PathBuf {
     }
 }
 
+/// Per-launch diagnostics, without creating directories or triggering a migration.
+pub fn runs_dir() -> PathBuf {
+    db_dir_path().join("runs")
+}
+
 /// Database directory (reports/klines). On Windows, use `data/` beside the exe to avoid
 /// cluttering the portable root with large files. On macOS/Linux, `data_dir` is already a
 /// dedicated application directory (Application Support/.config), so databases live there.
