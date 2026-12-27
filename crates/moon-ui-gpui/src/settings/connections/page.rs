@@ -21,7 +21,9 @@ use super::cores::{
     CardInputs, CoreAct, CoreAction, CoreCard, ListParts, core_card, cores_empty, cores_list,
     cores_split, deletes,
 };
-use super::entries::{CoreDot, CoreListRow, cores_model, valid_selection};
+#[cfg(test)]
+use super::entries::CoreDot;
+use super::entries::{CoreListRow, cores_model, valid_selection};
 use super::tab::{apply_group_transport, group_icon, icon_picker_grid, sorted_group_rows};
 use super::table::{
     apply_pasted_key, feed_count, feed_get, feed_set, set_core_active, set_for_station, status_dot,
@@ -844,7 +846,6 @@ impl SettingsView {
             .enumerate()
             .filter_map(|(i, s)| {
                 let row = self.conn.get(i)?;
-                let key_readable = moon_core::config::key_is_readable(s.key.expose());
                 let addr = endpoints.get(i).map(|e| e.text.clone()).unwrap_or_default();
                 Some(CoreListRow {
                     row_key: row.row_key,
@@ -857,7 +858,12 @@ impl SettingsView {
                     link: s.chart_bundle.clone(),
                     feeds_on: feed_count(&s.feed),
                     active: s.active,
-                    dot: CoreDot::of(s.active, key_readable, status.get(&s.id)),
+                    #[cfg(test)]
+                    dot: CoreDot::of(
+                        s.active,
+                        moon_core::config::key_is_readable(s.key.expose()),
+                        status.get(&s.id),
+                    ),
                     compact: compact.get(i).copied().unwrap_or(false),
                 })
             })

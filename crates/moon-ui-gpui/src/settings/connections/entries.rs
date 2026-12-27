@@ -171,7 +171,8 @@ fn core_row_entry(servers: &[ServerRowMeta], i: usize) -> ConnEntry {
     }
 }
 
-/// How a core's status dot reads in the Cores list and card.
+/// The layout tests draw a plain dot instead of the live status control.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CoreDot {
     /// Connected.
@@ -186,6 +187,7 @@ pub(crate) enum CoreDot {
     Unknown,
 }
 
+#[cfg(test)]
 impl CoreDot {
     /// The dot for a core from its switch, its key and its live status.
     ///
@@ -233,6 +235,7 @@ pub(crate) struct CoreListRow {
     /// How many of the nine data kinds the core sends (eight filters plus `log_delivery`).
     pub(crate) feeds_on: u8,
     pub(crate) active: bool,
+    #[cfg(test)]
     pub(crate) dot: CoreDot,
     /// Whether the core reported itself Compact (extreme RAM savings mode); draws the badge.
     pub(crate) compact: bool,

@@ -272,7 +272,7 @@ pub(super) fn chips_tooltip(facts: &[ChipFact]) -> String {
 /// One chip: the tinted severity tag, a label plus a count that is never the part that gets cut.
 ///
 /// Args:
-///     cx: Application context used for the palette.
+///     _cx: Application context for the layout test's text measurements.
 ///     id: Element id, unique in the strip. Also the layout selector.
 ///     label: Translated chip name, drawn in the interface font.
 ///     count: Members of the chip. Zero draws a neutral, dimmed chip; the count is mono.
@@ -284,7 +284,7 @@ pub(super) fn chips_tooltip(facts: &[ChipFact]) -> String {
 ///     The tag, content-sized, so a layout test can see the chip box.
 #[allow(clippy::too_many_arguments)]
 fn health_chip(
-    cx: &App,
+    _cx: &App,
     id: &'static str,
     label: String,
     count: usize,
@@ -292,58 +292,49 @@ fn health_chip(
     selected: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let selector = id;
-    let measure_label = label.clone();
-    let measure_count = count.to_string();
-    let inner_id = format!("{id}-inner");
-    let label_id = format!("{id}-label");
-    let count_id = format!("{id}-count");
-    // The tag's own face: 11 px on a 14 px line, scaled by the theme.
-    let face = moon_ui::MoonTheme::active_tokens(cx).text(11.0, 14.0);
-    // The tag cannot carry a debug id on its count. A zero-opacity copy behind it gives the
-    // layout test the label and count boxes without changing the control the user clicks.
-    div()
-        .debug_selector(move || selector.into())
-        .relative()
-        .flex_none()
-        .child(
-            h_flex()
-                .absolute()
-                .inset_0()
-                .h_full()
-                .overflow_hidden()
-                .opacity(0.0)
-                .text_size(px(face.font_size))
-                .debug_selector(move || inner_id)
-                .child(
-                    div()
-                        .min_w(px(0.0))
-                        .h_full()
-                        .flex_1()
-                        .overflow_hidden()
-                        .debug_selector(move || label_id)
-                        .child(measure_label),
-                )
-                .child(
-                    div()
-                        .h_full()
-                        .flex_none()
-                        .overflow_hidden()
-                        .font_family(design::mono())
-                        .debug_selector(move || count_id)
-                        .child(measure_count),
-                ),
-        )
-        .child(
-            MoonTag::new()
-                .variant(MoonTagVariant::Tinted)
-                .radius(MoonTagRadius::Small)
-                .mono(false)
-                .severity_count(count, tone)
-                .selected(selected)
-                .on_click(id, on_click)
-                .child(label),
-        )
+    let chip = div().debug_selector(|| id.into()).relative().flex_none();
+    // Only the layout test needs separate boxes for the tag's label and count.
+    #[cfg(test)]
+    let chip = chip.child(
+        h_flex()
+            .absolute()
+            .inset_0()
+            .h_full()
+            .overflow_hidden()
+            .opacity(0.0)
+            .text_size(px(moon_ui::MoonTheme::active_tokens(_cx)
+                .text(11.0, 14.0)
+                .font_size))
+            .debug_selector(|| format!("{id}-inner"))
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .flex_1()
+                    .overflow_hidden()
+                    .debug_selector(|| format!("{id}-label"))
+                    .child(label.clone()),
+            )
+            .child(
+                div()
+                    .h_full()
+                    .flex_none()
+                    .overflow_hidden()
+                    .font_family(design::mono())
+                    .debug_selector(|| format!("{id}-count"))
+                    .child(count.to_string()),
+            ),
+    );
+    chip.child(
+        MoonTag::new()
+            .variant(MoonTagVariant::Tinted)
+            .radius(MoonTagRadius::Small)
+            .mono(false)
+            .severity_count(count, tone)
+            .selected(selected)
+            .on_click(id, on_click)
+            .child(label),
+    )
 }
 
 #[cfg(test)]
