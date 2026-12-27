@@ -524,8 +524,7 @@ impl SettingsView {
     /// The import has no clash check by design, so a key it brings can take another row's binding
     /// — Moonbot's Cancel Buy on the key this layout gave «Новый Long». This says so
     /// before Apply, with the Hotkeys page's own verdict: the selected hotkey items are written
-    /// into a copy of the draft through the import's own `apply_local`, and the page's clash index
-    /// compares that copy with the draft. Nothing here decides a clash on its own.
+    /// into a copy of the shortcut layout with the same writer as Apply.
     fn import_shadows(
         &self,
         cx: &Context<Self>,
@@ -534,20 +533,21 @@ impl SettingsView {
         let Some(state) = self.import_ready() else {
             return Vec::new();
         };
-        let picked: HashSet<String> = plan
+        let mut picked = plan
             .hotkeys
             .iter()
             .filter(|item| !item.same && state.selected.contains(&item.id))
-            .map(|item| item.id.clone())
-            .collect();
-        if picked.is_empty() {
+            .peekable();
+        if picked.peek().is_none() {
             return Vec::new();
         }
         let b = self.backend.read(cx);
-        let draft = b.preview.as_ref().unwrap_or(&b.config);
-        let mut after = draft.clone();
-        moonbot_import::apply_local(&mut after, plan, &picked, &[]);
-        super::hotkeys::newly_shadowed_keys(&draft.hotkeys, &after.hotkeys)
+        let before = &b.preview.as_ref().unwrap_or(&b.config).hotkeys;
+        let mut after = before.clone();
+        for item in picked {
+            moonbot_import::apply::apply_hotkey(&mut after, item);
+        }
+        super::hotkeys::newly_shadowed_keys(before, &after)
     }
 
     /// Render mapped hotkeys, including unchanged matches, plus unsupported reasons, the rows the
