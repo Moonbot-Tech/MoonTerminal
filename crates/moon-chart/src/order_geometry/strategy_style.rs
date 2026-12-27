@@ -33,15 +33,15 @@ impl StrategyStyle {
     }
 }
 
-/// Indexed once per rebuild, including disabled strategies so an ID match stays authoritative.
-pub(super) struct StrategyStyles {
+/// Borrow the snapshot's names for this pass. Disabled strategies still own their IDs.
+pub(super) struct StrategyStyles<'a> {
     ids: HashMap<u64, StrategyStyle>,
-    names: HashMap<String, Option<u64>>,
+    names: HashMap<&'a str, Option<u64>>,
 }
 
-impl StrategyStyles {
+impl<'a> StrategyStyles<'a> {
     /// Parses the snapshot supplied by the same core that owns the order store.
-    pub fn new(rows: &[StrategyRow], schema: Option<&StrategySchemaModel>) -> Self {
+    pub fn new(rows: &'a [StrategyRow], schema: Option<&StrategySchemaModel>) -> Self {
         let mut ids = HashMap::new();
         let mut names = HashMap::new();
         for row in rows {
@@ -76,7 +76,7 @@ impl StrategyStyles {
             };
             ids.insert(row.id, style);
             names
-                .entry(row.name.clone())
+                .entry(row.name.as_str())
                 .and_modify(|id| *id = None)
                 .or_insert(Some(row.id));
         }
@@ -88,7 +88,10 @@ impl StrategyStyles {
         let id = if order.strat_id != 0 {
             order.strat_id
         } else if !order.strat_name.is_empty() {
-            self.names.get(&order.strat_name).copied().flatten()?
+            self.names
+                .get(order.strat_name.as_str())
+                .copied()
+                .flatten()?
         } else {
             return None;
         };
