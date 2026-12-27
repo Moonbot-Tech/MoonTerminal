@@ -62,7 +62,7 @@ pub(super) const DEEP_FULL_WRITEBACK_EVERY: u32 = 64;
 /// Accepted limit: a same-count correction of a middle row, or a merge the worker dropped, reaches
 /// the cache only at the next full rewrite, at most `DEEP_FULL_WRITEBACK_EVERY` advances later.
 pub(crate) fn deep_writeback_start(
-    times: &[i64],
+    rows: &[moonproto::DeepPrice],
     same_key: bool,
     written_first: i64,
     written_last: i64,
@@ -71,12 +71,11 @@ pub(crate) fn deep_writeback_start(
 ) -> usize {
     if !same_key
         || since_full >= DEEP_FULL_WRITEBACK_EVERY
-        || written_last == i64::MIN
-        || times.first().is_none_or(|f| *f < written_first)
-        || times.len() < written_len
+        || rows.first().is_none_or(|r| r.unix_millis() < written_first)
+        || rows.len() < written_len
     {
         0
     } else {
-        times.partition_point(|t| *t < written_last)
+        rows.partition_point(|r| r.unix_millis() < written_last)
     }
 }

@@ -75,7 +75,7 @@
 //! Database open and schema creation run synchronously. Startup retention, the one-time repair
 //! (`repair`) and queued reads and writes run on a dedicated worker because `Connection` is not
 //! `Sync`. Retention and the repair run before the first queued operation. Synchronous reads wait for startup retention before
-//! starting their reply timeout; expired queued reads then skip the query. Chart merges coalesce
+//! starting their reply timeout; expired queued reads then skip the query. Chart merges enqueue
 //! without blocking, while background batch writers use bounded backpressure instead of dropping rows.
 
 use std::collections::{BTreeMap, HashSet};
@@ -242,7 +242,7 @@ impl PendingPrefixRead {
     }
 }
 
-/// Bounded operation queue; chart merges additionally coalesce outside it.
+/// Bounded queue shared by chart and background operations.
 const OP_QUEUE_CAP: usize = 64;
 
 /// Queued cache operations; a synchronous read carries its caller's useful-response deadline, or

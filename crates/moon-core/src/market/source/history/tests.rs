@@ -497,47 +497,63 @@ fn deep_request_entries_expire_and_release_with_their_market() {
     assert!(gate.is_empty());
 }
 
-/// A rejected chart merge keeps every row and coalesces the next response by bucket.
+/// A rejected hourly backfill must not spill into another period or reset the chart.
 #[test]
-fn cache_write_retry_coalesces_without_losing_rows() {
-    let (cache, _ops) = crate::market::kline_cache::KlineCache::stalled_for_tests();
-    let row = |time, price| ChartCandle {
-        t_open_ms: time,
-        open: price,
-        high: price,
-        low: price,
-        close: price,
-        volume: 1.0,
-        quote_volume: price,
-    };
-    // Fill the queue with one-row chart merges.
-    for index in 0..64 {
-        let _ = cache.merge(
-            "synx".into(),
-            "COIN_A".into(),
-            1,
-            vec![row(index as f64, 10.0)],
-        );
-    }
+fn rejected_backfill_retries_only_its_own_period() {
+    use crate::market::kline_cache::KlineCache;
+    let (stalled, _ops) = KlineCache::stalled_for_tests();
+    let hour = crate::util::time::now_unix_ms_i64().div_euclid(3_600_000) * 3_600_000;
+    let row = |price| wire_row_candle(hour as f64, price, price, price, price, 1.0, false);
     let mut cursor = ChartHistoryCursor::default();
-    merge_cache_write(
-        &mut cursor,
-        &cache,
-        "synx",
-        "COIN_A",
-        1,
-        vec![row(0.0, 20.0)],
-    );
-    merge_cache_write(
-        &mut cursor,
-        &cache,
-        "synx",
-        "COIN_A",
-        1,
-        vec![row(0.0, 30.0), row(60_000.0, 40.0)],
-    );
-    let (_, _, rows) = cursor.cache_write_retry.expect("retry rows");
-    assert_eq!(rows, vec![row(0.0, 30.0), row(60_000.0, 40.0)]);
+    cursor
+        .candle_series
+        .rebuild(60_000, &[row(10.0)], 60_000, &[]);
+    poll_stalled(&mut cursor, &stalled);
+    for _ in 0..64 {
+        let _ = stalled.merge("synx".into(), "COIN_A".into(), 1, vec![row(1.0)]);
+    }
+    let old = ChartCandle {
+        t_open_ms: (hour - 3_600_000) as f64,
+        ..row(99.0)
+    };
+    for _ in 0..2 {
+        write_native(
+            &mut cursor,
+            &stalled,
+            "synx",
+            "COIN_A",
+            (60, 2, hour),
+            || vec![old, row(90.0)],
+        );
+        assert_eq!(cursor.cache_written_native_sig, (0, 0, 0));
+        assert!(cursor.cache_pending.is_some());
+        assert!(cursor.candle_series.is_valid());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("klines.sqlite");
+    let cache = KlineCache::open(path.clone()).unwrap();
+    for kind in [5, 1, 60] {
+        write_native(
+            &mut cursor,
+            &cache,
+            "synx",
+            "COIN_A",
+            (kind, 1, hour),
+            || vec![row(kind as f32)],
+        );
+        assert_eq!(cursor.cache_written_native_sig, (kind, 1, hour));
+    }
+    assert!(cursor.cache_pending.is_none());
+    assert!(!cursor.candle_series.is_valid());
+    cache.close_fixture(Duration::from_secs(5)).unwrap();
+    let cache = KlineCache::open(path).unwrap();
+    for kind in [1, 5, 60] {
+        let rows = cache
+            .read_range("synx", "COIN_A", kind, hour - 3_600_000, hour)
+            .unwrap();
+        assert_eq!(rows, [row(kind as f32)]);
+    }
+    cache.close_fixture(Duration::from_secs(5)).unwrap();
 }
 
 /// Measure retained request keys before and after catalog-sized chart release.

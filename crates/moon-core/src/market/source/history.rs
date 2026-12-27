@@ -504,6 +504,8 @@ impl MarketDataSource {
             // `true` via `!candle_series.is_valid()` on that same first pass.
             let exchange_key_changed = cursor.last_exchange_key != exchange_key;
             if exchange_key_changed {
+                cursor.cache_written_sig = (0, 0, 0);
+                cursor.cache_written_native_sig = (0, 0, 0);
                 cursor.invalidate_cache_prefix();
             }
             // Subscribe to the core's live timeframe bars. Event::LiveCandle appends or replaces
@@ -595,12 +597,26 @@ impl MarketDataSource {
             // the moment the rows actually arrive.
             if use_deep && native_kind_min > deep_kind_min && kline_cache.is_some() {
                 let native_kind = deep_history_kind(native_kind_min);
-                let have_native = snapshot
+                if let Some(rows) = snapshot
                     .tf_candles(market, native_kind)
-                    .is_some_and(|r| !r.is_empty());
-                let cache_covers =
-                    cursor.cache_rows_kind == native_kind_min && cursor.cache_rows.len() >= 30;
-                if !have_native && !cache_covers {
+                    .filter(|r| !r.is_empty())
+                {
+                    if let (Some(cache), Some(ex)) = (&kline_cache, &exchange_key) {
+                        write_native(
+                            cursor,
+                            cache,
+                            ex,
+                            market,
+                            candle_stamp(native_kind_min, rows),
+                            || {
+                                rows.iter()
+                                    .map(|r| deep_row_candle(r, deep_quote))
+                                    .collect()
+                            },
+                        );
+                    }
+                } else if cursor.cache_rows_kind != native_kind_min || cursor.cache_rows.len() < 30
+                {
                     let key = (provider, market.to_string(), native_kind_min);
                     let now_i = Instant::now();
                     // CLAIM the attempt under the locks, then send with both released. Two things
@@ -631,38 +647,6 @@ impl MarketDataSource {
                     }
                 }
             }
-            // Native-backfill rows use the panel's native kind, which is coarser than the effective
-            // kind, so they bypass the deep signature that tracks only the effective kind. Cache
-            // them under a separate signature and force a prefix reread plus series rebuild so the
-            // added depth appears immediately instead of in the next session.
-            if use_deep && native_kind_min > deep_kind_min {
-                if let (Some(cache), Some(ex)) = (kline_cache.as_ref(), exchange_key.as_ref()) {
-                    let native_kind = deep_history_kind(native_kind_min);
-                    if let Some(rows) = snapshot.tf_candles(market, native_kind) {
-                        if !rows.is_empty() {
-                            let sig = (rows.len() as u64).wrapping_mul(0x9e37_79b1)
-                                ^ (rows.last().map_or(0, |r| r.unix_millis()) as u64);
-                            if sig != cursor.cache_written_native_sig {
-                                cursor.cache_written_native_sig = sig;
-                                merge_cache_write(
-                                    cursor,
-                                    cache,
-                                    ex,
-                                    market,
-                                    native_kind_min,
-                                    rows.iter()
-                                        .map(|r| deep_row_candle(r, deep_quote))
-                                        .collect(),
-                                );
-                                // The merge enters the FIFO queue before the future read, so the
-                                // prefix reread sees the new rows.
-                                cursor.invalidate_cache_prefix();
-                                cursor.candle_series.invalidate();
-                            }
-                        }
-                    }
-                }
-            }
             // Check base freshness on every pass, not only reset. When K is zero and the trade zone
             // is disabled, no resets occur between configuration changes, so a lost or expired
             // response used to freeze the series forever. Stale means the current bucket has no
@@ -671,16 +655,20 @@ impl MarketDataSource {
             // weight, so retries without progress use exponential backoff from 30 seconds to 10
             // minutes. New rows or a kind change reset the delay. A fixed 30-second retry against a
             // silent core or exchange previously triggered the core's API-limit auto-stop.
+            let deep_rows = if use_deep {
+                snapshot.tf_candles(market, deep_kind).unwrap_or_default()
+            } else {
+                &[]
+            };
             if use_deep {
                 let base_tf_native_ms = deep_kind_min as i64 * 60_000;
-                let rows = snapshot.tf_candles(market, deep_kind);
                 let now_unix_ms = crate::util::time::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0.0, |d| d.as_millis() as f64);
                 let cur_bucket_ms =
                     crate::market::candles::bucket_open_ms(now_unix_ms, base_tf_native_ms);
-                let deep_stale = rows
-                    .and_then(|r| r.last())
+                let deep_stale = deep_rows
+                    .last()
                     .is_none_or(|r| (r.unix_millis() as f64) < cur_bucket_ms);
                 let kind_changed = cursor.last_deep_kind != Some(deep_kind);
                 // After a sleep the ring is asked again although its newest bar is there: the live
@@ -736,19 +724,7 @@ impl MarketDataSource {
                     }
                 }
             }
-            // Track a cheap deep-row fingerprint: row count plus the final timestamp. It detects a
-            // new or advanced bucket, but not an in-place OHLC replacement at the same timestamp.
-            // Such a replacement does not itself trigger rebuild or writeback; a trade-tail or
-            // explicit reset can rebuild independently, while writeback waits for a later fingerprint
-            // advance, normally a new bucket.
-            let deep_rows_sig = if use_deep {
-                snapshot.tf_candles(market, deep_kind).map_or(0u64, |rows| {
-                    let last_ms = rows.last().map_or(0, |r| r.unix_millis());
-                    (rows.len() as u64).wrapping_mul(0x9e37_79b1) ^ (last_ms as u64)
-                })
-            } else {
-                0
-            };
+            let deep_rows_sig = candle_stamp(deep_kind_min, deep_rows);
             if deep_rows_sig != cursor.last_deep_sig {
                 // A response or live bar advanced the deep rows, so reset the request backoff.
                 cursor.deep_retry_delay_s = HISTORY_RETRY_MIN_S;
@@ -785,17 +761,14 @@ impl MarketDataSource {
                 // Timeframes below five minutes cannot downsample the snapshot and do not use it.
                 // One merge always converts the resulting base to the series timeframe.
                 let base_tf_ms = cp.tf_ms;
-                let mut deep_part: Vec<ChartCandle> = Vec::new();
-                if let Some(rows) = snapshot.tf_candles(market, deep_kind).filter(|_| use_deep) {
-                    deep_part.extend(
-                        rows.iter()
-                            .filter(|r| {
-                                let t = r.unix_millis();
-                                t >= series_floor_ms && t <= to_ms
-                            })
-                            .map(|r| deep_row_candle(r, deep_quote)),
-                    );
-                }
+                let deep_part: Vec<ChartCandle> = deep_rows
+                    .iter()
+                    .filter(|r| {
+                        let t = r.unix_millis();
+                        t >= series_floor_ms && t <= to_ms
+                    })
+                    .map(|r| deep_row_candle(r, deep_quote))
+                    .collect();
                 let have_deep = !deep_part.is_empty();
                 let use_snap5 = cp.tf_ms >= 300_000 && cp.tf_ms % 300_000 == 0;
                 let mut snap_part: Vec<ChartCandle> = Vec::new();
@@ -850,61 +823,14 @@ impl MarketDataSource {
                     .filter(in_window)
                     .cloned()
                     .collect();
-                // Write deep rows back to the cache without blocking when the cheap fingerprint
-                // advances. Same-timestamp OHLC replacements do not advance it and remain unwritten
-                // until a later bucket does. Persist the complete retained sequence rather than
-                // `deep_part` clipped to the visible window; a narrow window used to save one
-                // response candle and lose the remaining depth. Only the tail past the last written
-                // bucket is converted unless the ring was replaced.
-                if have_deep && deep_rows_sig != cursor.cache_written_sig {
-                    match (kline_cache.as_ref(), exchange_key.as_ref()) {
-                        (Some(cache), Some(ex)) => {
-                            cursor.cache_written_sig = deep_rows_sig;
-                            let rows = snapshot.tf_candles(market, deep_kind).unwrap_or_default();
-                            let times: Vec<i64> = rows.iter().map(|r| r.unix_millis()).collect();
-                            let same_key = cursor
-                                .cache_written_key
-                                .as_ref()
-                                .is_some_and(|(k, m)| k == ex && *m == deep_kind_min);
-                            let start = deep_writeback_start(
-                                &times,
-                                same_key,
-                                cursor.cache_written_first_ms,
-                                cursor.cache_written_last_ms,
-                                cursor.cache_written_len,
-                                cursor.cache_writebacks_since_full,
-                            );
-                            cursor.cache_writebacks_since_full = if start == 0 {
-                                0
-                            } else {
-                                cursor.cache_writebacks_since_full.saturating_add(1)
-                            };
-                            let tail: Vec<ChartCandle> = rows[start..]
-                                .iter()
-                                .map(|r| deep_row_candle(r, deep_quote))
-                                .collect();
-                            merge_cache_write(cursor, cache, ex, market, deep_kind_min, tail);
-                            cursor.cache_written_key = Some((ex.clone(), deep_kind_min));
-                            cursor.cache_written_first_ms =
-                                times.first().copied().unwrap_or(i64::MIN);
-                            cursor.cache_written_last_ms =
-                                times.last().copied().unwrap_or(i64::MIN);
-                            cursor.cache_written_len = times.len();
-                        }
-                        (Some(_), None)
-                            // The provider exchange identity is unavailable, so the cache cannot
-                            // address these rows. Make this visible in the log once per panel. Keep
-                            // the real signature unchanged, but use the initial marker to suppress
-                            // repeated logging.
-                            if cursor.cache_written_sig == 0 => {
-                                cursor.cache_written_sig = 1;
-                                log::warn!(
-                                    "kline cache: провайдер {provider} без ExchangeId — \
-                                     ряды {market} не кэшируются"
-                                );
-                            }
-                        _ => {}
-                    }
+                if have_deep
+                    && (!cursor.deep_present || exchange_key_changed)
+                    && kline_cache.is_some()
+                    && exchange_key.is_none()
+                {
+                    log::warn!(
+                        "kline cache: provider {provider} lacks ExchangeId, cannot cache {market}"
+                    );
                 }
                 // Merge every base source into the series timeframe in increasing priority:
                 // 5-minute range-only snapshot < the native kind's holes filled from the finer
@@ -993,6 +919,36 @@ impl MarketDataSource {
                 } else if meta.copied > 0 {
                     rows_to_ticks(&cursor.candle_trade_rows, &mut cursor.candle_ticks);
                     cursor.candle_series.push_trades(&cursor.candle_ticks);
+                }
+            }
+            // Retry from this snapshot even without a series rebuild. Include retained rows
+            // outside the visible window and convert only the tail between full writes.
+            let write_deep = cursor.deep_present && deep_rows_sig != cursor.cache_written_sig;
+            if let (true, Some(cache), Some(ex)) = (write_deep, &kline_cache, &exchange_key) {
+                let (kind, len, last) = cursor.cache_written_sig;
+                let start = deep_writeback_start(
+                    deep_rows,
+                    kind == deep_kind_min,
+                    cursor.cache_written_first_ms,
+                    last,
+                    len,
+                    cursor.cache_writebacks_since_full,
+                );
+                let tail = deep_rows[start..]
+                    .iter()
+                    .map(|r| deep_row_candle(r, deep_quote))
+                    .collect();
+                if cache
+                    .merge(ex.clone(), market.to_owned(), deep_kind_min, tail)
+                    .is_ok()
+                {
+                    cursor.cache_written_sig = deep_rows_sig;
+                    cursor.cache_written_first_ms = deep_rows[0].unix_millis();
+                    cursor.cache_writebacks_since_full = if start == 0 {
+                        0
+                    } else {
+                        cursor.cache_writebacks_since_full.saturating_add(1)
+                    };
                 }
             }
             read.candles_revision = cursor.candle_series.revision();
@@ -1210,33 +1166,28 @@ impl MarketDataSource {
     }
 }
 
-/// Queue a chart merge, retaining rejected rows in this cursor for a later retry.
-fn merge_cache_write(
+/// A same-bucket OHLC replacement waits for the next bucket as before.
+fn candle_stamp(kind: u32, rows: &[moonproto::DeepPrice]) -> (u32, usize, i64) {
+    (kind, rows.len(), rows.last().map_or(0, |r| r.unix_millis()))
+}
+
+/// Only an accepted native backfill can change the next prefix read and its series.
+fn write_native(
     cursor: &mut ChartHistoryCursor,
     cache: &crate::market::kline_cache::KlineCache,
     exchange: &str,
     market: &str,
-    kind_min: u32,
-    rows: Vec<ChartCandle>,
+    stamp: (u32, usize, i64),
+    candles: impl FnOnce() -> Vec<ChartCandle>,
 ) {
-    let mut rows = match cursor.cache_write_retry.take() {
-        Some((_, _, mut pending)) => {
-            pending.extend(rows);
-            pending
-        }
-        None => rows,
-    };
-    // A later response supersedes the same bucket without duplicating retained history.
-    rows.sort_by(|a, b| a.t_open_ms.total_cmp(&b.t_open_ms));
-    rows.dedup_by(|later, earlier| {
-        if later.t_open_ms != earlier.t_open_ms {
-            return false;
-        }
-        *earlier = *later;
-        true
-    });
-    if let Err(rows) = cache.merge(exchange.to_string(), market.to_string(), kind_min, rows) {
-        cursor.cache_write_retry = Some((exchange.to_string(), kind_min, rows));
+    if cursor.cache_written_native_sig != stamp
+        && cache
+            .merge(exchange.to_owned(), market.to_owned(), stamp.0, candles())
+            .is_ok()
+    {
+        cursor.cache_written_native_sig = stamp;
+        cursor.invalidate_cache_prefix();
+        cursor.candle_series.invalidate();
     }
 }
 

@@ -134,16 +134,9 @@ pub struct ChartHistoryCursor {
     pub(super) candle_emit: CandleEmit,
     /// Series revision this reader last emitted candles at; a tail patch is only valid against it.
     pub(super) candles_emitted_rev: Option<u64>,
-    /// Signature of the last deep rows written to the cache; write back only after a change.
-    pub(super) cache_written_sig: u64,
-    /// `(exchange key, deep kind minutes)` the deep-row writeback last wrote for.
-    pub(super) cache_written_key: Option<(String, u32)>,
-    /// Open time of the first deep row at the last writeback; `i64::MIN` = nothing written.
+    /// Period, row count and last open time accepted for this exchange.
+    pub(super) cache_written_sig: (u32, usize, i64),
     pub(super) cache_written_first_ms: i64,
-    /// Open time of the last deep row at the last writeback; `i64::MIN` = nothing written.
-    pub(super) cache_written_last_ms: i64,
-    /// Deep row count at the last writeback.
-    pub(super) cache_written_len: usize,
     /// Tail-only writebacks since the last full one; a full rewrite every
     /// `DEEP_FULL_WRITEBACK_EVERY` heals middle rows a tail write cannot see.
     pub(super) cache_writebacks_since_full: u32,
@@ -159,20 +152,18 @@ pub struct ChartHistoryCursor {
     /// When the O(N) internal-gap scan last ran; it runs at most every 30 s whether or not a
     /// warning fired.
     pub(super) last_gap_scan: Option<Instant>,
-    /// A chart merge rejected by a full cache queue, retried and coalesced on a later frame.
-    pub(super) cache_write_retry: Option<(String, u32, Vec<ChartCandle>)>,
     /// Equivalent signature for rows of the panel's native kind.
     ///
     /// These rows are produced by native backfill attempts when the core's effective kind is finer
     /// than the panel's native kind.
-    pub(super) cache_written_native_sig: u64,
+    pub(super) cache_written_native_sig: (u32, usize, i64),
     /// Low-cost fingerprint of loaded deep rows at the last series rebuild.
     ///
-    /// It hashes only the row count and final timestamp. An in-place OHLC update at the same final
+    /// It compares period, row count and final timestamp. An in-place OHLC update at the same final
     /// timestamp therefore does not itself trigger a rebuild or cache writeback. A trade-tail or
     /// explicit reset can independently rebuild the series; writeback waits for the fingerprint to
     /// advance, normally when a new bucket arrives.
-    pub(super) last_deep_sig: u64,
+    pub(super) last_deep_sig: (u32, usize, i64),
     /// The resolved `exchange_key` (`"{code}:{dex}"`, `history.rs`'s cache address) from the last
     /// pass, `None` before the provider's `ExchangeId` was ever resolved.
     ///
@@ -267,10 +258,9 @@ impl ChartHistoryCursor {
         self.candles_emitted_rev = None;
         self.cache_pending = None;
         self.cache_want_from = None;
-        self.cache_written_key = None;
+        self.cache_written_sig = (0, 0, 0);
+        self.cache_written_native_sig = (0, 0, 0);
         self.cache_written_first_ms = i64::MIN;
-        self.cache_written_last_ms = i64::MIN;
-        self.cache_written_len = 0;
         self.cache_writebacks_since_full = 0;
         // Preserve last_deep_request so request throttling survives a reset. Changing markets
         // recreates PaneRender and therefore starts with a fresh cursor.
