@@ -294,7 +294,7 @@ impl StrategiesView {
     pub(super) fn full_params_list(
         &mut self,
         flat: Rc<FlatParams>,
-        keys: Vec<Key>,
+        keys: &[Key],
         // Taken BY VALUE: only one body-dispatch arm runs, `params_panel` owns these and does not
         // read them after the match, and the row factory has to own them anyway
         // (`MoonVirtualList` requires a `'static` closure). Borrowing here would clone each of
@@ -331,7 +331,7 @@ impl StrategiesView {
         let factory_values = Rc::new(values);
         let factory_row_pairs = Rc::new(row_pairs);
         let factory_pending = Rc::new(pending);
-        let selection_id = editor_selection_id(&keys);
+        let factory_keys = Rc::new(keys.to_vec());
         let weak = cx.entity().downgrade();
 
         let list = MoonVirtualList::new(
@@ -395,6 +395,7 @@ impl StrategiesView {
                         let values = factory_values.clone();
                         let row_pairs = factory_row_pairs.clone();
                         let pending = factory_pending.clone();
+                        let keys = factory_keys.clone();
                         weak.update(app, |this, cx| {
                             let active = this.rules.field_active(&field.name, &values);
                             let merged = merged_value_for_owned(this, &row_pairs, &field, &pending);
@@ -402,7 +403,6 @@ impl StrategiesView {
                             this.field_row(
                                 &field,
                                 &keys,
-                                &selection_id,
                                 merged,
                                 active,
                                 phase,

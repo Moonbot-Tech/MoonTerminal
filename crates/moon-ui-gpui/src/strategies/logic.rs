@@ -837,19 +837,16 @@ pub(super) fn field_id(field: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// Keep edit targets in their original order, but name the selection independently of it.
-pub(super) fn editor_selection_id(keys: &[Key]) -> String {
-    let part = |(core, id): &Key| format!("{core}-{id}");
-    if let [key] = keys {
-        return part(key);
+pub(super) fn editor_state_id(keys: &[Key], field: &str) -> String {
+    if let [(core, id)] = keys {
+        return format!("{}:{core}-{id}", field_id(field));
     }
-    let mut parts: Vec<_> = keys.iter().map(part).collect();
-    parts.sort();
-    parts.join(",")
-}
-
-pub(super) fn editor_state_id(selection_id: &str, field: &str) -> String {
-    format!("{}:{selection_id}", field_id(field))
+    let mut key_parts: Vec<String> = keys
+        .iter()
+        .map(|(core, id)| format!("{core}-{id}"))
+        .collect();
+    key_parts.sort();
+    format!("{}:{}", field_id(field), key_parts.join(","))
 }
 
 pub(super) fn append_snippet(current: &str, snippet: &str) -> String {
