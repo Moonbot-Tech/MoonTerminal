@@ -167,14 +167,8 @@ fn build(
             slot.cores.push(row.core_name.as_str());
         }
         // An EXACT date outranks a bound, whichever core it came from.
-        slot.since = match (slot.since, row.since_ms) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (a, b) => a.or(b),
-        };
-        slot.before = match (slot.before, row.before_ms) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        slot.since = slot.since.max(row.since_ms);
+        slot.before = [slot.before, row.before_ms].into_iter().flatten().min();
     }
     let mut coins: Vec<PickCoin> = Vec::with_capacity(work.len());
     for token in work.union(saved) {
