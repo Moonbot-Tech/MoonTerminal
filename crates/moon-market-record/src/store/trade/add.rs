@@ -8,7 +8,7 @@
 use std::sync::mpsc;
 
 use moon_tape_model::coverage::Coverage;
-use moon_tape_model::tape::Tick;
+use moon_tape_model::tape::{Tick, ticks_inside};
 
 use super::{Op, StoredSpan, TradeCache, codec, filed, insert_span, waited};
 use crate::store::tiles::TileSource;
@@ -113,11 +113,10 @@ impl Job {
 
 /// The prints inside a coverage.
 fn inside<'a>(ticks: &'a [Tick], covered: &'a Coverage) -> impl Iterator<Item = &'a Tick> {
-    (covered.spans().iter()).flat_map(|&(from_ms, to_ms)| {
-        let from = ticks.partition_point(|tick| (tick.time_ms as i64) < from_ms);
-        let to = ticks.partition_point(|tick| (tick.time_ms as i64) <= to_ms);
-        &ticks[from..to.max(from)]
-    })
+    covered
+        .spans()
+        .iter()
+        .flat_map(|&span| ticks_inside(ticks, span))
 }
 
 impl TradeCache {
@@ -198,11 +197,10 @@ impl TradeCache {
 
 /// The bytes the file takes for these prints over a coverage.
 pub(crate) fn packed_bytes(ticks: &[Tick], covered: &Coverage) -> i64 {
-    (covered.spans().iter())
-        .map(|&span| {
-            let ticks: Vec<Tick> = inside(ticks, &Coverage::one(span)).copied().collect();
-            codec::encode(&ticks).len() as i64
-        })
+    covered
+        .spans()
+        .iter()
+        .map(|&span| codec::encode(ticks_inside(ticks, span)).len() as i64)
         .sum()
 }
 

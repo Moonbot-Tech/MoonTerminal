@@ -40,7 +40,7 @@ use moon_tape_model::coverage::Coverage;
 use crate::fetch::paging::TickPlan;
 use crate::fetch::venue_caps::TickValue;
 use crate::units;
-use moon_tape_model::tape::Tick;
+use moon_tape_model::tape::{Tick, ticks_inside};
 
 /// Ceiling on raw ticks held across every tile.
 ///
@@ -393,14 +393,7 @@ impl TickTileStore {
         self.next_seq += 1;
         let tiles = self.tiles.entry(key).or_default();
         for (gap_from, gap_to) in gaps {
-            let inside: Vec<Tick> = ticks
-                .iter()
-                .filter(|t| {
-                    let time_ms = t.time_ms as i64;
-                    time_ms >= gap_from && time_ms <= gap_to
-                })
-                .copied()
-                .collect();
+            let inside = ticks_inside(&ticks, (gap_from, gap_to)).to_vec();
             self.held_ticks += inside.len();
             self.tile_count += 1;
             tiles.push(TickTile {

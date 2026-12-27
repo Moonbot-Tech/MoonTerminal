@@ -17,3 +17,11 @@ pub struct Tick {
     pub qty: f32,
     pub side: Side,
 }
+
+/// Prints in an inclusive range of whole milliseconds, from a time-sorted tape.
+/// A fractional print in the last millisecond belongs to that range.
+pub fn ticks_inside(ticks: &[Tick], (from_ms, to_ms): (i64, i64)) -> &[Tick] {
+    let from = ticks.partition_point(|tick| (tick.time_ms as i64) < from_ms);
+    let to = ticks.partition_point(|tick| (tick.time_ms as i64) <= to_ms);
+    ticks.get(from..to).unwrap_or_default()
+}
