@@ -1375,17 +1375,12 @@ impl SessionManager {
 
     /// Recompute `held` on every `Queued` entry in one lane, and report whether any changed.
     fn refresh_held_for_lane(&mut self, addr: IpAddr) -> bool {
-        let Some(stalled) = self.core_updates.lanes.get(&addr).map(|lane| lane.stalled) else {
+        let Some(lane) = self.core_updates.lanes.get(&addr) else {
             return false;
         };
-        let cores: Vec<CoreId> = self
-            .core_updates
-            .lanes
-            .get(&addr)
-            .map(|lane| lane.order.iter().copied().collect())
-            .unwrap_or_default();
+        let stalled = lane.stalled;
         let mut changed = false;
-        for core in cores {
+        for &core in &lane.order {
             if let Some(CoreUpdatePhase::Queued { held, .. }) =
                 self.core_updates.phases.get_mut(&core)
             {

@@ -109,7 +109,7 @@ fn scalp_generation_clears_extended_fixed_sell_encoding() {
     );
 }
 
-/// Regression target: clearing `waiting_for_echo` in `enqueue_edit` lets a later full snapshot
+/// Regression target: clearing `waiting_since` in `enqueue_edit` lets a later full snapshot
 /// overtake an unconfirmed group exit, so the later packet can erase the user's visible settings.
 #[test]
 fn commands_arriving_during_an_inflight_generation_wait_for_its_echo() {
