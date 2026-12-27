@@ -37,6 +37,7 @@ pub mod metrics;
 pub mod moonbot_windows;
 pub mod order_diag;
 pub mod palette;
+pub mod problem_report;
 pub mod session;
 pub mod settings_diag;
 pub mod station_api;
