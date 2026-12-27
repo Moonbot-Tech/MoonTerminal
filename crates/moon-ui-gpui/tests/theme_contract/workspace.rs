@@ -592,7 +592,7 @@ fn auto_body_keeps_a_visible_dock_resizable_rail_and_exchange_sections() {
     let body = code_only(braced_body(&workspace, "pub(super) fn workspace_body("));
     assert!(
         body.contains("moon_h_resizable(state_id)")
-            && body.contains("with_state(&resize_state)")
+            && body.contains("with_state(resize_state)")
             && body.contains(".on_resize(")
             && body.contains("backend.set_auto_workspace_rail_width(width, backend_cx)")
             && body.contains("workspace_rail_density(rail_width)")
@@ -601,22 +601,12 @@ fn auto_body_keeps_a_visible_dock_resizable_rail_and_exchange_sections() {
         "Auto body must use the globally shared draggable state around the one live DockArea"
     );
 
-    let sync = code_only(braced_body(&workspace, "fn sync_auto_rail_width("));
     assert!(
-        sync.contains("self.backend.read(cx).auto_workspace_rail_width()")
-            && sync.contains("state.resize_panel_silently("),
-        "remote rail-width revisions must update live state without publishing a fitted width as a new preference"
-    );
-    let init = code_only(&read_src("shell/init.rs"));
-    let bounds = chain_between(
-        &init,
-        "cx.observe_window_bounds(window",
-        ".detach();",
-        "window bounds observer",
-    );
-    assert!(
-        bounds.contains("this.sync_auto_rail_width(window, cx)"),
-        "native window and DPI changes must reconcile the live rail size"
+        body.contains("self.backend.read(cx).auto_workspace_rail_width()")
+            && body.contains(".at(chrome_width, rail_width * scale, cx)")
+            && body.matches("set_auto_workspace_rail_width(").count() == 1
+            && braced_body(&body, ".on_resize(").contains("set_auto_workspace_rail_width("),
+        "fit the shared preference in the current viewport and publish only the drag result"
     );
 
     let dock_host = code_only(braced_body(&workspace, "fn dock_host("));

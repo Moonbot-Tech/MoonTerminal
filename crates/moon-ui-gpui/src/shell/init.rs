@@ -158,9 +158,6 @@ impl Shell {
                     .unwrap_or(0),
             )
         };
-        let workspace_resize_state = cx.new(|_| moon_ui::MoonResizableState::default());
-        let initial_auto_rail_width = backend.read(cx).auto_workspace_rail_width();
-
         // A chart can leave under a stationary mouse on a hotkey or a virtual-list change.
         // Refresh only its own shell so the next frame captures the new pointer generation.
         let owner = window.window_handle();
@@ -254,7 +251,6 @@ impl Shell {
             // Market updates must not reinstall the last saved layout during a divider drag.
             this.picker.invalidate();
             this.sync_auto_dock_topology(None, window, cx);
-            this.sync_auto_rail_width(window, cx);
             cx.notify();
         })
         .detach();
@@ -410,9 +406,6 @@ impl Shell {
                 cx.notify();
             }
             this.persist_group_geometry(window, cx);
-            // MoonUI proportionally repairs live panel sizes when the native viewport changes.
-            // Reapply the global preference with this window's fit clamp after that local repair.
-            this.sync_auto_rail_width(window, cx);
         })
         .detach();
 
@@ -641,8 +634,7 @@ impl Shell {
             dock_dragging: Default::default(),
             applying_auto_topology: false,
             auto_topology_guard_generation: 0,
-            workspace_resize_state,
-            applied_auto_rail_width: initial_auto_rail_width,
+            rail_split: crate::controls::held_split::HeldSplit::new(cx),
             applied_workspace_mode: moon_core::config::WorkspaceMode::Classic,
             served_dock_layout_reset,
             last_auto_surface_revision,

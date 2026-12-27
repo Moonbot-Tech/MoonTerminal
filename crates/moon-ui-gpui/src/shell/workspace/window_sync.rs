@@ -108,7 +108,6 @@ impl Shell {
         self.defer_first_preset(window, cx);
         self.drain_dock_layout_reset(window, cx);
         self.drain_dock_open_requests(window, cx);
-        self.sync_auto_rail_width(window, cx);
 
         if let Some(surface) = surface {
             self.sync_auto_dock_topology(Some(surface.panel_name()), window, cx);

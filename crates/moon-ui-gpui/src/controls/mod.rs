@@ -60,6 +60,7 @@ pub(crate) mod core_update;
 pub(crate) mod date_range;
 pub(crate) mod exchange_key;
 mod fmt;
+pub(crate) mod held_split;
 mod label_fields;
 pub(crate) mod language_picker;
 mod manual_strat;

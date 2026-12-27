@@ -134,48 +134,6 @@ pub(super) use topology::{
 };
 
 impl Shell {
-    /// Apply the global persisted Auto rail width to this Shell's live resize state.
-    ///
-    /// Args:
-    ///     window: Owning window required by MoonUI's programmatic resize API.
-    ///     cx: Shell context used to read Backend and update the resize entity.
-    ///
-    /// Returns:
-    ///     Nothing; an equal live width, an in-flight drag, and an as-yet-unmeasured first render
-    ///     are all no-ops.
-    pub(super) fn sync_auto_rail_width(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A drag owns the width until the user lets go. This runs from the Backend observer, which
-        // fires on every 10 Hz coordination tick, while `on_resize` writes the new width only on
-        // mouse-up — so mid-drag the stored preference is still the OLD width and reconciling to it
-        // would yank the rail back. Worse, `resize_panel_silently` clears the in-flight drag as it
-        // applies, so the pointer would be left dragging nothing and mouse-up would never persist
-        // the width. The reconcile is not skipped, only deferred: mouse-up publishes a revision
-        // that brings this straight back with the width the user actually chose.
-        if self.workspace_resize_state.read(cx).is_resizing() {
-            return;
-        }
-        let preferred = self.backend.read(cx).auto_workspace_rail_width();
-        self.applied_auto_rail_width = preferred;
-        let scale = design::ui_value(cx, 1.0).max(0.01);
-        let fitted =
-            fitted_auto_rail_width(preferred, f32::from(window.viewport_size().width), scale);
-        let Some(current) = self
-            .workspace_resize_state
-            .read(cx)
-            .sizes()
-            .first()
-            .map(|width| width.as_f32() / scale)
-        else {
-            return;
-        };
-        if (current - fitted).abs() < 0.5 {
-            return;
-        }
-        self.workspace_resize_state.update(cx, |state, state_cx| {
-            state.resize_panel_silently(0, design::ui_px(state_cx, fitted), window, state_cx);
-        });
-    }
-
     /// Transform the single live DockArea between independent Classic and shared Auto layouts.
     ///
     /// Args:
@@ -581,7 +539,7 @@ impl Shell {
     /// Returns:
     ///     Complete body element between toolbar and status bar.
     pub(super) fn workspace_body(
-        &self,
+        &mut self,
         chrome_width: f32,
         p: MoonPalette,
         cx: &mut Context<Self>,
@@ -621,14 +579,15 @@ impl Shell {
             "workspace-resizable-{}",
             self.group
         )));
-        let resize_state = self.workspace_resize_state.clone();
-        let rail_width = fitted_auto_rail_width(self.applied_auto_rail_width, chrome_width, scale);
+        let preferred = self.backend.read(cx).auto_workspace_rail_width();
+        let rail_width = fitted_auto_rail_width(preferred, chrome_width, scale);
+        let resize_state = self.rail_split.at(chrome_width, rail_width * scale, cx);
         let density = crate::workspace::workspace_rail_density(rail_width);
         let max_rail_width =
             fitted_auto_rail_width(AUTO_WORKSPACE_RAIL_WIDTH_MAX, chrome_width, scale);
         let backend = self.backend.clone();
         moon_h_resizable(state_id)
-            .with_state(&resize_state)
+            .with_state(resize_state)
             .on_resize(move |state, _, cx| {
                 let _stall =
                     crate::diag::stall::span(crate::diag::stall::StallKind::Resize, "splitter");
