@@ -4,40 +4,21 @@ use gpui::*;
 use moon_tg::{PreviewLine, PreviewRowKind, PreviewTable, Span as PreviewSpan, Tone};
 use moon_ui::{MoonPalette, h_flex, rgba_from, v_flex};
 use rust_i18n::t;
-use std::{cell::RefCell, rc::Rc};
 
-/// Typed content is retained only when its semantic values changed.
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum PreviewContent {
     Card(Vec<PreviewLine>),
     Report(PreviewTable),
 }
-/// Keep the last typed sample separate for each bot side, without an HTML parser or dependency.
-#[derive(Clone, Default)]
-pub(super) struct PreviewCache(Rc<RefCell<Option<Rc<PreviewContent>>>>);
-/// Native phone body defers text-run styling until its window's font context is available.
+
+/// Defer text styling until the window's font context is available.
 #[derive(IntoElement)]
 struct Phone {
-    content: Rc<PreviewContent>,
+    content: PreviewContent,
     card_w: f32,
 }
-/// Reuse the retained sample and fit the phone to its Settings card `card_w` wide.
-pub(super) fn phone(content: PreviewContent, cache: PreviewCache, card_w: f32) -> impl IntoElement {
-    let mut cached = cache.0.borrow_mut();
-    let sample = if let Some(previous) = cached
-        .as_ref()
-        .filter(|previous| previous.as_ref() == &content)
-    {
-        previous.clone()
-    } else {
-        let sample = Rc::new(content);
-        *cached = Some(sample.clone());
-        sample
-    };
-    Phone {
-        content: sample,
-        card_w,
-    }
+
+pub(super) fn phone(content: PreviewContent, card_w: f32) -> impl IntoElement {
+    Phone { content, card_w }
 }
 
 impl RenderOnce for Phone {
@@ -46,7 +27,7 @@ impl RenderOnce for Phone {
         let p = MoonPalette::active(cx);
         let bubble = bubble_w(self.card_w, cx);
         let text_w = (bubble - 2.0 * design::ui_value(cx, TEXT_INSET)).max(0.0);
-        let body = match self.content.as_ref() {
+        let body = match &self.content {
             PreviewContent::Card(lines) => v_flex()
                 .w(px(text_w))
                 .gap(design::ui_px(cx, 2.0))

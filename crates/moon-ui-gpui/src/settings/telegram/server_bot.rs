@@ -94,7 +94,7 @@ pub(in crate::settings) struct ServerBotEd {
     pub(super) tape: super::server_tape::TapeEd,
     /// The station bot's menu tree, over `access_draft`.
     pub(super) menu: super::bot_menu::BotMenuEd,
-    /// The station's session-only message editor and typed preview cache.
+    /// The station's message layout tab selection for this session.
     pub(super) message_layout: super::message_layout::MessageLayoutEd,
 }
 

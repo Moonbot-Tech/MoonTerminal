@@ -56,7 +56,7 @@ pub(super) struct TelegramEd {
     server: server_bot::ServerBotEd,
     /// The terminal bot's menu tree.
     menu: bot_menu::BotMenuEd,
-    /// The terminal's session-only message editor and typed preview cache.
+    /// The terminal's message layout tab selection for this session.
     message_layout: message_layout::MessageLayoutEd,
 }
 

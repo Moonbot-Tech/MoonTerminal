@@ -17,11 +17,10 @@ mod preview;
 #[cfg(test)]
 mod tests;
 
-/// Navigation and typed samples survive rerenders but are never serialized into bot settings.
+/// Each bot editor keeps its tab selection across renders.
 #[derive(Default)]
 pub(in crate::settings) struct MessageLayoutEd {
     report: bool,
-    preview: preview::PreviewCache,
 }
 
 /// Card field dragged between lines and the hidden tray on one bot side.
@@ -201,14 +200,14 @@ fn column_label(col: &ReportColumn) -> String {
 }
 
 impl SettingsView {
-    /// The session cache owned by the selected bot's existing editor.
+    /// The selected bot's editor.
     fn layout_ed(&self, side: ChatsOf) -> &MessageLayoutEd {
         match side {
             ChatsOf::Terminal => &self.telegram.message_layout,
             ChatsOf::Station => &self.telegram.server.message_layout,
         }
     }
-    /// Mutable session cache for the selected bot editor.
+    /// The selected bot's editor for changing tabs.
     fn layout_ed_mut(&mut self, side: ChatsOf) -> &mut MessageLayoutEd {
         match side {
             ChatsOf::Terminal => &mut self.telegram.message_layout,
@@ -334,11 +333,7 @@ impl SettingsView {
         } else {
             preview::PreviewContent::Card(moon_tg::preview_card(&layout.card))
         };
-        body = body.child(preview::phone(
-            content,
-            self.layout_ed(side).preview.clone(),
-            card_w,
-        ));
+        body = body.child(preview::phone(content, card_w));
         let base = match side {
             ChatsOf::Terminal => Some(
                 self.backend
