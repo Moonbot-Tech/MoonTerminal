@@ -846,39 +846,11 @@ impl StrategiesView {
             self.close_op_dialog(cx);
             return;
         }
-        let intents = {
-            let store = self.backend.read(cx).session.store();
-            store
-                .core(core)
-                .map(|cd| ops::move_to_folder_plan(&cd.strategies, &sources, target))
-                .unwrap_or_default()
-        };
-        let mut moved = 0usize;
-        for intent in intents {
-            moved += intent.moves.len();
-            if let Some((old_key, new_key)) = intent.rebase.clone() {
-                self.rebase_ui_folder(core, &old_key, &new_key);
-            }
-            if let Err(error) =
-                self.backend
-                    .read(cx)
-                    .session
-                    .move_strategies(core, intent.moves, intent.rebase)
-            {
-                log::warn!("move to folder failed: {error}");
-            }
+        if let Some(count) = self.move_to_folder(core, &sources, target, cx) {
+            self.expanded_cores.insert(core);
+            self.expand_path(core, target);
+            self.pending_notes.push(TreeNote::move_sent(count, target));
         }
-        // The destination is opened so the rows are visible where they landed.
-        self.expanded_cores.insert(core);
-        self.expand_path(core, target);
-        let folder = match target.last() {
-            Some(leaf) => leaf.clone(),
-            None => t!("strat.root").to_string(),
-        };
-        self.pending_notes.push(TreeNote::MoveSent {
-            strategies: moved,
-            folder,
-        });
         self.close_op_dialog(cx);
         self.persist_session(cx);
         cx.notify();
@@ -1659,6 +1631,9 @@ impl StrategiesView {
         if let Some(leaf) = new_path.last_mut() {
             *leaf = new_name.to_string();
         }
+        if new_path == old_path {
+            return Ok(());
+        }
         let moves = {
             let store = self.backend.read(cx).session.store();
             let Some(cd) = store.core(core) else {
@@ -1666,19 +1641,17 @@ impl StrategiesView {
             };
             rename_folder(&cd.strategies, old_path, new_name)
         };
-        // The subtree that moved travels WITH the rows, because rewriting their paths leaves the
-        // old folder behind on a core that keeps folders of its own. A folder holding no strategy
-        // has no rows at all, and its rename is this same edit with an empty move list.
-        self.backend.read(cx).session.move_strategies(
+        self.send_move(
             core,
-            moves,
-            Some((
-                strategy_path::join_path(old_path),
-                strategy_path::join_path(&new_path),
-            )),
+            ops::MoveIntent {
+                moves,
+                rebase: Some((
+                    strategy_path::join_path(old_path),
+                    strategy_path::join_path(&new_path),
+                )),
+            },
+            cx,
         )?;
-        // Rename an empty UI-only folder locally only after the move command succeeds.
-        self.rename_ui_folder(core, old_path, new_name);
         self.persist_session(cx);
         Ok(())
     }

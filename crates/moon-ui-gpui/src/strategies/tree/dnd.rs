@@ -7,7 +7,7 @@ use super::super::*;
 use super::ops;
 use super::ui::{CutFollowUp, FolderDrag, StratDrag, TreeNote};
 use moon_core::feed::{CreatedStrategy, strategy_path};
-use moon_strategy_ops::plan::{copy_rows, move_folder, move_to, paste_plan};
+use moon_strategy_ops::plan::{copy_rows, paste_plan};
 
 #[cfg(test)]
 mod tests;
@@ -328,11 +328,6 @@ impl StrategiesView {
         if !action_cores_visible(self.workspace_cores.as_deref(), [core]) {
             return 0;
         }
-        // A pending CUT is a move, not a create, and it takes precedence over the clipboard the
-        // cut itself wrote.
-        if self.cut.is_some() {
-            return self.paste_cut(core, &target, cx);
-        }
         let clip = self.clipboard_for_core(core, cx);
         let Some(clip) = clip else {
             return 0;
@@ -354,23 +349,79 @@ impl StrategiesView {
         landed
     }
 
-    /// Consume a pending cut into `target`: a move within the core, a create-then-retire across.
-    ///
-    /// Within one core the rows keep their ids, which is the whole difference between a cut and a
-    /// copy - versions and order profit are joined to a strategy through its id, so a "move" that
-    /// created new rows would silently detach both.
-    ///
-    /// Across cores nothing can move, because ids are per core. The copies go out first and the
-    /// source is retired only once the destination confirms the submitted IDs
-    /// (`reconcile_creates`); until then the rows exist in both places, which is the only
-    /// failure direction that loses nothing.
-    ///
-    /// Returns:
-    ///     How many strategies were dispatched, for the caller's notice.
-    fn paste_cut(&mut self, core: CoreId, target: &str, cx: &mut Context<Self>) -> usize {
-        let Some(cut) = self.cut.clone() else {
-            return 0;
-        };
+    /// A local empty folder is the entire state on cores without a folder tree. Move its
+    /// marker (including descendants) only after the command channel has accepted the intent.
+    pub(super) fn send_move(
+        &mut self,
+        core: CoreId,
+        intent: ops::MoveIntent,
+        cx: &App,
+    ) -> anyhow::Result<()> {
+        self.backend
+            .read(cx)
+            .session
+            .move_strategies(core, intent.moves, intent.rebase.clone())?;
+        if let Some((from, to)) = intent.rebase {
+            super::ui::rebase_ui_folder(&mut self.ui_folders, core, &from, &to);
+        }
+        Ok(())
+    }
+
+    /// Some(0) is an accepted empty folder, None means no intent reached the queue.
+    fn send_moves(
+        &mut self,
+        core: CoreId,
+        intents: Vec<ops::MoveIntent>,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let mut moved = None;
+        for intent in intents {
+            let n = intent.moves.len();
+            match self.send_move(core, intent, cx) {
+                Ok(()) => *moved.get_or_insert(0) += n,
+                Err(error) => {
+                    log::warn!("move strategies failed: {error}");
+                    if moved.is_some() {
+                        self.pending_notes.push(TreeNote::MoveFailed);
+                    }
+                    break;
+                }
+            }
+        }
+        moved
+    }
+
+    pub(super) fn move_to_folder(
+        &mut self,
+        core: CoreId,
+        sources: &ops::MoveSources,
+        target: &[String],
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let data = self.backend.read(cx).session.store().core(core)?;
+        let intents = ops::move_to_folder_plan(&data.strategies, sources, target);
+        if intents.is_empty() {
+            return None;
+        }
+        let count = self.send_moves(core, intents, cx);
+        if count.is_none() {
+            self.pending_notes.push(TreeNote::MoveFailed);
+            cx.notify();
+        }
+        count
+    }
+
+    /// Keep IDs on the same core. For another core wait for the copy before deleting the original.
+    fn paste_cut(
+        &mut self,
+        core: CoreId,
+        target: &str,
+        cut: ops::CutOrigin,
+        cx: &mut Context<Self>,
+    ) -> TreeNote {
+        if !strategy_core_is_visible(self.workspace_cores.as_deref(), core) {
+            return TreeNote::CutScopeMoved;
+        }
         let segments = strategy_path::split_path(target);
         let backend = self.backend.read(cx);
         let sources = cut.cores();
@@ -380,8 +431,7 @@ impl StrategiesView {
                 None => action_cores_visible(self.workspace_cores.as_deref(), [*src]),
             })
         {
-            self.pending_notes.push(TreeNote::CutScopeMoved);
-            return 0;
+            return TreeNote::CutScopeMoved;
         }
 
         // Planned inside one store borrow, dispatched outside it.
@@ -391,12 +441,11 @@ impl StrategiesView {
                 .core(core)
                 .map(|cd| ops::cut_move_plan(&cd.strategies, &cut, core, &segments))
                 .unwrap_or_default();
-            if sources
-                .iter()
-                .any(|&src| store.core(src).is_none_or(|cd| !cd.strategy_rows_current))
-            {
-                self.pending_notes.push(TreeNote::CutSourceGone);
-                return 0;
+            if sources.iter().any(|&src| {
+                store.core(src).is_none_or(|cd| !cd.strategy_rows_current)
+                    || connection(store, src).is_none()
+            }) {
+                return TreeNote::CutSourceGone;
             }
             let borrowed: Vec<_> = sources
                 .into_iter()
@@ -405,25 +454,14 @@ impl StrategiesView {
             (here, ops::cut_carry_plan(&borrowed, &cut, core))
         };
 
-        let mut moved = 0usize;
-        for intent in moves {
-            let count = intent.moves.len();
-            match backend
-                .session
-                .move_strategies(core, intent.moves, intent.rebase)
-            {
-                Ok(()) => moved += count,
-                Err(error) => log::warn!("cut move failed: {error}"),
-            }
+        if moves.is_empty() && carries.is_empty() {
+            return TreeNote::NothingToPaste;
         }
-
+        let moved = self.send_moves(core, moves, cx);
         let mut carried = 0usize;
         for carry in carries {
-            let Some(connection) = connection(self.backend.read(cx).session.store(), carry.src)
-            else {
-                self.pending_notes.push(TreeNote::CutSourceGone);
-                continue;
-            };
+            let connection = connection(self.backend.read(cx).session.store(), carry.src)
+                .expect("source checked above");
             let follow = CutFollowUp {
                 src: carry.src,
                 rows: carry.rows,
@@ -432,15 +470,18 @@ impl StrategiesView {
             };
             carried += self.send_copies(core, &carry.clip, &segments, false, Some(follow), cx);
         }
-        if carried + moved == 0 {
-            return 0;
+        if carried == 0 && moved.is_none() {
+            return TreeNote::MoveFailed;
         }
-
         self.cut = None;
         self.expanded_cores.insert(core);
         self.persist_session(cx);
         cx.notify();
-        moved + carried
+        if carried > 0 {
+            TreeNote::CutWaiting
+        } else {
+            TreeNote::move_sent(moved.unwrap_or_default(), &segments)
+        }
     }
 
     /// The backend observer also runs when a destination is quiet or no longer selected.
@@ -594,8 +635,14 @@ impl StrategiesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let moving = self.cut.is_some();
-        let before = self.backend.read(cx).pending_creates.borrow().len();
+        let mut targets = targets.into_iter();
+        if let Some(cut) = self.cut.clone() {
+            // A cut always resolves to one destination. Paste-to-all disarms it first.
+            if let Some((core, path)) = targets.next() {
+                self.paste_cut(core, &path, cut, cx).say(window, cx);
+            }
+            return;
+        }
         let mut strategies = 0;
         let mut cores = 0;
         for (core, path) in targets {
@@ -605,13 +652,10 @@ impl StrategiesView {
                 cores += 1;
             }
         }
-        let note = match (strategies, moving) {
-            (0, _) => TreeNote::nothing_pasted(cx),
-            (_, true) if self.backend.read(cx).pending_creates.borrow().len() > before => {
-                TreeNote::CutWaiting
-            }
-            (_, true) => TreeNote::Moved { strategies },
-            (_, false) => TreeNote::Pasted { strategies, cores },
+        let note = if strategies == 0 {
+            TreeNote::nothing_pasted(cx)
+        } else {
+            TreeNote::Pasted { strategies, cores }
         };
         note.say(window, cx);
     }
@@ -631,34 +675,20 @@ impl StrategiesView {
         if !action_cores_visible(self.workspace_cores.as_deref(), [drag.core, target_core]) {
             return;
         }
-        let ids = drag.ids.clone();
+        let ids = &drag.ids;
         if ids.is_empty() {
             return;
         }
         if drag.core == target_core {
-            let moves = {
-                let store = self.backend.read(cx).session.store();
-                let rows: Vec<&StrategyRow> = store
-                    .core(target_core)
-                    .map(|c| {
-                        c.strategies
-                            .iter()
-                            .filter(|r| ids.contains(&r.id))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                move_to(&rows, &target)
-            };
-            // No folder tree: dragging strategies OUT of a folder must not delete that folder. The
-            // core keeps an emptied folder now, which is the behaviour to preserve — a tree omitting
-            // it would take it away as a side effect of moving rows.
-            if let Err(error) =
-                self.backend
-                    .read(cx)
-                    .session
-                    .move_strategies(target_core, moves, None)
+            if self
+                .move_to_folder(
+                    target_core,
+                    &ops::MoveSources::Strategies(ids.to_vec()),
+                    &target,
+                    cx,
+                )
+                .is_none()
             {
-                log::warn!("move strategies failed: {error}");
                 return;
             }
         } else {
@@ -698,32 +728,15 @@ impl StrategiesView {
         }
         let path = drag.path.clone();
         if drag.core == target_core {
-            let mut moved_to = target.clone();
-            moved_to.extend(path.last().cloned());
-            let moves = {
-                let store = self.backend.read(cx).session.store();
-                let Some(cd) = store.core(target_core) else {
-                    return;
-                };
-                move_folder(&cd.strategies, &path, &target)
-            };
-            // Rejects a drop onto the folder itself or into its own subtree, where source and
-            // destination are the same place. An EMPTY folder is no longer rejected here: it has no
-            // rows to move, and its relocation travels as the subtree intent alone.
-            if moves.is_empty() && (moved_to == path || target.starts_with(&path)) {
-                return;
-            }
-            // Same pairing as a rename: without the subtree the folder's old path survives on the
-            // core as an empty folder, now that empty folders are something it can hold.
-            if let Err(error) = self.backend.read(cx).session.move_strategies(
-                target_core,
-                moves,
-                Some((
-                    strategy_path::join_path(&path),
-                    strategy_path::join_path(&moved_to),
-                )),
-            ) {
-                log::warn!("move strategy folder failed: {error}");
+            if self
+                .move_to_folder(
+                    target_core,
+                    &ops::MoveSources::Folders(vec![path]),
+                    &target,
+                    cx,
+                )
+                .is_none()
+            {
                 return;
             }
         } else {

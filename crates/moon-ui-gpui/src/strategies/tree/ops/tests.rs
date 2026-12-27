@@ -403,3 +403,25 @@ fn a_paste_block_names_the_real_reason() {
     );
     assert_eq!(PasteBlock::of(Some("hello")), PasteBlock::Unrecognized);
 }
+
+#[test]
+fn an_empty_folder_still_has_a_move_even_without_server_folders() {
+    let src = MoveSources::Folders(vec![split_path("before/empty")]);
+    assert_eq!(
+        move_to_folder_plan(&[], &src, &split_path("after")),
+        vec![MoveIntent {
+            moves: vec![],
+            rebase: Some(("before/empty".into(), "after/empty".into()))
+        }]
+    );
+    assert!(move_to_folder_plan(&[], &src, &split_path("before")).is_empty());
+    let rows = [row(12, "test", "before", false)];
+    assert!(
+        move_to_folder_plan(
+            &rows,
+            &MoveSources::Strategies(vec![12]),
+            &split_path("before")
+        )
+        .is_empty()
+    );
+}

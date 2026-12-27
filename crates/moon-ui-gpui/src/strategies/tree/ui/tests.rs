@@ -399,3 +399,23 @@ fn strat_drag_event_uses_payload_origin_not_the_receiver() {
         "same-window samples past the tree field must cancel"
     );
 }
+
+#[test]
+fn empty_folder_move_keeps_other_cores_and_unrelated_prefixes() {
+    let mut markers = std::collections::HashSet::from([
+        (1, "a".to_string()),
+        (1, "a/b".into()),
+        (1, "ab".into()),
+        (2, "a".into()),
+    ]);
+    super::rebase_ui_folder(&mut markers, 1, "a", "to/a");
+    assert_eq!(
+        markers,
+        std::collections::HashSet::from([
+            (1, "to/a".into()),
+            (1, "to/a/b".into()),
+            (1, "ab".into()),
+            (2, "a".into())
+        ])
+    );
+}

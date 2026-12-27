@@ -576,48 +576,14 @@ pub fn cut_move_plan(
     core: CoreId,
     target: &[String],
 ) -> Vec<MoveIntent> {
-    let mut out = Vec::new();
-    let target_path = join_path(target);
-
-    for folder in cut.folders_of(core) {
-        // `move_folder` already refuses a cycle; the equality check catches the other no-op, a
-        // paste back into the folder's current parent.
-        let mut moved_to = target.to_vec();
-        moved_to.extend(folder.last().cloned());
-        if moved_to == folder {
-            continue;
-        }
-        let moves = move_folder(rows, &folder, target);
-        if moves.is_empty() && starts_with(target, &folder) {
-            continue;
-        }
-        out.push(MoveIntent {
-            moves,
-            rebase: Some((join_path(&folder), join_path(&moved_to))),
-        });
-    }
-
-    let ids: HashSet<u64> = cut.loose_rows_of(core, rows).into_iter().collect();
-    if !ids.is_empty() {
-        // A row already sitting in the target is dropped rather than sent: the core would accept
-        // the no-op move, but the whole list travels with it and a paste that changes nothing
-        // should cost the core nothing.
-        //
-        // Compare the tree's folder keys. A raw wire path can be spelled differently from its key
-        // (needless quotes, or a path MoonProto rejects, keyed quoted), so comparing raw strings
-        // would queue a move to the row's current folder.
-        let loose: Vec<&StrategyRow> = rows
-            .iter()
-            .filter(|r| {
-                ids.contains(&r.id) && join_path(&split_path(&r.folder_path)) != target_path
-            })
-            .collect();
-        if !loose.is_empty() {
-            out.push(MoveIntent {
-                moves: move_to(&loose, target),
-                rebase: None,
-            });
-        }
+    let mut out = move_to_folder_plan(rows, &MoveSources::Folders(cut.folders_of(core)), target);
+    let loose = cut.loose_rows_of(core, rows);
+    if !loose.is_empty() {
+        out.extend(move_to_folder_plan(
+            rows,
+            &MoveSources::Strategies(loose),
+            target,
+        ));
     }
     out
 }
@@ -929,15 +895,11 @@ pub fn move_to_folder_plan(
 ) -> Vec<MoveIntent> {
     match sources {
         MoveSources::Strategies(ids) => {
-            let target_path = join_path(target);
             let wanted: HashSet<u64> = ids.iter().copied().collect();
-            // Normalized before comparing, for the reason `cut_move_plan` documents: the raw wire
-            // path may spell the target folder differently from the tree's own identity for it.
+            // Compare segments: optional quoting can spell the same folder two ways.
             let moving: Vec<&StrategyRow> = rows
                 .iter()
-                .filter(|r| {
-                    wanted.contains(&r.id) && join_path(&split_path(&r.folder_path)) != target_path
-                })
+                .filter(|r| wanted.contains(&r.id) && split_path(&r.folder_path) != target)
                 .collect();
             match moving.is_empty() {
                 true => Vec::new(),
