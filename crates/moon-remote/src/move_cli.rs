@@ -27,9 +27,9 @@
 //! The new core is installed, then the old one is asked to stop, and only once it is seen to be
 //! down does the new one start — two cores on one account trade against each other. A core with
 //! unfinished deals refuses to stop; the command then asks again every minute until its user
-//! stops it. Ctrl+C there leaves the new core installed and not started: `core-move-start
-//! --old-stopped` starts it later, without the strategy carry, and `core-move-remove` takes it
-//! out. When the old core's address is not known (`--new-key`, a packet without one),
+//! stops it. Ctrl+C leaves the new core installed. Check both services, latest trades and
+//! strategy files before using `core-move-start --old-stopped`. It does not fetch a report or
+//! strategies from the source. When the old core's address is not known (`--new-key`, a packet without one),
 //! `--old-stopped` says it is down.
 
 use std::net::Ipv4Addr;
@@ -114,8 +114,17 @@ pub fn run(command: &str, target: Target, args: &mut Args) -> anyhow::Result<()>
             );
             let (conn, privilege) = connect(&target, args)?;
             args.done()?;
-            core_move::start(&conn, &privilege, &dir, &mut say)?;
+            let state = core_move::destination(&conn, &privilege, &dir, None)?;
+            if state == core_move::Destination::ReportPending {
+                confirm_report(
+                    "The final report was not transferred. Keep both copies. Restore the matching stopped database in the new instance's data directory first, or explicitly accept starting without it. This command does not copy strategies either.",
+                )?;
+            }
+            if state != core_move::Destination::Running {
+                start(&conn, &privilege, &dir, &mut say)?;
+            }
             core_move::finish(&conn, &privilege, &dir, &mut say)
+                .context("check final cleanup on the new service")
         }
         "core-move-finish" => {
             let dir = required(args, "--dir")?;
@@ -196,7 +205,7 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
     let (conn, privilege) = connect(&target, args)?;
     args.done()?;
 
-    let mut plan = Plan::build(&request, say)
+    let mut plan = Plan::build(&request, say, &|| false)
         .map_err(with_zip_hint)
         .map_err(with_exchange_hint)?;
     // `--old-stopped` stands in for the stop only where the move cannot stop the old core itself.
@@ -230,36 +239,45 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
             archive: &plan.archive.bytes,
             key_packet: &plan.packet_text,
             ini_flag_added: plan.archive.ini_flag_added,
+            report_pending: plan.report_uid.is_some(),
             egress,
         },
         say,
+        &|| false,
     )?;
     println!(
         "MOVE_DIRECTORY={}\nMOVE_SERVICE={}\nswap: {:?}\nkeep ip: {:?}",
         installed.dir, installed.unit, installed.swap, installed.keep_ip
     );
     let dir = installed.dir.as_str();
-    // `core-move-start` carries no strategies: where the carry is required, only a fresh move
-    // brings them over.
-    let later = if plan.carry_required && plan.strategies.is_some() {
+    let pending = || {
         format!(
-            "the strategies must be carried, which only the move does: core-move-remove --dir \
-             {dir} and move again once the old core is down"
-        )
-    } else {
-        format!(
-            "core-move-start --dir {dir} --old-stopped once the old core is down (the snapshot's \
-             strategy file stands in for the carry), or core-move-remove --dir {dir}"
+            "new installation kept in {dir}. Check both services, auto-start, report and strategies. No start was requested"
         )
     };
-    let pending = || format!("the new core is installed at {dir}, not started: {later}");
+    if plan.report_uid.is_some() {
+        println!(
+            "The report is not in the ZIP. It will be sent separately after shutdown. An interrupted move needs the stopped database restored and checked before starting."
+        );
+    }
+    if plan.carry_required && plan.strategies.is_some() {
+        println!(
+            "This move requires the strategy carry. Do not use core-move-start unless the strategy set has been restored and checked."
+        );
+    }
     if plan.has_old_core() {
         loop {
             // Read again before every request: the old core kept trading meanwhile.
             plan.refresh_strategies(say);
-            let StopAnswer::Refused { open_deals } = plan.stop_old(say).with_context(pending)?
-            else {
-                break;
+            let open_deals = match plan
+                .stop_old(say, &|| false, &mut || {}, None)
+                .with_context(pending)?
+            {
+                StopAnswer::Stopped => break,
+                StopAnswer::Refused { open_deals } => open_deals,
+                StopAnswer::NotReached => anyhow::bail!(
+                    "no shutdown request reached the source. Check the source service and its auto-start before continuing. The new installation is kept at {dir}"
+                ),
             };
             println!(
                 "The old core keeps running ({} unfinished deals). Stop it in Moonbot Classic; asking \
@@ -270,27 +288,77 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
             std::thread::sleep(STOP_RETRY);
         }
     }
-    core_move::start(&conn, &privilege, dir, say).with_context(|| {
-        format!(
-            "the old core is down and the new one did not start: {later}; or undo with \
-             core-move-remove --dir {dir} and start the old core again"
-        )
+    if plan.report_uid.is_some() {
+        let report = plan.copy_report(&conn, &privilege, dir, say, &|| false).with_context(|| {
+            format!("report not transferred. The installation is kept in {dir}. Check the old database before starting")
+        })?;
+        anyhow::ensure!(
+            report.is_some_and(|db| db.open_rows == 0
+                && db.epoch.is_some()
+                && !plan.report_conflicts(&db)),
+            "incomplete local report at {dir}. Keep both copies and restore the final report from the stopped source before starting"
+        );
+        // This CLI has no live report subscription. Even a matching row count
+        // cannot establish that the terminal saw the last trade close.
+        confirm_report(
+            "Copied the terminal replica. Verify the last trades against the stopped source and check that its auto-start is off.",
+        )?;
+    }
+    if plan.has_old_core() {
+        plan.source_still_stopped()?;
+    }
+    start(&conn, &privilege, dir, say)?;
+    let strategies = plan.carry_strategies(say, &|| false).with_context(|| {
+        format!("the new core started at {dir}. Keep both copies. Check the strategies before switching terminals")
     })?;
-    plan.carry_strategies(say).with_context(|| {
-        format!("the new core runs at {dir}; undo with core-move-remove --dir {dir}")
-    })?;
-    core_move::finish(&conn, &privilege, dir, say)?;
+    core_move::finish(&conn, &privilege, dir, say)
+        .context("the new core started. Check final cleanup separately")?;
     if key_out.is_none() {
         println!("connection packet:\n{}", plan.packet_text);
     }
+    if !strategies {
+        let reason = if request.strategy_sync {
+            "The strategy set was not confirmed."
+        } else {
+            "Strategy transfer was disabled by --no-strategy-sync."
+        };
+        println!(
+            "The new core started. {reason} Verify its strategies and the old service's auto-start before switching terminals. Keep both copies."
+        );
+        return Ok(());
+    }
     println!(
-        "Done: switch this core's terminals to the new packet. To undo: core-move-remove --dir \
-         {dir}, then start the old core again"
+        "Done. Switch the terminals to the new packet. Keep both copies and check the old service's auto-start."
     );
     Ok(())
 }
 
-/// A required `--name value`.
+fn confirm_report(warning: &str) -> anyhow::Result<()> {
+    print!("{warning} Type yes to start: ");
+    std::io::Write::flush(&mut std::io::stdout())?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    anyhow::ensure!(answer.trim() == "yes", "not started. Both copies are kept");
+    Ok(())
+}
+
+fn start(
+    conn: &Conn,
+    privilege: &Privilege,
+    dir: &str,
+    say: &mut dyn FnMut(MoveStep),
+) -> anyhow::Result<()> {
+    core_move::start(conn, privilege, dir, say).with_context(|| {
+        let status = match core_move::destination(conn, privilege, dir, None) {
+            Ok(core_move::Destination::Running) => "the new service is running",
+            Ok(_) => "the new service is currently stopped",
+            Err(_) => "the new service may already be trading",
+        };
+        format!("start not confirmed for {dir}. {status}. Keep both copies. Check both services, strategies and auto-start before further actions")
+    })
+}
+
+/// A required option's value.
 pub(super) fn required(args: &mut Args, name: &str) -> anyhow::Result<String> {
     args.value(name)?
         .ok_or_else(|| anyhow::anyhow!("{name} is required"))

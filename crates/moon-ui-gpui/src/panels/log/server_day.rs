@@ -102,7 +102,12 @@ pub(super) fn day_menu(
     }
     if let Some(CmdPhase::Failed(error)) = phase {
         return DayMenu::Failed(match error {
-            CmdError::Ssh(_) | CmdError::Timeout => DayFailure::Server,
+            CmdError::LoginRefused
+            | CmdError::HostKeyChanged
+            | CmdError::StationKeyChanged
+            | CmdError::PortNotSaved(_)
+            | CmdError::Ssh(_)
+            | CmdError::Timeout => DayFailure::Server,
             CmdError::NoCore { port } => DayFailure::NoCore(*port),
             CmdError::Refused(reason) => DayFailure::Refused(reason.clone()),
         });

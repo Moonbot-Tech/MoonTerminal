@@ -787,24 +787,23 @@ fn edit_config_using(
     anyhow::bail!("station.toml kept changing under this push: another terminal is writing it")
 }
 
-/// Require guarded removal, bot preservation and an explicit installed-binary capability reading.
-/// Both yes and no are current: an old binary must not cause repeated helper refreshes. The
-/// `languages` line is required the same way, whatever it holds: a helper without it cannot say
-/// which bot languages the binary parses ([`peer_bot_change`]). `linux_update`: a helper without
-/// the Linux commands is replaced, which also installs their units (bootstrap's `helper` step).
+/// Bump for changes to the installed helper or the setup steps delivered with it.
+const HELPER_VERSION: u32 = 2;
+
+/// A newer helper can omit a capability without authorizing a downgrade.
 fn helper_is_current(status: &str) -> bool {
-    script::value(status, "linux_update") == Some("yes")
-        && script::value(status, "bot_return") == Some("yes")
-        && script::value(status, "remove_station") == Some("yes")
-        && script::value(status, "removal_guard") == Some("yes")
-        && script::value(status, "bot_settings_merge") == Some("yes")
-        && script::value(status, "tunnel_key_store") == Some("yes")
-        && matches!(
-            script::value(status, "core_endpoint_override"),
-            Some("yes" | "no")
-        )
-        && matches!(script::value(status, "mcp_tunnel"), Some("yes" | "no"))
-        && script::value(status, "languages").is_some()
+    script::value(status, "helper_version")
+        .and_then(|value| value.parse::<u32>().ok())
+        .is_some_and(|version| version >= HELPER_VERSION)
+}
+
+/// Require support where the operation needs it, before its first write.
+fn require_capability(status: &str, key: &'static str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        script::value(status, key) == Some("yes"),
+        StationError::MissingCapability(key)
+    );
+    Ok(())
 }
 
 /// The helper's `status`, after putting this crate's helper in place when the server's is older —
@@ -889,97 +888,7 @@ pub fn push_telegram(
     Ok(())
 }
 
-/// Allocate fresh station identities for CLI adds to an existing station, then restart.
-/// A failed config write leaves credentials untouched; a failed credential write takes the added
-/// entries back out of the file while it is still this terminal's write ([`write_cores`]).
-pub fn push_cores(
-    target: &Target,
-    cores: &[CoreKey],
-    tape: Option<TapeWindow>,
-    say: &mut dyn FnMut(Progress),
-) -> anyhow::Result<()> {
-    validate_cores(cores)?;
-    let conn = admin_conn(target)?;
-    let helper = current_helper_status(&conn)?;
-    let cores = if script::value(&helper, "config") == Some("yes") {
-        let status = match api::call(&conn, &Request::Status)? {
-            Answer::Status(status) => status,
-            _ => anyhow::bail!("the station did not answer status"),
-        };
-        let listing = status
-            .cores
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("the station cannot list cores; update it first"))?;
-        let current =
-            script::checked(conn.run(&script::helper("get-config", &[]), &[], STEP_TIMEOUT)?)?
-                .stdout_text();
-        let file: toml::Table = toml::from_str(&current).context("the server's station.toml")?;
-        let floor = config_high_water(&file)?.max(status.core_uid_high_water.unwrap_or(0));
-        allocate_cli_cores(cores, listing, floor)?
-    } else {
-        cores
-            .iter()
-            .map(|core| CoreKey {
-                uid: core.uid,
-                name: core.name.clone(),
-                transport: core.transport,
-                key: core.key.clone(),
-                endpoint_override: core.endpoint_override.clone(),
-            })
-            .collect()
-    };
-    push_cores_with_add_flags(target, &cores, &vec![true; cores.len()], tape, say)
-}
-
-/// Keep CLI picks add-only, rejecting the peer's effective addresses and allocating above known uids.
-/// The push revalidates the floor before writing, so a concurrent allocation requires a retry.
-fn allocate_cli_cores(
-    cores: &[CoreKey],
-    listing: &[moon_core::station_api::ListedCore],
-    floor: u64,
-) -> anyhow::Result<Vec<CoreKey>> {
-    validate_cores(cores)?;
-    let mut largest = cores
-        .iter()
-        .map(|core| core.uid)
-        .chain(listing.iter().map(|core| core.uid))
-        .max()
-        .unwrap_or(0)
-        .max(floor);
-    cores
-        .iter()
-        .map(|core| {
-            let endpoint_override = if listing.iter().any(|core| core.endpoint_override.is_some()) {
-                core.endpoint_override.as_str()
-            } else {
-                ""
-            };
-            if let Some(address) =
-                moon_core::station_api::core_address(core.key.expose(), endpoint_override)
-            {
-                anyhow::ensure!(
-                    !listing
-                        .iter()
-                        .any(|listed| listed.address.as_ref() == Some(&address)),
-                    "core already on the station; use the terminal to update it"
-                );
-            }
-            largest = largest
-                .checked_add(1)
-                .filter(|uid| *uid <= i64::MAX as u64)
-                .ok_or_else(|| anyhow::anyhow!("station uid range exhausted"))?;
-            Ok(CoreKey {
-                uid: largest,
-                name: core.name.clone(),
-                transport: core.transport,
-                key: core.key.clone(),
-                endpoint_override: core.endpoint_override.clone(),
-            })
-        })
-        .collect()
-}
-
-/// Refuse invalid picks before any helper operation, including the CLI's allocation preflight.
+/// Refuse invalid picks before any helper operation.
 fn validate_cores(cores: &[CoreKey]) -> anyhow::Result<()> {
     anyhow::ensure!(!cores.is_empty(), StationError::NoCorePicked);
     let mut seen = std::collections::HashSet::new();
@@ -997,7 +906,7 @@ fn validate_cores(cores: &[CoreKey]) -> anyhow::Result<()> {
 /// Push reconciled cores, committing their uid allocation before writing any credential.
 /// The installed binary's capability controls override fields even before its first start;
 /// older stations receive the original key-only configuration.
-/// CLI picks and fresh installs mark every picked core as an add.
+/// Fresh installs mark every picked core as an add.
 pub fn push_cores_with_add_flags(
     target: &Target,
     cores: &[CoreKey],
@@ -1013,6 +922,8 @@ pub fn push_cores_with_add_flags(
     // Read before anything is written: an old helper or an unreadable file stops the push here,
     // not between the credentials and the configuration. No file yet is the first push.
     let status = current_helper_status(&conn)?;
+    let cores = peer_cores(cores, &status, say)?;
+    let cores = cores.as_slice();
     // Before this push reads the file: the take-back a dropped connection left owed.
     settle_unfinished(
         &target.addr(),
@@ -1023,13 +934,6 @@ pub fn push_cores_with_add_flags(
         &mut |command, stdin| conn.run(command, stdin, STEP_TIMEOUT),
         say,
     )?;
-    // `peer_cores` drops the addresses an older binary would refuse; the user who ticked one for
-    // the station is told rather than left to find the core on its key's address.
-    for name in endpoints_not_sent(cores, &status) {
-        say(Progress::step(Step::EndpointNotSent, name));
-    }
-    let cores = peer_cores(cores, &status);
-    let cores = cores.as_slice();
     let exists = script::value(&status, "config") == Some("yes");
     // Existing history needs a live reading before an add; stopped/unreadable stations fail closed.
     let high_water = if exists && adds.contains(&true) {
@@ -1307,34 +1211,33 @@ fn settle_unfinished(
     Ok(())
 }
 
-/// The cores whose ticked address `peer_cores` is about to drop because the installed station
-/// binary does not advertise `core_endpoint_override`: their names, for one notice each.
-fn endpoints_not_sent(cores: &[CoreKey], status: &str) -> Vec<String> {
-    if script::value(status, "core_endpoint_override") == Some("yes") {
-        return Vec::new();
-    }
+/// A peer advertising "no" still receives key changes. An unreadable capability must not
+/// silently clear an existing address when the user asked to send an override.
+fn peer_cores(
+    cores: &[CoreKey],
+    status: &str,
+    say: &mut dyn FnMut(Progress),
+) -> anyhow::Result<Vec<CoreKey>> {
+    let support = script::value(status, "core_endpoint_override");
     cores
         .iter()
-        .filter(|core| !core.endpoint_override.is_empty())
-        .map(|core| core.name.clone())
-        .collect()
-}
-
-/// Suppress unknown TOML fields for old binaries; helper upgrades alone cannot enable overrides.
-fn peer_cores(cores: &[CoreKey], status: &str) -> Vec<CoreKey> {
-    let supports = script::value(status, "core_endpoint_override") == Some("yes");
-    cores
-        .iter()
-        .map(|core| CoreKey {
-            uid: core.uid,
-            name: core.name.clone(),
-            transport: core.transport,
-            key: core.key.clone(),
-            endpoint_override: if supports {
-                core.endpoint_override.clone()
-            } else {
-                String::new()
-            },
+        .map(|core| {
+            let endpoint_override = match support {
+                Some("yes") => core.endpoint_override.clone(),
+                _ if core.endpoint_override.is_empty() => String::new(),
+                Some("no") => {
+                    say(Progress::step(Step::EndpointNotSent, &core.name));
+                    String::new()
+                }
+                _ => return Err(StationError::MissingCapability("core_endpoint_override").into()),
+            };
+            Ok(CoreKey {
+                uid: core.uid,
+                name: core.name.clone(),
+                transport: core.transport,
+                key: core.key.clone(),
+                endpoint_override,
+            })
         })
         .collect()
 }
@@ -1659,38 +1562,30 @@ pub fn install_release_binary(
     Ok(())
 }
 
-/// Put the terminal's USDT valuation cache (`snapshot`, a consistent copy of its
-/// `valuation.sqlite`) on a new station before it first starts: its cached rates spare the new
-/// station years of minute rates asked from the exchanges again (hours on one vCPU); the values
-/// themselves the station re-derives from its own replica. Sent gzipped; the service is left
-/// stopped for the caller to start.
+/// Seed an empty station before its first start. A station already valuing
+/// on its own needs no local snapshot and no upload.
 pub fn put_valuation(
     target: &Target,
-    snapshot: &std::path::Path,
+    source: &std::path::Path,
     say: &mut dyn FnMut(Progress),
 ) -> anyhow::Result<()> {
-    use std::io::Write;
-    let plain = std::fs::read(snapshot).with_context(|| format!("read {}", snapshot.display()))?;
-    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    gz.write_all(&plain)?;
-    let packed = gz.finish()?;
-    say(Progress::step(
-        Step::ValuationSend,
-        format!(
-            "valuation cache: {} MB, {} MB to send",
-            plain.len() / 1_000_000,
-            packed.len() / 1_000_000
-        ),
-    ));
     let conn = admin_conn(target)?;
-    // A station already valuing on its own (a server set up anew over a running one) keeps it.
-    if script::value(&current_helper_status(&conn)?, "valuation") == Some("yes") {
+    let status = current_helper_status(&conn)?;
+    let Some((bytes, packed)) = valuation_archive(&status, source)? else {
         say(Progress::step(
             Step::ValuationKept,
             "valuation cache: the station has its own, kept",
         ));
         return Ok(());
-    }
+    };
+    say(Progress::step(
+        Step::ValuationSend,
+        format!(
+            "valuation cache: {} MB, {} MB to send",
+            bytes / 1_000_000,
+            packed.len() / 1_000_000
+        ),
+    ));
     let out = script::checked(conn.run(
         &script::helper("put-valuation", &[]),
         &packed,
@@ -1704,6 +1599,31 @@ pub fn put_valuation(
         "valuation cache written",
     ));
     Ok(())
+}
+
+/// Snapshot the live cache only after the destination said it needs one.
+fn valuation_archive(
+    status: &str,
+    source: &std::path::Path,
+) -> anyhow::Result<Option<(u64, Vec<u8>)>> {
+    if script::value(status, "valuation") == Some("yes") {
+        return Ok(None);
+    }
+    let mut bytes = [0; 8];
+    getrandom::getrandom(&mut bytes)?;
+    let snapshot = std::env::temp_dir().join(format!(
+        "moon-valuation-snapshot-{:016x}.sqlite",
+        u64::from_le_bytes(bytes)
+    ));
+    let result = (|| {
+        moon_core::db::maint::backup_db(source, &snapshot)?;
+        let mut file = std::fs::File::open(&snapshot)?;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let size = std::io::copy(&mut file, &mut gz)?;
+        Ok(Some((size, gz.finish()?)))
+    })();
+    let _ = std::fs::remove_file(snapshot);
+    result
 }
 
 pub mod access;

@@ -92,3 +92,166 @@ fn the_core_move_log_target_still_matches_this_module() {
         module_path!()
     );
 }
+
+#[test]
+fn a_report_feed_needs_one_uninterrupted_session_until_shutdown() {
+    let initial = super::ReportStamp {
+        incarnation: 4,
+        epoch: 3,
+        ready: true,
+    };
+    let stopped = super::ReportStamp {
+        ready: false,
+        epoch: 4,
+        ..initial
+    };
+    assert!(initial.ended_at_stop(Some(initial), Some(stopped)));
+    for lost in [
+        None,
+        Some(stopped),
+        Some(super::ReportStamp {
+            incarnation: 5,
+            ..initial
+        }),
+        Some(super::ReportStamp {
+            epoch: 4,
+            ..initial
+        }),
+    ] {
+        assert!(!initial.ended_at_stop(lost, Some(stopped)));
+    }
+    assert!(!initial.ended_at_stop(Some(initial), Some(initial)));
+    assert!(!initial.ended_at_stop(Some(initial), None));
+}
+
+#[test]
+fn emulator_sales_hold_shutdown_and_entries_need_separate_attention() {
+    let _lang = crate::test_locale::force("en");
+    let mut sale = crate::test_support::fixtures::order_row(0, &[]);
+    sale.status = "SellSet".into();
+    sale.emulator = true;
+    let mut bid = crate::test_support::fixtures::order_row(1, &[]);
+    bid.status = "BuySet".into();
+    bid.emulator = false;
+    bid.market_display = "AUSD".into();
+    let mut pending = bid.clone();
+    pending.pending = true;
+    pending.is_short = true;
+    pending.market_display = "BUSD".into();
+    let note = super::text::orders(Some(&[sale, bid, pending]), Some(false));
+    for expected in [
+        "Sells 1",
+        "entries 1",
+        "pending 1",
+        "AUSD Long",
+        "BUSD Short",
+    ] {
+        assert!(note.contains(expected), "{note}");
+    }
+    assert!(note.contains("Cancel entry orders on exit — No"));
+    assert!(!super::text::orders(None, None).contains("entries 0"));
+    assert!(super::text::orders(None, Some(true)).contains("Cancel entry orders on exit — Yes"));
+}
+
+#[test]
+fn a_queued_start_reply_cannot_overrule_cancellation_or_restart_the_move() {
+    use crate::test_support::fixtures;
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::a_queued_start_reply_cannot_overrule_cancellation_or_restart_the_move"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend_with_cores(1, cx));
+                use super::{Command, Event, FailOutcome, MovePhase};
+                use std::{cell::Cell, rc::Rc, sync::mpsc};
+                app.update(|cx| {
+                    backend.update(cx, |b, cx| {
+                        let uid = b.config.servers[0].uid;
+                        let before = b.config.servers[0].endpoint_override.clone();
+                        assert!(b.station.known.is_none());
+                        let address = "192.0.2.45:3355";
+                        // A private data directory does not isolate the OS credential store.
+                        let writes = Rc::new(Cell::new(0));
+                        let attempts = writes.clone();
+                        b.core_moves.save = Some(Box::new(move |candidate| {
+                            candidate.persistence_snapshot()?;
+                            let row = &candidate.servers[0];
+                            assert_eq!(row.endpoint_override, address);
+                            assert!(row.endpoint_to_station);
+                            attempts.set(attempts.get() + 1);
+                            anyhow::ensure!(attempts.get() > 1, "disk full");
+                            Ok(())
+                        }));
+                        let started = || Event::Started {
+                            address: address.to_owned(),
+                            interrupted: "both copies retained".to_owned(),
+                        };
+                        let (_worker, events) = mpsc::channel();
+                        let (commands, replies) = mpsc::channel();
+                        b.core_move_track(uid, MovePhase::Running, Some(commands), events, cx);
+                        assert!(b.core_moves.in_progress());
+                        drop(replies);
+                        b.core_move_command(uid, Command::Cancel, cx);
+                        b.core_move_event(uid, started(), cx);
+                        assert!(matches!(
+                            b.core_moves.get(uid).unwrap().phase,
+                            MovePhase::Cancelled(_)
+                        ));
+                        assert!(!b.core_moves.in_progress());
+                        assert_eq!(b.config.servers[0].endpoint_override, before);
+                        assert!(!b.config.servers[0].endpoint_to_station);
+                        b.retry_move_switch(uid, cx);
+                        assert_eq!(b.config.servers[0].endpoint_override, before);
+                        assert!(!b.config.servers[0].endpoint_to_station);
+                        assert_eq!(writes.get(), 0);
+                        assert!(b.core_moves.get(uid).unwrap().station.is_none());
+
+                        let (_worker, events) = mpsc::channel();
+                        let (commands, _replies) = mpsc::channel();
+                        b.core_move_track(uid, MovePhase::Running, Some(commands), events, cx);
+                        b.core_move_event(uid, started(), cx);
+                        let job = b.core_moves.get(uid).unwrap();
+                        let MovePhase::Failed {
+                            reason,
+                            outcome: FailOutcome::NotSwitched { address: target },
+                        } = &job.phase
+                        else {
+                            panic!("expected a retryable save failure, got {:?}", job.phase);
+                        };
+                        assert_eq!(reason, "disk full");
+                        assert_eq!(target, address);
+                        assert_eq!(writes.get(), 1);
+                        assert_eq!(b.config.servers[0].endpoint_override, before);
+                        assert!(!b.config.servers[0].endpoint_to_station);
+                        assert!(job.station.is_none());
+
+                        b.retry_move_switch(uid, cx);
+                        let job = b.core_moves.get(uid).unwrap();
+                        assert!(
+                            matches!(job.phase, MovePhase::Done { .. }),
+                            "{:?}",
+                            job.phase
+                        );
+                        assert_eq!(writes.get(), 2);
+                        assert_eq!(b.config.servers[0].endpoint_override, address);
+                        assert!(b.config.servers[0].endpoint_to_station);
+                        assert_eq!(
+                            job.station.as_deref(),
+                            Some(rust_i18n::t!("core_move.station.none").as_ref())
+                        );
+                        b.station.hosts_unreadable = true;
+                        b.station_follow_core(uid, cx);
+                        assert_eq!(
+                            b.core_moves.get(uid).unwrap().station.as_deref(),
+                            Some(rust_i18n::t!("telegram.server.records_unreadable").as_ref())
+                        );
+                    })
+                });
+            });
+        },
+    );
+}

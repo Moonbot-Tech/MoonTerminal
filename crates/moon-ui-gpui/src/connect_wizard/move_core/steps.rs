@@ -59,7 +59,6 @@ pub(super) fn detail(note: &StepNote) -> String {
         StepNote::Installed { dir } => {
             t!("connect_wizard.move.note.installed", dir = dir).to_string()
         }
-        StepNote::Removed => t!("connect_wizard.move.note.removed").to_string(),
         StepNote::Stopping => t!("connect_wizard.move.note.stopping").to_string(),
         StepNote::Refused { open_deals } => match open_deals {
             Some(n) => t!("connect_wizard.move.note.refused", n = n).to_string(),

@@ -34,6 +34,7 @@ pub(crate) fn update_button_label(state: &UpdateState) -> Option<String> {
 /// The update cluster: the button (tooltip-wrapped) and the divider that separates it from the
 /// ticker. `None` while no update is offered, so no empty separator is drawn.
 pub(crate) fn update_cluster(
+    backend: &Entity<crate::Backend>,
     updater: &Entity<UpdateController>,
     p: MoonPalette,
     cx: &App,
@@ -48,6 +49,7 @@ pub(crate) fn update_cluster(
         _ => t!("update.tooltip").to_string(),
     };
     let updater = updater.clone();
+    let backend = backend.clone();
     Some(cluster(
         label,
         &state,
@@ -55,8 +57,15 @@ pub(crate) fn update_cluster(
         p,
         cx,
         width,
-        move |_, _, cx| {
-            UpdateController::start_install(&updater, cx);
+        move |_, window, cx| {
+            if !cfg!(target_os = "macos") && backend.read(cx).core_moves.in_progress() {
+                let updater = updater.clone();
+                crate::window::quit_confirm::warn_move(window, cx, move |_, cx| {
+                    UpdateController::start_install(&updater, cx)
+                });
+            } else {
+                UpdateController::start_install(&updater, cx);
+            }
         },
     ))
 }

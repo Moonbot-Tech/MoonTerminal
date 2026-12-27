@@ -20,10 +20,9 @@ pub(super) type ProviderLogin = fn(&Target, &FirstAccess, &str) -> anyhow::Resul
 
 /// State of the login-only branch.
 pub(super) struct LoginState {
-    /// Identity of the current wizard flow; completions may mutate only this generation.
-    pub(super) generation: u64,
-    /// Whether a confirmed login is running off the UI thread.
-    pub(super) running: bool,
+    /// Dropping this handle prevents a late result from reaching a reused wizard.
+    pub(super) task: Option<Task<()>>,
+    review: Option<moon_remote::setup::HostKey>,
     /// Network seam; tests replace it with a success or refusal stub.
     pub(super) call: ProviderLogin,
 }
@@ -32,8 +31,8 @@ impl Default for LoginState {
     /// Build the production login state using the real provider-login call.
     fn default() -> Self {
         Self {
-            generation: 0,
-            running: false,
+            task: None,
+            review: None,
             call: provider_login,
         }
     }
@@ -42,13 +41,8 @@ impl Default for LoginState {
 impl LoginState {
     /// Invalidate any running login before another branch or host reuses the wizard.
     pub(super) fn restart_flow(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
-        self.running = false;
-    }
-
-    /// Whether an asynchronous completion still belongs to the active login flow.
-    pub(super) fn completion_current(&self, generation: u64) -> bool {
-        self.running && self.generation == generation
+        self.task = None;
+        self.review = None;
     }
 }
 
@@ -57,27 +51,29 @@ fn provider_login(target: &Target, first: &FirstAccess, pin: &str) -> anyhow::Re
     moon_remote::setup::provider_login(target, first, pin).map(drop)
 }
 
-/// Apply an off-thread result only to its originating flow, returning its storage or error outcome.
-fn complete_provider_login(
-    state: &mut LoginState,
-    generation: u64,
-    target: Target,
-    first: FirstAccess,
-    pin: String,
-    result: anyhow::Result<()>,
-    store: impl FnOnce(String, SessionLogin),
-) -> Option<Result<(), String>> {
-    if !state.completion_current(generation) {
-        return None;
-    }
-    state.running = false;
-    Some(finish_login(target, first, pin, result, store))
-}
-
 impl ConnectWizardView {
+    /// Login and attach belong to this window. A separate installation can still be waiting for keys.
+    pub(super) fn run_login<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce() -> T + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        self.error = None;
+        self.login.task = Some(cx.spawn(async move |view, cx| {
+            let result = cx.background_spawn(async move { work() }).await;
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.login.task = None;
+                done(this, result, window, cx);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     /// Show the server form, the existing host-key probe/review, or the running login state.
-    pub(super) fn login_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Screen {
-        if self.login.running {
+    pub(super) fn login_screen(&mut self, cx: &mut Context<Self>) -> Screen {
+        if self.login.task.is_some() {
             return Screen::new(t!("connect_wizard.server.title")).child(
                 h_flex()
                     .items_center()
@@ -86,17 +82,30 @@ impl ConnectWizardView {
                     .child(t!("connect_wizard.server.checking").to_string()),
             );
         }
-        match self.job_phase(cx) {
-            Some(crate::backend::core_new::NewPhase::Probing)
-            | Some(crate::backend::core_new::NewPhase::Review { .. })
-            | Some(crate::backend::core_new::NewPhase::Failed { .. }) => {
-                self.new_core_screen(window, cx)
-            }
-            _ => self.login_form(cx),
+        if let Some(key) = self.login.review.clone() {
+            self.review_screen(key, cx)
+        } else {
+            self.login_form(cx)
         }
     }
 
-    /// Build the reduced server form whose only remote operation is the shared host-key probe.
+    pub(super) fn probe_login(&mut self, target: Target, cx: &mut Context<Self>) {
+        self.login.restart_flow();
+        self.run_login(
+            cx,
+            move || moon_remote::setup::probe_host_key(target),
+            |this, result, _, _| match result {
+                Ok(key) => this.login.review = Some(key),
+                Err(error) => {
+                    this.error = Some(
+                        t!("connect_wizard.probe_failed", reason = format!("{error:#}"))
+                            .to_string(),
+                    )
+                }
+            },
+        );
+    }
+
     fn login_form(&mut self, cx: &mut Context<Self>) -> Screen {
         let form = self.server.render(
             |this: &mut Self, on, _| this.server.by_key = on,
@@ -122,62 +131,36 @@ impl ConnectWizardView {
     pub(super) fn login_server(
         &mut self,
         target: Target,
+        first: FirstAccess,
         pin: String,
-        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.login.running {
-            return;
-        }
-        let (target, first) = match self.server.login_credentials(target, cx) {
-            Ok(access) => access,
-            Err(error) => {
-                self.error = Some(error);
-                cx.notify();
-                return;
-            }
-        };
-        self.error = None;
-        self.login.running = true;
-        cx.notify();
-        let generation = self.login.generation;
         let call = self.login.call;
-        cx.spawn(async move |view, cx| {
-            let (target, first, pin, result) = cx
-                .background_spawn(async move {
-                    let result = call(&target, &first, &pin);
-                    (target, first, pin, result)
-                })
-                .await;
-            let _ = view.update_in(cx, |this, window, cx| {
-                let backend = this.backend.clone();
-                match complete_provider_login(
-                    &mut this.login,
-                    generation,
-                    target,
-                    first,
-                    pin,
-                    result,
-                    |ip, login| {
-                        backend.update(cx, |backend, cx| {
-                            backend.core_cmds_add_login(ip, login);
-                            cx.notify();
-                        });
-                    },
-                ) {
-                    None => {}
-                    Some(Ok(())) => {
-                        this.server.forget_secrets(window, cx);
-                        this.close(window, cx);
-                    }
-                    Some(Err(error)) => {
-                        this.error = Some(error);
+        self.run_login(
+            cx,
+            move || {
+                let result = call(&target, &first, &pin);
+                (target, first, pin, result)
+            },
+            |this, (target, first, pin, result), window, cx| match finish_login(
+                target,
+                first,
+                pin,
+                result,
+                |ip, login| {
+                    this.backend.update(cx, |backend, cx| {
+                        backend.core_cmds_add_login(ip, login);
                         cx.notify();
-                    }
+                    });
+                },
+            ) {
+                Ok(()) => {
+                    this.server.forget_secrets(window, cx);
+                    this.close(window, cx);
                 }
-            });
-        })
-        .detach();
+                Err(error) => this.error = Some(error),
+            },
+        );
     }
 
     /// Leave the login-only branch before another wizard flow uses the shared server fields.

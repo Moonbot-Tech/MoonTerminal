@@ -56,28 +56,14 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Page {
             Tone::Warn,
             t!(
                 "core_cmds.status.other_state",
-                state = state_name(&status.state)
+                state = state_text(&status.state)
             )
             .to_string(),
             status.login_error.clone(),
         )
     };
     let unknown = || t!("core_cmds.status.unknown").to_string();
-    let service = facts
-        .info
-        .as_ref()
-        .map(|info| {
-            if info.active == "active" {
-                let uptime = info
-                    .uptime_s
-                    .map(|s| crate::display_text::fmt_duration_short(s as f64))
-                    .unwrap_or_else(unknown);
-                t!("core_cmds.status.service_running", uptime = uptime).to_string()
-            } else {
-                t!("core_cmds.status.service_stopped").to_string()
-            }
-        })
-        .unwrap_or_else(unknown);
+    let service = service_text(facts);
     let memory = facts
         .info
         .as_ref()
@@ -141,4 +127,23 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Page {
         );
     }
     page
+}
+
+pub(super) fn service_text(facts: &CoreFacts) -> String {
+    let unknown = || t!("core_cmds.status.unknown").to_string();
+    facts
+        .info
+        .as_ref()
+        .map(|info| {
+            if info.active == "active" {
+                let uptime = info
+                    .uptime_s
+                    .map(|s| crate::display_text::fmt_duration_short(s as f64))
+                    .unwrap_or_else(unknown);
+                t!("core_cmds.status.service_running", uptime = uptime).to_string()
+            } else {
+                t!("core_cmds.status.service_stopped").to_string()
+            }
+        })
+        .unwrap_or_else(unknown)
 }

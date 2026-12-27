@@ -195,6 +195,22 @@ pub enum Cmd {
     OpenStreamPort,
 }
 
+impl Cmd {
+    /// Whether this command needs the core's command-line wrapper.
+    pub fn requires_mb(self) -> bool {
+        matches!(
+            self,
+            Self::Status
+                | Self::RetryLogin
+                | Self::SwitchExchange
+                | Self::ApiKeys
+                | Self::ConnectionKey
+                | Self::MoonProtoAddress
+                | Self::UpdateCore
+        )
+    }
+}
+
 /// Why a located core cannot perform a requested command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -383,17 +399,7 @@ pub fn gunzip_log_day(gzip: &[u8]) -> Result<Vec<u8>, LogDayUnusable> {
 /// command the terminal manages a core with. The installation marker ([`Located::ours`]) only
 /// tells which files and firewall rules removing the core may take with it.
 pub fn gate(located: &Located, cmd: Cmd) -> Result<(), Refusal> {
-    if matches!(
-        cmd,
-        Cmd::Status
-            | Cmd::RetryLogin
-            | Cmd::SwitchExchange
-            | Cmd::ApiKeys
-            | Cmd::ConnectionKey
-            | Cmd::MoonProtoAddress
-            | Cmd::UpdateCore
-    ) && !located.has_mb
-    {
+    if cmd.requires_mb() && !located.has_mb {
         return Err(Refusal::NoMb);
     }
     Ok(())

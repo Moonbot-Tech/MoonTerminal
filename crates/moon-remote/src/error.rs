@@ -9,6 +9,7 @@ pub enum StationError {
     CoreMissing(u64),
     CoreWithoutKey(String),
     HelperTooOld,
+    MissingCapability(&'static str),
     ServiceTooOld,
     TerminalTooOld,
     /// A command on an open connection did not end within its deadline.
@@ -26,6 +27,8 @@ pub enum StationError {
     BotAlreadyPresent,
     BotStopped,
     BotNotReady,
+    NotifyPending,
+    NotifyScope(i64),
     /// The user has not confirmed the server's host key; nothing was sent to it.
     HostKeyUnconfirmed,
     /// The server has no `apt-get`; the setup needs Debian or Ubuntu.
@@ -56,6 +59,10 @@ impl std::fmt::Display for StationError {
         match self {
             Self::CoreMissing(uid) => write!(f, "core {uid} is not in servers.enc"),
             Self::CoreWithoutKey(name) => write!(f, "core {name:?} has no key"),
+            Self::NotifyScope(chat) => {
+                write!(f, "cannot match a notification core for chat {chat}")
+            }
+            Self::MissingCapability(key) => write!(f, "the station helper does not report {key}"),
             kind => f.write_str(match kind {
                 Self::EmptyPassword => "the password is empty",
                 Self::PasswordOneLine => "a password must be one line",
@@ -75,7 +82,10 @@ impl std::fmt::Display for StationError {
                     "the station already runs a bot: remove it before handing another over"
                 }
                 Self::BotStopped => "the station stopped after the bot was handed over",
-                Self::BotNotReady => "the station bot did not start polling within the deadline",
+                Self::BotNotReady => {
+                    "the station bot did not confirm readiness within the deadline"
+                }
+                Self::NotifyPending => "pending notifications must settle before transfer",
                 Self::HostKeyUnconfirmed => "the server's host key was not confirmed",
                 Self::NoAptGet => "no apt-get on this server: Debian or Ubuntu is required",
                 Self::SshdNoInclude => "the server's sshd_config does not include sshd_config.d",
@@ -90,7 +100,12 @@ impl std::fmt::Display for StationError {
                 Self::StationRemoved => {
                     "the station was removed from this server on purpose; nothing was changed"
                 }
-                Self::CoreMissing(_) | Self::CoreWithoutKey(_) => unreachable!(),
+                Self::CoreMissing(_)
+                | Self::CoreWithoutKey(_)
+                | Self::MissingCapability(_)
+                | Self::NotifyScope(_) => {
+                    unreachable!()
+                }
             }),
         }
     }

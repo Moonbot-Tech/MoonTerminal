@@ -90,10 +90,14 @@ pub(super) fn build(
     window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> TelegramEd {
-    let initial = {
+    let (initial, known, revision) = {
         let b = backend.read(cx);
         let d = b.preview.as_ref().unwrap_or(&b.config);
-        d.telegram.token.expose().to_string()
+        (
+            d.telegram.token.expose().to_string(),
+            b.station.known.clone(),
+            b.station.token_revision,
+        )
     };
     let token = cx.new(|cx| {
         MoonInputState::new(window, cx)
@@ -123,7 +127,7 @@ pub(super) fn build(
         history_loading: false,
         history_failed: false,
         core: core_section::build(window, cx),
-        server: server_bot::build(window, cx, server_bot::known_server()),
+        server: server_bot::build(window, cx, known, revision),
         menu: bot_menu::BotMenuEd::new(cx),
         message_layout: message_layout::MessageLayoutEd::default(),
     };
@@ -159,7 +163,7 @@ pub(super) fn no_more() -> common::Action {
 }
 
 /// Ask before a destructive station action: Cancel, or `label` (red) which runs `on`.
-pub(super) fn confirm_danger(
+pub(crate) fn confirm_danger(
     window: &mut Window,
     cx: &mut App,
     title: String,
@@ -374,9 +378,9 @@ impl SettingsView {
         let pending = self.station_draft_pending();
         let msg = match (&station.applied, station.applying) {
             (_, true) => t!("telegram.server.applying").to_string(),
-            (Some(Ok(text)), false) => text.clone(),
             (Some(Err(reason)), false) => reason.clone(),
-            (None, false) if pending => t!("settings.savebar.dirty_other").to_string(),
+            (_, false) if pending => t!("settings.savebar.dirty_other").to_string(),
+            (Some(Ok(text)), false) => text.clone(),
             (None, false) => t!("settings.mode.remote").to_string(),
         };
         let apply: super::frame::OnClick = {
@@ -462,18 +466,25 @@ impl SettingsView {
         let side = self.bot_side(cx);
         let column_w = page_column_w(width, cx);
         let card_w = card_grid_col_w(column_w, 2, cx);
-        let body = self.page_column(
-            width,
-            vec![card_grid_el(
+        let issue = match (side, &self.telegram.server.access_base) {
+            (access::ChatsOf::Station, None) => Some(self.station_bot_words(cx)),
+            (access::ChatsOf::Station, Some(read)) if read.bot.is_none() => {
+                Some(t!("telegram.menu_editor.station_too_old").to_string())
+            }
+            _ => None,
+        };
+        let editor = match issue {
+            Some(reason) => MoonAlert::warning("tg-messages-state", reason).into_any_element(),
+            None => card_grid_el(
                 column_w,
                 vec![
                     self.bot_menu_keys_box(side, cx),
                     self.message_layout_box(side, card_w, cx),
                 ],
                 cx,
-            )],
-            cx,
-        );
+            ),
+        };
+        let body = self.page_column(width, vec![editor], cx);
         let mut parts = self.page_parts(Tab::TgMessages, body, Vec::new(), cx);
         if side == access::ChatsOf::Station {
             parts.bar = self.station_access_bar(cx);

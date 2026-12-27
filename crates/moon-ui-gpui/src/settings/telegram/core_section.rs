@@ -14,7 +14,7 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
-use super::super::SettingsView;
+use super::super::{SettingsView, Tab};
 use crate::design;
 use crate::panels::common::text_tooltip;
 use master::{CardBody, TgTag, card_plan, tg_tag};
@@ -33,7 +33,8 @@ pub(super) mod master;
 /// Editor state for the core Telegram section.
 pub(super) struct CoreTelegramEd {
     pub picked: Option<u64>,
-    pub proxy_kind: u8,
+    /// Only an explicit pick authorizes a write, including 0 to disconnect a proxy.
+    pub proxy_kind: Option<u8>,
     pub proxy_host: Entity<MoonInputState>,
     pub proxy_port: Entity<MoonInputState>,
     pub proxy_user: Entity<MoonInputState>,
@@ -64,7 +65,7 @@ pub(super) struct PendingSend {
 pub(super) fn build(window: &mut Window, cx: &mut Context<SettingsView>) -> CoreTelegramEd {
     CoreTelegramEd {
         picked: None,
-        proxy_kind: 0,
+        proxy_kind: None,
         proxy_host: cx.new(|cx| MoonInputState::new(window, cx)),
         proxy_port: cx.new(|cx| MoonInputState::new(window, cx)),
         proxy_user: cx.new(|cx| MoonInputState::new(window, cx)),
@@ -154,9 +155,16 @@ impl SettingsView {
         master::split(master::core_list(rows, cx), card, column_w, cx)
     }
 
-    /// Refresh the picked core when the Telegram tab is opened, picking the first core in
-    /// canonical order when none is picked yet. Not called from `render`.
+    /// Read only the owner of the page being opened, also on direct window entry.
     pub(crate) fn telegram_tab_activated(&mut self, cx: &mut Context<Self>) {
+        match self.active {
+            Tab::TgBot | Tab::TgNotify | Tab::TgMessages => {
+                self.backend.update(cx, |b, bcx| b.station_refresh_bot(bcx));
+                return;
+            }
+            Tab::TgCore => {}
+            _ => return,
+        }
         if self.telegram.core.picked.is_none() {
             let first = {
                 let b = self.backend.read(cx);
@@ -167,16 +175,11 @@ impl SettingsView {
             if let Some(core) = first {
                 // The inputs are still empty: nothing typed belongs to another core yet.
                 self.telegram.core.picked = Some(core);
-                self.telegram.core.proxy_kind = self.saved_proxy_kind(core, cx);
             }
         }
         if let Some(core) = self.telegram.core.picked {
             self.send_telegram(core, TelegramCmd::Refresh, cx);
         }
-        // The station's bot, when one runs on a server: its status and pairing code.
-        self.backend.update(cx, |b, bcx| b.station_refresh_bot(bcx));
-        // A catch-up already running starts its minute re-read now, not at the next answer.
-        self.server_tape_sync(cx);
     }
 
     /// The picked core's reader card: header, error banners, then the reader's rows and actions.
@@ -282,7 +285,7 @@ impl SettingsView {
             .child(master::card_row(
                 "proxy",
                 t!("tgcore.proxy.title").to_string(),
-                self.proxy_form(live, muted, cx),
+                self.proxy_form(state.proxy_type, live, muted, cx),
                 cx,
             ))
             .child(master::card_row(
@@ -339,7 +342,7 @@ impl SettingsView {
                 MoonButton::new("telegram-core-proxy-save")
                     .primary()
                     .padding_x(12.0)
-                    .disabled(!can_send)
+                    .disabled(!can_send || self.telegram.core.proxy_kind.is_none())
                     .mono(false)
                     .label(t!("tgcore.proxy.send").to_string())
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -361,8 +364,14 @@ impl SettingsView {
     }
 
     /// The proxy kind control and its fields.
-    fn proxy_form(&self, can_edit: bool, muted: Hsla, cx: &Context<Self>) -> AnyElement {
-        let kind = self.telegram.core.proxy_kind;
+    fn proxy_form(
+        &self,
+        saved: Option<u8>,
+        can_edit: bool,
+        muted: Hsla,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let kind = self.telegram.core.proxy_kind.or(saved);
         let view = cx.entity().downgrade();
         let kinds = [
             t!("telegram_core.proxy_kind_none").to_string(),
@@ -373,7 +382,7 @@ impl SettingsView {
             .items(kinds.into_iter().enumerate().map(|(i, label)| {
                 MoonSegmentItem::new("", label)
                     .fit_width(cx, 40.0, 200.0)
-                    .selected(usize::from(kind) == i)
+                    .selected(kind.map(usize::from) == Some(i))
                     .disabled(!can_edit)
             }))
             .on_click(move |ix, _, _, app| {
@@ -381,13 +390,14 @@ impl SettingsView {
                     return;
                 };
                 let _ = view.update(app, |this, cx| {
-                    this.telegram.core.proxy_kind = kind;
+                    this.telegram.core.proxy_kind = Some(kind);
                     cx.notify();
                 });
             });
         let core = &self.telegram.core;
-        let fields: Vec<(String, &'static str, &Entity<MoonInputState>, bool)> = match kind {
-            1 => vec![
+        let mut fields = Vec::new();
+        if matches!(kind, Some(1 | 2)) {
+            fields.extend([
                 (
                     t!("telegram_core.proxy_host").to_string(),
                     "telegram-core-proxy-host",
@@ -400,6 +410,10 @@ impl SettingsView {
                     &core.proxy_port,
                     false,
                 ),
+            ]);
+        }
+        match kind {
+            Some(1) => fields.extend([
                 (
                     t!("telegram_core.proxy_user").to_string(),
                     "telegram-core-proxy-user",
@@ -412,30 +426,15 @@ impl SettingsView {
                     &core.proxy_password,
                     true,
                 ),
-            ],
-            2 => vec![
-                (
-                    t!("telegram_core.proxy_host").to_string(),
-                    "telegram-core-proxy-host",
-                    &core.proxy_host,
-                    false,
-                ),
-                (
-                    t!("telegram_core.proxy_port").to_string(),
-                    "telegram-core-proxy-port",
-                    &core.proxy_port,
-                    false,
-                ),
-                (
-                    t!("telegram_core.proxy_secret").to_string(),
-                    "telegram-core-proxy-secret",
-                    &core.mtproto_secret,
-                    true,
-                ),
-            ],
-            _ => Vec::new(),
-        };
-        let has_fields = !fields.is_empty();
+            ]),
+            Some(2) => fields.push((
+                t!("telegram_core.proxy_secret").to_string(),
+                "telegram-core-proxy-secret",
+                &core.mtproto_secret,
+                true,
+            )),
+            _ => {}
+        }
         v_flex()
             .w_full()
             .gap(design::ui_px(cx, 8.0))
@@ -444,7 +443,7 @@ impl SettingsView {
                     .debug_selector(|| "tgcore-proxy-kind".into())
                     .child(seg),
             )
-            .when(has_fields, |col| {
+            .when(!fields.is_empty(), |col| {
                 col.child(h_flex().flex_wrap().gap(design::ui_px(cx, 8.0)).children(
                     fields.into_iter().map(|(label, id, state, masked)| {
                         proxy_field(label, id, state, masked, can_edit, cx)
@@ -460,22 +459,10 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// The saved proxy kind the store holds for `core`, 0 when unknown.
-    fn saved_proxy_kind(&self, core: u64, cx: &App) -> u8 {
-        self.backend
-            .read(cx)
-            .session
-            .store()
-            .core(core)
-            .and_then(|d| d.telegram.as_ref())
-            .and_then(|s| s.proxy_type)
-            .unwrap_or(0)
-    }
-
     fn pick_core(&mut self, core: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.telegram.core.picked = Some(core);
         self.telegram.core.pending = None;
-        self.telegram.core.proxy_kind = self.saved_proxy_kind(core, cx);
+        self.telegram.core.proxy_kind = None;
         self.clear_secret_inputs(window, cx);
         self.send_telegram(core, TelegramCmd::Refresh, cx);
     }
@@ -500,38 +487,26 @@ impl SettingsView {
     }
 
     fn save_proxy(&mut self, core: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let kind = self.telegram.core.proxy_kind;
-        let host = self.telegram.core.proxy_host.read(cx).value().to_string();
-        let port = self.telegram.core.proxy_port.read(cx).value().to_string();
-        let user = self.telegram.core.proxy_user.read(cx).value().to_string();
-        let password = self
-            .telegram
-            .core
-            .proxy_password
-            .read(cx)
-            .value()
-            .to_string();
-        let secret = self
-            .telegram
-            .core
-            .mtproto_secret
-            .read(cx)
-            .value()
-            .to_string();
-        let port_n = port.parse::<u16>().unwrap_or(0);
-        let proxy = match kind {
-            1 => CoreTelegramProxy::Socks5 {
-                host,
-                port: port_n,
-                user,
-                password,
+        let ed = &self.telegram.core;
+        if ed.picked != Some(core) {
+            return;
+        }
+        let value = |input: &Entity<MoonInputState>| input.read(cx).value().to_string();
+        let port = || ed.proxy_port.read(cx).value().parse().unwrap_or(0);
+        let proxy = match ed.proxy_kind {
+            Some(0) => CoreTelegramProxy::None,
+            Some(1) => CoreTelegramProxy::Socks5 {
+                host: value(&ed.proxy_host),
+                port: port(),
+                user: value(&ed.proxy_user),
+                password: value(&ed.proxy_password),
             },
-            2 => CoreTelegramProxy::MtProto {
-                host,
-                port: port_n,
-                secret,
+            Some(2) => CoreTelegramProxy::MtProto {
+                host: value(&ed.proxy_host),
+                port: port(),
+                secret: value(&ed.mtproto_secret),
             },
-            _ => CoreTelegramProxy::None,
+            _ => return,
         };
         self.send_telegram(core, TelegramCmd::SetProxy(proxy), cx);
         self.clear_proxy_secrets(window, cx);

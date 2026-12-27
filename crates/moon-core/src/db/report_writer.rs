@@ -70,20 +70,20 @@ impl WriterInitCompletion {
 impl Drop for WriterInitCompletion {
     /// Wake the feeds even when initialization failed before success was published.
     fn drop(&mut self) {
-        self.0.finish();
+        if !self.0.is_done() {
+            report_recovery::writer_stopped();
+            self.0.finish();
+        }
     }
 }
 
-/// Writer-channel capacity: backpressure instead of OOM.
-///
-/// About 16k messages consume tens of MB at peak. When the channel is full, the
-/// core feed thread waits for the writer, naturally throttling catch-up.
+/// Bound the backlog of live changes even when the writer is waiting on a locked database.
 const REPORT_QUEUE_CAP: usize = 16_384;
 
-/// Maximum attempts for one owned writer batch before the writer fails closed.
+/// Transaction attempts per retry round for one owned batch.
 pub(in crate::db) const REPORT_BATCH_ATTEMPTS: usize = 4;
 
-/// Maximum exhausted retry rounds before a non-corruption error closes the writer.
+/// Default retry ceiling. A busy database gets twice as many rounds.
 pub(in crate::db) const REPORT_BATCH_MAX_FAILED_ROUNDS: u32 = 8;
 
 /// Report-data publication urgency for one successfully committed writer batch.
@@ -268,7 +268,12 @@ pub(in crate::db) fn commit_stateful_batch_until_success_prepared<S: Clone, P: C
                     return Err(error);
                 }
                 failed_rounds = failed_rounds.saturating_add(1);
-                if failed_rounds >= REPORT_BATCH_MAX_FAILED_ROUNDS {
+                let limit = if read_fail::classify(&error) == FailKind::Busy {
+                    2 * REPORT_BATCH_MAX_FAILED_ROUNDS
+                } else {
+                    REPORT_BATCH_MAX_FAILED_ROUNDS
+                };
+                if failed_rounds >= limit {
                     return Err(error);
                 }
                 wait(failed_rounds, &error);
@@ -439,7 +444,7 @@ pub fn spawn_writer(permit: report_recovery::ReportWritePermit) -> Option<Report
                 }
                 let first = match rx.recv() {
                     Ok(m) => m,
-                    Err(_) => break,
+                    Err(_) => return,
                 };
                 if integrity::writes_blocked() {
                     log::error!(
@@ -540,6 +545,9 @@ pub fn spawn_writer(permit: report_recovery::ReportWritePermit) -> Option<Report
                 // acknowledgements below; everything else publishes here.
                 for action in post_commit {
                     match action {
+                        PostCommit::Flushed(done) => {
+                            let _ = done.try_send(());
+                        }
                         PostCommit::SyncComplete { core_uid, done } => {
                             rep::commit_sync_complete(core_uid, &done);
                         }
@@ -689,7 +697,7 @@ pub fn spawn_writer(permit: report_recovery::ReportWritePermit) -> Option<Report
                     thr_started = std::time::Instant::now();
                 }
             }
-            log::info!("отчёты: writer завершён");
+            report_recovery::writer_stopped();
         })
     {
         log::error!("отчёты: не удалось запустить writer thread: {e}");
@@ -697,10 +705,9 @@ pub fn spawn_writer(permit: report_recovery::ReportWritePermit) -> Option<Report
     }
     Some(ReportsHandle {
         tx: ReportSink {
-            tx,
+            tx: Arc::new(Mutex::new(Some(tx))),
             starts,
             init,
-            send_failed: Arc::new(AtomicBool::new(false)),
         },
         generation,
         immediate_commit_dirty,
@@ -716,6 +723,7 @@ pub fn spawn_writer(permit: report_recovery::ReportWritePermit) -> Option<Report
 /// then holds no checkpoint, and publishing the map's checkpoint afterwards would hand the next
 /// feed an epoch SQLite has discarded, costing another wipe and a full catch-up.
 pub(in crate::db) enum PostCommit {
+    Flushed(std::sync::mpsc::SyncSender<()>),
     /// Log a finished catch-up. The checkpoint deliberately follows with its alive map.
     SyncComplete {
         core_uid: u64,
@@ -744,7 +752,10 @@ pub(in crate::db) enum PostCommit {
     },
     /// A catch-up page reached SQLite with its frontier: a reconnect later in this session resumes
     /// after it. Ordered with the replica reset, so a wipe later in the same batch wins.
-    PageApplied { core_uid: u64, last_rec_id: i64 },
+    PageApplied {
+        core_uid: u64,
+        last_rec_id: i64,
+    },
     /// An alive map reached SQLite: publish the checkpoint it committed with.
     AliveMap {
         core_uid: u64,
@@ -1098,6 +1109,9 @@ fn apply_msg_prepared(
                     done: done.clone(),
                 }),
             )
+        }
+        DbMsg::Flush(done) => {
+            Ok(ApplyEffect::maintenance().publishing(PostCommit::Flushed(done.clone())))
         }
         DbMsg::ValuationAck { through_seq } => {
             valuation::ack_outbox(conn, *through_seq)?;

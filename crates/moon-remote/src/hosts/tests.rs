@@ -105,3 +105,63 @@ fn a_core_servers_key_login_is_found_but_never_taken_for_the_station() {
         "the station's address change must not adopt a core server"
     );
 }
+
+#[test]
+fn interrupted_host_write_leaves_the_previous_pin_readable() {
+    let dir = std::env::temp_dir().join(format!("moon-host-write-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("hosts.toml");
+    let mut hosts = Hosts::default();
+    hosts.pin("fixture:22", "SHA256:first").unwrap();
+    hosts.save(&path).unwrap();
+    let blocked = path.with_extension(format!("toml.tmp.{}", std::process::id()));
+    std::fs::create_dir(&blocked).unwrap();
+    hosts.set_admin("fixture:22", "fixture").unwrap();
+    let err = hosts.save(&path).unwrap_err();
+    assert!(err.to_string().contains("hosts.toml"));
+    let previous = Hosts::load(&path).unwrap();
+    assert_eq!(
+        previous.get("fixture:22").unwrap().fingerprint,
+        "SHA256:first"
+    );
+    assert_eq!(previous.get("fixture:22").unwrap().admin, None);
+    std::fs::remove_dir(blocked).unwrap();
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn removing_a_station_keeps_its_verified_login_until_forget() {
+    let mut hosts = Hosts::default();
+    hosts.pin("server:2022", "fixture").unwrap();
+    hosts.set_admin("server:2022", "moon").unwrap();
+    let old = hosts.first_set_up().unwrap().clone();
+    hosts.remove_station(&old).unwrap();
+    assert!(hosts.first_set_up().is_none());
+    let saved = hosts.app_login_by_ip("server").unwrap();
+    assert_eq!(saved.login_user(), Some("moon"));
+    assert_eq!(saved.fingerprint, "fixture");
+    assert!(hosts.remove_station(&old).is_err());
+    assert!(hosts.forget("server:2022"));
+    assert!(hosts.app_login_by_ip("server").is_none());
+}
+
+#[test]
+fn simultaneous_enrolments_keep_both_servers_and_reject_an_unreadable_file() {
+    let path = std::env::temp_dir().join(format!("moon-enrol-{}.toml", std::process::id()));
+    assert!(!path.exists());
+    std::thread::scope(|scope| {
+        for addr in ["a:22", "b:22"] {
+            let path = &path;
+            scope.spawn(move || Hosts::edit(path, |hosts| hosts.pin(addr, addr)).unwrap());
+        }
+    });
+    let saved = Hosts::load(&path).unwrap();
+    for addr in ["a:22", "b:22"] {
+        assert_eq!(saved.get(addr).unwrap().fingerprint, addr);
+    }
+    std::fs::write(&path, "[").unwrap();
+    assert!(Hosts::edit(&path, |hosts| hosts.pin("c:22", "c")).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "[");
+    std::fs::remove_file(path).unwrap();
+}

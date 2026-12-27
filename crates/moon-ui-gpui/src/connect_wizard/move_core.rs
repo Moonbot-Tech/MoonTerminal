@@ -14,7 +14,7 @@ use rust_i18n::t;
 use super::ConnectWizardView;
 use super::render::{Screen, note};
 use crate::backend::core_move::{
-    Command, FailOutcome, MoveForm, MovePhase, StaleStream, StepId, StepState,
+    Command, FailOutcome, MoveForm, MovePhase, Review, StaleStream, StepId, StepState,
 };
 use crate::design;
 
@@ -34,7 +34,32 @@ impl ConnectWizardView {
         match phase {
             None if !self.move_at_server => self.move_pick_screen(cx),
             None => self.move_server_screen(uid, cx),
-            Some(phase) => self.move_phase_screen(uid, phase, cx),
+            Some(phase) => {
+                let mut screen = self.move_phase_screen(uid, phase, cx);
+                if let Some(job) = self.backend.read(cx).core_moves.get(uid) {
+                    if job.phase.busy()
+                        && let Some(orders) = &job.orders
+                    {
+                        screen = screen.child(MoonAlert::warning("move-orders", orders.clone()));
+                    }
+                    if let Some(startup) = &job.auto_start {
+                        screen =
+                            screen.child(MoonAlert::warning("move-autostart", startup.clone()));
+                    }
+                    if let Some(cleanup) = &job.cleanup_warning {
+                        screen =
+                            screen.child(MoonAlert::warning("cw-move-cleanup", cleanup.clone()));
+                    }
+                    if matches!(job.phase, MovePhase::Done { .. }) {
+                        let status = job
+                            .station
+                            .clone()
+                            .unwrap_or_else(|| t!("core_move.station.wait").to_string());
+                        screen = screen.child(note(status, cx));
+                    }
+                }
+                screen
+            }
         }
     }
 
@@ -185,6 +210,11 @@ impl ConnectWizardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !cfg!(target_os = "macos") && self.backend.read(cx).updater.read(cx).state().busy() {
+            self.error = Some(t!("core_move.updating").to_string());
+            cx.notify();
+            return;
+        }
         let access = match self.server.access(target, cx) {
             Ok(access) => access,
             Err(error) => {
@@ -205,6 +235,7 @@ impl ConnectWizardView {
         // The login is in the move's hands now; the fields forget it.
         self.server.forget_secrets(window, cx);
         let form = MoveForm {
+            local: self.backend.read(cx).local_core(uid).cloned(),
             target: access.target,
             pin,
             first: access.first,
@@ -259,10 +290,11 @@ impl ConnectWizardView {
         match phase {
             MovePhase::Probing => Screen::new(t!("connect_wizard.server.title"))
                 .child(spinner(t!("connect_wizard.server.probing").to_string(), cx)),
-            MovePhase::Review {
+            MovePhase::Review(moon_remote::setup::HostKey {
                 target,
                 fingerprint,
-            } => {
+                changed,
+            }) => {
                 let ok = self.server.fingerprint_ok;
                 let (t2, f2) = (target.clone(), fingerprint.clone());
                 let close_password = self.server.close_password_choice(
@@ -270,7 +302,14 @@ impl ConnectWizardView {
                     cx,
                 );
                 let mut screen = Screen::new(t!("connect_wizard.server.title"))
-                    .sub(t!("connect_wizard.review.sub", addr = target.addr()))
+                    .sub(t!(
+                        if changed {
+                            "connect_wizard.review.changed"
+                        } else {
+                            "connect_wizard.review.sub"
+                        },
+                        addr = target.addr()
+                    ))
                     .child(div().font_family(design::mono()).child(fingerprint))
                     .child(
                         MoonCheckbox::new("cw-move-fingerprint")
@@ -291,6 +330,11 @@ impl ConnectWizardView {
                             .child(t!("connect_wizard.move.secrets").to_string()),
                     )
                     .child(note(t!("connect_wizard.move.order"), cx))
+                    .child(note(t!("connect_wizard.move.pause"), cx))
+                    .child(MoonAlert::warning(
+                        "move-open-orders",
+                        self.backend.read(cx).move_order_note(uid),
+                    ))
                     .left(
                         MoonButton::new("cw-move-review-back")
                             .size(design::CONTROL_TIER)
@@ -318,7 +362,22 @@ impl ConnectWizardView {
             MovePhase::Running => Screen::new(t!("connect_wizard.move.running_title"))
                 .sub(t!("connect_wizard.move.running_sub"))
                 .child(steps::checklist(rows, cx))
+                .left(self.answer_button(uid, Answer::Cancel, cx))
                 .with_log(),
+            MovePhase::Check { reason, review } => {
+                let mut screen = Screen::new(t!("connect_wizard.move.running_title"))
+                    .child(MoonAlert::warning("cw-move-check", reason))
+                    .child(steps::checklist(rows, cx))
+                    .left(self.answer_button(uid, Answer::Cancel, cx))
+                    .with_log();
+                if !answering && review != Review::Confirm {
+                    screen = screen.right(self.answer_button(uid, Answer::CheckNow, cx));
+                }
+                if !answering && review != Review::Retry {
+                    screen = screen.right(self.answer_button(uid, Answer::Confirm, cx));
+                }
+                screen
+            }
             MovePhase::Refused => {
                 let mut screen = Screen::new(t!("connect_wizard.move.refused_title"))
                     .sub(t!("connect_wizard.move.refused_sub"))
@@ -411,15 +470,20 @@ impl ConnectWizardView {
                             .size(design::CONTROL_TIER)
                             .label(t!("connect_wizard.move.try_again").to_string())
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.move_start_over(uid, cx);
-                                this.move_at_server = true;
+                                if matches!(outcome, FailOutcome::NotSwitched { .. }) {
+                                    this.backend
+                                        .update(cx, |b, bcx| b.retry_move_switch(uid, bcx));
+                                } else {
+                                    this.move_start_over(uid, cx);
+                                    this.move_at_server = true;
+                                }
                             }))
                             .render(),
                     )
                     .with_log()
             }
-            MovePhase::Cancelled => Screen::new(t!("connect_wizard.move.cancelled_title"))
-                .sub(t!("connect_wizard.move.cancelled_sub"))
+            MovePhase::Cancelled(detail) => Screen::new(t!("connect_wizard.move.cancelled_title"))
+                .child(MoonAlert::warning("cw-move-cancelled", detail))
                 .child(steps::checklist(rows, cx))
                 .left(self.move_start_over_button(uid, cx))
                 .with_log(),
@@ -512,6 +576,7 @@ fn what_moves(cx: &App) -> impl IntoElement {
 /// The answers to an old core that refuses to stop, as the footer offers them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Answer {
+    Confirm,
     /// Give the move up; drawn as a danger button.
     Cancel,
     /// Ask the old core again.
@@ -526,6 +591,7 @@ impl Answer {
     /// The move's command this answer sends.
     fn command(self) -> Command {
         match self {
+            Answer::Confirm => Command::Confirm,
             Answer::Cancel => Command::Cancel,
             Answer::CheckNow | Answer::CheckNowPrimary => Command::Retry,
             Answer::Wait => Command::WaitForStop,
@@ -536,6 +602,7 @@ impl Answer {
 /// An answer's button without its click: its id, label and look.
 pub(super) fn answer_button_look(answer: Answer) -> MoonButton {
     let (id, label) = match answer {
+        Answer::Confirm => ("cw-move-confirm", t!("core_move.confirm")),
         Answer::Cancel => ("cw-move-cancel", t!("connect_wizard.move.cancel")),
         Answer::CheckNow | Answer::CheckNowPrimary => {
             ("cw-move-retry", t!("connect_wizard.move.check_now"))
@@ -548,7 +615,7 @@ pub(super) fn answer_button_look(answer: Answer) -> MoonButton {
     match answer {
         Answer::Cancel => button.danger(),
         Answer::CheckNowPrimary | Answer::Wait => button.primary(),
-        Answer::CheckNow => button,
+        Answer::Confirm | Answer::CheckNow => button,
     }
 }
 
@@ -567,18 +634,9 @@ pub(super) fn failure_text(outcome: &FailOutcome, stop_broke: bool) -> (String, 
             t!("core_move.outcome.probe_body").to_string(),
         ),
         FailOutcome::OldRuns => (old_runs(), t!("core_move.outcome.not_started").to_string()),
-        FailOutcome::NewRemoved => (old_runs(), t!("core_move.outcome.new_removed").to_string()),
         FailOutcome::NewLeft { dir } => (
             old_runs(),
             t!("core_move.outcome.new_left", dir = dir).to_string(),
-        ),
-        FailOutcome::OldStopped { dir } => (
-            t!("core_move.outcome.old_stopped_head").to_string(),
-            t!("core_move.outcome.old_stopped_body", dir = dir).to_string(),
-        ),
-        FailOutcome::Started { dir } => (
-            t!("core_move.outcome.started_head").to_string(),
-            t!("core_move.outcome.started_body", dir = dir).to_string(),
         ),
         FailOutcome::Lost => (
             t!("core_move.outcome.lost_head").to_string(),

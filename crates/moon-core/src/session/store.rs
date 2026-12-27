@@ -487,6 +487,8 @@ pub struct CoreData {
     /// catch-up after a reconnect, and a replacement feed starts its own, which overwrites this.
     /// Readers show it only for a ready core. No revision counter — see [`FeedMsg::ReportSync`].
     pub report_sync: Option<crate::feed::ReportSyncProgress>,
+    /// Only a completed catch-up on this connection permits unattended report transfer.
+    pub report_caught_up: bool,
     /// Why the LAST connection attempt ended, typed, or `None` while nothing has gone wrong.
     ///
     /// It deliberately has NO revision counter of its own. Every consumer is already invalidated
@@ -513,6 +515,8 @@ pub struct CoreData {
     news_seen_at: HashMap<String, i64>,
     /// Advances for every new combined order-row batch and gates the Orders table.
     pub orders_table_rev: u64,
+    /// Have we received an actual snapshot, including an empty one, on this connection?
+    pub orders_confirmed: bool,
     /// The core's round-trip commission in percent, kept from the last order batch that showed
     /// one: the order-line captions subtract it the way Moonbot's chart does.
     pub round_trip_fee_pct: Option<f64>,
@@ -893,11 +897,13 @@ impl CoreData {
             sys: crate::feed::CoreSysStatus::default(),
             startup: crate::feed::CoreStartupStatus::default(),
             report_sync: None,
+            report_caught_up: false,
             fault: None,
             endpoint: None,
             news: NewsSnapshot::default(),
             news_seen_at: HashMap::new(),
             orders_table_rev: 0,
+            orders_confirmed: false,
             round_trip_fee_pct: None,
             order_lines_rev: 0,
             order_lines_rev_ms: 0,
@@ -1473,6 +1479,7 @@ impl CoreData {
                 // marker is documented on `assets_stale` — including what it does NOT prove. The
                 // same asymmetric latch covers the core-config and client-settings projections.
                 if !matches!(s, ConnStatus::Ready) {
+                    self.orders_confirmed = false;
                     self.assets_stale = true;
                     self.core_config_stale = true;
                     self.client_settings_stale = true;
@@ -1508,6 +1515,7 @@ impl CoreData {
                     // highest-blast-radius line in the whole feature.
                     if matches!(self.status, ConnStatus::Ready) {
                         self.conn_epoch = self.conn_epoch.wrapping_add(1);
+                        self.report_caught_up = false;
                     }
                     self.strategy_runtime_origin = None;
                     self.strategy_snapshot_origin = None;
@@ -1556,6 +1564,7 @@ impl CoreData {
                     }
                 }
             }
+            FeedMsg::OrdersConfirmed => self.orders_confirmed = true,
             FeedMsg::Orders(mut payload) => {
                 // Observe and correct clock skew, then update the retained line store (traces,
                 // nodes, and closures) from the corrected batch before moving it into the table
@@ -1881,6 +1890,8 @@ impl CoreData {
             }
             FeedMsg::RunStateForgotten | FeedMsg::CoreProcessRestarted => {
                 if matches!(msg, FeedMsg::CoreProcessRestarted) {
+                    self.orders_confirmed = false;
+                    self.report_caught_up = false;
                     self.operation_incarnation = NEXT_INCARNATION.fetch_add(1, Ordering::Relaxed);
                     self.assets = Default::default();
                     self.assets_stale = true;
@@ -2146,7 +2157,10 @@ impl CoreData {
                     self.startup_rev = self.startup_rev.wrapping_add(1);
                 }
             }
-            FeedMsg::ReportSync(progress) => self.report_sync = progress,
+            FeedMsg::ReportSync(progress) => {
+                self.report_caught_up = progress.is_none() && self.status == ConnStatus::Ready;
+                self.report_sync = progress;
+            }
             FeedMsg::HedgeMode(on) => {
                 if self.hedge_mode != Some(on) {
                     self.hedge_mode = Some(on);

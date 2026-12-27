@@ -6,8 +6,7 @@ use zeroize::Zeroizing;
 
 use super::{
     CmdArgs, CmdError, CmdPhase, CoreCmdsState, CoreWorker, LogPull, LogPullOutcome, MenuForm,
-    StreamPortState, core_facts, menu_form, ssh_display_host, ssh_target_port, worker,
-    worker_endpoint_matches,
+    StreamPortState, core_facts, menu_form, ssh_target_port, worker, worker_endpoint_matches,
 };
 
 /// Build a located core with only its installation ownership varied.
@@ -192,7 +191,7 @@ fn first_request_without_login_records_refused_phase() {
 
 /// Hardcoding SSH port 22 would make pinned and session logins unreachable on their real port.
 #[test]
-fn ssh_targets_keep_their_login_port_and_connect_host() {
+fn ssh_targets_keep_their_login_port() {
     for target in [
         "root@203.0.113.7:2222",
         "203.0.113.7:2222",
@@ -201,10 +200,6 @@ fn ssh_targets_keep_their_login_port_and_connect_host() {
         assert_eq!(ssh_target_port(target), Some(2222));
     }
     assert_eq!(ssh_target_port("root@203.0.113.7"), None);
-    assert_eq!(
-        ssh_display_host("root@203.0.113.7:2222").as_deref(),
-        Some("203.0.113.7")
-    );
 }
 
 /// A worker's later Done must not erase a local endpoint-save failure shown to the user.
@@ -213,13 +208,13 @@ fn address_save_failure_survives_late_worker_done() {
     let mut facts = core_facts("root@203.0.113.7:22".into(), 3302);
     facts.phases.insert(
         Cmd::MoonProtoAddress,
-        CmdPhase::Failed(CmdError::Ssh("save failed".into())),
+        CmdPhase::Failed(CmdError::PortNotSaved(5502)),
     );
 
     assert!(!facts.apply(worker::Event::Phase(Cmd::MoonProtoAddress, CmdPhase::Done,)));
     assert!(matches!(
         facts.phases.get(&Cmd::MoonProtoAddress),
-        Some(CmdPhase::Failed(CmdError::Ssh(reason))) if reason == "save failed"
+        Some(CmdPhase::Failed(CmdError::PortNotSaved(5502)))
     ));
 }
 
@@ -459,7 +454,7 @@ fn worker_invalidation_clears_endpoint_dependent_facts() {
     facts.key = Some(Zeroizing::new("TEST_CONNECTION_KEY".into()));
     facts.exchanges = Some(Vec::new());
     facts.checked_at = Some(Instant::now());
-    facts.exchange_attempt = 3;
+    facts.exchange_switched = true;
     facts.phases.insert(
         Cmd::RetryLogin,
         CmdPhase::Running {
@@ -482,7 +477,7 @@ fn worker_invalidation_clears_endpoint_dependent_facts() {
     assert!(facts.key.is_none());
     assert!(facts.exchanges.is_none());
     assert!(facts.checked_at.is_none());
-    assert_eq!(facts.exchange_attempt, 3, "window attempt IDs stay unique");
+    assert!(!facts.exchange_switched);
     for cmd in [Cmd::RetryLogin, Cmd::Start] {
         assert!(matches!(facts.phases.get(&cmd), Some(CmdPhase::Idle)));
     }
@@ -508,11 +503,33 @@ fn settings_reconciliation_invalidates_a_changed_endpoint_worker() {
         .facts
         .insert(7, core_facts("203.0.113.7:22".into(), 3302));
 
-    state.reconcile_workers(&before, &after);
-
+    let stop = || super::CmdRequest::Run {
+        cmd: Cmd::Stop,
+        args: CmdArgs::None,
+    };
+    state.pending.push((7, stop()));
+    state.reconcile_workers(&before.servers, &before.servers);
+    assert_eq!(state.pending.len(), 1);
+    assert!(state.workers.contains_key(&7));
+    state.workers.get_mut(&7).unwrap().address_changed(5502);
+    let same = config("203.0.113.7:5502");
+    state.reconcile_workers(&before.servers, &same.servers);
+    assert!(state.pending.is_empty());
+    assert!(state.facts.contains_key(&7));
+    assert!(state.workers.contains_key(&7));
+    state.pending.push((7, stop()));
+    state.reconcile_workers(&same.servers, &after.servers);
+    assert!(state.pending.is_empty());
     assert!(!state.workers.contains_key(&7));
-    let unchanged = state.reconcile_workers(&after, &after);
-    assert!(!unchanged);
+    let late = state.apply_event(
+        7,
+        1,
+        worker::Event::Key(Zeroizing::new("old".into())),
+        Some(("203.0.113.8".into(), 5502)),
+        &mut Vec::new(),
+    );
+    assert!(!late.changed);
+    assert!(!state.facts.contains_key(&7));
 }
 
 /// A partial retarget failure must leave the owned directory available to Retry.
@@ -574,7 +591,7 @@ fn exchange_dispatch_resets_keys_and_requests_reconnect() {
 
     assert!(effects.changed);
     assert_eq!(reconnect, [7]);
-    assert_eq!(state.facts.get(&7).unwrap().exchange_switched, Some(2));
+    assert!(state.facts.get(&7).unwrap().exchange_switched);
 }
 
 /// A newer login failure must retire the earlier successful Retry page and its duration.
@@ -654,4 +671,56 @@ fn a_stream_port_answer_speaks_only_for_the_port_it_was_asked_about() {
     // Another server behind the core's row: what was opened on the old one says nothing.
     facts.invalidate_endpoint();
     assert_eq!(facts.stream_port_state(2503), StreamPortState::Idle);
+}
+
+#[test]
+fn host_updates_revoke_previous_workers_but_keep_a_fresh_login() {
+    let mut state = CoreCmdsState::default();
+    let host = "203.0.113.7";
+    let session = || super::SessionLogin {
+        target: format!("{host}:22"),
+        first: moon_remote::setup::FirstAccess::Password {
+            user: "fixture".into(),
+            password: Zeroizing::new("fixture".into()),
+        },
+        pin: "pinned".into(),
+    };
+    let saved = || {
+        let mut hosts = moon_remote::hosts::Hosts::default();
+        hosts.pin("203.0.113.7:22", "pinned").unwrap();
+        hosts.set_key_login("203.0.113.7:22", "fixture").unwrap();
+        hosts
+    };
+    state.logins.insert(host.into(), session());
+    state.workers.insert(7, command_worker(host, 3302));
+    state.update_hosts(saved());
+    assert!(state.has_login(host));
+    assert!(!state.logins.contains_key(host));
+    assert!(!state.workers.contains_key(&7));
+    state.logins.insert(host.into(), session());
+    state.update_hosts(saved());
+    assert!(state.logins.contains_key(host));
+    state.update_hosts(Default::default());
+    assert!(!state.has_login(host));
+}
+
+#[test]
+fn a_changed_station_pin_requires_the_station_page() {
+    let mut state = CoreCmdsState::default();
+    state.workers.insert(7, command_worker("203.0.113.7", 3302));
+    let address = state.workers[&7].target.addr();
+    state.facts.insert(7, core_facts(address.clone(), 3302));
+    state.hosts.pin(&address, "old").unwrap();
+    state.hosts.set_admin(&address, "fixture").unwrap();
+    state.apply_event(
+        7,
+        1,
+        worker::Event::Phase(Cmd::Status, CmdPhase::Failed(CmdError::HostKeyChanged)),
+        None,
+        &mut Vec::new(),
+    );
+    assert!(matches!(
+        state.facts[&7].phases[&Cmd::Status],
+        CmdPhase::Failed(CmdError::StationKeyChanged)
+    ));
 }

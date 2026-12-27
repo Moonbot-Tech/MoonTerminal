@@ -19,7 +19,7 @@
 use std::path::Path;
 
 use anyhow::Context;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 
 /// The `MainInfo.dbver` that MoonBot 7.68–7.72 report databases carry. A newer core upgrades an
 /// older-numbered file itself, as it does its own after an update.
@@ -55,7 +55,7 @@ pub fn build(replica: &Path, core_uid: u64, out: &Path) -> anyhow::Result<Option
         out.display()
     );
     let result = write(replica, core_uid, out);
-    if result.is_err() {
+    if !matches!(result, Ok(Some(_))) {
         let _ = std::fs::remove_file(out);
     }
     result
@@ -63,17 +63,21 @@ pub fn build(replica: &Path, core_uid: u64, out: &Path) -> anyhow::Result<Option
 
 /// [`build`] without the cleanup.
 fn write(replica: &Path, core_uid: u64, out: &Path) -> anyhow::Result<Option<CoreDbSummary>> {
-    let src = Connection::open_with_flags(
-        replica,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    let mut db = Connection::open(out).with_context(|| format!("create {}", out.display()))?;
+    db.execute(
+        "ATTACH DATABASE ?1 AS src",
+        [crate::db::valuation::sqlite_read_only_uri(replica)],
     )
-    .with_context(|| format!("open {}", replica.display()))?;
-    let Some((columns, has_id)) = replica_columns(&src)? else {
+    .context("attach the replica")?;
+    // One read snapshot for the schema, cursor and rows, even if a close
+    // or a new order commits in the replica during the copy.
+    let tx = db.transaction()?;
+    let Some((columns, has_id)) = replica_columns(&tx)? else {
         return Ok(None);
     };
     let uid = i64::try_from(core_uid).context("core uid out of range")?;
-    let (rows, max_rec): (i64, Option<i64>) = src.query_row(
-        "SELECT COUNT(*), MAX(newrecid) FROM orders_rep WHERE core_uid=?1",
+    let (rows, max_rec): (i64, Option<i64>) = tx.query_row(
+        "SELECT COUNT(*), MAX(newrecid) FROM src.orders_rep WHERE core_uid=?1",
         [uid],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
@@ -81,39 +85,30 @@ fn write(replica: &Path, core_uid: u64, out: &Path) -> anyhow::Result<Option<Cor
     if rows == 0 {
         return Ok(None);
     }
-    let id_source = id_source(&src, has_id, uid, rows)?;
-    let epoch = meta_i64(&src, &format!("rep_epoch_{core_uid}"))?
+    let id_source = id_source(&tx, has_id, uid, rows)?;
+    let epoch = meta_i64(&tx, &format!("rep_epoch_{core_uid}"))?
         .and_then(|e| i32::try_from(e).ok())
         .filter(|e| *e != 0);
-    let next = meta_i64(&src, &format!("rep_next_{core_uid}"))?.unwrap_or(0);
+    let next = meta_i64(&tx, &format!("rep_next_{core_uid}"))?.unwrap_or(0);
     let high_water = max_rec.unwrap_or(0).max(next - 1);
     let high_water_pragma = i32::try_from(high_water).context("row high-water out of range")?;
-    drop(src);
 
-    let mut db = Connection::open(out).with_context(|| format!("create {}", out.display()))?;
-    db.execute_batch(
+    tx.execute_batch(
         "CREATE TABLE MainInfo (ID INTEGER PRIMARY KEY AUTOINCREMENT,date DATETIME, upd DATETIME,\
          dbver INT, version TEXT, comment TEXT);\
          CREATE TABLE Channels (ID INTEGER PRIMARY KEY AUTOINCREMENT,chanID INT, chanName TEXT, \
          LastDate DATETIME,Comment TEXT);",
     )?;
-    db.execute(&orders_ddl(&columns), [])?;
-    db.execute_batch(
+    tx.execute(&orders_ddl(&columns), [])?;
+    tx.execute_batch(
         "CREATE INDEX IBuyDate ON Orders (BuyDate ASC);\
          CREATE INDEX IRecID ON Orders (newRecID ASC);",
     )?;
-    // Attached by plain path: only SELECTs touch it, and a URI would need the path escaped.
-    db.execute(
-        "ATTACH DATABASE ?1 AS src",
-        [replica.to_string_lossy().into_owned()],
-    )
-    .context("attach the replica")?;
     let names = columns
         .iter()
         .map(|(name, _)| quote(name))
         .collect::<Vec<_>>()
         .join(", ");
-    let tx = db.transaction()?;
     tx.execute(
         &format!(
             "INSERT INTO Orders (ID, {names}) SELECT {id_source}, {names} FROM src.orders_rep \
@@ -161,7 +156,7 @@ fn write(replica: &Path, core_uid: u64, out: &Path) -> anyhow::Result<Option<Cor
 /// `None` when the replica has no `orders_rep` table: the writer never created one, so it holds no
 /// row of any core.
 fn replica_columns(src: &Connection) -> anyhow::Result<Option<(Vec<(String, String)>, bool)>> {
-    let mut stmt = src.prepare("PRAGMA table_info(orders_rep)")?;
+    let mut stmt = src.prepare("PRAGMA src.table_info(orders_rep)")?;
     let columns: Vec<(String, String)> = stmt
         .query_map([], |r| Ok((r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
         .collect::<Result<_, _>>()?;
@@ -196,7 +191,7 @@ fn id_source(src: &Connection, has_id: bool, uid: i64, rows: u64) -> anyhow::Res
     }
     let distinct: i64 = src.query_row(
         "SELECT COUNT(DISTINCT CASE WHEN typeof(id)='integer' THEN id END) \
-         FROM orders_rep WHERE core_uid=?1",
+         FROM src.orders_rep WHERE core_uid=?1",
         [uid],
         |r| r.get(0),
     )?;
@@ -229,7 +224,7 @@ fn quote(name: &str) -> String {
 /// One integer from the replica's `app_meta`, `None` when the key is absent.
 fn meta_i64(src: &Connection, key: &str) -> anyhow::Result<Option<i64>> {
     let value: Option<String> =
-        match src.query_row("SELECT value FROM app_meta WHERE key=?1", [key], |r| {
+        match src.query_row("SELECT value FROM src.app_meta WHERE key=?1", [key], |r| {
             r.get(0)
         }) {
             Ok(v) => Some(v),

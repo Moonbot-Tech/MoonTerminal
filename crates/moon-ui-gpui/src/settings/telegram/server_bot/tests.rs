@@ -126,3 +126,47 @@ fn the_station_draft_asks_for_what_the_station_knows() {
     assert!(!super::access_edited(Some(&draft), Some(&old)));
     assert_eq!(super::draft_access(&draft, &old).bot, None);
 }
+
+#[test]
+fn a_later_edit_keeps_the_accepted_base_even_when_it_undoes_the_first() {
+    use super::{access_edited, draft_of, sync_draft};
+    use moon_core::station_api::Access;
+    let a = Access {
+        authorized_chat_ids: vec![7, 8, 9],
+        owner_chat_id: Some(7),
+        ..Default::default()
+    };
+    let mut b = a.clone();
+    b.owner_chat_id = Some(8);
+    let mut paired = b.clone();
+    paired.authorized_chat_ids.push(10);
+    for owner in [7, 9] {
+        let mut draft = draft_of(&a);
+        draft.owner_chat_id = Some(owner);
+        let (mut draft, mut base) = (Some(draft), Some(a.clone()));
+        sync_draft(&mut draft, &mut base, Some(b.clone()), Some(&paired));
+        assert_eq!(base.as_ref(), Some(&b));
+        assert_eq!(draft.as_ref().unwrap().owner_chat_id, Some(owner));
+        assert!(access_edited(draft.as_ref(), base.as_ref()));
+        draft.as_mut().unwrap().owner_chat_id = Some(8);
+        sync_draft(&mut draft, &mut base, None, Some(&paired));
+        assert_eq!(
+            draft.unwrap().authorized_chat_ids,
+            paired.authorized_chat_ids
+        );
+    }
+}
+
+#[test]
+fn a_draft_is_bound_to_the_station_it_was_read_from() {
+    use super::draft_target;
+    let a = parse_target("192.0.2.1").unwrap();
+    let b = parse_target("192.0.2.1:2200").unwrap();
+    assert_eq!(
+        draft_target(Some(&a), Some(&a), false).unwrap().addr(),
+        a.addr()
+    );
+    assert!(draft_target(Some(&b), Some(&a), false).is_err());
+    assert!(draft_target(Some(&a), Some(&a), true).is_err());
+    assert!(draft_target(None, Some(&a), false).is_err());
+}

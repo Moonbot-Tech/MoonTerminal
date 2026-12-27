@@ -6,7 +6,7 @@ fn core_override_push_round_trips_updates_and_explicit_clear() {
     let current = "[[core]]\nuid = 3\nname = 'Old'\n[[core]]\nuid = 9\nname = 'Station only'\nendpoint_override = '203.0.113.9:5020'\n";
     let mut core = synthetic_core(3, "Renamed", None);
     core.endpoint_override = "Core.Example.Invalid:5020".into();
-    let pushed = peer_cores(&[core], "core_endpoint_override=yes\n");
+    let pushed = peer_cores(&[core], "core_endpoint_override=yes\n", &mut |_| {}).unwrap();
     let merged = merge_cores_with_add_flags(Some(current), &pushed, &[false], None, None).unwrap();
     let file: toml::Value = toml::from_str(&merged).unwrap();
     let cores = file["core"].as_array().unwrap();
@@ -37,17 +37,14 @@ fn core_override_push_round_trips_updates_and_explicit_clear() {
 fn old_station_pushes_omit_overrides_and_keep_credentials() {
     let mut core = synthetic_core(3, "Fixture", None);
     core.endpoint_override = "core.example.invalid:5020".into();
-    for status in [
-        "",
-        "core_endpoint_override=no\n",
-        "core_endpoint_override=unknown\n",
-    ] {
-        let pushed = peer_cores(std::slice::from_ref(&core), status);
-        let config = merge_cores(None, &pushed, None).unwrap();
-        assert!(!config.contains("endpoint_override"));
-        assert_eq!(pushed[0].key.expose(), "synthetic-core-key");
-        assert_eq!(pushed[0].uid, 3);
+    for status in ["", "core_endpoint_override=unknown\n"] {
+        assert!(peer_cores(std::slice::from_ref(&core), status, &mut |_| {}).is_err());
     }
+    let pushed = peer_cores(&[core], "core_endpoint_override=no\n", &mut |_| {}).unwrap();
+    let config = merge_cores(None, &pushed, None).unwrap();
+    assert!(!config.contains("endpoint_override"));
+    assert_eq!(pushed[0].key.expose(), "synthetic-core-key");
+    assert_eq!(pushed[0].uid, 3);
 }
 
 /// A static helper marker would enable an override against an older binary that rejects the field.
@@ -173,63 +170,6 @@ fn a_bot_language_the_station_does_not_know_is_withheld() {
     assert!(silent.language.is_none());
 }
 
-/// Sending terminal uid 3 directly would reject a valid CLI add to a station whose floor is 12.
-#[test]
-fn cli_adds_allocate_above_retired_config_reports_and_both_uid_sets() {
-    let listing = [moon_core::station_api::ListedCore {
-        endpoint_override: None,
-        uid: 9,
-        name: "Keep".into(),
-        address: None,
-        key_fp: None,
-    }];
-    let cores = [
-        synthetic_core(3, "New", None),
-        synthetic_core(7, "Other", None),
-    ];
-    let allocated = allocate_cli_cores(&cores, &listing, 12).unwrap();
-    assert_eq!(
-        allocated.iter().map(|core| core.uid).collect::<Vec<_>>(),
-        [13, 14]
-    );
-    assert!(
-        merge_cores_with_add_flags(
-            Some("[[core]]\nuid = 9\nname = 'Keep'\n"),
-            &allocated,
-            &[true, true],
-            None,
-            Some(12)
-        )
-        .is_ok()
-    );
-    let old = allocate_cli_cores(&[synthetic_core(20, "New", None)], &listing, 0).unwrap();
-    assert_eq!(old[0].uid, 21);
-    let top = i64::MAX as u64;
-    assert_eq!(
-        allocate_cli_cores(&cores[..1], &[], top - 1).unwrap()[0].uid,
-        top
-    );
-    assert!(allocate_cli_cores(&cores[..1], &[], top).is_err());
-    assert!(allocate_cli_cores(&[synthetic_core(0, "Invalid", None)], &[], 12).is_err());
-}
-
-/// Renumbering a listed address as an add would open duplicate connections and split history.
-#[test]
-fn cli_adds_do_not_duplicate_an_existing_station_address() {
-    // Frozen synthetic key from the endpoint wire fixture; no real credentials or connections.
-    let key = "sX85BQAAAAD4HMdln7gLXlN0DqD1Qs810ml1VLTx0vkRfwzU9VrjS+XMkD1SzrhZWGd2JDVy92AArwH8gJLfmM/47yuKci+sFrrtNibJShbRnc1HGycnqLRazhICIMdoPAhGryNcv1KZClUCEhH6mRG/Np81EodJlA=="; // gitleaks:allow
-    let mut core = synthetic_core(3, "Already listed", None);
-    core.key = Secret::new(key);
-    let listing = [moon_core::station_api::ListedCore {
-        endpoint_override: None,
-        uid: 9,
-        name: "Keep".into(),
-        address: Some("198.51.100.42:4321".into()),
-        key_fp: None,
-    }];
-    assert!(allocate_cli_cores(&[core], &listing, 12).is_err());
-}
-
 /// Dropping the maximum during removal would reuse a retired uid after the service restarts.
 #[test]
 fn removed_uids_remain_retired_in_persisted_station_config() {
@@ -329,15 +269,6 @@ fn an_add_collision_is_refused_before_any_credential_write() {
     );
     merge_cores_with_add_flags(Some(config), &cores, &[true, false], None, None).unwrap();
     merge_cores_with_add_flags(None, &cores, &[true, true], None, None).unwrap();
-    let source = include_str!("../station.rs");
-    let cli_push = source
-        .split("pub fn push_cores(")
-        .nth(1)
-        .unwrap()
-        .split("pub fn push_cores_with_add_flags(")
-        .next()
-        .unwrap();
-    assert!(cli_push.contains("&vec![true; cores.len()]"));
 }
 
 /// Synthetic helper storage: commands enforce only the remote helper's config CAS protocol.
@@ -887,7 +818,7 @@ fn a_cores_merge_updates_only_named_uids_and_preserves_sections() {
 fn a_cores_push_never_drops_credentials() {
     let source = include_str!("../station.rs");
     let push = source
-        .split("pub fn push_cores(")
+        .split("pub fn push_cores_with_add_flags(")
         .nth(1)
         .unwrap()
         .split("pub fn remove_cores(")
@@ -1078,11 +1009,18 @@ fn only_dropped_addresses_are_announced() {
             endpoint_override: String::new(),
         },
     ];
-    assert_eq!(
-        super::endpoints_not_sent(&cores, "core_endpoint_override=no\n"),
-        ["Ticked"]
-    );
-    assert!(super::endpoints_not_sent(&cores, "core_endpoint_override=yes\n").is_empty());
+    let mut notices = Vec::new();
+    let mut say = |event| match event {
+        Progress::Step {
+            step: Step::EndpointNotSent,
+            diagnostic,
+        } => notices.push(diagnostic),
+        _ => panic!("unexpected step"),
+    };
+    peer_cores(&cores, "core_endpoint_override=no\n", &mut say).unwrap();
+    peer_cores(&cores, "core_endpoint_override=yes\n", &mut say).unwrap();
+    peer_cores(&cores[1..], "", &mut say).unwrap();
+    assert_eq!(notices, ["Ticked"]);
 }
 
 /// The file that goes to the server names each core and never carries its key.
@@ -1190,86 +1128,11 @@ fn a_bot_change_touches_only_its_fields() {
     assert_eq!(off["core"][0]["uid"].as_integer(), Some(3));
 }
 
-/// A helper older than the compare-and-swap `put-config` prints no `config_cas=`: it is replaced
-/// before any write — it would overwrite what another terminal wrote.
-#[test]
-fn an_old_helper_is_told_by_its_status() {
-    // The helper of 2026-09-30 morning had `put-valuation` but no `ctl`.
-    assert!(!helper_is_current(
-        "active=active
-config=yes
-creds=core-3
-token=no
-pairing=no
-valuation=no
-"
-    ));
-    // The helper of PR #799/#800: `ctl`, but `put-config` without a base.
-    assert!(!helper_is_current(
-        "active=active
-config=yes
-creds=core-3
-token=no
-pairing=no
-valuation=no
-api=no
-"
-    ));
-    // The helper of PR #803/#804: `put-config` with a base, but no `update-from-release`.
-    assert!(!helper_is_current(
-        "active=active
-config=yes
-creds=core-3
-token=no
-pairing=no
-valuation=no
-api=no
-config_cas=yes
-"
-    ));
-    // Release updates alone also predate credential export and guarded removal.
-    assert!(!helper_is_current(
-        "release_update=yes
-bot_return=no
-"
-    ));
-    assert!(!helper_is_current(
-        "release_update=yes
-"
-    ));
-    assert!(!helper_is_current(
-        "active=active
-config=yes
-creds=core-3
-token=no
-pairing=no
-valuation=no
-api=no
-config_cas=yes
-update_path=active
-release_update=yes
-bot_return=yes
-"
-    ));
-}
-
-/// A helper from before the tunnel key cannot store it: it is replaced before the ChatGPT setup
-/// writes one, and a helper that reads the binary's tunnel capability is current either way.
-#[test]
-fn a_helper_without_the_tunnel_key_store_is_replaced() {
-    let base = "linux_update=yes\nbot_return=yes\nremove_station=yes\nremoval_guard=yes\nbot_settings_merge=yes\ncore_endpoint_override=yes\nlanguages=en,ru\n";
-    assert!(!helper_is_current(base));
-    assert!(!helper_is_current(&format!("{base}tunnel_key_store=yes\n")));
-    for capability in ["yes", "no"] {
-        assert!(helper_is_current(&format!(
-            "{base}tunnel_key_store=yes\nmcp_tunnel={capability}\n"
-        )));
-    }
-}
-
 /// The helper's status really prints the marker the terminal looks for.
 #[test]
 fn the_helper_prints_its_marker() {
+    assert!(crate::script::HELPER.contains(r#"echo "bin=yes""#));
+    assert!(InstallGap::of("bin=yes\nconfig=yes").is_complete());
     assert!(crate::script::HELPER.contains("echo \"bot_return=yes\""));
     assert!(crate::script::HELPER.contains("echo \"remove_station=yes\""));
     assert!(crate::script::HELPER.contains("echo \"removal_guard=yes\""));
@@ -1521,62 +1384,6 @@ fn tape_verdict_outdated_without_keep() {
     );
 }
 
-/// Dropping the removal marker would keep an old helper after Update the service, preventing
-/// the user from safely removing their station. Unknown capability values must also refresh.
-#[test]
-fn helper_refresh_requires_the_removal_capability() {
-    assert!(!helper_is_current(
-        "remove_station=yes\nremoval_guard=yes\n"
-    ));
-    assert!(helper_is_current(
-        "release_update=yes
-linux_update=yes
-bot_return=yes
-remove_station=yes
-removal_guard=yes
-bot_settings_merge=yes
-tunnel_key_store=yes
-core_endpoint_override=no
-mcp_tunnel=no
-languages=none
-"
-    ));
-    // The same helper before it relayed the binary's languages is replaced.
-    assert!(!helper_is_current(
-        "release_update=yes
-linux_update=yes
-bot_return=yes
-remove_station=yes
-removal_guard=yes
-bot_settings_merge=yes
-tunnel_key_store=yes
-core_endpoint_override=no
-mcp_tunnel=no
-"
-    ));
-    assert!(!helper_is_current(
-        "release_update=yes
-remove_station=no
-"
-    ));
-    assert!(!helper_is_current("remove_station=yes\n"));
-}
-
-/// Treating capability=no as a stale helper would reinstall it on every old-station refresh.
-#[test]
-fn helper_capability_reading_is_current_for_both_binary_generations() {
-    let base = "linux_update=yes\nbot_return=yes\nremove_station=yes\nremoval_guard=yes\nbot_settings_merge=yes\ntunnel_key_store=yes\nmcp_tunnel=no\nlanguages=none\n";
-    for capability in ["yes", "no"] {
-        assert!(helper_is_current(&format!(
-            "{base}core_endpoint_override={capability}\n"
-        )));
-    }
-    assert!(!helper_is_current(base));
-    assert!(!helper_is_current(&format!(
-        "{base}core_endpoint_override=unknown\n"
-    )));
-}
-
 /// The switch is written only when it changes, and only `[update]` is touched; a cores push keeps
 /// the server's switch — otherwise sending the cores again would silently switch updates back on.
 #[test]
@@ -1712,4 +1519,64 @@ fn install_gap_comes_only_from_the_helpers_own_none_lines() {
     assert!(InstallGap::of(&working).is_complete());
     assert!(InstallGap::of("").is_complete());
     assert!(InstallGap::of("active=active\nenabled=enabled\n").is_complete());
+}
+
+#[test]
+fn valuation_on_the_station_skips_even_opening_the_local_cache() {
+    let blocker = std::env::temp_dir();
+    assert!(
+        valuation_archive("valuation=yes", &blocker)
+            .unwrap()
+            .is_none()
+    );
+    assert!(valuation_archive("valuation=no", &blocker).is_err());
+}
+
+#[test]
+fn helper_updates_reach_older_stations_with_all_the_capability_lines() {
+    let capabilities = "linux_update=yes\nbot_return=yes\nremove_station=yes\nremoval_guard=yes\nbot_settings_merge=yes\ntunnel_key_store=yes\nmcp_tunnel=yes\ncore_endpoint_override=yes\nlanguages=en";
+    assert!(!helper_is_current(capabilities));
+    let newer = format!("helper_version={}\n", HELPER_VERSION + 1);
+    assert!(helper_is_current(&newer));
+    for required in ["linux_update", "bot_settings_merge", "tunnel_key_store"] {
+        assert!(require_capability(capabilities, required).is_ok());
+        let missing = require_capability(&newer, required).unwrap_err();
+        assert_eq!(
+            missing.downcast_ref::<StationError>(),
+            Some(&StationError::MissingCapability(required))
+        );
+        assert!(require_capability(&format!("{newer}{required}=no"), required).is_err());
+    }
+    for (version, expected) in [
+        (0, false),
+        (HELPER_VERSION, true),
+        (HELPER_VERSION + 1, true),
+    ] {
+        assert_eq!(
+            helper_is_current(&format!("helper_version={version}\n{capabilities}")),
+            expected
+        );
+    }
+}
+
+#[test]
+fn helper_version_covers_the_installed_script_and_its_bootstrap() {
+    let version = script::value(script::HELPER, "HELPER_VERSION")
+        .unwrap()
+        .parse::<u32>()
+        .unwrap();
+    assert_eq!(version, HELPER_VERSION);
+    assert!(script::HELPER.contains(r#"echo "helper_version=$HELPER_VERSION""#));
+    let digest = Sha256::new()
+        .chain_update(script::HELPER)
+        .chain_update(script::BOOTSTRAP)
+        .finalize();
+    assert_eq!(
+        (version, format!("{digest:x}")),
+        (
+            2,
+            "6243e9db7b9eded1d252b59f6476bf53a2e45c383bc48407601699c5bb13629b".to_string()
+        ),
+        "bump the helper version and update the script digest together"
+    );
 }

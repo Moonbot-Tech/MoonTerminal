@@ -3,7 +3,7 @@
 //! `station.toml` lists them, without their keys (`STATION.md` §5.1). Each active core's key is
 //! the systemd credential `core-<uid>`: the unit loads it with `LoadCredentialEncrypted=`, and
 //! the station reads it from `$CREDENTIALS_DIRECTORY` — a per-service ramfs, so the key is never a
-//! file on the server's disk in the clear. `moon-remote cores` writes both halves.
+//! file on the server's disk in the clear. The terminal writes both halves.
 //! An unavailable credential skips only its core; status keeps that core in the not-ready total.
 //!
 //! ```toml

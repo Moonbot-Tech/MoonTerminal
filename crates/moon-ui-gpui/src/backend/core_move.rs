@@ -74,15 +74,25 @@ const POLL: Duration = Duration::from_millis(250);
 /// Progress lines a move keeps; the oldest go first.
 const MAX_LINES: usize = 300;
 
+/// Actions that can advance a paused move. Cancellation is always available.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Review {
+    Retry,
+    Confirm,
+    Either,
+}
+
 /// Where a move stands, as the wizard shows it.
 #[derive(Clone, Debug)]
 pub(crate) enum MovePhase {
     /// The server's host key is being read; nothing has been sent to it.
     Probing,
     /// The host key is read and waits for the user's confirmation.
-    Review { target: Target, fingerprint: String },
+    Review(moon_remote::setup::HostKey),
     /// The move runs.
     Running,
+    /// A failed or inconclusive step. Continue only on the owner's answer.
+    Check { reason: String, review: Review },
     /// The old core refuses to stop; its open deals ride the stop step's note.
     Refused,
     /// Waiting until the old core's user stops it, then the move goes on by itself.
@@ -94,8 +104,8 @@ pub(crate) enum MovePhase {
         reason: String,
         outcome: FailOutcome,
     },
-    /// The user cancelled; the new core is removed again.
-    Cancelled,
+    /// Confirmed actions and both locations at cancellation.
+    Cancelled(String),
 }
 
 impl MovePhase {
@@ -103,7 +113,11 @@ impl MovePhase {
     pub(crate) fn busy(&self) -> bool {
         matches!(
             self,
-            Self::Probing | Self::Running | Self::Refused { .. } | Self::Waiting
+            Self::Probing
+                | Self::Running
+                | Self::Check { .. }
+                | Self::Refused { .. }
+                | Self::Waiting
         )
     }
 }
@@ -115,14 +129,8 @@ pub(crate) enum FailOutcome {
     Probe,
     /// Nothing ran on the server; the old core trades as before.
     OldRuns,
-    /// The new core never started and was taken off the server; the old one trades as before.
-    NewRemoved,
-    /// The new core in `dir` never started and could not be taken off the server.
+    /// The new installation may exist. An error does not grant permission to remove it.
     NewLeft { dir: String },
-    /// The old core is down and the new one in `dir` installed, never started.
-    OldStopped { dir: String },
-    /// The new core in `dir` was started (or its start tried); the old one may be down.
-    Started { dir: String },
     /// The move's thread ended without a word.
     Lost,
     /// The new core runs at `address`, but this terminal could not be pointed at it.
@@ -133,6 +141,10 @@ pub(crate) enum FailOutcome {
 pub(crate) struct MoveJob {
     pub(crate) phase: MovePhase,
     pub(crate) lines: Vec<String>,
+    pub(crate) cleanup_warning: Option<String>,
+    pub(crate) auto_start: Option<String>,
+    pub(crate) orders: Option<String>,
+    pub(crate) station: Option<String>,
     /// The six steps the wizard shows.
     pub(crate) steps: Steps,
     /// The old core as the store knew it when the move proper started.
@@ -152,9 +164,18 @@ pub(crate) struct MoveJob {
 #[derive(Default)]
 pub(crate) struct CoreMoves {
     jobs: HashMap<u64, MoveJob>,
+    #[cfg(test)]
+    save: Option<Box<dyn FnMut(&mut moon_core::config::AppConfig) -> anyhow::Result<()>>>,
 }
 
 impl CoreMoves {
+    /// Closing the wizard leaves the transfer running. A probe has sent no credentials.
+    pub(crate) fn in_progress(&self) -> bool {
+        self.jobs
+            .values()
+            .any(|job| job.phase.busy() && !matches!(job.phase, MovePhase::Probing))
+    }
+
     /// The move of core `uid`, if one was started.
     pub(crate) fn get(&self, uid: u64) -> Option<&MoveJob> {
         self.jobs.get(&uid)
@@ -164,12 +185,18 @@ impl CoreMoves {
 /// What a move's threads report.
 pub(super) enum Event {
     /// The server's host key, for the user to confirm.
-    Probed {
-        target: Target,
-        fingerprint: String,
-    },
+    Probed(moon_remote::setup::HostKey),
     /// A progress line, already in the user's language.
     Line(String),
+    LoginUpdated,
+    ReportStamp {
+        reply: mpsc::Sender<Option<ReportStamp>>,
+        before: bool,
+    },
+    Check {
+        reason: String,
+        review: Review,
+    },
     /// The old core refuses to stop.
     Refused {
         open_deals: Option<usize>,
@@ -181,6 +208,7 @@ pub(super) enum Event {
     /// The new core runs at `address`; `uid`'s row is to point there.
     Started {
         address: String,
+        interrupted: String,
     },
     /// A step moved, `Duration` after the move's start.
     Step(StepEvent, Duration),
@@ -190,10 +218,69 @@ pub(super) enum Event {
         outcome: FailOutcome,
         step: Option<StepId>,
     },
-    Cancelled,
+    Cancelled(String),
+    CleanupWarning(String),
+    AutoStart(String),
+}
+
+/// A report feed can leave Ready once for the requested shutdown. A
+/// previous interruption or a replaced session needs owner verification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ReportStamp {
+    incarnation: u64,
+    epoch: u64,
+    ready: bool,
+}
+
+impl ReportStamp {
+    fn ended_at_stop(self, before: Option<Self>, after: Option<Self>) -> bool {
+        self.ready
+            && before == Some(self)
+            && after
+                == Some(Self {
+                    ready: false,
+                    epoch: self.epoch.wrapping_add(1),
+                    ..self
+                })
+    }
 }
 
 impl Backend {
+    /// The last table received before the move. A disconnected, disabled or
+    /// uninitialized feed cannot tell the trader there are no standing buys.
+    pub(crate) fn move_order_note(&self, uid: u64) -> String {
+        let current = self
+            .config
+            .servers
+            .iter()
+            .find(|s| s.uid == uid)
+            .and_then(|s| {
+                self.session
+                    .store()
+                    .core(s.id)
+                    .map(|data| (s.feed.orders, data))
+            });
+        let rows = current.and_then(|(enabled, data)| {
+            (enabled && data.status == moon_core::feed::ConnStatus::Ready && data.orders_confirmed)
+                .then_some(data.orders.as_slice())
+        });
+        let cancel =
+            current.and_then(|(_, data)| data.live_core_config()?.order_rules.cancel_buys_on_exit);
+        text::orders(rows, cancel)
+    }
+
+    fn move_report_stamp(&self, uid: u64) -> Option<ReportStamp> {
+        let server = self.config.servers.iter().find(|s| s.uid == uid)?;
+        let data = self.session.store().core(server.id)?;
+        let ready = data.status == moon_core::feed::ConnStatus::Ready;
+        (server.feed.reports && data.report_sync.is_none() && (!ready || data.report_caught_up))
+            .then(|| ReportStamp {
+                incarnation: data.operation_incarnation(),
+                epoch: data.conn_epoch,
+                ready,
+            })
+    }
+
     /// Read the host key of the server a move of core `uid` goes to. Sends no credential.
     pub(crate) fn core_move_probe(&mut self, uid: u64, target: Target, cx: &mut Context<Self>) {
         if self.core_moves.get(uid).is_some_and(|job| job.phase.busy()) {
@@ -211,16 +298,18 @@ impl Backend {
     pub(crate) fn core_move_start(&mut self, uid: u64, form: MoveForm, cx: &mut Context<Self>) {
         if !matches!(
             self.core_moves.get(uid).map(|job| &job.phase),
-            Some(MovePhase::Review { .. })
+            Some(MovePhase::Review(_))
         ) {
             return;
         }
         let old = old_core_target(&self.config.servers, uid);
+        let reports = self.reports.as_ref().map(|handle| handle.tx.clone());
+        let initial = self.move_report_stamp(uid);
         let (tx, rx) = mpsc::channel();
         let (commands, answers) = mpsc::channel();
         std::thread::Builder::new()
             .name("core-move".into())
-            .spawn(move || worker::run(uid, form, old, &tx, &answers))
+            .spawn(move || worker::run(uid, form, old, reports, initial, &tx, &answers))
             .ok();
         self.core_move_track(uid, MovePhase::Running, Some(commands), rx, cx);
     }
@@ -228,24 +317,30 @@ impl Backend {
     /// Pass the user's answer to a move that waits on its old core.
     ///
     /// The phase stays the thread's to move; until the thread reports, the job is `answering`
-    /// and the wizard offers no answer, so a second click cannot queue one to a question not
-    /// asked yet.
+    /// and the wizard offers only cancellation. A second click cannot answer a later question.
     pub(crate) fn core_move_command(&mut self, uid: u64, command: Command, cx: &mut Context<Self>) {
         let Some(job) = self.core_moves.jobs.get_mut(&uid) else {
             return;
         };
-        let answerable = match command {
-            Command::Retry | Command::Cancel => {
-                matches!(job.phase, MovePhase::Refused | MovePhase::Waiting)
-            }
-            Command::WaitForStop => matches!(job.phase, MovePhase::Refused),
+        let allowed = match (&job.phase, command) {
+            (_, Command::Cancel) => true,
+            _ if job.answering => false,
+            (MovePhase::Check { review, .. }, Command::Confirm) => *review != Review::Retry,
+            (MovePhase::Check { review, .. }, Command::Retry) => *review != Review::Confirm,
+            (MovePhase::Waiting | MovePhase::Refused, Command::Retry) => true,
+            (MovePhase::Refused, Command::WaitForStop) => true,
+            _ => false,
         };
-        if job.answering || !answerable {
+        if !allowed {
             return;
         }
-        if let Some(commands) = job.commands.as_ref()
-            && commands.send(command).is_ok()
-        {
+        if let Some(commands) = job.commands.as_ref() {
+            if command == Command::Cancel {
+                // Dropping the only sender also cancels a switch already queued for the UI.
+                job.commands = None;
+            } else {
+                let _ = commands.send(command);
+            }
             job.answering = true;
             cx.notify();
         }
@@ -268,6 +363,7 @@ impl Backend {
     pub(crate) fn core_move_note(&mut self, uid: u64, line: String) {
         log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {line}");
         if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
+            job.station = Some(line.clone());
             push_line(&mut job.lines, line.clone());
         }
         self.key_change_station_note(uid, line);
@@ -345,6 +441,10 @@ impl Backend {
                 phase,
                 lines,
                 steps: Steps::default(),
+                cleanup_warning: None,
+                auto_start: None,
+                orders: None,
+                station: None,
                 old,
                 started,
                 answering: false,
@@ -360,21 +460,33 @@ impl Backend {
         let Some(job) = self.core_moves.jobs.get_mut(&uid) else {
             return;
         };
+        let event = match event {
+            Event::Started { interrupted, .. } if job.commands.is_none() => {
+                Event::Cancelled(interrupted)
+            }
+            other => other,
+        };
         // Any report but a log line answers the last answer: the thread has moved on.
-        if !matches!(event, Event::Line(_) | Event::Step(..)) {
+        if !matches!(
+            event,
+            Event::Line(_) | Event::Step(..) | Event::ReportStamp { .. }
+        ) {
             job.answering = false;
         }
         // The app log keeps the move too: a window closed, or the terminal quit, takes its own
         // log with it. None of these lines carries a secret.
         match &event {
-            Event::Probed {
-                target,
-                fingerprint,
-            } => {
-                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {} presents {fingerprint}", target.addr())
+            Event::Probed(key) => {
+                let fingerprint = &key.fingerprint;
+                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {} presents {fingerprint}", key.target.addr())
             }
-            Event::Line(line) => log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {line}"),
-            Event::Step(..) => {}
+            Event::Line(line) | Event::AutoStart(line) => {
+                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {line}")
+            }
+            Event::Step(..)
+            | Event::Check { .. }
+            | Event::ReportStamp { .. }
+            | Event::LoginUpdated => {}
             Event::Refused { open_deals } => {
                 log::info!(target: CORE_MOVE_TARGET, "core move {uid}: the old core refuses to stop ({open_deals:?} open)")
             }
@@ -382,25 +494,38 @@ impl Backend {
                 log::info!(target: CORE_MOVE_TARGET, "core move {uid}: waiting for the old core to stop")
             }
             Event::Resumed => log::info!(target: CORE_MOVE_TARGET, "core move {uid}: going on"),
-            Event::Started { address } => {
+            Event::Started { address, .. } => {
                 log::info!(target: CORE_MOVE_TARGET, "core move {uid}: new core runs at {address}")
             }
             Event::Failed { reason, .. } => {
                 log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: failed: {reason}")
             }
-            Event::Cancelled => log::info!(target: CORE_MOVE_TARGET, "core move {uid}: cancelled"),
+            Event::Cancelled(detail) => {
+                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: cancelled: {detail}")
+            }
+            Event::CleanupWarning(detail) => {
+                log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: {detail}")
+            }
         }
         match event {
-            Event::Probed {
-                target,
-                fingerprint,
-            } => {
-                job.phase = MovePhase::Review {
-                    target,
-                    fingerprint,
+            Event::Probed(key) => job.phase = MovePhase::Review(key),
+            Event::LoginUpdated => self.core_cmds.refresh_hosts(),
+            Event::ReportStamp { reply, before } => {
+                if before {
+                    let note = self.move_order_note(uid);
+                    if let Some(active) = self.core_moves.jobs.get_mut(&uid) {
+                        active.orders = Some(note.clone());
+                        push_line(&mut active.lines, note);
+                    }
                 }
+                let _ = reply.send(self.move_report_stamp(uid));
             }
             Event::Line(line) => push_line(&mut job.lines, line),
+            Event::AutoStart(line) => {
+                job.auto_start = Some(line.clone());
+                push_line(&mut job.lines, line);
+            }
+            Event::Check { reason, review } => job.phase = MovePhase::Check { reason, review },
             Event::Step(step, at) => job.steps.apply(step, at),
             Event::Refused { .. } => job.phase = MovePhase::Refused,
             Event::Waiting => job.phase = MovePhase::Waiting,
@@ -427,55 +552,69 @@ impl Backend {
                 }
                 job.phase = MovePhase::Failed { reason, outcome };
             }
-            Event::Cancelled => {
+            Event::CleanupWarning(detail) => job.cleanup_warning = Some(detail),
+            Event::Cancelled(detail) => {
                 job.commands = None;
                 let at = job.elapsed();
                 job.steps.apply(StepEvent::Cancelled, at);
-                job.phase = MovePhase::Cancelled;
+                job.phase = MovePhase::Cancelled(detail);
             }
-            Event::Started { address } => {
+            Event::Started { address, .. } => {
                 job.commands = None;
-                // The old core was stopped on the way, and the new one holds what it held.
-                self.local_core_moved_away(uid, cx);
-                match self.core_move_switch(uid, &address, cx) {
-                    Ok(()) => {
-                        if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
-                            push_line(&mut job.lines, t!("core_move.switched").to_string());
-                            let at = job.elapsed();
-                            job.steps.apply(
-                                StepEvent::Mark {
-                                    id: StepId::Switch,
-                                    state: StepState::Done,
-                                    note: StepNote::Switched,
-                                },
-                                at,
-                            );
-                            job.phase = MovePhase::Done { address };
-                        }
-                        self.station_follow_core(uid, cx);
-                    }
-                    Err(e) => {
-                        log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: the row was not switched to {address}: {e:#}");
-                        if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
-                            let reason = format!("{e:#}");
-                            push_line(
-                                &mut job.lines,
-                                t!("core_move.failed", reason = &reason).to_string(),
-                            );
-                            let at = job.elapsed();
-                            job.steps.apply(
-                                StepEvent::Failed {
-                                    step: StepId::Switch,
-                                    reason: reason.clone(),
-                                },
-                                at,
-                            );
-                            job.phase = MovePhase::Failed {
-                                reason,
-                                outcome: FailOutcome::NotSwitched { address },
-                            };
-                        }
-                    }
+                self.complete_move(uid, address, cx);
+            }
+        }
+    }
+
+    pub(crate) fn retry_move_switch(&mut self, uid: u64, cx: &mut Context<Self>) {
+        if let Some(MovePhase::Failed {
+            outcome: FailOutcome::NotSwitched { address },
+            ..
+        }) = self.core_moves.get(uid).map(|job| &job.phase)
+        {
+            self.complete_move(uid, address.clone(), cx);
+            cx.notify();
+        }
+    }
+
+    fn complete_move(&mut self, uid: u64, address: String, cx: &mut Context<Self>) {
+        match self.core_move_switch(uid, &address, cx) {
+            Ok(()) => {
+                if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
+                    push_line(&mut job.lines, t!("core_move.switched").to_string());
+                    let at = job.elapsed();
+                    job.steps.apply(
+                        StepEvent::Mark {
+                            id: StepId::Switch,
+                            state: StepState::Done,
+                            note: StepNote::Switched,
+                        },
+                        at,
+                    );
+                    job.phase = MovePhase::Done { address };
+                }
+                self.station_follow_core(uid, cx);
+            }
+            Err(e) => {
+                log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: the row was not switched to {address}: {e:#}");
+                if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
+                    let reason = format!("{e:#}");
+                    push_line(
+                        &mut job.lines,
+                        t!("core_move.failed", reason = &reason).to_string(),
+                    );
+                    let at = job.elapsed();
+                    job.steps.apply(
+                        StepEvent::Failed {
+                            step: StepId::Switch,
+                            reason: reason.clone(),
+                        },
+                        at,
+                    );
+                    job.phase = MovePhase::Failed {
+                        reason,
+                        outcome: FailOutcome::NotSwitched { address },
+                    };
                 }
             }
         }
@@ -511,7 +650,13 @@ impl Backend {
             "the core is no longer in the settings"
         );
         self.finish_pending_persistence();
+        #[cfg(not(test))]
         candidate.save()?;
+        #[cfg(test)]
+        match self.core_moves.save.as_mut() {
+            Some(save) => save(&mut candidate)?,
+            None => candidate.save()?,
+        }
         let before = std::mem::replace(&mut self.config, candidate);
         if let Some(preview) = self.preview.as_mut() {
             point(&mut preview.servers);

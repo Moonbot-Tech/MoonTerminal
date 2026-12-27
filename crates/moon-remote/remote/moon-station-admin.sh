@@ -8,6 +8,7 @@
 set -eu
 umask 077
 
+HELPER_VERSION=2
 BIN=/opt/moon-station/bin/moon-station
 CONF=/etc/moon-station/station.toml
 # A completed removal revokes in-flight writes from other terminals until explicit setup.
@@ -181,6 +182,33 @@ cmd_get_pairing() {
     else
         printf '{}\n'
     fi
+}
+
+# The journal belongs to the stopped sender. A clean stop folds receipts into the snapshot.
+cmd_stopped_pairing() {
+    [ "$(systemctl is-active "$UNIT" || true)" = inactive ] || die "station not stopped"
+    notify="${PAIRING%.json}_notify.json"
+    if [ -s "${notify%.json}.receipts" ]; then
+        echo "notifications=pending"
+        return
+    fi
+    if [ "${1:-}" = queue ]; then
+        python3 - "$notify" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        pending = json.load(stream).get("outbox", []) != []
+except FileNotFoundError:
+    pending = False
+print("notifications=pending" if pending else "notifications=clear")
+PY
+        return
+    fi
+    printf '['
+    cmd_get_pairing
+    printf ','
+    if [ -f "$notify" ]; then cat "$notify"; else printf '{}'; fi
+    printf ']\n'
 }
 
 cmd_drop_token() {
@@ -426,10 +454,11 @@ cmd_finish_rollback() {
 }
 
 cmd_status() {
+    echo "helper_version=$HELPER_VERSION"
     echo "active=$(systemctl is-active "$UNIT" 2>/dev/null || true)"
     echo "enabled=$(systemctl is-enabled "$UNIT" 2>/dev/null || true)"
     if [ -f "$BIN" ]; then
-        echo "bin=$(sha256sum "$BIN" | cut -d' ' -f1)"
+        echo "bin=yes"
     else
         echo "bin=none"
     fi
@@ -442,13 +471,13 @@ cmd_status() {
     [ -S "$API_SOCKET" ] && echo "api=yes" || echo "api=no"
     echo "config_cas=yes"
     echo "update_path=$(systemctl is-active moon-station-update.path 2>/dev/null || true)"
-    # The marker of this helper's version (the line added last): a terminal that does not see it
-    # puts its own helper in place first.
+    # Retain the capability lines understood by earlier terminals.
     echo "release_update=yes"
     echo "bot_return=yes"
     echo "remove_station=yes"
     echo "removal_guard=yes"
     echo "bot_settings_merge=yes"
+    echo "bot_notifications=yes"
     # put-tunnel-key / drop-tunnel-key, and the tunnel key among the unit's credentials.
     echo "tunnel_key_store=yes"
     # linux-tick/-update/-request/-auto and the `linux.*` lines below.
@@ -502,6 +531,8 @@ if not isinstance(incoming, dict):
     raise TypeError("telegram.json is not a JSON object")
 if incoming.get("bot") is not None and not isinstance(incoming["bot"], dict):
     raise TypeError("bot settings are not a JSON object")
+if not isinstance(incoming.get("notification_chats", {}), dict):
+    raise TypeError("chat notifications are not an object")
 PY
     then
         rm -f "$tmp"
@@ -509,13 +540,15 @@ PY
     fi
     systemctl stop "$UNIT"
     merged=$(mktemp)
-    if ! python3 - "$PAIRING" "$tmp" "$merged" <<'PY'
+    notify="${PAIRING%.json}_notify.json"
+    rules=$(mktemp)
+    if ! python3 - "$PAIRING" "$tmp" "$merged" "$notify" "$rules" <<'PY'
 """Merge supplied top-level bot keys into stopped-station state before writing the new pairing."""
 import json
 import os
 import sys
 
-current_path, incoming_path, output_path = sys.argv[1:]
+current_path, incoming_path, output_path, notify, rules = sys.argv[1:]
 with open(incoming_path, encoding="utf-8") as stream:
     incoming = json.load(stream)
 if not isinstance(incoming, dict):
@@ -536,15 +569,35 @@ if update is not None:
     bot.update(update)
 if bot or update is not None or "bot" in current:
     incoming["bot"] = bot
+if "notification_chats" in incoming:
+    # Replace even an empty chat map. A subsequent bot must not inherit earlier rules.
+    try:
+        with open(notify, encoding="utf-8") as stream:
+            snapshot = json.load(stream)
+    except FileNotFoundError:
+        snapshot = {}
+    receipts = os.path.splitext(notify)[0] + ".receipts"
+    if snapshot.get("outbox", []) != [] or os.path.exists(receipts) and os.path.getsize(receipts):
+        raise ValueError("pending notifications on the station")
+    snapshot["chats"] = incoming.pop("notification_chats")
+    with open(rules, "w", encoding="utf-8") as stream:
+        json.dump(snapshot, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
 with open(output_path, "w", encoding="utf-8") as stream:
     json.dump(incoming, stream)
     stream.flush()
     os.fsync(stream.fileno())
 PY
     then
-        rm -f "$tmp" "$merged"
+        rm -f "$tmp" "$merged" "$rules"
         die "could not merge bot settings"
     fi
+    if [ -s "$rules" ]; then
+        install -m 600 -o moon-station -g moon-station "$rules" "$notify.new"
+        mv -f "$notify.new" "$notify"
+    fi
+    rm -f "$rules"
     install -m 600 -o moon-station -g moon-station "$merged" "$PAIRING.new"
     mv -f "$PAIRING.new" "$PAIRING"
     rm -f "$merged"
@@ -600,8 +653,8 @@ cmd_remove_station() {
     rm -f "$CREDS"/core-*.cred "$CREDS"/.core-*.new \
         "$CREDS/$TOKEN.cred" "$CREDS/.$TOKEN.new" \
         "$CREDS/$TUNNEL_KEY.cred" "$CREDS/.$TUNNEL_KEY.new" \
-        "$PAIRING" "$PAIRING.new" "$PAIRING.tmp" "$CONF" "$CONF.new" "$UPDATE_REQUEST" \
-        "$MCP_AUTH" "$MCP_AUTH.tmp"
+        "$PAIRING" "$PAIRING.new" "$PAIRING.tmp" "$PAIRING".tmp.* "$CONF" "$CONF.new" "$UPDATE_REQUEST" \
+        "$MCP_AUTH" "$MCP_AUTH.tmp" "$MCP_AUTH".tmp.*
     write_dropin
     # Last, once nothing holds a secret: the server's packages go back to the distribution's own
     # care — no hourly look, no bot request, and the policy that held APT's own periodic upgrade
@@ -1133,7 +1186,14 @@ drop-tunnel-key)
     cmd_drop_tunnel_key
     ;;
 get-token) cmd_get_token ;;
-get-pairing) cmd_get_pairing ;;
+get-pairing)
+    if [ "${1:-}" = notifications ] || [ "${1:-}" = queue ]; then
+        lock
+        cmd_stopped_pairing "$1"
+    else
+        cmd_get_pairing
+    fi
+    ;;
 get-config) cmd_get_config ;;
 put-config)
     lock_wait

@@ -254,3 +254,39 @@ fn a_replica_without_the_table_gives_no_file() {
     assert_eq!(build(&src, 7, &out).unwrap(), None);
     assert!(!out.exists());
 }
+
+#[test]
+fn the_final_copy_carries_a_close_below_the_cursor_and_the_next_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = replica(dir.path(), Some(7), Some(83));
+    let db = Connection::open(&src).unwrap();
+    db.execute_batch("UPDATE orders_rep SET newrecid=82 WHERE core_uid=7 AND id=11;")
+        .unwrap();
+    let old = dir.path().join("first.db");
+    let first = build(&src, 7, &old).unwrap().unwrap();
+    assert_eq!((first.high_water, first.open_rows), (82, 1));
+    db.execute_batch(
+        "UPDATE orders_rep SET closedate=230 WHERE core_uid=7 AND newrecid=82;
+         INSERT INTO orders_rep VALUES (7, 'BB1', 83, 83, 'ETH', 231, 232, 0, 0);",
+    )
+    .unwrap();
+    let new = dir.path().join("final.db");
+    let current = build(&src, 7, &new).unwrap().unwrap();
+    assert_eq!(
+        (current.rows, current.open_rows, current.high_water),
+        (4, 0, 83)
+    );
+    let close = |path: &Path| {
+        Connection::open(path)
+            .unwrap()
+            .query_row("SELECT closedate FROM Orders WHERE newrecid=82", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(close(&old), 0);
+    assert_eq!(close(&new), 230);
+    let missing = dir.path().join("missing.db");
+    assert!(build(&missing, 7, &new.with_extension("other")).is_err());
+    assert!(!missing.exists());
+}

@@ -31,7 +31,7 @@ const LOOK_EVERY: Duration = Duration::from_secs(3);
 ///     say: Progress lines.
 pub fn update(target: &Target, revision: u64, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
     let conn = admin_conn(target)?;
-    current_helper_status(&conn)?;
+    super::require_capability(&current_helper_status(&conn)?, "linux_update")?;
     let out = conn.run(
         &script::helper("linux-update", &[&revision.to_string()]),
         &[],
@@ -118,7 +118,7 @@ pub fn set_auto(
 ) -> anyhow::Result<()> {
     anyhow::ensure!(hour < 24, "not an hour: {hour}");
     let conn = admin_conn(target)?;
-    current_helper_status(&conn)?;
+    super::require_capability(&current_helper_status(&conn)?, "linux_update")?;
     let switch = if on { "yes" } else { "no" };
     let out = conn.run(
         &script::helper("linux-auto", &[switch, &hour.to_string()]),

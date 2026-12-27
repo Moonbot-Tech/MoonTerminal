@@ -96,8 +96,8 @@ impl Render for ConnectWizardView {
             Some(Branch::NewCore) => self.new_core_screen(window, cx),
             Some(Branch::ByKey) => self.by_key_screen(cx),
             Some(Branch::Move) => self.move_screen(cx),
-            Some(Branch::Attach) => self.attach_screen(window, cx),
-            Some(Branch::Login) => self.login_screen(window, cx),
+            Some(Branch::Attach) => self.attach_screen(cx),
+            Some(Branch::Login) => self.login_screen(cx),
         };
         let (steps, current) = self.rail(cx);
         let lines = match (screen.log, self.branch) {
@@ -357,7 +357,7 @@ impl ConnectWizardView {
                 None
                 | Some(
                     NewPhase::Probing
-                    | NewPhase::Review { .. }
+                    | NewPhase::Review(_)
                     | NewPhase::Checking
                     | NewPhase::Checked { .. }
                     | NewPhase::Failed { .. },
@@ -391,7 +391,7 @@ impl ConnectWizardView {
                 match phase {
                     None if self.move_at_server => 2,
                     None => 1,
-                    Some(MovePhase::Probing | MovePhase::Review { .. }) => 2,
+                    Some(MovePhase::Probing | MovePhase::Review(_)) => 2,
                     Some(MovePhase::Done { .. }) => 4,
                     Some(_) => 3,
                 }

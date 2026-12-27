@@ -64,14 +64,14 @@ pub(in crate::db::valuation) fn attach_store(conn: &Connection, path: &Path) -> 
     }
 }
 
-/// Encode one Windows path as a read-only SQLite file URI for reader attachment.
+/// Encode one database path as a read-only SQLite file URI for reader attachment.
 ///
 /// Args:
-///     path: Existing valuation database path.
+///     path: Existing SQLite database path.
 ///
 /// Returns:
 ///     SQLite URI with reserved path characters escaped and write access disabled.
-pub(in crate::db::valuation) fn sqlite_read_only_uri(path: &Path) -> String {
+pub(crate) fn sqlite_read_only_uri(path: &Path) -> String {
     let escaped = path
         .to_string_lossy()
         .replace('%', "%25")

@@ -87,7 +87,7 @@ pub(crate) fn core_menu_rows(form: MenuForm, active: Option<bool>) -> Vec<MenuRo
                 id,
                 label_key,
                 action: MenuCmd::Run(cmd),
-                enabled: hint_key.is_none() && (group != 2 || form == MenuForm::Managed),
+                enabled: hint_key.is_none() && !(form == MenuForm::NoWrapper && cmd.requires_mb()),
                 hint_key,
                 accent: false,
             });

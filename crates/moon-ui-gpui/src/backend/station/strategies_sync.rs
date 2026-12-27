@@ -62,19 +62,16 @@ struct State {
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
-/// The phase after `phase` at `now`; `start(n)` launches attempt `n` and says whether it did.
-fn next(phase: Phase, now: Instant, start: impl FnOnce(u32) -> bool) -> Phase {
+/// `None` means there is no station yet. Keep the deadline and attempt number.
+fn next(phase: Phase, now: Instant, start: impl FnOnce(u32) -> Option<bool>) -> Phase {
     match phase {
         Phase::Unstarted => Phase::Waiting(now + DELAY, 1),
         Phase::Waiting(due, n) if now < due => Phase::Waiting(due, n),
-        Phase::Waiting(_, n) => {
-            if start(n) {
-                Phase::Running(n)
-            } else {
-                // No station yet: one set up later is found on the next look.
-                Phase::Waiting(now + PERIOD, 1)
-            }
-        }
+        Phase::Waiting(_, n) => match start(n) {
+            None => phase,
+            Some(true) => Phase::Running(n),
+            Some(false) => Phase::Waiting(now + PERIOD, 1),
+        },
         Phase::Ended(n, false) if n < ATTEMPTS => Phase::Waiting(now + RETRY, n + 1),
         Phase::Ended(..) => Phase::Waiting(now + PERIOD, 1),
         Phase::Running(n) => Phase::Running(n),
@@ -116,12 +113,9 @@ pub(crate) fn tick(backend: &Backend) {
     }
 }
 
-/// Launch attempt `n`: `false` when there is no station, or no thread to run on.
-fn spawn(backend: &Backend, n: u32) -> bool {
-    // Read when due: a server set up meanwhile counts.
-    let Some(target) = super::known_target() else {
-        return false;
-    };
+/// Start a due attempt once its destination is available.
+fn spawn(backend: &Backend, n: u32) -> Option<bool> {
+    let target = backend.station.pull_target()?;
     let here = super::cores_sync::trace_cores(&backend.config);
     let spawned = std::thread::Builder::new()
         .name("station-strategies".into())
@@ -140,13 +134,13 @@ fn spawn(backend: &Backend, n: u32) -> bool {
                 state.phase = Phase::Ended(n, outcome.is_ok());
             }
         });
-    match spawned {
+    Some(match spawned {
         Ok(_) => true,
         Err(e) => {
             log::warn!("station: strategy history thread did not start: {e}");
             false
         }
-    }
+    })
 }
 
 /// What a pass did, for its log line.

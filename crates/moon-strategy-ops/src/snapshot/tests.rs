@@ -33,7 +33,7 @@ fn carry_snapshot() {
         folders: vec!["dir".into(), "dir/a".into(), "dir/empty".into()],
     };
     assert_eq!(
-        write_on(&core, &set, Duration::ZERO)
+        write_on(&core, &set, Duration::ZERO, &|| false)
             .expect("installed rows and deleted extras confirmed synchronously"),
         Carried {
             written: 2,
@@ -62,7 +62,7 @@ fn rejects_stale_rows_or_unacknowledged_checks() {
     };
     for rows in [vec![unchecked, other.clone()], vec![wrong_path, other]] {
         let wire = core(rows);
-        assert!(write_on(&wire, &set, Duration::ZERO).is_err());
+        assert!(write_on(&wire, &set, Duration::ZERO, &|| false).is_err());
         assert!(
             !wire
                 .into_calls()
@@ -87,7 +87,7 @@ fn accepts_normalized_fields_and_destination_order() {
         folders: Vec::new(),
     };
     assert_eq!(
-        write_on(&wire, &set, Duration::ZERO).unwrap(),
+        write_on(&wire, &set, Duration::ZERO, &|| false).unwrap(),
         Carried {
             written: 2,
             deleted: 0
@@ -111,7 +111,7 @@ fn rejects_matching_ids_and_paths_with_the_wrong_kind() {
         )],
         folders: Vec::new(),
     };
-    assert!(write_on(&wire, &set, Duration::ZERO).is_err());
+    assert!(write_on(&wire, &set, Duration::ZERO, &|| false).is_err());
     assert!(matches!(
         wire.into_calls().as_slice(),
         [crate::recording::WireCall::Sync { .. }]
@@ -134,7 +134,7 @@ fn accepts_a_different_case_in_the_confirmed_folder_tree() {
         folders: vec!["dir".into(), "dir/a".into(), "dir/é".into()],
     };
     assert_eq!(
-        write_on(&wire, &set, Duration::ZERO).unwrap(),
+        write_on(&wire, &set, Duration::ZERO, &|| false).unwrap(),
         Carried {
             written: 1,
             deleted: 0
@@ -157,10 +157,10 @@ fn requires_confirmation_of_source_only_empty_folders() {
         folders: vec!["dir".into(), "dir/a".into(), "dir/empty".into()],
     };
     let stale = RecordingCore::new(state.clone());
-    assert!(write_on(&stale, &set, Duration::ZERO).is_err());
+    assert!(write_on(&stale, &set, Duration::ZERO, &|| false).is_err());
     let echoing = RecordingCore::new(state).with_snapshot_echo();
     assert_eq!(
-        write_on(&echoing, &set, Duration::ZERO).unwrap(),
+        write_on(&echoing, &set, Duration::ZERO, &|| false).unwrap(),
         Carried {
             written: 1,
             deleted: 0
@@ -178,7 +178,7 @@ fn waits_for_new_rows_and_confirmed_checks_before_deleting_extras() {
         folders: Vec::new(),
     };
     assert_eq!(
-        write_on(&wire, &set, Duration::ZERO).unwrap(),
+        write_on(&wire, &set, Duration::ZERO, &|| false).unwrap(),
         Carried {
             written: 1,
             deleted: 1
@@ -199,7 +199,7 @@ fn aggregates_refusals_per_strategy() {
         folders: Vec::new(),
     };
     let checks = core(Vec::new()).with_snapshot_echo().rejecting_checks();
-    let error = write_on(&checks, &set, Duration::ZERO)
+    let error = write_on(&checks, &set, Duration::ZERO, &|| false)
         .unwrap_err()
         .to_string();
     assert!(error.contains("10:") && error.contains("20:"), "{error}");
@@ -207,8 +207,30 @@ fn aggregates_refusals_per_strategy() {
     let deletes = core(vec![row(30, "UNIT_02", ""), row(40, "UNIT_03", "")])
         .with_snapshot_echo()
         .rejecting_deletes();
-    let error = write_on(&deletes, &set, Duration::ZERO)
+    let error = write_on(&deletes, &set, Duration::ZERO, &|| false)
         .unwrap_err()
         .to_string();
     assert!(error.contains("30:") && error.contains("40:"), "{error}");
+}
+
+#[test]
+fn cancellation_after_the_checks_preserves_destination_only_strategies() {
+    let wire = core(vec![row(30, "extra", "")]).with_snapshot_echo();
+    let mut wanted = row(10, "moved", "");
+    wanted.checked = true;
+    let set = StrategySet {
+        strategies: vec![wanted],
+        folders: Vec::new(),
+    };
+    assert!(write_on(&wire, &set, Duration::ZERO, &|| true).is_err());
+    let after_checks = || {
+        wire.with_view(|v| v.confirmed_checked(10) == Some(true))
+            .unwrap()
+    };
+    assert!(write_on(&wire, &set, Duration::ZERO, &after_checks).is_err());
+    use crate::recording::WireCall::*;
+    assert!(matches!(
+        wire.into_calls().as_slice(),
+        [Sync { .. }, SetChecked { .. }, SendCheckedDelta]
+    ));
 }

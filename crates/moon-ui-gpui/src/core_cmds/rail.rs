@@ -34,15 +34,9 @@ pub(super) fn available(form: MenuForm, active: Option<bool>, cmd: Cmd) -> bool 
     if form == MenuForm::NoLogin {
         return false;
     }
-    if form != MenuForm::Managed
-        && matches!(
-            cmd,
-            Cmd::SwitchExchange
-                | Cmd::ApiKeys
-                | Cmd::ConnectionKey
-                | Cmd::MoonProtoAddress
-                | Cmd::UpdateCore
-        )
+    if cmd.requires_mb()
+        && (form == MenuForm::NoWrapper
+            || form == MenuForm::Checking && !matches!(cmd, Cmd::Status | Cmd::RetryLogin))
     {
         return false;
     }

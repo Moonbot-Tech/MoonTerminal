@@ -415,18 +415,6 @@ fn a_stale_request_from_the_bot_is_journaled() {
     );
 }
 
-/// A helper from before the Linux commands is replaced on the terminal's next look, which is what
-/// installs their units and the APT policy on a station set up before them.
-#[test]
-fn a_helper_without_the_linux_commands_is_replaced() {
-    let current = "linux_update=yes\nbot_return=yes\nremove_station=yes\nremoval_guard=yes\n\
-bot_settings_merge=yes\ntunnel_key_store=yes\ncore_endpoint_override=no\nmcp_tunnel=no\n\
-languages=none\n";
-    assert!(super::super::helper_is_current(current));
-    let older = current.replace("linux_update=yes\n", "");
-    assert!(!super::super::helper_is_current(&older));
-}
-
 /// A failed installation fixed by hand (nothing left to install) goes back to idle at the next
 /// check: the red "last update failed" must not outlive its cause.
 #[test]

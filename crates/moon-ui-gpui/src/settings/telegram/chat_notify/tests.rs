@@ -255,3 +255,30 @@ fn a_save_keeps_a_row_the_editor_cannot_show() {
     assert_eq!(saved.trades.by_quote, vec![rub_row, row("KZT")]);
     assert!(saved.validate().is_ok());
 }
+
+#[test]
+fn station_rules_choose_the_owners_and_viewers_actual_cores() {
+    use moon_core::config::{CoreSortMode, telegram_access::TelegramReportAccess::*};
+    use moon_core::station_api::ListedCore;
+    let listed = [(4, "Zulu"), (19, "Alpha")].map(|(uid, name)| ListedCore {
+        uid,
+        name: name.into(),
+        address: None,
+        key_fp: None,
+        endpoint_override: None,
+    });
+    let local = vec![(4, "Alpha".into())];
+    let catalog = |grant: Option<&super::TelegramReportAccess>, mode| {
+        super::notify_catalog(local.clone(), Some(Some(&listed)), grant, mode)
+    };
+    assert_eq!(
+        catalog(Some(&Owner), CoreSortMode::Name),
+        [(19, "Alpha".into()), (4, "Zulu".into())]
+    );
+    assert_eq!(catalog(Some(&Owner), CoreSortMode::AddedOldest)[0].0, 4);
+    assert_eq!(
+        catalog(Some(&Viewer(vec![19])), CoreSortMode::Name),
+        [(19, "Alpha".into())]
+    );
+    assert!(catalog(None, CoreSortMode::Name).is_empty());
+}

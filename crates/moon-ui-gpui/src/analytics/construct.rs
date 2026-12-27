@@ -89,6 +89,10 @@ impl AnalyticsView {
         let report_revision = backend.read(cx).report_revision.clone();
         cx.observe(&report_revision, |this, _revision, cx| {
             this.observe_report_generation(cx);
+            if moon_core::db::report_recovery::recording_stopped() {
+                // A stopped writer publishes a notice without advancing the database.
+                cx.notify();
+            }
         })
         .detach();
         let display_zone =

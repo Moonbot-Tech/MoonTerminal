@@ -9,11 +9,10 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gpui::Context;
-use moon_core::config::{AppConfig, ServerConfig, parse_endpoint_override, target_from_key};
+use moon_core::config::{ServerConfig, parse_endpoint_override, target_from_key};
 use moon_remote::core_cmds::{Cmd, Login};
 use moon_remote::core_new::CoreState;
 use moon_remote::hosts::Hosts;
-use moon_remote::setup::FirstAccess;
 use moon_remote::ssh::Target;
 use zeroize::Zeroizing;
 
@@ -140,36 +139,24 @@ impl Backend {
         self.core_cmds.request_status(uid);
     }
 
-    /// Invalidate command workers whose saved endpoint changed or disappeared.
-    pub(crate) fn core_cmds_reconcile(&mut self, before: &AppConfig) -> bool {
-        self.core_cmds.reconcile_workers(before, &self.config)
+    /// A move or a wizard changes the same endpoint as Settings.
+    pub(super) fn core_cmds_reconcile(&mut self, before: &[ServerConfig]) {
+        self.core_cmds
+            .reconcile_workers(before, &self.config.servers);
     }
 
-    /// Prefer a confirmed session login, then fall back to the recorded app-key login for `ip`;
-    /// see [`Self::core_cmds_login_from`] for when a session password gives way.
+    /// A login just confirmed in the wizard takes precedence over a refused app key.
     pub(crate) fn core_cmds_login_for(&self, ip: &str) -> Option<Login> {
-        self.core_cmds_login_from(ip, &self.core_cmds.hosts)
-    }
-
-    /// Choose a session or app-key login using one already loaded host snapshot.
-    ///
-    /// A session password gives way to an app-key record made under the same host key: that
-    /// record is written right before a core install turns the server's password logins off, so
-    /// the password typed earlier this session may no longer get in. A record under another host
-    /// key is stale — the server was reinstalled — and the login the user just confirmed wins.
-    fn core_cmds_login_from(&self, ip: &str, hosts: &Hosts) -> Option<Login> {
-        let app = hosts.app_login_by_ip(ip);
-        let session = self.core_cmds.logins.get(ip).filter(|login| {
-            let yields = matches!(login.first, FirstAccess::Password { .. })
-                && app.is_some_and(|host| host.fingerprint == login.pin);
-            !yields
-        });
-        match session {
+        match self.core_cmds.logins.get(ip) {
             Some(login) => Some(Login::Provider {
                 first: login.first.clone(),
                 pin: login.pin.clone(),
             }),
-            None => app.map(|_| Login::Admin),
+            None => self
+                .core_cmds
+                .hosts
+                .app_login_by_ip(ip)
+                .map(|_| Login::Admin),
         }
     }
 
@@ -291,6 +278,8 @@ impl Backend {
                 }
             ) {
                 facts.begin_exchange_attempt();
+            } else if cmd == Cmd::ApiKeys {
+                facts.exchange_switched = false;
             }
             if let CmdRequest::Run {
                 cmd: Cmd::LogDay,
@@ -343,7 +332,7 @@ impl Backend {
             .iter()
             .find(|server| server.uid == uid)?;
         let (host, core_port) = core_host_port(server)?;
-        let login = self.core_cmds_login_from(&host, &self.core_cmds.hosts)?;
+        let login = self.core_cmds_login_for(&host)?;
         let fallback = format!("{host}:22");
         let (display, ssh_port) = match &login {
             Login::Provider { .. } => {
@@ -406,11 +395,13 @@ impl Backend {
             &mut self.reconnect_request,
         );
         if let Some((host, port)) = effects.address.take() {
-            let (changed, saved) = self.core_cmds_address_changed(uid, &host, port, cx);
-            if saved && let Some(worker) = self.core_cmds.workers.get_mut(&uid) {
+            if let Some(worker) = self.core_cmds.workers.get_mut(&uid) {
+                // The worker already talks to this port. Reconciliation must
+                // keep the rest of its answer, including a firewall refusal.
                 worker.address_changed(port);
             }
-            effects.changed |= changed;
+            self.core_cmds_address_changed(uid, &host, port, cx);
+            effects.changed = true;
         }
         if let Some(key) = effects.exchange_key.take() {
             self.core_cmds_exchange_key(uid, &key, cx);
@@ -457,38 +448,35 @@ impl Backend {
         _listen_host: &str,
         port: u16,
         cx: &mut Context<Self>,
-    ) -> (bool, bool) {
+    ) {
         let connect_host = self
             .config
             .servers
             .iter()
             .find(|server| server.uid == uid)
             .and_then(core_host_port)
-            .map(|(host, _)| host)
-            .or_else(|| {
-                self.core_cmds
-                    .facts
-                    .get(&uid)
-                    .and_then(|facts| ssh_display_host(&facts.target))
-            });
+            .map(|(host, _)| host);
         let result = (|| {
             let host = connect_host
                 .filter(|host| !host.is_empty())
                 .ok_or_else(|| anyhow::anyhow!("the current core address is unavailable"))?;
             self.core_move_switch(uid, &format!("{host}:{port}"), cx)
         })();
-        let saved = result.is_ok();
+        if result.is_err() {
+            // Its command loop moved even though this profile did not.
+            self.core_cmds.invalidate_worker(uid);
+        }
         if let Some(facts) = self.core_cmds.facts.get_mut(&uid) {
             if let Err(error) = result {
+                log::warn!("core-cmds {uid}: could not save port {port}: {error:#}");
                 facts.phases.insert(
                     Cmd::MoonProtoAddress,
-                    CmdPhase::Failed(CmdError::Ssh(format!("{error:#}"))),
+                    CmdPhase::Failed(CmdError::PortNotSaved(port)),
                 );
             } else {
                 facts.address_changed(port);
             }
         }
-        (true, saved)
     }
 }
 
@@ -504,6 +492,17 @@ impl CoreCmdsState {
     ) -> EventEffects {
         if !worker_generation_matches(self.workers.get(&uid), generation) {
             return EventEffects::default();
+        }
+        let mut event = event;
+        if let worker::Event::Phase(_, CmdPhase::Failed(error @ CmdError::HostKeyChanged)) =
+            &mut event
+            && let Some(worker) = self.workers.get(&uid)
+            && self
+                .hosts
+                .get(&worker.target.addr())
+                .is_some_and(|host| host.admin.is_some())
+        {
+            *error = CmdError::StationKeyChanged;
         }
         match event {
             worker::Event::AddressChanged { host, port } => {
@@ -589,29 +588,56 @@ impl CoreCmdsState {
         changed
     }
 
-    /// Invalidate workers whose endpoint differs between two saved configuration snapshots.
-    fn reconcile_workers(&mut self, before: &AppConfig, after: &AppConfig) -> bool {
-        let endpoint = |config: &AppConfig, uid| {
-            config
-                .servers
-                .iter()
-                .find(|server| server.uid == uid)
-                .and_then(core_host_port)
-        };
-        let changed: Vec<_> = self
-            .workers
-            .keys()
-            .copied()
-            .filter(|uid| endpoint(before, *uid) != endpoint(after, *uid))
-            .collect();
-        changed
-            .into_iter()
-            .fold(false, |changed, uid| self.invalidate_worker(uid) | changed)
+    /// Drop workers that still point at a previous endpoint.
+    fn reconcile_workers(&mut self, before: &[ServerConfig], servers: &[ServerConfig]) {
+        let moved = |uid: u64| endpoint(before, uid) != endpoint(servers, uid);
+        self.pending.retain(|(uid, _)| !moved(*uid));
+        self.facts.retain(|&uid, _| {
+            !moved(uid)
+                || self
+                    .workers
+                    .get(&uid)
+                    .is_some_and(|worker| worker_endpoint_matches(worker, endpoint(servers, uid)))
+        });
+        let previous = self.workers.len();
+        self.workers
+            .retain(|&uid, worker| worker_endpoint_matches(worker, endpoint(servers, uid)));
+        if previous != self.workers.len() {
+            self.touch_day();
+        }
     }
 
     /// Refresh the cached host pins once per active backend tick or confirmed login.
-    fn refresh_hosts(&mut self) {
-        self.hosts = Hosts::load(&Hosts::path()).unwrap_or_default();
+    pub(crate) fn refresh_hosts(&mut self) {
+        match Hosts::load(&Hosts::path()) {
+            Ok(hosts) => self.update_hosts(hosts),
+            Err(error) => log::warn!("core commands: cannot refresh server logins: {error:#}"),
+        }
+    }
+
+    pub(super) fn update_hosts(&mut self, hosts: Hosts) {
+        let changed = |ip: &str| self.hosts.app_login_by_ip(ip) != hosts.app_login_by_ip(ip);
+        // An install may just have switched this server to key-only access.
+        self.logins.retain(|ip, login| {
+            !changed(ip)
+                || ![self.hosts.app_login_by_ip(ip), hosts.app_login_by_ip(ip)]
+                    .into_iter()
+                    .flatten()
+                    .any(|host| host.fingerprint == login.pin)
+        });
+        let outdated: Vec<_> = self
+            .workers
+            .iter()
+            .filter_map(|(&uid, worker)| changed(&worker.target.host).then_some(uid))
+            .collect();
+        self.hosts = hosts;
+        for uid in outdated {
+            self.invalidate_worker(uid);
+        }
+    }
+
+    pub(crate) fn has_login(&self, ip: &str) -> bool {
+        self.logins.contains_key(ip) || self.hosts.app_login_by_ip(ip).is_some()
     }
 
     /// Hide only the connection key and cancel its reveal so late results cannot expose it.
@@ -797,7 +823,7 @@ impl CoreFacts {
             }
             worker::Event::Exchanges(exchanges) => self.exchanges = Some(exchanges),
             worker::Event::ExchangeSwitched => {
-                self.exchange_switched = Some(self.exchange_attempt);
+                self.exchange_switched = true;
             }
             worker::Event::AddressChanged { .. } | worker::Event::ExchangeKey(_) => return false,
         }
@@ -806,8 +832,7 @@ impl CoreFacts {
 
     /// Start a new confirmed exchange selection, retiring earlier switch and key-save results.
     fn begin_exchange_attempt(&mut self) {
-        self.exchange_attempt = self.exchange_attempt.wrapping_add(1);
-        self.exchange_switched = None;
+        self.exchange_switched = false;
         self.phases.insert(Cmd::ApiKeys, CmdPhase::Idle);
     }
 
@@ -820,7 +845,7 @@ impl CoreFacts {
         self.retarget_recovery = true;
     }
 
-    /// Clear old-core facts while keeping attempt IDs monotonic for windows that outlive the edit.
+    /// Clear results tied to the old connection.
     fn invalidate_endpoint(&mut self) {
         self.located = None;
         self.status = None;
@@ -831,7 +856,7 @@ impl CoreFacts {
         self.checked_at = None;
         self.retry_elapsed = None;
         self.retarget_recovery = false;
-        self.exchange_switched = None;
+        self.exchange_switched = false;
         self.day_log = DayLog::default();
         self.stream_port = None;
         for phase in self.phases.values_mut() {
@@ -843,6 +868,13 @@ impl CoreFacts {
 /// Accept an event only from the worker generation currently registered for the core.
 fn worker_generation_matches(worker: Option<&CoreWorker>, generation: u64) -> bool {
     worker.is_some_and(|worker| worker.generation == generation)
+}
+
+pub(crate) fn endpoint(servers: &[ServerConfig], uid: u64) -> Option<(String, u16)> {
+    servers
+        .iter()
+        .find(|s| s.uid == uid)
+        .and_then(core_host_port)
 }
 
 /// Check that an address event still targets the saved endpoint its worker was created for.
@@ -863,20 +895,6 @@ fn ssh_target_port(target: &str) -> Option<u16> {
         .filter(|port| *port > 0)
 }
 
-/// Recover the current connect IP from the worker's decorated display target.
-fn ssh_display_host(target: &str) -> Option<String> {
-    let address = target
-        .rsplit_once('@')
-        .map_or(target, |(_, address)| address);
-    if address.parse::<std::net::IpAddr>().is_ok() {
-        return Some(address.to_owned());
-    }
-    let (host, port) = address.rsplit_once(':')?;
-    port.parse::<u16>().ok()?;
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    (!host.is_empty()).then(|| host.to_owned())
-}
-
 /// Create empty cached facts for a core's first queued request.
 fn core_facts(target: String, port: u16) -> CoreFacts {
     CoreFacts {
@@ -892,8 +910,7 @@ fn core_facts(target: String, port: u16) -> CoreFacts {
         checked_at: None,
         retry_elapsed: None,
         retarget_recovery: false,
-        exchange_attempt: 0,
-        exchange_switched: None,
+        exchange_switched: false,
         day_log: DayLog::default(),
         stream_port: None,
     }

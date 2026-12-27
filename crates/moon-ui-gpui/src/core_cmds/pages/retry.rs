@@ -7,7 +7,7 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Page {
     let mut page = Page::new(Kind::Retry, title(view.cmd));
     match phase(facts, view) {
         CmdPhase::Running { seen, .. } => {
-            let state = seen.as_ref().map(state_name).unwrap_or("initializing");
+            let state = state_text(seen.as_ref().unwrap_or(&CoreState::Initializing));
             page.body = vec![
                 Block::Text(t!("core_cmds.retry.sub").to_string()),
                 Block::State(

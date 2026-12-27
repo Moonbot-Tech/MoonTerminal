@@ -37,6 +37,10 @@ pub(crate) enum StreamPortState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CmdError {
     Ssh(String),
+    LoginRefused,
+    HostKeyChanged,
+    StationKeyChanged,
+    PortNotSaved(u16),
     NoCore { port: u16 },
     Refused(String),
     Timeout,
@@ -69,8 +73,8 @@ pub(crate) struct CoreFacts {
     pub(crate) retry_elapsed: Option<Duration>,
     /// Whether old-marker replies must preserve ownership for an address-change recovery.
     pub(crate) retarget_recovery: bool,
-    pub(crate) exchange_attempt: u64,
-    pub(crate) exchange_switched: Option<u64>,
+    /// A completed exchange switch still needs its API key page opened once.
+    pub(crate) exchange_switched: bool,
     /// The core's daily trading logs on its server, for the Log tab's day pull.
     pub(crate) day_log: DayLog,
     /// The stream port last asked to be let through the server's firewall, and what it came to.

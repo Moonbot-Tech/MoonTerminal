@@ -14,6 +14,10 @@ use zeroize::Zeroizing;
 
 /// Load the app key, or create and seal a new one.
 pub fn load_or_create() -> anyhow::Result<PrivateKey> {
+    static FIRST_USE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = FIRST_USE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = moon_core::config::paths::remote_dir().join("app_key.enc");
     match std::fs::read(&path) {
         Ok(sealed) => {
@@ -29,9 +33,8 @@ pub fn load_or_create() -> anyhow::Result<PrivateKey> {
                 .to_openssh(LineEnding::LF)
                 .context("encode the app key")?;
             let sealed = moon_core::config::crypto::encrypt_standalone(text.as_bytes())?;
-            let tmp = path.with_extension("enc.tmp");
-            std::fs::write(&tmp, sealed).with_context(|| format!("write {}", tmp.display()))?;
-            std::fs::rename(&tmp, &path).with_context(|| format!("replace {}", path.display()))?;
+            moon_core::config::write_file_atomic(&path, &sealed, "app key")
+                .with_context(|| format!("save {}", path.display()))?;
             Ok(key)
         }
         Err(e) => Err(e).with_context(|| format!("read {}", path.display())),

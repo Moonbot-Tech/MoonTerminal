@@ -1058,7 +1058,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     crate::backend::station::pull::tick(b, cx);
                     // Its market-list prices around trades, once per run after that; a pull that
                     // filed some wakes the open trade windows, and only them.
-                    if crate::backend::station::prices_pull::tick() {
+                    if crate::backend::station::prices_pull::tick(b) {
                         b.price_imports.update(cx, |_, cx| cx.notify());
                     }
                     // The strategy version history shared with the station, both ways.

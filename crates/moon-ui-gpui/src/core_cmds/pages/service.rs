@@ -16,11 +16,7 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Page {
         }
         CmdPhase::Done if view.confirm.is_none() && view.service_attempted => {
             page.kind = Kind::Done;
-            let state = facts
-                .info
-                .as_ref()
-                .map(|i| i.active.as_str())
-                .unwrap_or_default();
+            let state = status::service_text(facts);
             page.body.push(Block::State(
                 Tone::Ok,
                 t!("core_cmds.service.done", state = state).to_string(),

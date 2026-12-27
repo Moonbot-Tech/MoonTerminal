@@ -60,7 +60,7 @@ pub(crate) enum NewPhase {
     /// The server's host key is being read; nothing has been sent to it.
     Probing,
     /// The host key is read and waits for the user's confirmation.
-    Review { target: Target, fingerprint: String },
+    Review(moon_remote::setup::HostKey),
     /// Logging in and checking the server.
     Checking,
     /// The server can run the core; waits for "Install".
@@ -112,7 +112,7 @@ impl NewPhase {
     pub(crate) fn ended(&self) -> bool {
         matches!(
             self,
-            Self::Done | Self::Removed | Self::Failed { .. } | Self::Review { .. }
+            Self::Done | Self::Removed | Self::Failed { .. } | Self::Review(_)
         )
     }
 }
@@ -198,7 +198,7 @@ impl NewJob {
     ///
     /// Returns:
     ///     The job. Its commands go nowhere.
-    #[cfg(uidoc)]
+    #[cfg(any(uidoc, test))]
     pub(crate) fn staged(
         phase: NewPhase,
         lines: Vec<String>,
@@ -238,10 +238,7 @@ impl NewJob {
 
 /// What the install's threads report.
 pub(super) enum Event {
-    Probed {
-        target: Target,
-        fingerprint: String,
-    },
+    Probed(moon_remote::setup::HostKey),
     /// A progress line, already in the user's language.
     Line(String),
     /// The server can run the core; these cores run on it already.
@@ -298,7 +295,7 @@ impl Backend {
     pub(crate) fn core_new_start(&mut self, form: NewForm, cx: &mut Context<Self>) {
         if !matches!(
             self.core_new.as_ref().map(|job| &job.phase),
-            Some(NewPhase::Review { .. })
+            Some(NewPhase::Review(_))
         ) {
             return;
         }
@@ -361,13 +358,6 @@ impl Backend {
                 since: Instant::now(),
             };
             self.reconnect_request.push(uid);
-            cx.notify();
-        }
-    }
-
-    /// Reset a replaceable install probe or waiting job before the wizard switches to login-only.
-    pub(crate) fn core_new_prepare_login(&mut self, cx: &mut Context<Self>) {
-        if reset_core_new_for_login(&mut self.core_new) {
             cx.notify();
         }
     }
@@ -470,16 +460,17 @@ impl Backend {
 
     /// Apply one event of the install.
     fn core_new_event(&mut self, event: Event, cx: &mut Context<Self>) {
+        if matches!(&event, Event::Installed { .. } | Event::Failed(_)) {
+            self.core_cmds.refresh_hosts();
+        }
         let Some(job) = self.core_new.as_mut() else {
             return;
         };
         // The app log keeps the install too; none of these lines carries a secret.
         match &event {
-            Event::Probed {
-                target,
-                fingerprint,
-            } => {
-                log::info!(target: CORE_MOVE_TARGET, "core install: {} presents {fingerprint}", target.addr())
+            Event::Probed(key) => {
+                let fingerprint = &key.fingerprint;
+                log::info!(target: CORE_MOVE_TARGET, "core install: {} presents {fingerprint}", key.target.addr())
             }
             Event::Line(line) => log::info!(target: CORE_MOVE_TARGET, "core install: {line}"),
             Event::Checked(check, running) => {
@@ -512,15 +503,7 @@ impl Backend {
             Event::Failed(e) => log::warn!(target: CORE_MOVE_TARGET, "core install: failed: {e}"),
         }
         match event {
-            Event::Probed {
-                target,
-                fingerprint,
-            } => {
-                job.phase = NewPhase::Review {
-                    target,
-                    fingerprint,
-                }
-            }
+            Event::Probed(key) => job.phase = NewPhase::Review(key),
             Event::Line(line) => push_line(&mut job.lines, line),
             Event::Checked(check, running) => {
                 job.running = running;
@@ -910,17 +893,6 @@ fn save_wizard_address(
         row.endpoint_override = address;
     }
     Ok(true)
-}
-
-/// Cancel a probe or non-busy install whose state must not leak into a login-only wizard.
-fn reset_core_new_for_login(job: &mut Option<NewJob>) -> bool {
-    let replace = job
-        .as_ref()
-        .is_some_and(|job| !job.phase.busy() || matches!(job.phase, NewPhase::Probing));
-    if replace {
-        *job = None;
-    }
-    replace
 }
 
 /// Why a provider login failed, in the user's words when the server refused the password.

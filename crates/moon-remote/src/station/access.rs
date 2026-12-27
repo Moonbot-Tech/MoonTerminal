@@ -50,10 +50,9 @@ pub fn change_address(change: &AddressChange) -> anyhow::Result<()> {
         },
         &change.fingerprint,
     )?;
-    let path = Hosts::path();
-    let mut hosts = Hosts::load(&path)?;
-    hosts.change_address(&change.source, &change.target.addr(), &change.fingerprint)?;
-    hosts.save(&path)
+    Hosts::edit(&Hosts::path(), |hosts| {
+        hosts.change_address(&change.source, &change.target.addr(), &change.fingerprint)
+    })
 }
 
 /// Removal facts the UI must distinguish, especially after the remote wipe already succeeded.
@@ -91,7 +90,7 @@ fn require_removal(status: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Stop and disable the station and delete its trading/bot secrets, then forget its local pin.
+/// Stop and disable the station and delete its trading/bot secrets, keeping the confirmed server login.
 /// Older helpers are refused without automatic replacement: the user updates the service first.
 /// A failure retains the host record so the administrator can retry with the same key.
 pub fn remove_station(source: &Host) -> anyhow::Result<()> {
@@ -116,12 +115,8 @@ pub fn remove_station(source: &Host) -> anyhow::Result<()> {
     if script::value(&out.stdout_text(), "removed") != Some("yes") {
         return Err(RemovalError::Unconfirmed.into());
     }
-    let mut hosts = Hosts::load(&path).context(RemovalError::LocalForgetFailed)?;
-    if hosts.get(&source.addr) != Some(source) {
-        return Err(RemovalError::LocalForgetFailed.into());
-    }
-    hosts.forget(&source.addr);
-    hosts.save(&path).context(RemovalError::LocalForgetFailed)
+    Hosts::edit(&path, |hosts| hosts.remove_station(source))
+        .context(RemovalError::LocalForgetFailed)
 }
 
 #[cfg(test)]

@@ -1,12 +1,6 @@
-//! What a move takes from this machine and the old core, gathered before the server is touched,
-//! and the steps that talk to the two cores around the new one's start.
-//!
-//! [`Plan::build`] reads the core's key, takes the settings snapshot (from a ZIP or straight from
-//! the running core), settles the exchange, rebuilds the report database from the replica,
-//! composes the archive and reads the old core's strategy set. Nothing has left the machine then:
-//! the caller confirms the secrets and installs. [`Plan::stop_old`] asks the old core to stop and
-//! reports whether it did; [`Plan::carry_strategies`] writes the strategy set to the new core once
-//! it runs.
+//! A move takes the settings and strategies from the running core. Its
+//! report is rebuilt separately after the stop so a trade can close during
+//! installation without leaving the new core on an older snapshot.
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -61,14 +55,14 @@ pub struct Request {
 
 /// A move ready to install.
 pub struct Plan {
-    /// The terminal uid of the moved core, with [`KeySource::Core`].
-    pub uid: Option<u64>,
     /// The connection packet at the new address — the one the new core starts from.
     pub packet: ConnectionPacket,
     /// [`Plan::packet`] exported, for the install and for whoever keeps it.
     pub packet_text: String,
     /// The settings archive.
     pub archive: MoveArchive,
+    /// The report to rebuild after the source stops, unless explicitly omitted.
+    pub report_uid: Option<u64>,
     /// The old core's strategy set, to write to the new core.
     pub strategies: Option<StrategySet>,
     /// Whether the strategy carry must succeed: the snapshot has no strategy file of its own, or
@@ -78,14 +72,18 @@ pub struct Plan {
     strategies_off: bool,
     /// The old core's key and address, when it is known.
     old: Option<(ConnectionPacket, String, u16)>,
-    /// Whether the old core answered at that address during this move. Only then does silence
-    /// there mean it stopped, rather than a wrong address.
-    old_answered: bool,
+    service: Option<SourceService>,
+    /// Additional evidence of a stale replica, never a substitute for live sync.
+    final_report: Option<report_db::CoreDbSummary>,
 }
 
 impl Plan {
     /// Gather everything the move takes; see the module docs. `say` hears the progress.
-    pub fn build(request: &Request, say: &mut dyn FnMut(MoveStep)) -> anyhow::Result<Plan> {
+    pub fn build(
+        request: &Request,
+        say: &mut dyn FnMut(MoveStep),
+        cancelled: &dyn Fn() -> bool,
+    ) -> anyhow::Result<Plan> {
         let core = matches!(request.key, KeySource::Core(_));
         anyhow::ensure!(
             request.zip.is_some() || core,
@@ -133,7 +131,6 @@ impl Plan {
             }
         };
         let packet = old_packet.with_endpoint(request.public_ip, request.proto_port);
-        let mut old_answered = false;
 
         // The exchange is the user's, else the one the old core reports for itself (a terminal
         // core); without either, `archive::compose` reads it off the strategy files. `asked` is
@@ -156,7 +153,6 @@ impl Plan {
                     };
                     match ask() {
                         Ok(name) => {
-                            old_answered = true;
                             asked = true;
                             name
                         }
@@ -177,34 +173,30 @@ impl Plan {
                 let (packet, host, port) = old.as_ref().ok_or_else(|| {
                     anyhow::anyhow!("the core's key names no address: give its address")
                 })?;
-                let taken =
-                    snapshot::download(config(packet, host, *port)?, CORE_TIMEOUT, &mut |bytes| {
-                        say(MoveStep::SnapshotReceiving { bytes })
-                    })
-                    .with_context(|| format!("take the settings snapshot from {host}:{port}"))?;
+                let taken = snapshot::download(
+                    config(packet, host, *port)?,
+                    CORE_TIMEOUT,
+                    &mut |bytes| say(MoveStep::SnapshotReceiving { bytes }),
+                    cancelled,
+                )
+                .with_context(|| format!("take the settings snapshot from {host}:{port}"))?;
                 say(MoveStep::SnapshotTaken {
                     bytes: taken.bytes.len(),
                     exchange: taken.exchange.clone(),
                 });
-                old_answered = true;
                 (taken.bytes, taken.exchange, true)
             }
         };
         let core_named_none = asked && reported.is_none();
         let exchange = settle_exchange(request.exchange.as_deref(), reported, &settings)?;
-        let db_file = match (uid, request.report_db) {
-            (Some(uid), true) => rebuild_db(uid, say)?,
-            _ => None,
-        };
-        let composed = archive::compose(
-            &settings,
-            exchange.as_deref(),
-            db_file.as_ref().map(|f| f.path.as_path()),
-        );
-        // Both carry secrets — the API keys, the trade history — and nothing below reads them.
+        let archive = archive::compose(&settings, exchange.as_deref())
+            .map_err(|e| with_core_silence(e, core_named_none))?;
         drop(settings);
-        drop(db_file);
-        let archive = composed.map_err(|e| with_core_silence(e, core_named_none))?;
+        let report_uid = uid.filter(|_| request.report_db);
+        anyhow::ensure!(
+            report_uid.is_none() || archive.report_db.is_none(),
+            "the ZIP already carries the report. Remove it or pass --no-report-db to keep that copy"
+        );
         say(MoveStep::Composed {
             exchange: archive.exchange.clone(),
             report_db: archive.report_db.clone(),
@@ -216,7 +208,6 @@ impl Plan {
         let strategies = match uid {
             Some(_) if request.strategy_sync => {
                 let mut set = read_old_strategies(old.as_ref(), carry_required, say)?;
-                old_answered |= set.is_some();
                 // Switched off, the new core holds the strategies but trades none until someone
                 // checks them — a move that wants the new core verified before it trades.
                 if request.strategies_off {
@@ -238,7 +229,7 @@ impl Plan {
             }
         };
         Ok(Plan {
-            uid,
+            report_uid,
             packet_text: packet.export()?,
             packet,
             archive,
@@ -246,7 +237,8 @@ impl Plan {
             carry_required,
             strategies_off: request.strategies_off,
             old,
-            old_answered,
+            service: None,
+            final_report: None,
         })
     }
 
@@ -269,7 +261,6 @@ impl Plan {
                     folders: set.folders.len(),
                 });
                 self.strategies = Some(set);
-                self.old_answered = true;
             }
             Ok(None) => {}
             Err(e) => say(MoveStep::Warning(
@@ -284,32 +275,52 @@ impl Plan {
         self.old.is_some()
     }
 
-    /// Ask the old core to stop and see whether it does: [`StopAnswer::Stopped`] or
-    /// [`StopAnswer::Refused`], never `NotReached` — silence counts as stopped only for a core
-    /// that answered at this address earlier in the move, and is an error otherwise.
-    pub fn stop_old(&mut self, say: &mut dyn FnMut(MoveStep)) -> anyhow::Result<StopAnswer> {
-        let (packet, host, port) = self
-            .old
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("the old core's address is not known"))?;
-        say(MoveStep::StopRequested);
-        let answer = match old_core::request_stop(config(packet, host, *port)?, CORE_TIMEOUT)
-            .with_context(|| format!("stop the old core at {host}:{port}"))?
-        {
-            StopAnswer::NotReached if self.old_answered => StopAnswer::Stopped,
-            StopAnswer::NotReached => anyhow::bail!(
-                "nothing answers at {host}:{port}, where the old core is expected: if the address \
-                 is wrong, the old core may still run elsewhere. Check it; once the old core is \
-                 down, start the new one knowingly"
-            ),
-            answer => answer,
-        };
-        match answer {
-            StopAnswer::Refused { open_deals } => {
-                self.old_answered = true;
-                say(MoveStep::OldRefused { open_deals });
+    /// An earlier snapshot is never evidence that this request reached
+    /// the source. Without contact, defer to a service check or the owner.
+    pub fn stop_old(
+        &mut self,
+        say: &mut dyn FnMut(MoveStep),
+        cancelled: &dyn Fn() -> bool,
+        before_request: &mut dyn FnMut(),
+        local: Option<&moon_core::local_core::LocalCore>,
+    ) -> anyhow::Result<StopAnswer> {
+        let (packet, host, port) = self.old.as_ref().context("unknown source address")?;
+        if local.is_none() && self.service.is_none() {
+            self.service = SourceService::identify(host, *port, packet);
+            if self.service.is_none() {
+                say(MoveStep::Warning(
+                    MoveWarning::CheckStartup,
+                    format!("{host}:{port}"),
+                ));
             }
-            _ => say(MoveStep::OldStopped),
+        }
+        let mut answer = old_core::request_stop(
+            config(packet, host, *port)?,
+            CORE_TIMEOUT,
+            local.is_some() || self.service.is_some(),
+            cancelled,
+            &mut || {
+                before_request();
+                say(MoveStep::StopRequested);
+            },
+        )
+        .with_context(|| format!("stop the old core at {host}:{port}"))?;
+        if answer == StopAnswer::NotReached {
+            anyhow::ensure!(!cancelled(), "move cancelled");
+            if let Some(local) = local {
+                local.wait_stopped_for_move(old_core::GRACE)?;
+                answer = StopAnswer::Stopped;
+            } else if let Some(service) = &self.service {
+                self.final_report =
+                    service.check_stopped(packet, *port, Some(&self.archive.exchange))?;
+                say(MoveStep::AutoStartOff);
+                answer = StopAnswer::Stopped;
+            }
+        }
+        match answer {
+            StopAnswer::Refused { open_deals } => say(MoveStep::OldRefused { open_deals }),
+            StopAnswer::Stopped => say(MoveStep::OldStopped),
+            StopAnswer::NotReached => {}
         }
         Ok(answer)
     }
@@ -323,11 +334,74 @@ impl Plan {
         Ok(old_core::is_silent(config(packet, host, *port)?))
     }
 
-    /// Write the old core's strategy set to the new core, which must run. Fails only when the
-    /// carry is required; otherwise a failure is a warning and the snapshot's file stands in.
-    pub fn carry_strategies(&self, say: &mut dyn FnMut(MoveStep)) -> anyhow::Result<()> {
+    /// Recheck a previously identified source without stopping or disabling it again.
+    /// False means only the owner can establish the state of the old service.
+    pub fn source_still_stopped(&self) -> anyhow::Result<bool> {
+        let (packet, host, port) = self.old.as_ref().context("unknown source address")?;
+        let Some(service) = &self.service else {
+            anyhow::ensure!(
+                !old_core::answers(config(packet, host, *port)?),
+                "the source is answering again at {host}:{port}"
+            );
+            return Ok(false);
+        };
+        service.check_stopped(packet, *port, None)?;
+        Ok(true)
+    }
+
+    /// A disagreement with the stopped source always needs a human check.
+    pub fn report_conflicts(&self, replica: &report_db::CoreDbSummary) -> bool {
+        self.final_report
+            .as_ref()
+            .is_some_and(|source| source != replica)
+    }
+
+    /// Upload a fresh report only while the new installation is still
+    /// untouched. An open row might have closed during a disconnect.
+    pub fn copy_report(
+        &self,
+        conn: &crate::ssh::Conn,
+        privilege: &crate::script::Privilege,
+        dir: &str,
+        say: &mut dyn FnMut(MoveStep),
+        cancelled: &dyn Fn() -> bool,
+    ) -> anyhow::Result<Option<report_db::CoreDbSummary>> {
+        let Some(uid) = self.report_uid else {
+            return Ok(None);
+        };
+        let replica = moon_core::config::paths::reports_db_path_no_create();
+        let Some((file, summary)) = rebuild_db(&replica, uid)? else {
+            say(MoveStep::ReportDbSkipped);
+            return Ok(None);
+        };
+        let mut source = std::fs::File::open(&file.path)?;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let size = std::io::copy(&mut source, &mut gz)?;
+        let command = super::command("report", &[dir, &self.archive.exchange, &size.to_string()]);
+        let bytes = gz.finish()?;
+        anyhow::ensure!(!cancelled(), "move cancelled");
+        let out = privilege.run(conn, &command, &bytes, super::UPLOAD_TIMEOUT)?;
+        anyhow::ensure!(
+            out.stdout_text().lines().any(|line| line == "REPORT_OK"),
+            "the new server did not confirm the report"
+        );
+        say(MoveStep::ReportDb {
+            rows: summary.rows,
+            open_rows: summary.open_rows,
+            epoch: summary.epoch,
+        });
+        Ok(Some(summary))
+    }
+
+    /// True only when the new core confirmed the carried strategies.
+    /// No source set or an optional write failure requires manual verification.
+    pub fn carry_strategies(
+        &self,
+        say: &mut dyn FnMut(MoveStep),
+        cancelled: &dyn Fn() -> bool,
+    ) -> anyhow::Result<bool> {
         let Some(set) = &self.strategies else {
-            return Ok(());
+            return Ok(false);
         };
         let host = self
             .packet
@@ -335,20 +409,20 @@ impl Plan {
             .map(|ip| ip.to_string())
             .ok_or_else(|| anyhow::anyhow!("the new packet names no address"))?;
         let cfg = config(&self.packet, &host, self.packet.port)?;
-        match strategies::write_set(cfg, set, CORE_TIMEOUT) {
+        match strategies::write_set(cfg, set, CORE_TIMEOUT, cancelled) {
             Ok(carried) => {
                 say(MoveStep::StrategiesWritten {
                     written: carried.written,
                     deleted: carried.deleted,
                 });
-                Ok(())
+                Ok(true)
             }
-            Err(e) if !self.carry_required => {
+            Err(e) if !self.carry_required && !cancelled() => {
                 say(MoveStep::Warning(
                     MoveWarning::StrategiesNotConfirmed,
                     format!("{e:#}"),
                 ));
-                Ok(())
+                Ok(false)
             }
             Err(e) => Err(e.context(
                 "the new core's strategies are NOT confirmed as the old core's (they may be \
@@ -456,6 +530,96 @@ fn core_packet(pick: &str) -> anyhow::Result<(u64, ConnectionPacket)> {
     Ok((entry.uid, packet))
 }
 
+/// A saved login and the exact service identified on the source before
+/// shutdown. A successful connection to the destination cannot stand in for it.
+struct SourceService {
+    target: crate::ssh::Target,
+    core: crate::core_cmds::Located,
+}
+
+impl SourceService {
+    fn identify(host: &str, port: u16, packet: &ConnectionPacket) -> Option<Self> {
+        use crate::{core_cmds, hosts::Hosts, ssh::Target};
+        let hosts = Hosts::load(&Hosts::path()).ok()?;
+        let login = hosts.app_login_by_ip(host)?;
+        let (_, ssh_port) = login.addr.rsplit_once(':')?;
+        let target = Target {
+            host: host.to_owned(),
+            port: ssh_port.parse().ok()?,
+        };
+        let (conn, privilege) = core_cmds::open(&target, &core_cmds::Login::Admin).ok()?;
+        let core_cmds::LocateResult::Found(core) =
+            core_cmds::locate(&conn, &privilege, port).ok()?
+        else {
+            return None;
+        };
+        let service = Self { target, core };
+        service.verify(&conn, &privilege, packet, port).ok()?;
+        Some(service)
+    }
+
+    fn verify(
+        &self,
+        conn: &crate::ssh::Conn,
+        privilege: &crate::script::Privilege,
+        packet: &ConnectionPacket,
+        port: u16,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(self.core.has_mb, "the source cannot confirm its port");
+        let key = crate::core_cmds::moonproto_key(conn, privilege, &self.core.dir)?;
+        anyhow::ensure!(
+            ConnectionPacket::parse(&key)
+                .is_some_and(|now| now.port == port && now.same_key(packet)),
+            "the source no longer matches the selected core"
+        );
+        Ok(())
+    }
+
+    fn check_stopped(
+        &self,
+        packet: &ConnectionPacket,
+        port: u16,
+        retire: Option<&str>,
+    ) -> anyhow::Result<Option<report_db::CoreDbSummary>> {
+        let (conn, privilege) =
+            crate::core_cmds::open(&self.target, &crate::core_cmds::Login::Admin)?;
+        self.verify(&conn, &privilege, packet, port)?;
+        let out = privilege.run(
+            &conn,
+            &super::command(
+                if retire.is_some() {
+                    "retire"
+                } else {
+                    "source-status"
+                },
+                &[
+                    &self.core.dir,
+                    &self.core.unit,
+                    &port.to_string(),
+                    retire.unwrap_or_default(),
+                ],
+            ),
+            &[],
+            crate::script::STEP_TIMEOUT,
+        )?;
+        anyhow::ensure!(
+            out.stdout_text().lines().any(|line| line == "RETIRED"),
+            "auto-start not confirmed off"
+        );
+        Ok(source_report(&out.stdout_text()))
+    }
+}
+
+fn source_report(stdout: &str) -> Option<report_db::CoreDbSummary> {
+    let mut fields = crate::script::value(stdout, "SOURCE_REPORT")?.split('|');
+    Some(report_db::CoreDbSummary {
+        epoch: Some(fields.next()?.parse().ok()?).filter(|v| *v != 0),
+        rows: fields.next()?.parse().ok()?,
+        open_rows: fields.next()?.parse().ok()?,
+        high_water: fields.next()?.parse().ok()?,
+    })
+}
+
 /// A rebuilt report database in a temporary file, deleted when dropped.
 struct TempDb {
     path: PathBuf,
@@ -468,30 +632,21 @@ impl Drop for TempDb {
     }
 }
 
-/// Rebuild core `uid`'s report database from the replica of the data root.
-///
-/// `None`, said as [`MoveStep::ReportDbSkipped`], when this terminal holds no report row of the
-/// core — no replica file, or none of its rows: there is nothing to rebuild from, so the move goes
-/// on without a rebuilt file. The history stays in the old core's database on the old machine;
-/// refusing the move would not bring it here.
-fn rebuild_db(uid: u64, say: &mut dyn FnMut(MoveStep)) -> anyhow::Result<Option<TempDb>> {
-    let replica = moon_core::config::paths::reports_db_path_no_create();
-    if !replica.exists() {
-        say(MoveStep::ReportDbSkipped);
+/// Acquire cleanup ownership only after this invocation created a copy.
+fn rebuild_db(
+    replica: &std::path::Path,
+    uid: u64,
+) -> anyhow::Result<Option<(TempDb, report_db::CoreDbSummary)>> {
+    if !replica.try_exists()? {
         return Ok(None);
     }
-    let path = std::env::temp_dir().join(format!("moon-core-move-{}-{uid}.db", std::process::id()));
-    let file = TempDb { path };
-    let Some(summary) = report_db::build(&replica, uid, &file.path)? else {
-        say(MoveStep::ReportDbSkipped);
-        return Ok(None);
-    };
-    say(MoveStep::ReportDb {
-        rows: summary.rows,
-        open_rows: summary.open_rows,
-        epoch: summary.epoch,
-    });
-    Ok(Some(file))
+    let mut bytes = [0; 8];
+    getrandom::getrandom(&mut bytes)?;
+    let path = std::env::temp_dir().join(format!(
+        "moon-core-move-{uid}-{:016x}.db",
+        u64::from_le_bytes(bytes)
+    ));
+    Ok(report_db::build(replica, uid, &path)?.map(|summary| (TempDb { path }, summary)))
 }
 
 /// The exchange the archive is filed under: the user's `chosen` as given, else the old core's

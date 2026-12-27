@@ -173,6 +173,11 @@ pub(crate) fn port_line(
         StreamPortState::Failed(error) => (
             Tone::Bad,
             match error {
+                CmdError::LoginRefused => t!("station.error.login_refused"),
+                CmdError::HostKeyChanged | CmdError::StationKeyChanged => {
+                    t!("station.error.host_key_changed")
+                }
+                CmdError::PortNotSaved(port) => t!("core_cmds.error.port_not_saved", port = port),
                 CmdError::Ssh(_) | CmdError::Timeout => t!("core_cmds.error.ssh"),
                 CmdError::NoCore { port } => t!("core_cmds.error.no_core", port = port),
                 CmdError::Refused(reason) => t!("core_cmds.error.failed", reason = reason),

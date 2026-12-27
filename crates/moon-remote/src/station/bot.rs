@@ -2,6 +2,8 @@
 //! station's bot is doing — from the station's control API (`super::api`), with whether the
 //! station holds a token from the helper's `status`.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::error::StationError;
@@ -10,16 +12,30 @@ use anyhow::Context;
 use moon_core::config::Secret;
 use moon_core::station_api::{Access, Answer, BotStatus, Request, Status, TapeWindow};
 use moon_core::telegram::TelegramStatus;
+use moon_core::telegram::notify::{ChatNotify, NotifyFile};
 
 use super::{BotChange, admin_conn, api, current_helper_status, edit_config, with_telegram};
 use crate::script::{self, STEP_TIMEOUT};
 use crate::ssh::Target;
+
+/// Actual saved rows, including each chat's report view and delivery ledger.
+pub type ChatRules = BTreeMap<i64, ChatNotify>;
+
+/// Only a handover carries these rows. The regular Access API stays small.
+#[derive(serde::Serialize)]
+struct Pairing<'a> {
+    #[serde(flatten)]
+    access: &'a Access,
+    notification_chats: &'a ChatRules,
+}
 
 /// A recovered bot; credentials never appear in progress or error text.
 #[derive(Clone)]
 pub struct ReturnedBot {
     pub token: Secret,
     pub access: Access,
+    /// Present only after the stopped read. Shared with the retained removal retry.
+    pub notifications: Option<Arc<ChatRules>>,
 }
 
 /// Typed, secret-free read-back failures for localized UI feedback.
@@ -50,7 +66,9 @@ pub fn read_bot(target: &Target) -> anyhow::Result<ReturnedBot> {
         .run(&script::helper("status", &[]), &[], STEP_TIMEOUT)
         .map_err(|_| BotReturnError::ReadFailed)?;
     anyhow::ensure!(status.ok(), BotReturnError::ReadFailed);
-    if script::value(&status.stdout_text(), "bot_return") != Some("yes") {
+    if script::value(&status.stdout_text(), "bot_return") != Some("yes")
+        || script::value(&status.stdout_text(), "bot_notifications") != Some("yes")
+    {
         return Err(BotReturnError::OldHelper.into());
     }
     let out = conn
@@ -65,7 +83,58 @@ pub fn read_bot(target: &Target) -> anyhow::Result<ReturnedBot> {
         serde_json::from_slice(&out.stdout).map_err(|_| BotReturnError::ReadFailed)?;
     access.adopt_legacy_owner();
     access.check().map_err(|_| BotReturnError::ReadFailed)?;
-    Ok(ReturnedBot { token, access })
+    Ok(ReturnedBot {
+        token,
+        access,
+        notifications: None,
+    })
+}
+
+/// The authoritative snapshot after shutdown. A queued card can already be in the
+/// ledger, so its owner must finish sending it before either side changes hands.
+fn stopped_notifications(conn: &super::AdminConn, mode: &str) -> anyhow::Result<Vec<u8>> {
+    let out = conn.run(&script::helper("get-pairing", &[mode]), &[], STEP_TIMEOUT)?;
+    anyhow::ensure!(out.ok(), BotReturnError::ReadFailed);
+    anyhow::ensure!(
+        out.stdout != b"notifications=pending\n",
+        StationError::NotifyPending
+    );
+    Ok(out.stdout)
+}
+
+fn check_queue(conn: &super::AdminConn) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        stopped_notifications(conn, "queue")? == b"notifications=clear\n",
+        BotReturnError::ReadFailed
+    );
+    Ok(())
+}
+
+fn stopped_pairing(conn: &super::AdminConn) -> anyhow::Result<(Access, ChatRules)> {
+    let bytes = stopped_notifications(conn, "notifications")?;
+    let (mut access, mut file): (Access, NotifyFile) =
+        serde_json::from_slice(&bytes).map_err(|_| BotReturnError::ReadFailed)?;
+    access.adopt_legacy_owner();
+    access.check().map_err(|_| BotReturnError::ReadFailed)?;
+    anyhow::ensure!(file.outbox.is_empty(), StationError::NotifyPending);
+    file.chats
+        .retain(|chat, _| access.authorized_chat_ids.contains(chat));
+    Ok((access, file.chats))
+}
+
+/// A failed return or rollback must leave the sender able to finish its own queue.
+fn stop_for_removal(
+    conn: &super::AdminConn,
+    accept: impl FnOnce() -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let status = current_helper_status(conn)?;
+    super::require_capability(&status, "bot_notifications")?;
+    script::checked(conn.run(&script::helper("stop", &[]), &[], STEP_TIMEOUT)?)?;
+    let result = accept();
+    if result.is_err() && script::value(&status, "active") == Some("active") {
+        script::checked(conn.run(&script::helper("start", &[]), &[], STEP_TIMEOUT)?)?;
+    }
+    result
 }
 
 /// Protect SSH buffers before inspecting them and never include their contents in errors.
@@ -118,28 +187,16 @@ pub fn return_bot(
         |returned, remember| {
             // Prevent the live station from rewriting pairing after it has been deleted.
             let conn = admin_conn(target)?;
-            script::checked(conn.run(&script::helper("stop", &[]), &[], STEP_TIMEOUT)?)?;
-            if let Some(returned) = returned {
-                // A chat may have paired between the first read and stop. Read the final saved
-                // Access before deleting it; on a partial-removal retry retain our copy if gone.
-                let status = script::checked(conn.run(
-                    &script::helper("status", &[]),
-                    &[],
-                    STEP_TIMEOUT,
-                )?)?;
-                if script::value(&status.stdout_text(), "pairing") == Some("yes") {
-                    let out = conn
-                        .run(&script::helper("get-pairing", &[]), &[], STEP_TIMEOUT)
-                        .map_err(|_| BotReturnError::ReadFailed)?;
-                    anyhow::ensure!(out.ok(), BotReturnError::ReadFailed);
-                    let mut access: Access = serde_json::from_slice(&out.stdout)
-                        .map_err(|_| BotReturnError::ReadFailed)?;
-                    access.adopt_legacy_owner();
-                    access.check().map_err(|_| BotReturnError::ReadFailed)?;
-                    returned.access = access;
-                    remember(returned.clone())?;
-                }
-            }
+            stop_for_removal(&conn, || {
+                // A retry with the token already gone keeps the last complete snapshot.
+                let Some(bot) = returned.as_mut().filter(|r| r.notifications.is_none()) else {
+                    return check_queue(&conn);
+                };
+                let (access, rows) = stopped_pairing(&conn)?;
+                bot.access = access;
+                bot.notifications = Some(Arc::new(rows));
+                remember(bot.clone())
+            })?;
             super::push_telegram(target, None, &BotChange::default(), true, say)
         },
     )
@@ -152,7 +209,15 @@ fn current_or_recovered(
     has_token: bool,
     read: impl FnOnce() -> anyhow::Result<ReturnedBot>,
 ) -> anyhow::Result<ReturnedBot> {
-    if has_token { read() } else { Ok(recovered) }
+    if has_token {
+        read()
+    } else {
+        anyhow::ensure!(
+            recovered.notifications.is_some(),
+            BotReturnError::ReadFailed
+        );
+        Ok(recovered)
+    }
 }
 
 /// The ordering contract shared by production SSH execution and fixture tests.
@@ -311,7 +376,7 @@ pub fn set_token(
     }
     // Restarts the station: the new token and the empty pairing take effect together.
     super::push_telegram(target, Some(token), change, false, say)?;
-    wait_polling(target, false, say)
+    wait_bot(target, say)
 }
 
 /// Move the terminal's bot to the station: its token, its paired chats with their access, and
@@ -328,6 +393,7 @@ pub fn set_token(
 ///     target: The station's server.
 ///     token: The bot token.
 ///     pairing: The chats the terminal's bot had paired; empty when it had none.
+///     notifications: Only those chats with rows in the stopped owner's store.
 ///     change: `[telegram]` for the station: Mini App, zone, language.
 ///     say: One line per step.
 ///
@@ -337,6 +403,7 @@ pub fn transfer_bot(
     target: &Target,
     token: &Secret,
     pairing: &Access,
+    notifications: &ChatRules,
     change: &BotChange,
     say: &mut dyn FnMut(Progress),
 ) -> anyhow::Result<BotState> {
@@ -346,6 +413,8 @@ pub fn transfer_bot(
         Ok(script::checked(conn.run(&command, stdin, STEP_TIMEOUT)?)?.stdout_text())
     };
     let status = current_helper_status(&conn)?;
+    super::require_capability(&status, "bot_settings_merge")?;
+    super::require_capability(&status, "bot_notifications")?;
     anyhow::ensure!(
         script::value(&status, "config") == Some("yes"),
         StationError::ConfigMissing
@@ -353,15 +422,20 @@ pub fn transfer_bot(
     let change = &super::peer_bot_change(change, &status, say);
     // A bot already there has its own chats; handing another over would drop them.
     anyhow::ensure!(
-        script::value(&status, "token") != Some("yes"),
+        script::value(&status, "token") == Some("no"),
         StationError::BotAlreadyPresent
     );
     let current =
         run(script::helper("get-config", &[]), &[]).context("read the server's station.toml")?;
     // Checked before anything is written; written below over whatever the file holds by then.
     with_telegram(&current, change, false)?;
-    let pairing_json = serde_json::to_vec(pairing).context("encode telegram.json")?;
+    let pairing_json = serde_json::to_vec(&Pairing {
+        access: pairing,
+        notification_chats: notifications,
+    })
+    .context("encode telegram.json")?;
 
+    let mut start_attempted = false;
     let handed = (|| -> anyhow::Result<BotState> {
         run(script::helper("put-token", &[]), token.expose().as_bytes())
             .context("token credential")?;
@@ -371,6 +445,11 @@ pub fn transfer_bot(
         ));
         // Stops the station and merges bot fields there before writing its owned pairing file.
         run(script::helper("put-pairing", &[]), &pairing_json).context("telegram.json")?;
+        let (installed, rows) = stopped_pairing(&conn)?;
+        anyhow::ensure!(
+            pairing.same_chats(&installed) && &rows == notifications,
+            "station pairing or notification rules differ after transfer"
+        );
         say(Progress::step(
             Step::ChatsTransferred,
             format!(
@@ -382,12 +461,21 @@ pub fn transfer_bot(
             let now = now.ok_or_else(|| anyhow::anyhow!("the station has no station.toml"))?;
             with_telegram(now, change, false).map(Some)
         })?;
+        start_attempted = true;
         run(script::helper("start", &[]), &[])?;
         say(Progress::step(
             Step::BotStarted,
             "station started with the bot",
         ));
-        wait_polling(target, !pairing.authorized_chat_ids.is_empty(), say)
+        wait_until(target, say, |state| {
+            state.polling()
+                && (pairing.authorized_chat_ids.is_empty() || state.paired())
+                && (notifications.is_empty()
+                    || state
+                        .access
+                        .as_ref()
+                        .is_some_and(|access| access.notify.is_some()))
+        })
     })();
     let Err(e) = handed else {
         return handed;
@@ -396,7 +484,7 @@ pub fn transfer_bot(
         Step::UndoHandover,
         "hand-over failed: taking the bot off the station",
     ));
-    match take_bot_off(target, &current) {
+    match take_bot_off(target, &current, start_attempted) {
         Ok(()) => {
             say(Progress::step(
                 Step::BotRemoved,
@@ -415,7 +503,7 @@ pub fn transfer_bot(
 /// Wait until the station's bot polls again after its transport restarted (a change of the
 /// chats' permissions): paired or offering a code, either will do.
 pub fn wait_bot(target: &Target, say: &mut dyn FnMut(Progress)) -> anyhow::Result<BotState> {
-    wait_polling(target, false, say)
+    wait_until(target, say, BotState::polling)
 }
 
 /// Wait until the station, restarted with its Mini App switched `on` or off, polls again and its
@@ -450,20 +538,6 @@ impl std::fmt::Display for StationMayStillPoll {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("the station may still poll the bot token")
     }
-}
-
-/// Wait until the station's bot polls: `Paired` when chats came with it, `Unpaired` (a pairing
-/// code offered) when none did. Each look is a fresh connection, and a failed look is only one
-/// look: a dropped connection must not end a hand-over the station has already taken.
-fn wait_polling(
-    target: &Target,
-    with_chats: bool,
-    say: &mut dyn FnMut(Progress),
-) -> anyhow::Result<BotState> {
-    wait_until(target, say, |state| match with_chats {
-        true => state.paired(),
-        false => state.polling(),
-    })
 }
 
 /// Ask the station every few seconds until `done` holds, for up to [`PAIRED_WITHIN`]; a station
@@ -530,11 +604,14 @@ fn look(target: &Target) -> anyhow::Result<BotState> {
     bot_state(target)
 }
 
-/// Undo a hand-over on a fresh connection, every step tried whatever the others did: `[telegram]`
+/// Once the station's queue is settled, undo a hand-over on a fresh connection: `[telegram]`
 /// as it was (the rest of the file as it is now), no token, no chats, and the station running
 /// again.
-fn take_bot_off(target: &Target, config_before: &str) -> anyhow::Result<()> {
+fn take_bot_off(target: &Target, config_before: &str, start_attempted: bool) -> anyhow::Result<()> {
     let conn = admin_conn(target)?;
+    if start_attempted {
+        stop_for_removal(&conn, || check_queue(&conn))?;
+    }
     let run = |command: String, stdin: &[u8]| -> anyhow::Result<()> {
         script::checked(conn.run(&command, stdin, STEP_TIMEOUT)?)?;
         Ok(())

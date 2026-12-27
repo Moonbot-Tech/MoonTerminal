@@ -590,7 +590,8 @@ impl Render for ReportPanel {
             .recovery_notice
             .filter(|notice| match notice {
                 db::report_recovery::RecoveryNotice::CheckRunning => true,
-                db::report_recovery::RecoveryNotice::CheckIncomplete { .. } => true,
+                db::report_recovery::RecoveryNotice::RecordingStopped { .. }
+                | db::report_recovery::RecoveryNotice::CheckIncomplete { .. } => true,
                 db::report_recovery::RecoveryNotice::FreshReplicaFailed => true,
                 // A failed read already carries the same text through its access-denied note.
                 // `Failed` reaches readable history when a set-aside could not be withdrawn: the

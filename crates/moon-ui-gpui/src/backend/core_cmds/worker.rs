@@ -241,7 +241,6 @@ impl Runner for SshRunner {
         port: u16,
     ) -> anyhow::Result<(Zeroizing<String>, Option<String>)> {
         core_cmds::set_moonproto_address(&self.conn, &self.privilege, dir, host, port)
-            .map(|changed| (changed.key, changed.retarget.err()))
     }
 
     fn moonproto_key(&self, dir: &str) -> anyhow::Result<Zeroizing<String>> {
@@ -330,11 +329,11 @@ fn serve(
                 Ok(opened) => runner = Some(opened),
                 Err(error) => {
                     located = None;
+                    log::warn!("core-cmds {uid} {cmd:?}: login failed: {error:#}");
                     send(Event::Phase(cmd, CmdPhase::Failed(ssh_failure(error))));
                     if let Some(date) = pulled_day(&request) {
                         send(Event::LogDayFailed { date });
                     }
-                    log::info!("core-cmds {uid} {cmd:?}: failed");
                     continue;
                 }
             }
@@ -793,6 +792,12 @@ fn invalid_args(cmd: Cmd, emit: &mut dyn FnMut(Event)) -> bool {
 /// A day's log that arrived unusable is a refusal too: the connection carried it fine, and
 /// reopening the session — what an SSH error makes the worker do — would fetch the same thing.
 fn ssh_failure(error: anyhow::Error) -> CmdError {
+    use moon_remote::ssh::OpenError;
+    match error.downcast_ref::<OpenError>() {
+        Some(OpenError::Refused { .. }) => return CmdError::LoginRefused,
+        Some(OpenError::HostKeyChanged { .. }) => return CmdError::HostKeyChanged,
+        _ => {}
+    }
     if error.is::<ServiceFailed>()
         || error.is::<core_new::CoreRefusal>()
         || error.is::<LogDayUnusable>()

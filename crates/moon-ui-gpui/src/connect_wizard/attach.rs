@@ -23,15 +23,15 @@ pub(super) struct Instances {
 
 impl ConnectWizardView {
     /// Use the existing SSH form and host-key check, then offer only running services.
-    pub(super) fn attach_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Screen {
+    pub(super) fn attach_screen(&mut self, cx: &mut Context<Self>) -> Screen {
         if self.by_key.uid.is_some() {
             return self.by_key_screen(cx);
         }
-        if self.login.running {
-            return self.login_screen(window, cx);
+        if self.login.task.is_some() {
+            return self.login_screen(cx);
         }
         let Some(instances) = &self.attach else {
-            return self.login_screen(window, cx);
+            return self.login_screen(cx);
         };
         let mut screen = Screen::new(t!("connect_wizard.attach.pick")).left(self.back_button(cx));
         let dirs = instances.dirs.clone();
@@ -56,58 +56,32 @@ impl ConnectWizardView {
     pub(super) fn discover_instances(
         &mut self,
         target: Target,
+        first: moon_remote::setup::FirstAccess,
         pin: String,
         cx: &mut Context<Self>,
     ) {
-        if self.login.running {
-            return;
-        }
-        let (target, first) = match self.server.login_credentials(target, cx) {
-            Ok(login) => login,
-            Err(error) => {
-                self.error = Some(error);
-                cx.notify();
-                return;
-            }
-        };
-        self.login.running = true;
-        self.error = None;
-        let generation = self.login.generation;
-        cx.notify();
-        cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_spawn(async move {
-                    let (conn, privilege) =
-                        moon_remote::setup::provider_login(&target, &first, &pin)
-                            .map_err(|err| super::login::login_failure(&err, &first))?;
-                    let dirs = moon_remote::core_cmds::running_instances(&conn, &privilege)
-                        .map_err(|err| err.to_string())?;
-                    Ok::<_, String>(Instances {
-                        conn,
-                        privilege,
-                        host: target.host,
-                        dirs,
-                    })
+        self.run_login(
+            cx,
+            move || {
+                let (conn, privilege) = moon_remote::setup::provider_login(&target, &first, &pin)
+                    .map_err(|err| super::login::login_failure(&err, &first))?;
+                let dirs = moon_remote::core_cmds::running_instances(&conn, &privilege)
+                    .map_err(|err| err.to_string())?;
+                Ok::<_, String>(Instances {
+                    conn,
+                    privilege,
+                    host: target.host,
+                    dirs,
                 })
-                .await;
-            let _ = view.update_in(cx, |this, window, cx| {
-                if !this.login.completion_current(generation) {
-                    return;
+            },
+            |this, result, window, cx| match result {
+                Ok(instances) => {
+                    this.server.forget_secrets(window, cx);
+                    this.attach = Some(instances);
                 }
-                this.login.running = false;
-                match result {
-                    Ok(instances) => {
-                        this.server.forget_secrets(window, cx);
-                        this.attach = Some(instances);
-                        this.backend
-                            .update(cx, |b, cx| b.core_new_prepare_login(cx));
-                    }
-                    Err(error) => this.error = Some(error),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+                Err(error) => this.error = Some(error),
+            },
+        );
     }
 
     /// Read only the chosen core's connection package; never change its port, key or settings.
@@ -115,44 +89,29 @@ impl ConnectWizardView {
         let Some(server) = self.attach.take() else {
             return;
         };
-        let generation = self.login.generation;
-        self.login.running = true;
-        self.error = None;
-        cx.notify();
-        cx.spawn(async move |view, cx| {
-            let (server, result) = cx
-                .background_spawn(async move {
-                    let result = moon_remote::core_cmds::moonproto_key(
-                        &server.conn,
-                        &server.privilege,
-                        &server.dirs[index],
-                    );
-                    (server, result)
-                })
-                .await;
-            let _ = view.update_in(cx, |this, window, cx| {
-                if !this.login.completion_current(generation) {
-                    return;
-                }
-                this.login.running = false;
+        self.run_login(
+            cx,
+            move || {
+                let result = moon_remote::core_cmds::moonproto_key(
+                    &server.conn,
+                    &server.privilege,
+                    &server.dirs[index],
+                );
+                (server, result)
+            },
+            move |this, (server, result), window, cx| {
                 match result {
                     Ok(key) => {
                         let name = server.dirs[index].rsplit('/').next().unwrap_or_default();
                         this.connect_key(&key, name, &server.host, window, cx);
                         if this.by_key.uid.is_some() {
-                            this.attach = None;
-                        } else {
-                            this.attach = Some(server);
+                            return;
                         }
                     }
-                    Err(error) => {
-                        this.error = Some(error.to_string());
-                        this.attach = Some(server);
-                    }
+                    Err(error) => this.error = Some(error.to_string()),
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                this.attach = Some(server);
+            },
+        );
     }
 }

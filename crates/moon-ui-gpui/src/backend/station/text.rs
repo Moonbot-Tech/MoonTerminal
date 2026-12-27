@@ -81,6 +81,9 @@ fn station_error(kind: &StationError) -> String {
         StationError::PasswordOneLine => t!("station.error.PasswordOneLine").to_string(),
         StationError::NoCorePicked => t!("station.error.NoCorePicked").to_string(),
         StationError::HelperTooOld => t!("station.error.HelperTooOld").to_string(),
+        StationError::MissingCapability(key) => {
+            t!("station.error.MissingCapability", key = key).to_string()
+        }
         StationError::ServiceTooOld => t!("station.error.ServiceTooOld").to_string(),
         StationError::TerminalTooOld => t!("station.error.TerminalTooOld").to_string(),
         StationError::Timeout => t!("station.error.Timeout").to_string(),
@@ -98,6 +101,8 @@ fn station_error(kind: &StationError) -> String {
         StationError::ConfigMissing => t!("station.error.ConfigMissing").to_string(),
         StationError::BotAlreadyPresent => t!("station.error.BotAlreadyPresent").to_string(),
         StationError::BotStopped => t!("station.error.BotStopped").to_string(),
+        StationError::NotifyPending => t!("station.error.NotifyPending").to_string(),
+        StationError::NotifyScope(chat) => t!("station.error.NotifyScope", chat = chat).to_string(),
         StationError::BotNotReady => t!("station.error.BotNotReady").to_string(),
         StationError::HostKeyUnconfirmed => t!("station.error.HostKeyUnconfirmed").to_string(),
         StationError::NoAptGet => t!("station.error.NoAptGet").to_string(),
@@ -136,8 +141,8 @@ pub(crate) fn progress(event: Progress) -> Option<String> {
                     Step::Service => t!("station.progress.Service"),
                     Step::Harden => t!("station.progress.Harden"),
                     Step::Firewall => t!("station.progress.Firewall"),
-                    Step::FirewallWillClose => {
-                        t!("station.progress.FirewallWillClose", ports = diagnostic)
+                    Step::FirewallKept => {
+                        t!("station.progress.FirewallKept", ports = diagnostic)
                     }
                     Step::FirewallPortsUnknown => t!("station.progress.FirewallPortsUnknown"),
                     Step::AptWaited => t!("station.progress.AptWaited", secs = diagnostic),

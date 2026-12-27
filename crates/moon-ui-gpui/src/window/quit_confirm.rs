@@ -137,9 +137,24 @@ fn closes_last_main_window<T: PartialEq>(
 ///     backend: Shared state holding the saved config and the main-window registry.
 ///     cx: Application context the policy is registered with.
 pub(crate) fn install(window: &mut Window, backend: Entity<Backend>, cx: &App) {
+    let approved = std::rc::Rc::new(std::cell::Cell::new(false));
     window.on_window_should_close(cx, move |window, app| {
         let closing = window.window_handle().window_id();
         let b = backend.read(app);
+        // A core may stop while a close confirmation is open. The tray
+        // decision only holds when the original close resumes.
+        if !approved.replace(false)
+            && !b.quitting
+            && b.core_moves.in_progress()
+            && closes_last_main_window(b.group_windows.values().map(|h| h.window_id()), closing)
+        {
+            let approved = approved.clone();
+            warn_move(window, app, move |window, cx| {
+                approved.set(true);
+                window.request_close(cx);
+            });
+            return false;
+        }
         let last =
             closes_last_main_window(b.group_windows.values().map(|h| h.window_id()), closing);
         let tray = last && !b.quitting && crate::window::tray::takes_over(&backend, app);
@@ -211,6 +226,39 @@ fn ask(window: &mut Window, app: &mut App, backend: Entity<Backend>) {
                             .render(),
                     ),
             )
+    });
+}
+
+/// Closing the wizard alone is harmless. Exiting the process abandons its worker.
+pub(crate) fn warn_move(
+    window: &mut Window,
+    app: &mut App,
+    after: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    window.activate_window();
+    crate::settings::confirm_danger(
+        window,
+        app,
+        t!("connect_wizard.move.running_title").to_string(),
+        t!("core_move.interrupt").to_string(),
+        t!("core_move.confirm").to_string(),
+        std::rc::Rc::new(after),
+    );
+}
+
+/// A tray action may come from a terminal with no visible group.
+pub(crate) fn warn_from_tray(
+    backend: &Entity<Backend>,
+    app: &mut App,
+    after: impl Fn(&Entity<Backend>, &mut App) + 'static,
+) {
+    crate::window::tray::show(backend, app);
+    let Some(main) = backend.read(app).group_windows.values().next().copied() else {
+        return;
+    };
+    let backend = backend.clone();
+    let _ = AnyWindowHandle::from(main).update(app, move |_, window, app| {
+        warn_move(window, app, move |_, app| after(&backend, app))
     });
 }
 

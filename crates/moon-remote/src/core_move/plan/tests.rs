@@ -9,7 +9,7 @@ use crate::core_new::DEMO_SETTINGS;
 #[test]
 fn a_core_that_names_no_exchange_is_said_and_nothing_is_asked() {
     assert_eq!(settle_exchange(None, None, DEMO_SETTINGS).unwrap(), None);
-    let composed = archive::compose(DEMO_SETTINGS, None, None).err().unwrap();
+    let composed = archive::compose(DEMO_SETTINGS, None).err().unwrap();
     let error = with_core_silence(composed, true);
     let text = format!("{error:#}");
     assert!(
@@ -28,7 +28,7 @@ fn a_core_that_names_no_exchange_is_said_and_nothing_is_asked() {
 /// exchange: a ZIP move that never asked it, or any other refusal, reads as it did.
 #[test]
 fn the_silence_is_said_only_for_an_asked_core_and_an_unsettled_exchange() {
-    let composed = archive::compose(DEMO_SETTINGS, None, None).err().unwrap();
+    let composed = archive::compose(DEMO_SETTINGS, None).err().unwrap();
     let unasked = format!("{:#}", with_core_silence(composed, false));
     assert!(
         unasked.starts_with("the settings snapshot holds"),
@@ -65,4 +65,16 @@ fn a_reported_exchange_is_checked_against_the_strategy_files() {
         settle_exchange(Some("Bybit"), Some("Binance".into()), DEMO_SETTINGS).unwrap(),
         Some("Bybit".to_owned())
     );
+}
+
+#[test]
+fn source_summary_can_veto_a_missed_trade_or_a_missed_close() {
+    let before = source_report("SOURCE_REPORT=10|82|1|82").unwrap();
+    let closed = source_report("SOURCE_REPORT=10|82|0|82").unwrap();
+    let latest = source_report("RETIRED\nSOURCE_REPORT=10|83|0|83").unwrap();
+    assert_ne!(before, closed);
+    assert_ne!(closed, latest);
+    assert_eq!(latest.epoch, Some(10));
+    assert_eq!(latest.high_water, 83);
+    assert!(source_report("RETIRED").is_none());
 }

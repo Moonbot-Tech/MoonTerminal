@@ -20,6 +20,36 @@ fn window_target() -> Target {
     }
 }
 
+#[test]
+fn a_quiet_read_reserves_the_first_button_until_it_starts() {
+    use super::Kind;
+
+    let mut station = StationJobs::default();
+    let target = window_target();
+    station.begin_job(
+        Kind::Quiet,
+        &job::Job::Status {
+            target: target.clone(),
+        },
+    );
+    assert!(!station.busy());
+    assert!(station.queue_user(job::Job::Update {
+        target: target.clone()
+    }));
+    assert!(station.busy());
+    assert!(!station.queue_user(job::Job::Logs { target }));
+    assert_eq!(
+        station.running_label,
+        Some(job::JobButton::Key("telegram.server.update"))
+    );
+    station.running = false;
+    assert!(matches!(
+        station.waiting.take(),
+        Some(job::Job::Update { .. })
+    ));
+    assert!(!station.busy());
+}
+
 /// Build the real tape job used by the production admission helper.
 fn window_job(tape: TapeWindow) -> job::Job {
     job::Job::Tape {
@@ -103,7 +133,7 @@ fn barrier_b6_zone_and_window_failures_stop_alternating() {
 #[test]
 fn unsupported_station_disarms_reconnect_after_a_failed_read() {
     let mut jobs = StationJobs {
-        known: true,
+        known: Some(window_target()),
         ..StationJobs::default()
     };
     jobs.apply_quiet(window_failed());
@@ -209,28 +239,25 @@ fn shared_window_reconciles_once_and_retries_only_after_unrelated_work() {
 fn shared_window_reconnect_obeys_deadlines_backoff_and_reconciliation() {
     use super::Kind;
     let mut jobs = StationJobs {
-        known: true,
+        known: Some(window_target()),
         ..StationJobs::default()
     };
-    let (read, kind) = jobs.prefetch_read(Some(window_target())).unwrap();
+    let (read, kind) = jobs.prefetch_read().unwrap();
     jobs.begin_job(kind, &read);
     jobs.running = false;
     jobs.apply_quiet(window_failed());
     let first = jobs.reconnect_at.unwrap();
     assert_eq!(jobs.reconnect_delay_ms, 60_000);
-    assert!(
-        jobs.reconnect_read(first - 1, Some(window_target()))
-            .is_none()
-    );
-    let (read, kind) = jobs.reconnect_read(first, Some(window_target())).unwrap();
+    assert!(jobs.reconnect_read(first - 1).is_none());
+    let (read, kind) = jobs.reconnect_read(first).unwrap();
     assert!(kind == Kind::Quiet);
-    assert!(jobs.reconnect_read(first, Some(window_target())).is_none());
+    assert!(jobs.reconnect_read(first).is_none());
     jobs.begin_job(kind, &read);
     jobs.running = false;
     jobs.apply_quiet(window_failed());
     assert_eq!(jobs.reconnect_delay_ms, 120_000);
     let second = jobs.reconnect_at.unwrap();
-    let (read, kind) = jobs.reconnect_read(second, Some(window_target())).unwrap();
+    let (read, kind) = jobs.reconnect_read(second).unwrap();
     jobs.begin_job(kind, &read);
     let tape = TapeWindow {
         margin_s: 600,
@@ -241,10 +268,7 @@ fn shared_window_reconnect_obeys_deadlines_backoff_and_reconciliation() {
     assert_eq!(jobs.window_step(tape).push, None);
     assert!(jobs.window_reconciled);
     assert_eq!(jobs.reconnect_at, None);
-    assert!(
-        jobs.reconnect_read(i64::MAX, Some(window_target()))
-            .is_none()
-    );
+    assert!(jobs.reconnect_read(i64::MAX).is_none());
     jobs.clear_known(Ok("synthetic forgotten".into()));
     assert!(!jobs.window_reconciled);
     assert_eq!(jobs.window_attempt, None);
@@ -252,7 +276,7 @@ fn shared_window_reconnect_obeys_deadlines_backoff_and_reconciliation() {
     assert_eq!(jobs.reconnect_delay_ms, 0);
 
     let mut unsupported = StationJobs {
-        known: true,
+        known: Some(window_target()),
         ..StationJobs::default()
     };
     for _ in 0..8 {
@@ -277,6 +301,7 @@ fn shared_window_success_verifies_and_bounds_stale_report_retries() {
     };
     for acknowledged in [true, false] {
         let mut jobs = StationJobs {
+            known: Some(window_target()),
             window_reconciled: true,
             ..StationJobs::default()
         };
@@ -291,7 +316,7 @@ fn shared_window_success_verifies_and_bounds_stale_report_retries() {
             jobs.begin_job(Kind::Window, &window_job(tape));
             jobs.apply_window(window_ok());
             assert!(jobs.pending_refresh);
-            let (read, kind) = jobs.bot_read(Some(window_target())).unwrap();
+            let (read, kind) = jobs.bot_read().unwrap();
             sequence.push("Quiet");
             jobs.begin_job(kind, &read);
             jobs.apply_quiet(window_answer(Some(if acknowledged { local } else { old })));
@@ -303,10 +328,8 @@ fn shared_window_success_verifies_and_bounds_stale_report_retries() {
         assert_eq!(jobs.outcome, Some(Ok("synthetic user outcome".into())));
         assert!(!jobs.pending_refresh);
         assert_eq!(jobs.window_step(local).push, None);
-        if acknowledged {
-            assert_eq!(sequence, ["Window", "Quiet"]);
-        } else {
-            assert_eq!(sequence, ["Window", "Quiet", "Window", "Quiet"]);
+        assert_eq!(sequence, ["Window", "Quiet"]);
+        if !acknowledged {
             jobs.begin_job(
                 Kind::Zone,
                 &job::Job::Zone {
@@ -314,7 +337,7 @@ fn shared_window_success_verifies_and_bounds_stale_report_retries() {
                     zone: "UTC".into(),
                 },
             );
-            jobs.finish_job();
+            jobs.running = false;
             assert_eq!(jobs.window_step(local).push, None);
             jobs.begin_job(
                 Kind::User,
@@ -322,7 +345,7 @@ fn shared_window_success_verifies_and_bounds_stale_report_retries() {
                     target: window_target(),
                 },
             );
-            jobs.finish_job();
+            jobs.running = false;
             assert_eq!(jobs.window_step(local).push, Some(local));
             let mut retried = Vec::new();
             for _ in 0..4 {
@@ -332,12 +355,12 @@ fn shared_window_success_verifies_and_bounds_stale_report_retries() {
                 retried.push("Window");
                 jobs.begin_job(Kind::Window, &window_job(tape));
                 jobs.apply_window(window_ok());
-                let (read, kind) = jobs.bot_read(Some(window_target())).unwrap();
+                let (read, kind) = jobs.bot_read().unwrap();
                 retried.push("Quiet");
                 jobs.begin_job(kind, &read);
                 jobs.apply_quiet(window_answer(Some(old)));
             }
-            assert_eq!(retried, ["Window", "Quiet", "Window", "Quiet"]);
+            assert_eq!(retried, ["Window", "Quiet"]);
             let lowered = TapeWindow {
                 margin_s: 120,
                 long_position_min: 5,
@@ -375,19 +398,16 @@ fn queued_tape_rebuild_uses_current_shared_window_without_losing_policy() {
     };
     let mut jobs = StationJobs::default();
     jobs.begin_job(Kind::Window, &window_job(initial));
-    jobs.waiting = Some((
-        job::Job::Tape {
-            target: window_target(),
-            tape: initial,
-            catchup: Some(catchup),
-            keep: Some(keep),
-        },
-        false,
-    ));
+    jobs.waiting = Some(job::Job::Tape {
+        target: window_target(),
+        tape: initial,
+        catchup: Some(catchup),
+        keep: Some(keep),
+    });
     trade_replay::set_margin_s(current.margin_s);
     trade_replay::set_long_position_min(current.long_position_min);
     jobs.apply_window(window_failed());
-    let (queued, _) = jobs.waiting.take().unwrap();
+    let queued = jobs.waiting.take().unwrap();
     let started = queued.with_current_tape_window();
     jobs.begin_job(Kind::User, &started);
     let job::Job::Tape {
@@ -415,10 +435,11 @@ fn tape_min_tail_job_changes_only_the_supported_floor() {
     let min_tail_job = |bot: Option<&moon_remote::station::bot::BotState>, target, secs| {
         StationJobs {
             bot: bot.cloned(),
+            known: Some(target),
             min_tail_pending: Some(secs),
             ..StationJobs::default()
         }
-        .take_min_tail_job(Some(target), window)
+        .take_min_tail_job(window)
     };
     let target = Target {
         host: "synthetic.invalid".into(),
@@ -495,25 +516,18 @@ fn tape_min_tail_job_changes_only_the_supported_floor() {
     assert!(min_tail_job(Some(&no_tape), target.clone(), 120).is_none());
     let mut queued = StationJobs {
         running: true,
+        known: Some(target.clone()),
         bot: Some(bot.clone()),
         min_tail_pending: Some(120),
         ..StationJobs::default()
     };
-    assert!(
-        queued
-            .take_min_tail_job(Some(target.clone()), window)
-            .is_none()
-    );
+    assert!(queued.take_min_tail_job(window).is_none());
     queued.min_tail_pending = Some(180);
-    assert!(
-        queued
-            .take_min_tail_job(Some(target.clone()), window)
-            .is_none()
-    );
+    assert!(queued.take_min_tail_job(window).is_none());
     queued.running = false;
     let Some(job::Job::Tape {
         keep: Some(latest), ..
-    }) = queued.take_min_tail_job(Some(target.clone()), window)
+    }) = queued.take_min_tail_job(window)
     else {
         panic!("idle station must take the latest queued floor");
     };
@@ -524,21 +538,24 @@ fn tape_min_tail_job_changes_only_the_supported_floor() {
         station_may_poll: false,
     });
     assert!(queued.outcome.is_none());
-    queued.kind = super::Kind::Tail;
     queued.min_tail_pushed = Some(180);
-    assert!(
-        !queued.min_tail_retry_due(),
-        "a failed write cannot re-push from its own end"
-    );
-    queued.kind = super::Kind::Quiet;
-    assert!(
-        queued.min_tail_retry_due(),
-        "an unrelated read permits another attempt"
-    );
-    assert!(
-        matches!(queued.take_min_tail_job(Some(target.clone()), window),
-        Some(job::Job::Tape { keep: Some(keep), .. }) if keep.min_tail_s == Some(180))
-    );
+    let check = job::Job::BotState {
+        target: window_target(),
+    };
+    for kind in [super::Kind::Tail, super::Kind::Zone, super::Kind::Groups] {
+        queued.begin_job(kind, &check);
+        queued.apply_quiet(window_failed());
+        assert!(queued.take_min_tail_job(window).is_none());
+    }
+    queued.min_tail_pending = Some(60);
+    assert!(queued.take_min_tail_job(window).is_none());
+    queued.min_tail_pending = Some(180);
+    assert!(queued.take_min_tail_job(window).is_some());
+    queued.min_tail_pushed = Some(180);
+    queued.begin_job(super::Kind::Quiet, &check);
+    queued.apply_quiet(window_failed());
+    assert!(matches!(queued.take_min_tail_job(window),
+        Some(job::Job::Tape { keep: Some(keep), .. }) if keep.min_tail_s == Some(180)));
     queued
         .bot
         .as_mut()
@@ -550,11 +567,7 @@ fn tape_min_tail_job_changes_only_the_supported_floor() {
         .as_mut()
         .unwrap()
         .min_tail_s = Some(180);
-    assert!(
-        queued
-            .take_min_tail_job(Some(target.clone()), window)
-            .is_none()
-    );
+    assert!(queued.take_min_tail_job(window).is_none());
     assert_eq!(queued.min_tail_pending, None);
     bot.station
         .as_mut()
@@ -605,6 +618,7 @@ fn issue_891_return_save_retry_keeps_raw_grants_and_updates_saved_and_draft_conf
     access.pair_chat(202);
     access.chat_profile_mut(202).core_uids = vec![11, 1, 99];
     let raw = ReturnedBot {
+        notifications: Some(std::sync::Arc::default()),
         token: Secret::new("synthetic-returned"),
         access: Access::of(&access),
     };
@@ -635,7 +649,7 @@ fn issue_891_return_save_retry_keeps_raw_grants_and_updates_saved_and_draft_conf
 #[test]
 fn telegram_station_presence_blocks_local_polling_until_removed() {
     let mut jobs = StationJobs {
-        known: true,
+        known: Some(window_target()),
         ..StationJobs::default()
     };
     assert!(!jobs.holds_bot());
@@ -661,7 +675,7 @@ fn an_unfinished_install_without_a_bot_leaves_the_bot_to_the_terminal() {
     use moon_remote::station::InstallGap;
     use moon_remote::station::bot::BotState;
     let mut jobs = StationJobs {
-        known: true,
+        known: Some(window_target()),
         ..StationJobs::default()
     };
     assert!(!jobs.install_unfinished());
@@ -708,7 +722,7 @@ fn an_unfinished_install_is_still_read_again_on_the_tick() {
     };
     let now = 10_000_000;
     let mut jobs = StationJobs {
-        known: true,
+        known: Some(window_target()),
         bot: Some(BotState {
             stopped: true,
             install_gap: InstallGap {
@@ -721,41 +735,36 @@ fn an_unfinished_install_is_still_read_again_on_the_tick() {
         ..StationJobs::default()
     };
     let (read, kind) = jobs
-        .unfinished_read(now, Some(target.clone()))
+        .unfinished_read(now)
         .expect("an unfinished install is read again");
     assert!(matches!(read, job::Job::BotState { .. }));
     assert!(kind == super::Kind::Quiet);
     // Asked now: not again within the interval, answered or not.
+    assert!(jobs.unfinished_read(now + 1).is_none());
     assert!(
-        jobs.unfinished_read(now + 1, Some(target.clone()))
-            .is_none()
-    );
-    assert!(
-        jobs.unfinished_read(
-            now + super::UNFINISHED_STATUS_EVERY_MS,
-            Some(target.clone())
-        )
-        .is_some()
+        jobs.unfinished_read(now + super::UNFINISHED_STATUS_EVERY_MS)
+            .is_some()
     );
     // A finished install, a running job, or no saved server: no read from here.
     jobs.unfinished_asked_ms = None;
     jobs.running = true;
-    assert!(jobs.unfinished_read(now, Some(target.clone())).is_none());
+    assert!(jobs.unfinished_read(now).is_none());
     jobs.running = false;
-    assert!(jobs.unfinished_read(now, None).is_none());
+    jobs.known = None;
+    assert!(jobs.unfinished_read(now).is_none());
+    jobs.known = Some(target);
+    jobs.unfinished_asked_ms = None;
     jobs.bot.as_mut().unwrap().install_gap = InstallGap::default();
-    assert!(jobs.unfinished_read(now, Some(target)).is_none());
+    assert!(jobs.unfinished_read(now).is_none());
 }
 
-/// A server gone from the hosts file while the last read said unfinished: the attempt is still
-/// stamped, so the tick does not read that file again on every pass.
+/// A missing target still counts as one attempt for this interval.
 #[test]
 fn an_unfinished_read_without_a_target_waits_its_interval() {
     use moon_remote::station::InstallGap;
     use moon_remote::station::bot::BotState;
     let now = 10_000_000;
     let mut jobs = StationJobs {
-        known: true,
         bot: Some(BotState {
             install_gap: InstallGap {
                 binary: true,
@@ -766,12 +775,12 @@ fn an_unfinished_read_without_a_target_waits_its_interval() {
         ..StationJobs::default()
     };
     assert!(jobs.unfinished_read_due(now));
-    assert!(jobs.unfinished_read(now, None).is_none());
+    assert!(jobs.unfinished_read(now).is_none());
     assert!(!jobs.unfinished_read_due(now + 1));
 }
 
 /// The tick owns the read: removing its call leaves an unfinished install unread until a Settings
-/// page or a restart. The tick needs the production host, so its wiring is checked as source.
+/// page or a restart. The call must precede the check for a usable station.
 #[test]
 fn the_tape_tick_reads_an_unfinished_install() {
     let source = include_str!("../station.rs");
@@ -782,13 +791,10 @@ fn the_tape_tick_reads_an_unfinished_install() {
         .split("\n    }\n")
         .next()
         .unwrap();
-    let due = tick
-        .find("self.station.unfinished_read_due(now_ms)")
-        .expect("the tick asks");
     let read = tick
-        .find("self.station.unfinished_read(now_ms, known_target())")
+        .find("self.station.unfinished_read(now_ms)")
         .expect("the tick reads");
-    assert!(due < read && read < tick.find("if !known_cached()").unwrap());
+    assert!(read < tick.find("if !known_cached()").unwrap());
 }
 
 /// Clearing only the token leaves stale ownership/grants; clearing all settings loses Mini App choice.
@@ -833,6 +839,7 @@ fn local_saved_or_draft_bots_block_restoration() {
 #[test]
 fn restored_configs_keep_mini_app_and_all_access() {
     let returned = ReturnedBot {
+        notifications: None,
         token: Secret::new("station-synthetic-bot"),
         access: Access {
             authorized_chat_ids: vec![42, 73],
@@ -871,6 +878,7 @@ fn failed_save_leaves_saved_and_draft_bot_fields_unchanged() {
     let mut draft = Some(saved.clone());
     draft.as_mut().unwrap().telegram.mini_app_enabled = true;
     let returned = ReturnedBot {
+        notifications: None,
         token: Secret::new("synthetic-restored"),
         access: Access::default(),
     };
@@ -891,6 +899,7 @@ fn committed_return_updates_both_configs_after_save() {
     let mut draft = Some(saved.clone());
     draft.as_mut().unwrap().telegram.mini_app_enabled = true;
     let returned = ReturnedBot {
+        notifications: None,
         token: Secret::new("synthetic-restored"),
         access: Access {
             authorized_chat_ids: vec![42],
@@ -924,6 +933,7 @@ fn local_bot_created_during_ssh_is_never_saved_over() {
     let mut draft = Some(saved.clone());
     draft.as_mut().unwrap().telegram.token = Secret::new("new-local-bot");
     let returned = ReturnedBot {
+        notifications: None,
         token: Secret::new("synthetic-station"),
         access: Access::default(),
     };
@@ -961,15 +971,12 @@ fn losing_a_known_station_cancels_queued_work_and_fingerprint_consent() {
         cores_job: true,
         pending_refresh: true,
         needs_old_admin: true,
-        waiting: Some((
-            job::Job::Status {
-                target: Target {
-                    host: "old".into(),
-                    port: 22,
-                },
+        waiting: Some(job::Job::Status {
+            target: Target {
+                host: "old".into(),
+                port: 22,
             },
-            false,
-        )),
+        }),
         address_change: Some(AddressChange {
             source: Host {
                 addr: "old:22".into(),
@@ -1110,6 +1117,7 @@ fn pending_or_unreadable_handover_blocks_access_changes() {
 fn returned_bot_blocks_access_changes_until_recovered() {
     let mut jobs = StationJobs {
         returned: Some(ReturnedBot {
+            notifications: None,
             token: Secret::new("synthetic-retained"),
             access: Access::default(),
         }),
@@ -1197,6 +1205,32 @@ fn the_zone_is_pushed_to_a_station_that_takes_it() {
     };
     assert!(!super::zone_push_due(Some(&old), "Europe/Moscow"));
     assert!(!super::zone_push_due(None, "Europe/Moscow"));
+    let mut jobs = StationJobs {
+        bot: Some(moon_remote::station::bot::BotState {
+            access: Some(current),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    jobs.zone_pushed = Some("Europe/Moscow".into());
+    let check = job::Job::BotState {
+        target: window_target(),
+    };
+    jobs.begin_job(super::Kind::Tail, &check);
+    jobs.apply_quiet(window_failed());
+    assert!(!jobs.zone_due("Europe/Moscow"));
+    assert!(!jobs.zone_due("UTC"));
+    assert!(jobs.zone_due("Europe/Moscow"));
+    for kind in [super::Kind::Quiet, super::Kind::Recovery] {
+        jobs.zone_pushed = Some("Europe/Moscow".into());
+        jobs.pending_refresh = true;
+        jobs.begin_job(kind, &check);
+        jobs.apply_quiet(window_failed());
+        assert!(!jobs.zone_due("Europe/Moscow"));
+        jobs.begin_job(kind, &check);
+        jobs.apply_quiet(window_failed());
+        assert!(jobs.zone_due("Europe/Moscow"));
+    }
 }
 
 /// A synthetic station's answer to a bot read: a running bot with two paired chats, their
@@ -1267,9 +1301,12 @@ fn startup_prefetch_fills_station_pages_once_and_never_without_a_station() {
         port: 22,
     };
     let mut sent = Vec::new();
-    let mut jobs = StationJobs::default();
+    let mut jobs = StationJobs {
+        known: Some(station.clone()),
+        ..StationJobs::default()
+    };
     for _ in 0..3 {
-        if let Some((read, kind)) = jobs.prefetch_read(Some(station.clone())) {
+        if let Some((read, kind)) = jobs.prefetch_read() {
             sent.push((read, kind));
         }
     }
@@ -1294,9 +1331,10 @@ fn startup_prefetch_fills_station_pages_once_and_never_without_a_station() {
     assert!(jobs.bot_error.is_none());
 
     let mut unconfigured = StationJobs::default();
-    assert!(unconfigured.prefetch_read(None).is_none());
+    assert!(unconfigured.prefetch_read().is_none());
+    unconfigured.known = Some(station);
     assert!(
-        unconfigured.prefetch_read(Some(station)).is_none(),
+        unconfigured.prefetch_read().is_none(),
         "latched after the first try"
     );
 }
@@ -1451,4 +1489,67 @@ fn a_just_updated_terminal_requests_the_station_update_only_upwards() {
         !super::station_update_due(true, &off, own),
         "a station switched to button-only updates is not updated behind the user's back"
     );
+}
+
+#[test]
+fn a_failed_host_read_never_releases_the_bot_or_forgets_the_station() {
+    let mut jobs = super::StationJobs::default();
+    jobs.apply_target(Err(anyhow::anyhow!("busy")));
+    assert!(!jobs.allows_terminal_bot());
+    jobs.known = Some(window_target());
+    jobs.apply_target(Err(anyhow::anyhow!("busy")));
+    assert_eq!(jobs.known.as_ref().unwrap().addr(), window_target().addr());
+    assert!(!jobs.allows_terminal_bot());
+    jobs.apply_target(Ok(None));
+    assert!(jobs.allows_terminal_bot());
+}
+
+#[test]
+fn returning_rules_keeps_the_local_cursor_and_rejects_a_pending_message() {
+    use moon_core::telegram::notify::{NotifyFile, Pending};
+    use moon_remote::station::bot::ChatRules;
+
+    let dir = std::env::temp_dir().join(format!(
+        "station-return-{}-{}",
+        std::process::id(),
+        moon_core::util::time::now_unix_ms_i64()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("notifications.json");
+    let mut local = NotifyFile {
+        ack_sequence: 42,
+        ..Default::default()
+    };
+    local.chats.insert(8, Default::default());
+    let previous = local.chats.entry(7).or_default();
+    previous.ledger.trades_enabled_utc = Some(80);
+    previous.ledger.charts.enabled_utc = Some(90);
+    previous.ledger.seen.insert(4, [(1, 100)].into());
+    previous.ledger.charts.seen.insert(4, [(2, 110)].into());
+    local.save(&path).unwrap();
+    let mut rows = ChatRules::from([(7, Default::default())]);
+    let current = rows.get_mut(&7).unwrap();
+    current.ledger.trades_enabled_utc = Some(80);
+    current.ledger.charts.enabled_utc = Some(90);
+    let mut map = super::uid_translation::UidTranslation::new(&[], &[]);
+    super::save_returned_rules(&path, &rows, &mut map).unwrap();
+    let saved = NotifyFile::load(&path).unwrap();
+    assert_eq!(saved.chats.len(), 1);
+    assert_eq!(saved.chats[&7].ledger, local.chats[&7].ledger);
+    rows.get_mut(&7).unwrap().ledger.trades_enabled_utc = Some(130);
+    rows.get_mut(&7).unwrap().ledger.charts.enabled_utc = None;
+    super::save_returned_rules(&path, &rows, &mut map).unwrap();
+    let mut saved = NotifyFile::load(&path).unwrap();
+    assert_eq!(saved.chats, rows);
+    assert_eq!(saved.ack_sequence, 42);
+    saved.outbox.push(Pending {
+        id: 1,
+        chat: 7,
+        ..Default::default()
+    });
+    saved.save(&path).unwrap();
+    assert!(super::save_returned_rules(&path, &ChatRules::new(), &mut map).is_err());
+    assert_eq!(NotifyFile::load(&path).unwrap(), saved);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }

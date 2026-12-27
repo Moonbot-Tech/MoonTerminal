@@ -99,7 +99,7 @@ ssh_ports"#,
     );
     assert_eq!(
         out,
-        "sshd=changed\nsshd=already\n==FILE==\n\
+        "sshd=changed\ndropin=created\nmoved=no\nsshd=already\n==FILE==\n\
          # MoonBot core: key logins only. Sorted first so no later file can reopen it.\n\
          PasswordAuthentication no\nKbdInteractiveAuthentication no\n==PORTS==\n22\n"
     );
@@ -121,7 +121,10 @@ if [ -f "$KEY_ONLY_DROPIN" ]; then echo left; else echo removed; fi"#,
 /// it rolled itself back with "sshd still does not say".
 #[test]
 fn the_station_step_accepts_capitalised_keywords_too() {
-    assert_eq!(bootstrap_fixture(false, "step_harden"), "sshd=changed\n");
+    assert_eq!(
+        bootstrap_fixture(false, "step_harden"),
+        "sshd=changed\ndropin=created\nmoved=no\n"
+    );
 }
 
 /// A hand-made `00-moon-password.conf` sorts before the station's file and keeps root open, so the
@@ -134,10 +137,13 @@ fn the_station_step_sets_a_reopener_aside_and_its_rollback_restores_it() {
         r#"printf 'PasswordAuthentication yes\nPermitRootLogin yes\n' >"$PASSWORD_DROPIN"
 step_harden
 if [ -f "$PASSWORD_DROPIN" ]; then echo reopener-live; else echo reopener-off; fi
-step_unharden
+step_unharden "$dropin" "$moved"
 if [ -f "$PASSWORD_DROPIN" ]; then echo restored; else echo lost; fi"#,
     );
-    assert_eq!(out, "sshd=changed\nreopener-off\nsshd=reopened\nrestored\n");
+    assert_eq!(
+        out,
+        "sshd=changed\ndropin=created\nmoved=yes\nreopener-off\nsshd=reopened\nrestored\n"
+    );
 }
 
 /// The core's close sets the reopener aside too, and moving it is a change: a server it sat on is
@@ -149,10 +155,13 @@ fn the_core_step_sets_a_reopener_aside_and_its_rollback_restores_it() {
         r#"printf 'PasswordAuthentication yes\nPermitRootLogin yes\n' >"$PASSWORD_DROPIN"
 step_key_only
 if [ -f "$PASSWORD_ASIDE" ]; then echo aside; fi
-step_key_only_off
+step_key_only_off "$dropin" "$moved"
 if [ -f "$PASSWORD_DROPIN" ]; then echo restored; else echo lost; fi"#,
     );
-    assert_eq!(out, "sshd=changed\naside\nsshd=reopened\nrestored\n");
+    assert_eq!(
+        out,
+        "sshd=changed\ndropin=created\nmoved=yes\naside\nsshd=reopened\nrestored\n"
+    );
 }
 
 /// A close that fails on the server must leave the reopener where the user put it: dropping it on
@@ -177,13 +186,13 @@ fn a_later_rollback_does_not_resurrect_an_earlier_closes_reopener() {
         r#"printf 'PasswordAuthentication yes\nPermitRootLogin yes\n' >"$PASSWORD_DROPIN"
 step_key_only
 step_harden
-step_unharden
+step_unharden "$dropin" "$moved"
 if [ -f "$PASSWORD_DROPIN" ]; then echo resurrected; else echo stays-off; fi
 if [ -f "$PASSWORD_SETTLED" ]; then echo kept; fi"#,
     );
     assert_eq!(
         out,
-        "sshd=changed\nsshd=changed\nsshd=reopened\nstays-off\nkept\n"
+        "sshd=changed\ndropin=created\nmoved=yes\nsshd=changed\ndropin=created\nmoved=no\nsshd=reopened\nstays-off\nkept\n"
     );
 }
 
@@ -218,4 +227,84 @@ fn only_a_refusal_without_password_methods_counts_as_closed() {
     let open = password_refused(refused(true), "root").expect_err("a password is still offered");
     assert!(open.to_string().contains("still offers a password"));
     assert!(password_refused(Ok(()), "root").is_err());
+}
+
+#[test]
+fn concurrent_updates_publish_whole_files_and_clean_up_on_failure() {
+    let out = bootstrap_fixture(
+        false,
+        r#"dst="$FIX/helper"
+put_file "$dst" 755 root:root <<EOF &
+first
+EOF
+one=$!
+put_file "$dst" 755 root:root <<EOF
+second
+EOF
+wait "$one"
+grep -qxE 'first|second' "$dst"
+cp "$dst" "$FIX/saved"
+mv() { return 1; }
+if echo partial | put_file "$dst" 755 root:root; then exit 1; fi
+cmp "$dst" "$FIX/saved"
+test -z "$(find "$FIX" -name 'helper.*' -print)"
+"#,
+    );
+    assert_eq!(out.matches("changed").count(), 2);
+}
+
+#[test]
+fn failed_repeat_preserves_the_existing_station_restrictions() {
+    for failure in ["sshd() { return 1; }", "reload_sshd() { return 1; }"] {
+        let body = format!(
+            r#"step_harden >/dev/null
+cp "$SSHD_DROPIN" "$FIX/before"
+{failure}
+if (step_harden) 2>/dev/null; then exit 1; fi
+cmp "$SSHD_DROPIN" "$FIX/before"
+echo kept"#
+        );
+        assert_eq!(bootstrap_fixture(false, &body), "kept\n");
+    }
+}
+
+#[test]
+fn failed_login_check_restores_previous_content_and_requires_the_step_result() {
+    let out = bootstrap_fixture(
+        false,
+        r#"echo prior >"$SSHD_DROPIN"
+step_harden >/dev/null
+test "$dropin" = replaced
+if (step_unharden) 2>/dev/null; then exit 1; fi
+if (step_unharden unknown no) 2>/dev/null; then exit 1; fi
+test -s "$SSHD_DROPIN"
+step_unharden "$dropin" "$moved"
+cat "$SSHD_DROPIN""#,
+    );
+    assert_eq!(out, "sshd=reopened\nprior\n");
+    assert!(
+        script::undo_close("unharden", "dropin=replaced\nmoved=no")
+            .ends_with("unharden 'replaced' 'no'")
+    );
+}
+
+#[test]
+fn setup_keeps_a_newer_helper_but_still_checks_the_units() {
+    let out = bootstrap_fixture(
+        false,
+        r#"HELPER="$FIX/helper"
+SUDOERS="$FIX/rule"
+visudo() { :; }
+usermod() { :; }
+put_update_units() { echo update; }
+put_linux_units() { echo linux; }
+echo 'HELPER_VERSION=2' >"$HELPER"
+step_helper fixture <<'EOF'
+#!/bin/sh
+HELPER_VERSION=1
+EOF
+cat "$HELPER"
+"#,
+    );
+    assert!(out.contains("update\nlinux\nHELPER_VERSION=2"));
 }

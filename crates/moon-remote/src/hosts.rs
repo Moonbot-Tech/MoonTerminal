@@ -93,10 +93,26 @@ impl Hosts {
 
     /// Written whole, through a temporary file, so a crash never leaves half a pin behind.
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, toml::to_string_pretty(self)?)
-            .with_context(|| format!("write {}", tmp.display()))?;
-        std::fs::rename(&tmp, path).with_context(|| format!("replace {}", path.display()))
+        moon_core::config::write_file_atomic(
+            path,
+            toml::to_string_pretty(self)?.as_bytes(),
+            "hosts",
+        )
+        .with_context(|| format!("save {}", path.display()))
+    }
+
+    /// Serialize the local read/edit/save only. No network calls under the lock.
+    pub fn edit(
+        path: &Path,
+        change: impl FnOnce(&mut Hosts) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = WRITER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut hosts = Self::load(path)?;
+        change(&mut hosts)?;
+        hosts.save(path)
     }
 
     pub fn get(&self, addr: &str) -> Option<&Host> {
@@ -188,6 +204,18 @@ impl Hosts {
                 Ok(())
             }
         }
+    }
+
+    /// Removing station data leaves this administrator's verified SSH login in place.
+    pub(crate) fn remove_station(&mut self, source: &Host) -> anyhow::Result<()> {
+        let host = self
+            .hosts
+            .iter_mut()
+            .find(|h| *h == source)
+            .ok_or(HostEditError::Changed)?;
+        let login = host.admin.take().ok_or(HostEditError::NotSetUp)?;
+        host.key_login = Some(login);
+        Ok(())
     }
 
     /// Record the verified administrator of an already pinned host.

@@ -80,7 +80,8 @@ pub enum StationBinary {
 
 pub struct Setup {
     pub target: Target,
-    pub first: FirstAccess,
+    /// Provider login, when supplied. A verified key login can be reused on its own.
+    pub first: Option<FirstAccess>,
     /// The old administrator password of a server set up before key-only sudo
     /// ([`NeedsAdminPassword`]); `None` everywhere else.
     pub legacy_admin_password: Option<Zeroizing<String>>,
@@ -92,10 +93,12 @@ pub struct Setup {
 }
 
 /// The key a server presents, shown to the user before anything is sent to it.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct HostKey {
     pub target: Target,
     pub fingerprint: String,
+    /// A previously verified core login at this address had a different key.
+    pub changed: bool,
 }
 
 /// Read the host key `target` presents without sending any credential. A server set up here that
@@ -104,7 +107,12 @@ pub struct HostKey {
 pub fn probe_host_key(target: Target) -> anyhow::Result<HostKey> {
     let hosts = Hosts::load(&Hosts::path())?;
     let fingerprint = crate::ssh::presented_key(&target)?;
-    if let Some(host) = hosts.get(&target.addr()).filter(|h| h.admin.is_some()) {
+    review_key(&hosts, target, fingerprint)
+}
+
+fn review_key(hosts: &Hosts, target: Target, fingerprint: String) -> anyhow::Result<HostKey> {
+    let saved = hosts.get(&target.addr());
+    if let Some(host) = saved.filter(|h| h.admin.is_some()) {
         if host.fingerprint != fingerprint {
             return Err(OpenError::HostKeyChanged {
                 pinned: host.fingerprint.clone(),
@@ -114,6 +122,8 @@ pub fn probe_host_key(target: Target) -> anyhow::Result<HostKey> {
         }
     }
     Ok(HostKey {
+        changed: saved
+            .is_some_and(|known| known.key_login.is_some() && known.fingerprint != fingerprint),
         target,
         fingerprint,
     })
@@ -141,13 +151,23 @@ pub(crate) fn trusted_pin(
     }
 }
 
+/// The download and remote checks can take minutes. Apply this change to
+/// the latest file so a core login added in the meantime survives.
+fn record_admin(path: &std::path::Path, addr: &str, pin: &str, admin: &str) -> anyhow::Result<()> {
+    Hosts::edit(path, |hosts| {
+        hosts.pin(addr, pin)?;
+        hosts.set_admin(addr, admin)
+    })
+}
+
 /// Prepare the server. `say` receives typed steps and separate helper diagnostics.
 pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
     // A password is the first stdin line of `sudo -S`: a second line would spill into the
     // script's own input.
     let first_password = match &setup.first {
-        FirstAccess::Password { password, .. } => Some(password),
-        FirstAccess::Key { sudo_password, .. } => sudo_password.as_ref(),
+        Some(FirstAccess::Password { password, .. }) => Some(password),
+        Some(FirstAccess::Key { sudo_password, .. }) => sudo_password.as_ref(),
+        None => None,
     };
     anyhow::ensure!(
         first_password
@@ -157,42 +177,44 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
         StationError::PasswordOneLine
     );
     let hosts_path = Hosts::path();
-    let mut hosts = Hosts::load(&hosts_path)?;
+    let hosts = Hosts::load(&hosts_path)?;
     let addr = setup.target.addr();
     let known = hosts.get(&addr).cloned();
     let pinned = known.as_ref().map(|h| h.fingerprint.clone());
-    let known_admin = known.and_then(|h| h.admin);
+    let known_admin = known.as_ref().and_then(|h| h.admin.clone());
     // Before the app key, before any login: no credential leaves for an unconfirmed key.
     let pin = trusted_pin(
         pinned.as_deref(),
         setup.host_key.as_deref(),
         known_admin.is_some(),
     )?;
-    let app = app_key::load_or_create()?;
-
-    // 1. In. A server this tool already closed takes only the administrator's key; anything else
-    // comes in with what the provider gave.
+    // The verified key can outlive a removed station. Never try it under a different fingerprint.
     // A server set up earlier keeps its administrator, whatever it was called then.
-    let admin = known_admin.clone().unwrap_or_else(|| ADMIN.to_owned());
-    let (lifeline, privilege) = match known_admin {
-        Some(admin) => match Conn::open(
-            &setup.target,
-            &Auth::Key {
-                user: &admin,
-                key: &app,
-            },
-            &pin,
-        ) {
+    let admin = known_admin.unwrap_or_else(|| ADMIN.to_owned());
+    let saved_login = known
+        .as_ref()
+        .filter(|h| h.fingerprint == pin)
+        .and_then(|h| h.login_user());
+    anyhow::ensure!(
+        saved_login.is_some() || setup.first.is_some(),
+        StationError::EmptyPassword
+    );
+    let app = app_key::load_or_create()?;
+    let (lifeline, privilege) = match saved_login {
+        Some(user) => match Conn::open(&setup.target, &Auth::Key { user, key: &app }, &pin) {
             Ok(conn) => {
                 say(Progress::step(
                     Step::Login,
-                    format!("in as {admin} by the app key"),
+                    format!("in as {user} by the app key"),
                 ));
                 // Only a sudo that answered "a password is needed" asks for the old one; a dropped
                 // connection or a timeout is its own error, not a question about a password.
-                let sudo_free = conn.run("sudo -n true", &[], STEP_TIMEOUT)?.ok();
+                let sudo_free = user == "root" || conn.run("sudo -n true", &[], STEP_TIMEOUT)?.ok();
                 if !sudo_free && setup.legacy_admin_password.is_none() {
-                    return Err(NeedsAdminPassword { admin }.into());
+                    return Err(NeedsAdminPassword {
+                        admin: user.to_owned(),
+                    }
+                    .into());
                 }
                 let privilege = Privilege::detect(&conn, setup.legacy_admin_password.as_ref())?;
                 // The old password, when one was needed, must be the current one: a wrong one
@@ -202,7 +224,9 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
                     .context("sudo refused the old administrator password")?;
                 (conn, privilege)
             }
-            Err(OpenError::Refused { .. }) => first_login(setup, &pin, say)?,
+            Err(OpenError::Refused { .. }) if setup.first.is_some() => {
+                first_login(setup, &pin, say)?
+            }
             Err(e) => return Err(e.into()),
         },
         None => first_login(setup, &pin, say)?,
@@ -220,14 +244,16 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
     say(Progress::step(Step::Probe, "server probed"));
     check_probe(&probe)?;
     let ufw_before = script::value(&probe, "ufw").unwrap_or("none").to_owned();
-    if ufw_before != "active" {
-        say_closing_ports(&probe, say);
-    }
     if pinned.as_deref() != Some(pin.as_str()) {
         // The stale pin of a setup that never finished gives way to the key the user confirmed.
-        hosts.forget(&addr);
-        hosts.pin(&addr, &pin)?;
-        hosts.save(&hosts_path)?;
+        Hosts::edit(&hosts_path, |hosts| {
+            anyhow::ensure!(
+                hosts.get(&addr) == known.as_ref(),
+                crate::hosts::HostEditError::Changed
+            );
+            hosts.forget(&addr);
+            hosts.pin(&addr, &pin)
+        })?;
         say(Progress::step(Step::Pin, format!("host key pinned: {pin}")));
     }
     // The release's binary is fetched now, before anything on the server changes: no release for
@@ -250,7 +276,7 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
     // by key — and its sudo without a password.
     let mut input = app_key::authorized_line(&app)?;
     input.push('\n');
-    if let FirstAccess::Key { key, .. } = &setup.first {
+    if let Some(FirstAccess::Key { key, .. }) = &setup.first {
         input.push_str(&crate::keys::authorized_line(key)?);
         input.push('\n');
     }
@@ -264,8 +290,7 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
     say(Progress::step(Step::Helper, "step complete"));
     admin_works(&setup.target, &admin, &app, &pin)
         .context("the new administrator does not work")?;
-    hosts.set_admin(&addr, &admin)?;
-    hosts.save(&hosts_path)?;
+    record_admin(&hosts_path, &addr, &pin, &admin)?;
     say(Progress::step(
         Step::Admin,
         format!("{admin} logs in by the app key; sudo without a password and {HELPER_PATH} work"),
@@ -293,7 +318,7 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
         if !changed {
             return Err(e);
         }
-        let undo = root(script::bootstrap("unharden", &[]), &[]);
+        let undo = root(script::undo_close("unharden", &out.stdout_text()), &[]);
         return Err(match undo {
             Ok(_) => e.context("closing the server failed; sshd is back as it was"),
             Err(undo) => e.context(format!(
@@ -309,46 +334,50 @@ pub fn run(setup: &Setup, say: &mut dyn FnMut(Progress)) -> anyhow::Result<()> {
         },
     ));
 
-    // ufw itself first, on the package deadline; then the firewall step on a step's. A failed step
-    // is rolled back as well: it may have stopped half-way, past an SSH rule, and its stdout says
-    // how far it got whatever its exit.
-    let out = privilege.run(
-        &lifeline,
-        &script::bootstrap("ufw-install", &[]),
-        &[],
-        APT_TIMEOUT,
-    )?;
-    say_values(say, &out.stdout_text());
-    say_apt_wait(say, &out.stderr_text());
-    let firewall = privilege.run_raw(
-        &lifeline,
-        &firewall_command(&setup.target),
-        &[],
-        STEP_TIMEOUT,
-    );
-    let stdout = firewall
-        .as_ref()
-        .map(|out| out.stdout_text())
-        .unwrap_or_default();
-    let verified = match firewall.and_then(script::checked) {
-        Ok(_) => {
-            for line in stdout.lines() {
-                say(Progress::Diagnostic(line.to_owned()));
+    if ufw_before == "active" || !keep_firewall(&probe, say) {
+        // ufw itself first, on the package deadline; then the firewall step on a step's. A failed step
+        // is rolled back as well: it may have stopped half-way, past an SSH rule, and its stdout says
+        // how far it got whatever its exit.
+        let out = privilege.run(
+            &lifeline,
+            &script::bootstrap("ufw-install", &[]),
+            &[],
+            APT_TIMEOUT,
+        )?;
+        say_values(say, &out.stdout_text());
+        say_apt_wait(say, &out.stderr_text());
+        let firewall = privilege.run_raw(
+            &lifeline,
+            &firewall_command(&setup.target),
+            &[],
+            STEP_TIMEOUT,
+        );
+        let stdout = firewall
+            .as_ref()
+            .map(|out| out.stdout_text())
+            .unwrap_or_default();
+        let verified = match firewall.and_then(script::checked) {
+            Ok(_) => {
+                for line in stdout.lines() {
+                    say(Progress::Diagnostic(line.to_owned()));
+                }
+                if !keep_firewall(&stdout, say) {
+                    say(Progress::step(Step::Firewall, "firewall configured"));
+                }
+                admin_works(&setup.target, &admin, &app, &pin)
+                    .context("the firewall cut the administrator off")
             }
-            say(Progress::step(Step::Firewall, "firewall configured"));
-            admin_works(&setup.target, &admin, &app, &pin)
-                .context("the firewall cut the administrator off")
-        }
-        Err(e) => Err(e.context("the firewall step failed")),
-    };
-    if let Err(e) = verified {
-        let Some(undo) = firewall_rollback(&stdout, &ufw_before) else {
-            return Err(e);
+            Err(e) => Err(e.context("the firewall step failed")),
         };
-        return Err(match root(undo, &[]) {
-            Ok(_) => e.context("the firewall is back as it was"),
-            Err(undo) => e.context(format!("AND rolling the firewall back failed: {undo:#}")),
-        });
+        if let Err(e) = verified {
+            let Some(undo) = firewall_rollback(&stdout, &ufw_before) else {
+                return Err(e);
+            };
+            return Err(match root(undo, &[]) {
+                Ok(_) => e.context("the firewall is back as it was"),
+                Err(undo) => e.context(format!("AND rolling the firewall back failed: {undo:#}")),
+            });
+        }
     }
     let out = privilege.run(
         &lifeline,
@@ -385,28 +414,26 @@ impl Drop for DropDir {
     }
 }
 
-/// The ports that listen now and an inactive firewall is about to close, as the probe's
-/// `listen=` lines name them; `listen=unknown` means they could not be listed.
-fn say_closing_ports(probe: &str, say: &mut dyn FnMut(Progress)) {
-    let listen: Vec<&str> = probe
+/// An unknown or shared server keeps its working rules, including source restrictions.
+fn keep_firewall(report: &str, say: &mut dyn FnMut(Progress)) -> bool {
+    let users: Vec<&str> = report
         .lines()
-        .filter_map(|line| line.strip_prefix("listen="))
-        .map(str::trim)
+        .filter_map(|line| line.strip_prefix("keep="))
         .collect();
-    if listen.contains(&"unknown") {
+    if users.is_empty() {
+        return false;
+    }
+    if users.contains(&"unknown") {
         say(Progress::step(
             Step::FirewallPortsUnknown,
-            "listening ports unknown; the firewall closes every incoming port except SSH",
+            "firewall unchanged: cannot check the other services",
         ));
-        return;
+    } else {
+        say(Progress::step(Step::FirewallKept, users.join(", ")));
     }
-    if !listen.is_empty() {
-        // The diagnostic is the port list itself: the UI puts it into its sentence.
-        say(Progress::step(Step::FirewallWillClose, listen.join(", ")));
-    }
+    true
 }
 
-/// Log in with what the provider gave.
 /// Refuse a server this setup cannot finish, from the probe's read-only report, before anything on
 /// it changes.
 pub(crate) fn check_probe(probe: &str) -> Result<(), StationError> {
@@ -456,12 +483,8 @@ pub(crate) fn firewall_rollback(stdout: &str, ufw_before: &str) -> Option<String
             "active" => Some(unallow()),
             _ => Some(off()),
         },
-        // A step that died may have turned ufw on without reporting it; undoing an off ufw is
-        // harmless, while an active one may hold rules the user already had.
-        None => match ufw_before {
-            "active" => None,
-            _ => Some(off()),
-        },
+        None if prev_in.is_some() && ufw_before != "active" => Some(off()),
+        None => None,
     }
 }
 
@@ -470,7 +493,8 @@ fn first_login(
     pin: &str,
     say: &mut dyn FnMut(Progress),
 ) -> anyhow::Result<(Conn, Privilege)> {
-    let (conn, privilege) = provider_login(&setup.target, &setup.first, pin)?;
+    let first = setup.first.as_ref().ok_or(StationError::EmptyPassword)?;
+    let (conn, privilege) = supplied_login(&setup.target, first, pin)?;
     say(Progress::step(
         Step::Login,
         format!("in as {} with the provider's login", conn.user()),
@@ -490,12 +514,23 @@ pub fn provider_login(
     first: &FirstAccess,
     pin: &str,
 ) -> anyhow::Result<(Conn, Privilege)> {
+    if let FirstAccess::Password { user, password } = first {
+        if let Some(conn) = recorded_app_login(target, user, pin) {
+            let privilege = Privilege::detect(&conn, Some(password))?;
+            return Ok((conn, privilege));
+        }
+    }
+    supplied_login(target, first, pin)
+}
+
+fn supplied_login(
+    target: &Target,
+    first: &FirstAccess,
+    pin: &str,
+) -> anyhow::Result<(Conn, Privilege)> {
     let (conn, sudo_password) = match first {
         FirstAccess::Password { user, password } => {
-            let conn = match recorded_app_login(target, user, pin) {
-                Some(conn) => conn,
-                None => Conn::open(target, &Auth::Password { user, password }, pin)?,
-            };
+            let conn = Conn::open(target, &Auth::Password { user, password }, pin)?;
             (conn, Some(password.clone()))
         }
         FirstAccess::Key {
@@ -560,7 +595,7 @@ fn admin_works(target: &Target, admin: &str, app: &PrivateKey, pin: &str) -> any
 /// the provider gave is refused.
 fn closed_properly(setup: &Setup, admin: &str, app: &PrivateKey, pin: &str) -> anyhow::Result<()> {
     admin_works(&setup.target, admin, app, pin)?;
-    if let FirstAccess::Password { user, password } = &setup.first {
+    if let Some(FirstAccess::Password { user, password }) = &setup.first {
         must_refuse(&setup.target, user, password, pin)?;
     }
     Ok(())

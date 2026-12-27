@@ -287,29 +287,12 @@ impl SettingsView {
     ) -> AnyElement {
         let p = MoonPalette::active(cx);
         let mut body = v_flex().w_full().min_w_0().gap(design::ui_px(cx, 12.0));
-        let station_knows = self
-            .telegram
-            .server
-            .access_base
-            .as_ref()
-            .is_some_and(|base| base.bot.is_some());
         let Some(layout) = self
             .chats(side, cx)
             .map(|telegram| telegram.bot.message_layout.as_ref())
         else {
-            return body
-                .when(side == ChatsOf::Station, |body| {
-                    body.text_color(rgba_from(p.text_muted, 1.0))
-                        .child(t!("telegram.menu_editor.station_too_old").to_string())
-                })
-                .into_any_element();
+            return body.into_any_element();
         };
-        if side == ChatsOf::Station && !station_knows {
-            return body
-                .text_color(rgba_from(p.text_muted, 1.0))
-                .child(t!("telegram.menu_editor.station_too_old").to_string())
-                .into_any_element();
-        }
         let report = self.layout_ed(side).report;
         let weak = cx.entity().downgrade();
         body = body.child(

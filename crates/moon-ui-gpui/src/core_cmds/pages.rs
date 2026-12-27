@@ -17,6 +17,7 @@ mod update;
 pub(super) use addr::{address_port, valid_address};
 
 use crate::backend::core_cmds::{CmdPhase, CoreFacts, MenuForm};
+use crate::backend::core_new::state_text;
 use crate::backend::key_change::{KeyNotice, KeyTone};
 use crate::controls::exchange_key::CoreKey;
 use moon_remote::core_cmds::{Cmd, LogLines};
@@ -255,19 +256,6 @@ pub(super) fn build(facts: &CoreFacts, view: &ViewState) -> Page {
 /// The selected command's lifecycle, defaulting to an unstarted page.
 fn phase<'a>(facts: &'a CoreFacts, view: &ViewState) -> &'a CmdPhase {
     facts.phases.get(&view.cmd).unwrap_or(&CmdPhase::Idle)
-}
-
-/// Stable wire spelling for a core-reported state, including newer unknown states.
-pub(super) fn state_name(state: &CoreState) -> &str {
-    match state {
-        CoreState::Initializing => "initializing",
-        CoreState::Ready => "ready",
-        CoreState::NeedsKeys => "needs_keys",
-        CoreState::LoginError => "login_error",
-        CoreState::RegistrationError => "registration_error",
-        CoreState::ActionRequired => "action_required",
-        CoreState::Other(name) => name,
-    }
 }
 
 /// Prefer the human exchange name, falling back to its technical identifier or unknown.

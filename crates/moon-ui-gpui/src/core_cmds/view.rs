@@ -35,9 +35,7 @@ pub(super) struct CoreCmdsView {
     pub(super) log_picker: Entity<MoonSelectState<LogLines>>,
     pub(super) elapsed: Option<std::time::Duration>,
     pub(super) service_attempt: Option<Cmd>,
-    pub(super) exchange_handled: Option<u64>,
     pub(super) subscriptions: Vec<Subscription>,
-    pub(super) hosts: moon_remote::hosts::Hosts,
     pub(super) nav_signature: Option<(MenuForm, Option<bool>, String)>,
     #[cfg(test)]
     pub(super) fixture: Option<CoreFacts>,
@@ -70,17 +68,32 @@ impl CoreCmdsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self::controls(uid, cmd, window, cx);
-        view.subscriptions.push(cx.observe(&backend, |this, _, cx| {
-            this.follow_exchange_switch(cx);
-            cx.notify();
-        }));
-        view.hosts = match moon_remote::hosts::Hosts::load(&moon_remote::hosts::Hosts::path()) {
-            Ok(hosts) => hosts,
-            Err(error) => {
-                log::warn!("core commands could not read host metadata: {error:#}");
-                Default::default()
-            }
-        };
+        use crate::backend::core_cmds::endpoint;
+        let b = backend.read(cx);
+        let mut revision = b.local_cores.revision;
+        let mut address = endpoint(&b.config.servers, uid);
+        view.subscriptions.push(cx.observe_in(
+            &backend,
+            window,
+            move |this, backend, window, cx| {
+                let b = backend.read(cx);
+                if revision != b.local_cores.revision {
+                    revision = b.local_cores.revision;
+                    let updated = endpoint(&b.config.servers, uid);
+                    if address != updated {
+                        // Only the command that moved this very service keeps its window.
+                        if !b.core_cmds_facts(uid).is_some_and(|f| f.retarget_recovery) {
+                            window.remove_window();
+                            return;
+                        }
+                        address = updated;
+                        this.confirm = None;
+                    }
+                }
+                this.follow_exchange_switch(cx);
+                cx.notify();
+            },
+        ));
         view.backend = Some(backend);
         view
     }
@@ -156,9 +169,7 @@ impl CoreCmdsView {
             log_picker,
             elapsed: None,
             service_attempt: None,
-            exchange_handled: None,
             subscriptions,
-            hosts: Default::default(),
             nav_signature: None,
             #[cfg(test)]
             fixture: None,
@@ -247,38 +258,23 @@ impl CoreCmdsView {
 
     /// Move a completed hot exchange switch to the promised API-key form exactly once.
     pub(super) fn follow_exchange_switch(&mut self, cx: &mut Context<Self>) {
-        let completion = self
-            .backend
-            .as_ref()
-            .and_then(|backend| backend.read(cx).core_cmds.facts.get(&self.uid))
-            .map(|facts| {
-                (
-                    facts.exchange_attempt,
-                    facts.exchange_switched,
-                    matches!(facts.phases.get(&Cmd::SwitchExchange), Some(CmdPhase::Done)),
-                )
-            });
-        #[cfg(test)]
-        let completion = completion.or_else(|| {
-            self.fixture.as_ref().map(|facts| {
-                (
-                    facts.exchange_attempt,
-                    facts.exchange_switched,
-                    matches!(facts.phases.get(&Cmd::SwitchExchange), Some(CmdPhase::Done)),
-                )
-            })
-        });
-        let Some((attempt, switched, done)) = completion else {
-            return;
-        };
-        if self.cmd != Cmd::SwitchExchange
-            || !done
-            || switched != Some(attempt)
-            || self.exchange_handled == Some(attempt)
-        {
+        if self.cmd != Cmd::SwitchExchange {
             return;
         }
-        self.exchange_handled = Some(attempt);
+        let take = |facts: &mut CoreFacts| {
+            matches!(facts.phases.get(&Cmd::SwitchExchange), Some(CmdPhase::Done))
+                && std::mem::take(&mut facts.exchange_switched)
+        };
+        let switched = self.backend.as_ref().is_some_and(|backend| {
+            backend.update(cx, |backend, _| {
+                backend.core_cmds.facts.get_mut(&self.uid).is_some_and(take)
+            })
+        });
+        #[cfg(test)]
+        let switched = switched || self.fixture.as_mut().is_some_and(take);
+        if !switched {
+            return;
+        }
         self.cmd = Cmd::ApiKeys;
         self.confirm = None;
         self.picker.update(cx, |picker, _| {
@@ -543,17 +539,12 @@ impl CoreCmdsView {
         };
         let ip = {
             let b = backend.read(cx);
-            b.core_cmds_facts(self.uid)
-                .map(|facts| target_host(&facts.target).to_string())
-                .filter(|host| !host.is_empty())
-                .or_else(|| {
-                    b.config
-                        .servers
-                        .iter()
-                        .find(|server| server.uid == self.uid)
-                        .and_then(core_host_port)
-                        .map(|(host, _)| host)
-                })
+            b.config
+                .servers
+                .iter()
+                .find(|server| server.uid == self.uid)
+                .and_then(core_host_port)
+                .map(|(host, _)| host)
         };
         if let Some(ip) = ip {
             crate::connect_wizard::open_login(
@@ -606,14 +597,18 @@ impl CoreCmdsView {
             .unwrap_or_else(|| t!("core_cmds.status.unknown").to_string());
         let form = if let Some(backend) = &self.backend {
             let b = backend.read(cx);
-            let host = target_host(&facts.target);
-            let has_login = facts.located.is_some()
-                || self.hosts.app_login_by_ip(host).is_some()
-                || b.core_cmds.logins.contains_key(host);
-            crate::backend::core_cmds::menu_form(
-                has_login || facts.target.is_empty(),
-                facts.located.as_ref(),
-            )
+            let commands = &b.core_cmds;
+            let has_login = if let Some(worker) = commands.workers.get(&self.uid) {
+                commands.has_login(&worker.target.host)
+            } else {
+                b.config
+                    .servers
+                    .iter()
+                    .find(|server| server.uid == self.uid)
+                    .and_then(core_host_port)
+                    .is_some_and(|(host, _)| commands.has_login(&host))
+            };
+            crate::backend::core_cmds::menu_form(has_login, facts.located.as_ref())
         } else {
             form(facts)
         };
@@ -952,7 +947,8 @@ impl CoreCmdsView {
             .flex_none()
             .h(px(34.0))
             .gap(px(8.0))
-            .px(px(12.0))
+            .pl(px(design::titlebar_leading_inset()))
+            .pr(px(12.0))
             .border_b_1()
             .border_color(rgba_from(p.border, 1.0))
             .child(
@@ -1121,22 +1117,6 @@ fn form(facts: &CoreFacts) -> MenuForm {
     crate::backend::core_cmds::menu_form(true, facts.located.as_ref())
 }
 
-/// Read the IP part of the backend's SSH display address for session/admin login lookup.
-pub(super) fn target_host(target: &str) -> &str {
-    let address = target
-        .rsplit_once('@')
-        .map_or(target, |(_, address)| address);
-    if address.parse::<std::net::IpAddr>().is_ok() {
-        return address;
-    }
-    address
-        .rsplit_once(':')
-        .filter(|(_, port)| port.parse::<u16>().is_ok())
-        .map_or(address, |(host, _)| {
-            host.trim_start_matches('[').trim_end_matches(']')
-        })
-}
-
 /// Write the API-key fields' hints in the current language, at creation and on every change of it:
 /// an input keeps the hint it was given, so a window left open would go on showing the old language.
 fn set_key_placeholders<V: 'static>(
@@ -1179,8 +1159,7 @@ fn empty_facts() -> CoreFacts {
         checked_at: None,
         retry_elapsed: None,
         retarget_recovery: false,
-        exchange_attempt: 0,
-        exchange_switched: None,
+        exchange_switched: false,
         day_log: Default::default(),
         stream_port: None,
     }
@@ -1230,7 +1209,6 @@ fn snapshot(facts: &CoreFacts, cmd: Cmd) -> CoreFacts {
             .collect(),
         retry_elapsed: facts.retry_elapsed,
         retarget_recovery: facts.retarget_recovery,
-        exchange_attempt: facts.exchange_attempt,
         exchange_switched: facts.exchange_switched,
         // The command window has no page for the day pull; the Log tab reads it from the backend.
         day_log: Default::default(),

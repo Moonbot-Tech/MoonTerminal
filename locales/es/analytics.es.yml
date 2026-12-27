@@ -1417,3 +1417,4 @@ analytics.recording_off_settings: "la grabación está desactivada en esta sesi�
 analytics.purge.state_unavailable: "El núcleo no ha confirmado la lista completa de estrategias o su estado. Si los datos no se actualizan, vuelve a conectar el núcleo en el terminal e inténtalo de nuevo. Las operaciones siguen en el informe."
 analytics.purge.selection_conflict: "La selección ha cambiado o no coincide con las estrategias activas. En Estrategias, revisa las demás casillas de este núcleo y espera a que se confirmen los cambios. Eliminación cancelada."
 analytics.purge.last_active: "Es la última estrategia activa en este núcleo. Se ha cancelado la eliminación para evitar detener automáticamente todo el trading del núcleo. Detén la estrategia manualmente e inténtalo de nuevo."
+analytics.writer_stopped: "Se ha detenido el registro del informe. Consulta la causa en Registro."

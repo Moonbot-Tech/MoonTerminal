@@ -11,24 +11,6 @@ use moon_remote::core_new::{CoreState, Exchange};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-/// A decorated SSH target must still find its login, including before locate succeeds.
-#[test]
-fn ssh_display_addresses_keep_the_login_lookup_host() {
-    for target in [
-        "root@203.0.113.7:22",
-        "203.0.113.7:2222",
-        "root@203.0.113.7",
-        "203.0.113.7",
-    ] {
-        assert_eq!(super::view::target_host(target), "203.0.113.7");
-    }
-    assert_eq!(
-        super::view::target_host("root@[2001:db8::7]:22"),
-        "2001:db8::7"
-    );
-    assert_eq!(super::view::target_host("2001:db8::7"), "2001:db8::7");
-}
-
 /// Navigation must preserve disclosure ownership so closing can erase an earlier shown key.
 #[gpui::test]
 fn navigation_keeps_disclosure_until_explicit_hide(cx: &mut gpui::TestAppContext) {
@@ -64,15 +46,18 @@ fn completed_exchange_switch_opens_api_keys_once(cx: &mut gpui::TestAppContext) 
         let mut view = CoreCmdsView::controls(1, Cmd::SwitchExchange, window, cx);
         let mut facts = super::pages::tests::facts();
         facts.phases.insert(Cmd::SwitchExchange, CmdPhase::Done);
-        facts.exchange_attempt = 1;
-        facts.exchange_switched = Some(1);
+        facts.exchange_switched = true;
         view.fixture = Some(facts);
         view.follow_exchange_switch(cx);
         assert_eq!(view.cmd, Cmd::ApiKeys);
 
-        view.cmd = Cmd::SwitchExchange;
-        view.follow_exchange_switch(cx);
-        assert_eq!(view.cmd, Cmd::SwitchExchange);
+        let mut next = CoreCmdsView::controls(1, Cmd::SwitchExchange, window, cx);
+        next.fixture = view.fixture.take();
+        next.follow_exchange_switch(cx);
+        assert_eq!(next.cmd, Cmd::SwitchExchange);
+        next.fixture.as_mut().unwrap().exchange_switched = true;
+        next.follow_exchange_switch(cx);
+        assert_eq!(next.cmd, Cmd::ApiKeys);
         view
     });
     cx.update(|app| {
@@ -95,13 +80,12 @@ fn reselected_exchange_switch_opens_api_keys_after_completion(cx: &mut gpui::Tes
                 seen: None,
             },
         );
-        facts.exchange_attempt = 1;
         view.fixture = Some(facts);
         view.select(Cmd::SwitchExchange, false, window, cx);
         assert!(view.sent.is_empty());
         let facts = view.fixture.as_mut().expect("facts");
         facts.phases.insert(Cmd::SwitchExchange, CmdPhase::Done);
-        facts.exchange_switched = Some(1);
+        facts.exchange_switched = true;
         view.follow_exchange_switch(cx);
         assert_eq!(view.cmd, Cmd::ApiKeys);
         view
@@ -277,6 +261,7 @@ fn all_command_states_fit_locales_themes_and_window_sizes(cx: &mut gpui::TestApp
             UiThemeMode::Light,
             UiThemeMode::Dark,
             UiThemeMode::Graphite,
+            UiThemeMode::Obsidian,
             UiThemeMode::LightExperimental,
             UiThemeMode::DarkExperimental,
         ] {

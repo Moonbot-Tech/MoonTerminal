@@ -66,17 +66,14 @@ pub(in crate::settings) struct ServerBotEd {
     lines_scroll: ScrollHandle,
     /// The backend's line counter at the last render: a newer one scrolls to the newest line.
     seen_line_seq: u64,
-    /// The bot's state was asked for once this window: the first render of a known station does.
-    bot_asked: bool,
     /// The backend's job end last seen: a newer one clears the secrets typed for it.
     seen_finished: u64,
-    /// The backend's hand-over erase last seen: a newer one clears the bot's token input.
-    seen_erased: u64,
-    seen_restored: u64,
+    /// Start at the revision used to seed this window, even after an earlier handover.
+    seen_token: u64,
     /// The server's chat editor, wired to `access_draft` by the tab's `build`.
     pub(super) chats: ChatEd,
-    /// The server's chats as last read.
-    access_seen: Option<Access>,
+    /// The editable fields sent by this window, until the station accepts or rejects them.
+    sending: Option<Access>,
     /// Rows retained between renders, invalidated by comparison inputs.
     pub(super) cores_cache: super::station_cores::CoreCache,
     /// Which rows the full core list shows.
@@ -99,11 +96,6 @@ pub(in crate::settings) struct ServerBotEd {
 }
 
 impl ServerBotEd {
-    /// The server's chats, bot settings and chats' notifications as last read.
-    pub(super) fn access_seen(&self) -> Option<&Access> {
-        self.access_seen.as_ref()
-    }
-
     /// The server the station runs on, when this terminal set one up.
     pub(in crate::settings) fn known(&self) -> Option<&Target> {
         self.known.as_ref()
@@ -125,11 +117,12 @@ fn input<T: 'static>(
 /// Build the station's editors.
 ///
 /// Args:
-///     known: The server this terminal already set up ([`known_server`]); `None` shows the form.
+///     known: The server this terminal already set up; `None` shows the form.
 pub(in crate::settings) fn build<T: 'static>(
     window: &mut Window,
     cx: &mut Context<T>,
     known: Option<Target>,
+    seen_token: u64,
 ) -> ServerBotEd {
     let login = input(window, cx, false);
     login.update(cx, |st, c| st.set_value("root", window, c));
@@ -148,12 +141,10 @@ pub(in crate::settings) fn build<T: 'static>(
         known,
         lines_scroll: ScrollHandle::new(),
         seen_line_seq: 0,
-        bot_asked: false,
         seen_finished: 0,
-        seen_erased: 0,
-        seen_restored: 0,
+        seen_token,
         chats: ChatEd::new(window, cx),
-        access_seen: None,
+        sending: None,
         cores_cache: Default::default(),
         cores_filter: Default::default(),
         cores_query,
@@ -166,9 +157,19 @@ pub(in crate::settings) fn build<T: 'static>(
     }
 }
 
-/// The first server this terminal set up and closed.
-pub(in crate::settings) fn known_server() -> Option<Target> {
-    crate::backend::station::known_target()
+fn draft_target(
+    known: Option<&Target>,
+    draft: Option<&Target>,
+    unreadable: bool,
+) -> Result<Target, &'static str> {
+    if unreadable {
+        return Err("telegram.server.records_unreadable");
+    }
+    let target = known.ok_or("telegram.server.no_known_server")?;
+    if !draft.is_some_and(|ed| ed.host == target.host && ed.port == target.port) {
+        return Err("telegram.server.record_changed");
+    }
+    Ok(target.clone())
 }
 
 /// `host` or `host:port`; an IPv6 address goes in brackets when it names a port.
@@ -273,18 +274,34 @@ pub(super) fn draft_access(draft: &TelegramConfig, base: &Access) -> Access {
 pub(super) fn access_edited(draft: Option<&TelegramConfig>, base: Option<&Access>) -> bool {
     match (draft, base) {
         (Some(draft), Some(base)) => {
-            draft_access(draft, base)
-                != Access {
-                    zone: None,
-                    notify: None,
-                    // Groups are sent on their own (`station_groups`), never with an edit.
-                    groups: None,
-                    groups_order: None,
-                    ..base.clone()
-                }
+            draft.authorized_chat_ids != base.authorized_chat_ids
+                || draft.owner_chat_id != base.owner_chat_id
+                || draft.chat_access != base.chat_access
+                || base.bot.as_ref().is_some_and(|bot| draft.bot != *bot)
         }
         (None, None) => false,
         _ => true,
+    }
+}
+
+/// An accepted edit becomes the base even if the user has already typed something else.
+/// A separate pairing seen on the next read must still conflict with that newer draft.
+fn sync_draft(
+    draft: &mut Option<TelegramConfig>,
+    base: &mut Option<Access>,
+    accepted: Option<Access>,
+    current: Option<&Access>,
+) {
+    if let Some(saved) = accepted {
+        *base = Some(saved);
+    }
+    if let Some(read) = current
+        && Some(read) != base.as_ref()
+        && (!access_edited(draft.as_ref(), base.as_ref())
+            || !access_edited(draft.as_ref(), Some(read)))
+    {
+        *draft = Some(draft_of(read));
+        *base = Some(read.clone());
     }
 }
 
@@ -298,43 +315,28 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (finished, probe_pending, erased, line_seq, bot_unknown, new_access, bot_gone) = {
-            let b = self.backend.read(cx);
-            let access = b.station.bot.as_ref().and_then(|s| s.access.as_ref());
-            (
-                b.station.finished,
-                b.station.install_probe.is_some(),
-                b.station.erased,
-                b.station.line_seq,
-                b.station.bot.is_none() && b.station.bot_error.is_none(),
-                // Cloned only when it differs from the last read.
-                (access != self.telegram.server.access_seen.as_ref()).then(|| access.cloned()),
-                // Known to run no bot: its chats are gone, not merely unread for a moment.
-                b.station.bot.as_ref().is_some_and(|s| !s.has_token),
-            )
-        };
+        let station = &self.backend.read(cx).station;
+        let finished = station.finished;
+        let probe_pending = station.install_probe.is_some();
+        let token_revision = station.token_revision;
+        let line_seq = station.line_seq;
         let ed = &mut self.telegram.server;
-        // The server's chats read anew. An untouched draft follows them; an edited one keeps the
-        // base it was edited from, so "Apply" is refused ("discard the edits") when the server's
-        // chats moved meanwhile — a chat paired since is never dropped. A read without chats (the
-        // station restarting) keeps the edit; only a station known to run no bot clears it.
-        if let Some(access) = new_access {
-            let edited = access_edited(ed.access_draft.as_ref(), ed.access_base.as_ref());
-            match &access {
-                // Untouched, or just applied (the station now holds exactly the draft).
-                Some(read) if !edited || !access_edited(ed.access_draft.as_ref(), Some(read)) => {
-                    ed.access_draft = Some(draft_of(read));
-                    ed.access_base = Some(read.clone());
-                }
-                Some(_) => {}
-                None if bot_gone => {
-                    ed.access_draft = None;
-                    ed.access_base = None;
-                    ed.chats.close();
-                }
-                None => {}
-            }
-            ed.access_seen = access;
+        if ed.access_base.is_some() && station.bot.as_ref().is_some_and(|bot| !bot.has_token) {
+            ed.access_draft = None;
+            ed.access_base = None;
+            ed.sending = None;
+            ed.chats.close();
+        } else if !station.applying {
+            let accepted = ed
+                .sending
+                .take()
+                .filter(|_| matches!(station.applied, Some(Ok(_))));
+            sync_draft(
+                &mut ed.access_draft,
+                &mut ed.access_base,
+                accepted,
+                station.access(),
+            );
         }
         if line_seq != ed.seen_line_seq {
             ed.seen_line_seq = line_seq;
@@ -343,21 +345,12 @@ impl SettingsView {
         self.server_tape_sync(cx);
         self.station_cores_sync(cx);
         let ed = &mut self.telegram.server;
-        // A window opened straight on this tab never "activated" it: the first render asks.
-        let ask = matches!(
-            self.active,
-            super::super::Tab::TgBot | super::super::Tab::TgCore
-        ) && ed.known.is_some()
-            && bot_unknown
-            && !ed.bot_asked;
-        ed.bot_asked |= ask;
         if finished != ed.seen_finished {
             ed.seen_finished = finished;
-            let known = known_server();
+            let known = self.backend.read(cx).station.known.clone();
             if ed.known.as_ref().map(Target::addr) != known.as_ref().map(Target::addr) {
                 ed.station_access.clear();
-                ed.bot_asked = false;
-                ed.access_seen = None;
+                ed.sending = None;
                 ed.access_base = None;
                 ed.access_draft = None;
                 ed.chats.close();
@@ -379,20 +372,12 @@ impl SettingsView {
         }
         // Only a hand-over empties the bot's token field: a token typed there and not saved yet
         // is the user's, whatever other job ended.
-        if ask {
-            self.backend.update(cx, |b, bcx| b.station_refresh_bot(bcx));
-        }
         let ed = &mut self.telegram.server;
-        if erased != ed.seen_erased {
-            ed.seen_erased = erased;
-            self.telegram
-                .token
-                .update(cx, |st, c| st.set_value("", window, c));
-        }
-        let restored = self.backend.read(cx).station.restored;
-        if restored != self.telegram.server.seen_restored {
-            self.telegram.server.seen_restored = restored;
-            let token = self.backend.read(cx).config.telegram.token.clone();
+        if token_revision != ed.seen_token {
+            ed.seen_token = token_revision;
+            let b = self.backend.read(cx);
+            let draft = b.preview.as_ref().unwrap_or(&b.config);
+            let token = draft.telegram.token.clone();
             self.telegram
                 .token
                 .update(cx, |st, c| st.set_value(token.expose(), window, c));
@@ -427,6 +412,7 @@ impl SettingsView {
         let change = self.server_bot_change(Some(self.server_mini_choice(cx)), cx);
         Some(BotPlan::Transfer {
             token: saved.token.clone(),
+            notifications: Default::default(),
             // The bot's menu goes with its chats, and its zone is the header clock's.
             // The bot moves with this terminal's core groups, as it moves with its menu; a
             // terminal with none sends none.
@@ -462,22 +448,27 @@ impl SettingsView {
             .collect()
     }
 
+    /// A draft belongs to the station it was read from. Never redirect it on a late click.
+    pub(super) fn station_target(&mut self, cx: &mut Context<Self>) -> Option<Target> {
+        let station = &self.backend.read(cx).station;
+        match draft_target(
+            station.known.as_ref(),
+            self.telegram.server.known(),
+            station.hosts_unreadable,
+        ) {
+            Ok(target) => Some(target),
+            Err(key) => {
+                self.server_bot_run(Err(t!(key).to_string()), cx);
+                None
+            }
+        }
+    }
+
     /// Hand `job` to the backend, or show why it cannot start.
     pub(super) fn server_bot_run(&mut self, job: Result<Job, String>, cx: &mut Context<Self>) {
         match job {
             Ok(job) => {
-                let hand_over = matches!(
-                    job,
-                    Job::Install {
-                        bot: BotPlan::Transfer { .. },
-                        ..
-                    } | Job::Bot {
-                        bot: BotPlan::Transfer { .. },
-                        ..
-                    }
-                );
-                self.backend
-                    .update(cx, |b, bcx| b.station_start(job, hand_over, bcx));
+                self.backend.update(cx, |b, bcx| b.station_start(job, bcx));
             }
             Err(reason) => {
                 self.backend.update(cx, |b, bcx| {
@@ -491,12 +482,17 @@ impl SettingsView {
     }
 
     /// How the user gets in the first time, from the form.
-    fn server_bot_first_access(&self, cx: &App) -> Result<FirstAccess, String> {
+    fn server_bot_first_access(&self, cx: &App) -> Result<Option<FirstAccess>, String> {
         let ed = &self.telegram.server;
         let key = ed
             .by_key
             .then(|| (text(&ed.key_path, cx), secret(&ed.passphrase, cx)));
-        job::first_access(text(&ed.login, cx), secret(&ed.password, cx), key)
+        let password = secret(&ed.password, cx);
+        if key.is_none() && password.is_none() {
+            return Ok(None);
+        }
+        job::first_access(text(&ed.login, cx), password, key)
+            .map(Some)
             .map_err(|e| crate::backend::station::text::error(&e))
     }
 
@@ -531,10 +527,7 @@ impl SettingsView {
         Ok(Job::Resetup {
             setup: Setup {
                 target,
-                first: FirstAccess::Password {
-                    user: "root".into(),
-                    password: Zeroizing::new(String::new()),
-                },
+                first: None,
                 legacy_admin_password: secret(&ed.old_admin, cx),
                 // An installed station stays; "Update the service" moves it to the release. One
                 // the first install never sent is put there by the job itself.
@@ -560,26 +553,20 @@ impl SettingsView {
             return;
         }
         let path = moon_remote::hosts::Hosts::path();
-        let forgotten = moon_remote::hosts::Hosts::load(&path).and_then(|mut hosts| {
+        let forgotten = moon_remote::hosts::Hosts::edit(&path, |hosts| {
             if hosts.get(&source.addr) != Some(&source) {
                 return Err(moon_remote::hosts::HostEditError::Changed.into());
             }
             hosts.forget(&source.addr);
-            hosts.save(&path)
+            Ok(())
         });
-        let outcome = match forgotten {
-            Ok(()) => {
-                self.telegram.server.known = known_server();
-                Ok(t!("telegram.server.forgotten", addr = source.addr).to_string())
-            }
-            Err(e) => {
-                self.server_bot_run(Err(crate::backend::station::text::error(&e)), cx);
-                return;
-            }
-        };
+        if let Err(e) = forgotten {
+            self.server_bot_run(Err(crate::backend::station::text::error(&e)), cx);
+            return;
+        }
+        let outcome = Ok(t!("telegram.server.forgotten", addr = source.addr).to_string());
         let ed = &mut self.telegram.server;
-        ed.bot_asked = false;
-        ed.access_seen = None;
+        ed.sending = None;
         ed.access_base = None;
         ed.access_draft = None;
         ed.chats.close();
@@ -588,7 +575,20 @@ impl SettingsView {
             b.station_forgotten(outcome);
             bcx.notify();
         });
+        self.telegram.server.known = self.backend.read(cx).station.known.clone();
         cx.notify();
+    }
+
+    /// The same read status for the server card and its message editors.
+    pub(super) fn station_bot_words(&self, cx: &App) -> String {
+        let station = &self.backend.read(cx).station;
+        match (&station.bot_error, &station.bot) {
+            (Some(error), _) => {
+                t!("telegram.server.bot_unreadable", error = error.clone()).to_string()
+            }
+            (None, Some(bot)) => bot_words(bot),
+            (None, None) => t!("telegram.server.bot_unknown").to_string(),
+        }
     }
 
     /// The bot on the server, on top of the bot's segment: how it is, its token.
@@ -597,7 +597,6 @@ impl SettingsView {
         let b = self.backend.read(cx);
         let busy = b.station.busy();
         let bot = b.station.bot.clone();
-        let bot_error = b.station.bot_error.clone();
         let has_local = !b.config.telegram.token.is_empty();
         let addr = self
             .telegram
@@ -607,14 +606,8 @@ impl SettingsView {
             .map(Target::addr)
             .unwrap_or_default();
         let has_token = bot.as_ref().is_some_and(|b| b.has_token);
-        let words = match (&bot_error, &bot) {
-            (Some(error), _) => {
-                t!("telegram.server.bot_unreadable", error = error.clone()).to_string()
-            }
-            (None, Some(bot)) => bot_words(bot),
-            (None, None) => t!("telegram.server.bot_unknown").to_string(),
-        };
-        let words_color = match bot_error {
+        let words = self.station_bot_words(cx);
+        let words_color = match b.station.bot_error {
             Some(_) => rgba_from(p.red_text, 1.0),
             None => rgba_from(p.text, 1.0),
         };
@@ -668,15 +661,15 @@ impl SettingsView {
                             // A replaced token keeps the server's Mini App; a first one takes
                             // the choice made here.
                             let mini_app = (!has_token).then(|| this.server_mini_choice(cx));
-                            let job = match (known_server(), token.is_empty()) {
-                                (_, true) => {
-                                    Err(t!("telegram.server.need_server_token").to_string())
-                                }
-                                (None, _) => Err(t!("telegram.server.no_known_server").to_string()),
-                                (Some(_), false) if local => {
+                            let Some(target) = this.station_target(cx) else {
+                                return;
+                            };
+                            let job = match token.is_empty() {
+                                true => Err(t!("telegram.server.need_server_token").to_string()),
+                                false if local => {
                                     Err(t!("telegram.server.token_is_local").to_string())
                                 }
-                                (Some(target), false) => Ok(Job::ServerToken {
+                                false => Ok(Job::ServerToken {
                                     target,
                                     token: Secret::new(token),
                                     change: this.server_bot_change(mini_app, cx),
@@ -693,10 +686,11 @@ impl SettingsView {
                                 t!("telegram.server.move_bot").to_string(),
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
-                                let job = match (known_server(), this.server_bot_transfer(cx)) {
-                                    (Some(target), Some(bot)) => Ok(Job::Bot { target, bot }),
-                                    _ => return,
-                                };
+                                let job =
+                                    match (this.station_target(cx), this.server_bot_transfer(cx)) {
+                                        (Some(target), Some(bot)) => Ok(Job::Bot { target, bot }),
+                                        _ => return,
+                                    };
                                 this.server_bot_run(job, cx);
                             }))
                             .render(),
@@ -706,7 +700,7 @@ impl SettingsView {
                         row.child(
                             button("server-bot-off", t!("telegram.server.bot_off").to_string())
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(target) = known_server() {
+                                    if let Some(target) = this.station_target(cx) {
                                         this.server_bot_run(
                                             Ok(Job::BotOff {
                                                 target,
@@ -803,7 +797,7 @@ impl SettingsView {
                     .label(t!("telegram.server.mini_app").to_string())
                     .description(t!("telegram.server.mini_app_hint").to_string())
                     .on_change(cx.listener(|this, v: &bool, _, cx| {
-                        if let Some(target) = known_server() {
+                        if let Some(target) = this.station_target(cx) {
                             this.server_bot_run(Ok(Job::MiniApp { target, on: *v }), cx);
                         }
                     })),
@@ -844,26 +838,19 @@ impl SettingsView {
     /// Returns:
     ///     Whether the job started; `false` with no station, no draft, or a job already running.
     pub(in crate::settings) fn apply_station_access(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(target) = known_server() else {
+        let Some(target) = self.station_target(cx) else {
             return false;
         };
-        if self.backend.read(cx).station.busy() {
+        let station = &self.backend.read(cx).station;
+        if station.busy() {
             return false;
         }
-        let ed = &self.telegram.server;
-        let Some((base, access)) =
-            ed.access_base
-                .clone()
-                .zip(ed.access_draft.as_ref())
-                .map(|(base, draft)| {
-                    let access = draft_access(draft, &base);
-                    (base, access)
-                })
-        else {
+        let ed = &mut self.telegram.server;
+        let Some((base, draft)) = ed.access_base.clone().zip(ed.access_draft.as_ref()) else {
             return false;
         };
-        // A job refused before it starts must not leave an older answer to be read as this one's.
-        self.backend.update(cx, |b, _| b.station.applied = None);
+        let access = draft_access(draft, &base);
+        ed.sending = Some(access.clone());
         self.server_bot_run(
             Ok(Job::Access {
                 target,
@@ -886,8 +873,9 @@ impl SettingsView {
     pub(super) fn revert_station_access(&mut self, cx: &mut Context<Self>) {
         self.close_after_station = None;
         let ed = &mut self.telegram.server;
-        ed.access_draft = ed.access_seen.as_ref().map(draft_of);
-        ed.access_base = ed.access_seen.clone();
+        ed.sending = None;
+        ed.access_base = self.backend.read(cx).station.access().cloned();
+        ed.access_draft = ed.access_base.as_ref().map(draft_of);
         ed.chats.close();
         self.backend.update(cx, |b, bcx| {
             b.station.applied = None;
@@ -911,6 +899,16 @@ impl SettingsView {
             .gap(10.0)
             .child(self.server_bot_hint("telegram.server.intro", cx));
         let section = match self.telegram.server.known.clone() {
+            _ if st.hosts_unreadable => section
+                .child(self.server_bot_hint("telegram.server.records_unreadable", cx))
+                .child(
+                    MoonButton::new("station-read-hosts")
+                        .label(t!("core_cmds.common.retry_again").to_string())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.backend.update(cx, |b, cx| b.station_refresh_bot(cx));
+                        }))
+                        .render(),
+                ),
             Some(target) => self.server_bot_known(section, &target, cx),
             // The intro's detail sits behind "more" here too; the install review still lists
             // every change before anything runs.
@@ -1038,6 +1036,11 @@ impl SettingsView {
         let p = MoonPalette::active(cx);
         let bullet = |key: &str| self.server_bot_note(format!("\u{2022} {}", t!(key)), cx);
         section
+            .when(probe.changed, |s| {
+                s.child(div().text_color(rgba_from(p.red_text, 1.0)).child(
+                    t!("connect_wizard.review.changed", addr = probe.target.addr()).to_string(),
+                ))
+            })
             .child(
                 div().child(
                     t!(

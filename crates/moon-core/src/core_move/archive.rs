@@ -2,9 +2,9 @@
 //!
 //! The input is the settings snapshot MoonBot's own VPS wizard saves ("Get settings"), or the same
 //! ZIP taken straight from the core ([`super::snapshot`]): the bot configuration, its INI and
-//! strategy files at their paths inside the bot folder. This module
-//! checks it, adds the report database rebuilt from the replica under the name the core opens,
-//! and sets one INI switch for the first start.
+//! strategy files at their paths inside the bot folder. Preserve any report already
+//! in a manual ZIP. A rebuilt report travels separately after the source stops.
+//! Set one INI switch for the first start.
 //!
 //! That switch is `KeepOrdersAfterCrash`. As the MoonBot Linux package's README warns, a copy of
 //! a running bot's configuration carries an unfinished session, and the bot's usual handling of
@@ -14,7 +14,6 @@
 //! ([`MoveArchive::ini_flag_added`]).
 
 use std::io::{Cursor, Read, Write};
-use std::path::Path;
 
 use anyhow::Context;
 use zip::write::SimpleFileOptions;
@@ -63,13 +62,8 @@ pub struct MoveArchive {
 ///
 /// `exchange` is the core's exchange when the caller knows it — the user's choice or the name the
 /// core reports for itself — and is otherwise read off the strategy files, which fails when a
-/// snapshot holds several; `report_db` is a rebuilt database file to put in as
-/// `data/<exchange>.db`.
-pub fn compose(
-    snapshot: &[u8],
-    exchange: Option<&str>,
-    report_db: Option<&Path>,
-) -> anyhow::Result<MoveArchive> {
+/// snapshot holds several.
+pub fn compose(snapshot: &[u8], exchange: Option<&str>) -> anyhow::Result<MoveArchive> {
     let mut zip = zip::ZipArchive::new(Cursor::new(snapshot)).context("read the settings ZIP")?;
     let mut names = Vec::with_capacity(zip.len());
     for i in 0..zip.len() {
@@ -96,10 +90,6 @@ pub fn compose(
     let has_strategies = names
         .iter()
         .any(|n| n.starts_with("data/") && n.ends_with(STRAT_SUFFIX));
-    anyhow::ensure!(
-        !(carries_db && report_db.is_some()),
-        "the ZIP already carries {db_name}: drop it or do not add a rebuilt one"
-    );
 
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let mut ini: Option<Vec<u8>> = None;
@@ -122,17 +112,12 @@ pub fn compose(
     let (ini, ini_flag_added) = with_keep_orders(ini.as_deref());
     out.start_file(BOT_INI, options())?;
     out.write_all(&ini)?;
-    if let Some(path) = report_db {
-        let data = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
-        out.start_file(db_name.as_str(), options())?;
-        out.write_all(&data)?;
-    }
     let bytes = out.finish()?.into_inner();
     Ok(MoveArchive {
         bytes,
         exchange,
         ini_flag_added,
-        report_db: (carries_db || report_db.is_some()).then_some(db_name),
+        report_db: carries_db.then_some(db_name),
         has_strategies,
     })
 }

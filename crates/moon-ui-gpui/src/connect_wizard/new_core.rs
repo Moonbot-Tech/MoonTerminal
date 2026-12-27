@@ -53,10 +53,7 @@ impl ConnectWizardView {
                 t!("connect_wizard.server.probing"),
                 cx,
             ),
-            NewPhase::Review {
-                target,
-                fingerprint,
-            } => self.review_screen(target, fingerprint, cx),
+            NewPhase::Review(key) => self.review_screen(key, cx),
             NewPhase::Checking => waiting(
                 t!("connect_wizard.server.title"),
                 t!("connect_wizard.server.checking"),
@@ -183,19 +180,30 @@ impl ConnectWizardView {
     }
 
     /// The server's host key, confirmed before the login goes to it.
-    fn review_screen(
+    pub(super) fn review_screen(
         &mut self,
-        target: moon_remote::ssh::Target,
-        fingerprint: String,
+        key: moon_remote::setup::HostKey,
         cx: &mut Context<Self>,
     ) -> Screen {
+        let moon_remote::setup::HostKey {
+            target,
+            fingerprint,
+            changed,
+        } = key;
         let ok = self.server.fingerprint_ok;
         let (t2, f2) = (target.clone(), fingerprint.clone());
         let close_password = self
             .server
             .close_password_choice(|this: &mut Self, on, _| this.server.close_password = on, cx);
         let mut screen = Screen::new(t!("connect_wizard.server.title"))
-            .sub(t!("connect_wizard.review.sub", addr = target.addr()))
+            .sub(t!(
+                if changed {
+                    "connect_wizard.review.changed"
+                } else {
+                    "connect_wizard.review.sub"
+                },
+                addr = target.addr()
+            ))
             .child(div().font_family(design::mono()).child(fingerprint.clone()))
             .child(
                 MoonCheckbox::new("cw-fingerprint")
@@ -365,12 +373,13 @@ impl ConnectWizardView {
             ))
     }
 
-    /// The outgoing-address choice: on a server with more than one address a select, or why the
-    /// server cannot bind a core; on a single-address server how a bought address shows up (or
-    /// nothing, with an old systemd). The select's items always follow this check, so a pick made
-    /// for another server is never carried into this install.
-    fn egress_choice(&mut self, check: &ServerCheck, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let alternatives = check.egress.alternatives();
+    /// Refresh both values and the translated primary label, preserving a still valid selection.
+    fn sync_egress(
+        &self,
+        check: &ServerCheck,
+        alternatives: &[std::net::Ipv4Addr],
+        cx: &mut Context<Self>,
+    ) {
         let offered: Vec<Option<std::net::Ipv4Addr>> = if check.egress.supported() {
             std::iter::once(None)
                 .chain(alternatives.iter().copied().map(Some))
@@ -378,16 +387,21 @@ impl ConnectWizardView {
         } else {
             Vec::new()
         };
-        if offered != self.egress_offered {
-            self.egress_offered = offered.clone();
-            let primary = match check.egress.primary {
-                Some(address) => t!(
-                    "connect_wizard.check.egress_primary",
-                    address = address.to_string()
-                ),
-                None => t!("connect_wizard.check.egress_primary_unknown"),
-            }
-            .to_string();
+        let primary = match check.egress.primary {
+            Some(address) => t!(
+                "connect_wizard.check.egress_primary",
+                address = address.to_string()
+            ),
+            None => t!("connect_wizard.check.egress_primary_unknown"),
+        }
+        .to_string();
+        use moon_ui::MoonSearchableListItem as _;
+        let current = self.egress.read(cx).items();
+        if current.iter().map(|item| item.value()).ne(offered.iter())
+            || current
+                .first()
+                .is_some_and(|item| item.title().as_ref() != primary)
+        {
             self.egress.update(cx, |state, cx| {
                 state.set_items(
                     offered.iter().map(|value| {
@@ -401,6 +415,15 @@ impl ConnectWizardView {
                 }
             });
         }
+    }
+
+    /// The outgoing-address choice: on a server with more than one address a select, or why the
+    /// server cannot bind a core; on a single-address server how a bought address shows up (or
+    /// nothing, with an old systemd). The select's items always follow this check, so a pick made
+    /// for another server is never carried into this install.
+    fn egress_choice(&mut self, check: &ServerCheck, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let alternatives = check.egress.alternatives();
+        self.sync_egress(check, &alternatives, cx);
         // One address only: the core leaves from it, and a bought second address that is not set
         // up on the server yet is the usual reason the list is missing — say how it appears.
         if alternatives.is_empty() {
@@ -960,3 +983,6 @@ fn status_line(status: &CoreStatus) -> String {
     )
     .to_string()
 }
+
+#[cfg(test)]
+mod tests;

@@ -136,11 +136,9 @@ impl ConnectWizardView {
     }
 
     /// Go from the question into the SSH login of a Linux server.
-    fn attach_from_question(&mut self, cx: &mut Context<Self>) {
+    fn attach_from_question(&mut self) {
         self.by_key.forget_attempt();
         self.leave_login();
-        self.backend
-            .update(cx, |b, cx| b.core_new_prepare_login(cx));
         self.server.fingerprint_ok = false;
         self.server.login_only = true;
         self.branch = Some(Branch::Attach);
@@ -149,8 +147,6 @@ impl ConnectWizardView {
     /// Back from the attach branch to the question, its answer kept.
     pub(super) fn back_to_question(&mut self, cx: &mut Context<Self>) {
         self.error = None;
-        self.backend
-            .update(cx, |b, cx| b.core_new_prepare_login(cx));
         self.by_key.forget_attempt();
         self.by_key.step = Step::Port;
         self.leave_login();
@@ -265,7 +261,7 @@ impl ConnectWizardView {
         self.error = None;
         self.by_key.key_at_hand = false;
         match self.by_key.step {
-            Step::Port if self.by_key.host == Host::LinuxServer => self.attach_from_question(cx),
+            Step::Port if self.by_key.host == Host::LinuxServer => self.attach_from_question(),
             Step::Port => match logic::parse_port(&text(&self.by_key.port, cx)) {
                 Some(port) => {
                     self.by_key.chosen_port = port;

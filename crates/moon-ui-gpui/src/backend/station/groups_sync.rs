@@ -1,6 +1,4 @@
-//! Compare station memberships and admit each automatic payload at most once per destination.
-
-use std::collections::BTreeSet;
+//! Reconcile changed local memberships without fighting edits from another terminal.
 
 use moon_core::config::CoreGroup;
 use moon_core::station_api::{Access, ListedCore};
@@ -18,8 +16,7 @@ type Attempt = (String, Signature);
 /// Attempts survive failed jobs and later reads, so multiple terminals cannot fight in a loop.
 #[derive(Default)]
 pub(super) struct GroupsSync {
-    attempted: BTreeSet<Attempt>,
-    in_flight: Option<Attempt>,
+    last: Option<Attempt>,
 }
 
 impl GroupsSync {
@@ -40,14 +37,19 @@ impl GroupsSync {
         let access = access?;
         access.groups.as_ref()?;
         let (translated, unmapped) = translated_groups(ours, here, listing);
-        if unmapped > 0 || same_groups(&translated, &access.report_groups()) {
+        if unmapped > 0 {
             return None;
         }
         let attempt = (target.addr(), signature(&translated));
-        if !self.attempted.insert(attempt.clone()) {
+        if self.last.as_ref() == Some(&attempt) {
             return None;
         }
-        self.in_flight = Some(attempt);
+        // An already matching edit also replaces the previous local value.
+        let matched = attempt.1 == signature(&access.report_groups());
+        self.last = Some(attempt);
+        if matched {
+            return None;
+        }
         Some(Job::Groups {
             target,
             groups: ours.to_vec(),
@@ -56,10 +58,8 @@ impl GroupsSync {
 
     /// A fresh unmapped listing is a deferral, not a failed write; release only that admission.
     pub(super) fn translation_seen(&mut self, unmapped: usize) {
-        if let Some(attempt) = self.in_flight.take()
-            && unmapped > 0
-        {
-            self.attempted.remove(&attempt);
+        if unmapped > 0 {
+            self.last = None;
         }
     }
 }

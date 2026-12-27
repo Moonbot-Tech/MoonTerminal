@@ -58,18 +58,20 @@ valid_name() {
 # Install stdin-produced content at $1 with mode $2 and owner $3, only when it differs.
 # Prints "changed" or "unchanged".
 put_file() {
-    tmp=$(mktemp)
-    cat >"$tmp"
+    tmp=$(mktemp "$1.XXXXXX") || return 1
+    if ! cat >"$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
     if [ -f "$1" ] && cmp -s "$tmp" "$1"; then
         rm -f "$tmp"
         echo unchanged
     else
         # Returned, not left to `set -e`: a caller testing put_file in an `if` has errexit off.
-        if ! install -m "$2" -o "${3%%:*}" -g "${3##*:}" "$tmp" "$1"; then
+        if ! chown "$3" "$tmp" || ! chmod "$2" "$tmp" || ! mv -f "$tmp" "$1"; then
             rm -f "$tmp"
             return 1
         fi
-        rm -f "$tmp"
         echo changed
     fi
 }
@@ -219,7 +221,33 @@ ufw_state() {
     fi
 }
 
-# probe <ssh_port>: read-only. Every other listening port is listed: the firewall will close it.
+# Leave the machine's policy in place if another service depends on it.
+# The template alone matters: a move waiting for its first start need not
+# have a loaded instance, a listener or an enabled unit yet.
+firewall_users() {
+    keep=$(fw_ports "$1")
+    units=$(systemctl list-unit-files --type=service --no-legend --plain 2>/dev/null) || { echo 'keep=unknown'; return; }
+    names=$(printf '%s\n' "$units" | awk '$1 ~ /\.service$/ && ($1 !~ /@\.service$/ || $1 == "moonbot@.service") {print $1}')
+    test -n "$names" || { echo 'keep=unknown'; return; }
+    for unit in $names; do
+        case "$unit" in
+        moonbot@*.service | moonbot.service) echo "keep=$unit"; return ;;
+        esac
+    done
+    # A manually named service can still start MoonBot. Never log ExecStart.
+    commands=$(systemctl show -p ExecStart -- $names 2>/dev/null) || { echo 'keep=unknown'; return; }
+    case "$commands" in *'/MoonBot '*|*'/MoonBot') echo 'keep=MoonBot'; return ;; esac
+    found=$(listeners) || { echo 'keep=unknown'; return; }
+    for listen in $found; do
+        open=no
+        for p in $keep; do
+            [ "$listen" = "$p/tcp" ] && open=yes
+        done
+        [ "$open" = yes ] || echo "keep=$listen"
+    done
+}
+
+# probe <ssh_port>: read-only.
 step_probe() {
     sshport=${1:-22}
     echo "arch=$(uname -m)"
@@ -243,18 +271,24 @@ step_probe() {
     else
         echo "ufw_saved=0"
     fi
-    keep=$(fw_ports "$sshport")
-    if found=$(listeners); then
-        for listen in $found; do
-            open=no
-            for p in $keep; do
-                [ "$listen" = "$p/tcp" ] && open=yes
-            done
-            [ "$open" = yes ] || echo "listen=$listen"
-        done
-    else
-        echo "listen=unknown"
+    firewall_users "$sshport"
+}
+
+append_public_keys() {
+    # A last line without its newline would glue the appended key onto it.
+    if [ -s "$keys" ] && [ -n "$(tail -c 1 "$keys")" ]; then
+        echo >>"$keys"
     fi
+    while IFS= read -r pub; do
+        body=$(printf '%s\n' "$pub" | awk '{print $2}')
+        if grep -qF "$body" "$keys"; then
+            echo "key=present"
+        else
+            printf '%s\n' "$pub" >>"$keys"
+            echo "key=added"
+        fi
+    done <"$keys_in"
+    rm -f "$keys_in"
 }
 
 # admin <name>; stdin: public key lines — the app's first, then the user's own when the first login
@@ -282,16 +316,7 @@ step_admin() {
     install -d -m 700 -o "$name" -g "$primary" "$home/.ssh"
     keys="$home/.ssh/authorized_keys"
     [ -f "$keys" ] || install -m 600 -o "$name" -g "$primary" /dev/null "$keys"
-    while IFS= read -r pub; do
-        body=$(printf '%s\n' "$pub" | awk '{print $2}')
-        if grep -qF "$body" "$keys"; then
-            echo "key=present"
-        else
-            printf '%s\n' "$pub" >>"$keys"
-            echo "key=added"
-        fi
-    done <"$keys_in"
-    rm -f "$keys_in"
+    append_public_keys
     chown "$name:$primary" "$keys"
     chmod 600 "$keys"
 }
@@ -305,7 +330,19 @@ step_helper() {
     tmp=$(mktemp)
     cat >"$tmp"
     head -n1 "$tmp" | grep -q '^#!/bin/sh' || die "the helper does not look like a script"
-    echo "helper=$(put_file "$HELPER" 755 root:root <"$tmp")"
+    # Setup still checks the units and sudo rule when a newer helper is present.
+    version=$(sed -n 's/^HELPER_VERSION=\([0-9]*\)$/\1/p' "$tmp")
+    previous=
+    if [ -f "$HELPER" ]; then
+        previous=$(sed -n 's/^HELPER_VERSION=\([0-9]*\)$/\1/p' "$HELPER")
+    fi
+    if [ "${previous:-0}" -gt "${version:-0}" ]; then
+        installed=unchanged
+    elif ! installed=$(put_file "$HELPER" 755 root:root <"$tmp"); then
+        rm -f "$tmp"
+        die "could not install the station helper"
+    fi
+    echo "helper=$installed"
     rm -f "$tmp"
     rule=$(mktemp)
     # The administrator has no password (step_admin), so sudo asks for none. Whoever holds the
@@ -469,52 +506,89 @@ step_service() {
     echo "rmem_max=$(cat /proc/sys/net/core/rmem_max)"
 }
 
-# harden: keys only, no root login. Our file sorts before cloud-init's 50-cloud-init.conf, and
-# sshd takes the first value it reads. Verified through `sshd -T`, rolled back on any doubt. The
-# hand-made reopener sorts before our file and would keep root open, so it is moved aside first.
-step_harden() {
-    sshd_includes_dropins ||
-        die "sshd_config does not include sshd_config.d"
+# Restore only what this attempt changed. The backup is outside sshd's *.conf glob.
+restore_dropin() {
+    case "${3:-}" in yes | no) ;; *) die "missing reopener state" ;; esac
+    case "${2:-}" in
+    created) rm -f "$1" ;;
+    replaced) mv -f "$1.moon-before" "$1" ;;
+    kept) ;;
+    *) die "unknown sshd drop-in state" ;;
+    esac
+    [ "$3" = no ] || password_dropin_back
+}
+
+undo_close() {
+    restore_dropin "$@"
+    sshd -t
+    reload_sshd
+    echo "sshd=reopened"
+}
+
+prepare_close() {
     password_dropin_settle
     moved=no
     if [ -f "$PASSWORD_DROPIN" ]; then
         password_dropin_aside
         moved=yes
     fi
-    if ! state=$(printf '%s\n' \
-        '# moon-station: keys only, no root. Sorted first so no later file can reopen it.' \
-        'PermitRootLogin no' \
-        'PasswordAuthentication no' \
-        'KbdInteractiveAuthentication no' | put_file "$SSHD_DROPIN" 644 root:root); then
-        password_dropin_back
-        die "could not write $SSHD_DROPIN"
-    fi
-    [ "$moved" = no ] || state=changed
-    if ! sshd -t; then
-        rm -f "$SSHD_DROPIN"
-        password_dropin_back
-        die "sshd rejected the configuration; removed it"
-    fi
-    effective=$(sshd_effective || true)
-    for want in 'permitrootlogin no' 'passwordauthentication no' 'kbdinteractiveauthentication no'; do
-        if ! printf '%s\n' "$effective" | grep -qx "$want"; then
-            rm -f "$SSHD_DROPIN"
-            password_dropin_back
-            reload_sshd
-            die "sshd still does not say \"$want\"; removed our file"
-        fi
-    done
-    reload_sshd
-    echo "sshd=$state"
 }
 
-# unharden: the rollback of harden, for when the new logins do not work.
+# Close both forms of password login and verify every setting, including the
+# station-specific root restriction. A repeat install can find an older file.
+close_sshd() {
+    file=$1
+    shift
+    dropin=created
+    if [ -f "$file" ]; then
+        if ! cp -p "$file" "$file.moon-before"; then
+            password_dropin_back
+            die "could not preserve $file"
+        fi
+        dropin=replaced
+    fi
+    if ! state=$(put_file "$file" 644 root:root); then
+        password_dropin_back
+        die "could not write $file"
+    fi
+    if [ "$state" = unchanged ]; then
+        dropin=kept
+        rm -f "$file.moon-before"
+    fi
+    if ! sshd -t; then
+        restore_dropin "$file" "$dropin" "$moved"
+        die "sshd rejected the configuration"
+    fi
+    effective=$(sshd_effective || true)
+    for want in 'passwordauthentication no' 'kbdinteractiveauthentication no' "$@"; do
+        if ! printf '%s\n' "$effective" | grep -qx "$want"; then
+            restore_dropin "$file" "$dropin" "$moved"
+            die "sshd still does not say \"$want\""
+        fi
+    done
+    if ! reload_sshd; then
+        restore_dropin "$file" "$dropin" "$moved"
+        die "sshd did not reload"
+    fi
+    [ "$moved" = no ] || state=changed
+    echo "sshd=$state"
+    echo "dropin=$dropin"
+    echo "moved=$moved"
+}
+
+step_harden() {
+    sshd_includes_dropins || die "sshd_config does not include sshd_config.d"
+    prepare_close
+    close_sshd "$SSHD_DROPIN" 'permitrootlogin no' <<'EOF'
+# moon-station: keys only, no root. Sorted first so no later file can reopen it.
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+EOF
+}
+
 step_unharden() {
-    rm -f "$SSHD_DROPIN"
-    password_dropin_back
-    sshd -t
-    reload_sshd
-    echo "sshd=reopened"
+    undo_close "$SSHD_DROPIN" "$@"
 }
 
 # authorize <login>; stdin: public key lines. Appends to that login's authorized_keys every key
@@ -557,20 +631,7 @@ step_authorize() {
         chown "$name:$primary" "$keys"
         chmod 600 "$keys"
     fi
-    # A last line without its newline would glue the appended key onto it.
-    if [ -s "$keys" ] && [ -n "$(tail -c 1 "$keys")" ]; then
-        echo >>"$keys"
-    fi
-    while IFS= read -r pub; do
-        body=$(printf '%s\n' "$pub" | awk '{print $2}')
-        if grep -qF "$body" "$keys"; then
-            echo "key=present"
-        else
-            printf '%s\n' "$pub" >>"$keys"
-            echo "key=added"
-        fi
-    done <"$keys_in"
-    rm -f "$keys_in"
+    append_public_keys
 }
 
 # key-only: password logins off, nothing else touched — for a core's server. The way in that
@@ -582,13 +643,8 @@ step_authorize() {
 # `sshd=changed` when this step closed it. The hand-made reopener is moved aside on the way: moving
 # it is a change too, so a server it sat on is never reported as closed already.
 step_key_only() {
-    password_dropin_settle
-    moved=no
-    if [ -f "$PASSWORD_DROPIN" ]; then
-        password_dropin_aside
-        moved=yes
-    fi
-    # Asked first: a server closed in its main sshd_config needs no drop-in directory at all.
+    prepare_close
+    # A server closed in its main sshd_config needs no drop-in directory at all.
     if [ "$moved" = no ] && sshd_refuses_passwords; then
         echo "sshd=already"
         return 0
@@ -597,39 +653,15 @@ step_key_only() {
         password_dropin_back
         die "sshd_config does not include sshd_config.d"
     fi
-    if ! printf '%s\n' \
-        '# MoonBot core: key logins only. Sorted first so no later file can reopen it.' \
-        'PasswordAuthentication no' \
-        'KbdInteractiveAuthentication no' | put_file "$KEY_ONLY_DROPIN" 644 root:root >/dev/null; then
-        password_dropin_back
-        die "could not write $KEY_ONLY_DROPIN"
-    fi
-    if ! sshd -t; then
-        rm -f "$KEY_ONLY_DROPIN"
-        password_dropin_back
-        die "sshd rejected the configuration; removed it"
-    fi
-    if ! sshd_refuses_passwords; then
-        rm -f "$KEY_ONLY_DROPIN"
-        password_dropin_back
-        die "sshd would still take a password; removed our file"
-    fi
-    # A file left behind an sshd that never read it would make the next run say `already`.
-    if ! reload_sshd; then
-        rm -f "$KEY_ONLY_DROPIN"
-        password_dropin_back
-        die "sshd did not reload; removed our file"
-    fi
-    echo "sshd=changed"
+    close_sshd "$KEY_ONLY_DROPIN" <<'EOF'
+# MoonBot core: key logins only. Sorted first so no later file can reopen it.
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+EOF
 }
 
-# key-only-off: the rollback of key-only, for when the key login does not work afterwards.
 step_key_only_off() {
-    rm -f "$KEY_ONLY_DROPIN"
-    password_dropin_back
-    sshd -t
-    reload_sshd
-    echo "sshd=reopened"
+    undo_close "$KEY_ONLY_DROPIN" "$@"
 }
 
 valid_port() {
@@ -664,7 +696,7 @@ note_added() {
 }
 
 # firewall <ssh_port>: the SSH ports (sshd's own and the given one) are allowed; an active ufw
-# gains only them, an inactive one is turned on denying everything else incoming, enabled LAST.
+# gains only them, only an unshared inactive one is enabled, after SSH has been allowed.
 # Prints every `firewall_added=<port>`, `firewall_prev_in=<policy>` when it enables, and as its
 # last line `firewall=unchanged|rule-added|enabled` for the rollback.
 step_firewall() {
@@ -681,6 +713,12 @@ step_firewall() {
         LC_ALL=C ufw status | sed 's/^/ufw: /' || true
         if [ "$any" = yes ]; then echo "firewall=rule-added"; else echo "firewall=unchanged"; fi
     else
+        held=$(firewall_users "$port")
+        if [ -n "$held" ]; then
+            echo "$held"
+            echo "firewall=unchanged"
+            return
+        fi
         prev=$(sed -n 's/^DEFAULT_INPUT_POLICY=//p' /etc/default/ufw 2>/dev/null | tr -d '"' | head -n1 || true)
         echo "firewall_prev_in=${prev:-unknown}"
         for p in $ports; do
@@ -688,7 +726,6 @@ step_firewall() {
             note_added "$p" "$out" || true
         done
         LC_ALL=C ufw default deny incoming >/dev/null
-        LC_ALL=C ufw default allow outgoing >/dev/null
         LC_ALL=C ufw --force enable >/dev/null
         LC_ALL=C ufw status | sed 's/^/ufw: /' || true
         echo "firewall=enabled"
@@ -750,10 +787,10 @@ admin) step_admin "$@" ;;
 helper) step_helper "$@" ;;
 service) step_service ;;
 harden) step_harden ;;
-unharden) step_unharden ;;
+unharden) step_unharden "$@" ;;
 authorize) step_authorize "$@" ;;
 key-only) step_key_only ;;
-key-only-off) step_key_only_off ;;
+key-only-off) step_key_only_off "$@" ;;
 ufw-install) step_ufw_install ;;
 firewall) step_firewall "$@" ;;
 firewall-off) step_firewall_off "$@" ;;

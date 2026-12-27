@@ -31,7 +31,9 @@ fn locate_reads_ours_hand_installed_and_missing_cores() {
 #[test]
 fn locate_promotes_only_a_lone_candidate_with_a_confirmed_port() {
     let confirmed = "LOCATE_CANDIDATE=UNIT_01.service|/root/moonbot-a|1|1\n";
-    let LocateResult::Found(one) = locate_reply(confirmed) else {
+    let LocateResult::Found(one) =
+        locate_reply(confirmed, 3302, |_| panic!("marker already matched"))
+    else {
         panic!("a port-confirmed lone candidate must be usable");
     };
     assert_eq!(one.unit, "UNIT_01.service");
@@ -39,7 +41,7 @@ fn locate_promotes_only_a_lone_candidate_with_a_confirmed_port() {
     assert_eq!(one.active, Some(false));
 
     let unknown = "LOCATE_CANDIDATE=UNIT_01.service|/root/moonbot-a|1|0\n";
-    let LocateResult::Candidates(one) = locate_reply(unknown) else {
+    let LocateResult::Candidates(one) = locate_reply(unknown, 3302, |_| None) else {
         panic!("an unknown-port candidate must not become the requested core");
     };
     assert_eq!(one.len(), 1);
@@ -153,22 +155,6 @@ fn command_lines_use_the_frozen_steps_and_quoting() {
         command("retarget", &["/root/moonbot-a", "3305"])
             .ends_with("moonbot-move retarget '/root/moonbot-a' '3305'")
     );
-}
-
-/// Returning a retarget error directly would discard the key after MoonProto was already configured.
-#[test]
-fn address_change_keeps_key_and_redacts_retarget_failure() {
-    let changed = address_changed(
-        Zeroizing::new("CORE_A".to_owned()),
-        Err(anyhow::anyhow!("SECRETPACKET")),
-    );
-    assert_eq!(changed.key.as_str(), "CORE_A");
-    let error = changed.retarget.unwrap_err();
-    assert_eq!(
-        error,
-        "MoonProto was configured, but its marker and firewall rule could not be updated"
-    );
-    assert!(!error.contains("SECRETPACKET"));
 }
 
 /// Cloning or failing to trim a key would leave extra secret copies or an unusable connection packet.
@@ -341,4 +327,27 @@ fn embedded_script_has_all_steps_and_only_safe_mb_exceptions() {
         assert!(SCRIPT.contains(arm), "missing script arm {arm}");
     }
     assert!(SCRIPT.contains("--status|--retry-login"));
+}
+
+#[test]
+fn stopped_services_need_one_matching_configuration_and_an_available_wrapper() {
+    let text = "LOCATE_CANDIDATE=a.service|/a|1|0\nLOCATE_CANDIDATE=b.service|/b|1|0\nLOCATE_CANDIDATE=old.service|/old|0|0\n";
+    let result = locate_reply(text, 3302, |dir| match dir {
+        "/a" => Some(3301),
+        "/b" => Some(3302),
+        _ => panic!("cannot query a legacy executable"),
+    });
+    let LocateResult::Found(found) = result else {
+        panic!("expected only b")
+    };
+    assert_eq!(found.unit, "b.service");
+    assert_eq!(found.active, Some(false));
+    assert!(matches!(
+        locate_reply(text, 3302, |_| Some(3302)),
+        LocateResult::Candidates(_)
+    ));
+    assert!(matches!(
+        locate_reply(text, 3302, |_| Some(3303)),
+        LocateResult::Candidates(_)
+    ));
 }

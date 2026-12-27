@@ -113,6 +113,17 @@ pub fn bootstrap(step: &str, args: &[&str]) -> String {
     command
 }
 
+/// Roll back only the sshd changes reported by the matching setup step.
+pub(crate) fn undo_close(step: &str, stdout: &str) -> String {
+    bootstrap(
+        step,
+        &[
+            value(stdout, "dropin").unwrap_or_default(),
+            value(stdout, "moved").unwrap_or_default(),
+        ],
+    )
+}
+
 /// The command line for one helper command, through its passwordless sudo rule.
 pub fn helper(command: &str, args: &[&str]) -> String {
     let mut line = format!("sudo -n {HELPER_PATH} {command}");

@@ -78,7 +78,10 @@ static CHECK_PENDING: AtomicBool = AtomicBool::new(false);
 /// When the background full check started; read only while [`CHECK_PENDING`] is set.
 static CHECK_STARTED: OnceLock<Instant> = OnceLock::new();
 
-/// The one notice that is not latched: it stands only while the full check is still running.
+/// A failure after the write gate opened supersedes any successful startup notice.
+static WRITER_STOPPED: OnceLock<RecoveryNotice> = OnceLock::new();
+
+/// A notice that is not latched: it stands only while the full check is still running.
 static CHECK_RUNNING_NOTICE: RecoveryNotice = RecoveryNotice::CheckRunning;
 
 /// Where the user's way out of a check that could not run stands ([`start_fresh_replica`]).
@@ -221,6 +224,8 @@ impl ReportWritePermit {
 /// User-facing startup recovery state.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RecoveryNotice {
+    /// Recording stopped after startup. Retain the path if this replica replaced another.
+    RecordingStopped { snapshot_dir: Option<PathBuf> },
     /// The full check is still running; history is readable and recording starts when it passes.
     ///
     /// Unlike every other notice this one goes away by itself, so [`status`] derives it from the
@@ -318,7 +323,7 @@ struct SnapshotFile {
 ///     [`RecoveryNotice::CheckRunning`] while a long full check is still in flight, otherwise the
 ///     process-lifetime notice, or `None` when no recovery action was needed.
 pub fn status() -> Option<&'static RecoveryNotice> {
-    status_at(Instant::now())
+    WRITER_STOPPED.get().or_else(|| status_at(Instant::now()))
 }
 
 /// [`status`] as of a given moment, so the age of a running check can be tested without waiting.
@@ -370,7 +375,21 @@ pub fn fresh_replica_poll_hint() -> Duration {
 /// and once a writer is authorized. A caller that would hand the writer work it must confirm
 /// asks this first: a message to a writer that never opens is never answered.
 pub fn recording_stopped() -> bool {
-    !write_access_pending() && !access_permitted()
+    WRITER_STOPPED.get().is_some() || (!write_access_pending() && !access_permitted())
+}
+
+/// A denied startup already has a more specific explanation.
+pub(super) fn writer_stopped() {
+    if access_permitted() {
+        let snapshot_dir = match status() {
+            Some(
+                RecoveryNotice::Recovered { snapshot_dir }
+                | RecoveryNotice::FreshReplicaStarted { snapshot_dir },
+            ) => Some(snapshot_dir.clone()),
+            _ => None,
+        };
+        let _ = WRITER_STOPPED.set(RecoveryNotice::RecordingStopped { snapshot_dir });
+    }
 }
 
 /// Set the current replica aside and start a fresh one, off the calling thread.

@@ -409,6 +409,8 @@ pub(super) fn run(
     // keeps the first publication of a connection where it has always been rather than one
     // interval earlier.
     let mut orders_table = CoalescedDeadline::idle_since(ORDERS_TABLE_PERIOD, Instant::now());
+    // A settings change can publish a table before the new connection supplies any orders.
+    let mut order_snapshot_pending = false;
     let mut orders_lines = CoalescedDeadline::new(ORDER_LINES_PERIOD);
     let mut pending_turns = pending_turns::PendingTurns::default();
     // One per order that ended since the last publication, so bounded by the orders like the turns.
@@ -703,6 +705,9 @@ pub(super) fn run(
                     if tx.send(FeedMsg::Orders(rows)).is_err() {
                         break;
                     }
+                    if std::mem::take(&mut order_snapshot_pending) {
+                        let _ = tx.send(FeedMsg::OrdersConfirmed);
+                    }
                 } else {
                     // The consumer has not taken this core's previous batch. Owe the table past
                     // its cooldown, as this snapshot was: it goes out when that batch is taken.
@@ -935,6 +940,9 @@ pub(super) fn run(
                     | LifecycleEvent::Disconnected
             ) {
                 selection_guard.connection_changed();
+                if !matches!(&ev, LifecycleEvent::MarketChanged { .. }) {
+                    order_snapshot_pending = false;
+                }
                 report_tickets.connection_changed();
                 boundary_pass = true;
             }
@@ -1733,6 +1741,9 @@ pub(super) fn run(
         let mut entry_corrections: Vec<crate::feed::EntryPriceCorrection> = Vec::new();
         for ev in &events {
             match ev {
+                Event::Order(OrderEvent::Snapshot) if !unproven_pass => {
+                    order_snapshot_pending = true
+                }
                 // MoonBot 7.73 N2: a manual entry price moved onto an exchange limit. A chart
                 // hint only — the order itself arrives through the order updates as usual.
                 Event::EntryPriceCorrection(notice) => {
@@ -3314,6 +3325,11 @@ pub(super) fn run(
                         }
                         if tx.send(publish.message(rows)).is_err() {
                             break;
+                        }
+                        if publish == OrdersPublish::Table
+                            && std::mem::take(&mut order_snapshot_pending)
+                        {
+                            let _ = tx.send(FeedMsg::OrdersConfirmed);
                         }
                     }
                     // Retain both debts while preventing a zero-wait loop at client teardown.

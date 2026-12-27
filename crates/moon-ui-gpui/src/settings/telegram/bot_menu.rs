@@ -273,24 +273,9 @@ impl SettingsView {
             }
         };
         let section = v_flex().w_full().min_w_0().gap(design::ui_px(cx, 10.0));
-        let station_knows = self
-            .telegram
-            .server
-            .access_base
-            .as_ref()
-            .is_some_and(|base| base.bot.is_some());
-        let Some(settings) = self.chats(side, cx).map(|t| t.bot.clone()) else {
+        let Some(settings) = self.chats(side, cx).map(|t| &t.bot) else {
             return section.into_any_element();
         };
-        if side == ChatsOf::Station && !station_knows {
-            return section
-                .child(
-                    div()
-                        .text_color(muted)
-                        .child(t!("telegram.menu_editor.station_too_old").to_string()),
-                )
-                .into_any_element();
-        }
         let rows = rows_by_id(&settings.menu);
         let count = 1 + rows.len();
         let row_h = design::ui_px(cx, ROW_H);

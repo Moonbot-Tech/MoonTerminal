@@ -222,6 +222,8 @@ pub enum FeedMsg {
     },
     /// Open core orders across all markets.
     Orders(OrderRows),
+    /// The preceding table includes an order snapshot from this connection.
+    OrdersConfirmed,
     /// Fast order snapshot only for the chart/order-line store. The Orders table remains gated by
     /// `Orders`, while the chart retains a brief terminal status between `OrderEvent::Updated` and
     /// deferred removal.

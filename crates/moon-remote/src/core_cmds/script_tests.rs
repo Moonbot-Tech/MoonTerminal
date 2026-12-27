@@ -71,6 +71,7 @@ stop)
     printf 'inactive\n' > "$MB_TEST_ROOT/active_state"
     : > "$MB_TEST_ROOT/ss_uan"
     ;;
+is-enabled) cat "$MB_TEST_ROOT/unit_enabled"; exit 1 ;;
 enable|disable) exit 0 ;;
 esac
 "#;
@@ -88,6 +89,7 @@ cat "$MB_TEST_ROOT/journal"
 
 const SYSTEMD_ESCAPE_STUB: &str = r#"#!/bin/sh
 case "$*" in
+*--unescape*moonbot-b) cat "$MB_TEST_ROOT/unescape_b" ;;
 *--unescape*) cat "$MB_TEST_ROOT/unescape" ;;
 *) printf 'moonbot@root-moonbot-a.service\n' ;;
 esac
@@ -450,7 +452,12 @@ impl Sandbox {
 
     /// Run the embedded script with only the fake system tools ahead of the host's basic tools.
     fn run(&self, args: &[&str]) -> Output {
+        self.run_with_input(args, std::process::Stdio::null())
+    }
+
+    fn run_with_input(&self, args: &[&str], input: impl Into<std::process::Stdio>) -> Output {
         bash_command()
+            .stdin(input)
             .arg(self.posix(&self.script))
             .args(args)
             .current_dir(&self.root)
@@ -531,10 +538,15 @@ fn locate_finds_ours_by_marker() {
     sandbox.executable(&dir.join("mb"), "#!/bin/sh\nexit 0\n");
     sandbox.answer(
         "systemctl_list_units",
-        "moonbot@root-moonbot-a.service loaded active running MoonBot\n",
+        "moonbot@root-moonbot-a.service loaded inactive dead MoonBot\n",
     );
     let dir_text = sandbox.posix(&dir);
     sandbox.answer("unescape", &format!("{dir_text}\n"));
+    sandbox.answer("active_state", "inactive\n");
+    sandbox.answer(
+        "systemctl_moonbot_units",
+        "moonbot@root-moonbot-a.service disabled\n",
+    );
 
     let output = sandbox.run(&["locate", "3302"]);
 
@@ -625,9 +637,9 @@ fn locate_finds_stopped_hand_installed_core() {
     assert!(!calls.contains("show --type=service --all"));
 }
 
-/// A matching MoonProto INI port confirms a stopped candidate; a conflicting one excludes it.
+/// An unrelated INI entry cannot identify or exclude a stopped service.
 #[test]
-fn locate_reads_stopped_core_port_from_ini() {
+fn locate_never_infers_a_stopped_core_port_from_ini() {
     let Some(sandbox) = Sandbox::new() else {
         return;
     };
@@ -644,12 +656,12 @@ fn locate_reads_stopped_core_port_from_ini() {
     assert_ok(&output);
     assert_eq!(
         stdout(&output),
-        format!("LOCATE_CANDIDATE=UNIT_01.service|{dir_text}|0|1\n")
+        format!("LOCATE_CANDIDATE=UNIT_01.service|{dir_text}|0|0\n")
     );
     sandbox.answer_at(&dir.join("MoonBot.ini"), "MoonProtoPort=4402\n");
     let other = sandbox.run(&["locate", "3302"]);
     assert_ok(&other);
-    assert_eq!(stdout(&other), "LOCATE_NONE=1\n");
+    assert_eq!(stdout(&other), stdout(&output));
 }
 
 /// A marker for another port must not make that stopped core a candidate for this port.
@@ -1558,3 +1570,190 @@ mod egress;
 mod keep_ip;
 mod open_udp;
 mod swap;
+
+#[test]
+fn only_an_unstarted_install_accepts_a_complete_replacement_report() {
+    use std::io::Write;
+    let Some(sandbox) = Sandbox::new() else {
+        return;
+    };
+    let dir = sandbox.instance("target");
+    let db = dir.join("data").join("Test Exchange.db");
+    let key = dir.join("MoonProtoSetup.key");
+    sandbox.answer_at(&dir.join(".moonterminal-move"), "3302");
+    sandbox.answer_at(&key, "fixture");
+    let pending = dir.join(".moonterminal-move.report-pending");
+    sandbox.answer_at(&pending, "");
+    sandbox.answer_at(&db, "initial");
+    let archive = sandbox.root.join("report.gz");
+    let mut writer = flate2::write::GzEncoder::new(
+        fs::File::create(&archive).unwrap(),
+        flate2::Compression::fast(),
+    );
+    writer.write_all(b"final").unwrap();
+    drop(writer.finish().unwrap());
+    let upload = |size| {
+        sandbox.run_with_input(
+            &["report", &sandbox.posix(&dir), "Test Exchange", size],
+            fs::File::open(&archive).unwrap(),
+        )
+    };
+    sandbox.answer("active_state", "active");
+    assert!(!upload("5").status.success());
+    sandbox.answer("active_state", "inactive");
+    assert!(!upload("6").status.success());
+    assert_eq!(sandbox.read(&db), "initial");
+    assert!(pending.exists());
+    assert_ok(&upload("5"));
+    assert!(!pending.exists());
+    assert_eq!(sandbox.read(&db), "final");
+    fs::remove_file(key).unwrap();
+    sandbox.answer_at(&db, "new trading");
+    assert!(!upload("5").status.success());
+    assert_eq!(sandbox.read(&db), "new trading");
+}
+
+#[test]
+fn retiring_a_move_source_does_not_stop_or_disable_a_neighbour() {
+    let Some(sandbox) = Sandbox::new() else {
+        return;
+    };
+    let dir = sandbox.instance("original");
+    sandbox.executable(&dir.join("MoonBot"), "#!/bin/sh\nexit 0\n");
+    sandbox.executable(&dir.join("mb"), "#!/bin/sh\nexit 0\n");
+    let retire = || sandbox.run(&["retire", &sandbox.posix(&dir), "src.service", "3302"]);
+    sandbox.answer("working_directory", "/another\n");
+    sandbox.answer("active_state", "inactive\n");
+    assert!(!retire().status.success());
+    sandbox.answer("working_directory", &format!("{}\n", sandbox.posix(&dir)));
+    sandbox.answer("active_state", "active\n");
+    // Git Bash puts its own sleep before PATH stubs. Only a stopping service goes idle.
+    sandbox.answer(
+        "bash_env",
+        &format!(
+            r#"{BASH_ENV}
+sleep() {{
+    test "$(cat "$MB_TEST_ROOT/active_state")" = deactivating || return 1
+    echo inactive > "$MB_TEST_ROOT/active_state"
+}}
+"#
+        ),
+    );
+    assert!(!retire().status.success());
+    assert!(
+        !sandbox
+            .read(&sandbox.root.join("systemctl_calls"))
+            .contains("disable")
+    );
+    sandbox.answer("active_state", "inactive\n");
+    sandbox.answer("unit_enabled", "enabled\n");
+    assert!(!retire().status.success());
+    sandbox.answer("unit_enabled", "disabled\n");
+    sandbox.answer("active_state", "deactivating\n");
+    assert_ok(&retire());
+    fs::create_dir_all(dir.join("data")).unwrap();
+    sandbox.answer_at(&dir.join("data/Demo.db"), "fixture");
+    sandbox.executable(
+        &sandbox.bin.join("sqlite3"),
+        "#!/bin/sh\ntest \"$1\" = -readonly || exit 1\necho '7|83|0|83'\n",
+    );
+    let result = sandbox.run(&[
+        "retire",
+        &sandbox.posix(&dir),
+        "src.service",
+        "3302",
+        "Demo",
+    ]);
+    assert_ok(&result);
+    assert!(String::from_utf8_lossy(&result.stdout).contains("SOURCE_REPORT=7|83|0|83"));
+    let calls = sandbox.read(&sandbox.root.join("systemctl_calls"));
+    assert!(calls.contains("disable -- src.service"));
+    assert!(!calls.contains("--now"));
+
+    // A delayed retry checks both service state and auto-start without
+    // changing the service a second time.
+    let recheck = || sandbox.run(&["source-status", &sandbox.posix(&dir), "src.service", "3302"]);
+    assert_ok(&recheck());
+    sandbox.answer("active_state", "active");
+    assert!(!recheck().status.success());
+    sandbox.answer("active_state", "inactive");
+    sandbox.answer("unit_enabled", "enabled");
+    assert!(!recheck().status.success());
+    let again = sandbox.read(&sandbox.root.join("systemctl_calls"));
+    assert!(!again[calls.len()..].contains("disable --"));
+}
+
+#[test]
+fn a_lost_start_reply_is_resolved_without_starting_or_overwriting_the_destination() {
+    let Some(sandbox) = Sandbox::new() else {
+        return;
+    };
+    let dir = sandbox.instance("moved");
+    sandbox.answer_at(&dir.join(".moonterminal-move"), "3302\n");
+    let key = dir.join("MoonProtoSetup.key");
+    sandbox.answer_at(&key, "fixture");
+    sandbox.answer("working_directory", &sandbox.posix(&dir));
+    let state = || sandbox.run(&["move-status", &sandbox.posix(&dir), "3302"]);
+    let check = |expected: &str| {
+        let result = state();
+        assert_ok(&result);
+        assert!(String::from_utf8_lossy(&result.stdout).contains(expected));
+    };
+    sandbox.answer("active_state", "inactive");
+    sandbox.answer("ss_uan", "");
+    check("MOVE_STATE=fresh");
+    sandbox.answer_at(&dir.join(".moonterminal-move.report-pending"), "");
+    check("MOVE_STATE=pending");
+    let recovery = sandbox.run(&["move-status", &sandbox.posix(&dir)]);
+    assert_ok(&recovery);
+    assert!(stdout(&recovery).contains("MOVE_STATE=pending"));
+    sandbox.answer("active_state", "active");
+    assert!(!state().status.success());
+    fs::remove_file(&key).unwrap();
+    assert!(!state().status.success());
+    sandbox.answer("ss_uan", "bound");
+    check("MOVE_STATE=running");
+    sandbox.answer("active_state", "inactive");
+    assert!(!state().status.success());
+    sandbox.answer("ss_uan", "");
+    check("MOVE_STATE=stopped");
+    sandbox.answer("working_directory", "/other");
+    assert!(!state().status.success());
+    assert!(
+        !sandbox
+            .read(&sandbox.root.join("systemctl_calls"))
+            .contains("enable")
+    );
+}
+
+#[test]
+fn a_live_owner_wins_over_stale_markers_and_two_stopped_owners_are_ambiguous() {
+    let Some(sandbox) = Sandbox::new() else {
+        return;
+    };
+    let a = sandbox.instance("moonbot-a");
+    let b = sandbox.instance("moonbot-b");
+    for dir in [&a, &b] {
+        sandbox.answer_at(&dir.join(".moonterminal-move"), "3302\n");
+    }
+    sandbox.answer("unescape", &sandbox.posix(&a));
+    sandbox.answer("unescape_b", &sandbox.posix(&b));
+    sandbox.answer("active_state", "inactive\n");
+    sandbox.answer(
+        "systemctl_list_units",
+        "moonbot@root-moonbot-a.service loaded inactive dead\n",
+    );
+    sandbox.answer(
+        "systemctl_moonbot_units",
+        "moonbot@root-moonbot-a.service disabled\nmoonbot@root-moonbot-b.service disabled\n",
+    );
+    assert!(!sandbox.run(&["locate", "3302"]).status.success());
+    sandbox.live_owner(&b, "moonbot@root-moonbot-b.service", "MoonBot");
+    let reply = sandbox.run(&["locate", "3302"]);
+    assert_ok(&reply);
+    assert!(stdout(&reply).contains("LOCATE_SERVICE=moonbot@root-moonbot-b.service"));
+    sandbox.answer("ss_ulnp", "");
+    sandbox.answer("systemctl_moonbot_units", "");
+    sandbox.answer("active_state", "active\n");
+    assert!(!sandbox.run(&["locate", "3302"]).status.success());
+}

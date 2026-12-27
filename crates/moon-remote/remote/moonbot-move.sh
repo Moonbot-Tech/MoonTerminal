@@ -124,42 +124,51 @@ locate_port() {
     dir=''
     unit=''
     ours=0
+    # A stale marker cannot override a live socket or identify a process we cannot inspect.
+    owners=$(ss -H -ulnp "sport = :$1") || exit 1
+    if test -n "$owners"; then
+        pid=$(printf '%s\n' "$owners" | grep -o 'pid=[0-9][0-9]*' | cut -d= -f2 | sort -u)
+        case $pid in ''|*[!0-9]*) return 1 ;; esac
+        dir=$(readlink "$PROC/$pid/cwd") || return 1
+        nl=$(printf '\n_')
+        nl=${nl%_}
+        case $dir in *"$nl"*) return 1;; esac
+        exe=$(readlink "$PROC/$pid/exe") || exe=''
+        case ${exe##*/} in
+        MoonBot) ;;
+        *) test -x "$dir/MoonBot" || return 1 ;;
+        esac
+        unit=$(sed -n 's|.*/\([^/]*\.service\)$|\1|p' "$PROC/$pid/cgroup" | tail -n 1)
+        test -n "$unit" || return 1
+        test "$(systemctl show -p MainPID --value -- "$unit")" = "$pid" || return 1
+        if test -f "$dir/$marker" && test "$(head -n 1 "$dir/$marker")" = "$1"; then
+            ours=1
+        fi
+        return 0
+    fi
     units=$(
         {
             systemctl list-units --all --plain --no-legend -- 'moonbot@*.service' 2>/dev/null || true
             systemctl list-unit-files --plain --no-legend -- 'moonbot@*.service' 2>/dev/null || true
-        } | awk '{print $1}' | grep '^moonbot@.*\.service$' || true
+        } | awk '$1 ~ /^moonbot@.*\.service$/ && !seen[$1]++ {print $1}'
     )
-    for unit in $units; do
-        instance=${unit#moonbot@}
+    for candidate_unit in $units; do
+        instance=${candidate_unit#moonbot@}
         instance=${instance%.service}
         test -n "$instance" || continue
         candidate=$(systemd-escape --unescape --path "$instance") || continue
         if test -f "$candidate/$marker" && test "$(head -n 1 "$candidate/$marker")" = "$1"; then
+            test -z "$dir" || { echo "Multiple installations for UDP $1" >&2; exit 1; }
+            case "$(systemctl show -p ActiveState --value -- "$candidate_unit")" in
+            inactive|failed) ;;
+            *) echo "Check the owner of UDP $1" >&2; exit 1 ;;
+            esac
             dir=$candidate
+            unit=$candidate_unit
             ours=1
-            return 0
         fi
     done
-    unit=''
-    pid=$(ss -H -ulnp "sport = :$1" | sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p' | head -n 1)
-    test -n "$pid" || return 1
-    dir=$(readlink "$PROC/$pid/cwd") || return 1
-    nl=$(printf '\n_')
-    nl=${nl%_}
-    case $dir in *"$nl"*) return 1;; esac
-    exe=$(readlink "$PROC/$pid/exe") || exe=''
-    case ${exe##*/} in
-    MoonBot) ;;
-    *) test -x "$dir/MoonBot" || return 1 ;;
-    esac
-    unit=$(sed -n 's|.*/\([^/]*\.service\)$|\1|p' "$PROC/$pid/cgroup" | tail -n 1)
-    test -n "$unit" || return 1
-    test "$(systemctl show -p MainPID --value -- "$unit")" = "$pid" || return 1
-    if test -f "$dir/$marker" && test "$(head -n 1 "$dir/$marker")" = "$1"; then
-        ours=1
-    fi
-    return 0
+    test -n "$dir"
 }
 
 # Set dir, and unit when a core owns UDP port $1, for the log steps. The directory hint $2 is used
@@ -177,7 +186,7 @@ log_instance() {
     fi
 }
 
-# Print one stopped candidate whose executable exists and whose INI or marker confirms the port when known.
+# Print one stopped candidate whose executable exists and whose marker confirms the port when known.
 print_stopped_candidate() {
     requested=$1
     candidate_unit=$2
@@ -215,8 +224,6 @@ print_stopped_candidate() {
     candidate_port=''
     if test -f "$candidate/$marker"; then
         candidate_port=$(head -n 1 "$candidate/$marker")
-    elif test -f "$candidate/MoonBot.ini"; then
-        candidate_port=$(sed -n 's/^[[:space:]]*[Mm]oon[Pp]roto[Pp]ort[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$candidate/MoonBot.ini" | head -n 1)
     fi
     if test -n "$candidate_port"; then
         test "$candidate_port" = "$requested" || return 1
@@ -1044,6 +1051,7 @@ print_egress_info() {
 # when given) from an install step's trailing options; anything else is refused before the step
 # changes a thing.
 install_options() {
+    report=''
     settings=''
     egress=''
     local=''
@@ -1052,6 +1060,7 @@ install_options() {
         settings) settings=settings ;;
         egress=*) egress=${option#egress=} ;;
         local) local=local ;;
+        report) report=report ;;
         *) echo "Unknown install option $option" >&2; exit 1 ;;
         esac
     done
@@ -1211,6 +1220,7 @@ install)
     unpack_settings "$work/state.zip" "$dest"
     install -m 600 "$work/key" "$dest/MoonProtoSetup.key"
     printf '%s\n' "$port" > "$dest/$marker"
+    test -z "$report" || : > "$dest/$marker.report-pending"
     if test -e "$work/ini-flag"; then
         : > "$dest/$marker.ini-flag"
     fi
@@ -1334,7 +1344,7 @@ locate)
     validate_port "${1:-}"
     if locate_port "$p"; then
         print_locate
-    elif ! locate_stopped "$p"; then
+    elif test -n "$owners" || ! locate_stopped "$p"; then
         echo LOCATE_NONE=1
     fi
     ;;
@@ -1455,7 +1465,7 @@ service)
     case $action in start|stop|restart);; *) exit 2;; esac
     validate_port "${2:-}"
     if ! locate_port "$p"; then
-        test "$action" = start || exit 1
+        test "$action" = start && test -z "$owners" || exit 1
         hint=${3:-}
         case $hint in *.service) unit=$hint;; *) exit 1;; esac
         case $unit in -*) exit 1;; esac
@@ -1478,6 +1488,7 @@ service)
             ours=1
         fi
     fi
+    test -z "${3:-}" || test "$3" = "$unit" || { echo "The core service changed" >&2; exit 1; }
     systemctl "$action" -- "$unit" >/dev/null 2>&1 || service_failed
     case $action in
     start|restart)
@@ -1647,6 +1658,98 @@ mb)
     # The wrapper refuses everyone but root, so another account runs its program directly.
     exec setpriv --reuid="${account% *}" --regid="${account#* }" --clear-groups --no-new-privs \
         -- env -i PATH="$PATH" ./MoonBot "$@"
+    ;;
+retire|source-status)
+    # Disable the captured, inactive source, never a new owner of its port.
+    dir=$1
+    unit=$2
+    validate_port "$3"
+    case $unit in -*|*/*) exit 2 ;; *.service) ;; *) exit 2 ;; esac
+    test -x "$dir/mb" && test -x "$dir/MoonBot" || exit 1
+    if test -f "$dir/$marker"; then test "$(head -n 1 "$dir/$marker")" = "$p"; fi
+    idle_source() {
+        # The network may close before the service has finished saving.
+        left=${1:-0}
+        while :; do
+            case "$(systemctl show -p ActiveState --value -- "$unit")" in
+            inactive) break ;;
+            active|deactivating) test "$left" -gt 0 || return 1 ;;
+            *) return 1 ;;
+            esac
+            left=$((left - 1))
+            sleep 1 || return 1
+        done
+        test "$(systemctl show -p WorkingDirectory --value -- "$unit")" = "$dir" &&
+            listeners=$(ss -H -uan "sport = :$p") && test -z "$listeners"
+    }
+    if test "$step" = retire; then
+        idle_source 45 || { echo 'Source service or port is active' >&2; exit 1; }
+        systemctl disable -- "$unit" >/dev/null
+    fi
+    state=$(systemctl is-enabled -- "$unit") || true
+    test "$state" = disabled && idle_source || { echo 'Check source auto-start' >&2; exit 1; }
+    echo RETIRED
+    test "$step" = retire || exit 0
+    # Compare the replica with the stopped database where SQLite is available.
+    # The comparison can veto an automatic start, never authorize one.
+    exchange=${4:-}
+    case $exchange in ''|*/*) exit 0 ;; esac
+    db="$dir/data/$exchange.db"
+    if test -f "$db" && command -v sqlite3 >/dev/null; then
+        if summary=$(sqlite3 -readonly "$db" 'SELECT (SELECT application_id FROM pragma_application_id),
+            count(*), count(*) FILTER (WHERE CloseDate IS NULL OR CloseDate <= 0),
+            max(coalesce(max(newRecID),0), (SELECT user_version FROM pragma_user_version)) FROM Orders' 2>/dev/null); then
+            printf 'SOURCE_REPORT=%s\n' "$summary"
+        fi
+    fi
+    ;;
+move-status)
+    dest=$(resolve_dir "$1")
+    test -f "$dest/$marker" || exit 1
+    validate_port "$(head -n 1 "$dest/$marker")"
+    test -z "${2:-}" || test "$p" = "$2" || exit 1
+    unit=$(unit_of "$dest")
+    test "$(systemctl show -p WorkingDirectory --value -- "$unit")" = "$dest"
+    case "$(systemctl show -p ActiveState --value -- "$unit")" in
+    active)
+        test ! -e "$dest/MoonProtoSetup.key" && udp_bound "$p" && egress_bound "$unit" || exit 1
+        echo MOVE_STATE=running
+        ;;
+    inactive|failed)
+        listeners=$(ss -H -uan "sport = :$p") && test -z "$listeners" || exit 1
+        if test ! -f "$dest/MoonProtoSetup.key"; then
+            echo MOVE_STATE=stopped
+        elif test -f "$dest/$marker.report-pending"; then
+            echo MOVE_STATE=pending
+        else
+            echo MOVE_STATE=fresh
+        fi
+        ;;
+    *) echo 'Check the new core service before continuing' >&2; exit 1 ;;
+    esac
+    ;;
+report)
+    dest=$(resolve_dir "$1")
+    exchange=$2
+    case $exchange in ''|*/*) exit 2 ;; esac
+    unit=$(unit_of "$dest")
+    # The key is consumed on first start. A stopped service alone could be
+    # one that has already traded and owns newer history.
+    fresh_install() {
+        test -f "$dest/$marker" && test -f "$dest/MoonProtoSetup.key" &&
+            test "$(systemctl show -p ActiveState --value -- "$unit")" = inactive
+    }
+    fresh_install || { echo 'The new installation is no longer idle' >&2; exit 1; }
+    umask 077
+    mkdir -p -- "$dest/data"
+    tmp=$(mktemp "$dest/data/.report.XXXXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    gzip -dc > "$tmp"
+    test "$(wc -c < "$tmp")" -eq "$3" || { echo 'Incomplete report upload' >&2; exit 1; }
+    fresh_install || { echo 'The new core started during the upload' >&2; exit 1; }
+    mv -f -- "$tmp" "$dest/data/$exchange.db"
+    rm -f -- "$dest/$marker.report-pending"
+    echo REPORT_OK
     ;;
 start)
     dest=$(resolve_dir "$1")

@@ -4,25 +4,22 @@ use moon_core::telegram::runtime::mini_app::MiniAppStatus;
 
 use super::*;
 
-/// Ignoring a missing bot-merge marker despite other capability readings would make transfer destructive.
-#[test]
-fn transfer_refreshes_helpers_that_cannot_preserve_bot_settings() {
-    let old = "linux_update=yes\nbot_return=yes\nremove_station=yes\nremoval_guard=yes\ntunnel_key_store=yes\ncore_endpoint_override=no\nmcp_tunnel=no\nlanguages=none\n";
-    assert!(!super::super::helper_is_current(old));
-    assert!(!super::super::helper_is_current(&format!(
-        "{old}bot_settings_merge=no\n"
-    )));
-    assert!(super::super::helper_is_current(&format!(
-        "{old}bot_settings_merge=yes\n"
-    )));
-}
-
 /// Execute the real transfer writer against synthetic files, with service/ownership commands
 /// replaced locally; this exercises station-side merging without opening an SSH connection.
 fn transfer_pairing_fixture(
     name: &str,
     current: &str,
     incoming: &str,
+) -> (std::process::Output, String, bool) {
+    transfer_fixture(name, current, Some(incoming), "{}", "")
+}
+
+fn transfer_fixture(
+    name: &str,
+    current: &str,
+    incoming: Option<&str>,
+    snapshot: &str,
+    receipts: &str,
 ) -> (std::process::Output, String, bool) {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -35,7 +32,18 @@ fn transfer_pairing_fixture(
     std::fs::write(&path, current).unwrap();
     let input = dir.join("incoming.json");
     let stopped_path = dir.join("stopped");
-    std::fs::write(&input, incoming).unwrap();
+    if let Some(incoming) = incoming {
+        std::fs::write(&input, incoming).unwrap();
+    }
+    std::fs::write(dir.join("telegram_notify.json"), snapshot).unwrap();
+    std::fs::write(dir.join("telegram_notify.receipts"), receipts).unwrap();
+    let reader = crate::script::HELPER
+        .split_once("cmd_get_pairing() {")
+        .unwrap()
+        .1
+        .split_once("cmd_drop_token()")
+        .unwrap()
+        .0;
     let writer = crate::script::HELPER
         .split("cmd_put_pairing() {")
         .nth(1)
@@ -51,13 +59,22 @@ python3 -c '' </dev/null >/dev/null 2>&1 || python3() {{ python "$@"; }}
 PAIRING={pairing}
 UNIT=synthetic-unit
 die() {{ echo "$*" >&2; exit 1; }}
-systemctl() {{ test "$*" = 'stop synthetic-unit'; touch {stopped}; }}
+systemctl() {{
+    if [ "$*" = 'is-active synthetic-unit' ]; then echo inactive; return; fi
+    test "$*" = 'stop synthetic-unit'; touch {stopped}
+}}
 install() {{
     test "$1 $2 $3 $4 $5 $6" = '-m 600 -o moon-station -g moon-station'
     cp "$7" "$8"
 }}
+cmd_get_pairing() {{{reader}
 cmd_put_pairing() {{{writer}
-cmd_put_pairing <{incoming}
+if [ -f {incoming} ]; then
+    cmd_put_pairing <{incoming} >/dev/null
+    cmd_stopped_pairing
+else
+    cmd_stopped_pairing queue
+fi
 "#,
         pairing = crate::script::sh_quote(&path.to_string_lossy().replace('\\', "/")),
         incoming = crate::script::sh_quote(&input.to_string_lossy().replace('\\', "/")),
@@ -83,6 +100,34 @@ cmd_put_pairing <{incoming}
     let stopped = stopped_path.exists();
     std::fs::remove_dir_all(&dir).unwrap();
     (output, saved, stopped)
+}
+
+#[test]
+fn transfer_replaces_the_chat_set_only_with_a_settled_queue() {
+    let incoming = r#"{"authorized_chat_ids":[7,8],"owner_chat_id":7,"notification_chats":{"7":{"revision":0,"report_view":"cores"}}}"#;
+    let stale = r#"{"chats":{"8":{"revision":5}},"next_id":42}"#;
+    let (out, access, _) = transfer_fixture("notify", "{}", Some(incoming), stale, "");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!access.contains("notification_chats"));
+    let (_, file): (Access, moon_core::telegram::notify::NotifyFile) =
+        serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(file.next_id, 42);
+    assert_eq!(file.chats.len(), 1);
+    assert!(file.chats[&7].report_view.is_some());
+
+    for (snapshot, receipts) in [(stale, "pending"), (r#"{"outbox":[{"chat":8}]}"#, "")] {
+        let (out, saved, _) = transfer_fixture("busy", "{}", Some(incoming), snapshot, receipts);
+        assert!(!out.status.success());
+        assert_eq!(saved, "{}");
+        let (out, _, _) = transfer_fixture("pending", "unreadable", None, snapshot, receipts);
+        assert_eq!(out.stdout.trim_ascii(), b"notifications=pending");
+    }
+    let (out, _, _) = transfer_fixture("clear", "unreadable", None, stale, "");
+    assert_eq!(out.stdout.trim_ascii(), b"notifications=clear");
 }
 
 /// A raw transfer from an older terminal must retain layout/opaque keys while changing sent fields.
@@ -196,6 +241,7 @@ fn returning_reads_before_removal_and_waits_for_it() {
         || {
             steps.borrow_mut().push("read");
             Ok(ReturnedBot {
+                notifications: None,
                 token: Secret::new("synthetic-token"),
                 access: Access::default(),
             })
@@ -268,6 +314,7 @@ fn removal_failure_retains_recovered_credentials_without_a_success() {
         true,
         || {
             Ok(ReturnedBot {
+                notifications: None,
                 token: Secret::new("synthetic-retained"),
                 access: Access::default(),
             })
@@ -286,6 +333,7 @@ fn removal_failure_retains_recovered_credentials_without_a_success() {
 #[test]
 fn a_retry_returns_the_current_bot_instead_of_a_superseded_snapshot() {
     let old = ReturnedBot {
+        notifications: None,
         token: Secret::new("synthetic-bot-A"),
         access: Access {
             authorized_chat_ids: vec![42],
@@ -300,6 +348,7 @@ fn a_retry_returns_the_current_bot_instead_of_a_superseded_snapshot() {
         || {
             current_or_recovered(old, true, || {
                 Ok(ReturnedBot {
+                    notifications: None,
                     token: Secret::new("synthetic-bot-B"),
                     access: Access {
                         authorized_chat_ids: vec![73],
@@ -334,6 +383,7 @@ fn issue_1038_a_refused_returned_bot_is_never_removed() {
         true,
         || {
             Ok(ReturnedBot {
+                notifications: None,
                 token: Secret::new("synthetic-bot-B"),
                 access: Access::default(),
             })
@@ -351,12 +401,16 @@ fn issue_1038_a_refused_returned_bot_is_never_removed() {
 /// Requiring an already-deleted credential after partial removal would strand the only copy.
 #[test]
 fn a_partial_removal_retry_uses_the_retained_bot_when_credential_is_gone() {
-    let old = ReturnedBot {
+    let mut old = ReturnedBot {
+        notifications: None,
         token: Secret::new("synthetic-retained"),
         access: Access::default(),
     };
+    assert!(current_or_recovered(old.clone(), false, || unreachable!()).is_err());
+    old.notifications = Some(Arc::new(ChatRules::from([(7, ChatNotify::default())])));
     let returned = current_or_recovered(old, false, || panic!("credential is gone")).unwrap();
     assert_eq!(returned.token.expose(), "synthetic-retained");
+    assert!(returned.notifications.unwrap().contains_key(&7));
 }
 
 fn running(status: TelegramStatus, code: Option<&str>) -> BotState {

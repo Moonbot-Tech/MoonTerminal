@@ -7,7 +7,7 @@ use rust_i18n::t;
 /// in place — a line a second would push the move's real lines out of its capped log.
 pub(super) fn step(step: &MoveStep) -> Option<String> {
     let line = match step {
-        MoveStep::SnapshotReceiving { .. } => return None,
+        MoveStep::SnapshotReceiving { .. } | MoveStep::Removed => return None,
         MoveStep::SnapshotTaken { bytes, exchange } => t!(
             "core_move.step.snapshot",
             size = megabytes(*bytes as u64),
@@ -37,6 +37,7 @@ pub(super) fn step(step: &MoveStep) -> Option<String> {
         MoveStep::Uploaded => t!("core_move.step.uploaded"),
         MoveStep::Installed => t!("core_move.step.installed"),
         MoveStep::StopRequested => t!("core_move.step.stop_requested"),
+        MoveStep::AutoStartOff => t!("core_move.autostart_off"),
         MoveStep::OldStopped => t!("core_move.step.old_stopped"),
         MoveStep::OldRefused { open_deals } => match open_deals {
             Some(n) => t!("core_move.step.old_refused", n = n),
@@ -49,9 +50,9 @@ pub(super) fn step(step: &MoveStep) -> Option<String> {
             deleted = deleted
         ),
         MoveStep::Finished => t!("core_move.step.finished"),
-        MoveStep::Removed => t!("core_move.step.removed"),
         MoveStep::Warning(kind, detail) => {
             let key = match kind {
+                MoveWarning::CheckStartup => "core_move.check_autostart",
                 MoveWarning::ExchangeNotAsked => "core_move.warn.exchange",
                 MoveWarning::StrategiesNotRead => "core_move.warn.strategies_read",
                 MoveWarning::StrategiesNotRefreshed => "core_move.warn.strategies_refresh",
@@ -67,4 +68,61 @@ pub(super) fn step(step: &MoveStep) -> Option<String> {
 /// say one number the same way.
 pub(crate) fn megabytes(bytes: u64) -> String {
     format!("{:.1}", bytes as f64 / 1_048_576.0)
+}
+
+/// Entries can fill without protection while neither process is running.
+/// Pending entries are local instructions, not exchange orders.
+pub(super) fn orders(rows: Option<&[moon_core::feed::OrderRow]>, cancel: Option<bool>) -> String {
+    let setting = format!(
+        "{} — {}",
+        t!("core_expert.as_cancel_buys_on_exit"),
+        t!(match cancel {
+            Some(true) => "dialogs.yes",
+            Some(false) => "dialogs.no",
+            None => "core_cmds.status.unknown",
+        })
+    );
+    let Some(rows) = rows else {
+        return format!("{}\n{setting}", t!("core_move.orders_unknown"));
+    };
+    let mut sells = 0;
+    let mut entries = Vec::new();
+    let mut pending = Vec::new();
+    for row in rows.iter().filter(|row| !row.job_is_done) {
+        if row.status == "SellSet" {
+            sells += 1;
+        } else if row.pending || (!row.emulator && row.status == "BuySet") {
+            let list = if row.pending {
+                &mut pending
+            } else {
+                &mut entries
+            };
+            list.push(format!(
+                "{} {}",
+                row.market_display,
+                if row.is_short { "Short" } else { "Long" }
+            ));
+        }
+    }
+    let mut lines = vec![
+        t!(
+            "core_move.orders",
+            sales = sells,
+            entries = entries.len(),
+            pending = pending.len()
+        )
+        .to_string(),
+    ];
+    if !entries.is_empty() {
+        lines.push(entries.join(", "));
+    }
+    if !pending.is_empty() {
+        lines.push(format!(
+            "{} {}",
+            t!("core_move.pending"),
+            pending.join(", ")
+        ));
+    }
+    lines.push(setting);
+    lines.join("\n")
 }

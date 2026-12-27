@@ -5,9 +5,8 @@
 //! steps as root: [`check`] the server, [`install`] the core without starting it, [`start`] it
 //! once the old core is down, [`finish`] once it runs, or [`remove`] it again as the rollback.
 //!
-//! [`plan`] gathers everything a move takes from this machine and the old core before any of
-//! that — the settings, the report database, the strategy set — and carries the old core's stop
-//! and the strategy write. The order is fixed by the exchange account the two cores share: the new
+//! [`plan`] gathers settings and strategies first, then copies the report after the stop.
+//! The order is fixed by the exchange account the two cores share: the new
 //! core starts only after the old one is seen to be down.
 
 pub mod plan;
@@ -36,6 +35,8 @@ const WORK_PREFIX: &str = "/tmp/moonbot-move.";
 /// One step of a move, for the caller to show. Language-free: a UI words it itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MoveStep {
+    /// The source service is inactive and disabled.
+    AutoStartOff,
     /// The settings snapshot is still arriving from the old core: `bytes` so far. Said when the
     /// count grew, at most once a second; the total is not known until [`MoveStep::SnapshotTaken`].
     SnapshotReceiving { bytes: u64 },
@@ -93,6 +94,8 @@ pub enum MoveStep {
 /// What a [`MoveStep::Warning`] is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MoveWarning {
+    /// No matching source service could be verified.
+    CheckStartup,
     /// The old core's exchange could not be asked; the strategy files decide it.
     ExchangeNotAsked,
     /// The old core's strategy set could not be read; the snapshot's strategy file stands in.
@@ -118,6 +121,8 @@ pub struct Install<'a> {
     pub key_packet: &'a str,
     /// Whether the archive added the first-start INI switch, which [`finish`] then removes.
     pub ini_flag_added: bool,
+    /// A later command is expected to bring the report from the terminal.
+    pub report_pending: bool,
     /// The server address the core's outgoing connections leave from; `None`: the primary one.
     /// Bound at install, so [`start`] fails if the started core is not bound.
     pub egress: Option<std::net::Ipv4Addr>,
@@ -307,6 +312,7 @@ pub fn install(
     privilege: &Privilege,
     install: &Install<'_>,
     say: &mut dyn FnMut(MoveStep),
+    cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<Installed> {
     let work = privilege
         .run(
@@ -337,10 +343,17 @@ pub fn install(
         return Err(e);
     }
     say(MoveStep::Uploaded);
+    if cancelled() {
+        drop_work();
+        anyhow::bail!("move cancelled");
+    }
     let port = install.proto_port.to_string();
     let egress = crate::egress::install_option(install.egress);
     let mut args = vec![work.as_str(), install.dir, &port, install.package_url];
     args.extend(egress.as_deref());
+    if install.report_pending {
+        args.push("report");
+    }
     let out = match privilege.run(conn, &command("install", &args), &[], INSTALL_TIMEOUT) {
         Ok(out) => out,
         Err(e) => {
@@ -360,6 +373,41 @@ pub fn install(
         swap: Swap::parse(&text),
         keep_ip: KeepIp::parse(&text),
     })
+}
+
+/// Only a fresh installation may accept a report. A stopped installation
+/// that already consumed its key may have traded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Destination {
+    Fresh,
+    ReportPending,
+    Stopped,
+    Running,
+}
+
+/// Resolve a lost start response against this installation's service, marker and port.
+pub fn destination(
+    conn: &Conn,
+    privilege: &Privilege,
+    dir: &str,
+    port: Option<u16>,
+) -> anyhow::Result<Destination> {
+    let response = privilege.run(
+        conn,
+        &command(
+            "move-status",
+            &[dir, &port.map(|p| p.to_string()).unwrap_or_default()],
+        ),
+        &[],
+        STEP_TIMEOUT,
+    )?;
+    match script::value(&response.stdout_text(), "MOVE_STATE") {
+        Some("fresh") => Ok(Destination::Fresh),
+        Some("pending") => Ok(Destination::ReportPending),
+        Some("stopped") => Ok(Destination::Stopped),
+        Some("running") => Ok(Destination::Running),
+        _ => anyhow::bail!("the new service did not confirm its state"),
+    }
 }
 
 /// Start an installed core and wait until it took its key and listens for MoonProto. Call it only

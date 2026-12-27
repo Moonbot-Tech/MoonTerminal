@@ -175,6 +175,15 @@ fn the_probe_refuses_a_server_the_setup_cannot_finish() {
 /// on 22. The step runs the embedded `bootstrap.sh` functions as POSIX `sh`, minus the trailing
 /// dispatcher; no real firewall is involved.
 fn firewall_fixture(ufw_status: &str, allow_reply: &str) -> (Vec<String>, Vec<String>) {
+    firewall_with_users(ufw_status, allow_reply, "ssh.service enabled", "")
+}
+
+fn firewall_with_users(
+    ufw_status: &str,
+    allow_reply: &str,
+    units: &str,
+    other: &str,
+) -> (Vec<String>, Vec<String>) {
     let functions = script::BOOTSTRAP
         .split("\nstep=${1:-}\n")
         .next()
@@ -187,6 +196,13 @@ LOG=$(mktemp)
 OUT=$(mktemp)
 id() {{ printf '0\n'; }}
 sshd() {{ printf 'port 22\n'; }}
+ss() {{ printf '%s\n' '{other}'; }}
+systemctl() {{
+    case "$1" in
+    list-unit-files) printf '%s\n' '{units}' ;;
+    show) echo 'ExecStart=/usr/sbin/sshd' ;;
+    esac
+}}
 ufw() {{
     printf '%s\n' "$*" >>"$LOG"
     case "$1" in
@@ -263,6 +279,10 @@ install() {{
     esac
 }}
 {functions}
+mkdir -p "$FIXTURE_HOME/.ssh"
+printf 'ssh-ed25519 previous' >"$FIXTURE_HOME/.ssh/authorized_keys"
+step_admin fixture-admin <<'FIXTURE_KEYS'
+{input}FIXTURE_KEYS
 step_admin fixture-admin <<'FIXTURE_KEYS'
 {input}FIXTURE_KEYS
 printf '==KEYS==\n'
@@ -294,7 +314,7 @@ cat "$FIXTURE_HOME/.ssh/authorized_keys"
         stdout.lines().filter(|line| *line == "key=added").count(),
         2
     );
-    assert_eq!(authorized_keys, input);
+    assert_eq!(authorized_keys, format!("ssh-ed25519 previous\n{input}"));
 }
 
 fn allows(log: &[String]) -> Vec<&str> {
@@ -575,4 +595,70 @@ fn a_waited_package_step_is_said_with_its_seconds() {
     assert_eq!(steps[0].0, Step::AptWaited);
     let secs: u64 = steps[0].1.parse().expect("whole seconds");
     assert!(secs >= 10, "two 5 s waits: {secs}");
+}
+
+#[test]
+fn inactive_firewall_is_preserved_for_running_and_prepared_cores_and_other_services() {
+    for (units, other, reason) in [
+        (
+            "moonbot@desk.service enabled",
+            "udp UNCONN 0 0 0.0.0.0:3000",
+            "moonbot@desk.service",
+        ),
+        ("moonbot@.service disabled", "", "moonbot@.service"),
+        (
+            "ssh.service enabled",
+            "tcp LISTEN 0 0 0.0.0.0:443",
+            "443/tcp",
+        ),
+        ("", "", "unknown"),
+    ] {
+        let (stdout, log) = firewall_with_users("inactive", "Rule added", units, other);
+        assert!(stdout.contains(&format!("keep={reason}")));
+        assert!(allows(&log).is_empty() && !touches_policy(&log));
+        assert!(firewall_rollback(&stdout.join("\n"), "inactive").is_none());
+    }
+    assert!(firewall_rollback("", "inactive").is_none());
+}
+
+#[test]
+fn station_completion_keeps_an_intervening_core_login_and_checks_the_pin() {
+    let dir = std::env::temp_dir().join(format!("moon-host-admin-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("hosts.toml");
+    let mut hosts = crate::hosts::Hosts::default();
+    hosts.pin("first:22", "a").unwrap();
+    hosts.save(&path).unwrap();
+    hosts.pin("second:22", "b").unwrap();
+    hosts.set_key_login("second:22", "other").unwrap();
+    hosts.save(&path).unwrap();
+    assert!(super::record_admin(&path, "first:22", "changed", "moon").is_err());
+    super::record_admin(&path, "first:22", "a", "moon").unwrap();
+    let result = crate::hosts::Hosts::load(&path).unwrap();
+    assert_eq!(result.first_set_up().unwrap().addr, "first:22");
+    assert_eq!(
+        result.app_login_by_ip("second").unwrap().login_user(),
+        Some("other")
+    );
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn a_reinstalled_core_host_needs_explicit_review_of_its_new_key() {
+    let mut hosts = crate::hosts::Hosts::default();
+    let target = crate::ssh::Target {
+        host: "fixture".into(),
+        port: 22,
+    };
+    let review = |list: &crate::hosts::Hosts| super::review_key(list, target.clone(), "new".into());
+    assert!(!review(&hosts).unwrap().changed);
+    hosts.pin("fixture:22", "old").unwrap();
+    hosts.set_key_login("fixture:22", "root").unwrap();
+    let shown = review(&hosts).unwrap();
+    assert!(shown.changed);
+    assert_eq!(shown.fingerprint, "new");
+    assert_eq!(hosts.get("fixture:22").unwrap().fingerprint, "old");
+    hosts.set_admin("fixture:22", "moon").unwrap();
+    assert!(review(&hosts).is_err());
 }

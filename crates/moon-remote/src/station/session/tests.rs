@@ -11,10 +11,10 @@ fn opener(count: &AtomicUsize) -> impl FnMut() -> anyhow::Result<usize> + '_ {
 /// Removing expiry or failing to refresh use would retain a login forever or reconnect too early.
 #[test]
 fn reuse_refreshes_idle_deadline_and_expiry_opens_fresh() {
-    let mut cache = Cache::new();
+    let cache = Shared::new();
     let opened = AtomicUsize::new(0);
     let start = Instant::now();
-    let mut exchange = |seconds| {
+    let exchange = |seconds| {
         cache
             .exchange(
                 &"peer",
@@ -78,7 +78,7 @@ fn each_target_identity_component_selects_another_connection() {
     changed[2].user = "other-admin".into();
     changed[3].key = "other-key".into();
     changed[4].pin = "other-pin".into();
-    let mut cache = Cache::new();
+    let cache = Shared::new();
     let opened = AtomicUsize::new(0);
     for (index, key) in std::iter::once(&original).chain(changed.iter()).enumerate() {
         let id = cache
@@ -110,10 +110,16 @@ fn each_target_identity_component_selects_another_connection() {
 /// A stale reused transport must reopen once and replay only the failed exchange.
 #[test]
 fn dead_reused_connection_retries_once_and_keeps_its_replacement() {
-    let mut cache = Cache::new();
+    let cache = Shared::new();
     let opened = AtomicUsize::new(0);
     cache
-        .connect(&"peer", Instant::now(), &mut opener(&opened))
+        .exchange(
+            &"peer",
+            Instant::now,
+            opener(&opened),
+            |_| Ok(()),
+            |_| false,
+        )
         .unwrap();
     let mut calls = Vec::new();
     let result = cache
@@ -152,7 +158,7 @@ fn dead_reused_connection_retries_once_and_keeps_its_replacement() {
 /// Retrying fresh failures or retrying twice can duplicate a station mutation indefinitely.
 #[test]
 fn transport_retry_is_bounded_and_fresh_failures_are_not_replayed() {
-    let mut cache = Cache::new();
+    let cache = Shared::new();
     let opened = AtomicUsize::new(0);
     let calls = AtomicUsize::new(0);
     let run = |_: &usize| -> anyhow::Result<()> {
@@ -168,7 +174,13 @@ fn transport_retry_is_bounded_and_fresh_failures_are_not_replayed() {
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     cache
-        .connect(&"peer", Instant::now(), &mut opener(&opened))
+        .exchange(
+            &"peer",
+            Instant::now,
+            opener(&opened),
+            |_| Ok(()),
+            |_| false,
+        )
         .unwrap();
     assert!(
         cache
@@ -179,16 +191,22 @@ fn transport_retry_is_bounded_and_fresh_failures_are_not_replayed() {
     );
     assert_eq!(calls.load(Ordering::SeqCst), 3);
     assert_eq!(opened.load(Ordering::SeqCst), 3);
-    assert!(cache.entries.is_empty());
+    assert!(cache.cache.lock().unwrap().entries.is_empty());
 }
 
 /// Command/API errors and completed replies must preserve the transport without replaying writes.
 #[test]
 fn application_errors_and_completed_replies_are_never_retried() {
-    let mut cache = Cache::new();
+    let cache = Shared::new();
     let opened = AtomicUsize::new(0);
     cache
-        .connect(&"peer", Instant::now(), &mut opener(&opened))
+        .exchange(
+            &"peer",
+            Instant::now,
+            opener(&opened),
+            |_| Ok(()),
+            |_| false,
+        )
         .unwrap();
     let calls = AtomicUsize::new(0);
     let result: anyhow::Result<()> = cache.exchange(
@@ -218,42 +236,78 @@ fn application_errors_and_completed_replies_are_never_retried() {
     assert_eq!(opened.load(Ordering::SeqCst), 1);
 }
 
-/// Concurrent Settings and pull jobs must open once and never overlap transport exchanges.
+/// A slow command must not prevent a second channel from answering on the same login.
 #[test]
-fn simultaneous_callers_share_one_serialized_transport() {
-    let shared = Arc::new(Shared {
-        cache: Mutex::new(Cache::new()),
-        wake: Condvar::new(),
-    });
+fn simultaneous_channels_share_one_login_even_past_its_idle_deadline() {
+    let shared = Shared::new();
     let opened = AtomicUsize::new(0);
-    let active = AtomicUsize::new(0);
-    let start = std::sync::Barrier::new(8);
+    let (ready, active) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
-        let jobs: Vec<_> = (0..8)
-            .map(|_| {
-                scope.spawn(|| {
-                    start.wait();
-                    shared
-                        .exchange(
-                            &"peer",
-                            opener(&opened),
-                            |conn| {
-                                assert_eq!(active.fetch_add(1, Ordering::SeqCst), 0);
-                                for _ in 0..100 {
-                                    std::thread::yield_now();
-                                }
-                                assert_eq!(active.fetch_sub(1, Ordering::SeqCst), 1);
-                                Ok(*conn)
-                            },
-                            |_| false,
-                        )
-                        .unwrap()
-                })
-            })
-            .collect();
-        for job in jobs {
-            assert_eq!(job.join().unwrap(), 1);
-        }
+        let shared = &shared;
+        let opened = &opened;
+        let (start, wait) = std::sync::mpsc::channel();
+        let command = scope.spawn(move || {
+            shared.exchange(
+                &"peer",
+                Instant::now,
+                opener(opened),
+                |conn| {
+                    ready.send(()).unwrap();
+                    wait.recv_timeout(Duration::from_secs(3)).unwrap();
+                    Ok(*conn)
+                },
+                |_| false,
+            )
+        });
+        active.recv_timeout(Duration::from_secs(3)).unwrap();
+        let fast = shared.exchange(
+            &"peer",
+            || Instant::now() + ADMIN_IDLE_WINDOW,
+            opener(opened),
+            |conn| Ok(*conn),
+            |_| false,
+        );
+        start.send(()).unwrap();
+        assert_eq!(fast.unwrap(), 1);
+        assert_eq!(command.join().unwrap().unwrap(), 1);
     });
     assert_eq!(opened.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_late_transport_failure_preserves_the_new_login() {
+    let shared = Shared::new();
+    let opened = AtomicUsize::new(0);
+    let lost = |e: &anyhow::Error| e.is::<crate::ssh::TransportLost>();
+    let second = |conn: &usize| {
+        if *conn == 1 {
+            Err(crate::ssh::TransportLost.into())
+        } else {
+            Ok(*conn)
+        }
+    };
+    let result = shared.exchange(
+        &"peer",
+        Instant::now,
+        opener(&opened),
+        |conn| {
+            assert_eq!(*conn, 1);
+            assert_eq!(
+                shared
+                    .exchange(&"peer", Instant::now, opener(&opened), second, lost)
+                    .unwrap(),
+                2
+            );
+            second(conn)
+        },
+        lost,
+    );
+    assert!(result.is_err());
+    assert_eq!(
+        shared
+            .exchange(&"peer", Instant::now, opener(&opened), second, lost)
+            .unwrap(),
+        2
+    );
+    assert_eq!(opened.load(Ordering::SeqCst), 2);
 }

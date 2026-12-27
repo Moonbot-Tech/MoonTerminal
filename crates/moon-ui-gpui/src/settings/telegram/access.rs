@@ -18,7 +18,7 @@ use moon_core::session::core_order::CoreOrder;
 
 /// Station grants use its own identities, even when a local uid names another address.
 /// Only a confirmed old station uses the local catalog; an unread station exposes no choices.
-fn station_catalog(
+pub(super) fn station_catalog(
     local: Vec<(u64, String)>,
     listing: Option<Option<&[moon_core::station_api::ListedCore]>>,
 ) -> Vec<(u64, String)> {
@@ -33,7 +33,7 @@ fn station_catalog(
 }
 
 /// Retain grants to cores removed from the latest listing as editable archived choices.
-fn retain_granted(
+pub(super) fn retain_granted(
     cores: &mut Vec<(u64, String)>,
     grants: impl IntoIterator<Item = u64>,
     archived: &str,
@@ -551,7 +551,7 @@ impl SettingsView {
                 bcx.notify();
             }),
             ChatsOf::Station => {
-                if let Some(target) = super::server_bot::known_server() {
+                if let Some(target) = self.station_target(cx) {
                     self.server_bot_run(
                         Ok(crate::backend::station::job::Job::PairIssue { target }),
                         cx,
@@ -597,8 +597,8 @@ impl SettingsView {
                 bcx.notify();
             }),
             ChatsOf::Station => {
-                let base = self.telegram.server.access_seen().cloned();
-                if let (Some(target), Some(base)) = (super::server_bot::known_server(), base) {
+                let base = self.backend.read(cx).station.access().cloned();
+                if let (Some(target), Some(base)) = (self.station_target(cx), base) {
                     self.server_bot_run(
                         Ok(crate::backend::station::job::Job::Access {
                             target,

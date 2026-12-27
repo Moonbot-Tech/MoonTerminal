@@ -40,8 +40,7 @@ pub(in crate::core_cmds) fn facts() -> CoreFacts {
         checked_at: Some(Instant::now()),
         retry_elapsed: None,
         retarget_recovery: false,
-        exchange_attempt: 0,
-        exchange_switched: None,
+        exchange_switched: false,
         day_log: Default::default(),
         stream_port: None,
     }
@@ -183,19 +182,20 @@ fn commands_and_failure_phases_select_the_expected_pages() {
                 .iter()
                 .any(|b| b.primary && b.action == Action::Run)
         );
-        facts.phases.insert(cmd, CmdPhase::Idle);
         state.form = MenuForm::NoWrapper;
-        let settings = matches!(
+        let needs_wrapper = matches!(
             cmd,
-            Cmd::SwitchExchange
+            Cmd::Status
+                | Cmd::RetryLogin
+                | Cmd::SwitchExchange
                 | Cmd::ApiKeys
                 | Cmd::ConnectionKey
                 | Cmd::MoonProtoAddress
                 | Cmd::UpdateCore
         );
         let page = build(&facts, &state);
-        // A core without its wrapper explains itself on the settings pages and only there.
-        assert_eq!(page.kind == Kind::NoWrapper, settings, "{cmd:?}");
+        assert_eq!(page.kind == Kind::NoWrapper, needs_wrapper, "{cmd:?}");
+        facts.phases.insert(cmd, CmdPhase::Idle);
         state.form = MenuForm::NoLogin;
         let page = build(&facts, &state);
         assert_eq!(page.kind, Kind::NoLogin);
@@ -650,4 +650,59 @@ fn the_key_in_use_stands_above_the_write_boxes() {
         CmdPhase::Failed(CmdError::Refused("no".into())),
     );
     assert_eq!(order(&facts), ["current", "boxes"]);
+}
+
+#[test]
+fn command_state_uses_the_current_language() {
+    let _locale = crate::test_locale::force("ru");
+    let mut facts = facts();
+    facts.phases.insert(
+        Cmd::RetryLogin,
+        CmdPhase::Running {
+            since: Instant::now(),
+            seen: Some(CoreState::NeedsKeys),
+        },
+    );
+    let retry = build(&facts, &state(Cmd::RetryLogin));
+    assert!(retry.body.iter().any(|block| matches!(block, Block::State(_, _, why) if why.contains(&super::state_text(&CoreState::NeedsKeys)))));
+}
+
+#[test]
+fn an_outdated_login_offers_the_wizard_instead_of_repeating_the_same_attempt() {
+    let _locale = crate::test_locale::force("en");
+    for failure in [CmdError::LoginRefused, CmdError::HostKeyChanged] {
+        let mut facts = facts();
+        facts.phases.insert(Cmd::Status, CmdPhase::Failed(failure));
+        let page = build(&facts, &state(Cmd::Status));
+        assert!(
+            page.footer_right
+                .iter()
+                .any(|b| b.action == Action::AddLogin)
+        );
+        assert!(!page.footer_right.iter().any(|b| b.action == Action::Run));
+    }
+}
+
+#[test]
+fn a_saved_station_pin_and_a_local_port_error_need_manual_recovery() {
+    let _locale = crate::test_locale::force("en");
+    for (cmd, error, expected) in [
+        (Cmd::Status, CmdError::StationKeyChanged, "Station"),
+        (Cmd::MoonProtoAddress, CmdError::PortNotSaved(4402), "4402"),
+    ] {
+        let mut facts = facts();
+        facts.phases.insert(cmd, CmdPhase::Failed(error));
+        let page = build(&facts, &state(cmd));
+        assert!(
+            page.body
+                .iter()
+                .any(|b| matches!(b, Block::State(_, text, _) if text.contains(expected)))
+        );
+        assert!(
+            !page
+                .footer_right
+                .iter()
+                .any(|b| matches!(b.action, Action::AddLogin | Action::Run))
+        );
+    }
 }

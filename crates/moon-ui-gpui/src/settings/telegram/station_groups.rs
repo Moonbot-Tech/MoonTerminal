@@ -9,7 +9,6 @@ use moon_ui::{MoonButton, MoonPalette, rgba_from, v_flex};
 use rust_i18n::t;
 
 use super::super::SettingsView;
-use super::server_bot::known_server;
 use crate::backend::station::job::Job;
 use crate::backend::station::{cores_sync, groups_sync::same_station_groups};
 use crate::design;
@@ -19,8 +18,8 @@ impl SettingsView {
     /// terminal's, and the button that sends them when not. `None` while the station has not
     /// been read, and when neither side has any group.
     pub(super) fn station_groups_row(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let seen = self.telegram.server.access_seen()?;
         let backend = self.backend.read(cx);
+        let seen = backend.station.access()?;
         let ours = backend.config.core_groups.clone();
         let here = cores_sync::trace_cores(&backend.config);
         let listing = backend
@@ -78,7 +77,7 @@ impl SettingsView {
                         .label(t!("telegram.server.groups_send").to_string())
                         .disabled(busy || ours.is_empty())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            let Some(target) = known_server() else {
+                            let Some(target) = this.station_target(cx) else {
                                 return;
                             };
                             let groups = this.backend.read(cx).config.core_groups.clone();

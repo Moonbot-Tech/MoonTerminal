@@ -133,8 +133,6 @@ pub(crate) struct ConnectWizardView {
     /// The new core's outgoing address, picked on the check step from the server's addresses;
     /// `None` is the primary one.
     egress: Entity<MoonSelectState<Option<std::net::Ipv4Addr>>>,
-    /// The values the egress select was last filled with, to refill it only when a check differs.
-    egress_offered: Vec<Option<std::net::Ipv4Addr>>,
     /// The check step's choice to pin a Vultr server's address statically; ticked from the start,
     /// since without it a reboot during a Vultr DHCP outage leaves the server with no network.
     /// Offered, and sent, only where the check found Vultr.
@@ -209,7 +207,6 @@ impl ConnectWizardView {
             eula_ticked: false,
             exchange,
             egress,
-            egress_offered: Vec::new(),
             static_ipv4: true,
             api_key: input(false, window, cx),
             api_secret: input(true, window, cx),
@@ -397,8 +394,6 @@ impl ConnectWizardView {
         else {
             return;
         };
-        self.backend
-            .update(cx, |b, bcx| b.core_new_prepare_login(bcx));
         self.error = None;
         self.branch = Some(Branch::Login);
         // A host key ticked for another flow is never this login's confirmation.
@@ -417,15 +412,13 @@ impl ConnectWizardView {
         self.move_uid = None;
         self.move_at_server = false;
         if self.branch == Some(Branch::Attach) {
-            self.backend
-                .update(cx, |b, cx| b.core_new_prepare_login(cx));
             self.by_key.forget_attempt();
             self.branch = None;
             self.leave_login();
             cx.notify();
             return;
         }
-        if self.branch == Some(Branch::Move) {
+        if matches!(self.branch, Some(Branch::Move | Branch::Login)) {
             self.branch = None;
             self.leave_login();
             cx.notify();
@@ -463,7 +456,10 @@ impl ConnectWizardView {
                 self.error = None;
                 self.server.fingerprint_ok = false;
                 self.same_key_ok = None;
-                // The login-only branch shares this probe and installs nothing.
+                if matches!(self.branch, Some(Branch::Login | Branch::Attach)) {
+                    self.probe_login(target, cx);
+                    return;
+                }
                 let demo = self.demo && self.branch == Some(Branch::NewCore);
                 // The job speaks for the install from here on, the rail included: it carries the
                 // archive pick as it carries the demo tick.
@@ -494,12 +490,20 @@ impl ConnectWizardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.branch == Some(Branch::Attach) {
-            self.discover_instances(target, pin, cx);
-            return;
-        }
-        if self.branch == Some(Branch::Login) {
-            self.login_server(target, pin, window, cx);
+        if matches!(self.branch, Some(Branch::Login | Branch::Attach)) {
+            if self.login.task.is_some() {
+                return;
+            }
+            match self.server.login_credentials(target, cx) {
+                Ok((target, first)) if self.branch == Some(Branch::Attach) => {
+                    self.discover_instances(target, first, pin, cx);
+                }
+                Ok((target, first)) => self.login_server(target, first, pin, cx),
+                Err(error) => {
+                    self.error = Some(error);
+                    cx.notify();
+                }
+            }
             return;
         }
         let access = match self.server.access(target, cx) {
@@ -639,12 +643,13 @@ impl ConnectWizardView {
     /// Close the wizard; an install that is over is forgotten with it.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ai_forget(cx);
-        if self
-            .backend
-            .read(cx)
-            .core_new
-            .as_ref()
-            .is_some_and(|job| job.phase.ended())
+        if !matches!(self.branch, Some(Branch::Login | Branch::Attach))
+            && self
+                .backend
+                .read(cx)
+                .core_new
+                .as_ref()
+                .is_some_and(|job| job.phase.ended())
         {
             self.backend.update(cx, |b, bcx| b.core_new_forget(bcx));
         }

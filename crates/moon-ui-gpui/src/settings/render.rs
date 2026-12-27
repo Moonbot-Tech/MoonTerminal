@@ -256,9 +256,6 @@ impl Render for SettingsView {
 impl SettingsView {
     /// Show `page`.
     ///
-    /// Opening a Telegram page refreshes the picked core, and a station page asks the station for
-    /// its state.
-    ///
     /// Args:
     ///     page: The page to show.
     ///     cx: Settings context notified after the page changes.
@@ -276,9 +273,7 @@ impl SettingsView {
             self.mcp_admin(moon_core::station_api::mcp::AdminRequest::Status, cx);
         }
         self.ai_page_sync(cx);
-        if matches!(page, Tab::TgBot | Tab::TgCore) {
-            self.telegram_tab_activated(cx);
-        }
+        self.telegram_tab_activated(cx);
         if matches!(
             page,
             Tab::StOverview | Tab::StCores | Tab::StTape | Tab::StMaint

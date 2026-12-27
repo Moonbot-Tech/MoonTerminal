@@ -426,6 +426,16 @@ impl LocalCore {
         self.wait_down(STOP_TIMEOUT).map(|_| ())
     }
 
+    /// During a move, wait for the original service and its UDP port without
+    /// issuing a service stop that would bypass a pending sale.
+    pub fn wait_stopped_for_move(&self, timeout: Duration) -> Result<(), Error> {
+        self.wait_down(timeout)?;
+        if sys::port_holder(self.port, None)? != Holder::Free {
+            return Err(Error::PortTaken(self.port));
+        }
+        Ok(())
+    }
+
     /// Restart the core and wait until its MoonProto port is open again. Windows asks the core over
     /// its command channel, which needs no administrator; Linux stops and starts its service, which
     /// the install let this user do.
@@ -467,7 +477,14 @@ impl LocalCore {
     /// there trades on the same account. This asks for an administrator. Starting it again by hand
     /// does not bring the start with the computer back.
     pub fn keep_down(&self) -> Result<(), Error> {
+        self.require_stopped()?;
         sys::keep_down(self)
+    }
+
+    /// The terminal's automatic start follows the service, including a completed move away.
+    #[cfg(target_os = "linux")]
+    pub fn auto_start_enabled(&self) -> bool {
+        sys::auto_start_enabled(self)
     }
 
     /// Give a stopped core a free port in place of one another program took. `key` is the key the
@@ -573,7 +590,6 @@ impl LocalCore {
     }
 
     /// Refuse while the core runs.
-    #[cfg(target_os = "linux")]
     fn require_stopped(&self) -> Result<(), Error> {
         match self.status()?.up {
             true => Err(Error::StillRunning),

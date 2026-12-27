@@ -165,3 +165,4 @@ core_cmds.error.no_mb_more: "Лог и управление службой ра�
 core_cmds.error.no_login: "У терминала нет входа на этот сервер."
 core_cmds.error.add_login: "Добавить вход на сервер…"
 core_cmds.error.failed: "Команда не выполнилась: %{reason}"
+core_cmds.error.port_not_saved: "Ядро перешло на порт %{port}. Терминал не смог его сохранить. Укажите новый порт в настройках подключения."
