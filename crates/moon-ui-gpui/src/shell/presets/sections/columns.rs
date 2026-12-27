@@ -13,7 +13,22 @@ use crate::persistence::table_persist::{self as tables, PresetColumns};
 pub(crate) struct Columns;
 
 /// Find Orders regardless of the split or side that contains it.
-fn orders_info(state: &mut DockAreaState) -> Option<&mut PanelInfo> {
+fn orders_info(state: &DockAreaState) -> Option<&PanelInfo> {
+    fn find(node: &PanelState) -> Option<&PanelInfo> {
+        if node.panel_name == "Orders" {
+            return Some(&node.info);
+        }
+        node.children.iter().find_map(find)
+    }
+    find(&state.center).or_else(|| {
+        [&state.left_dock, &state.right_dock, &state.bottom_dock]
+            .into_iter()
+            .flatten()
+            .find_map(|side| find(&side.panel))
+    })
+}
+
+fn orders_info_mut(state: &mut DockAreaState) -> Option<&mut PanelInfo> {
     /// Walk structural nodes without reading any filters from other panels.
     fn find(node: &mut PanelState) -> Option<&mut PanelInfo> {
         if node.panel_name == "Orders" {
@@ -37,7 +52,7 @@ fn orders_info(state: &mut DockAreaState) -> Option<&mut PanelInfo> {
 /// If Classic has not been built yet the panel payload waits alongside the hidden panels.
 pub(crate) fn store_order(docks: &mut DockMap, group: &str, keys: &[String]) {
     let stored = docks.entry(group.to_string()).or_default();
-    let info = orders_info(&mut stored.dock).unwrap_or_else(|| {
+    let info = orders_info_mut(&mut stored.dock).unwrap_or_else(|| {
         &mut stored
             .hidden
             .entry("Orders".into())
@@ -85,11 +100,8 @@ pub(crate) fn saved(
     group: &str,
     dock: Option<&StoredDock>,
 ) -> ColumnsSection {
-    let mut dump = dock.map(|d| d.dock.clone());
-    let stored = dump.as_mut().and_then(orders_info);
-    let info = stored
-        .as_deref()
-        .or_else(|| dock?.hidden.get("Orders").map(|p| &p.info));
+    let info =
+        dock.and_then(|d| orders_info(&d.dock).or_else(|| d.hidden.get("Orders").map(|p| &p.info)));
     let mut orders = OrdersPanel::preset_columns(info);
     let visible = |base| {
         layout
@@ -165,8 +177,8 @@ impl SectionGlue for Columns {
         let b = cx.shell.backend.read(cx.app);
         let mut columns = saved(&b.layout, &cx.group, b.dock_states.get(&cx.group));
         if cx.group == cx.shell.group {
-            let mut live = cx.shell.dock.read(cx.app).dump(cx.app);
-            if let Some(info) = orders_info(&mut live) {
+            let live = cx.shell.dock.read(cx.app).dump(cx.app);
+            if let Some(info) = orders_info(&live) {
                 columns.orders.order = OrdersPanel::preset_columns(Some(info)).order;
             }
         }

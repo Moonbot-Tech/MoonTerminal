@@ -23,6 +23,9 @@ const AUTO_WORKSPACE_TAB_NAMES: &[&str] = &[
     "Detects",
 ];
 
+/// Four more rows than the old first-run Orders slot.
+const AUTO_ORDERS_HEIGHT: f32 = 260.0 + 4.0 * design::TABLE_ROW_H;
+
 /// Stable panel names retained exclusively for the Classic workspace.
 /// Panels opened from presets or settings stay out of Auto so no group repairs the shared
 /// Auto layout around them.
@@ -211,9 +214,7 @@ pub(in crate::shell) fn default_auto_workspace_topology() -> DockTopologyByName 
                     name: "Orders".to_string(),
                 },
             ],
-            // The upper slot stays flexible. Orders gains four visible table rows while retaining
-            // the same logical-pixel semantics as the previous 260 px first-run preference.
-            sizes: vec![None, Some(260.0 + 4.0 * design::TABLE_ROW_H)],
+            sizes: vec![None, Some(AUTO_ORDERS_HEIGHT)],
         },
         left: None,
         right: None,
@@ -321,10 +322,7 @@ pub(in crate::shell) fn rehome_auto_panel(
     }
     let mut next = next.normalized();
     if panel_name == "Orders" {
-        let orders_size = match default_auto_workspace_topology().center {
-            DockTopologyNode::Split { sizes, .. } => sizes.get(1).copied().flatten(),
-            _ => None,
-        };
+        let orders_size = Some(AUTO_ORDERS_HEIGHT);
         let surviving = std::mem::replace(&mut next.center, DockTopologyNode::Empty);
         next.center = match surviving {
             DockTopologyNode::Split {

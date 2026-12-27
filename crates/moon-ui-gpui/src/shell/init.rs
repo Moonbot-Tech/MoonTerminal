@@ -592,7 +592,6 @@ impl Shell {
             &lev_slider,
             &tp_input,
             &sl_input,
-            &lev_input,
         );
 
         // Both blacklist editors STAGE into the popup's draft on Blur or Enter; nothing here writes
@@ -729,7 +728,6 @@ impl Shell {
         lev_slider: &Entity<MoonSliderState>,
         tp_input: &Entity<MoonInputState>,
         sl_input: &Entity<MoonInputState>,
-        lev_input: &Entity<MoonInputState>,
     ) {
         cx.subscribe(tp_slider_normal, |this, _e, ev: &MoonSliderEvent, cx| {
             if let MoonSliderEvent::Change(v) = ev {
@@ -822,7 +820,6 @@ impl Shell {
         .detach();
         // The leverage field never commits on Blur or Enter. Leverage is an exchange action sent
         // only by the popup's Apply button; the field and slider merely select its value.
-        let _ = lev_input;
     }
 
     /// Resolve the dock-header control tooltips against the current global locale.

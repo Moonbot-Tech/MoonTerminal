@@ -249,7 +249,9 @@ fn auto_dock_is_modular_attached_and_charts_first() {
             && preset.contains("horizontal: false")
             && preset.contains(".filter(|name| *name != \"Orders\")")
             && preset.contains("name: \"Orders\".to_string()")
-            && preset.contains("sizes: vec![None, Some(260.0 + 4.0 * design::TABLE_ROW_H)]"),
+            && workspace
+                .contains("const AUTO_ORDERS_HEIGHT: f32 = 260.0 + 4.0 * design::TABLE_ROW_H;")
+            && preset.contains("sizes: vec![None, Some(AUTO_ORDERS_HEIGHT)]"),
         "first-run Auto must keep Log in the flexible upper tabs and reserve four more rows for Orders"
     );
     assert!(
