@@ -131,11 +131,9 @@ pub(crate) struct AutoPaneFigures {
     bufs: RefCell<PassBufs>,
 }
 
-/// The price pass's reused buffers: the events scratch of [`select::select_pane`], the rows' new
-/// selections before they are compared with the drawn ones, and the confluence pass's.
+/// Reusable buffers for comparing the new selection with the drawn one and marking confluence.
 #[derive(Debug, Default)]
 pub(crate) struct PassBufs {
-    events: Vec<moon_chart::auto_figures::events::EventSet>,
     kept: Vec<Vec<KeptLine>>,
     confluence: select::ConfluenceBufs,
 }
@@ -184,7 +182,6 @@ impl AutoPaneFigures {
             &price,
             since,
             at_ms,
-            &mut bufs.events,
             &mut bufs.kept,
         );
         select::mark_confluence(
@@ -249,20 +246,8 @@ impl AutoPaneFigures {
         now_ms: f64,
     ) -> Option<Self> {
         let mut guard = self.bufs.borrow_mut();
-        let PassBufs {
-            events,
-            kept,
-            confluence,
-        } = &mut *guard;
-        let twins = select::select_pane(
-            &self.rows,
-            &self.hidden,
-            &|_| price,
-            since,
-            now_ms,
-            events,
-            kept,
-        );
+        let PassBufs { kept, confluence } = &mut *guard;
+        let twins = select::select_pane(&self.rows, &self.hidden, &|_| price, since, now_ms, kept);
         select::mark_confluence(&self.rows, kept, &twins, now_ms, confluence);
         let same = self
             .rows

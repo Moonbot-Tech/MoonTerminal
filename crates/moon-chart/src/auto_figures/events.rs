@@ -192,41 +192,55 @@ pub fn line_events(
     out: &mut Vec<EventSet>,
 ) {
     out.clear();
+    out.extend(
+        lines
+            .iter()
+            .map(|line| events_for_line(line, bars, price, at_ms, marks, policy)),
+    );
+}
+
+/// Evaluate one kept line with the same event policy as [`line_events`].
+pub fn events_for_line(
+    line: &Found,
+    bars: &[ChartCandle],
+    price: f64,
+    at_ms: f64,
+    marks: &EventMarks,
+    policy: BrokenPolicy,
+) -> EventSet {
     let window = usize::from(false_break_window(policy));
     let approach_frac = pct_frac(marks.approach_pct);
     let hunt_frac = pct_frac(marks.stop_hunt_pct);
-    for line in lines {
-        let mut set = EventSet::default();
-        let shape = &line.shape;
-        // A formation is approached at its nearer side; every other shape has one line.
-        if let Some(at) = shape.price_near(at_ms, price) {
-            if price.is_finite() && price > 0.0 && super::within(price, at, approach_frac) {
-                set.insert(AutoEvent::Approach);
-            }
-        }
-        let buffer = break_buffer(line.tolerance_frac);
-        match shape {
-            FoundShape::Pair { upper, lower } => {
-                pair_events(bars, upper, lower, buffer, window, hunt_frac, &mut set);
-            }
-            _ => bar_events(
-                bars,
-                |t| shape.price_at(t),
-                line.origin,
-                buffer,
-                window,
-                hunt_frac,
-                &mut set,
-            ),
-        }
-        // A bar that broke the level ended the squeeze (module doc).
-        if matches!(shape, FoundShape::Squeeze { pressed: true, .. })
-            && !set.contains(AutoEvent::Breakout)
-        {
-            set.insert(AutoEvent::Squeeze);
-        }
-        out.push(shown_events(set, marks));
+    let mut set = EventSet::default();
+    let shape = &line.shape;
+    // A formation is approached at its nearer side; every other shape has one line.
+    if shape.price_near(at_ms, price).is_some_and(|at| {
+        price.is_finite() && price > 0.0 && super::within(price, at, approach_frac)
+    }) {
+        set.insert(AutoEvent::Approach);
     }
+    let buffer = break_buffer(line.tolerance_frac);
+    match shape {
+        FoundShape::Pair { upper, lower } => {
+            pair_events(bars, upper, lower, buffer, window, hunt_frac, &mut set);
+        }
+        _ => bar_events(
+            bars,
+            |t| shape.price_at(t),
+            line.origin,
+            buffer,
+            window,
+            hunt_frac,
+            &mut set,
+        ),
+    }
+    // A bar that broke the level ended the squeeze (module doc).
+    if matches!(shape, FoundShape::Squeeze { pressed: true, .. })
+        && !set.contains(AutoEvent::Breakout)
+    {
+        set.insert(AutoEvent::Squeeze);
+    }
+    shown_events(set, marks)
 }
 
 /// The bar events of a two-line formation: each side judged as a line of its own by

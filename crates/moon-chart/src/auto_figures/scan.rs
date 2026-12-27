@@ -4,7 +4,7 @@
 //! The Screener's Levels grid runs this per market on a background thread, to rank the markets and
 //! again for the ones in its cells; nothing here runs on a timer or per frame. It calls exactly the
 //! functions the chart calls — [`super::detect`], [`super::take::select`],
-//! [`super::events::line_events`] and [`super::confluence::confluence`] — so a coin the screener
+//! [`super::events::events_for_line`] and [`super::confluence::confluence`] — so a coin the screener
 //! picks shows the same lines and marks when the same rows are drawn on a chart. The chart's
 //! cross-row rule is applied here too, in the
 //! chart's order: each row's `take` first, then a formation two rows both KEEP is one line, under
@@ -120,7 +120,7 @@ use moon_core::market::kline_cache::KIND_5M_MS;
 
 use super::confluence::{PlacedLine, confluence};
 use super::coverage::{bars_to_search, since_long_gap};
-use super::events::{EventSet, bars_read, false_break_window, line_events};
+use super::events::{EventSet, bars_read, events_for_line, false_break_window};
 use super::extremes::with_day_so_far;
 use super::first_wick::{PriceSpan, closed_until, ends_at_once, swept};
 use super::history::{history_full, needed_since_listing};
@@ -334,8 +334,6 @@ struct Scratch {
     m5: Vec<ChartCandle>,
     /// One row's closed bars of its timeframe.
     bars: Vec<ChartCandle>,
-    /// `line_events` output for one line.
-    events: Vec<EventSet>,
     /// Every scanned row's detector run, before any selection.
     runs: Vec<RowRun>,
     /// Every kept line of every scanned row.
@@ -451,7 +449,7 @@ impl ScanResult {
 /// each row's `take` keeps its lines against the last price at `now_ms`, and a formation two rows
 /// both keep is one line ([`super::twins::select_rows`]): the survivor is the more precisely named,
 /// shows the union of both rows' marks, and the row that lost it takes its next line. Then
-/// `line_events` marks each kept line from the row's closed bars (it reads only the newest
+/// `events_for_line` marks each kept line from the row's closed bars (it reads only the newest
 /// `events::bars_read(policy)` valid ones). Then confluence across every row's kept lines, set
 /// where a line's marks ask for it.
 ///
@@ -487,7 +485,6 @@ pub fn scan_market(
         base,
         m5,
         bars,
-        events,
         runs,
         kept,
         placed,
@@ -504,7 +501,7 @@ pub fn scan_market(
         run_rows(rows, m5, native, now_ms, price_tick, bars, runs);
         drop_swept(rows, base, native, price, now_ms, runs);
         let picks = pick_rows(rows, runs, price, now_ms);
-        keep_lines(rows, runs, &picks, price, now_ms, events, kept);
+        keep_lines(rows, runs, &picks, price, now_ms, kept);
         mark_confluence(kept, placed, near);
     }
     out.last_price = last_price;
@@ -540,7 +537,7 @@ fn run_rows(
         // The events get their OWN tail, not the detector's: a row needing one bar (round prices,
         // a period level) still judges a breakout by the closes before it. Every bar here is
         // valid (the 5-minute rows and the native candles are filtered), so `bars_read` of them is
-        // exactly what `line_events` reads.
+        // exactly what `events_for_line` reads.
         let events_tail = u32::try_from(bars_read(row.params.broken_policy())).unwrap_or(u32::MAX);
         let own = native.iter().find(|n| n.tf == row.tf);
         let look_back = needed.max(events_tail);
@@ -648,7 +645,6 @@ fn pick_rows(rows: &[ScanRow], runs: &[RowRun], price: f64, now_ms: f64) -> Vec<
 ///     picks: The picks of [`pick_rows`], one per run.
 ///     price: The price lines are placed against.
 ///     now_ms: The reference time, Unix ms.
-///     events: Scratch for one line's `line_events` output.
 ///     kept: Empty on entry; one [`Kept`] appended per placed line, in run and pick order.
 fn keep_lines(
     rows: &[ScanRow],
@@ -656,7 +652,6 @@ fn keep_lines(
     picks: &[RowPick],
     price: f64,
     now_ms: f64,
-    events: &mut Vec<EventSet>,
     kept: &mut Vec<Kept>,
 ) {
     for (run_ix, (run, pick)) in runs.iter().zip(picks).enumerate() {
@@ -671,15 +666,7 @@ fn keep_lines(
                 continue;
             };
             let line_marks = pick.joined_of(ix).copied().unwrap_or(row.marks);
-            line_events(
-                std::slice::from_ref(f),
-                &run.recent,
-                price,
-                now_ms,
-                &line_marks,
-                policy,
-                events,
-            );
+            let events = events_for_line(f, &run.recent, price, now_ms, &line_marks, policy);
             kept.push(Kept {
                 line: ScanLine {
                     row_ix: row.row_ix,
@@ -687,7 +674,7 @@ fn keep_lines(
                     price: line_price,
                     distance_pct: (line_price - price) / price * 100.0,
                 },
-                events: events.first().copied().unwrap_or_default(),
+                events,
                 marks: line_marks,
                 run: run_ix,
                 found_ix: ix,

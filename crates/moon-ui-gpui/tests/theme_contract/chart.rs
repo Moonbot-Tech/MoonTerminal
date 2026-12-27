@@ -2370,7 +2370,7 @@ fn sells_zone_cursor_badge_does_not_inherit_the_readout_style() {
 /// `sync_orders_if_visible(cx, true)` rebuilds every overlay on every wheel tick again; dropping
 /// `trade_history_sig(` from `ChartDataState::order_signature` lets an unforced sync sleep through
 /// a pan past the built span, so the arrows are never re-culled; an unconditional
-/// `dirty_all_trade_panes()` ahead of the patch in `set_trade_hover` turns every hover into a
+/// `dirty_all_trade_panes` ahead of the patch in `set_trade_hover` turns every hover into a
 /// full rebuild of every pane.
 #[test]
 fn camera_moves_take_the_unforced_sync_that_the_trade_span_can_wake() {
@@ -2406,7 +2406,7 @@ fn camera_moves_take_the_unforced_sync_that_the_trade_span_can_wake() {
     );
     let unguarded = head.replacen(guarded, "", 1);
     assert!(
-        !unguarded.contains("dirty_all_trade_panes()"),
+        !unguarded.contains("dirty_all_trade_panes("),
         "set_trade_hover dirties every pane before trying the patch: {unguarded}"
     );
 }
