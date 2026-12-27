@@ -70,17 +70,25 @@ impl SettingsView {
         let group = self.hotkeys_group;
         let mouse = !searching && group == HotkeyGroup::Mouse;
 
-        // Search runs over every category; otherwise the active one.
-        let candidates: Vec<Row> = registry::rows()
-            .iter()
-            .filter(|row| !matches!(row, Row::SameForMove))
-            .filter(|row| searching || row.group() == group)
-            .copied()
-            .collect();
-        let problems: Vec<Vec<Clash>> = candidates
-            .iter()
-            .map(|row| row_problems(*row, &hotkeys, &clashes))
-            .collect();
+        // Count every row once, including both halves of a binding and the ruler.
+        // Search displays all categories, otherwise build the text of the active one only.
+        let mut conflicts_per_group = [0u32; HotkeyGroup::ALL.len()];
+        let mut candidates = Vec::new();
+        let mut problems = Vec::new();
+        for &row in registry::rows() {
+            if row == Row::SameForMove {
+                continue;
+            }
+            let shown = searching || row.group() == group;
+            let notes = super::clash::row_problems(row, &hotkeys, &clashes, shown);
+            if notes.iter().any(|c| c.severity == Severity::Shadowed) {
+                conflicts_per_group[row.group() as usize] += 1;
+            }
+            if shown {
+                candidates.push(row);
+                problems.push(notes);
+            }
+        }
         let texts: Vec<RowText> = candidates
             .iter()
             .zip(&problems)
@@ -90,22 +98,6 @@ impl SettingsView {
         let rows: Vec<HkRow> = shown
             .into_iter()
             .map(|ix| self.hk_row(candidates[ix], &hotkeys, &problems[ix], mouse, cx))
-            .collect();
-
-        let conflicts_per_group: Vec<u32> = HotkeyGroup::ALL
-            .iter()
-            .map(|g| {
-                let n = registry::rows()
-                    .iter()
-                    .filter(|row| row.group() == *g && !matches!(row, Row::SameForMove))
-                    .filter(|row| {
-                        row_problems(**row, &hotkeys, &clashes)
-                            .iter()
-                            .any(|c| c.severity == Severity::Shadowed)
-                    })
-                    .count();
-                u32::try_from(n).unwrap_or(u32::MAX)
-            })
             .collect();
 
         let weak = cx.entity().downgrade();
@@ -163,7 +155,7 @@ impl SettingsView {
             .w_full()
             .gap(design::ui_px(cx, 12.0))
             .children(page::banner(
-                super::conflict_count(&hotkeys),
+                conflicts_per_group.iter().sum(),
                 self.hotkeys_conflicts_only,
                 toggle_conflicts,
                 cx,
@@ -828,29 +820,6 @@ fn pull_change_line(name: String, current: String, incoming: String, cx: &App) -
                 .child(format!("{current} -> {incoming}")),
         )
         .into_any_element()
-}
-
-/// The problems a row shows: the key's clashes and bare-key warning, the gesture's clashes (not
-/// for a short row the mirror switch owns), or the ruler's.
-fn row_problems(row: Row, hotkeys: &HotkeysConfig, clashes: &Clashes) -> Vec<Clash> {
-    match row {
-        Row::Slot(spec) => {
-            let disabled = spec.follows_mirror() && hotkeys.same_hotkeys_for_move;
-            let mut notes = Vec::new();
-            if let Some(key) = spec.key() {
-                notes.extend(clashes.key(hotkeys, key));
-                notes.extend(super::clash::bare_key(hotkeys, key));
-            }
-            if let Some(mouse) = spec.mouse()
-                && !disabled
-            {
-                notes.extend(clashes.mouse(hotkeys, mouse));
-            }
-            notes
-        }
-        Row::RulerDrag => clashes.ruler(hotkeys),
-        Row::LabelScroll | Row::SameForMove => Vec::new(),
-    }
 }
 
 /// What the search and the conflict filter read of a row.

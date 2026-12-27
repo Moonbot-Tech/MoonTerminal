@@ -51,7 +51,7 @@ use rust_i18n::t;
 use crate::hotkeys::{BindingId, Builtin, DISPATCH, HotkeyAction, Step, binding_id};
 
 use super::pull_gestures::{GestureTarget, target_label};
-use super::registry;
+use super::registry::{self, Row};
 
 /// How badly the other holder gets in this row's way.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -848,32 +848,46 @@ pub(in crate::settings) fn newly_shadowed_keys(
         .collect()
 }
 
-/// Rows that never fire because another holder takes their binding first, keyboard and mouse
-/// together; the number the Settings navigation shows beside Hotkeys.
-///
-/// Args:
-///     hotkeys: Draft hotkey layout.
-///
-/// Returns:
-///     How many rows carry a shadowed caption.
+/// The problems a row shows: the key's clashes and bare-key warning, the gesture's clashes (not
+/// for a short row the mirror switch owns), or the ruler's.
+pub(super) fn row_problems(
+    row: Row,
+    hotkeys: &HotkeysConfig,
+    clashes: &Clashes,
+    show_bare: bool,
+) -> Vec<Clash> {
+    match row {
+        Row::Slot(spec) => {
+            let disabled = spec.follows_mirror() && hotkeys.same_hotkeys_for_move;
+            let mut notes = Vec::new();
+            if let Some(key) = spec.key() {
+                notes.extend(clashes.key(hotkeys, key));
+                if show_bare {
+                    notes.extend(bare_key(hotkeys, key));
+                }
+            }
+            if let Some(mouse) = spec.mouse()
+                && !disabled
+            {
+                notes.extend(clashes.mouse(hotkeys, mouse));
+            }
+            notes
+        }
+        Row::RulerDrag => clashes.ruler(hotkeys),
+        Row::LabelScroll | Row::SameForMove => Vec::new(),
+    }
+}
+
+/// The navigation counts shadowed rows, without building row text or bare-key hints.
 pub(in crate::settings) fn conflict_count(hotkeys: &HotkeysConfig) -> u32 {
     let clashes = Clashes::build(hotkeys);
-    let keys = KeySlot::all()
-        .into_iter()
-        .filter(|slot| {
-            clashes
-                .key(hotkeys, *slot)
-                .is_some_and(|c| c.severity == Severity::Shadowed)
-        })
-        .count();
-    let gestures = GestureSlot::all()
-        .into_iter()
-        .filter(|slot| {
-            clashes
-                .mouse(hotkeys, *slot)
+    let count = registry::rows()
+        .iter()
+        .filter(|&&row| {
+            row_problems(row, hotkeys, &clashes, false)
                 .iter()
                 .any(|c| c.severity == Severity::Shadowed)
         })
         .count();
-    u32::try_from(keys + gestures).unwrap_or(u32::MAX)
+    u32::try_from(count).unwrap_or(u32::MAX)
 }

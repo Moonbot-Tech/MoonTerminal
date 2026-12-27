@@ -61,6 +61,12 @@ fn the_winner_and_the_loser_are_told_different_things() {
     let loser = clashes.key(&hotkeys, KeySlot::PanicSell).expect("loser");
     assert_eq!(loser.severity, Severity::Shadowed);
     assert!(loser.text.contains("Will not fire"), "{}", loser.text);
+
+    // Panic Sell loses both bindings, but still occupies a single row.
+    for key in [KeySlot::CancelBuy, KeySlot::PanicSell] {
+        hotkeys.set_gesture(GestureSlot::ForKey(key), MouseGestureBinding::LeftAlt);
+    }
+    assert_eq!(super::conflict_count(&hotkeys), 1);
 }
 
 /// A bare letter or digit gets its warning with no rival at all, and only then: Moonbot's keypad
@@ -632,7 +638,9 @@ fn the_ruler_yields_to_a_key_half_and_leaves_the_book_gestures_alone() {
         own[0].text
     );
 
+    let count = super::conflict_count(&hotkeys);
     hotkeys.ruler_drag = moon_core::config::RulerDrag::None;
+    assert_eq!(super::conflict_count(&hotkeys) + 1, count);
     let clashes = Clashes::build(&hotkeys);
     let action = clashes.mouse(&hotkeys, half);
     assert!(
