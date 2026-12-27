@@ -29,6 +29,8 @@ mod handle;
 mod helpers;
 mod hits;
 pub mod input;
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+mod native_clip;
 mod pane_layout;
 mod pane_render;
 mod userdata_diff;

@@ -22,6 +22,7 @@ use std::ffi::c_void;
 use std::time::{Duration, Instant};
 
 use super::candle_window::{CandleUpload, CandleWindow};
+use super::native_clip::{blit_scissor, bounds_scissor, scissor_rect};
 use super::price_ring::{PriceRing, RingPending};
 use super::types::{
     BackgroundParams, BookStyle, CandleGpu, CandleStyleGpu, ChartCross, ChartViewGpu, CursorParams,
@@ -322,8 +323,9 @@ impl BaseCache {
         hvol_zone: [f32; 4],
         gpu: &RawGpuAccess,
     ) {
-        let sc = blit_scissor(view, orderbook_view, hvol_zone, gpu.width(), gpu.height());
-        let dst = [sc.x as f32, sc.y as f32, sc.width as f32, sc.height as f32];
+        let (x, y, width, height) =
+            blit_scissor(view, orderbook_view, hvol_zone, gpu.width(), gpu.height());
+        let dst = [x as f32, y as f32, width as f32, height as f32];
         let w = gpu.width().max(1) as f32;
         let h = gpu.height().max(1) as f32;
         let params = BackgroundParams {
@@ -1019,7 +1021,12 @@ impl MetalLayers {
             cursor_params,
             readout_rects,
         );
-        let sc = scissor_rect(view, orderbook_view, gpu.width(), gpu.height());
+        let sc = metal_scissor(scissor_rect(
+            view,
+            orderbook_view,
+            gpu.width(),
+            gpu.height(),
+        ));
         encoder.set_scissor_rect(sc);
 
         let pixel_format = self
@@ -1036,7 +1043,7 @@ impl MetalLayers {
         // Content excludes the axes; cursor readouts below intentionally include them.
         encoder.set_scissor_rect(sc);
         self.draw_user_layers(encoder);
-        let pane_sc = bounds_scissor(pane_bounds, gpu.width(), gpu.height());
+        let pane_sc = metal_scissor(bounds_scissor(pane_bounds, gpu.width(), gpu.height()));
         encoder.set_scissor_rect(pane_sc);
         self.draw_cursor_layer(encoder, cursor_params, readout_rects);
         Ok(())
@@ -1080,11 +1087,11 @@ impl MetalLayers {
         // pipelines use too, and the candle block below rebinds it.
         if self.hvol_style.zone[2] >= 1.0 {
             crate::diag::bump(&crate::diag::CHART_HVOL_DRAW);
-            encoder.set_scissor_rect(bounds_scissor(
+            encoder.set_scissor_rect(metal_scissor(bounds_scissor(
                 self.hvol_style.zone,
                 (base_sc.x + base_sc.width) as u32,
                 (base_sc.y + base_sc.height) as u32,
-            ));
+            )));
             set_uniform(encoder, 0, self.view_uniform.buffer());
             set_storage(encoder, 2, self.hvol_buffer.buffer());
             set_uniform(encoder, 3, self.hvol_style_uniform.buffer());
@@ -1634,23 +1641,23 @@ impl MetalLayers {
         crate::diag::bump(&crate::diag::CHART_BASE_BLIT);
         // The blit alone reaches across the horizontal-volume zone; see the wgpu backend's
         // `draw_cached_base` for why the pass's own clip stays plot-to-book.
-        encoder.set_scissor_rect(blit_scissor(
+        encoder.set_scissor_rect(metal_scissor(blit_scissor(
             view,
             orderbook_view,
             self.hvol_style.zone,
             gpu.width(),
             gpu.height(),
-        ));
+        )));
         set_uniform(encoder, 0, self.base_cache.blit_uniform.buffer());
         encoder.set_fragment_texture(0, Some(texture));
         encoder.set_fragment_sampler_state(0, Some(pipelines.sampler.as_ref()));
         draw(encoder, &pipelines.background, 6, 1);
-        encoder.set_scissor_rect(scissor_rect(
+        encoder.set_scissor_rect(metal_scissor(scissor_rect(
             view,
             orderbook_view,
             gpu.width(),
             gpu.height(),
-        ));
+        )));
     }
 
     pub fn prepare(
@@ -1720,8 +1727,13 @@ impl MetalLayers {
         color.set_load_action(MTLLoadAction::Clear);
         color.set_store_action(MTLStoreAction::Store);
         color.set_clear_color(metal::MTLClearColor::new(0.0, 0.0, 0.0, 0.0));
+        let sc = metal_scissor(scissor_rect(
+            view,
+            orderbook_view,
+            gpu.width(),
+            gpu.height(),
+        ));
         let encoder = command_buffer.new_render_command_encoder(pass);
-        let sc = scissor_rect(view, orderbook_view, gpu.width(), gpu.height());
         encoder.set_scissor_rect(sc);
         self.draw_base_layers(encoder, sc, view);
         self.draw_cached_combo(device, encoder, view);
@@ -2297,68 +2309,12 @@ fn attach_gpu_frame_timing(command_buffer: &CommandBufferRef) {
     command_buffer.add_completed_handler(&block);
 }
 
-/// The base pass's clip, plot-to-book and deliberately not widened to the horizontal-volume
-/// zone; see the wgpu backend's `scissor_rect` for why, and [`blit_scissor`] for the blit.
-fn scissor_rect(
-    view: &ChartViewGpu,
-    orderbook_view: &ChartViewGpu,
-    width: u32,
-    height: u32,
-) -> MTLScissorRect {
-    let clip = view.content_clip(orderbook_view);
-    let x = clip[0].floor().max(0.0) as u64;
-    let y = clip[1].floor().max(0.0) as u64;
-    let r = clip[2].ceil().clamp(x as f32 + 1.0, width.max(1) as f32) as u64;
-    let b = clip[3].ceil().clamp(y as f32 + 1.0, height.max(1) as f32) as u64;
+fn metal_scissor((x, y, width, height): (u32, u32, u32, u32)) -> MTLScissorRect {
     MTLScissorRect {
-        x,
-        y,
-        width: (r - x).max(1),
-        height: (b - y).max(1),
-    }
-}
-
-fn bounds_scissor(bounds: [f32; 4], width: u32, height: u32) -> MTLScissorRect {
-    let x = bounds[0].floor().max(0.0) as u64;
-    let y = bounds[1].floor().max(0.0) as u64;
-    let r = (bounds[0] + bounds[2])
-        .ceil()
-        .clamp(x as f32 + 1.0, width.max(1) as f32) as u64;
-    let b = (bounds[1] + bounds[3])
-        .ceil()
-        .clamp(y as f32 + 1.0, height.max(1) as f32) as u64;
-    MTLScissorRect {
-        x,
-        y,
-        width: (r - x).max(1),
-        height: (b - y).max(1),
-    }
-}
-
-/// The cached base's blit clip: [`scissor_rect`] widened to take in the horizontal-volume zone;
-/// see the wgpu backend's `blit_scissor`.
-fn blit_scissor(
-    view: &ChartViewGpu,
-    orderbook_view: &ChartViewGpu,
-    hvol_zone: [f32; 4],
-    width: u32,
-    height: u32,
-) -> MTLScissorRect {
-    let sc = scissor_rect(view, orderbook_view, width, height);
-    if hvol_zone[2] < 1.0 {
-        return sc;
-    }
-    let zone_l = hvol_zone[0].floor().max(0.0) as u64;
-    let zone_r = (hvol_zone[0] + hvol_zone[2])
-        .ceil()
-        .clamp(0.0, width.max(1) as f32) as u64;
-    let x = sc.x.min(zone_l);
-    let r = (sc.x + sc.width).max(zone_r).max(x + 1);
-    MTLScissorRect {
-        x,
-        y: sc.y,
-        width: r - x,
-        height: sc.height,
+        x: x.into(),
+        y: y.into(),
+        width: width.into(),
+        height: height.into(),
     }
 }
 
