@@ -7,6 +7,16 @@ use moon_core::config::GroupExitSettings;
 use moon_core::feed::ClientSettingsEdit;
 use moon_core::session::CoreId;
 
+impl MsExitOverlay {
+    /// Preserve each untouched strategy field, including stops outside the slider range.
+    pub(super) fn stop(self, on: bool, pct: f64) -> (bool, f32) {
+        (
+            self.stop_on.unwrap_or(on),
+            self.stop_pct.unwrap_or_else(|| signed_stop_pct(Some(pct))),
+        )
+    }
+}
+
 impl ManualView<'_> {
     /// A strategy owns the sell unless the core explicitly accepts toolbar targets.
     pub fn strategy_owns_sell(self, core: CoreId) -> bool {
@@ -16,23 +26,30 @@ impl ManualView<'_> {
 
     /// Read the current source, including after a hook change or an external edit.
     pub fn manual_exit_overlay(self, core: CoreId) -> Option<ManualExit> {
-        let strategy = self.manual_strat_active(core)?;
+        self.manual_stop_and_exit(core).1
+    }
+
+    pub(super) fn strategy_overlay(
+        self,
+        core: CoreId,
+        strategy: u64,
+        locked: bool,
+    ) -> Option<ManualExit> {
         let source = self.exit_source_strategy(core, strategy)?;
         let (on, pct, sell) = self.strategy_exit(core, source)?;
-        let local = self
+        let (stop_on, stop_pct) = self
             .state
             .ms_exit_local
             .get(&(core, strategy))
-            .filter(|edit| edit.source == source && !self.ms_mb_logic(core));
+            .filter(|edit| edit.source == source && !locked)
+            .copied()
+            .unwrap_or_default()
+            .stop(on, pct);
         Some(ManualExit {
             strategy,
             source,
-            stop_on: local.and_then(|edit| edit.stop_on).unwrap_or(on),
-            // Only user input is limited by the toolbar. Do not narrow an existing
-            // strategy stop to the range of the slider.
-            stop_pct: local
-                .and_then(|edit| edit.stop_pct)
-                .unwrap_or_else(|| signed_stop_pct(Some(pct))),
+            stop_on,
+            stop_pct,
             take_profit_pct: (source == strategy && sell.is_finite() && sell >= 0.0)
                 .then_some(sell),
         })

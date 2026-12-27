@@ -51,10 +51,14 @@ impl ManualView<'_> {
     /// Resolve the stop lock and its values together. A row displaying both
     /// should read the strategy and its hook just once.
     pub fn manual_stop_and_exit(self, core: CoreId) -> (ManualStop, Option<super::ManualExit>) {
-        let exit = self.manual_exit_overlay(core);
+        let Some(strategy) = self.manual_strat_active(core) else {
+            return (ManualStop::Free, None);
+        };
+        let locked = self.ms_mb_logic(core);
+        let exit = self.strategy_overlay(core, strategy, locked);
         let stop = match exit {
-            None if self.manual_strat_active(core).is_some() => ManualStop::Unknown,
-            Some(ms) if self.ms_mb_logic(core) => ManualStop::Strategy {
+            None => ManualStop::Unknown,
+            Some(ms) if locked => ManualStop::Strategy {
                 on: ms.stop_on,
                 pct: ms.stop_pct,
             },
@@ -113,27 +117,17 @@ impl ManualEdit<'_> {
         if self.view().ms_mb_logic(core) {
             return false;
         }
-        // An unresolved hook or missing schema gives no authority to replace a
-        // strategy stop with the group's saved stop.
-        let Some(ms) = self.view().manual_exit_overlay(core) else {
+        let Some(edit) = self.state.ms_exit_local.get(&(core, strategy_id)) else {
             return Default::default();
         };
-        let (stop_on, stop_pct) = (ms.stop_on, ms.stop_pct);
-        // The strategy already puts this exact stop on the order, so saying it again costs a round
-        // trip and makes the line visibly jump from the strategy's level to an identical one. The
-        // per-order write exists to OVERRIDE the strategy; with nothing to override there is
-        // nothing to send. An untouched stop follows the live strategy.
-        // Against the strategy the core will ACTUALLY read the stop from — the hook's when one is
-        // set. Comparing with the selected strategy's own number while a hook supplies the real one
-        // would treat a change of source as a local adjustment. Only an actual override
+        let (stop_on, stop_pct);
+        // Only an edit to the same strategy or hook that still supplies the stop
         // goes out.
         if let Some(source) = self.view().exit_source_strategy(core, strategy_id)
             && let Some((strat_on, strat_pct, _)) = self.view().strategy_exit(core, source)
+            && edit.source == source
         {
-            // Exact equality because both sides come out of `signed_stop_pct`: the overlay compared
-            // against was produced from the same strategy field by the same conversion, so an
-            // untouched stop matches exactly and only a real edit differs. With both sides disabled
-            // there is no percentage on screen to differ.
+            (stop_on, stop_pct) = edit.stop(strat_on, strat_pct);
             if stop_write_is_redundant((strat_on, strat_pct), (stop_on, stop_pct)) {
                 log::debug!(
                     "core {} market {market}: the visible stop equals the strategy's, no per-order \
@@ -142,6 +136,8 @@ impl ManualEdit<'_> {
                 );
                 return false;
             }
+        } else {
+            return Default::default();
         }
         // From where the order is expected to FILL, not from the click: a long clicked above the
         // ask fills at the ask, and a stop measured from the click sat that much higher.
