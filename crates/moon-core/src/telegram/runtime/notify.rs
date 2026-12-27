@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::telegram::api::{BotApi, is_permanent_bad_request, is_unreachable_chat};
+use crate::telegram::api::{ApiError, BotApi, is_permanent_bad_request, is_unreachable_chat};
 use crate::telegram::notify::receipts;
 use crate::telegram::notify::{AutoReport, AutoRow, CardKey, NotifyFile, Pending};
 use crate::telegram::reply::{TELEGRAM_MESSAGE_UTF16_LIMIT, utf16_len};
@@ -973,7 +973,7 @@ fn run_sender(mut api: BotApi, alive: Weak<()>, store: Arc<Mutex<NotifyStore>>) 
                             "telegram notification deferred for chat {}: {error}",
                             item.chat
                         );
-                        let wait = bump_backoff(&mut backoff, item.chat);
+                        let wait = failure_delay(&mut backoff, item.chat, &error);
                         ready_at.insert(item.chat, Instant::now() + wait);
                         blocked.insert(item.chat);
                     }
@@ -1162,6 +1162,18 @@ fn chat_waiting(
         || last_sent
             .get(&chat)
             .is_some_and(|at| now.saturating_duration_since(*at) < chat_gap(chat))
+}
+
+/// Network backoff and Telegram's explicit flood deadline already apply to the sender.
+fn failure_delay(backoff: &mut HashMap<i64, Duration>, chat: i64, error: &ApiError) -> Duration {
+    match error {
+        ApiError::Timeout | ApiError::Transport | ApiError::Protocol => CHAT_BACKOFF_START,
+        ApiError::Telegram {
+            retry_after_secs: Some(_),
+            ..
+        } => Duration::ZERO,
+        _ => bump_backoff(backoff, chat),
+    }
 }
 
 /// Next extra wait for `chat`, then store the doubled wait capped at [`CHAT_BACKOFF_CAP`].

@@ -262,3 +262,27 @@ fn only_permanent_payload_descriptions_are_dropped() {
         );
     }
 }
+
+#[test]
+fn idle_time_counts_toward_both_retry_deadlines() {
+    use super::*;
+    let now = Instant::now();
+    let flood = FloodWait::default();
+    let mut retry = RetryState::default();
+    for status in [429, 502] {
+        assert_eq!(
+            refusal(status, "Try later".into(), None),
+            ApiError::Transport
+        );
+    }
+    for _ in 0..8 {
+        retry.defer(now);
+    }
+    let wait = |seconds| retry.remaining(now + Duration::from_secs(seconds), &flood);
+    assert_eq!(wait(0), Some(BACKOFF_CAP));
+    flood.observe(&refusal(429, "Slow down".into(), Some(5)), now);
+    assert_eq!(wait(5), Some(BACKOFF_CAP - Duration::from_secs(5)));
+    flood.observe(&refusal(429, "Slow down".into(), Some(45)), now);
+    assert_eq!(wait(40), Some(Duration::from_secs(5)));
+    assert_eq!(wait(3600), None);
+}
