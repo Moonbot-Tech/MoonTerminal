@@ -239,8 +239,7 @@ pub(super) fn strategy_row(
                     cx.notify();
                     return;
                 }
-                let order = this.flat_order.clone();
-                if this.apply_click(key, &order, shift, cmd) {
+                if this.apply_click(key, shift, cmd) {
                     this.clamp_selected_section(cx);
                     this.persist_session(cx);
                     cx.notify();

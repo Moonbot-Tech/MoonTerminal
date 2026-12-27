@@ -175,13 +175,12 @@ pub fn rename_folder(
     let idx = old_prefix.len() - 1;
     rows.iter()
         .filter_map(|r| {
-            let path = split_path(r.path());
+            let mut path = split_path(r.path());
             if !starts_with(&path, old_prefix) {
                 return None;
             }
-            let mut np = path.clone();
-            np[idx] = new_name.to_string();
-            Some((r.id(), join_path(&np)))
+            new_name.clone_into(&mut path[idx]);
+            Some((r.id(), join_path(&path)))
         })
         .collect()
 }
@@ -198,16 +197,16 @@ pub fn move_folder(
     if folder_path.is_empty() || starts_with(target_parent, folder_path) {
         return Vec::new();
     }
-    let name = folder_path[folder_path.len() - 1].clone();
-    rows_under(rows, folder_path)
-        .iter()
-        .map(|r| {
+    rows.iter()
+        .filter_map(|r| {
             let path = split_path(r.path());
-            let rel = path.get(folder_path.len()..).unwrap_or(&[]).to_vec();
-            let mut np = target_parent.to_vec();
-            np.push(name.clone());
-            np.extend(rel);
-            (r.id(), join_path(&np))
+            if !starts_with(&path, folder_path) {
+                return None;
+            }
+            // Keep the selected folder's own name and all its descendants.
+            let mut next = target_parent.to_vec();
+            next.extend(path.into_iter().skip(folder_path.len() - 1));
+            Some((r.id(), join_path(&next)))
         })
         .collect()
 }
