@@ -698,7 +698,7 @@ analytics.purge.rows.send_failed: "Các giao dịch không được gửi để 
 analytics.purge.timeout: "Core không xác nhận bước này: %{step}. Các bước trước vẫn giữ."
 analytics.purge.rows.timeout: "Core không xác nhận việc xóa giao dịch. Kết quả không rõ; làm mới báo cáo trước khi thử lại."
 analytics.purge.core_lost: "Core đã ngoại tuyến — không gửi gì thêm."
-analytics.purge.target_changed: "Chiến lược hoặc quyền truy cập lõi đã thay đổi. Không gửi thêm yêu cầu nào."
+analytics.purge.target_changed: "Chiến lược hoặc quyền truy cập core đã thay đổi. Không gửi thêm yêu cầu nào."
 
 profit_monitor.currency_unknown: "Tiền tệ không rõ"
 profit_monitor.idle_section: "Không có giao dịch trong kỳ này"
