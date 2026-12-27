@@ -124,7 +124,7 @@ impl<'a> ClosedPass<'a> {
             self.group_by,
         );
         let mut stmt = conn.prepare(&sql)?;
-        let mut rows = stmt.query(self.refs().as_slice())?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(&self.params))?;
         let width = 1 + self.columns.len();
         let mut values = Vec::with_capacity(width);
         let mut admitted = false;
@@ -166,10 +166,6 @@ impl<'a> ClosedPass<'a> {
             .join(", ")
     }
 
-    fn refs(&self) -> Vec<&dyn rusqlite::types::ToSql> {
-        self.params.iter().map(|param| param.as_ref()).collect()
-    }
-
     /// Cores with at least one counted entry-spend row under this pass's own predicate.
     ///
     /// A separate statement from the grouped sums. `GROUP BY` quote would count a core once per
@@ -189,7 +185,7 @@ impl<'a> ClosedPass<'a> {
             self.src.table, self.joins, self.where_sql, self.counted,
         );
         let mut stmt = conn.prepare(&sql)?;
-        let mut rows = stmt.query(self.refs().as_slice())?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(&self.params))?;
         while let Some(row) = rows.next()? {
             if let Value::Integer(core) = row.get::<_, Value>(0)? {
                 cores.insert(core);
@@ -458,7 +454,7 @@ fn sliced_attempt(
     for (source, pass) in passes.iter().enumerate() {
         let has_close = pass.src.cols.contains("closedate");
         let mut stmt = conn.prepare(&pass.row_sql())?;
-        let mut rows = stmt.query(pass.refs().as_slice())?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(&pass.params))?;
         let width = pass.columns.len();
         let mut values = Vec::with_capacity(width);
         while let Some(row) = rows.next()? {

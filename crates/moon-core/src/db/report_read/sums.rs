@@ -21,9 +21,8 @@ pub fn query_report_wins(conn: &Connection, filter: &ReportFilter) -> ReadResult
             "SELECT COALESCE(SUM(({profit}) > 0), 0), COUNT(*) FROM {} r{where_sql}",
             src.table
         );
-        let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|value| value.as_ref()).collect();
         let counts = conn
-            .query_row(&sql, refs.as_slice(), |row| {
+            .query_row(&sql, rusqlite::params_from_iter(&params), |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
             })
             .map_err(|error| read_fail(CTX, error))?;

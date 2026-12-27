@@ -143,10 +143,8 @@ pub(crate) fn scan_closed_trades_moving(
                     rec_id_expr(src),
                     src.table
                 );
-                let refs: Vec<&dyn rusqlite::types::ToSql> =
-                    params.iter().map(|b| b.as_ref()).collect();
                 let mut stmt = conn.prepare(&sql)?;
-                let mut rows = stmt.query(refs.as_slice())?;
+                let mut rows = stmt.query(rusqlite::params_from_iter(&params))?;
                 let mut cells = Vec::with_capacity(cols.len());
                 while let Some(row) = rows.next()? {
                     cells.clear();
