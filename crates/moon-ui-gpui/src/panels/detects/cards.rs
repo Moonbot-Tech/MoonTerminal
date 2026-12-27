@@ -585,26 +585,32 @@ fn chip(
             .render()
             .into_any_element(),
         DetectField::Vol24h => {
-            volume_text(super::popup::field_key(field), it.vol_24h, p, cx).into_any_element()
+            volume_text(super::popup::field_key(field), it.snapshot.vol_24h, p, cx)
+                .into_any_element()
         }
         DetectField::Vol1h => {
-            volume_text(super::popup::field_key(field), it.vol_1h, p, cx).into_any_element()
+            volume_text(super::popup::field_key(field), it.snapshot.vol_1h, p, cx)
+                .into_any_element()
         }
-        DetectField::Delta24h => delta_chip(it.delta_24h, over, decimals, p, cx).into_any_element(),
-        DetectField::Delta1h => delta_chip(it.delta_1h, over, decimals, p, cx).into_any_element(),
+        DetectField::Delta24h => {
+            delta_chip(it.snapshot.delta_24h, over, decimals, p, cx).into_any_element()
+        }
+        DetectField::Delta1h => {
+            delta_chip(it.snapshot.delta_1h, over, decimals, p, cx).into_any_element()
+        }
         DetectField::Exchange => {
             // Captioned through the same directory as every other core list, from the venue frozen
             // with the card. A detection has no chip when its provider reported no nameable venue.
-            let venue = it.venue.as_ref()?;
+            let venue = it.snapshot.venue.as_ref()?;
             soft(crate::controls::venue_label(venue), p, cx)
                 .render()
                 .into_any_element()
         }
         DetectField::ExchangeKind => {
-            if it.exchange_kind.is_empty() {
+            if it.snapshot.exchange_kind.is_empty() {
                 return None;
             }
-            soft(it.exchange_kind.clone(), p, cx)
+            soft(it.snapshot.exchange_kind.clone(), p, cx)
                 .render()
                 .into_any_element()
         }
@@ -678,8 +684,8 @@ fn chart_el(
 ) -> Option<AnyElement> {
     match scfg.chart {
         DetectChart::None => None,
-        DetectChart::Candles => candle_canvas(&it.bars, theme),
-        DetectChart::Line => line_canvas(&it.line, theme),
+        DetectChart::Candles => candle_canvas(&it.snapshot.bars, theme),
+        DetectChart::Line => line_canvas(&it.snapshot.line, theme),
     }
 }
 

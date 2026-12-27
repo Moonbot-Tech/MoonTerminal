@@ -138,8 +138,6 @@ impl DetectsPanel {
                 trades: row.trades,
             };
             // History is requested only after both card budgets have trimmed this pass.
-            let (bars, line, delta_24h, delta_1h, venue, exchange_kind) =
-                (Vec::new(), Vec::new(), 0.0, 0.0, None, String::new());
             if let Some(it) = self
                 .items
                 .iter_mut()
@@ -153,14 +151,7 @@ impl DetectsPanel {
                 it.market = market;
                 it.identity = identity;
                 if snapshot_core.is_none() {
-                    it.bars = bars;
-                    it.line = line;
-                    it.delta_24h = delta_24h;
-                    it.delta_1h = delta_1h;
-                    it.vol_24h = 0.0;
-                    it.vol_1h = 0.0;
-                    it.venue = venue;
-                    it.exchange_kind = exchange_kind;
+                    it.snapshot = Default::default();
                 }
                 it.snapshot_core = snapshot_core;
                 it.snapshot_generation = 0;
@@ -189,14 +180,7 @@ impl DetectsPanel {
                 add_to_chart: 0,
                 born_ms: row.at_ms as f64,
                 ttl_ms: cards.keep_ms(),
-                bars,
-                line,
-                delta_24h,
-                delta_1h,
-                vol_24h: 0.0,
-                vol_1h: 0.0,
-                venue,
-                exchange_kind,
+                snapshot: Default::default(),
                 snapshot_core,
                 snapshot_pending: true,
                 snapshot_generation: 0,

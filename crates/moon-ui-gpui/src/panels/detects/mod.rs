@@ -99,25 +99,8 @@ pub(crate) struct DetectItem {
     add_to_chart: u32,
     born_ms: f64,
     ttl_ms: f64,
-    /// Five-minute `(open, high, low, close)` snapshot frozen when the detection is ingested.
-    bars: Vec<(f32, f32, f32, f32)>,
-    /// Close prices over the 24-hour snapshot window for line mode, oldest to newest.
-    line: Vec<f32>,
-    /// 24-hour and one-hour percentage price changes at detection time.
-    delta_24h: f32,
-    delta_1h: f32,
-    /// 24-hour and last-hour turnover at detection time, in the pair's quote: the Screener's
-    /// `Vol.` and `H.vol`, frozen with the deltas.
-    vol_24h: f64,
-    vol_1h: f64,
-    /// Venue captured at detection time, captioned through the shared directory.
-    venue: Option<moon_core::venue::CoreVenue>,
-    /// Connection type, such as spot, futures, or DEX, captured at detection time.
-    ///
-    /// A separate axis from [`Self::venue`]: this is the capability mask the connection reported
-    /// and can name two markets at once (`Спот/Фьючи`), while the venue is the one market the core
-    /// actually trades.
-    exchange_kind: String,
+    /// Chart, turnover, price changes and venue frozen together for this card.
+    snapshot: moon_core::market::DetectSnapshot,
     /// Provider to borrow history from; crowd cards may have no matching market.
     snapshot_core: Option<CoreId>,
     /// Set during collection, consumed only after the final trim and expiry pass.
@@ -159,7 +142,7 @@ impl DetectItem {
     /// caption. Telling those apart needs the snapshot to say "no figure" instead of `0.0`, which
     /// is a change to what every card reads and not to what this one draws.
     fn has_price_history(&self) -> bool {
-        !self.bars.is_empty() || !self.line.is_empty()
+        !self.snapshot.bars.is_empty() || !self.snapshot.line.is_empty()
     }
 
     /// Stable element identity: what the card IS, never where it currently sits.
@@ -337,9 +320,9 @@ impl DetectsPanel {
                 changed |= this.ingest(backend.read(cx), now);
             }
             changed |= this.prune(now);
-            this.start_snapshots(cx);
-            this.arm_prune_timer(cx);
             if changed {
+                this.start_snapshots(cx);
+                this.arm_prune_timer(cx);
                 cx.notify();
             }
         })
@@ -352,9 +335,9 @@ impl DetectsPanel {
             let now = now_unix_ms();
             let mut changed = this.ingest_crowd(now, cx);
             changed |= this.prune(now);
-            this.start_snapshots(cx);
-            this.arm_prune_timer(cx);
             if changed {
+                this.start_snapshots(cx);
+                this.arm_prune_timer(cx);
                 cx.notify();
             }
         })
@@ -562,14 +545,7 @@ impl DetectsPanel {
                 add_to_chart: det.add_to_chart,
                 born_ms: det.time_ms,
                 ttl_ms: next.ttl_ms,
-                bars: Vec::new(),
-                line: Vec::new(),
-                delta_24h: 0.0,
-                delta_1h: 0.0,
-                vol_24h: 0.0,
-                vol_1h: 0.0,
-                venue: None,
-                exchange_kind: String::new(),
+                snapshot: Default::default(),
                 snapshot_core: Some(next.core),
                 snapshot_pending: false,
                 snapshot_generation: 0,
