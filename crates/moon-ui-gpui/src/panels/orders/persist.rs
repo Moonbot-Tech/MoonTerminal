@@ -96,7 +96,7 @@ impl OrdersPanel {
         this.apply_ctx_sort(cx);
         // Persist drag-defined column order separately because it is not part of the copyable view.
         let order = column_order_from_info(info);
-        if !order.is_empty() {
+        if order != this.col_order_cache {
             this.col_order_cache = order.clone();
             this.table_state.update(cx, |s, _| s.column_order = order);
         }
