@@ -512,6 +512,7 @@ impl SessionManager {
         // Refresh the rank table first: a reorder or a newly added server must be visible to
         // every insertion made below.
         self.config_order = config.servers.iter().map(|s| s.id).collect();
+        crate::problem_report::feed_record::forget_missing(&self.config_order);
         // An existing session may now rank differently — a server was added, removed, or the
         // import rewrote the list — and reordering touches no feed thread. This is CONFIG
         // order, which decides where a reactivated session is inserted; the order the user
@@ -823,7 +824,6 @@ impl SessionManager {
                                 FeedMsg::Orders(orders),
                                 &mut self.order_retirement,
                                 self.feed_wake.clone(),
-                                sess.handle.client.history.as_deref(),
                             );
                             stats.order_lines_data |= core.order_lines_rev != before;
                             stats.ui_state = true;
@@ -839,7 +839,6 @@ impl SessionManager {
                                 FeedMsg::OrderLines(orders),
                                 &mut self.order_retirement,
                                 self.feed_wake.clone(),
-                                sess.handle.client.history.as_deref(),
                             );
                             let changed = core.order_lines_rev != before;
                             stats.order_lines_data |= changed;

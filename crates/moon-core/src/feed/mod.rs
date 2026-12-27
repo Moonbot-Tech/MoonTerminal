@@ -56,7 +56,7 @@ use moonproto::MoonClient;
 use crate::config::ServerConfig;
 use crate::db::ReportTx;
 use crate::market::SharedMarketStore;
-use crate::problem_report::history;
+use crate::problem_report::feed_record;
 
 /// Feed messages sent and not yet drained, across every core.
 ///
@@ -255,7 +255,7 @@ impl MoonClientSlot {
 #[derive(Clone, Default)]
 pub struct SharedMoonClient {
     inner: Arc<RwLock<MoonClientSlot>>,
-    pub(crate) history: Option<Arc<history::HistoryHandle>>,
+    history: Option<Arc<feed_record::HistoryHandle>>,
 }
 
 impl SharedMoonClient {
@@ -1373,10 +1373,9 @@ impl Drop for FeedHandle {
     }
 }
 
-/// Clear manual state and report history when session management removes a core.
+/// Clear manual state when session management stops a core.
 pub(crate) fn forget_stop_core(server_id: u64) {
     trade::forget_stop_core(server_id);
-    history::forget(server_id);
 }
 
 /// Initial backoff step and its cap between initial connection attempts.
@@ -1445,7 +1444,7 @@ pub fn spawn(
     let latest_market_role = LatestMarketRole::default();
     let cmd_tx = CoreCmdTx::new(cmd_data_tx, run_wake_tx.clone(), latest_market_role.clone());
     let client = SharedMoonClient {
-        history: history::attach(server.id, (&server.endpoint_override, server.key.expose())),
+        history: feed_record::attach(server.id, (&server.endpoint_override, server.key.expose())),
         ..SharedMoonClient::default()
     };
     let thread_client = client.clone();

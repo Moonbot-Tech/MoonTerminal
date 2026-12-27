@@ -1,23 +1,30 @@
 //! What happened to the orders of each core during the last half hour.
 
-use std::collections::{HashMap, VecDeque};
-use std::hash::BuildHasher;
-use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use moonproto::Event;
 use moonproto::state::{MarketsEvent, OrderEvent};
+use moonproto::{Event, OrderWorkerStatus};
 
-use super::link_drops::{DropSnapshot, LinkDrops};
+use super::feed_record;
 use crate::feed::live::parked::ParkedOrder;
 use crate::session::CoreId;
-use crate::util::now_unix_ms_i64;
 
 pub(super) const WINDOW_MS: i64 = 30 * 60_000;
 const MAX_EVENTS: usize = 4096;
-const WARMUP_MS: i64 = 60_000;
+const WARMUP: Duration = Duration::from_secs(60);
 const LATE_MS: i64 = 60_000;
-const STALL_MS: i64 = 5_000;
+const STALL: Duration = Duration::from_secs(5);
+
+/// A single sample shared by every order in a drain.
+#[derive(Clone, Copy)]
+pub(crate) struct Turn {
+    pub(crate) now_ms: i64,
+    pub(super) at: Instant,
+    pub(super) busy: Duration,
+    pub(super) skew_ms: Option<i64>,
+}
 
 /// A feed observation in terminal UTC milliseconds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,7 +41,7 @@ pub enum EventKind {
         coin: Arc<str>,
         created_ms: i64,
         with_new_market: bool,
-        clock_checked: bool,
+        skew_ms: Option<i64>,
     },
     Removed {
         uid: u64,
@@ -47,6 +54,10 @@ pub enum EventKind {
     Released {
         uid: u64,
     },
+    OrderSetReset {
+        count: usize,
+    },
+    // MoonProto emits neither reconciliation mark yet, so their absence proves nothing.
     ReconcileStarted,
     ReconcileFinished,
     FeedStalled {
@@ -54,11 +65,19 @@ pub enum EventKind {
     },
 }
 
+/// Part of a catalogue grace period inside the requested window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GraceInterval {
+    pub from_ms: i64,
+    pub to_ms: i64,
+}
+
 /// Owned facts for a background reader. Missing coverage means the core was never observed.
 #[derive(Clone, Debug, Default)]
 pub struct HistorySnapshot {
     pub complete_from_ms: Option<i64>,
     pub last_order_set_ms: Option<i64>,
+    pub grace_intervals: Vec<GraceInterval>,
     pub events: Vec<HistoryEvent>,
 }
 
@@ -71,23 +90,48 @@ enum Receipt<'a> {
         created_ms: i64,
         closed: bool,
     },
-    Removed(u64),
+    Removed {
+        uid: u64,
+        terminal: bool,
+    },
     Snapshot,
-    NewMarkets,
+    NewMarkets(&'a [String]),
 }
 
-/// Read creation from the entry leg, the same anchor the session clock estimator uses.
+/// An unplaced entry leg can carry a day-old placeholder on a sale of existing assets.
+fn creation_ms(status: OrderWorkerStatus, filled: bool, entry: i64, exit: i64) -> i64 {
+    if !filled
+        && matches!(
+            status,
+            OrderWorkerStatus::SellSet | OrderWorkerStatus::SellAlmostDone
+        )
+    {
+        entry.max(exit)
+    } else {
+        entry
+    }
+}
+
+/// Keep the raw core timestamps until the drain's Ping sample is available.
 fn receipt(event: &Event) -> Option<Receipt<'_>> {
     match event {
         Event::Order(OrderEvent::Created(order)) => Some(Receipt::Created {
             uid: order.uid,
             coin: &order.market_name,
-            created_ms: order.buy_order.create_time().unix_millis(),
+            created_ms: creation_ms(
+                order.status,
+                crate::feed::order_entry_filled(order),
+                order.buy_order.create_time().unix_millis(),
+                order.sell_order.create_time().unix_millis(),
+            ),
             closed: order.job_is_done,
         }),
-        Event::Order(OrderEvent::Removed(order)) => Some(Receipt::Removed(order.uid)),
+        Event::Order(OrderEvent::Removed(order)) => Some(Receipt::Removed {
+            uid: order.uid,
+            terminal: order.status.is_terminal(),
+        }),
         Event::Order(OrderEvent::Snapshot) => Some(Receipt::Snapshot),
-        Event::Markets(MarketsEvent::NewMarketsAdded { .. }) => Some(Receipt::NewMarkets),
+        Event::Markets(MarketsEvent::NewMarketsAdded { names }) => Some(Receipt::NewMarkets(names)),
         _ => None,
     }
 }
@@ -95,35 +139,98 @@ fn receipt(event: &Event) -> Option<Receipt<'_>> {
 /// Even a suppressed first observation prevents a replay from looking late.
 struct Seen {
     at_ms: i64,
+    created: bool,
+    reported: bool,
+}
+
+/// A restart can arrive just after the lifecycle drain and before the domain drain.
+/// Only the following lifecycle drain can reclassify this batch and its catalogue rows.
+struct RemovalBatch {
+    at_ms: i64,
+    count: usize,
+    trailing_events: usize,
 }
 
 /// The clock is supplied by the feed, so snapshots can expire idle histories too.
 #[derive(Default)]
-struct OrderHistory {
+pub(super) struct OrderHistory {
     known: HashMap<u64, Seen>,
     oldest_seen_ms: Option<i64>,
     events: VecDeque<HistoryEvent>,
     complete_from_ms: Option<i64>,
     last_order_set_ms: Option<i64>,
-    ready_ms: Option<i64>,
-    last_drain_ms: Option<i64>,
+    ready_at: Option<Instant>,
+    grace: VecDeque<GraceInterval>,
+    awaiting_reset: bool,
+    last_removals: Option<RemovalBatch>,
     waiting: HashMap<u64, ParkedOrder>,
 }
 
 impl OrderHistory {
-    /// Only a transition starts the grace period. A fresh connection has no prior drain.
-    fn status(&mut self, now_ms: i64, ready: bool) {
-        if ready {
-            self.ready_ms.get_or_insert(now_ms);
-        } else {
-            self.ready_ms = None;
-            self.last_drain_ms = None;
+    /// Coverage begins at attachment, even when the feed has no orders.
+    pub(super) fn new(now_ms: i64) -> Self {
+        Self {
+            complete_from_ms: Some(now_ms),
+            ..Self::default()
         }
+    }
+
+    /// The new client's lifecycle cannot explain the old client's removals.
+    pub(super) fn fresh_client(&mut self) {
+        self.ready_at = None;
+        self.last_removals = None;
+        self.awaiting_reset = false;
+    }
+
+    /// Pair the restart with the preceding drain or the next order batch, never both.
+    pub(super) fn server_restarted(&mut self) {
+        self.ready_at = None;
+        self.awaiting_reset = self.last_removals.is_none();
+        if let Some(batch) = self.last_removals.take() {
+            // The replacement catalogue may already have followed its removals.
+            let start = self.events.len().saturating_sub(batch.trailing_events);
+            let mut tail = self.events.split_off(start);
+            tail.retain(|event| match event.kind {
+                EventKind::Removed { .. } => false,
+                EventKind::FirstSeen { uid, .. } => {
+                    if let Some(seen) = self.known.get_mut(&uid) {
+                        seen.reported = false;
+                    }
+                    false
+                }
+                _ => true,
+            });
+            self.push(batch.at_ms, EventKind::OrderSetReset { count: batch.count });
+            for event in tail {
+                self.push(event.at_ms, event.kind);
+            }
+        }
+    }
+
+    /// Only the first Ready for a new client or process seeds the monotonic grace timer.
+    pub(super) fn ready(&mut self, now_ms: i64, at: Instant) {
+        if self.ready_at.is_some() {
+            return;
+        }
+        self.ready_at = Some(at);
+        self.prune(now_ms);
+        let to_ms = now_ms.saturating_add(WARMUP.as_millis() as i64);
+        if let Some(last) = self.grace.back_mut() {
+            if last.from_ms <= now_ms && last.to_ms >= now_ms {
+                last.to_ms = to_ms;
+                return;
+            }
+        }
+        self.grace.push_back(GraceInterval {
+            from_ms: now_ms,
+            to_ms,
+        });
     }
 
     /// Forget expired identities without walking every active order on every price tick.
     fn prune(&mut self, now_ms: i64) {
         let cutoff = now_ms.saturating_sub(WINDOW_MS);
+        self.grace.retain(|g| g.to_ms >= cutoff);
         while self.events.front().is_some_and(|e| e.at_ms < cutoff) {
             self.events.pop_front();
         }
@@ -147,91 +254,155 @@ impl OrderHistory {
                 self.complete_from_ms = Some(lost.at_ms.saturating_add(1));
             }
         }
+        if let Some(batch) = &mut self.last_removals {
+            batch.trailing_events += 1;
+        }
         self.events.push_back(HistoryEvent { at_ms, kind });
+    }
+
+    /// Project the domain queue once, before publication gates or filtering.
+    pub(super) fn drain(
+        &mut self,
+        turn: Turn,
+        events: &[Event],
+        waiting: Option<Vec<ParkedOrder>>,
+    ) {
+        self.observe(turn, events.iter().filter_map(receipt), waiting);
     }
 
     /// Consume one drain. A market announcement can follow its orders in the same drain.
     fn observe<'a>(
         &mut self,
-        now_ms: i64,
+        turn: Turn,
         receipts: impl IntoIterator<Item = Receipt<'a>>,
         waiting: Option<Vec<ParkedOrder>>,
-        skew_ms: Option<i64>,
     ) {
+        let Turn {
+            now_ms,
+            at,
+            busy,
+            skew_ms,
+        } = turn;
+        self.last_removals = None;
         self.complete_from_ms.get_or_insert(now_ms);
         self.prune(now_ms);
-        let gap = self
-            .last_drain_ms
-            .replace(now_ms)
-            .map(|last| now_ms.saturating_sub(last));
-        let stalled = gap.filter(|&ms| ms > STALL_MS);
-        if let Some(ms) = stalled {
-            self.push(now_ms, EventKind::FeedStalled { ms });
+        if busy > STALL {
+            self.push(
+                now_ms,
+                EventKind::FeedStalled {
+                    ms: busy.as_millis() as i64,
+                },
+            );
         }
         let warmed = self
-            .ready_ms
-            .is_some_and(|at| now_ms.saturating_sub(at) > WARMUP_MS);
-        let mut new_markets = false;
+            .ready_at
+            .is_some_and(|start| at.saturating_duration_since(start) > WARMUP);
+        let mut markets = HashSet::new();
         let mut added = 0;
-        for receipt in receipts {
-            let kind = match receipt {
+        let mut receipts = receipts.into_iter().peekable();
+        while let Some(receipt) = receipts.next() {
+            match receipt {
                 Receipt::Created {
                     uid,
                     coin,
                     created_ms,
                     closed,
                 } => {
-                    let std::collections::hash_map::Entry::Vacant(slot) = self.known.entry(uid)
-                    else {
+                    self.awaiting_reset = false;
+                    let seen = self.seen(uid, now_ms);
+                    if std::mem::replace(&mut seen.created, true) {
                         continue;
-                    };
-                    slot.insert(Seen { at_ms: now_ms });
-                    self.oldest_seen_ms.get_or_insert(now_ms);
+                    }
                     let corrected = created_ms.saturating_sub(skew_ms.unwrap_or_default());
                     if !warmed
-                        || stalled.is_some()
+                        || busy > STALL
                         || closed
                         || created_ms <= 0
                         || now_ms.saturating_sub(corrected) < LATE_MS
                     {
                         continue;
                     }
-                    EventKind::FirstSeen {
-                        uid,
-                        coin: Arc::from(coin),
-                        created_ms,
-                        with_new_market: new_markets,
-                        clock_checked: skew_ms.is_some(),
-                    }
+                    seen.reported = true;
+                    self.push(
+                        now_ms,
+                        EventKind::FirstSeen {
+                            uid,
+                            coin: Arc::from(coin),
+                            created_ms,
+                            with_new_market: false,
+                            skew_ms,
+                        },
+                    );
+                    added += 1;
                 }
-                Receipt::Removed(uid) => {
-                    self.known.remove(&uid);
-                    EventKind::Removed { uid }
+                Receipt::Removed { uid, terminal } => {
+                    let mut count = 1;
+                    let mut open = !terminal;
+                    let mut reported = Vec::new();
+                    self.remove(uid, &mut reported);
+                    while let Some(&Receipt::Removed { uid, terminal }) = receipts.peek() {
+                        receipts.next();
+                        count += 1;
+                        open |= !terminal;
+                        self.remove(uid, &mut reported);
+                    }
+                    let restart = std::mem::take(&mut self.awaiting_reset);
+                    if open && restart {
+                        self.push(now_ms, EventKind::OrderSetReset { count });
+                        added += 1;
+                    } else {
+                        // OrderNotFound also removes open orders. Keep ordinary facts until
+                        // the adjacent lifecycle drain can confirm a process change.
+                        self.last_removals = open.then_some(RemovalBatch {
+                            at_ms: now_ms,
+                            count,
+                            trailing_events: 0,
+                        });
+                        for uid in reported {
+                            self.push(now_ms, EventKind::Removed { uid });
+                            added += 1;
+                        }
+                    }
                 }
                 Receipt::Snapshot => {
+                    self.awaiting_reset = false;
                     self.last_order_set_ms = Some(now_ms);
-                    continue;
                 }
-                Receipt::NewMarkets => {
-                    if !new_markets {
-                        for event in self.events.iter_mut().rev().take(added) {
-                            if let EventKind::FirstSeen {
-                                with_new_market, ..
-                            } = &mut event.kind
-                            {
-                                *with_new_market = true;
-                            }
-                        }
-                        new_markets = true;
-                    }
-                    continue;
+                Receipt::NewMarkets(names) => markets.extend(names.iter().map(String::as_str)),
+            }
+        }
+        if !markets.is_empty() {
+            for event in self.events.iter_mut().rev().take(added) {
+                if let EventKind::FirstSeen {
+                    coin,
+                    with_new_market,
+                    ..
+                } = &mut event.kind
+                {
+                    *with_new_market = markets.contains(coin.as_ref());
                 }
-            };
-            self.push(now_ms, kind);
-            added += 1;
+            }
         }
         if let Some(orders) = waiting {
             self.observe_waiting(now_ms, orders);
+        }
+    }
+
+    /// A parked order can be reported before its first Created arrives.
+    fn seen(&mut self, uid: u64, now_ms: i64) -> &mut Seen {
+        let oldest = self.oldest_seen_ms.get_or_insert(now_ms);
+        *oldest = (*oldest).min(now_ms);
+        self.known.entry(uid).or_insert(Seen {
+            at_ms: now_ms,
+            created: false,
+            reported: false,
+        })
+    }
+
+    /// Stop tracking every removed uid, keeping detail only for previously reported orders.
+    fn remove(&mut self, uid: u64, reported: &mut Vec<u64>) {
+        if self.known.remove(&uid).is_some_and(|seen| seen.reported) {
+            reported.push(uid);
         }
     }
 
@@ -240,6 +411,7 @@ impl OrderHistory {
         let mut previous = std::mem::take(&mut self.waiting);
         for order in orders {
             if previous.remove(&order.uid).is_none() {
+                self.seen(order.uid, now_ms).reported = true;
                 self.push(
                     now_ms,
                     EventKind::Waiting {
@@ -257,186 +429,35 @@ impl OrderHistory {
     }
 
     /// Copy the bounded ring, sharing each immutable symbol with its event.
-    fn snapshot(&mut self, now_ms: i64) -> HistorySnapshot {
+    pub(super) fn snapshot(&mut self, now_ms: i64) -> HistorySnapshot {
         self.prune(now_ms);
+        // A backward clock step can leave an expired run behind a newer front.
+        self.events
+            .retain(|e| e.at_ms >= now_ms.saturating_sub(WINDOW_MS));
         HistorySnapshot {
             complete_from_ms: self
                 .complete_from_ms
-                .map(|at| at.max(now_ms.saturating_sub(WINDOW_MS))),
+                .map(|at| at.clamp(now_ms.saturating_sub(WINDOW_MS), now_ms)),
+            grace_intervals: self
+                .grace
+                .iter()
+                .filter(|g| g.from_ms <= now_ms)
+                .map(|g| GraceInterval {
+                    from_ms: g.from_ms.max(now_ms.saturating_sub(WINDOW_MS)),
+                    to_ms: g.to_ms.min(now_ms),
+                })
+                .collect(),
             last_order_set_ms: self.last_order_set_ms,
             events: self.events.iter().cloned().collect(),
         }
     }
 }
 
-/// The station leaves the registry uninitialized and never receives a handle.
-static CORES: OnceLock<Registry> = OnceLock::new();
-pub(super) type Registry = Mutex<HashMap<CoreId, Arc<HistoryHandle>>>;
-
-/// Start collecting feed facts for the terminal process.
-pub fn enable() {
-    CORES.get_or_init(Registry::default);
-}
-
-/// One lock serializes feed replacement with the retiring thread's last observation.
-#[derive(Default)]
-struct CoreHistory {
-    epoch: u64,
-    orders: OrderHistory,
-    drops: LinkDrops,
-}
-
-/// A feed owns one epoch across all its retries. Its session publishes skew without locking.
-pub(crate) struct HistoryHandle {
-    fingerprint: u64,
-    epoch: u64,
-    inner: Arc<Mutex<CoreHistory>>,
-    skew_ms: AtomicI64,
-    prices_ms: AtomicI64,
-}
-
-/// The estimator accepts only plausible clock offsets, so this value cannot be an estimate.
-const NO_ESTIMATE: i64 = i64::MIN;
-
-/// Attach synchronously before spawning, so a slow old thread cannot displace its successor.
-pub(crate) fn attach(core: CoreId, endpoint_key: (&str, &str)) -> Option<Arc<HistoryHandle>> {
-    register(CORES.get()?, core, endpoint_key, now_unix_ms_i64())
-}
-
-/// Keep only a process-local fingerprint of the endpoint override and actual dial key.
-pub(super) fn register(
-    registry: &Registry,
-    core: CoreId,
-    endpoint_key: (&str, &str),
-    now_ms: i64,
-) -> Option<Arc<HistoryHandle>> {
-    let mut cores = registry.lock().ok()?;
-    let fingerprint = cores.hasher().hash_one(endpoint_key);
-    let inner = cores
-        .get(&core)
-        .map(|h| h.inner.clone())
-        .unwrap_or_default();
-    let mut state = inner.lock().ok()?;
-    let prices_ms =
-        if let Some(previous) = cores.get(&core).filter(|h| h.fingerprint == fingerprint) {
-            previous.prices_ms.load(Ordering::Relaxed)
-        } else {
-            state.orders = OrderHistory {
-                complete_from_ms: Some(now_ms),
-                ..OrderHistory::default()
-            };
-            state.drops = LinkDrops::default();
-            0
-        };
-    state.epoch = state.epoch.wrapping_add(1);
-    state.orders.status(now_ms, false);
-    let epoch = state.epoch;
-    drop(state);
-    let handle = Arc::new(HistoryHandle {
-        fingerprint,
-        epoch,
-        inner,
-        skew_ms: AtomicI64::new(NO_ESTIMATE),
-        prices_ms: AtomicI64::new(prices_ms),
-    });
-    cores.insert(core, handle.clone());
-    Some(handle)
-}
-
-/// Release a removed core, including its endpoint fingerprint.
-pub(crate) fn forget(core: CoreId) {
-    if let Some(mut cores) = CORES.get().and_then(|registry| registry.lock().ok()) {
-        cores.remove(&core);
-    }
-}
-
-/// Take a cheap reference and release the registry before copying any events.
-pub(super) fn current(core: CoreId) -> Option<Arc<HistoryHandle>> {
-    CORES.get()?.lock().ok()?.get(&core).cloned()
-}
-
 /// Read terminal receipts for the last half hour without involving the session thread.
 pub fn snapshot(core: CoreId, now_ms: i64) -> HistorySnapshot {
-    current(core)
+    feed_record::current(core)
         .and_then(|handle| handle.read_orders(now_ms))
         .unwrap_or_default()
-}
-
-impl HistoryHandle {
-    /// Only the active feed can mutate the retained ring.
-    fn write(&self, apply: impl FnOnce(&mut CoreHistory)) {
-        if let Ok(mut state) = self.inner.lock() {
-            if self.epoch == state.epoch {
-                apply(&mut state);
-            }
-        }
-    }
-
-    /// Invalidate a retiring feed before its command channels close.
-    pub(crate) fn retire(&self) {
-        self.write(|state| state.epoch = state.epoch.wrapping_add(1));
-    }
-
-    /// Copy an adopted correction, including a confirmed return to zero.
-    pub(crate) fn adopt_clock(&self, skew_ms: f64) {
-        self.skew_ms.store(skew_ms as i64, Ordering::Relaxed);
-    }
-
-    /// Use the same Ready edge for link accounting and the order grace period.
-    pub(crate) fn status(&self, now_ms: i64, ready: bool) {
-        self.write(|state| {
-            state
-                .drops
-                .status(now_ms, state.orders.ready_ms.is_some(), ready);
-            state.orders.status(now_ms, ready);
-        });
-    }
-
-    /// Serialize the price stamp with its transfer to a replacement feed.
-    pub(crate) fn prices_updated(&self, now_ms: i64) {
-        self.write(|_| self.prices_ms.store(now_ms, Ordering::Relaxed));
-    }
-
-    /// A new endpoint has no price evidence until it sends its own update.
-    pub(super) fn last_prices_ms(&self) -> Option<i64> {
-        let at = self.prices_ms.load(Ordering::Relaxed);
-        (at > 0).then_some(at)
-    }
-
-    /// Copy the connection ring only while this handle still represents the requested core.
-    pub(super) fn read_drops(&self, now_ms: i64) -> Option<DropSnapshot> {
-        let mut state = self.inner.lock().ok()?;
-        (self.epoch == state.epoch).then(|| state.drops.snapshot(now_ms))
-    }
-
-    /// Read each protocol event once, before publication gates or filtering.
-    pub(crate) fn observe(&self, now_ms: i64, events: &[Event], waiting: Option<Vec<ParkedOrder>>) {
-        self.record(now_ms, events.iter().filter_map(receipt), waiting);
-    }
-
-    /// Sample the adopted clock once so every order in the drain uses the same estimate.
-    fn record<'a>(
-        &self,
-        now_ms: i64,
-        receipts: impl IntoIterator<Item = Receipt<'a>>,
-        waiting: Option<Vec<ParkedOrder>>,
-    ) {
-        let skew = self.skew_ms.load(Ordering::Relaxed);
-        self.write(|state| {
-            state.orders.observe(
-                now_ms,
-                receipts,
-                waiting,
-                (skew != NO_ESTIMATE).then_some(skew),
-            );
-        });
-    }
-
-    /// A concurrent respawn must not return another endpoint's history to an old reader.
-    fn read_orders(&self, now_ms: i64) -> Option<HistorySnapshot> {
-        let mut state = self.inner.lock().ok()?;
-        (self.epoch == state.epoch).then(|| state.orders.snapshot(now_ms))
-    }
 }
 
 #[cfg(test)]

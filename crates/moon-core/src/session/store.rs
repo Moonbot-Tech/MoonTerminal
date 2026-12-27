@@ -1526,25 +1526,18 @@ impl CoreData {
         self.apply_with_retirement(msg, &mut order_retirement::retire);
     }
 
-    /// Apply one order batch and publish any clock adoption, even if disposal needs another drain.
+    /// Applies one UI-drained message, returning false when disposal needs the next drain.
     /// The manager retains that one batch and stops consuming until a disposal wake.
     pub(super) fn apply_for_drain(
         &mut self,
         msg: FeedMsg,
         retirement: &mut order_retirement::DeferredRetirement,
         mut wake: Option<crate::feed::FeedWakeTx>,
-        history: Option<&crate::problem_report::history::HistoryHandle>,
     ) -> bool {
-        let generation = self.clock_skew.generation();
         let mut admitted = true;
         self.apply_with_retirement(msg, &mut |rows| {
             admitted = retirement.enqueue(rows, wake.take())
         });
-        if self.clock_skew.generation() != generation {
-            if let Some(history) = history {
-                history.adopt_clock(self.clock_skew.skew_ms());
-            }
-        }
         admitted
     }
 

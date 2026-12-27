@@ -1,7 +1,7 @@
 //! Connection transitions, minute summaries and market freshness.
 
 use super::*;
-use crate::problem_report::history::{Registry, register};
+use crate::problem_report::feed_record::{Registry, register};
 
 /// Failed first connects and repeated failures must not add losses.
 #[test]
@@ -51,7 +51,7 @@ fn two_hundred_losses_keep_their_count_and_worst() {
     assert_eq!(all.count, 200);
     assert_eq!(all.longest_ms, Some(5_000));
     let partial = feed.read_drops(1_830_000).unwrap();
-    assert_eq!(partial.complete_from_ms, Some(55_001));
+    assert_eq!(partial.complete_from_ms, Some(55_201));
     assert_eq!(partial.count, 190);
     let later = feed.read_drops(1_860_000).unwrap();
     assert_eq!(later.count, 190);
@@ -79,4 +79,48 @@ fn retirement_and_market_age_follow_the_endpoint() {
     let replacement = register(&registry, 1, ("B", "A"), 2700).unwrap();
     assert_eq!(replacement.last_prices_ms(), None);
     assert_eq!(replacement.read_drops(2800).unwrap().count, 0);
+}
+
+/// Both a short overlap and an outage longer than the entire window retain their full lengths.
+#[test]
+fn expiration_uses_recovery_even_after_overflow() {
+    for (back, read) in [(28, 31), (35, 36)] {
+        let mut drops = LinkDrops::default();
+        drops.status(0, false, true);
+        drops.status(0, true, false);
+        drops.status(back * MINUTE_MS, false, true);
+        let sample = drops.snapshot(read * MINUTE_MS);
+        assert_eq!(sample.count, 1);
+        assert_eq!(sample.longest_ms, Some(back * MINUTE_MS));
+        for n in 1..=64 {
+            let at = read * MINUTE_MS + 2 * n;
+            drops.status(at, true, false);
+            drops.status(at + 1, false, true);
+        }
+        let overflow = drops.snapshot(read * MINUTE_MS + 200);
+        assert_eq!(overflow.count, 65);
+        assert_eq!(overflow.longest_ms, Some(back * MINUTE_MS));
+        let expired = drops.snapshot((back + 30) * MINUTE_MS + 1);
+        assert_eq!(expired.count, 64);
+        assert_eq!(expired.longest_ms, Some(1));
+    }
+}
+
+/// A future recovery must not pin expired details or minutes behind it after a clock step.
+#[test]
+fn backward_jump_does_not_block_expiration() {
+    let mut drops = LinkDrops::default();
+    drops.status(3_600_000, false, true);
+    assert_eq!(drops.snapshot(0).complete_from_ms, Some(0));
+    for at in [3_600_000, 1, 3_600_010, 10] {
+        drops.status(at, true, false);
+        drops.status(at + 1, false, true);
+    }
+    assert_eq!(drops.snapshot(1_800_100).count, 2);
+    for n in 1..=64 {
+        let at = 1_800_100 + 2 * n;
+        drops.status(at, true, false);
+        drops.status(at + 1, false, true);
+    }
+    assert_eq!(drops.snapshot(1_800_300).count, 66);
 }

@@ -5,10 +5,21 @@ use super::*;
 const CREATED: i64 = (11 * 3600 + 14 * 60 + 2) * 1000;
 const RECEIVED: i64 = (11 * 3600 + 19 * 60 + 40) * 1000;
 
+/// Advance both clocks explicitly so no test waits for grace or scheduler delays.
+fn turn(now_ms: i64) -> Turn {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    Turn {
+        now_ms,
+        at: *START.get_or_init(Instant::now) + Duration::from_millis(now_ms as u64),
+        busy: Duration::ZERO,
+        skew_ms: None,
+    }
+}
+
 /// Give the order an operational connection outside its initial catalogue grace period.
 fn warm() -> OrderHistory {
     let mut history = OrderHistory::default();
-    history.status(CREATED, true);
+    history.ready(CREATED, turn(CREATED).at);
     history
 }
 
@@ -27,10 +38,12 @@ fn created(uid: u64) -> Receipt<'static> {
 fn two_late_orders_keep_both_clocks() {
     let mut history = warm();
     history.observe(
-        RECEIVED,
+        Turn {
+            skew_ms: Some(1000),
+            ..turn(RECEIVED)
+        },
         [created(1), created(2), Receipt::Snapshot],
         None,
-        Some(1000),
     );
     let snapshot = history.snapshot(RECEIVED);
     assert_eq!(snapshot.last_order_set_ms, Some(RECEIVED));
@@ -43,7 +56,7 @@ fn two_late_orders_keep_both_clocks() {
                 uid,
                 coin: Arc::from("XALPHA"),
                 created_ms: CREATED,
-                clock_checked: true,
+                skew_ms: Some(1000),
                 with_new_market: false,
             }
         );
@@ -54,14 +67,14 @@ fn two_late_orders_keep_both_clocks() {
 #[test]
 fn initial_pages_and_closed_or_undated_rows_are_not_late() {
     let mut history = OrderHistory::default();
-    history.status(RECEIVED, true);
-    history.observe(RECEIVED, [created(1)], None, None);
+    history.ready(RECEIVED, turn(RECEIVED).at);
+    history.observe(turn(RECEIVED), [created(1)], None);
     for tick in 1..12 {
-        history.observe(RECEIVED + tick * 5000, [], None, None);
+        history.observe(turn(RECEIVED + tick * 5000), [], None);
     }
-    history.observe(RECEIVED + 60_000, [created(2)], None, None);
+    history.observe(turn(RECEIVED + 60_000), [created(2)], None);
     history.observe(
-        RECEIVED + 60_001,
+        turn(RECEIVED + 60_001),
         [
             created(1),
             created(2),
@@ -80,7 +93,6 @@ fn initial_pages_and_closed_or_undated_rows_are_not_late() {
             created(5),
         ],
         None,
-        None,
     );
     assert_eq!(history.events.len(), 1);
     assert!(matches!(
@@ -95,14 +107,21 @@ fn lagging_clock_is_only_corrected_with_evidence() {
     let mut history = warm();
     let lag = 8 * 3_600_000;
     let now = CREATED + lag;
-    history.observe(now, [created(1)], None, Some(-lag));
-    history.observe(now, [created(2)], None, None);
+    history.observe(
+        Turn {
+            skew_ms: Some(-lag),
+            ..turn(now)
+        },
+        [created(1)],
+        None,
+    );
+    history.observe(turn(now), [created(2)], None);
     assert_eq!(history.events.len(), 1);
     assert!(matches!(
         history.events[0].kind,
         EventKind::FirstSeen {
             uid: 2,
-            clock_checked: false,
+            skew_ms: None,
             ..
         }
     ));
@@ -112,9 +131,15 @@ fn lagging_clock_is_only_corrected_with_evidence() {
 #[test]
 fn stall_suppresses_only_its_turn_and_the_known_uid() {
     let mut history = warm();
-    history.observe(RECEIVED - 5001, [], None, None);
-    history.observe(RECEIVED, [created(1)], None, None);
-    history.observe(RECEIVED + 1, [created(1), created(2)], None, None);
+    history.observe(
+        Turn {
+            busy: Duration::from_millis(5001),
+            ..turn(RECEIVED)
+        },
+        [created(1)],
+        None,
+    );
+    history.observe(turn(RECEIVED + 1), [created(1), created(2)], None);
     assert_eq!(history.events.len(), 2);
     assert_eq!(history.events[0].kind, EventKind::FeedStalled { ms: 5001 });
     assert!(matches!(
@@ -123,15 +148,49 @@ fn stall_suppresses_only_its_turn_and_the_known_uid() {
     ));
 }
 
+/// A five-second idle wake is normal. Six seconds of work or oversleep hides that turn's delay.
+#[test]
+fn sleep_is_free_but_busy_time_and_oversleep_count() {
+    let registry = feed_record::Registry::default();
+    let feed = feed_record::register(&registry, 1, ("", "A"), CREATED).unwrap();
+    let mut clock = feed.begin_client();
+    let mut history = warm();
+    let end = turn(RECEIVED).at;
+    let wait = Duration::from_secs(5);
+    clock.waited(end - Duration::from_millis(5010), end, wait);
+    history.observe(clock.drain(end, RECEIVED, None), [created(1)], None);
+    let busy = end + Duration::from_secs(6);
+    history.observe(clock.drain(busy, RECEIVED + 6000, None), [created(2)], None);
+    let overslept = busy + Duration::from_secs(11);
+    clock.waited(busy, overslept, wait);
+    history.observe(
+        clock.drain(overslept, RECEIVED + 17_000, None),
+        [created(3)],
+        None,
+    );
+    assert_eq!(history.events.len(), 3);
+    assert!(matches!(
+        history.events[0].kind,
+        EventKind::FirstSeen { uid: 1, .. }
+    ));
+    assert_eq!(history.events[1].kind, EventKind::FeedStalled { ms: 6000 });
+    assert_eq!(history.events[2].kind, EventKind::FeedStalled { ms: 6000 });
+}
+
 /// Removal churn must evict old events, free identities and disclose the cut.
 #[test]
 fn churn_and_expiration_bound_the_history() {
     let mut history = warm();
     for uid in 1..=10_000 {
         history.observe(
-            RECEIVED + uid as i64,
-            [created(uid), Receipt::Removed(uid)],
-            None,
+            turn(RECEIVED + uid as i64),
+            [
+                created(uid),
+                Receipt::Removed {
+                    uid,
+                    terminal: true,
+                },
+            ],
             None,
         );
     }
@@ -140,7 +199,7 @@ fn churn_and_expiration_bound_the_history() {
     assert_eq!(snapshot.events.len(), 4096);
     assert_eq!(snapshot.complete_from_ms, Some(RECEIVED + 7953));
     assert_eq!(snapshot.events[0].at_ms, RECEIVED + 7953);
-    history.observe(RECEIVED + 10_001, [created(1)], None, None);
+    history.observe(turn(RECEIVED + 10_001), [created(1)], None);
     assert!(history.known.contains_key(&1));
     let expired = history.snapshot(RECEIVED + 10_002 + 30 * 60_000);
     assert!(history.known.is_empty());
@@ -156,10 +215,10 @@ fn waiting_until_confirmed_release() {
         coin: Arc::from("XALPHA"),
         created_ms: Some(CREATED),
     };
-    history.observe(RECEIVED, [], Some(vec![order.clone()]), None);
-    history.observe(RECEIVED + 1, [], None, None);
-    history.observe(RECEIVED + 2, [], Some(vec![order]), None);
-    history.observe(RECEIVED + 3, [], Some(vec![]), None);
+    history.observe(turn(RECEIVED), [], Some(vec![order.clone()]));
+    history.observe(turn(RECEIVED + 1), [], None);
+    history.observe(turn(RECEIVED + 2), [], Some(vec![order]));
+    history.observe(turn(RECEIVED + 3), [], Some(vec![]));
     assert_eq!(history.events.len(), 2);
     assert!(matches!(
         history.events[0].kind,
@@ -167,25 +226,35 @@ fn waiting_until_confirmed_release() {
     ));
     assert_eq!(history.events[1].at_ms, RECEIVED + 3);
     assert_eq!(history.events[1].kind, EventKind::Released { uid: 7 });
+    history.observe(
+        turn(RECEIVED + 4),
+        [Receipt::Removed {
+            uid: 7,
+            terminal: true,
+        }],
+        None,
+    );
+    assert_eq!(history.events[2].kind, EventKind::Removed { uid: 7 });
 }
 
 /// A market notification belongs to its drain, even when two drains share a timestamp.
 #[test]
 fn new_market_is_scoped_to_one_turn_in_either_order() {
-    let registry = Registry::default();
-    let feed = register(&registry, 1, ("", "A"), CREATED).unwrap();
-    feed.status(CREATED, true);
+    let mut history = warm();
     let market = Event::Markets(MarketsEvent::NewMarketsAdded {
         names: vec!["XALPHA".into()],
     });
-    feed.observe(RECEIVED, std::slice::from_ref(&market), None);
-    feed.record(RECEIVED, [created(1)], None);
-    feed.record(
-        RECEIVED,
+    let other = Event::Markets(MarketsEvent::NewMarketsAdded {
+        names: vec!["XBETA".into()],
+    });
+    history.drain(turn(RECEIVED), std::slice::from_ref(&market), None);
+    history.observe(turn(RECEIVED), [created(1), receipt(&other).unwrap()], None);
+    history.observe(
+        turn(RECEIVED),
         [created(2), receipt(&market).unwrap(), created(3)],
         None,
     );
-    let snapshot = feed.read_orders(RECEIVED).unwrap();
+    let snapshot = history.snapshot(RECEIVED);
     assert_eq!(snapshot.events.len(), 3);
     for (event, expected) in snapshot.events.iter().zip([false, true, true]) {
         assert!(
@@ -195,51 +264,226 @@ fn new_market_is_scoped_to_one_turn_in_either_order() {
     }
 }
 
-/// A retiring feed must not stamp its successor or undo its current epoch on drop.
-#[test]
-fn respawn_keeps_only_the_same_endpoint_and_key() {
-    let registry = Registry::default();
-    let first = register(&registry, 1, ("A", "A"), CREATED).unwrap();
-    let snapshot = [Event::Order(OrderEvent::Snapshot)];
-    first.observe(CREATED, &snapshot, None);
-    let second = register(&registry, 1, ("A", "A"), RECEIVED).unwrap();
-    first.observe(RECEIVED, &snapshot, None);
-    first.retire();
-    assert_eq!(
-        second.read_orders(RECEIVED).unwrap().last_order_set_ms,
-        Some(CREATED)
-    );
-    let third = register(&registry, 1, ("B", "A"), RECEIVED).unwrap();
-    first.observe(RECEIVED, &snapshot, None);
-    assert_eq!(third.read_orders(RECEIVED).unwrap().last_order_set_ms, None);
-    third.observe(RECEIVED, &snapshot, None);
-    let fourth = register(&registry, 1, ("B", "B"), RECEIVED).unwrap();
-    assert_eq!(
-        fourth.read_orders(RECEIVED).unwrap().last_order_set_ms,
-        None
-    );
-}
-
 /// A confirmed zero and a missing estimate have different diagnostic meanings at the boundary.
 #[test]
-fn adopted_clock_and_lateness_boundary() {
-    let registry = Registry::default();
-    let feed = register(&registry, 1, ("", "A"), 0).unwrap();
-    feed.status(0, true);
-    feed.adopt_clock(-1000.0);
-    feed.record(CREATED + 60_000, [created(1)], None);
-    feed.adopt_clock(0.0);
-    feed.record(CREATED + 60_000, [created(2)], None);
-    let snapshot = feed.read_orders(CREATED + 60_000).unwrap();
+fn measured_clock_and_lateness_boundary() {
+    let mut history = warm();
+    let mut sample = turn(CREATED + 60_001);
+    sample.now_ms = CREATED + 60_000;
+    sample.skew_ms = Some(-1000);
+    history.observe(sample, [created(1)], None);
+    sample.skew_ms = Some(0);
+    history.observe(sample, [created(2)], None);
+    let snapshot = history.snapshot(sample.now_ms);
     assert_eq!(snapshot.events.len(), 1);
     assert!(matches!(
         snapshot.events[0].kind,
         EventKind::FirstSeen {
             uid: 2,
-            clock_checked: true,
+            skew_ms: Some(0),
             ..
         }
     ));
+}
+
+/// Rounding to a timezone would lose one late order and invent another on skewed cores.
+#[test]
+fn raw_ping_corrects_fast_and_slow_clocks() {
+    for skew in [-122 * 60_000, 125 * 60_000] {
+        let mut history = warm();
+        let sample = Turn {
+            skew_ms: Some(skew),
+            ..turn(RECEIVED)
+        };
+        let row = |uid, delay| Receipt::Created {
+            uid,
+            coin: "XALPHA",
+            created_ms: RECEIVED + skew - delay,
+            closed: false,
+        };
+        history.observe(sample, [row(1, 0), row(2, 300_000)], None);
+        assert_eq!(history.events.len(), 1);
+        assert_eq!(
+            history.events[0].kind,
+            EventKind::FirstSeen {
+                uid: 2,
+                coin: Arc::from("XALPHA"),
+                created_ms: RECEIVED + skew - 300_000,
+                skew_ms: Some(skew),
+                with_new_market: false,
+            }
+        );
+    }
+}
+
+/// A short resume keeps the original timer, while a changed process starts a new catalogue.
+#[test]
+fn resume_keeps_watch_and_restart_discloses_grace() {
+    let mut history = warm();
+    history.ready(RECEIVED + 2000, turn(RECEIVED + 2000).at);
+    history.observe(turn(RECEIVED + 42_000), [created(1)], None);
+    history.server_restarted();
+    let restart = RECEIVED + 50_000;
+    history.ready(restart, turn(restart).at);
+    history.observe(turn(restart + 40_000), [created(2)], None);
+    history.observe(turn(restart + 60_001), [created(3)], None);
+    let snapshot = history.snapshot(restart + 60_001);
+    assert_eq!(
+        snapshot.grace_intervals,
+        [
+            GraceInterval {
+                from_ms: CREATED,
+                to_ms: CREATED + 60_000
+            },
+            GraceInterval {
+                from_ms: restart,
+                to_ms: restart + 60_000
+            },
+        ]
+    );
+    assert_eq!(snapshot.events.len(), 2);
+    assert!(matches!(
+        snapshot.events[0].kind,
+        EventKind::FirstSeen { uid: 1, .. }
+    ));
+    assert!(matches!(
+        snapshot.events[1].kind,
+        EventKind::FirstSeen { uid: 3, .. }
+    ));
+    assert!(
+        history
+            .snapshot(restart + 31 * 60_000 + 1)
+            .grace_intervals
+            .is_empty()
+    );
+}
+
+/// A placeholder on the unplaced leg must not turn a prompt sale into a day-long delay.
+#[test]
+fn sale_without_entry_uses_the_later_leg() {
+    let now = RECEIVED + 86_400_000;
+    let mut history = warm();
+    let sale = |uid, filled| Receipt::Created {
+        uid,
+        coin: "XALPHA",
+        created_ms: creation_ms(OrderWorkerStatus::SellSet, filled, RECEIVED, now),
+        closed: false,
+    };
+    history.observe(turn(now), [sale(1, false), sale(2, true)], None);
+    assert_eq!(history.events.len(), 1);
+    assert!(matches!(
+        history.events[0].kind,
+        EventKind::FirstSeen {
+            uid: 2,
+            created_ms: RECEIVED,
+            ..
+        }
+    ));
+}
+
+/// A reset of a whole catalogue can cross the two independently drained queues in either order.
+#[test]
+fn restart_collapses_open_orders_in_either_drain_order() {
+    for lifecycle_first in [true, false] {
+        let mut history = warm();
+        history.observe(turn(CREATED), (1..=200).map(created), None);
+        if lifecycle_first {
+            history.server_restarted();
+            history.observe(turn(RECEIVED - 1), [], None);
+        }
+        let removed = (1..=200).map(|uid| Receipt::Removed {
+            uid,
+            terminal: false,
+        });
+        history.observe(
+            turn(RECEIVED),
+            removed.chain([created(201), Receipt::Snapshot]),
+            None,
+        );
+        if !lifecycle_first {
+            history.server_restarted();
+        }
+        assert_eq!(
+            history.snapshot(RECEIVED).events,
+            [HistoryEvent {
+                at_ms: RECEIVED,
+                kind: EventKind::OrderSetReset { count: 200 }
+            }]
+        );
+    }
+}
+
+/// OrderNotFound removes an open row too. Only a reported uid warrants an ordinary detail.
+#[test]
+fn ordinary_removals_need_a_report_and_cannot_pair_with_a_later_restart() {
+    let mut history = warm();
+    history.observe(turn(CREATED), [created(1)], None);
+    history.observe(turn(RECEIVED), [created(2)], None);
+    history.observe(
+        turn(RECEIVED + 1),
+        [
+            Receipt::Removed {
+                uid: 1,
+                terminal: true,
+            },
+            Receipt::Removed {
+                uid: 2,
+                terminal: false,
+            },
+            Receipt::Removed {
+                uid: 3,
+                terminal: false,
+            },
+        ],
+        None,
+    );
+    history.observe(turn(RECEIVED + 2), [], None);
+    history.server_restarted();
+    assert_eq!(history.events.len(), 2);
+    assert_eq!(history.events[1].kind, EventKind::Removed { uid: 2 });
+}
+
+/// The previous client's removals cannot be reclassified by a replacement client's restart.
+#[test]
+fn reset_pairing_is_local_to_the_client() {
+    let mut history = warm();
+    history.observe(
+        turn(RECEIVED),
+        [
+            created(1),
+            Receipt::Removed {
+                uid: 1,
+                terminal: false,
+            },
+        ],
+        None,
+    );
+    history.fresh_client();
+    history.server_restarted();
+    assert_eq!(history.events[1].kind, EventKind::Removed { uid: 1 });
+}
+
+/// Coverage cannot begin in the future or let a future event hide an expired later receipt.
+#[test]
+fn backward_jump_keeps_monotonic_grace_and_expires_out_of_order_rows() {
+    let later = RECEIVED + 3_600_000;
+    let mut history = OrderHistory::new(later);
+    history.ready(later, turn(later).at);
+    assert_eq!(history.snapshot(RECEIVED).complete_from_ms, Some(RECEIVED));
+    let mut sample = turn(later + 40_000);
+    sample.now_ms = RECEIVED;
+    history.observe(sample, [created(1)], None);
+    assert!(history.events.is_empty());
+    history.observe(turn(later + 61_000), [created(2)], None);
+    sample.at = turn(later + 62_000).at;
+    history.observe(sample, [created(3)], None);
+    let snapshot = history.snapshot(RECEIVED + 1_800_001);
+    assert!(
+        !snapshot
+            .events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::FirstSeen { uid: 3, .. }))
+    );
 }
 
 /// Replay a minute of duplicate catalogue traffic to expose growth or expensive hot paths.
@@ -248,9 +492,9 @@ fn adopted_clock_and_lateness_boundary() {
 fn measure_order_history() {
     let mut cores = [warm(), warm(), warm(), warm()];
     let start = std::time::Instant::now();
-    for turn in 0..1200 {
+    for tick in 0..1200 {
         for history in &mut cores {
-            history.observe(RECEIVED + turn * 50, (1..=200).map(created), None, None);
+            history.observe(turn(RECEIVED + tick * 50), (1..=200).map(created), None);
         }
     }
     let elapsed = start.elapsed();

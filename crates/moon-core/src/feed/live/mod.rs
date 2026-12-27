@@ -581,6 +581,10 @@ pub(super) fn run(
     // "already initialized" — see `reconnect_is_operational`, which owns that rule and the reason
     // for it.
     let mut init_completed = false;
+    let mut history_clock = client_slot
+        .history
+        .as_ref()
+        .map(|history| history.begin_client());
     let mut startup_watchdog = StartupWatchdog::default();
     // Stamps each `Submitted` row's wall-clock time (the shared-config writer has none of its own)
     // and forwards the batch as `FeedMsg::CoreConfigEdit`. Returns `false` on a closed channel, the
@@ -952,6 +956,9 @@ pub(super) fn run(
                 market_probes.connection_lost();
             }
             publish_automation_proofs(changed, &automation_proofs, &client_slot, tx);
+            if let Some(history) = &client_slot.history {
+                history.lifecycle(&ev);
+            }
             let st = match ev {
                 LifecycleEvent::Connecting => ConnStatus::Stage("connecting…".into()),
                 LifecycleEvent::Connected { fresh } => {
@@ -1348,7 +1355,17 @@ pub(super) fn run(
         let receipt = client_slot
             .history
             .as_ref()
-            .map(|history| (history, super::unix_ms_now()));
+            .zip(history_clock.as_mut())
+            .map(|(history, clock)| {
+                (
+                    history,
+                    clock.drain(
+                        Instant::now(),
+                        super::unix_ms_now(),
+                        client.server_time_delta_ms(),
+                    ),
+                )
+            });
         market_probes.drive_books(
             &client,
             &events,
@@ -1377,8 +1394,8 @@ pub(super) fn run(
             }
             restart_confirmed_in_batch = restart_identity.take_restart_confirmed();
         }
-        if let Some((history, now_ms)) = receipt {
-            history.observe(now_ms, &events, parked::waiting(&client));
+        if let Some((history, turn)) = receipt {
+            history.observe(turn, &events, parked::waiting(&client));
         }
         // Read before the station filter, which has no reason to keep market-list events: a hot
         // exchange switch shows only as a refresh that adds most of a new venue's universe.
@@ -1401,8 +1418,8 @@ pub(super) fn run(
                 included_funding, ..
             } = markets_ev
             {
-                if let Some((history, now_ms)) = receipt {
-                    history.prices_updated(now_ms);
+                if let Some((history, turn)) = receipt {
+                    history.prices_updated(turn.now_ms);
                 }
                 // The retained snapshot only has the latest prices. Earlier lists in this drain
                 // cannot vouch for the stretch before it.
@@ -3815,10 +3832,14 @@ pub(super) fn run(
         .into_iter()
         .flatten()
         .fold(poll_wait, Duration::min);
+        let wait_start = history_clock.as_ref().map(|_| Instant::now());
         let wake_result = wake_rx.recv_timeout(wake_wait).map_err(|err| match err {
             std::sync::mpsc::RecvTimeoutError::Timeout => None,
             std::sync::mpsc::RecvTimeoutError::Disconnected => Some(()),
         });
+        if let Some((clock, start)) = history_clock.as_mut().zip(wait_start) {
+            clock.waited(start, Instant::now(), wake_wait);
+        }
         match wake_result {
             Ok(()) => while wake_rx.try_recv().is_ok() {},
             Err(None) => {}

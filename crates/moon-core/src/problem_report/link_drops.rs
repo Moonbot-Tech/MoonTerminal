@@ -2,7 +2,8 @@
 
 use std::collections::VecDeque;
 
-use super::history::{self, WINDOW_MS};
+use super::feed_record;
+use super::history::WINDOW_MS;
 use crate::session::CoreId;
 
 const MAX_DROPS: usize = 64;
@@ -38,8 +39,8 @@ pub struct DropSnapshot {
 
 /// Only evicted details need aggregation. Keep recent losses exact at the window boundary.
 struct Minute {
-    first_ms: i64,
-    last_ms: i64,
+    first_back_ms: i64,
+    last_back_ms: i64,
     count: u64,
     longest_ms: i64,
 }
@@ -56,16 +57,9 @@ impl LinkDrops {
     /// Drop complete minutes outside the window. An open outage can predate the window.
     fn prune(&mut self, now_ms: i64) {
         let cutoff = now_ms.saturating_sub(WINDOW_MS);
-        while self.overflow.front().is_some_and(|m| m.last_ms < cutoff) {
-            self.overflow.pop_front();
-        }
-        while self
-            .recent
-            .front()
-            .is_some_and(|d| d.lost_ms < cutoff && d.back_ms.is_some())
-        {
-            self.recent.pop_front();
-        }
+        self.overflow.retain(|m| m.last_back_ms >= cutoff);
+        self.recent
+            .retain(|d| d.back_ms.is_none_or(|back| back >= cutoff));
     }
 
     /// Repeated failure statuses during backoff describe the same lost link.
@@ -89,26 +83,29 @@ impl LinkDrops {
         }
     }
 
-    /// Fold a completed loss into its start minute before freeing its slot.
+    /// Fold a completed loss into its recovery minute before freeing its slot.
     fn summarize(&mut self, old: LinkDrop) {
         let Some(back_ms) = old.back_ms else {
             return;
         };
         let duration = old.duration_ms(back_ms);
-        if let Some(minute) = self.overflow.back_mut() {
-            if minute.first_ms.div_euclid(MINUTE_MS) == old.lost_ms.div_euclid(MINUTE_MS) {
-                minute.last_ms = old.lost_ms;
-                minute.count += 1;
-                minute.longest_ms = minute.longest_ms.max(duration);
-                return;
-            }
+        if let Some(minute) = self
+            .overflow
+            .iter_mut()
+            .find(|m| m.first_back_ms.div_euclid(MINUTE_MS) == back_ms.div_euclid(MINUTE_MS))
+        {
+            minute.first_back_ms = minute.first_back_ms.min(back_ms);
+            minute.last_back_ms = minute.last_back_ms.max(back_ms);
+            minute.count += 1;
+            minute.longest_ms = minute.longest_ms.max(duration);
+            return;
         }
         if self.overflow.len() == MAX_MINUTES {
             self.overflow.pop_front();
         }
         self.overflow.push_back(Minute {
-            first_ms: old.lost_ms,
-            last_ms: old.lost_ms,
+            first_back_ms: back_ms,
+            last_back_ms: back_ms,
             count: 1,
             longest_ms: duration,
         });
@@ -121,15 +118,17 @@ impl LinkDrops {
         let mut count = self.recent.len() as u64;
         let mut longest_ms = self.recent.iter().map(|d| d.duration_ms(now_ms)).max();
         for minute in &self.overflow {
-            if minute.first_ms < from {
-                from = minute.last_ms.saturating_add(1);
+            if minute.first_back_ms < from {
+                from = from.max(minute.last_back_ms.saturating_add(1));
                 continue;
             }
             count += minute.count;
             longest_ms = longest_ms.max(Some(minute.longest_ms));
         }
         DropSnapshot {
-            complete_from_ms: self.watching_since_ms.map(|since| since.max(from)),
+            complete_from_ms: self
+                .watching_since_ms
+                .map(|since| since.max(from).min(now_ms)),
             drops: self.recent.iter().copied().collect(),
             count,
             longest_ms,
@@ -139,14 +138,14 @@ impl LinkDrops {
 
 /// Return the core's recent link losses, with no coverage before its first Ready.
 pub fn snapshot(core: CoreId, now_ms: i64) -> DropSnapshot {
-    history::current(core)
+    feed_record::current(core)
         .and_then(|handle| handle.read_drops(now_ms))
         .unwrap_or_default()
 }
 
 /// The last market-list price receipt, independent of status pings.
 pub fn last_prices_ms(core: CoreId) -> Option<i64> {
-    history::current(core)?.last_prices_ms()
+    feed_record::current(core)?.last_prices_ms()
 }
 
 #[cfg(test)]
