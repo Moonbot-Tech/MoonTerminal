@@ -20,7 +20,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use moon_core::feed::{CoreProblem, CoreProblemCategory, CoreProblems};
+use moon_core::feed::{CoreProblem, CoreProblemCategory};
 
 use crate::controls::ellipsize;
 use moon_core::session::CoreId;
@@ -191,31 +191,6 @@ pub(super) struct ProblemRef<'a> {
     pub(super) problem: &'a CoreProblem,
 }
 
-/// Append one core's findings when that core has delivered a list.
-///
-/// Args:
-///     rows: Destination, already holding earlier cores in scope order.
-///     core: Core the findings belong to.
-///     problems: That core's current list. An unsupported core adds nothing.
-///
-/// Returns:
-///     Nothing. `rows` gains one entry per confirmed finding.
-pub(super) fn extend_supported<'a>(
-    rows: &mut Vec<ProblemRef<'a>>,
-    core: CoreId,
-    problems: &'a CoreProblems,
-) {
-    if !problems.supported {
-        return;
-    }
-    rows.extend(
-        problems
-            .items
-            .iter()
-            .map(|problem| ProblemRef { core, problem }),
-    );
-}
-
 /// Display name the Core column prints, including the dash for a core with no name.
 ///
 /// Args:
@@ -280,7 +255,6 @@ pub(super) fn restore_problems_sort(
 ///     key: Column id. Anything other than the text columns sorts by time.
 ///     ascending: Table direction. `false` on Time is newest confirmation first.
 ///     core_names: Display names for the Core column.
-///     zone: Zone the Time cell formats in, so an unprintable instant sorts as a dash.
 ///
 /// Returns:
 ///     `true` when the cap removed at least one row.
@@ -289,10 +263,9 @@ pub(super) fn order_and_cap(
     key: &str,
     ascending: bool,
     core_names: &HashMap<CoreId, String>,
-    zone: &jiff::tz::TimeZone,
 ) -> bool {
     rows.sort_by(|a, b| {
-        let ordering = compare_problem_refs(a, b, key, core_names, zone);
+        let ordering = compare_problem_refs(a, b, key, core_names);
         if ascending {
             ordering
         } else {
@@ -315,7 +288,6 @@ fn compare_problem_refs(
     b: &ProblemRef<'_>,
     key: &str,
     core_names: &HashMap<CoreId, String>,
-    zone: &jiff::tz::TimeZone,
 ) -> Ordering {
     match key {
         "title" => a.problem.title.cmp(&b.problem.title),
@@ -326,20 +298,20 @@ fn compare_problem_refs(
         "category" => category_label(a.problem.category)
             .to_lowercase()
             .cmp(&category_label(b.problem.category).to_lowercase()),
-        _ => sort_time_ms(a.problem, zone).cmp(&sort_time_ms(b.problem, zone)),
+        _ => problem_time_ms(a.problem).cmp(&problem_time_ms(b.problem)),
     }
 }
 
-/// Instant the Time column orders by, or `None` when the cell would print a dash.
-fn sort_time_ms(problem: &CoreProblem, zone: &jiff::tz::TimeZone) -> Option<i64> {
-    printable_ms(problem.confirmed_ms, zone).or_else(|| printable_ms(problem.first_seen_ms, zone))
-}
-
-/// The millisecond instant when the Time cell would print it, otherwise `None`.
-fn printable_ms(ms: Option<i64>, zone: &jiff::tz::TimeZone) -> Option<i64> {
-    let ms = ms?;
-    let text = moon_core::util::display_time::format_minute(ms / 1000, zone);
-    (!text.is_empty()).then_some(ms)
+/// Match `format_minute`'s positive, representable seconds without formatting in the sort.
+fn problem_time_ms(problem: &CoreProblem) -> Option<i64> {
+    problem
+        .confirmed_ms
+        .into_iter()
+        .chain(problem.first_seen_ms)
+        .find(|ms| {
+            let secs = *ms / 1000;
+            secs > 0 && jiff::Timestamp::from_second(secs).is_ok()
+        })
 }
 
 /// Render the Problems surface: the unknown-cores notice, then the findings table.
@@ -745,11 +717,8 @@ fn problem_row(
     zone: &jiff::tz::TimeZone,
 ) -> MoonDataRow {
     let core = core_label(core_names, row.core);
-    // `format_minute` answers an EMPTY string for a time outside jiff's range, so the fallback
-    // is driven by the FORMATTED result rather than by `Option`: a garbage `confirmed` would
-    // otherwise blank the cell while a perfectly good `first_seen` sat unused.
-    let time = minute_text(row.problem.confirmed_ms, zone)
-        .or_else(|| minute_text(row.problem.first_seen_ms, zone))
+    let time = problem_time_ms(&row.problem)
+        .map(|ms| moon_core::util::display_time::format_minute(ms / 1000, zone))
         .unwrap_or_else(|| "—".to_string());
     MoonDataRow::new([
         MoonDataCell::text(time),
@@ -781,12 +750,6 @@ fn problem_row(
         ),
     ])
     .selected(picked == Some(row.core))
-}
-
-/// A formatted civil minute, or `None` when the value is absent or outside the printable range.
-fn minute_text(ms: Option<i64>, zone: &jiff::tz::TimeZone) -> Option<String> {
-    let text = moon_core::util::display_time::format_minute(ms? / 1000, zone);
-    (!text.is_empty()).then_some(text)
 }
 
 /// Longest hover text kept, in characters.

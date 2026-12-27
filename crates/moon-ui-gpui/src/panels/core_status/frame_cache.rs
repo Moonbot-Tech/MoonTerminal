@@ -409,7 +409,11 @@ impl CoreStatusView {
 
     /// Server cards the grid draws for the current search, already in card order.
     pub(super) fn frame_server_cards(&self) -> Rc<Vec<ServerStatusGroup>> {
-        let key = (self.rows_generation, self.search_query.clone(), self.ip_masked);
+        let key = (
+            self.rows_generation,
+            self.search_query.clone(),
+            self.ip_masked,
+        );
         self.frame.borrow_mut().servers.get_or_build(key, || {
             servers_view::card_order(&self.cached_groups, &self.search_query, self.ip_masked)
                 .into_iter()
@@ -546,28 +550,14 @@ impl CoreStatusView {
         // The VPS Ubuntu faults, built here in the reader's language and borrowed beside the
         // cores' own findings. Independent of a core's problem-list support: a host can fail an
         // update on a core too old to report anything else.
-        let scope_vec: Vec<CoreId> = scope_ids.to_vec();
-        let linux_rows = super::linux::problem_rows(&scope_vec, |id| b.session.store().core(id));
+        let linux_rows = super::linux::problem_rows(scope_ids, |id| b.session.store().core(id));
         let mut refs: Vec<problems::ProblemRef<'_>> = Vec::new();
         let mut silent: Vec<String> = Vec::new();
-        // `matched` counts the cores in scope whatever their connection, `targets` only the
-        // reachable ones: the command channel outlives a disconnect, so a command queued for a
-        // core that is down waits there and fires on reconnect — for the reset, against findings
-        // gathered during the outage that nobody ever saw. The difference is what lets a shut gate
-        // say "the core you picked is down" rather than "pick one".
-        let mut matched = 0usize;
-        let mut matched_only = None;
         let mut targets = 0usize;
         // The same dash the table uses for an unnamed core, so one core cannot appear under two
         // different spellings on the one surface.
         let name_of = |core: CoreId| problems::core_label(&core_names, core);
         for core in scope_ids.iter().copied() {
-            // Counted for EVERY core in scope, before anything can skip the rest of the body. A
-            // core with no store entry is still a core this panel covers, and counting only the
-            // ones that have connected would let a twenty-six-core scope report "exactly one core"
-            // and open the test on a core nobody chose.
-            matched += 1;
-            matched_only = (matched == 1).then_some(core);
             let Some(data) = b.session.store().core(core) else {
                 // No retained state at all is the same "not known" case as an answer without
                 // support: named, never read as clean.
@@ -583,7 +573,12 @@ impl CoreStatusView {
                 silent.push(name_of(core));
                 continue;
             }
-            problems::extend_supported(&mut refs, core, &data.problems);
+            refs.extend(
+                data.problems
+                    .items
+                    .iter()
+                    .map(|problem| problems::ProblemRef { core, problem }),
+            );
         }
         refs.extend(
             linux_rows
@@ -596,8 +591,7 @@ impl CoreStatusView {
         // Sort first, then cut. The notice states a cut list rather than shortening it in
         // silence, for the same reason a silent core is named. Only the rows that survive the cut
         // are cloned.
-        let truncated =
-            problems::order_and_cap(&mut refs, &sort_key, sort_ascending, &core_names, &zone);
+        let truncated = problems::order_and_cap(&mut refs, &sort_key, sort_ascending, &core_names);
         let rows: Vec<problems::ProblemRow> = refs
             .into_iter()
             .map(|row| problems::ProblemRow {
@@ -617,26 +611,25 @@ impl CoreStatusView {
         let picked = self
             .problems_picked
             .filter(|core| rows.iter().any(|row| row.core == *core));
-        let (matched, matched_only, targets) = match picked {
-            None => (matched, matched_only, targets),
-            Some(core) => {
-                let online = b
-                    .session
+        // Count every configured core in the action scope, including disconnected ones.
+        let matched = picked.as_ref().map_or(scope_ids, std::slice::from_ref);
+        if let Some(core) = picked {
+            targets = usize::from(
+                b.session
                     .store()
                     .core(core)
-                    .is_some_and(|d| moon_core::session::CoreRunState::from_core(d).online);
-                (1, Some(core), usize::from(online))
-            }
-        };
+                    .is_some_and(|d| moon_core::session::CoreRunState::from_core(d).online),
+            );
+        }
         let scope = problems::ProblemsScope {
             cores: scope_ids.len(),
             silent,
             truncated,
             // The test needs ONE core and says which reason it lacks: nothing narrowed to one, or
             // the one it has is down.
-            actions: match (matched, matched_only, targets) {
-                (1, Some(core), 1) => problems::ActionGate::Ready(core),
-                (1, Some(_), _) => problems::ActionGate::NotConnected,
+            actions: match (matched, targets) {
+                ([core], 1) => problems::ActionGate::Ready(*core),
+                ([_], _) => problems::ActionGate::NotConnected,
                 _ => problems::ActionGate::NoSingleChoice,
             },
             // A live pick answers for ITSELF, so a scope that still holds connected cores must not
