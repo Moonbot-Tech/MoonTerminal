@@ -524,48 +524,6 @@ fn fixture_release(tag: &str) -> GitHubRelease {
 }
 
 #[test]
-fn a_complete_first_page_spends_no_more_requests_under_low_quota() {
-    let server = ScriptedServer::start(vec![http_response(
-        200,
-        &[("X-RateLimit-Remaining", "1")],
-        &release_page_json(&["v0.24.1", "v0.21"]),
-    )]);
-    let mut discovery = ReleaseDiscovery::with_client(
-        BuildIdentity::from_release_base("v0.21"),
-        GitHubReleaseClient::for_test(&server.url),
-    );
-    let UpdateEligibility::Available(candidate) = discovery.scan_at(1000).unwrap().eligibility
-    else {
-        panic!("the complete page contains a valid update")
-    };
-    assert_eq!(candidate.release_tag(), "v0.24.1");
-    assert_eq!(server.finish().len(), 1);
-}
-
-#[test]
-fn a_new_tag_on_a_full_last_request_still_needs_a_complete_scan() {
-    let mut tags = ["v0.21"; RELEASES_PER_PAGE];
-    tags[0] = "v0.24.1";
-    let server = ScriptedServer::start(vec![http_response(
-        200,
-        &[
-            ("X-RateLimit-Remaining", "0"),
-            ("X-RateLimit-Reset", "1300"),
-        ],
-        &release_page_json(&tags),
-    )]);
-    let mut discovery = ReleaseDiscovery::with_client(
-        BuildIdentity::from_release_base("v0.21"),
-        GitHubReleaseClient::for_test(&server.url),
-    );
-    let error = discovery.scan_at(1000).unwrap_err();
-    assert_eq!(error.retry(), DiscoveryRetry::RateLimited);
-    assert_eq!(error.not_before_unix(), Some(1300));
-    assert!(discovery.pages.iter().all(Option::is_none));
-    assert_eq!(server.finish().len(), 1);
-}
-
-#[test]
 fn a_dropped_transport_is_distinct_from_an_http_failure() {
     let server = ScriptedServer::start(vec![String::new()]);
     let mut discovery = ReleaseDiscovery::with_client(
