@@ -30,7 +30,7 @@ experimental migration plans.
   panel does, on the terminal and on the station alike, and the Mini App's chart trades by the same
   manual-trading rules. It never depends on GPUI or MoonUI;
   `tests/boundary.rs` fails if it does.
-- `moon-chart` — chart math: time/price view, phase-clean default scale, pan/zoom, axes.
+- `moon-chart` — chart math: time/price view, opening window independent of display refresh rate, pan/zoom, axes.
 - `moon-tg` — the Telegram bot and Mini App over `moon-core`'s transport: chat reports, labels,
   Mini App routes, pairing. The terminal and the station each host it through `TgHost`.
 - `moon-ai` — AI access to the cores (`moon_ai::mcp`): the tool catalogue and its dispatch, the

@@ -430,8 +430,7 @@ pub struct ChartView {
     /// Marker half-size in pixels.
     pub marker_half_px: f32,
 
-    /// Whether the time scale is in default phase mode and may be recalculated on
-    /// resize/present-rate changes. The first manual zoom leaves this mode.
+    /// Whether a resize should preserve the opening window. Manual zoom leaves this mode.
     x_default_scale: bool,
     /// Whether zoom has not yet been fitted to the default window (done once using the
     /// actual chart-area width on the first frame).
@@ -440,9 +439,7 @@ pub struct ChartView {
     /// width is applied; frozen after the first prepared frame so a later zoom elsewhere
     /// cannot jump a chart already on screen.
     seed_window_ms: f32,
-    last_phase_area_w: f32,
-    last_phase_present_hz: f32,
-    phase_default_px_per_ms: f32,
+    last_area_w: f32,
     /// Time of the previous `update_y` (unix ms), used to normalize Y smoothing by real dt
     /// rather than per frame (otherwise auto-Y speed would depend on preparation frequency).
     last_update_ms: f64,
@@ -501,9 +498,7 @@ impl ChartView {
             x_default_scale: true,
             x_init_pending: true,
             seed_window_ms: DEFAULT_WINDOW_MS,
-            last_phase_area_w: f32::NAN,
-            last_phase_present_hz: f32::NAN,
-            phase_default_px_per_ms: 0.0,
+            last_area_w: f32::NAN,
             last_update_ms: 0.0,
             manual_persistent: false,
             last_interaction_ms: None,
@@ -511,36 +506,6 @@ impl ChartView {
             frame_request: None,
             center_snap_pending: false,
         }
-    }
-
-    /// Return a phase-clean default X scale whose visible window is never shorter than the target.
-    ///
-    /// Args:
-    ///     area_w: Plot width in logical pixels.
-    ///     present_hz: Current display refresh estimate.
-    ///     window_ms: Target visible time-window width in milliseconds.
-    ///
-    /// Returns:
-    ///     Pixels per millisecond, rounded outward to whole pixels per frame or frames per pixel.
-    fn phase_clean_default_px_per_ms(area_w: f32, present_hz: f32, window_ms: f32) -> f32 {
-        let area_w = area_w.max(1.0);
-        let window_ms = window_ms.max(SUPER_MIN_WINDOW_MS);
-        let dt_ms = 1000.0 / present_hz.max(1.0);
-        let s0 = area_w * dt_ms / window_ms;
-        let shift_px = if s0 >= 1.0 {
-            s0.floor().max(1.0)
-        } else {
-            let n = (1.0 / s0.max(1e-9)).ceil().max(1.0);
-            1.0 / n
-        };
-        let target_scale = area_w / window_ms;
-        let mut scale = (shift_px / dt_ms).max(1e-9).min(target_scale);
-        // Division can round the reconstructed f32 window a few milliseconds below the target.
-        // Move one positive finite scale ULP outward when that happens.
-        if area_w / scale < window_ms {
-            scale = f32::from_bits(scale.to_bits().saturating_sub(1));
-        }
-        scale
     }
 
     /// Seed this view's opening time window from the last zoomed width, if any.
@@ -558,43 +523,21 @@ impl ChartView {
         }
     }
 
-    /// Fits the opening time window to a phase-clean point: an integer number of px/frame or
-    /// 1 px every N frames. Recalculated only while the scale remains default/reset-to-live, on
-    /// the first frame, resize, or present change. The target width is the built-in six-hour
-    /// history default until [`Self::apply_opening_window`] replaces it.
-    /// `default_ppm` is the saved user X scale ([Shift+MMB] sync): a new chart starts
-    /// with it instead of either time-window default.
-    ///
-    /// Args:
-    ///     area_w: Plot width in logical pixels.
-    ///     present_hz: Current display refresh estimate.
-    ///     default_ppm: Optional saved X scale that overrides the built-in default on initialization.
-    ///
-    /// Returns:
-    ///     Nothing; the view is updated only while its default initialization is pending.
+    /// Fit the remembered window to the actual plot width. The camera already moves in
+    /// whole pixels, so the refresh rate must not change how much history a new chart shows.
+    /// A saved Shift+middle-click scale takes precedence and stays fixed through resizes.
     pub fn ensure_default_window(
         &mut self,
         area_w: f32,
-        present_hz: f32,
+        _present_hz: f32,
         default_ppm: Option<f32>,
     ) {
-        if area_w < 1.0 {
+        if area_w < 1.0
+            || (!self.x_init_pending && (!self.x_default_scale || area_w == self.last_area_w))
+        {
             return;
         }
-        let present_hz = present_hz.max(1.0);
-        let default_px_per_ms =
-            Self::phase_clean_default_px_per_ms(area_w, present_hz, self.seed_window_ms);
-        let area_delta = area_w - self.last_phase_area_w;
-        // Every shrink matters for the six-hour lower bound; sub-pixel growth can safely retain
-        // the previous scale because it only increases the visible history.
-        let area_changed = !(0.0..0.5).contains(&area_delta);
-        let present_changed = (present_hz - self.last_phase_present_hz).abs() >= 0.5;
-        let phase_changed = area_changed || present_changed;
-        if phase_changed || self.x_init_pending {
-            self.phase_default_px_per_ms = default_px_per_ms;
-            self.last_phase_area_w = area_w;
-            self.last_phase_present_hz = present_hz;
-        }
+        self.last_area_w = area_w;
         // Apply the saved user scale ONLY during initialization. It then behaves as a manual
         // scale and is not recalculated on resize.
         if self.x_init_pending {
@@ -605,17 +548,11 @@ impl ChartView {
                 return;
             }
         }
-        // Recalculate the visible scale only during initialization or when WIDTH changes
-        // (resize), NOT when present_hz alone changes. At startup, the detected rate converges
-        // from 60 to the actual value (120 Hz on ProMotion); recalculating px_per_ms at every
-        // convergence step made the time axis (crosses/lines) jitter because the own-pass camera
-        // (advance_camera) and sync used different scales on transitional frames. The jitter
-        // disappeared after the first zoom (x_default_scale=false). Integer camera rounding keeps
-        // the phase clean at 120 Hz, so the "60 Hz default" scale is visually acceptable.
-        if !self.x_init_pending && !(self.x_default_scale && area_changed) {
-            return;
+        self.px_per_ms = area_w / self.seed_window_ms;
+        // Guard the six-hour and thirty-second lower bounds against f32 division roundoff.
+        if area_w / self.px_per_ms < self.seed_window_ms {
+            self.px_per_ms = f32::from_bits(self.px_per_ms.to_bits().saturating_sub(1));
         }
-        self.px_per_ms = default_px_per_ms;
         self.x_default_scale = true;
         self.x_init_pending = false;
     }
@@ -1232,7 +1169,8 @@ impl ChartView {
         let effective_floor = floor.min(current_window).max(SUPER_MIN_WINDOW_MS);
         let hi = (area_w.max(1.0) / effective_floor).max(lo);
         self.px_per_ms = next.clamp(lo, hi);
-        self.x_default_scale = (self.px_per_ms - self.phase_default_px_per_ms).abs() <= 1e-9;
+        let default_ppm = area_w / self.seed_window_ms;
+        self.x_default_scale = (self.px_per_ms - default_ppm).abs() <= default_ppm * f32::EPSILON;
         // Unmodified wheel while already live: scale only. #670 dropped this for every
         // zoom, so one plain notch at mid-plot left the chart paused. Ctrl, Ctrl+Shift,
         // the super-zoom hotkeys, and a chart already in history keep the cursor anchor.

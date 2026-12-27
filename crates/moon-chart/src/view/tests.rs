@@ -6,7 +6,7 @@ use super::{ChartView, XZoom, initial_window_ms, should_return_to_live};
 ///
 /// Args:
 ///     width: Plot width in logical pixels.
-///     present_hz: Display refresh rate used for phase cleaning.
+///     present_hz: Display refresh rate, which must not alter the opening window.
 ///
 /// Returns:
 ///     Historical duration in milliseconds from the left edge through the live timestamp.
@@ -1255,7 +1255,7 @@ fn a_remembered_width_opens_a_new_chart_at_that_history() {
 /// band, where a later plain wheel cannot use the 30-second floor as its in-stop.
 #[test]
 fn a_super_zoom_memory_opens_at_the_plain_wheel_floor() {
-    const WIDTH: f32 = 1000.0;
+    const WIDTH: f32 = 1600.0;
     let mut view = ChartView::new(0.0);
     view.apply_opening_window(Some(3_000.0));
     view.ensure_default_window(WIDTH, 60.0, None);
@@ -1265,7 +1265,7 @@ fn a_super_zoom_memory_opens_at_the_plain_wheel_floor() {
         "super-zoom memory opened below the plain floor at {window_ms} ms"
     );
     assert!(
-        window_ms < 30_000.0 + 5_000.0,
+        window_ms < 30_001.0,
         "super-zoom memory overshot the plain floor toward the six-hour default ({window_ms} ms)"
     );
     view.zoom_x_at(2.0, WIDTH, WIDTH * 0.5, 0.0, XZoom::Ctrl);
