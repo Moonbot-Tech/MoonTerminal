@@ -203,6 +203,7 @@ Get-FileHash .\MoonTerminal.exe -Algorithm SHA256
 | [User guide](https://moonterminal.pro/) | The website: downloads, the interface reference, the FAQ and the version history in eight languages |
 | [Interface tour](https://moonbot-tech.github.io/MoonTerminal/) | Interactive tour: the main-window map, first connection, panels, hotkeys |
 | [Architecture](docs/ARCHITECTURE.md) | Crates, per-platform GPU rendering, and the live data path |
+| [MoonTerminal decision map](docs/DECISIONS.md) | How orders, charts and reports respond to the same trading action |
 | [Telegram chat reports](docs/TELEGRAM_REPORTS.md) | Pairing the bot, the report keyboard and views, notifications |
 | [FireTest](docs/FIRETEST.md) | The built-in `chart-smoke` live probe |
 | [macOS & Linux build](docs/MAC_LINUX_BUILD.md) | Metal validation and Linux setup |

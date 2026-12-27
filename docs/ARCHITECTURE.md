@@ -5,7 +5,7 @@ Last updated: 2026-12-27.
 This document describes the terminal's current public architecture and deliberately omits old
 experimental migration plans.
 
-For decisions that span several components, see [Which state should MoonTerminal use?](DECISIONS.md).
+For decisions that span several components, see [MoonTerminal decision map](DECISIONS.md).
 
 ## Crates
 
