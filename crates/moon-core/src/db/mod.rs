@@ -60,7 +60,7 @@ pub mod valuation;
 pub use moon_market_record::sqlite::wal;
 
 pub use core_names::{CoreNames, CoreNamesExt};
-pub use dates::{fmt_unix, fmt_unix_date, fmt_unix_secs, parse_ymd};
+pub use dates::{fmt_unix_secs, parse_ymd};
 pub use quote::{
     AverageOrderReturn, EntrySpend, OpenPositions, ProfitScope, ProfitUnit, QuoteBreakdown,
     QuoteCurrency, QuoteScope, QuoteSpend, QuoteTotal, QuoteTotalDisplay, QuoteVolume,

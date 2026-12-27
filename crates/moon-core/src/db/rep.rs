@@ -760,11 +760,8 @@ pub(super) fn apply_delete(conn: &Connection, core_uid: u64, rec_id: i64) -> rus
 /// Guarded on the `deleted` column existing in the schema cache, mirroring the read side's
 /// `has("deleted")`: moonproto broadcasts `RowsDeleted` without a schema gate and treats the
 /// field as possibly-absent, so a core whose report schema omits `deleted` is a clean no-op
-/// here instead of a "no such column" error per event. Ranges and singles run as separate
-/// statements, but the caller invokes this inside the writer's batch transaction (see the
-/// writer loop in `db::mod`), so the whole operation commits atomically with the rest of the
-/// batch. Each `UPDATE` shape is `prepare_cached` and reused across its loop, as in
-/// [`apply_upsert`].
+/// here instead of a "no such column" error per event. Both lists share a cached range update
+/// inside the writer's batch transaction. Each single is an inclusive range of one ID.
 pub(super) fn apply_set_deleted(
     conn: &Connection,
     st: &RepState,
@@ -789,24 +786,17 @@ pub(super) fn apply_set_deleted(
     // `deleted` is stored as 0/1, matching the `COALESCE(deleted, 0)` the read filters use.
     let flag = i64::from(change.deleted);
     let uid = core_uid as i64;
-    {
-        let mut stmt = conn.prepare_cached(&set_deleted_range_sql())?;
-        for range in change.ranges.iter() {
-            stmt.execute(rusqlite::params![
-                flag,
-                uid,
-                range.from_rec_id,
-                range.to_rec_id
-            ])?;
-        }
+    let mut stmt = conn.prepare_cached(&set_deleted_range_sql())?;
+    for range in change.ranges.iter() {
+        stmt.execute(rusqlite::params![
+            flag,
+            uid,
+            range.from_rec_id,
+            range.to_rec_id
+        ])?;
     }
-    {
-        let mut stmt = conn.prepare_cached(&format!(
-            "UPDATE {TABLE} SET deleted=?1 WHERE core_uid=?2 AND newrecid=?3"
-        ))?;
-        for &rec_id in change.singles.iter() {
-            stmt.execute(rusqlite::params![flag, uid, rec_id])?;
-        }
+    for &rec_id in change.singles.iter() {
+        stmt.execute(rusqlite::params![flag, uid, rec_id, rec_id])?;
     }
     Ok(())
 }

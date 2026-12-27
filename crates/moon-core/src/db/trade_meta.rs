@@ -40,33 +40,6 @@ use super::{ChartTradeRecord, ReadResult, read_sources_res};
 #[cfg(test)]
 mod tests;
 
-/// Bind one value and append the predicate that names it.
-///
-/// The value is BOUND FIRST and the placeholder numbered from the vector afterwards, so a
-/// placeholder cannot drift from the value it names when an absent column skips its check.
-///
-/// Args:
-///     checks: Predicate text being accumulated.
-///     params: Bound values, in placeholder order.
-///     column: Column being matched, on the alias `r`.
-///     value: Value it must equal.
-///     collate: Whether to match case-insensitively.
-///
-/// Returns:
-///     Nothing; both arguments are extended in place.
-fn push_check(
-    checks: &mut String,
-    params: &mut Vec<rusqlite::types::Value>,
-    column: &str,
-    value: rusqlite::types::Value,
-    collate: bool,
-) {
-    params.push(value);
-    let at = params.len();
-    let suffix = if collate { " COLLATE NOCASE" } else { "" };
-    checks.push_str(&format!(" AND r.{column} = ?{at}{suffix}"));
-}
-
 /// Read the detect line and exit reason of one exact trade.
 ///
 /// Takes the RECORD rather than its id: see the module docs for why an id alone cannot address a
@@ -117,45 +90,43 @@ pub fn query_trade_meta(
         };
         // The trade's own facts, ANDed onto the identity so a colliding number cannot answer.
         // Unconditional: the gate above already refused any source that cannot state all three.
-        let mut checks = String::new();
-        let mut params: Vec<rusqlite::types::Value> = vec![
-            rusqlite::types::Value::Integer(record.core_uid as i64),
-            rusqlite::types::Value::Integer(record.record_id),
-        ];
-        // Case-insensitively for the coin, the way every other coin predicate in this layer
-        // matches: the cores disagree on the spelling of their own tokens.
-        let coin = rusqlite::types::Value::Text(record.coin.clone());
-        push_check(&mut checks, &mut params, "coin", coin, true);
-        let buy = rusqlite::types::Value::Integer(record.buy_date);
-        push_check(&mut checks, &mut params, "buydate", buy, false);
-        let close = rusqlite::types::Value::Integer(record.close_date);
-        push_check(&mut checks, &mut params, "closedate", close, false);
         let sql = format!(
-            "SELECT {}, {} FROM {} r WHERE r.core_uid = ?1 AND {} = ?2{checks} LIMIT 1",
+            "SELECT {}, {} FROM {} r WHERE r.core_uid = ?1 AND {} = ?2 \
+             AND r.coin = ?3 COLLATE NOCASE AND r.buydate = ?4 AND r.closedate = ?5 LIMIT 1",
             column("comment"),
             column("sellreason"),
             source.table,
             record_identity_expr(&source),
         );
         let answer = conn
-            .query_row(&sql, rusqlite::params_from_iter(params), |row| {
-                // Decoded through `Value` and the REPORT LAYER's own converters — the same two the
-                // record beside this metadata is read with, so a value that reached one reader
-                // reaches the other identically. The replica is written by an UNTYPED upsert
-                // (`rep::apply_upsert` stores whatever the core sent), so a column can hold a
-                // storage class its declared type does not suggest; a typed `get` on one of them
-                // fails the WHOLE row, taking the perfectly readable field down with it.
-                Ok(TradeMeta {
-                    detect: detect_text(
-                        &report_value_text(&row.get::<_, rusqlite::types::Value>(0)?)
-                            .unwrap_or_default(),
-                    ),
-                    sell_reason: report_value_text(&row.get::<_, rusqlite::types::Value>(1)?)
-                        .unwrap_or_default()
-                        .trim()
-                        .to_string(),
-                })
-            })
+            .query_row(
+                &sql,
+                rusqlite::params![
+                    record.core_uid as i64,
+                    record.record_id,
+                    record.coin,
+                    record.buy_date,
+                    record.close_date
+                ],
+                |row| {
+                    // Decoded through `Value` and the REPORT LAYER's own converters — the same two the
+                    // record beside this metadata is read with, so a value that reached one reader
+                    // reaches the other identically. The replica is written by an UNTYPED upsert
+                    // (`rep::apply_upsert` stores whatever the core sent), so a column can hold a
+                    // storage class its declared type does not suggest; a typed `get` on one of them
+                    // fails the WHOLE row, taking the perfectly readable field down with it.
+                    Ok(TradeMeta {
+                        detect: detect_text(
+                            &report_value_text(&row.get::<_, rusqlite::types::Value>(0)?)
+                                .unwrap_or_default(),
+                        ),
+                        sell_reason: report_value_text(&row.get::<_, rusqlite::types::Value>(1)?)
+                            .unwrap_or_default()
+                            .trim()
+                            .to_string(),
+                    })
+                },
+            )
             .map(Some)
             .or_else(|error| match error {
                 // A row this source does not hold is not a failure: the trade lives in the other

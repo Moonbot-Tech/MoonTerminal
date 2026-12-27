@@ -2,31 +2,6 @@
 //  Date and time without external crates (cross-platform)
 // ============================================================================
 
-/// Convert Unix seconds to `YYYY-MM-DD HH:MM` in UTC; return empty for values <= 0.
-pub fn fmt_unix(secs: i64) -> String {
-    if secs <= 0 {
-        return String::new();
-    }
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let (h, mi) = (rem / 3600, (rem % 3600) / 60);
-    let (y, m, d) = crate::util::time::civil_from_days(days);
-    format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}")
-}
-
-/// unix-seconds → "YYYY-MM-DD" in UTC. EMPTY for <= 0 — callers rendering a date column
-/// must turn that into their own "not known" marker rather than a blank cell.
-///
-/// A function of its own rather than a substring of [`fmt_unix`]: the time is part of that
-/// one's contract, and a column slicing it off would drift silently on any format change.
-pub fn fmt_unix_date(secs: i64) -> String {
-    if secs <= 0 {
-        return String::new();
-    }
-    let (y, m, d) = crate::util::time::civil_from_days(secs.div_euclid(86_400));
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
 /// Convert Unix seconds to `YYYY-MM-DD HH:MM:SS` in UTC for the command log.
 pub fn fmt_unix_secs(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
