@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::controls::{CoinMenuCtx, CoinMenuOrigin};
-use moon_core::feed::order_math::{self, MONEY_DECIMALS};
+use moon_core::feed::order_math::MONEY_DECIMALS;
 use moon_core::feed::{OrderRow, OrderStopKind};
 use moon_core::session::CoreId;
 use moon_core::util::fmt;
@@ -312,9 +312,9 @@ fn cell_for(
             }
         }
         OrdCol::Fill => MoonDataCell::text(format!("{:.0}%", r.fill_pct)).tone(MoonTone::Muted),
-        OrdCol::Pnl => pnl_cell(r),
-        OrdCol::PnlPct => pnl_pct_cell(r),
-        OrdCol::PnlTp => pnl_tp_cell(r),
+        OrdCol::Pnl => pnl_cell(e),
+        OrdCol::PnlPct => pnl_pct_cell(e),
+        OrdCol::PnlTp => pnl_tp_cell(e),
         OrdCol::Strat => strat_cell(e, view, p),
         OrdCol::StratName => strat_name_cell(e, view, p),
     }
@@ -347,8 +347,8 @@ pub(super) fn side_label(r: &OrderRow) -> (String, MoonTone) {
 }
 
 /// Build the PNL TP cell as a signed colored delta, or a dash without a position or target.
-fn pnl_tp_cell(r: &OrderRow) -> MoonDataCell {
-    match order_math::order_pnl_at_tp(r).and_then(|v| fmt::signed_fixed(v, MONEY_DECIMALS)) {
+fn pnl_tp_cell(e: &OrderEntry) -> MoonDataCell {
+    match e.pnl_tp.and_then(|v| fmt::signed_fixed(v, MONEY_DECIMALS)) {
         Some((text, sign)) => MoonDataCell::text(text)
             .tone(design::delta_tone(sign))
             .weight(500.0),
@@ -357,10 +357,10 @@ fn pnl_tp_cell(r: &OrderRow) -> MoonDataCell {
 }
 
 /// Build the PnL cell as a signed green or red delta, or a dash without a position.
-fn pnl_cell(r: &OrderRow) -> MoonDataCell {
+fn pnl_cell(e: &OrderEntry) -> MoonDataCell {
     // Fixed decimals without `$`; this is a currency amount in a right-aligned column, not an
     // adaptive price — `fmt::signed_amount` would trim `12.00` to `12` and break the alignment.
-    match order_math::order_pnl(r).and_then(|v| fmt::signed_fixed(v, MONEY_DECIMALS)) {
+    match e.pnl.and_then(|v| fmt::signed_fixed(v, MONEY_DECIMALS)) {
         Some((text, sign)) => MoonDataCell::text(text)
             .tone(design::delta_tone(sign))
             .weight(500.0),
@@ -369,8 +369,8 @@ fn pnl_cell(r: &OrderRow) -> MoonDataCell {
 }
 
 /// Build the PnL-percent cell as a signed green or red value with two decimals, or a dash.
-fn pnl_pct_cell(r: &OrderRow) -> MoonDataCell {
-    match order_math::order_pnl_pct(r).and_then(|v| fmt::signed_pct(v, MONEY_DECIMALS)) {
+fn pnl_pct_cell(e: &OrderEntry) -> MoonDataCell {
+    match e.pnl_pct.and_then(|v| fmt::signed_pct(v, MONEY_DECIMALS)) {
         Some((text, sign)) => MoonDataCell::text(text)
             .tone(design::delta_tone(sign))
             .weight(500.0),
