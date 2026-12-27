@@ -78,7 +78,6 @@ fn window_retention_edge(row: &DealRow, now_ms: i64) -> Option<i64> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::analytics::tuner) struct Population {
     pub fit: usize,
-    pub covered: usize,
     pub replayable: usize,
     pub readiness: super::readiness::Readiness,
 }
@@ -144,7 +143,6 @@ pub(in crate::analytics::tuner) fn population_at(
                 valid_until_ms = valid_until_ms.min(edge);
             }
         }
-        value.covered = data.covered();
         value.readiness = data.readiness(now_ms, admission.min_s);
     }
     *cache = Some(PopulationCache {

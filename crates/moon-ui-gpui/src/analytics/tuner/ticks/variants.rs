@@ -683,8 +683,8 @@ impl AnalyticsView {
         log::info!(
             target: moon_core::diagnostics::TICKS_AXIS_TARGET,
             "[x] ticks search: refused, {key}, shares entry {:?} exit {:?}",
-            self.ticks[axis].data.data().map(|d| d.entry_share),
-            self.ticks[axis].data.data().map(|d| d.exit_share)
+            self.ticks[axis].data.data().map(|d| d.share_of(ParamGroup::Entry)),
+            self.ticks[axis].data.data().map(|d| d.share_of(ParamGroup::Exit))
         );
         self.ticks[axis].refuse_search(t!(axis.words(key)).to_string());
         cx.notify();
