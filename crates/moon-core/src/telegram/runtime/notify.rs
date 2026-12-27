@@ -424,11 +424,11 @@ pub fn push_edit(
     cores: Option<Vec<u64>>,
     now_utc: i64,
 ) -> bool {
-    // Validate before removing the previous edit: refusal must preserve its pending message.
-    if utf16_len(&html) <= TELEGRAM_MESSAGE_UTF16_LIMIT {
+    let pushed = push_row(file, chat, html, cores, None, now_utc);
+    if pushed {
+        // The new row has no edit id yet. Only earlier edits of this message match.
         file.outbox.supersede_edit(chat, message);
     }
-    let pushed = push_row(file, chat, html, cores, None, now_utc);
     if let Some(row) = file.outbox.last_mut().filter(|_| pushed) {
         row.edit = Some(message);
     }
@@ -521,19 +521,15 @@ fn push_row(
     auto: Option<AutoRow>,
     now_utc: i64,
 ) -> bool {
-    let checked = match auto {
-        Some(_) => Ok(html),
-        None => accept_notification_html(html),
-    };
-    let html = match checked {
-        Ok(html) => html,
-        Err(len) => {
+    if auto.is_none() {
+        let len = utf16_len(&html);
+        if len > TELEGRAM_MESSAGE_UTF16_LIMIT {
             log::error!(
                 "telegram notification for chat {chat} refused: {len} utf-16 units exceeds {TELEGRAM_MESSAGE_UTF16_LIMIT}"
             );
             return false;
         }
-    };
+    }
     let id = file.next_id;
     file.next_id = file.next_id.saturating_add(1);
     file.outbox.push(Pending {
@@ -688,25 +684,6 @@ fn ack_with(
         guard.drop_chart(&photo);
     }
     Ok(previous)
-}
-
-/// Accept `html` when it fits the Bot API text limit.
-///
-/// Args:
-///     html: Body about to be stored.
-///
-/// Returns:
-///     The same body when its UTF-16 length is at most [`TELEGRAM_MESSAGE_UTF16_LIMIT`].
-///
-/// Errors:
-///     The UTF-16 length, when the body is longer. The body is not shortened.
-fn accept_notification_html(html: String) -> Result<String, usize> {
-    let len = utf16_len(&html);
-    if len <= TELEGRAM_MESSAGE_UTF16_LIMIT {
-        Ok(html)
-    } else {
-        Err(len)
-    }
 }
 
 /// What the loaded row is allowed to do on this pass.
