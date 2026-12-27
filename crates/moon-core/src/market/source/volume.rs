@@ -1011,11 +1011,11 @@ fn rolling_totals(
     market: &str,
     span_ms: i64,
 ) -> Option<moonproto::state::TradeVolumeTotals> {
-    let rolling = snapshot.market_history_rolling_volumes_now(market)?;
+    let rolling = || snapshot.market_history_rolling_volumes_now(market);
     match span_ms {
-        60_000 => Some(rolling.one_minute),
-        180_000 => Some(rolling.three_minutes),
-        300_000 => Some(rolling.five_minutes),
+        60_000 => Some(rolling()?.one_minute),
+        180_000 => Some(rolling()?.three_minutes),
+        300_000 => Some(rolling()?.five_minutes),
         _ => None,
     }
 }

@@ -16,6 +16,15 @@ use super::{
 };
 use crate::market::candles::ChartCandle;
 
+fn last_row<T: moonproto::state::SeqRingRow>(
+    reader: moonproto::state::SeqRingReader<T>,
+) -> Option<T> {
+    reader.with_last(1, |view| {
+        let (head, tail) = view.as_slices();
+        tail.last().or_else(|| head.last()).copied()
+    })
+}
+
 impl super::MarketDataSourceInner {
     /// Keep execution rules on the chart core's catalog provider, independent of tape overrides.
     fn order_rule_provider(&self, core: CoreId) -> Option<CoreId> {
@@ -311,24 +320,19 @@ impl MarketDataSource {
         // outright on a market whose `p_last` the snapshot holds — with the fallback below sitting
         // unreachable underneath. Every caller wants the last price, not the store it came from.
         if let Some(readers) = snapshot.market_history_readers(market) {
-            let mut trades = Vec::new();
-            if let Some(reader) = readers.futures_trades.or(readers.spot_trades) {
-                reader.copy_last(1, &mut trades);
-                if let Some(row) = trades.last() {
-                    if row.price.is_finite() && row.price > 0.0 {
-                        return Ok(row.price);
-                    }
+            if let Some(row) = readers
+                .futures_trades
+                .or(readers.spot_trades)
+                .and_then(last_row)
+            {
+                if row.price.is_finite() && row.price > 0.0 {
+                    return Ok(row.price);
                 }
             }
-
-            let mut last_prices = Vec::new();
-            if let Some(reader) = readers.last_prices {
-                reader.copy_last(1, &mut last_prices);
-                if let Some(row) = last_prices.last() {
-                    let price = row.price();
-                    if price.is_finite() && price > 0.0 {
-                        return Ok(price);
-                    }
+            if let Some(row) = readers.last_prices.and_then(last_row) {
+                let price = row.price();
+                if price.is_finite() && price > 0.0 {
+                    return Ok(price);
                 }
             }
         }
@@ -382,9 +386,7 @@ impl MarketDataSource {
         let snapshot = client.snapshot_versioned()?;
         let readers = snapshot.market_history_readers(market)?;
         let reader = readers.futures_trades.or(readers.spot_trades)?;
-        let mut trades = Vec::new();
-        reader.copy_last(1, &mut trades);
-        trades.last().map(|row| row.unix_millis())
+        Some(last_row(reader)?.unix_millis())
     }
 
     /// Return the USD rate for `currency`.
