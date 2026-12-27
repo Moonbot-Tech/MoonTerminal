@@ -93,11 +93,11 @@ pub(crate) fn cached<K: Eq + Hash>(
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     };
-    if let Some(hit) = lock().hits.get(&key) {
-        return Some(hit.clone());
-    }
     {
         let mut entries = lock();
+        if let Some(hit) = entries.hits.get(&key) {
+            return Some(hit.clone());
+        }
         if let Some(position) = entries.misses.iter().position(|miss| *miss == key) {
             let recent = entries.misses.remove(position).unwrap();
             entries.misses.push_back(recent);
@@ -177,6 +177,14 @@ pub(crate) fn rasterize_svg(bytes: &[u8], px: u32) -> Result<Vec<u8>, String> {
         bgra.extend_from_slice(&[color.blue(), color.green(), color.red(), color.alpha()]);
     }
     Ok(bgra)
+}
+
+/// Only a failed read falls back to the embedded bytes. A corrupt override stays unreadable.
+fn load_png(dir: PathBuf, file: &str, embedded: &include_dir::Dir<'_>) -> Option<Arc<RenderImage>> {
+    match std::fs::read(dir.join(file)) {
+        Ok(bytes) => render_image_from_png(&bytes),
+        Err(_) => render_image_from_png(embedded.get_file(file)?.contents()),
+    }
 }
 
 /// Decode a PNG into the layout [`render_image_bgra`] expects.

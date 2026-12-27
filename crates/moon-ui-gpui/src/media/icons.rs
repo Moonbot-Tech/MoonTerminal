@@ -15,6 +15,11 @@ use include_dir::{Dir, include_dir};
 /// Embedded group-icon set containing all PNG files under `assets/icons`, approximately 64 KB.
 static EMBEDDED: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/../../assets/icons");
 
+/// Native windows and the tray always use the embedded icon, even with a picker override.
+pub(crate) fn group_icon_png(id: u32) -> Option<&'static [u8]> {
+    Some(EMBEDDED.get_file(format!("{id}.png"))?.contents())
+}
+
 /// Locate the `assets/icons` override directory through the shared asset resolver.
 fn icons_dir() -> PathBuf {
     super::asset_dir("icons")
@@ -30,11 +35,7 @@ fn id_from_png_name(name: &str) -> Option<u32> {
 /// returns `None`.
 fn load_render_image(id: u32) -> Option<Arc<RenderImage>> {
     let file = format!("{id}.png");
-    let bytes: Vec<u8> = match std::fs::read(icons_dir().join(&file)) {
-        Ok(b) => b,
-        Err(_) => EMBEDDED.get_file(&file)?.contents().to_vec(),
-    };
-    super::render_image_from_png(&bytes)
+    super::load_png(icons_dir(), &file, &EMBEDDED)
 }
 
 /// Per-settings-window group-icon catalog and lazy cache keyed by numeric ID.

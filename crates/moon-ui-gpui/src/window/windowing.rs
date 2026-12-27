@@ -2,8 +2,7 @@
 //! (trading, tool, independent Profit Monitor, detached panel, detached chart, trade window,
 //! login, and debug), display selection from saved geometry or the owner window, theme-aware
 //! clear colors, Windows DWM frame configuration, and HWND/geometry helpers. It also provides
-//! Windows AppUserModelIDs and group icons embedded in the executable by `build.rs` through
-//! `embed_group_icons`.
+//! Windows AppUserModelIDs and group icons from the embedded picker assets.
 
 use std::sync::{
     Arc,
@@ -38,26 +37,6 @@ pub(crate) fn close_all(handles: Vec<WindowHandle<moon_ui::Root>>, cx: &mut App)
     for h in handles {
         let _ = h.update(cx, |_, window, _| window.remove_window());
     }
-}
-
-/// Group icons from `assets/icons/<id>.png`, embedded in the executable by the build script's
-/// `embed_group_icons` step. Each index is a `GroupConfig.icon` ID, so icons require no runtime
-/// filesystem path in either development or deployed builds.
-mod group_icons {
-    include!(concat!(env!("OUT_DIR"), "/group_icons.rs"));
-}
-
-/// Return the embedded PNG bytes for a group icon ID.
-///
-/// # Arguments
-///
-/// * `id` - `GroupConfig.icon` ID used as the embedded icon-table index.
-///
-/// # Returns
-///
-/// The static PNG bytes, or `None` when the ID is absent or has no embedded icon.
-pub(crate) fn group_icon_png(id: u32) -> Option<&'static [u8]> {
-    group_icons::GROUP_ICONS.get(id as usize).copied().flatten()
 }
 
 /// Build the platform app ID for a group window.
@@ -97,7 +76,7 @@ pub(crate) fn group_app_id(group: &str) -> String {
 ///
 /// The decoded RGBA image, or `None` when the ID is absent or decoding fails.
 pub(crate) fn app_icon(icon_id: u32) -> Option<Arc<image::RgbaImage>> {
-    let png = group_icon_png(icon_id)?;
+    let png = crate::media::icons::group_icon_png(icon_id)?;
     image::load_from_memory(png)
         .ok()
         .map(|img| Arc::new(img.to_rgba8()))
@@ -1275,7 +1254,7 @@ pub(crate) fn set_group_window_icon(window: &Window, icon_id: u32) {
         CreateIconFromResourceEx, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, SendMessageW, WM_SETICON,
     };
 
-    let Some(png) = group_icon_png(icon_id) else {
+    let Some(png) = crate::media::icons::group_icon_png(icon_id) else {
         return;
     };
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
