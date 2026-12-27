@@ -121,30 +121,6 @@ impl ChartPanel {
         }
     }
 
-    /// The candle settings this panel actually draws with right now.
-    ///
-    /// `candle_view` is an OVERRIDE: `None` means "follow the global default for my kind of tab".
-    /// A caller that wants to change ONE field of the effective settings has to start from the
-    /// resolved value, or it silently discards every other choice the user made.
-    ///
-    /// The one other place that performs this resolution — the shot caption's `tf_min` — is left
-    /// inline on purpose: it already holds `backend` borrowed for the surrounding literal, so
-    /// calling this would re-borrow it through `cx`.
-    ///
-    /// Args:
-    ///     cx: Application context used to read the global defaults.
-    ///
-    /// Returns:
-    ///     The override when this panel has one, otherwise the global default for its kind.
-    pub fn effective_candle_view(&self, cx: &App) -> moon_core::market::CandleViewCfg {
-        self.candle_view.unwrap_or_else(|| {
-            self.backend
-                .read(cx)
-                .layout
-                .candle_view_for(self.default_kind)
-        })
-    }
-
     /// Sets this window/tab's candle and trade display settings. `None` uses the global default;
     /// rendering applies the effective value through the engine's `set_candle_view`.
     pub fn set_candle_view(

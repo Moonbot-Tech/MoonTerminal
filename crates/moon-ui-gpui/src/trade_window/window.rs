@@ -287,49 +287,19 @@ fn new_view(
         // told later.
         ChartPanel::new_historical(panel_backend, Some((core, panel_market)), epoch, theme, pcx)
     });
-    // THE ONE-MINUTE PIN, and it must be in place BEFORE the first fetch answers.
-    //
-    // The replay is always fetched at one minute, but the rows are DRAWN at whatever timeframe
-    // the panel asks for, and a fresh panel asks for the global `layout.candle_view` — five
-    // minutes by default, or whatever the user's main chart is on. The read then resamples the
-    // minute rows into that coarser bucket
-    // (`moon-core/src/market/trade_replay/mod.rs`: the caller's `tf_ms` wins, and a wider one
-    // resamples), while the caption underneath claims minutes. That is the whole of the user's
-    // "I need one-minute candles, not five-minute candles."
-    //
-    // Only `tf_min` is forced. Starting from the EFFECTIVE settings rather than
-    // `CandleViewCfg::default()` keeps the user's candle mode, outline width, in-zone colours
-    // and MoonShot corridor exactly as they are on their own charts.
-    // Captured immediately BEFORE the candle-stage force below, so `TradeWindowView::apply`
-    // can hand it back to `restore_candle_mode` once a tick outcome lands and that force's
-    // reason is gone. A window that never gets past the candle stage never reaches the
-    // restore path either, and keeps the forced mode for its whole life by construction —
-    // which is exactly right, since a candle replay genuinely has no ticks to fall back to.
-    let mut user_candle_mode = 0;
-    // What the pin was taken from: with no override yet, the effective view IS the
-    // trade-window kind's stored set, and `follow_candle_default` re-pins when it moves.
-    let mut candles_followed = moon_core::market::CandleViewCfg::default();
-    // The graphics, pinned before the first frame so the crosses never flash at the kind's own
-    // size: the trade-window set with the main chart's cross size (#1261).
-    let mut graphics_followed = moon_core::config::ChartGraphicsCfg::default();
+    // Start from the saved set. Pin minutes for a one-minute replay and keep candles
+    // visible until a series with actual ticks lets the user's Off choice stand.
+    let candles_followed = owner
+        .read(vcx)
+        .layout
+        .candle_view_for(moon_core::config::ChartTabKind::Trade);
+    let graphics_followed = super::settings::drawn_graphics_now(owner.read(vcx), core);
     panel.update(vcx, |panel, pcx| {
-        graphics_followed = super::settings::drawn_graphics_now(owner.read(pcx), core);
         panel.set_chart_graphics(Some(graphics_followed), pcx);
-        let user = panel.effective_candle_view(pcx);
-        user_candle_mode = user.mode;
-        candles_followed = user;
-        // THE INITIAL CANDLE-MODE FORCE, and the timeframe pin with it — both in
-        // `settings::pinned_candle_view`, the one rule this window, its popup and its reset
-        // draw candles through. The mode force holds until a tick outcome arrives: a fresh
-        // request yields candles before its optional tick upgrade, while a settled tick-cache
-        // hit can yield ticks as its FIRST outcome. Candle mode Off is a pure TICK chart, and
-        // a candle replay has no ticks. Inherited unchanged it would draw an empty pane under
-        // a caption naming candles — the same dishonesty the timeframe pin exists to remove,
-        // one step further along. A user who turned candles off on their live chart still
-        // asked to SEE this trade, so the window falls back to the shipped drawing mode rather
-        // than to nothing, until `apply` restores the real choice once a tick series is on
-        // offer.
-        panel.set_candle_view(Some(super::settings::pinned_candle_view(user, false)), pcx);
+        panel.set_candle_view(
+            Some(super::settings::pinned_candle_view(candles_followed, false)),
+            pcx,
+        );
         // Frame the trade NOW, before the REST fetch answers. The pane used to stay live until
         // `publish`, so a window opened with toolbar Live on sat on `now` for the whole load
         // and the closed trade was off the left edge. The 1-minute pin above is the bar width
@@ -413,7 +383,6 @@ fn new_view(
         stamps,
         state: TradeWindowState::Loading,
         framed_this_sequence: false,
-        user_candle_mode,
         meta,
         strategy_pending: !named,
         // Nothing searched yet; the first notification does the walk.

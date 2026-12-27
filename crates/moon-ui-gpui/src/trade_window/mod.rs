@@ -323,8 +323,6 @@ pub(super) struct Fold {
     /// empty message; once it is [`TradeWindowState::Ready`], only a tick upgrade or a terminal
     /// answer that resolves its provisional `Pending` caption is let through.
     pub accept: bool,
-    /// Whether the user's own candle mode should be restored before this outcome is drawn.
-    pub restore_candle_mode: bool,
     /// Whether the trade's arrows and viewport should be (re)framed for this outcome.
     pub frame: bool,
 }
@@ -372,11 +370,6 @@ pub(super) fn fold_outcome(
     };
     Fold {
         accept,
-        // Keyed on the outcome's SOURCE, never on its position in the sequence: protocol item 2's
-        // reopen case delivers a settled `Ticks` series as the FIRST outcome, and a position-keyed
-        // rule would leave a reopened window stuck in the candle stage's forced mode.
-        restore_candle_mode: accept
-            && matches!(outcome, TradeReplayOutcome::Ready(series) if series.source.is_ticks()),
         // The upgrade re-uses the picture already framed rather than re-framing it, so a user who
         // panned while the ticks loaded is not yanked back to the trade.
         frame: accept && !published_this_sequence,
@@ -475,11 +468,6 @@ pub(crate) struct TradeWindowView {
     /// tick upgrade landing on top of it does not yank back a user who panned while it loaded.
     /// Reset to `false` every [`Self::fetch`], set once `fold_outcome`'s `frame` fires.
     framed_this_sequence: bool,
-    /// The mode the user's own chart is actually on, captured in `window.rs` before the candle
-    /// stage's `CANDLE_MODE_OFF` force is applied. A tick outcome restores it — see
-    /// [`Self::restore_candle_mode`] — because a tick series has no reason to hide behind that
-    /// force: it draws points, not candles.
-    user_candle_mode: u8,
     /// Monotonic dispatch counter, so a Retry supersedes an in-flight fetch instead of racing it.
     sequence: u64,
     /// What the replica said this trade carried — detect line and exit reason — kept so the
@@ -1187,9 +1175,6 @@ impl TradeWindowView {
                 let ends =
                     focus.is_split() && series.covered.is_split() && series.covered.covers(&focus);
                 let brand = series.venue.map(|venue| venue.brand);
-                if fold.restore_candle_mode {
-                    self.restore_candle_mode(cx);
-                }
                 self.publish(series, fold.frame, cx);
                 if fold.frame {
                     self.framed_this_sequence = true;
@@ -1216,22 +1201,6 @@ impl TradeWindowView {
         };
         self.note_chart_gap(gap, cx);
         cx.notify();
-    }
-
-    /// Restore the user's own candle mode once a tick series is about to be drawn.
-    ///
-    /// `window.rs` forces candles on while no tick series has arrived because a candle replay has
-    /// no ticks; a tick series does, so that force's reason is gone and the user's real choice —
-    /// including Off, a pure tick chart — comes back.
-    ///
-    /// Args:
-    ///     cx: View context.
-    fn restore_candle_mode(&mut self, cx: &mut Context<Self>) {
-        // Through the one rule the constructor and the popup use, with ticks declared on screen:
-        // the caller is about to publish a tick series, so Off is honoured.
-        let view = settings::pinned_candle_view(self.candle_cfg(cx), true);
-        self.panel
-            .update(cx, |panel, pcx| panel.set_candle_view(Some(view), pcx));
     }
 
     /// The price scale this window's chart is set to, for its own control to state.
@@ -1300,7 +1269,10 @@ impl TradeWindowView {
         // (`chartdx/trade_history_sync.rs`) already applies the axis inside
         // `append_trade_history_geometry`.
         let history = first_publish.then(|| self.chart_history(cx));
+        // The previous series may have allowed candles to be off. Use the incoming source.
+        let view = settings::pinned_candle_view(self.candles_followed, series.source.is_ticks());
         self.panel.update(cx, |panel, pcx| {
+            panel.set_candle_view(Some(view), pcx);
             panel.attach_trade_replay(Some(std::rc::Rc::new(series)), pcx);
             let Some(history) = history else {
                 return;

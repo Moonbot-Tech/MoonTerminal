@@ -8,7 +8,7 @@ use moon_core::market::candles::{
 };
 
 use super::{
-    PINNED_TF_MIN, TRADE_WINDOW_MODES, candles_for_default, drawn_graphics, graphics_for_default,
+    PINNED_TF_MIN, TRADE_WINDOW_MODES, drawn_graphics, edit_candles, edit_graphics,
     main_chart_marker_scale, pinned_candle_view, trade_window_mode_segment,
 };
 
@@ -125,8 +125,13 @@ fn only_the_cross_size_is_borrowed_and_never_stored() {
     let drawn = drawn_graphics(stored, 2.0);
     assert_eq!(drawn.marker_scale, 2.0);
     assert!(!drawn.last_price_line, "the kind's own flag stays");
-    let written = graphics_for_default(drawn, stored.marker_scale);
-    assert_eq!(written, moon_chart::normalize_chart_graphics(stored));
+    let mut layout = moon_core::config::layout::WindowLayout::default();
+    let kind = moon_core::config::ChartTabKind::Trade;
+    layout.store_chart_graphics(kind, stored);
+    assert!(edit_graphics(&mut layout, |cfg| cfg.last_price_line = true));
+    let written = layout.chart_graphics_for(kind);
+    assert!(written.last_price_line);
+    assert_eq!(written.marker_scale, stored.marker_scale);
 }
 
 /// A trade-window edit must survive restart without changing Main or resetting the other flag.
@@ -253,12 +258,14 @@ fn fresh_trade_window_keeps_max_candle_zones() {
             (cfg.trade_candles, cfg.hide_candles),
             (CANDLE_ZONE_MAX, CANDLE_ZONE_MAX)
         );
-        let stored = candles_for_default(cfg, 5);
-        assert_eq!(
-            (stored.trade_candles, stored.hide_candles),
-            (CANDLE_ZONE_MAX, CANDLE_ZONE_MAX)
-        );
     }
+    let mut layout = moon_core::config::layout::WindowLayout::default();
+    edit_candles(&mut layout, |c| c.outline_px = 2.0);
+    let stored = layout.candle_view_for(moon_core::config::ChartTabKind::Trade);
+    assert_eq!(
+        (stored.trade_candles, stored.hide_candles),
+        (CANDLE_ZONE_MAX, CANDLE_ZONE_MAX)
+    );
 }
 
 fn user(mode: u8, tf_min: u32) -> CandleViewCfg {
@@ -335,21 +342,14 @@ fn the_pin_leaves_the_rest_of_the_choice_alone() {
 /// setting is.
 #[test]
 fn the_stored_default_keeps_the_kinds_own_timeframe() {
-    let shown = user(CANDLE_MODE_OFF, PINNED_TF_MIN);
-    let stored = candles_for_default(shown, 5);
-    assert_eq!(stored.tf_min, 5);
-    assert_eq!(
-        stored.mode, CANDLE_MODE_OFF,
-        "the user's choice, not the forced one"
-    );
-    assert_eq!(
-        CandleViewCfg {
-            tf_min: PINNED_TF_MIN,
-            ..stored
-        },
-        shown,
-        "nothing but the timeframe differs"
-    );
+    let mut layout = moon_core::config::layout::WindowLayout::default();
+    let kind = moon_core::config::ChartTabKind::Trade;
+    let mut expected = user(CANDLE_MODE_OFF, 5);
+    expected.hide_candles = 17;
+    layout.store_candle_view(kind, expected);
+    assert!(edit_candles(&mut layout, |cfg| cfg.outline_px = 1.0));
+    expected.outline_px = 1.0;
+    assert_eq!(layout.candle_view_for(kind), expected);
 }
 
 /// The popup offers Off, Filled and Outline — and not "In zone", whose zone the frozen replay
