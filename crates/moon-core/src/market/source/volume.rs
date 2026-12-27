@@ -521,9 +521,20 @@ impl MarketDataSource {
             (VolumeSpan::Trades(_), VolumeAt::Around(_)) => return None,
             (VolumeSpan::Millis(ms), at) => {
                 let (from, to) = at.bounds(span, now)?;
+                // A ruler can cut through both ends of a five-second bucket.
+                let short = matches!(at, VolumeAt::Around(_)) && ms < 60_000;
+                if let Some(out) = trades.as_ref().filter(|_| short).and_then(|reader| {
+                    reader.with_last(usize::MAX, |view| {
+                        short_volume(view.as_slices(), from, to, now)
+                    })
+                }) {
+                    self.volume_store(provider, market, span, at, now, out);
+                    return Some(out);
+                }
                 // The protocol's own buckets answer 1, 3 and 5 minutes for free — but only at the
                 // LIVE EDGE, which is the only period they maintain.
-                match rolling_totals(&snapshot, market, ms).filter(|_| at == VolumeAt::Now) {
+                let totals = rolling_totals(&snapshot, market, ms);
+                let mut out = match totals.filter(|_| at == VolumeAt::Now) {
                     Some(totals) => VolumeSpanReadout {
                         buy_quote: totals.buy_value,
                         sell_quote: totals.sell_value,
@@ -560,7 +571,10 @@ impl MarketDataSource {
                         at,
                         now,
                     )?,
-                }
+                };
+                // Both the track and the older mini-candles can include adjacent trades.
+                out.complete &= !short;
+                out
             }
         };
         self.volume_store(provider, market, span, at, now, readout);
@@ -897,6 +911,32 @@ pub(in crate::market) fn copy_window<T>(
             return;
         }
     }
+}
+
+/// Backfilled prints can arrive behind later trades. Check both ends of the
+/// ruler on every row, in the same ring read that establishes coverage.
+fn short_volume(
+    (head, tail): (&[TradeHistoryRow], &[TradeHistoryRow]),
+    from: i64,
+    to: i64,
+    now: i64,
+) -> Option<VolumeSpanReadout> {
+    // One late print from before the start does not restore an evicted prefix.
+    if head.first().or_else(|| tail.first())?.time.unix_millis() > from {
+        return None;
+    }
+    let mut out = VolumeSpanReadout {
+        complete: to <= now,
+        base_exact: true,
+        ..VolumeSpanReadout::default()
+    };
+    for row in head.iter().chain(tail) {
+        let ms = row.time.unix_millis();
+        if (from..to).contains(&ms) {
+            out.add_trade(*row);
+        }
+    }
+    Some(out)
 }
 
 /// Sum the last `n` trades.

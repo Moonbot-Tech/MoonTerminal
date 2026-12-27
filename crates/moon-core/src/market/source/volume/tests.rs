@@ -43,6 +43,20 @@ fn a_sale_is_counted_on_the_selling_side_as_a_positive_amount() {
     assert!(out.base_exact);
 }
 
+#[test]
+fn short_volume_uses_trade_time_across_a_wrapped_ring() {
+    let head = [trade(8_000, 1., 1.), trade(11_000, 2., 1.)];
+    let tail = [
+        trade(12_200, 5., 1.),
+        trade(11_500, 3., -1.),
+        trade(9_000, 7., 1.),
+    ];
+    let read = short_volume((&head, &tail), 10_000, 12_000, 13_000).unwrap();
+    assert_eq!((read.buy_quote, read.sell_quote), (2., 3.));
+    assert!(read.complete);
+    assert!(short_volume((&head[1..], &tail), 10_000, 12_000, 13_000).is_none());
+}
+
 /// The total and the share must be derived from the same two halves.
 ///
 /// Breakage: this is the whole reason traded amounts moved out of the window readout — a total from
