@@ -45,9 +45,9 @@ pub(crate) fn market_dirty_from_events(
     let mut dirty = HashMap::<String, MarketDirtyFlags>::new();
     // Wanted-market flags are OR'd across the batch and applied once at the end.
     let mut wanted_flags = if force_sample {
-        Some(MarketDirtyFlags::ALL)
+        MarketDirtyFlags::ALL
     } else {
-        None
+        MarketDirtyFlags::NONE
     };
 
     for event in events {
@@ -58,22 +58,13 @@ pub(crate) fn market_dirty_from_events(
             }) => {
                 push_dirty(&mut dirty, market, MarketDirtyFlags::ORDERBOOK);
             }
-            Event::Trade(TradesEvent::Applied { .. }) => {
-                // MoonProto keeps TradesEvent intentionally small and does not
-                // expose market names here. The terminal still narrows the wake
-                // to provider-wanted markets instead of waking all charts on
-                // every domain event.
-                wanted_flags = Some(wanted_flags.map_or(MarketDirtyFlags::HISTORY, |flags| {
-                    flags | MarketDirtyFlags::HISTORY
-                }));
-            }
-            Event::Markets(
+            // TradesEvent carries no market name. Wake only wanted charts for this batch.
+            Event::Trade(TradesEvent::Applied { .. })
+            | Event::Markets(
                 MarketsEvent::PricesUpdated { .. } | MarketsEvent::StatsUpdated { .. },
             )
             | Event::CandlesSnapshot(CandlesSnapshotEvent::Ready { .. }) => {
-                wanted_flags = Some(wanted_flags.map_or(MarketDirtyFlags::HISTORY, |flags| {
-                    flags | MarketDirtyFlags::HISTORY
-                }));
+                wanted_flags = wanted_flags.union(MarketDirtyFlags::HISTORY);
             }
             // The core's chart archive was merged into this market's retained rings. `Ready` is an
             // apply barrier in MoonProto, so the older rows are already readable here. They sit
@@ -103,19 +94,15 @@ pub(crate) fn market_dirty_from_events(
                 | MarketsEvent::NewMarketsAdded { .. }
                 | MarketsEvent::IndexesUpdated { .. },
             ) => {
-                wanted_flags = Some(wanted_flags.map_or(MarketDirtyFlags::MARKET_META, |flags| {
-                    flags | MarketDirtyFlags::MARKET_META
-                }));
+                wanted_flags = wanted_flags.union(MarketDirtyFlags::MARKET_META);
             }
             _ => {}
         }
     }
 
-    if let Some(flags) = wanted_flags {
-        push_wanted_dirty(&mut dirty, wanted, flags);
-    }
-
-    if wanted_flags.is_none() && dirty.is_empty() {
+    if wanted_flags != MarketDirtyFlags::NONE {
+        push_wanted_dirty(&mut dirty, wanted, wanted_flags);
+    } else if dirty.is_empty() {
         return None;
     }
     Some(

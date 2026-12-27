@@ -3241,7 +3241,7 @@ pub(super) fn run(
             // AddToChart>0. raw>0 with with_chart=0 means the strategy lacks AddToChart, so no tab
             // should appear and this is not a chart bug. This block runs only when `detects` is
             // nonempty, so it never logs raw=0.
-            if server.feed.detects && !detects.is_empty() {
+            if server.feed.detects && !detects.is_empty() && crate::detect_diag::enabled() {
                 let raw = detects.len();
                 let with_chart = detects.iter().filter(|d| d.add_to_chart > 0).count();
                 crate::detect_diag::line(&format!(

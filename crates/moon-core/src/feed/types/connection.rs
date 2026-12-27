@@ -20,6 +20,7 @@ pub enum ConnStatus {
 pub struct MarketDirtyFlags(u8);
 
 impl MarketDirtyFlags {
+    pub(crate) const NONE: Self = Self(0);
     pub const HISTORY: Self = Self(1 << 0);
     pub const ORDERBOOK: Self = Self(1 << 1);
     pub const MARKET_META: Self = Self(1 << 2);

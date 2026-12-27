@@ -582,34 +582,34 @@ fn parse_time(text: &str) -> Option<u32> {
 
 /// Each kind's trigger fields and their defaults, as the schema states them.
 struct KindFields<'a> {
-    by_ordinal: Option<HashMap<u8, HashMap<&'a str, &'a SchemaField>>>,
+    by_ordinal: HashMap<u8, HashMap<&'a str, &'a SchemaField>>,
 }
 
 impl<'a> KindFields<'a> {
     fn new(schema: Option<&'a StrategySchemaModel>) -> Self {
-        let by_ordinal = schema.map(|schema| {
-            schema
-                .kinds
-                .iter()
-                .map(|kind| {
-                    let fields = kind
-                        .sections
-                        .iter()
-                        .flat_map(|s| s.fields.iter())
-                        .filter(|f| TRIGGER_FIELDS.contains(&f.name.as_str()))
-                        .map(|f| (f.name.as_str(), f))
-                        .collect();
-                    (kind.ordinal, fields)
-                })
-                .collect()
-        });
+        let kinds = schema
+            .map(|schema| schema.kinds.as_slice())
+            .unwrap_or_default();
+        let by_ordinal = kinds
+            .iter()
+            .map(|kind| {
+                let fields = kind
+                    .sections
+                    .iter()
+                    .flat_map(|s| s.fields.iter())
+                    .filter(|f| TRIGGER_FIELDS.contains(&f.name.as_str()))
+                    .map(|f| (f.name.as_str(), f))
+                    .collect();
+                (kind.ordinal, fields)
+            })
+            .collect();
         Self { by_ordinal }
     }
 
     /// Whether the kind has the field. Without a schema, or for a kind the schema does not
     /// describe, every field counts as present.
     fn has(&self, ordinal: u8, name: &str) -> bool {
-        match self.by_ordinal.as_ref().and_then(|m| m.get(&ordinal)) {
+        match self.by_ordinal.get(&ordinal) {
             Some(fields) => fields.contains_key(name),
             None => true,
         }
@@ -626,8 +626,7 @@ impl<'a> KindFields<'a> {
             .map(|(_, v)| v.as_str())
             .or_else(|| {
                 self.by_ordinal
-                    .as_ref()
-                    .and_then(|m| m.get(&row.kind_ordinal))
+                    .get(&row.kind_ordinal)
                     .and_then(|f| f.get(name))
                     .and_then(|f| f.default.as_deref())
             })
