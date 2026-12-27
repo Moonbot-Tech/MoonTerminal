@@ -541,7 +541,14 @@ fn refresh_replay_revokes_new_tokens_and_already_queued_principals() {
         f.0.refresh(&client.id, &first.refresh_token, 1005)
             .expect("refresh");
     assert!(f.0.bearer(&second.access_token, 1006).is_ok());
-    assert!(f.0.refresh(&client.id, &first.refresh_token, 1006).is_err());
+    let refused =
+        f.0.refresh(&client.id, &first.refresh_token, 1006)
+            .err()
+            .unwrap();
+    assert_eq!(
+        refused.downcast_ref::<&'static str>(),
+        Some(&"refresh replay; authorization revoked")
+    );
     assert!(f.0.bearer(&second.access_token, 1006).is_err());
     assert!(f.0.check(&queued, Scope::Read, &[11], 1006).is_err());
     let mut reopened = Auth::open(f.0.path.clone()).expect("restart");
