@@ -992,8 +992,7 @@ impl SessionManager {
                 )
             }),
         };
-        let catalog_ready = self.market_source.tradable_coins(core).is_some();
-        if !catalog_ready {
+        if self.market_source.provider_catalog(core).is_none() {
             return false;
         }
         let Some(quote) = self.market_source.traded_quote(core) else {
@@ -1089,13 +1088,13 @@ impl SessionManager {
                         },
                     );
                     let Some(market) = resolved else {
-                        if source.tradable_coins(core).is_none() {
+                        if source.provider_catalog(core).is_none() {
                             unresolved += 1;
                         }
                         if latch_unknown(
                             &mut unknown.lock().unwrap_or_else(|error| error.into_inner()),
                             &row.coin,
-                            source.tradable_coins(core).is_some(),
+                            source.provider_catalog(core).is_some(),
                             source.replay_address(core).is_ok(),
                         ) {
                             crate::market::tape_recorder::catchup::note_no_route();

@@ -1542,6 +1542,20 @@ impl MarketDataSource {
         listed_names(snapshot.markets())
     }
 
+    /// A live provider catalog can be ready even when none of its coins are tradable here.
+    pub(crate) fn provider_catalog(&self, core: CoreId) -> Option<moonproto::MoonClientSnapshot> {
+        let client = {
+            let inner = self.inner.read().expect("market source poisoned");
+            let provider = inner.core_provider.get(&core).copied()?;
+            inner
+                .clients
+                .get(&provider)
+                .and_then(SharedMoonClient::get)?
+        };
+        let snapshot = client.snapshot_versioned()?;
+        (snapshot.markets().market_count() != 0).then_some(snapshot)
+    }
+
     /// The coins `core` can trade right now: one list token per market of its provider's catalog
     /// that the exchange reports as trading and that is quoted in the core's own currency.
     ///
@@ -1555,20 +1569,7 @@ impl MarketDataSource {
     ///     The tokens, sorted and deduplicated; `None` while the core has no provider, client or
     ///     market list yet — "unknown", which a caller must not read as "nothing trades".
     pub fn tradable_coins(&self, core: CoreId) -> Option<Vec<String>> {
-        let client = {
-            let inner = self.inner.read().expect("market source poisoned");
-            let provider = inner.core_provider.get(&core).copied()?;
-            inner
-                .clients
-                .get(&provider)
-                .and_then(SharedMoonClient::get)?
-        };
-        let snapshot = client.snapshot_versioned()?;
-        // A snapshot exists before its market list arrives; an empty catalog is "not yet", not
-        // "the exchange trades nothing".
-        if snapshot.markets().market_count() == 0 {
-            return None;
-        }
+        let snapshot = self.provider_catalog(core)?;
         let quote = self.traded_quote(core);
         let mut coins: Vec<String> = snapshot
             .markets()
