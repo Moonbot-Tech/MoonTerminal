@@ -19,10 +19,15 @@ fn bench_day_of_order_reprices_geometry() {
     let order = store.iter_market("COIN_A").next().unwrap();
     assert_eq!(order.lines[0].steps.len(), 17_281);
     let now = now_unix_ms();
-    let (mut zones, mut lines, mut segs, mut markers) = Default::default();
+    let (mut zones, mut lines, mut segs, mut markers) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut samples = Vec::new();
     for _ in 0..31 {
         let start = std::time::Instant::now();
+        zones.clear();
+        lines.clear();
+        segs.clear();
+        markers.clear();
         build_order_geometry(
             store.market_draw_orders("COIN_A", OrdersStyle::default().max_closed_orders as usize),
             Some(&HashMap::new()),
@@ -147,6 +152,10 @@ fn bench_goal_b_order_geometry_revision() {
     let start = Instant::now();
     for _ in 0..30 {
         for store in &stores {
+            zones.clear();
+            lines.clear();
+            segs.clear();
+            markers.clear();
             build_order_geometry(
                 black_box(store).market_draw_orders(
                     "XALPHAUSDT",
