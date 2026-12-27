@@ -112,7 +112,11 @@ const CLOSE_GRACE_MS: f64 = 2500.0;
 
 /// Relative price-change threshold that prevents float jitter from creating false knots.
 fn price_eps(p: f32) -> f32 {
-    p.abs() * 1e-5 + 1e-9
+    p.abs() * 1e-5
+}
+
+fn size_eps(size: f32) -> f32 {
+    size.abs() * 1e-5 + 1e-9
 }
 
 /// Constrains a wire-supplied line start to the order's own lifetime, or reports it as absent.
@@ -854,8 +858,8 @@ impl OrderLineStore {
             }
             let new_size = r.size as f32;
             let new_remaining_size = r.remaining_size as f32;
-            if (order.size - new_size).abs() > price_eps(new_size)
-                || (order.remaining_size - new_remaining_size).abs() > price_eps(new_remaining_size)
+            if (order.size - new_size).abs() > size_eps(new_size)
+                || (order.remaining_size - new_remaining_size).abs() > size_eps(new_remaining_size)
                 // Even the smallest first fill makes the entry ineligible for a drag.
                 || (order.fill_pct <= 0.0) != (r.fill_pct <= 0.0)
                 || (order.fill_pct - r.fill_pct).abs() > 0.01

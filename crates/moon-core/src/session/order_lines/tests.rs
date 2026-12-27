@@ -1,6 +1,15 @@
 use super::*;
 use crate::feed::OrderTracePoint;
 
+#[test]
+fn a_reprice_below_one_nanounit_adds_a_step() {
+    let mut trace = LineTrace::default();
+    assert!(trace.update(Some(1e-7), 10.0, 10.0, false));
+    assert!(trace.update(Some(1.001e-7), 10.0, 20.0, false));
+    assert!(!trace.update(Some(1.001e-7), 10.0, 30.0, false));
+    assert_eq!(trace.steps.len(), 2);
+}
+
 /// Measures residual paths on ten synthetic cores, including long-lived line histories.
 #[test]
 #[ignore = "manual residual order-line scale measurement"]
