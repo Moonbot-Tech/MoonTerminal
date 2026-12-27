@@ -764,7 +764,7 @@ fn every_workspace_scoped_surface_uses_the_effective_authority() {
         ("analytics/session.rs", "analytics_display_scope"),
         ("analytics/toolbar.rs", "analytics_core_filter_ids"),
         ("analytics/tuner/mod.rs", "strategy_selection_visible"),
-        ("analytics/tuner/save.rs", "workspace_core_visible"),
+        ("analytics/tuner/save.rs", "action_core_ids"),
         ("analytics/purge.rs", "purge_core_visible"),
         ("analytics/tuner/list/menu.rs", "action_core_ids"),
         ("strategies/state.rs", "singleton_strategy_scope"),
@@ -789,11 +789,10 @@ fn every_workspace_scoped_surface_uses_the_effective_authority() {
     }
     let tuner_save = code_only(&read_src("analytics/tuner/save.rs"));
     assert!(
-        tuner_save.contains(
-            "let authority = self.capture_save_authority(&targets, SaveProducer::Selection, cx);"
-        ) && tuner_save.matches("save_authority_is_current(").count() >= 4
-            && tuner_save.contains("save_authority_matches("),
-        "Analytics tuner must retain exact authority through preview, confirmation, and async Save dispatch"
+        tuner_save.contains("write_source(store.core(core), target, self.action_core_ids())")
+            && tuner_save.matches("self.checked_targets(").count() >= 3
+            && tuner_save.contains("inline_current("),
+        "Tuner must validate the entire live selection at preview and on Save or Copy"
     );
     let purge = code_only(&read_src("analytics/purge.rs"));
     assert!(

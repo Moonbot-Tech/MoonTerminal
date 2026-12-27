@@ -1,5 +1,5 @@
 use super::super::state::CoinLists;
-use super::{build, build_white, list_changes};
+use super::{black_value, build, build_white, white_value};
 use moon_core::db::coin_lists::{CoinListEntries, CoinListRow, CoinListRows};
 use std::collections::HashSet;
 
@@ -234,35 +234,18 @@ fn a_removed_saved_coin_stays_flagged_and_is_never_written() {
     assert_eq!(w.len(), 1);
     assert!(w[0].removed && w[0].tip.contains("removed on save"));
 
-    let changes = list_changes(Some(&data), &work, &saved, &jiff::tz::TimeZone::UTC, None)
-        .expect("lists read");
-    // The value read off the built field is the value folded afresh.
-    let cached = list_changes(
-        Some(&data),
-        &work,
-        &saved,
-        &jiff::tz::TimeZone::UTC,
-        Some(&f),
-    );
-    assert_eq!(cached.as_ref(), Some(&changes));
-    assert_eq!(
-        changes,
-        vec![
-            ("CoinsBlackList".to_string(), "XAAA".to_string()),
-            ("CoinsWhiteList".to_string(), String::new()),
-        ]
-    );
-}
-
-/// No Save before the saved lists are read: without them the entries as written are unknown.
-#[test]
-fn nothing_is_written_before_the_saved_lists_are_read() {
-    let saved = lists(&["XAAA"], &[]);
-    let work = lists(&["XAAA", "XBBB"], &[]);
-    assert_eq!(
-        list_changes(None, &work, &saved, &jiff::tz::TimeZone::UTC, None),
-        None
-    );
+    let value = |cache| {
+        black_value(
+            &data,
+            &work.black,
+            &saved.black,
+            &jiff::tz::TimeZone::UTC,
+            cache,
+        )
+    };
+    assert_eq!(value(None), "XAAA");
+    assert_eq!(value(Some(&f)), "XAAA");
+    assert_eq!(white_value(&data.white, &work.white), "");
 }
 
 /// The whitelist field is plain: sorted by token, no dates, additions flagged.

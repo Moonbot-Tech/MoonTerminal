@@ -356,19 +356,19 @@ impl AnalyticsView {
         cx.notify();
     }
 
-    /// All currently selected strategies as write targets: the anchor first, then the
-    /// Additional Ctrl- or Shift-selected targets. Each key `strategyid@core_uid` maps to
-    /// `(sid, core, name)`.
-    ///
-    /// Gated by the ACTION authority, so it never offers a core the focused Auto group may not
-    /// write to. Read and display callers use [`Self::visible_targets`] with
-    /// [`Self::read_core_ids`] instead — the two answers differ on Auto+Overview, where the
-    /// unpinned core filter can put an out-of-group row on screen.
-    ///
-    /// Returns:
-    ///     Action-authorized targets only; refused retained rows are omitted without mutation.
+    /// Capture the entire visible selection. Write authority is checked for every
+    /// target together, so a mixed selection cannot silently shrink to a subset.
     fn selected_targets(&self) -> Vec<shared::SaveTarget> {
-        self.targets_visible_in(self.action_core_ids())
+        self.visible_targets(self.read_core_ids())
+            .map(|(sid, core, name)| {
+                Some(shared::SaveTarget {
+                    sid,
+                    core: core?,
+                    name: name.to_string(),
+                })
+            })
+            .collect::<Option<_>>()
+            .unwrap_or_default()
     }
 
     /// Walk the retained selection ONCE, anchor first, keeping the rows one core scope admits.
@@ -419,23 +419,6 @@ impl AnalyticsView {
     fn visible_target_keys(&self, workspace: Option<&[u64]>) -> Vec<(i64, Option<u64>)> {
         self.visible_targets(workspace)
             .map(|(sid, core, _)| (sid, core))
-            .collect()
-    }
-
-    /// Resolve the retained selection against one concrete core scope, with owned names.
-    ///
-    /// Args:
-    ///     workspace: Core ids the caller admits, or `None` to admit every selected row.
-    ///
-    /// Returns:
-    ///     Anchor-first targets whose cores pass, leaving the retained selection untouched.
-    fn targets_visible_in(&self, workspace: Option<&[u64]>) -> Vec<shared::SaveTarget> {
-        self.visible_targets(workspace)
-            .map(|(sid, core, name)| shared::SaveTarget {
-                sid,
-                core,
-                name: name.to_string(),
-            })
             .collect()
     }
 

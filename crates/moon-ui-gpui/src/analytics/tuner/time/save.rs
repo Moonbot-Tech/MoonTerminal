@@ -5,6 +5,7 @@
 use gpui::{Context, Window};
 
 use super::super::super::AnalyticsView;
+use super::super::shared::SaveDialog;
 
 impl AnalyticsView {
     /// "To strategy" for the "By time" axis: writes v1 into the `WorkingWeekTime`
@@ -26,6 +27,8 @@ impl AnalyticsView {
         // target regardless of the anchor's current values, and disables IgnoreTime/
         // IgnoreFilters so it actually applies.
         let bulk = targets.len() > 1;
+        self.time_tuner
+            .apply_current_read(self.live_schedule(cx), false);
         let changes = if bulk {
             self.time_tuner.changes_forced()
         } else {
@@ -35,7 +38,14 @@ impl AnalyticsView {
             log::info!("analytics: 'Save' (time) — nothing to write (fields empty or = current)");
             return;
         }
-        self.open_change_dialog(targets, changes, None, Vec::new(), Vec::new(), false, cx);
+        self.open_change_dialog(
+            SaveDialog {
+                targets,
+                changes,
+                ..Default::default()
+            },
+            cx,
+        );
     }
 
     /// "Make a copy" for the "By time" axis: the same changes as Save (schedule +
@@ -50,12 +60,23 @@ impl AnalyticsView {
         if !self.axis_write_ready(super::super::shared::TunerKind::Time, cx) {
             return;
         }
-        // Copy is single-target only (button hidden in multi-select) — take the anchor.
-        let Some(target) = self.selected_targets().into_iter().next() else {
-            return;
-        };
+        let targets = self.selected_targets();
+        self.time_tuner
+            .apply_current_read(self.live_schedule(cx), false);
         let mut changes = self.time_tuner.changes();
-        changes.push(self.analyzer_comment());
-        self.open_copy_with(target, changes, Vec::new(), window, cx);
+        let comment = self
+            .live_fields(cx)
+            .and_then(|fields| fields.text("Comment"))
+            .unwrap_or_default();
+        changes.push(self.analyzer_comment(comment));
+        self.open_copy_with(
+            SaveDialog {
+                targets,
+                changes,
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
     }
 }

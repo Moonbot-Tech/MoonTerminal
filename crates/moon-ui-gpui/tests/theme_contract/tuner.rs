@@ -518,22 +518,15 @@ fn tuner_query_scopes_strategies_by_the_read_filter() {
     );
 }
 
-/// `selected_targets` feeds Save/Copy/purge and must scope by the WRITE authority, never the
-/// read filter.
-///
-/// Mutation: swapping `self.action_core_ids()` for `self.read_core_ids()` reads unchanged on
-/// every rail except Auto+Overview, where the core dropdown is unpinned. There, a destructive
-/// write would reach a target outside the focused Auto group — this is the access-control
-/// boundary the filter/action split exists to hold.
+/// Auto+Overview can display cores that are outside the focused group.
 #[test]
 fn selected_targets_scopes_by_the_write_authority() {
     let tuner = read_src("analytics/tuner/mod.rs");
     let body = code_only(braced_body(&tuner, "fn selected_targets(&self)"));
-    assert!(
-        body.contains("self.targets_visible_in(self.action_core_ids())"),
-        "`selected_targets` must scope through `action_core_ids`, the WRITE authority; scoping \
-         through `read_core_ids` would let Save/Copy reach a target outside the focused group"
-    );
+    assert!(body.contains("self.visible_targets(self.read_core_ids())"));
+    let save = code_only(&read_src("analytics/tuner/save.rs"));
+    assert!(save.contains("write_source(store.core(core), target, self.action_core_ids())"));
+    assert!(save.contains("!cores.contains(&target.core)"));
 }
 
 /// Every checkbox that changes the tuner's field selection must also persist it.

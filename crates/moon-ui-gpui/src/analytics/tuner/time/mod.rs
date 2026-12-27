@@ -78,7 +78,6 @@ impl AnalyticsView {
             return;
         }
         self.report_busy_retries.reset();
-        self.tuner.mark_dialog_draft_changed();
         let req = self.time_tuner.begin_draft_rescore();
         let variants = self.time_tuner.variants();
         self.spawn_latest_db(
@@ -145,7 +144,6 @@ impl AnalyticsView {
         let show_overlay = self.axis_read_overlay(show_overlay);
         if !after_report {
             self.report_busy_retries.reset();
-            self.tuner.mark_dialog_draft_changed();
         }
         self.time_tuner.dirty = false;
         self.time_tuner.profile_basis = None;

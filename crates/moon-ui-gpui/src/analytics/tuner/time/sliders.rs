@@ -263,7 +263,6 @@ impl AnalyticsView {
         if !full && field == 2 {
             self.clear_field(0, 1);
         }
-        self.tuner.mark_dialog_draft_changed();
         // While dragging we only move the fields/strip; the KPIs are
         // recomputed ONCE on release (`slider_release`) — otherwise a storm of SQL queries.
         cx.notify();

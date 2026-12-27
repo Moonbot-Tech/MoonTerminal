@@ -425,10 +425,11 @@ leaving searches, picks and drafts owned by their original requests. Local By-ti
 rescore only KPIs while the retained profiles have the exact certified source identity and remain
 within their original 60-second freshness window; all other cases use a complete read.
 
-Multi-target actions are not silently narrowed to the cores that remain visible. `Strategies` keeps the exact
-Start/Stop, Apply or Delete plan, and Analytics Tuner Save/Copy — the generation and the full ordered target
-set. If even one target, payload or scope changed before dispatch, the whole batch is cancelled before
-the first command; saved Classic drafts and staging are not cleared.
+Multi-target actions keep the complete selection. `Strategies` retains the exact Start/Stop, Apply
+or Delete plan. Analytics Tuner checks each strategy on its selected core at preview and again
+at confirmation, before queueing any command. Inline confirmations also compare the editable
+variant and ordered targets. Coin edits apply additions and removals to each current list. A
+scope refusal leaves saved Classic drafts and staging intact.
 
 Each group keeps one `DockArea`, but Classic and Auto have separate authorities. Classic persists
 `docks.json` and `detached.json` as one transaction through `window-state.pending.json`; startup

@@ -228,7 +228,6 @@ impl AnalyticsView {
         let cur = self.time_tuner.ignore_cur;
         let next = !self.time_tuner.ignore_effective();
         self.time_tuner.ignore_staged = (next != cur).then_some(next);
-        self.tuner.mark_dialog_draft_changed();
         cx.notify();
     }
 

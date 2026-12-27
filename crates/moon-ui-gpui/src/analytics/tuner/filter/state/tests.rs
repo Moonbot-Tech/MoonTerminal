@@ -181,8 +181,8 @@ fn report_staleness_preserves_filter_drafts_and_the_running_search() {
         handle: handle.clone(),
         axis_moved: false,
     });
-    let (seq, hist_seq, sugg_seq, dialog_seq) =
-        (state.seq, state.hist_seq, state.sugg_seq, state.dialog_seq);
+    state.save_dialog = Some(parked_save_dialog());
+    let (seq, hist_seq, sugg_seq) = (state.seq, state.hist_seq, state.sugg_seq);
 
     state.mark_report_stale();
 
@@ -208,10 +208,7 @@ fn report_staleness_preserves_filter_drafts_and_the_running_search() {
     );
     assert_eq!(state.seq, seq);
     assert_eq!(state.hist_seq, hist_seq);
-    assert_eq!(
-        state.dialog_seq, dialog_seq,
-        "report data cannot invalidate a pending Save dialog"
-    );
+    assert!(state.save_dialog.is_some());
     assert!(state.needs_reload());
 }
 
@@ -346,21 +343,6 @@ fn automatic_missing_strategy_read_preserves_the_save_baseline() {
 
     assert!(state.strat.found);
     assert!(state.strat.ignore_filters);
-}
-
-/// `filter/state.rs:TunerState::mark_dialog_draft_changed` must advance `dialog_seq`; removing
-/// that update lets an async Save preview open for the draft that existed before the user's edit.
-#[test]
-fn draft_change_retires_pending_save_preview() {
-    let mut state = TunerState::load(None, None, None, None, None, false);
-    let pending_preview = state.dialog_seq;
-
-    state.mark_dialog_draft_changed();
-
-    assert_ne!(
-        state.dialog_seq, pending_preview,
-        "the pending Save preview must no longer match the edited draft"
-    );
 }
 
 /// Every depth the dropdown offers must be one the search will actually honour.
@@ -788,8 +770,7 @@ fn an_axis_move_keeps_a_live_joint_search_and_marks_it() {
     for compose in [true, false] {
         let (job, handle) = joint_job(compose);
         let mut state = prepared_axis_state(job);
-        let (seq, hist_seq, sugg_seq, dialog_seq) =
-            (state.seq, state.hist_seq, state.sugg_seq, state.dialog_seq);
+        let (seq, hist_seq, sugg_seq) = (state.seq, state.hist_seq, state.sugg_seq);
         assert!(
             !state.needs_reload(),
             "precondition: settled reads, so reload demand has to come from this call"
@@ -821,10 +802,6 @@ fn an_axis_move_keeps_a_live_joint_search_and_marks_it() {
         assert_ne!(
             state.hist_seq, hist_seq,
             "histogram identity must still retire"
-        );
-        assert_ne!(
-            state.dialog_seq, dialog_seq,
-            "a pending Save dialog must no longer match the retired draft"
         );
         assert!(
             state.staged_ignore.is_empty(),
@@ -1039,26 +1016,14 @@ fn prepared_axis_state(job: SuggestJob) -> TunerState {
 }
 
 fn parked_save_dialog() -> Arc<super::super::super::shared::SaveDialog> {
-    use super::super::super::shared::{SaveAuthority, SaveDialog, SaveTarget};
+    use super::super::super::shared::{SaveDialog, SaveTarget};
     Arc::new(SaveDialog {
-        per_target_olds: Vec::new(),
-        authority: SaveAuthority {
-            producer: crate::analytics::tuner::save::SaveProducer::Selection,
-            dialog_seq: 1,
-            workspace_generation: None,
-            workspace_cores: None,
-            targets: Vec::new(),
-        },
         targets: vec![SaveTarget {
             sid: 1,
-            core: None,
+            core: 11,
             name: "anchor".into(),
         }],
         changes: vec![("bound".into(), "1".into())],
-        olds: vec![None],
-        copy: false,
-        warns: Vec::new(),
-        per_target: None,
-        notes: vec![None],
+        ..Default::default()
     })
 }

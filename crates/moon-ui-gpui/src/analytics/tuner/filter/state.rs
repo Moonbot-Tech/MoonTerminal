@@ -437,8 +437,6 @@ pub(in crate::analytics) struct TunerState {
     pub(in crate::analytics::tuner) hist_seq: u64,
     /// Suggestion request generation.
     pub(in crate::analytics::tuner) sugg_seq: u64,
-    /// User-scope and draft revision guarding asynchronous confirmation-dialog preparation.
-    pub(in crate::analytics::tuner) dialog_seq: u64,
     /// Whether the replaceable KPI request should preserve a missing strategy baseline.
     pub(in crate::analytics::tuner) read_after_report: bool,
 }
@@ -501,7 +499,6 @@ impl TunerState {
             seq: 0,
             hist_seq: 0,
             sugg_seq: 0,
-            dialog_seq: 0,
             read_after_report: false,
         }
     }
@@ -548,7 +545,6 @@ impl TunerState {
         self.seq = self.seq.wrapping_add(1);
         self.hist_seq = self.hist_seq.wrapping_add(1);
         self.hist_loading = false;
-        self.mark_dialog_draft_changed();
         self.save_dialog = None;
         self.staged_ignore.clear();
     }
@@ -571,11 +567,6 @@ impl TunerState {
             return;
         }
         self.retire_reads_and_drafts();
-    }
-
-    /// Retire asynchronous Save-dialog preparation after a user scope or draft change.
-    pub(in crate::analytics) fn mark_dialog_draft_changed(&mut self) {
-        self.dialog_seq = self.dialog_seq.wrapping_add(1);
     }
 
     /// Retire an auto-suggestion whose inputs or v1 destination changed manually.

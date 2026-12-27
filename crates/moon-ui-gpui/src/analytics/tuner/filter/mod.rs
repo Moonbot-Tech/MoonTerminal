@@ -109,16 +109,6 @@ impl AnalyticsView {
         drops_only_scope(&data.strategies, &selected)
     }
 
-    /// SignalType of one write target, from the strategy list the page already loaded.
-    ///
-    /// `None` when that list is missing or has no row for the target. Save then treats the
-    /// target as not Drops and strips a Detect parameter rather than guessing a kind.
-    fn strategy_kind(&self, sid: i64, core: Option<u64>) -> Option<String> {
-        self.strategy_data
-            .data()
-            .and_then(|data| kind_of(&data.strategies, sid, core).map(str::to_string))
-    }
-
     /// Read numeric strategy-field defaults used to mark the factory bounds among a strategy's
     /// chips (`StratFilters::factory`; they hide nothing) — the same table the Entry/Exit model
     /// fills defaulted fields from
@@ -183,7 +173,6 @@ impl AnalyticsView {
         let show_overlay = self.axis_read_overlay(show_overlay);
         if !after_report {
             self.report_busy_retries.reset();
-            self.tuner.mark_dialog_draft_changed();
         }
         self.tuner.read_after_report = after_report;
         self.tuner.seq = self.tuner.seq.wrapping_add(1);
@@ -320,7 +309,6 @@ impl AnalyticsView {
         let show_overlay = self.axis_read_overlay(show_overlay);
         if user_edit {
             self.report_busy_retries.reset();
-            self.tuner.mark_dialog_draft_changed();
         }
         let retired = self
             .latest_reads
@@ -1332,7 +1320,6 @@ impl AnalyticsView {
                         } else {
                             this.tuner.staged_ignore.insert(flag, !now);
                         }
-                        this.tuner.mark_dialog_draft_changed();
                         // The staged flags decide which stored bounds a save wakes, and the
                         // what-if lays those under its variants (`wake::with_woken`) — for a
                         // lone selection only, so a multi-select has nothing to recompute.

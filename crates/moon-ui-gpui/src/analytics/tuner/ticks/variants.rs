@@ -1122,12 +1122,20 @@ impl AnalyticsView {
         if !self.axis_write_ready(axis.kind(), cx) {
             return;
         }
-        let Some(target) = self.selected_targets().into_iter().next() else {
-            return;
-        };
+        let targets = self.selected_targets();
         let changes = self.ticks[axis].variant_changes();
-        let warns = self.ticks_write_warns(axis, std::slice::from_ref(&target), &changes, cx);
-        self.open_copy_with(target, changes, warns, window, cx);
+        let warns = self.ticks_write_warns(axis, &targets, &changes, cx);
+        self.open_copy_with(
+            super::super::shared::SaveDialog {
+                targets,
+                changes,
+                warns,
+                formula: self.ticks[axis].formula_identity.clone(),
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
     }
 
     /// Gather write warnings once when preparing Save, Copy, or an inline confirmation.
@@ -1240,7 +1248,7 @@ impl AnalyticsView {
         };
         let owns: Vec<&HashMap<String, String>> = targets
             .iter()
-            .filter_map(|t| data.own.get(&(t.sid, t.core?)))
+            .filter_map(|t| data.own.get(&(t.sid, t.core)))
             .map(|o| o.as_ref())
             .collect();
         let n = moon_core::db::tuner::ticks::search::unguarded_strategies(

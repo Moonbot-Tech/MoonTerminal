@@ -144,7 +144,6 @@ fn axis_navigation_retires_only_hidden_ordinary_reads_and_preserves_drafts() {
             time.sugg_seq,
             ticks[TicksAxis::Model].sugg_seq,
         );
-        let dialog_generation = tuner.dialog_seq;
 
         super::retire_hidden_axis_reads(
             mode, &mut reads, &mut tuner, &mut time, &mut coins, &mut lists, &mut ticks,
@@ -221,7 +220,6 @@ fn axis_navigation_retires_only_hidden_ordinary_reads_and_preserves_drafts() {
             search_generations,
             (tuner.sugg_seq, time.sugg_seq, ticks.sugg_seq)
         );
-        assert_eq!(tuner.dialog_seq, dialog_generation);
     }
 }
 
@@ -378,9 +376,8 @@ fn hidden_tuner_continuations_keep_the_strategies_period_and_read_authority() {
         "period ownership must retain the full read-visible strategy set"
     );
     assert!(
-        method(tuner, "selected_targets")
-            .contains("self.targets_visible_in(self.action_core_ids())"),
-        "query ownership must not broaden write authority"
+        method(tuner, "selected_targets").contains("self.visible_targets(self.read_core_ids())"),
+        "the full visible selection must reach preflight"
     );
     assert!(
         method(include_str!("filter/actions.rs"), "suggest_into_v1")
@@ -537,15 +534,13 @@ fn stale_owner_strategy_selection_is_hidden_without_erasing_classic_state() {
         .expect("visible_targets must exist");
     assert!(visible.contains("strategy_selection_visible(key, workspace)"));
 
-    // `selected_targets` feeds Save/Copy/purge, so it must filter through the WRITE authority
-    // (`action_core_ids`), not the read filter — the two differ on Auto+Overview, where the core
-    // dropdown is unpinned but write access still stays confined to the focused group.
+    // The visible selection can include rows outside the current write scope.
     let selected = tuner
         .split("fn selected_targets(&self)")
         .nth(1)
         .and_then(|tail| tail.split("\n    }").next())
         .expect("selected_targets must exist");
-    assert!(selected.contains("self.action_core_ids()"));
+    assert!(selected.contains("self.read_core_ids()"));
 
     for (source, renderer) in [
         (include_str!("coins/mod.rs"), "fn coins_card("),
@@ -565,9 +560,8 @@ fn stale_owner_strategy_selection_is_hidden_without_erasing_classic_state() {
     }
 
     let save = include_str!("save.rs");
-    assert!(save.contains("if !self.save_target_in_workspace(target)"));
-    assert!(save.contains("if !this.save_authority_is_current(&authority, &targets, cx)"));
-    assert!(save.contains("resolve_complete_target_cores(&targets, &live)"));
+    assert!(save.contains("write_source(store.core(core), target, self.action_core_ids())"));
+    assert!(save.contains("self.checked_targets(dlg, cx)"));
 }
 
 /// Tuner report and strategy navigation must derive the current singleton owner at dispatch.
