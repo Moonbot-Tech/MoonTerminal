@@ -229,7 +229,7 @@ impl ProfitMonitorView {
                 let scale = design::ui_value(cx, 1.0);
                 let layout = MonitorLayout::for_width(width, scale);
                 let total = MonitorRow {
-                    trades: totals.orders,
+                    trades: totals.traded_volume.eligible_orders,
                     ..MonitorRow::default()
                 };
                 let column = self.profit_column(&entries, &total, None, layout, width, scale, cx);

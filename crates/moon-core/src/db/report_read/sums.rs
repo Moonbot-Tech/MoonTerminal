@@ -447,12 +447,8 @@ impl EntrySpendSql {
 /// Build the entry-spend SQL for one source.
 ///
 /// A counted row is CLOSED (the caller already restricts the scope), non-Funding, with a positive
-/// numeric settled spend and a numeric settled profit. It takes the POSITIVE-SPEND half from the
-/// house average-order definition (`analytics::groups::avg_order`,
-/// `analytics::profit_monitor::average_order`) and ADDS the Funding exclusion on top — the two are
-/// deliberately NOT identical, because neither Analytics query filters `sellreason`, so a
-/// positive-spend Funding row moves their averages and not this one. Do not "restore parity" in
-/// either direction without deciding which surface is wrong. The numeric-profit and settled-spend
+/// numeric settled spend and a numeric settled profit. Funding affects the net result,
+/// while trade counts and the average order exclude it. The numeric-profit and settled-spend
 /// legs reuse [`crate::db::valuation::source_predicates`] so this cannot silently disagree with the
 /// valuation cache about which rows are eligible.
 ///

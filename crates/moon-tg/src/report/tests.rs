@@ -29,6 +29,7 @@ fn layout_page(layout: ReportLayout) -> Page {
         counted_orders: 2,
         ..Default::default()
     };
+    total.traded_volume.eligible_orders = 2;
     total.traded_volume.usdt = Some(1234.4);
     total.valuation = Some(ValuationCoverage {
         eligible_orders: 2,
@@ -678,6 +679,10 @@ fn full_total_is_the_tables_last_row_under_column_titles() {
     let _locale = crate::test_locale::force("en");
     let total = QuoteBreakdown {
         orders: 12,
+        traded_volume: moon_core::db::TradedVolume {
+            eligible_orders: 9,
+            ..Default::default()
+        },
         valuation: Some(ValuationCoverage {
             eligible_orders: 12,
             valued_orders: 12,
@@ -743,11 +748,7 @@ fn full_total_is_the_tables_last_row_under_column_titles() {
                 "<tr><th align=\"left\">{title}</th><th align=\"right\">Profit / loss</th><th align=\"right\">Trades</th></tr>"
             )), "{table}");
             let footer = &table[table.rfind("<tr>").unwrap()..];
-            let (profit, trades) = if empty {
-                ("0.00$", 0)
-            } else {
-                ("+123.45$", 12)
-            };
+            let (profit, trades) = if empty { ("0.00$", 0) } else { ("+123.45$", 9) };
             assert_eq!(
                 footer,
                 format!(

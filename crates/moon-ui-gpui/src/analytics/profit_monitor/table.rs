@@ -171,9 +171,13 @@ pub(super) fn split_body(
         .child(chips)
         .when(show_trades, |body| {
             body.child(
-                div()
-                    .text_color(moon(palette.text_soft))
-                    .child(t!("profit_monitor.trades_total", n = totals.orders).to_string()),
+                div().text_color(moon(palette.text_soft)).child(
+                    t!(
+                        "profit_monitor.trades_total",
+                        n = totals.traded_volume.eligible_orders
+                    )
+                    .to_string(),
+                ),
             )
         })
         .into_any_element()

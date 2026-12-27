@@ -16,7 +16,7 @@ use super::*;
 /// Returns:
 ///     The replacement memory, and the cores that traded since the previous snapshot. With no
 ///     baseline nothing arrives — that is the first snapshot after a query change, where every
-///     value is new at once. With a baseline, a core APPEARING is an arrival: it is that core's
+///     value is new at once. With a baseline, a new core with trades is an arrival: it is that core's
 ///     first trade of the period, which is exactly what the highlight is for. A core absent from
 ///     `cores` is dropped, keeping the memory bounded by the report's own core count.
 pub(super) fn arrivals(
@@ -29,7 +29,7 @@ pub(super) fn arrivals(
         if let Some(seen) = seen {
             let traded = match seen.get(&core.core_uid) {
                 Some((close, trades)) => core.last_close > *close || core.trades > *trades,
-                None => true,
+                None => core.trades > 0,
             };
             if traded {
                 arrived.push(core.core_uid);

@@ -336,9 +336,13 @@ fn quote_split_note(
                 .into_any_element()
         }))
         .child(
-            div()
-                .text_color(moon(p.text_muted))
-                .child(t!("analytics.quote_split_orders", n = totals.orders).to_string()),
+            div().text_color(moon(p.text_muted)).child(
+                t!(
+                    "analytics.quote_split_orders",
+                    n = totals.traded_volume.eligible_orders
+                )
+                .to_string(),
+            ),
         )
         .into_any_element()
 }

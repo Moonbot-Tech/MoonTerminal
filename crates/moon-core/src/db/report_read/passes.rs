@@ -96,7 +96,7 @@ pub(super) fn query_totals_attempt(
 /// Held together so the retry after a corrupt cache reruns the SAME request, differing in exactly
 /// the one flag the corruption bears on.
 struct ReportPass<'a> {
-    /// Optional exact row identity: the displayed `id` or the recorder's `newrecid`.
+    /// Optional Mini App selection applied before sorting and limiting.
     row_key: Option<RowKey>,
     /// Complete Report filter.
     filter: &'a ReportFilter,
@@ -259,7 +259,11 @@ fn run_row_pass(
         if let Some(split) = split {
             where_sql.push_str(split);
         }
-        if let Some(RowKey::Entry(entry_ms)) = pass.row_key {
+        if let Some(RowKey::Trades) = pass.row_key {
+            if src.cols.contains("sellreason") {
+                where_sql.push_str(" AND COALESCE(r.sellreason, '') <> 'Funding'");
+            }
+        } else if let Some(RowKey::Entry(entry_ms)) = pass.row_key {
             if !src.cols.contains("buydate") || !src.cols.contains("closedate") {
                 continue;
             }
@@ -486,13 +490,21 @@ pub fn query_reports(
     desc: bool,
     limit: usize,
 ) -> ReadResult<ReportTable> {
-    query_reports_with_columns(conn, f, sort_key, desc, limit, display_columns(conn)?)
+    query_projected_reports(
+        conn,
+        f,
+        sort_key,
+        desc,
+        limit,
+        (display_columns(conn)?, None),
+    )
 }
 
 /// Read closed Mini App trades with the Report's safe entry-notional conversion rate.
 ///
 /// The extra column is confined to this read, leaving desktop display/export columns intact.
-/// Missing inputs, inverse denomination, Funding and a COIN-M-shaped liquidation withhold the
+/// Funding is excluded before each source limit.
+/// Missing inputs, inverse denomination and a COIN-M-shaped liquidation withhold the
 /// rate (a linear liquidation rebuilds like any closed trade, see
 /// [`crate::db::quote::unpriceable_liquidation_expr`]); database
 /// failures retain the same `ReadFail` contract as [`query_reports`].
@@ -505,6 +517,7 @@ pub fn query_mini_trades(
         conn,
         f,
         limit,
+        Some(RowKey::Trades),
         &[
             MINI_ENTRY_VOLUME_RATE_COLUMN,
             "reportuid",
@@ -608,9 +621,11 @@ fn mini_trade_table_by(
     query_projected_reports(conn, filter, "closedate", true, 1, (cols, Some(key)))
 }
 
-/// Exact identity of one report row for a single-row read.
+/// Additional Mini App selection before each source limit.
 #[derive(Clone, Copy)]
 enum RowKey {
+    /// The trade list excludes funding payments.
+    Trades,
     /// The displayed `id` (`db_id` on a legacy source).
     Display(i64),
     /// The typed replica's immutable `newrecid`.
@@ -647,6 +662,7 @@ pub fn query_notify_trades(
         conn,
         f,
         limit,
+        None,
         &[
             MINI_ENTRY_VOLUME_RATE_COLUMN,
             NOTIFY_PROFIT_NATIVE_COLUMN,
@@ -675,6 +691,7 @@ fn query_closed_with(
     conn: &Connection,
     f: &ReportFilter,
     limit: usize,
+    row_key: Option<RowKey>,
     extra: &[&str],
 ) -> ReadResult<ReportTable> {
     let mut cols = bot_columns(conn)?;
@@ -683,7 +700,7 @@ fn query_closed_with(
         rows: RowScope::Closed,
         ..f.clone()
     };
-    query_reports_with_columns(conn, &closed, "closedate", true, limit, cols)
+    query_projected_reports(conn, &closed, "closedate", true, limit, (cols, row_key))
 }
 
 /// SQL for one of the bot's native-money columns against `src`, or `None` when `col` is not one.
@@ -725,18 +742,6 @@ pub(super) fn notify_column_expression(src: &ReadSource, col: &str) -> Option<St
         _ => return None,
     };
     Some(sql)
-}
-
-/// Execute the shared row reader with a caller-specific column projection.
-fn query_reports_with_columns(
-    conn: &Connection,
-    f: &ReportFilter,
-    sort_key: &str,
-    desc: bool,
-    limit: usize,
-    cols: Vec<String>,
-) -> ReadResult<ReportTable> {
-    query_projected_reports(conn, f, sort_key, desc, limit, (cols, None))
 }
 
 /// Execute the shared row pass with an optional exact row identity and bounded output.

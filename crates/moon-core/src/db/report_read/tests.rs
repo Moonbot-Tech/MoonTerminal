@@ -575,6 +575,38 @@ fn empty_core_filter_counts_distinct_counted_cores_once() {
     assert_eq!(sliced[0].quotes.counted_cores, own.quotes.counted_cores);
 }
 
+/// A page of funding payments must not displace the latest actual trades.
+#[test]
+fn mini_trade_limit_skips_funding_without_changing_notifications() {
+    let conn = traded_volume_report(1);
+    conn.execute_batch(
+        "INSERT INTO orders_rep (core_uid, newrecid, closedate, sellreason)
+         VALUES (1, 6, 1700000180, 'Funding'), (1, 7, 1700000240, 'Funding');",
+    )
+    .unwrap();
+    let mut filter = ReportFilter {
+        core_uids: vec![1],
+        ..Default::default()
+    };
+    assert_eq!(
+        super::query_mini_trades(&conn, &filter, 2).unwrap().rec_ids,
+        [2, 1]
+    );
+    assert_eq!(
+        super::query_notify_trades(&conn, &filter, 5)
+            .unwrap()
+            .rec_ids,
+        [7, 6, 4, 2, 1]
+    );
+    filter.date_from = Some(1700000120);
+    assert!(
+        super::query_mini_trades(&conn, &filter, 2)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+}
+
 /// Removing the exit leg, signing short quantity, reusing `spentbtc`, moving the closed/Funding
 /// predicates into `build_where`, or coupling volume completeness to profit coverage turns one of
 /// these exact assertions red and would misstate the current filtered Report footer.
@@ -596,21 +628,10 @@ fn filtered_traded_volume_is_unsigned_two_sided_and_uses_the_active_rate_mode() 
         .iter()
         .position(|c| c == super::MINI_ENTRY_VOLUME_RATE_COLUMN)
         .unwrap();
-    for (id, row) in mini.rec_ids.iter().zip(&mini.rows) {
-        assert_eq!(
-            row[rate_ix],
-            if *id == 4 {
-                Value::Null
-            } else {
-                Value::Real(1.0)
-            }
-        );
+    assert_eq!(mini.rec_ids, [2, 1]);
+    for row in &mini.rows {
+        assert_eq!(row[rate_ix], Value::Real(1.0));
     }
-    assert_eq!(
-        mini.rows.len(),
-        3,
-        "open and other-core decoys stay excluded"
-    );
     assert!(
         !super::display_columns(&current_conn)
             .unwrap()
@@ -679,15 +700,9 @@ fn filtered_traded_volume_is_unsigned_two_sided_and_uses_the_active_rate_mode() 
         .iter()
         .position(|c| c == super::MINI_ENTRY_VOLUME_RATE_COLUMN)
         .unwrap();
-    for (id, row) in mini.rec_ids.iter().zip(&mini.rows) {
-        assert_eq!(
-            row[rate_ix],
-            if *id == 4 {
-                Value::Null
-            } else {
-                Value::Real(0.5)
-            }
-        );
+    assert_eq!(mini.rec_ids, [2, 1]);
+    for row in &mini.rows {
+        assert_eq!(row[rate_ix], Value::Real(0.5));
     }
     let historical_result =
         query_totals(&historical_conn, &filter(super::ValuationMode::Historical))

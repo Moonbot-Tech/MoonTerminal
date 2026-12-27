@@ -3,7 +3,7 @@ use super::super::{Page, Row};
 use super::{profit, report_html};
 use moon_core::config::telegram_menu::ReportBasis;
 use moon_core::config::{ReportColumn, ReportLayout, TotalPlace};
-use moon_core::db::{QuoteBreakdown, SourceGroups, ValuationCoverage};
+use moon_core::db::{QuoteBreakdown, SourceGroups, TradedVolume, ValuationCoverage};
 use moon_core::telegram::report::{Period, ReportRequest};
 
 const USDT: i64 = 1;
@@ -18,6 +18,7 @@ fn money(groups: &[(i64, f64, i64, i64, f64)]) -> QuoteBreakdown {
     let (mut eligible, mut valued, mut usdt) = (0, 0, 0.0);
     for &(ordinal, profit, orders, rows_valued, profit_usdt) in groups {
         source.profit.push((Some(ordinal), profit, orders));
+        source.volume.push((Some(ordinal), orders, 0, 0.0, 0, 0.0));
         source
             .coverage
             .push((Some(ordinal), orders, rows_valued, 0, profit_usdt, 0.0, 0));
@@ -48,6 +49,7 @@ fn money(groups: &[(i64, f64, i64, i64, f64)]) -> QuoteBreakdown {
             }),
         },
     );
+    total.traded_volume = TradedVolume::from_groups(source.volume.iter().copied());
     total.source_groups = Box::new(source);
     total
 }

@@ -520,6 +520,7 @@ fn mini_report_response_carries_the_host_window_and_scope() {
                     usdt: Some(-0.005),
                     text: Some("-0.01$".into()),
                     orders: 1,
+                    trades: 0,
                     unknown_orders: 0,
                 },
                 by_exchange: vec![],
@@ -541,6 +542,7 @@ fn mini_report_response_carries_the_host_window_and_scope() {
     assert_eq!(json["valid_until_ms"], 172800000);
     assert_eq!(json["scope"], "grant-a");
     assert_eq!(json["total"]["text"], "-0.01$");
+    assert_eq!(json["total"]["trades"], 0);
 }
 
 /// A station replica row has no displayed id: its list row carries `rec_id` 0 and the recorder's

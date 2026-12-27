@@ -466,7 +466,11 @@ pub(super) fn day_table(
 
 /// Build the table's date, profit and count cells from one shared breakdown.
 fn day_cells(date: String, quotes: &QuoteBreakdown) -> [String; 3] {
-    [date, day_profit(quotes).0, quotes.orders.to_string()]
+    [
+        date,
+        day_profit(quotes).0,
+        quotes.traded_volume.eligible_orders.to_string(),
+    ]
 }
 
 /// Build the separate summary cells with the approved period-total caption.

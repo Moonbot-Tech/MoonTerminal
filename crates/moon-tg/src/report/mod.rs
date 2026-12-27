@@ -102,6 +102,7 @@ pub(crate) fn preview_table(layout: &ReportLayout) -> crate::preview::PreviewTab
             counted_orders: orders,
             ..Default::default()
         };
+        total.traded_volume.eligible_orders = orders;
         total.traded_volume.usdt = Some(volume);
         total.valuation = Some(ValuationCoverage {
             eligible_orders: orders,

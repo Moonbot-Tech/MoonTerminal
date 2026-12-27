@@ -8,6 +8,7 @@ use rusqlite::Connection;
 mod latest_name;
 mod latest_trade;
 
+use super::calendar::NOT_A_TRADE;
 use super::{
     ProfitMonitorCore, ProfitMonitorCurrency, ProfitMonitorSnapshot, ProfitMonitorSummary,
 };
@@ -171,19 +172,19 @@ fn aggregate_on(conn: &Connection, q: &Query, source: &str) -> ReadResult<Profit
         "SELECT o.core_uid,
                 mt_latest_report_name(CASE WHEN TRIM(COALESCE(o.core_name, '')) <> '' THEN o.closedate END, o.core_name),
                 COALESCE(SUM(o.pnl), 0.0),
-                COUNT(*),
-                COUNT(CASE WHEN o.pnl > 0.0 THEN 1 END),
-                COALESCE(SUM(CASE WHEN o.spentbtc > 0.0 THEN o.spentbtc ELSE 0.0 END), 0.0),
-                COUNT(CASE WHEN o.spentbtc > 0.0 THEN 1 END),
+                COUNT(*) FILTER (WHERE {NOT_A_TRADE}),
+                COUNT(*) FILTER (WHERE {NOT_A_TRADE} AND o.pnl > 0),
+                COALESCE(SUM(o.spentbtc) FILTER (WHERE {NOT_A_TRADE} AND o.spentbtc > 0), 0.0),
+                COUNT(*) FILTER (WHERE {NOT_A_TRADE} AND o.spentbtc > 0),
                 mt_latest_report_trade(
                     o.closedate,
                     CASE WHEN o.closedatems > 0 THEN o.closedatems ELSE o.closedate * 1000 END,
                     COALESCE(o.newrecid, o.db_id, o.reportuid),
                     o.pnl
-                ),
-                MAX(o.closedate),
-                COALESCE(SUM(CASE WHEN o.pnl > 0.0 THEN o.pnl ELSE 0.0 END), 0.0),
-                COALESCE(SUM(CASE WHEN o.pnl > 0.0 THEN 0.0 ELSE -o.pnl END), 0.0)
+                ) FILTER (WHERE {NOT_A_TRADE}),
+                MAX(o.closedate) FILTER (WHERE {NOT_A_TRADE}),
+                COALESCE(SUM(o.pnl) FILTER (WHERE {NOT_A_TRADE} AND o.pnl > 0), 0.0),
+                COALESCE(SUM(-o.pnl) FILTER (WHERE {NOT_A_TRADE} AND o.pnl <= 0), 0.0)
          FROM {source}
          GROUP BY o.core_uid
          ORDER BY o.core_uid"

@@ -638,7 +638,7 @@ fn storage_class_dates_match_the_former_two_pass_monitor() {
     )
     .unwrap();
     let q = query(0, 200);
-    let source = "(SELECT *, NULL AS closedatems, NULL AS newrecid, NULL AS db_id, NULL AS reportuid FROM monitor_rows WHERE ?1=0 AND ?2=200) o";
+    let source = "(SELECT *, NULL AS sellreason, NULL AS closedatems, NULL AS newrecid, NULL AS db_id, NULL AS reportuid FROM monitor_rows WHERE ?1=0 AND ?2=200) o";
     for indexed in [false, true] {
         if indexed {
             conn.execute_batch("CREATE INDEX monitor_dates ON monitor_rows(core_uid, closedate)")
@@ -790,4 +790,50 @@ fn profit_monitor_reads_a_long_clock_offset_history() {
     assert!((data.cores[0].profit - 13.0).abs() < 1e-9);
     assert_eq!(data.cores[1].core_uid, 2);
     assert!((data.cores[1].profit + 5.0).abs() < 1e-9);
+}
+
+/// Funding moves profit but cannot change the last trade or the average entry size.
+#[test]
+fn funding_is_activity_even_when_there_are_no_trades() {
+    let conn = fixture();
+    conn.execute_batch(
+        "DELETE FROM orders_rep WHERE closedate IN (110,120);
+         ALTER TABLE orders_rep ADD COLUMN sellreason TEXT;
+         INSERT INTO orders_rep VALUES
+           (1,'alpha','BTC',0,140,140,1,1,0,1000,1,'Funding'),
+           (1,'alpha','BTC',0,150,150,1,1,0,1000,1,'Funding'),
+           (1,'alpha','BTC',0,160,160,-1,1,0,1000,1,'Funding');",
+    )
+    .unwrap();
+    let read = |from| profit_monitor_on(&conn, &query(from, 200)).unwrap();
+    let all = read(0);
+    let row = &all.data().unwrap().cores[0];
+    assert_eq!((row.trades, row.wins, row.profit), (2, 1, 11.0));
+    assert_eq!(
+        (row.win_sum, row.loss_sum, row.average_order()),
+        (12., 2., 100.)
+    );
+    assert_eq!((row.last_close, row.last_profit), (130, Some(-2.)));
+    let fees = read(140);
+    let row = &fees.data().unwrap().cores[0];
+    assert_eq!(
+        (row.trades, row.profit, row.last_close, row.last_profit),
+        (0, 1., 0, None)
+    );
+    conn.execute(
+        "UPDATE orders_rep SET basecurrency=NULL WHERE closedate>=130",
+        [],
+    )
+    .unwrap();
+    let ProfitScope::Split(totals) = read(0) else {
+        panic!("unknown currency")
+    };
+    assert_eq!(
+        (
+            totals.orders,
+            totals.unknown_orders,
+            totals.traded_volume.eligible_orders
+        ),
+        (5, 4, 2)
+    );
 }

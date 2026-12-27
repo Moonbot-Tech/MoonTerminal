@@ -202,7 +202,9 @@ fn normalized_quote_breakdown_matches_unfenced_sql() {
                             ..Default::default()
                         };
                         query.floor_all_history();
-                        let old = unfenced_quote_breakdown(&conn, &query);
+                        let mut old = unfenced_quote_breakdown(&conn, &query);
+                        // The frozen projection has no trade column. Every fixture row is a trade.
+                        old.traded_volume.eligible_orders = old.orders;
                         let new = quote_breakdown_on(&conn, &query).unwrap();
                         assert_eq!(format!("{old:?}"), format!("{new:?}"));
                         let monitor = query::quote_breakdown_unfenced_on(&conn, &query).unwrap();
