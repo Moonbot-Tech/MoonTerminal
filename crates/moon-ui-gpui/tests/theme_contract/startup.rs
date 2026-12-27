@@ -24,13 +24,13 @@ fn station_handover_publishes_before_suspend_and_remote_work() {
     let station = code_only(&read_src("backend/station.rs"));
     let begin = braced_body(&station, "fn station_begin(");
     let publish = begin.find("recovery::save(").unwrap();
-    let refused = begin.find("if saved.is_err()").unwrap();
-    let suspend = begin.find("self.telegram.suspend()").unwrap();
+    let refused = begin.find(".is_err()").unwrap();
+    let suspend = begin.find("self.telegram.suspend_for_handover()").unwrap();
     let start = begin
-        .find("job::start(job, cores_sync::trace_cores(&self.config))")
+        .find("job::start(job, cores_sync::trace_cores(&self.config), retiring)")
         .unwrap();
     assert!(publish < refused && refused < suspend && suspend < start);
-    assert!(braced_body(begin, "if saved.is_err()").contains("return;"));
+    assert!(braced_body(begin, ".is_err()").contains("return;"));
     let erase = braced_body(&station, "fn station_erase_local_bot(");
     assert!(
         erase.find("pending.erase_pending = true").unwrap()
