@@ -1673,7 +1673,11 @@ fn trade_windows_restore_and_persist_the_shared_scale() {
 fn report_coin_history_load_does_not_change_the_viewport() {
     let source = code_only(&read_src("panels/chart/report_trades.rs"));
     let load_history = braced_body(&source, "fn load_history_scope(");
-    let successful_load = braced_body(load_history, "Ok(history) => {");
+    let successful_load = braced_body(load_history, "Ok((history, exits)) => {");
+    assert!(
+        successful_load.contains("this.publish_trade_history("),
+        "a successful non-empty history read must publish the loaded markers"
+    );
     for forbidden in [
         "this.chart.show_time_range(",
         "this.chart.center_time_range(",
