@@ -747,10 +747,7 @@ pub fn cut_retire_plan(
             kept_enabled += 1;
             continue;
         }
-        if row.name != want.name
-            || row.folder_path != want.folder_path
-            || row.last_edit_ms != want.last_edit_ms
-        {
+        if !row.matches_delete_target(want) {
             kept_changed += 1;
             continue;
         }

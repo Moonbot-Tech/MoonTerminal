@@ -796,9 +796,10 @@ fn every_workspace_scoped_surface_uses_the_effective_authority() {
     );
     let purge = code_only(&read_src("analytics/purge.rs"));
     assert!(
-        purge.matches("purge_core_visible").count() >= 4
-            && purge.matches("self.guard_current(cx)?;").count() >= 7
-            && purge.contains("Err(PurgeStop::ScopeMoved)"),
+        purge.contains("purge_core_visible(view.action_core_ids(), self.core_uid)")
+            && purge.contains("backend.strategy_group_allows(group, self.core_uid)")
+            && purge.matches("self.guard_current(cx, step)?;").count() >= 5
+            && purge.contains("Err(PurgeStop::Failed(step, PurgeFail::TargetChanged))"),
         "Analytics purge must revalidate its Auto core before every later read, wait, and command"
     );
 

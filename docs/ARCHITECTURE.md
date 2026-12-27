@@ -390,9 +390,11 @@ invalidates previous query identities, and Report export after path selection co
 workspace generation and the effective core IDs. Deferred, mutating and destructive paths
 (`Strategies`, tuner Save/Copy, order edit, Assets Market Sell, wallet transfer, Report export,
 Report delete/restore, Analytics purge) re-check the effective core immediately before
-the write or send;
-a long purge does the same check
-between waits and each next command. A refusal does not move the action onto a new core: a stale
+the write or send. Report-only cleanup rechecks that scope after every wait. Once a whole
+strategy purge is confirmed, selecting another core on the rail does not cancel it. Each
+continuation still requires the original group's access, the same connection and the
+confirmed strategy revision until removal, then the strategy must stay absent.
+A refusal does not move the action onto a new core: a stale
 Market Sell does not send the command, shows a warning and closes the confirmation; a stale wallet
 transfer clears the pending dialog without a command; a stale Report export writes a cancellation to the log and does not
 create a file; a purge stays in the visible failed state.

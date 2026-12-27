@@ -695,6 +695,7 @@ analytics.purge.rows.send_failed: "The trades were not sent for deletion."
 analytics.purge.timeout: "The core did not confirm this step: %{step}. The earlier steps stand."
 analytics.purge.rows.timeout: "The core did not confirm deleting the trades. The result is unknown; refresh the report before trying again."
 analytics.purge.core_lost: "The core went offline — nothing further was sent."
+analytics.purge.target_changed: "The strategy or access to this core changed. No further requests were sent."
 
 profit_monitor.currency_unknown: "Unknown currency"
 profit_monitor.idle_section: "No trades in this period"

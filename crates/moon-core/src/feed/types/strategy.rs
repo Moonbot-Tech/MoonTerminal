@@ -244,6 +244,17 @@ impl StrategyRow {
         }
     }
 
+    /// Acknowledged checkbox changes leave the saved strategy revision alone.
+    pub fn matches_delete_target(
+        &self,
+        target: &moon_strategy_ops::ops::delete::DeleteTarget,
+    ) -> bool {
+        self.id == target.id
+            && self.name == target.name
+            && self.folder_path == target.folder_path
+            && self.last_edit_ms == target.last_edit_ms
+    }
+
     /// A selected or still-running strategy cannot be removed from the tree.
     pub fn blocks_deletion(&self) -> bool {
         self.checked || self.active != Some(false)

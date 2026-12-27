@@ -697,6 +697,7 @@ analytics.purge.rows.send_failed: "Las operaciones no se enviaron para su elimin
 analytics.purge.timeout: "El núcleo no confirmó este paso: %{step}. Los pasos anteriores siguen en pie."
 analytics.purge.rows.timeout: "El núcleo no confirmó la eliminación de las operaciones. El resultado es desconocido; actualiza el informe antes de volver a intentarlo."
 analytics.purge.core_lost: "El núcleo se desconectó — no se envió nada más."
+analytics.purge.target_changed: "Cambió la estrategia o el acceso al núcleo. No se enviaron más solicitudes."
 
 profit_monitor.currency_unknown: "Moneda desconocida"
 profit_monitor.idle_section: "Sin operaciones en este período"

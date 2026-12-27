@@ -695,6 +695,7 @@ analytics.purge.rows.send_failed: "交易未能发送删除。"
 analytics.purge.timeout: "内核未确认该步骤：%{step}。之前的步骤仍然有效。"
 analytics.purge.rows.timeout: "内核未确认删除交易。结果未知；重试前请先刷新报告。"
 analytics.purge.core_lost: "内核已断开连接——之后未再发送任何内容。"
+analytics.purge.target_changed: "策略或核心访问权限已更改。未再发送请求。"
 
 profit_monitor.currency_unknown: "计价币未知"
 profit_monitor.idle_section: "该时间段内无交易"

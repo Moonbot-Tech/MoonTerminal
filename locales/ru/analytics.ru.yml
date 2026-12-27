@@ -697,6 +697,7 @@ analytics.purge.rows.send_failed: "Сделки не были отправлен
 analytics.purge.timeout: "Ядро не подтвердило шаг: %{step}. Предыдущие шаги остались в силе."
 analytics.purge.rows.timeout: "Ядро не подтвердило удаление сделок. Результат неизвестен; обновите отчёт перед повторной попыткой."
 analytics.purge.core_lost: "Ядро пропало со связи — дальше ничего не отправлено."
+analytics.purge.target_changed: "Стратегия или доступ к ядру изменились. Дальше ничего не отправлено."
 
 profit_monitor.currency_unknown: "Валюта неизвестна"
 profit_monitor.idle_section: "Без сделок за период"

@@ -1,4 +1,4 @@
-//! Purge confirmation wording and safe empty-folder selection. Explicit imports: the parent
+//! Purge confirmation wording and ownership across waits. Explicit imports: the parent
 //! re-exports `gpui::*`, whose own `test` would shadow the built-in attribute.
 
 use moon_core::feed::{StrategyDisable, StrategyRow};
@@ -47,7 +47,7 @@ fn workspace_switch_before_confirm_refuses_purge_without_dispatch() {
 
 /// Every continuation must revalidate its owner, including after an await.
 #[test]
-fn workspace_switch_after_confirm_blocks_every_later_operation() {
+fn every_continuation_checks_the_original_authority() {
     assert!(!purge_core_visible(Some(&[22]), 11));
 
     let src = include_str!("../purge.rs");
@@ -60,28 +60,57 @@ fn workspace_switch_after_confirm_blocks_every_later_operation() {
     ];
     for anchor in guarded {
         assert!(
-            purge_run_method(src, anchor).contains("self.guard_current(cx)?;"),
+            purge_run_method(src, anchor).contains("self.guard_current(cx, step)?;"),
             "{anchor} must revalidate the live workspace before it advances"
         );
     }
 
-    let still_mine = purge_run_method(src, "fn still_mine(");
-    assert!(still_mine.contains("purge_core_visible(workspace, op.core_uid)"));
     let guard = purge_run_method(src, "fn guard_current(");
-    assert!(guard.contains("Err(PurgeStop::ScopeMoved)"));
-    let outcome = src
-        .rsplit_once("match outcome {")
-        .map(|(_, outcome)| outcome)
-        .expect("running purge outcome must be published");
-    assert!(
-        outcome.contains("Err(PurgeStop::ScopeMoved)")
-            && outcome.contains("PurgeState::CountFailed")
-            && outcome.contains("analytics.write_failed_stale"),
-        "a workspace move must stop visibly instead of abandoning the running dialog"
+    assert!(guard.contains("backend.strategy_group_allows(group, self.core_uid)"));
+    assert!(guard.contains("purge_core_visible(view.action_core_ids(), self.core_uid)"));
+    assert!(guard.contains("PurgeFail::TargetChanged"));
+    assert!(guard.contains("op.seq != self.seq"));
+}
+
+#[test]
+fn a_confirmed_purge_stays_with_one_revision_and_process() {
+    use super::{ConfirmedStrategy, PurgeStep};
+    use moon_core::feed::FeedMsg;
+    let mut core = moon_core::session::store::CoreData::new();
+    core.apply(FeedMsg::Strategies(vec![strategy(7, "root")]));
+    core.strategies[0].checked = true;
+    let target = ConfirmedStrategy {
+        group: Some("desk".into()),
+        connection: (core.operation_incarnation(), core.conn_epoch),
+        row: core.strategies[0].delete_target(),
+    };
+    core.apply(FeedMsg::StrategiesRetained(vec![strategy(7, "root")]));
+    assert_eq!(
+        target.check(&core, PurgeStep::Disable),
+        Err(PurgeFail::CoreLost)
+    );
+    core.apply(FeedMsg::Strategies(vec![strategy(7, "root")]));
+    assert_eq!(target.check(&core, PurgeStep::Disable), Ok(()));
+    core.strategies[0].last_edit_ms += 1;
+    assert_eq!(
+        target.check(&core, PurgeStep::Delete),
+        Err(PurgeFail::TargetChanged)
+    );
+    core.strategies[0].last_edit_ms -= 1;
+    assert_eq!(
+        target.check(&core, PurgeStep::Rows),
+        Err(PurgeFail::TargetChanged)
+    );
+    core.strategies.clear();
+    assert_eq!(target.check(&core, PurgeStep::Rows), Ok(()));
+    core.apply(FeedMsg::CoreProcessRestarted);
+    assert_eq!(
+        target.check(&core, PurgeStep::Rows),
+        Err(PurgeFail::CoreLost)
     );
 }
 
-/// Build the only strategy fields the folder decision reads while keeping the fixture explicit.
+/// A stopped row for purge confirmation.
 fn strategy(id: u64, folder_path: &str) -> StrategyRow {
     StrategyRow {
         id,
@@ -292,7 +321,7 @@ fn report_rows_only_uses_the_exact_confirmation_snapshot() {
     assert!(exact.contains("hide_report_rows_for_purge(self.core_uid, epoch, ids)"));
     assert!(!exact.contains("PURGE_PASSES"));
     let branch = run
-        .split("if self.mode == PurgeMode::RowsOnly")
+        .split("let Some(confirmed) = &self.confirmed else")
         .nth(1)
         .and_then(|tail| tail.split("self.open_step(cx, PurgeStep::Disable)").next())
         .expect("rows-only branch must return before the whole purge");

@@ -1240,7 +1240,7 @@ fn strategy_purge_requests_its_own_folder_and_waits_for_the_row() {
         .collect::<String>()
         .replace(",)", ")");
     let delete = code
-        .find("session.delete_strategy(core_uid,row.delete_target(),row.folder_path.clone(),false)")
+        .find("session.delete_strategy(core_uid,target.clone(),target.folder_path.clone(),false)")
         .unwrap();
     let absent = code[delete..].find("strategy.is_none()").unwrap();
     let hide = code[delete..].find("self.purge_rows(").unwrap();

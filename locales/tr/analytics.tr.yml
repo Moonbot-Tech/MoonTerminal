@@ -697,6 +697,7 @@ analytics.purge.rows.send_failed: "İşlemler silinmek üzere gönderilmedi."
 analytics.purge.timeout: "Çekirdek bu adımı onaylamadı: %{step}. Önceki adımlar duruyor."
 analytics.purge.rows.timeout: "Çekirdek işlem silmeyi onaylamadı. Sonuç bilinmiyor; yeniden denemeden önce raporu yenileyin."
 analytics.purge.core_lost: "Çekirdek bağlantısı koptu — sonrası gönderilmedi."
+analytics.purge.target_changed: "Strateji veya çekirdeğe erişim değişti. Başka bir istek gönderilmedi."
 
 profit_monitor.currency_unknown: "Bilinmeyen para birimi"
 profit_monitor.idle_section: "Bu dönemde işlem yok"
