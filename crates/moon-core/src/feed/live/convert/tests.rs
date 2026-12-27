@@ -192,9 +192,10 @@ fn startup_status_maps_local_port_and_physical_packet_fields() {
 fn zero_round_trip_is_not_a_measurement() {
     let h = moonproto::state::KernelHealth {
         core_round_trip_ms: Some(0),
+        extreme_memory_mode: Some(false),
         ..Default::default()
     };
-    assert_eq!(sys_status_from_proto(h, 0).round_trip_ms, None);
+    assert_eq!(sys_status_from_proto(h, 0).unwrap().round_trip_ms, None);
 
     let mut proto = moonproto::StartupStatus::default();
     proto.round_trip_ms = Some(0);
@@ -226,7 +227,7 @@ fn kernel_health_maps_each_field_by_scope() {
         extreme_memory_mode: Some(true),
         ..Default::default()
     };
-    let sys = sys_status_from_proto(h, 1_780_000_000_000);
+    let sys = sys_status_from_proto(h, 1_780_000_000_000).unwrap();
     // The Compact badge on every core list reads this one field.
     assert_eq!(sys.extreme_memory_mode, Some(true));
     assert!(sys.is_compact());
@@ -240,6 +241,27 @@ fn kernel_health_maps_each_field_by_scope() {
     assert_eq!(sys.updated_ms, 1_780_000_000_000);
 }
 
+#[test]
+fn kernel_health_token_change_is_not_a_ping() {
+    let mut h = moonproto::state::KernelHealth {
+        extreme_memory_mode: Some(true),
+        system_cpu_percent: 93,
+        core_round_trip_ms: Some(400),
+        ..Default::default()
+    };
+    assert!(sys_status_from_proto(h, 1000).unwrap().is_compact());
+    // A reconnect publishes a reset health snapshot with the old measurements.
+    h.extreme_memory_mode = None;
+    assert!(sys_status_from_proto(h, 2000).is_none());
+    h.extreme_memory_mode = Some(false);
+    h.system_cpu_percent = 15;
+    h.core_round_trip_ms = Some(50);
+    let sys = sys_status_from_proto(h, 3000).unwrap();
+    assert_eq!(sys.system_cpu_percent, Some(15));
+    assert_eq!(sys.round_trip_ms, Some(50));
+    assert!(!sys.is_compact());
+}
+
 /// Memory / CPU-count Options stay `None` until the lower-rate profile arrives —
 /// the converter must not fabricate a value on a CPU-only ping.
 #[test]
@@ -247,13 +269,13 @@ fn kernel_health_preserves_absent_memory() {
     let h = moonproto::state::KernelHealth {
         process_cpu_percent: 5,
         system_cpu_percent: 9,
+        extreme_memory_mode: Some(false),
         used_memory_mb: None,
         free_physical_memory_mb: None,
         logical_cpu_count: None,
         ..Default::default()
     };
-    let sys = sys_status_from_proto(h, 42);
-    // No Ping has said Compact, so no surface may mark the core.
+    let sys = sys_status_from_proto(h, 42).unwrap();
     assert!(!sys.is_compact());
     assert_eq!(sys.process_cpu_percent, Some(5));
     assert_eq!(sys.system_cpu_percent, Some(9));
@@ -488,7 +510,7 @@ fn a_key_without_an_expiration_reports_no_day_count() {
     );
     assert!(!unknown.is_known(), "a zero day-count means no expiry");
 
-    let expiry = api_key_expiry_from_proto(unknown, std::time::UNIX_EPOCH);
+    let expiry = api_key_expiry_from_proto(unknown, std::time::UNIX_EPOCH, None).unwrap();
 
     assert!(!expiry.known);
     assert_eq!(expiry.days_left, None, "no expiry is not zero days left");
@@ -512,7 +534,7 @@ fn a_legacy_answer_keeps_a_count_but_no_date() {
         "this constructor builds the legacy shape, which is the point of the test"
     );
 
-    let expiry = api_key_expiry_from_proto(legacy, std::time::UNIX_EPOCH);
+    let expiry = api_key_expiry_from_proto(legacy, std::time::UNIX_EPOCH, None).unwrap();
 
     assert!(expiry.known);
     assert_eq!(expiry.days_left, Some(10), "derived from the date");
@@ -538,15 +560,19 @@ fn an_implausible_negative_count_is_not_taken_as_expired() {
     // Read a thousand days after that date: the derived count is about -1000.
     let long_after = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_365 * 86_400);
 
-    let expiry = api_key_expiry_from_proto(placeholder, long_after);
-
-    assert!(expiry.known, "the answer still carries an expiration");
-    assert_eq!(expiry.days_left, None, "-1000 days is not a day count");
-    assert_eq!(expiry.at_unix, None);
+    assert!(api_key_expiry_from_proto(placeholder, long_after, None).is_none());
+    let bybit = api_key_expiry_from_proto(
+        placeholder,
+        long_after,
+        Some(moonproto::ExchangeCode::FBybit),
+    )
+    .unwrap();
+    assert!(bybit.unlimited);
+    assert_eq!(bybit.days_left_at(0), None);
 
     // Ten days past its date is an ordinary expired key and must be preserved.
     let recent = std::time::UNIX_EPOCH + std::time::Duration::from_secs(375 * 86_400);
-    let expired = api_key_expiry_from_proto(placeholder, recent);
+    let expired = api_key_expiry_from_proto(placeholder, recent, None).unwrap();
     assert_eq!(expired.days_left, Some(-10));
 }
 
@@ -555,7 +581,7 @@ fn an_implausible_negative_count_is_not_taken_as_expired() {
 /// but 42 days left" into an unlimited key — an infinity glyph over a key with six weeks to live.
 #[test]
 fn a_count_survives_an_unusable_date() {
-    let (days, unlimited) = api_days_and_unlimited(false, Some(42), None);
+    let (days, unlimited) = api_days_and_unlimited(false, Some(42), None, false);
 
     assert!(!unlimited, "42 days is not an unlimited key");
     assert_eq!(days, Some(42));
@@ -565,13 +591,13 @@ fn a_count_survives_an_unusable_date() {
 /// wire always puts that zero there, so reading it as a countdown would warn on every such key.
 #[test]
 fn no_date_and_no_count_is_an_unlimited_key() {
-    let (days, unlimited) = api_days_and_unlimited(false, Some(0), None);
+    let (days, unlimited) = api_days_and_unlimited(false, Some(0), None, false);
 
     assert!(unlimited);
     assert_eq!(days, None, "the zero is not a countdown");
 
     // A legacy answer carries no count field at all; an empty date still means unlimited.
-    let (days, unlimited) = api_days_and_unlimited(false, None, None);
+    let (days, unlimited) = api_days_and_unlimited(false, None, None, false);
     assert!(unlimited);
     assert_eq!(days, None);
 }
@@ -579,12 +605,12 @@ fn no_date_and_no_count_is_an_unlimited_key() {
 /// A dated answer is never unlimited, and a zero count on it is a real "less than a day left".
 #[test]
 fn a_dated_answer_keeps_its_count_including_zero() {
-    let (days, unlimited) = api_days_and_unlimited(true, Some(0), None);
+    let (days, unlimited) = api_days_and_unlimited(true, Some(0), None, false);
     assert!(!unlimited, "the date exists, so the key expires");
     assert_eq!(days, Some(0), "zero days left, not 'no expiry'");
 
     // No count field: the date-derived fallback supplies it.
-    let (days, unlimited) = api_days_and_unlimited(true, None, Some(10));
+    let (days, unlimited) = api_days_and_unlimited(true, None, Some(10), false);
     assert!(!unlimited);
     assert_eq!(days, Some(10));
 }
@@ -593,7 +619,7 @@ fn a_dated_answer_keeps_its_count_including_zero() {
 /// date must not turn it into an unlimited key — it is simply unusable.
 #[test]
 fn an_implausible_count_never_becomes_unlimited() {
-    let (days, unlimited) = api_days_and_unlimited(true, Some(-1000), None);
+    let (days, unlimited) = api_days_and_unlimited(true, Some(-1000), None, false);
     assert_eq!(days, None);
     assert!(
         !unlimited,
@@ -604,19 +630,31 @@ fn an_implausible_count_never_becomes_unlimited() {
 /// Seconds in one day, matching the converter's own unit for the backwards-date check.
 const DAY_SECS: i64 = 86_400;
 
-/// A positive count N in 1..=90 beside a date about N days in the past is one fact said twice
-/// with the sign flipped. Trusting the date would show the key as already expired (`0 дн` on the
-/// warning, `истёк` in the column) for as long as the core keeps publishing that shape.
-///
-/// The oracle is the receipt plus N days, computed here from that rule — not by re-reading a
-/// field the function just wrote.
+#[test]
+fn an_expired_binance_key_does_not_become_valid_again() {
+    let now = 1_700_000_000;
+    let expired = now - DAY_SECS / 2 - 1;
+    let expiry = ApiKeyExpiry {
+        at_unix: kept_at_unix(now, 1, expired, false),
+        days_left: Some(1),
+        checked_ms: now * 1_000,
+        known: true,
+        unlimited: false,
+    };
+    assert_eq!(expiry.days_left_at((expired - 1) * 1_000), Some(0));
+    assert_eq!(expiry.days_left_at((expired + 1) * 1_000), Some(-1));
+    assert_eq!(expiry.days_left_at(now * 1_000), Some(-1));
+    assert_eq!(expiry.days_left_at((now + DAY_SECS) * 1_000), Some(-2));
+}
+
+/// A Bybit expiry mirrored into the past counts down from the receipt.
 #[test]
 fn a_backwards_date_is_anchored_on_the_day_count() {
     let now = 1_700_000_000;
     let days = 30;
     let published = now - i64::from(days) * DAY_SECS;
 
-    let kept = kept_at_unix(now, Some(days), Some(published));
+    let kept = kept_at_unix(now, days, published, true);
 
     assert_eq!(kept, Some(now + i64::from(days) * DAY_SECS));
 }
@@ -629,7 +667,7 @@ fn a_forwarded_expiry_ages_from_the_receipt() {
     let now = 1_700_000_000;
     let days = 30i32;
     let checked_ms = now * 1_000;
-    let at_unix = kept_at_unix(now, Some(days), Some(now - i64::from(days) * DAY_SECS));
+    let at_unix = kept_at_unix(now, days, now - i64::from(days) * DAY_SECS, true);
     let stored = ApiKeyExpiry {
         unlimited: false,
         known: true,
@@ -656,35 +694,34 @@ fn a_backwards_date_tolerates_one_day_and_no_more() {
     let forward = now + i64::from(days) * DAY_SECS;
 
     assert_eq!(
-        kept_at_unix(now, Some(days), Some(mirrored + DAY_SECS)),
+        kept_at_unix(now, days, mirrored + DAY_SECS, true),
         Some(forward),
         "one day toward the present"
     );
     assert_eq!(
-        kept_at_unix(now, Some(days), Some(mirrored - DAY_SECS)),
+        kept_at_unix(now, days, mirrored - DAY_SECS, true),
         Some(forward),
         "one day further into the past"
     );
     assert_eq!(
-        kept_at_unix(now, Some(days), Some(mirrored + DAY_SECS + 1)),
+        kept_at_unix(now, days, mirrored + DAY_SECS + 1, true),
         Some(mirrored + DAY_SECS + 1),
         "a second beyond one day keeps the published date"
     );
     assert_eq!(
-        kept_at_unix(now, Some(days), Some(mirrored - DAY_SECS - 1)),
+        kept_at_unix(now, days, mirrored - DAY_SECS - 1, true),
         Some(mirrored - DAY_SECS - 1)
     );
 }
 
-/// The ends of the range rewrite, and the two counts just outside it do not. 0 is a key on its
-/// last day or already past; 91 is past the horizon this correction is allowed to touch.
+/// A mirrored Bybit date can lie beyond the warning horizon.
 #[test]
-fn only_counts_from_one_to_ninety_are_forwarded() {
+fn positive_bybit_counts_are_forwarded_only_when_mirrored() {
     let now = 1_700_000_000;
-    for days in [1i32, 90] {
+    for days in [1i32, 90, 91] {
         let published = now - i64::from(days) * DAY_SECS;
         assert_eq!(
-            kept_at_unix(now, Some(days), Some(published)),
+            kept_at_unix(now, days, published, true),
             Some(now + i64::from(days) * DAY_SECS),
             "{days}"
         );
@@ -692,14 +729,11 @@ fn only_counts_from_one_to_ninety_are_forwarded() {
     for days in [0i32, 91, -10] {
         let published = now - 10 * DAY_SECS;
         assert_eq!(
-            kept_at_unix(now, Some(days), Some(published)),
+            kept_at_unix(now, days, published, true),
             Some(published),
             "{days} keeps the published date"
         );
     }
-    // 91 days in the past is also outside the plausible window, so the date is dropped rather
-    // than turned into a future expiry.
-    assert_eq!(kept_at_unix(now, Some(91), Some(now - 91 * DAY_SECS)), None);
 }
 
 /// A date that already agrees with the count is a normal key. Rewriting it to `now + N days`
@@ -709,10 +743,7 @@ fn an_agreeing_future_date_is_kept() {
     let now = 1_700_000_000;
     let published = now + 30 * DAY_SECS + 3_600;
 
-    assert_eq!(
-        kept_at_unix(now, Some(30), Some(published)),
-        Some(published)
-    );
+    assert_eq!(kept_at_unix(now, 30, published, true), Some(published));
 }
 
 /// A genuinely past date with a matching non-positive count is a key that has expired. The date
@@ -724,7 +755,7 @@ fn a_past_date_with_a_matching_non_positive_count_stays_past() {
     let days = -10i32;
     let published = now + i64::from(days) * DAY_SECS;
     let checked_ms = now * 1_000;
-    let at_unix = kept_at_unix(now, Some(days), Some(published));
+    let at_unix = kept_at_unix(now, days, published, true);
     let stored = ApiKeyExpiry {
         unlimited: false,
         known: true,
@@ -737,35 +768,16 @@ fn a_past_date_with_a_matching_non_positive_count_stays_past() {
     assert_eq!(stored.days_left_at(checked_ms), Some(days));
 }
 
-/// A round 1000 is the stand-in two Bybit cores answer for a key with no expiry, and the date
-/// beside it is about 1000 days in the past — outside the plausible window, so it is dropped
-/// rather than forwarded. The count stays, and a count of a year or more is what the column
-/// draws as unlimited. Forwarding it to `now + 1000 days` would invent an expiry the stand-in
-/// does not have.
 #[test]
-fn a_thousand_day_stand_in_is_not_forwarded() {
-    let now = 1_700_000_000;
-    let published = now - 1_000 * DAY_SECS;
-
+fn only_bybit_uses_a_thousand_days_as_a_perpetual_marker() {
     assert_eq!(
-        kept_at_unix(now, Some(1000), Some(published)),
-        None,
-        "a date 1000 days in the past is not a usable expiry"
+        api_days_and_unlimited(true, Some(1000), Some(-1000), true),
+        (None, true)
     );
-    let (days, unlimited) = api_days_and_unlimited(true, Some(1000), Some(-1000));
-    assert_eq!(days, Some(1000));
-    assert!(
-        !unlimited,
-        "dropping the date must not invent an unlimited flag"
+    assert_eq!(
+        api_days_and_unlimited(true, Some(1000), Some(1000), false),
+        (Some(1000), false)
     );
-    let stored = ApiKeyExpiry {
-        unlimited: false,
-        known: true,
-        days_left: days,
-        at_unix: None,
-        checked_ms: now * 1_000,
-    };
-    assert_eq!(stored.days_left_at(now * 1_000), Some(1000));
 }
 
 /// A count the plausibility range REJECTS still proves the core was talking about a lifetime, so
@@ -773,7 +785,7 @@ fn a_thousand_day_stand_in_is_not_forwarded() {
 /// an infinity glyph on a key whose only number we just threw away.
 #[test]
 fn a_rejected_count_does_not_become_unlimited() {
-    let (days, unlimited) = api_days_and_unlimited(false, Some(-1000), None);
+    let (days, unlimited) = api_days_and_unlimited(false, Some(-1000), None, false);
 
     assert_eq!(days, None, "the junk count is not shown");
     assert!(
@@ -1234,4 +1246,20 @@ fn a_missing_bot_name_is_not_an_empty_one() {
         name(serde_json::json!({ "bot_name": "Desk-1" })),
         Some("Desk-1".to_string())
     );
+}
+
+#[test]
+fn legacy_bybit_dates_age_as_counts_in_either_direction() {
+    let check = std::time::UNIX_EPOCH + std::time::Duration::from_secs(100 * 86400);
+    for expiry in [97, 103] {
+        let date = std::time::UNIX_EPOCH + std::time::Duration::from_secs(expiry * 86400);
+        let legacy = moonproto::ApiExpirationTime::from_time(
+            moonproto::MoonTime::from_system_time(date).unwrap(),
+        );
+        let stored =
+            api_key_expiry_from_proto(legacy, check, Some(moonproto::ExchangeCode::ByBit)).unwrap();
+        assert_eq!(stored.at_unix, None);
+        assert_eq!(stored.days_left, Some(3));
+        assert_eq!(stored.days_left_at(stored.checked_ms + 86400000), Some(2));
+    }
 }

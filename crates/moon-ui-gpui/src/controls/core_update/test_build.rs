@@ -11,7 +11,7 @@
 //! "Check now": it asks the scope's cores that report the discovery to look again at once.
 
 use gpui::*;
-use moon_core::feed::{CoreTestBuild, CoreTestBuildStatus};
+use moon_core::feed::{CoreTestBuild, CoreTestBuildStatus, CoreTestBuildVersion};
 use moon_core::session::CoreId;
 use moon_ui::{
     MoonButton, MoonButtonVariant, MoonInputState, MoonPalette, MoonSize, h_flex, v_flex,
@@ -21,22 +21,13 @@ use rust_i18n::t;
 use crate::Backend;
 use crate::design::{self, moon};
 
-/// One advertised test build, as the button draws and fills it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OfferedBuild {
-    /// Button text, as moonproto spells it: `7.73 N8`.
-    pub(crate) display: String,
-    /// What the field receives, as moonproto spells it: `MoonBot-N8`.
-    pub(crate) install_name: String,
-}
-
 /// What a scope's cores report about their latest test build, folded for one prompt.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct TestBuildOffer {
     /// Distinct builds at least one core of the scope can take (`CoreTestBuildVersion::offered_to`:
     /// not already on it, not on a higher version, version known), in scope order. Usually
     /// one; two only when the scope mixes platforms whose publishers advertise different builds.
-    pub(crate) builds: Vec<OfferedBuild>,
+    pub(crate) builds: Vec<CoreTestBuildVersion>,
     /// The one line drawn under the buttons, when there is something to say.
     pub(crate) note: Option<TestBuildNote>,
     /// The cores "Check now" asks (`CoreData::can_check_test_build`), in scope order.
@@ -113,15 +104,16 @@ pub(crate) fn fold_offer<'a>(cores: impl IntoIterator<Item = ScopeCore<'a>>) -> 
         if !latest.offered_to(version, suffix) {
             continue;
         }
-        if offer
+        // The field receives only the install name. Show its newest offered
+        // version while preserving the order of distinct names.
+        match offer
             .builds
-            .iter()
-            .all(|known| known.install_name != latest.install_name)
+            .iter_mut()
+            .find(|known| known.install_name == latest.install_name)
         {
-            offer.builds.push(OfferedBuild {
-                display: latest.display.clone(),
-                install_name: latest.install_name.clone(),
-            });
+            Some(known) if known.version < latest.version => known.clone_from(latest),
+            Some(_) => {}
+            None => offer.builds.push(latest.clone()),
         }
     }
     let nothing_offered = offer.builds.is_empty();

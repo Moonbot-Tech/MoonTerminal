@@ -372,7 +372,8 @@ impl Render for DebugPerfWindow {
             ))
             .child(Self::stat_row(
                 "gpu",
-                format!("process {:.1}%", snap.gpu_process),
+                snap.gpu_process
+                    .map_or_else(|| "—".to_string(), |gpu| format!("process {gpu:.1}%")),
                 p,
                 cx,
             ))

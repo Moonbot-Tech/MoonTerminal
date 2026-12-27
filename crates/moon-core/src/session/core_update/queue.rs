@@ -21,7 +21,7 @@ pub(super) struct Lane {
 /// Metadata captured at enqueue time, needed later to close out the attempt's history row.
 pub(super) struct AttemptMeta {
     /// When THIS attempt was enqueued, for the history record.
-    pub(super) started_ms: i64,
+    pub(super) started: UpdateTime,
     /// The core's display name at enqueue; see [`CoreUpdateRecord::core_name`].
     pub(super) core_name: String,
     /// The target requested at enqueue -- read back at pop time and moved into the `Sent` phase.
@@ -52,24 +52,11 @@ pub(crate) struct CoreUpdateQueue {
     pub(super) history: VecDeque<CoreUpdateRecord>,
     pub(super) rev: u64,
     pub(super) history_rev: u64,
-    /// Highest `now_ms` this queue has ever ticked at, used to keep the clock this queue reads
-    /// non-decreasing; see [`SessionManager::tick_core_updates`].
-    pub(super) last_now_ms: i64,
 }
 
 impl CoreUpdateQueue {
     pub(super) fn bump_rev(&mut self) {
         self.rev = self.rev.wrapping_add(1);
-    }
-
-    /// Clamp `now_ms` to the highest value this queue has ever seen, and raise the floor to the
-    /// result. The ONE non-decreasing sequence every timestamp this queue records is drawn from --
-    /// see `last_now_ms` and every call site -- so a `started_ms` and an `ended_ms` can never be
-    /// drawn from different clocks, whichever public entry point produced each of them.
-    pub(super) fn clamped_now(&mut self, now_ms: i64) -> i64 {
-        let v = now_ms.max(self.last_now_ms);
-        self.last_now_ms = v;
-        v
     }
 }
 
@@ -84,8 +71,7 @@ pub(super) enum Transition {
         from: Option<u32>,
         from_suffix: Option<String>,
         epoch0: u64,
-        sent_at_ms: i64,
-        left_at_ms: i64,
+        sent_at: UpdateTime,
         addressed: Option<AddressedUpdate>,
     },
     /// An addressed update reported something new while still `Sent`: record it in place.
@@ -98,7 +84,7 @@ pub(super) enum Transition {
         from: Option<u32>,
         from_suffix: Option<String>,
         epoch0: u64,
-        sent_at_ms: i64,
+        sent_at: UpdateTime,
         rejects0: u64,
         addressed: AddressedUpdate,
     },

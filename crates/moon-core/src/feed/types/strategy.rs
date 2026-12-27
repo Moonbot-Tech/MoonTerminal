@@ -53,7 +53,7 @@ pub enum EngineActionKind {
     MoonStreamer(super::MoonStreamerAction),
     /// The Linux core's extreme RAM savings mode was saved (moonproto `set_extreme_memory_mode`,
     /// MoonBot 7.73 N7 and later); a changed mode restarts the core's service. The terminal does
-    /// not send this yet; another client of the same core can, and its result reaches here.
+    /// not need to receive the answer before the core restarts.
     ExtremeMemoryMode {
         on: bool,
     },

@@ -40,6 +40,7 @@ struct StatusSession<'a> {
     fault: Option<Cow<'a, ConnFault>>,
     startup: Option<CoreStartupStatus>,
     sync: Option<(ReportSyncProgress, bool)>,
+    link_lost: bool,
     paid_license: Option<bool>,
 }
 
@@ -58,6 +59,7 @@ impl<'a> StatusSession<'a> {
                 .filter(|_| ready)
                 .and_then(|core| core.report_sync)
                 .map(|sync| (sync, sync_visible(sync, now_ms))),
+            link_lost: down.is_some_and(|core| core.link_lost),
             paid_license: core
                 .and_then(|core| core.license)
                 .map(|license| license.paid_version),
@@ -73,6 +75,7 @@ impl<'a> StatusSession<'a> {
             fault: self.fault.map(|fault| Cow::Owned(fault.into_owned())),
             startup: self.startup,
             sync: self.sync,
+            link_lost: self.link_lost,
             paid_license: self.paid_license,
         }
     }
@@ -131,10 +134,10 @@ impl StatusModel {
         Self {
             total: conn.total,
             ready: conn.ready,
-            any_failed: conn
-                .down
-                .iter()
-                .any(|row| matches!(row.status, ConnStatus::Failed(_) | ConnStatus::Disconnected)),
+            any_failed: conn.down.iter().any(|row| {
+                matches!(row.status, ConnStatus::Failed(_) | ConnStatus::Disconnected)
+                    || input.store.core(row.id).is_some_and(|core| core.link_lost)
+            }),
             down_text: down_text.into(),
             sync_value: sync_value.map(Into::into),
             license_total: license.total,
@@ -357,10 +360,15 @@ impl Shell {
         let group_gap = if compact { 5.0 } else { 10.0 };
         let tooltip_text = if compact {
             let mut text = format!(
-                "{status_text}\n{license_text}\nBOOK {book_levels} · FPS {fps:.0}\n\
-                 CPU APP/SYS {:.1}% / {:.1}% · GPU {:.1}%\n\
+                "{status_text}\n{license_text}\nBOOK {book_levels} · UI FPS {fps:.0}\n\
+                 CPU APP/SYS {:.1}% / {:.1}% · GPU {}\n\
                  RAM {:.1} MiB · Δ5s {:+.1} MiB",
-                snap.cpu_process, snap.cpu_system, snap.gpu_process, snap.mem_mb, snap.mem_delta_mb
+                snap.cpu_process,
+                snap.cpu_system,
+                snap.gpu_process
+                    .map_or_else(|| "—".to_string(), |gpu| format!("{gpu:.1}%")),
+                snap.mem_mb,
+                snap.mem_delta_mb
             );
             if !status.down_text.is_empty() {
                 text.push_str("\n\n");
@@ -498,7 +506,8 @@ impl Shell {
             MoonStatusItem::new(format!("{book_levels}"))
                 .color(p.text_soft)
                 .gap_after(value_gap),
-            MoonStatusItem::new("FPS")
+            MoonStatusItem::new("UI FPS")
+                .tooltip(t!("status.ui_fps_hint").to_string())
                 .color(p.text_muted)
                 .gap_after(inner_gap),
             MoonStatusItem::new(format!("{fps:.0}"))
@@ -518,9 +527,12 @@ impl Shell {
             MoonStatusItem::new("GPU")
                 .color(p.text_muted)
                 .gap_after(inner_gap),
-            MoonStatusItem::new(format!("{:.0}%", snap.gpu_process))
-                .color(p.text_soft)
-                .gap_after(value_gap),
+            MoonStatusItem::new(
+                snap.gpu_process
+                    .map_or_else(|| "—".to_string(), |gpu| format!("{gpu:.0}%")),
+            )
+            .color(p.text_soft)
+            .gap_after(value_gap),
             MoonStatusItem::new("RAM")
                 .color(p.text_muted)
                 .gap_after(inner_gap),

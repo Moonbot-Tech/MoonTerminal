@@ -66,7 +66,7 @@ pub(crate) enum CoreAction {
     SetGroup(String),
     /// Ask for a new group's name and move the selected core there.
     NewGroup,
-    /// Turn data kind `n` (0..8 filters, 8 `log_delivery`) on or off.
+    /// Turn the selected feed switch on or off.
     Feed(usize, bool),
     Proto(Option<TransportVersion>),
     Preset(WorkspaceMembership),
@@ -112,7 +112,7 @@ pub(crate) type CoreAct = Rc<dyn Fn(CoreAction, &mut Window, &mut App)>;
 pub(crate) const FEEDS_KEY: &str = "core-feeds";
 pub(crate) const ADVANCED_KEY: &str = "core-advanced";
 
-/// Whether the list marks a core with "n/9": it receives fewer than all nine data kinds.
+/// Whether any of the feed switches is off.
 pub(crate) fn feeds_partial(feeds_on: u8) -> bool {
     feeds_on < FEED_TOTAL
 }
@@ -616,8 +616,8 @@ pub(crate) struct CoreCard {
     pub(crate) group: String,
     /// Every group name in the draft, sorted.
     pub(crate) groups: Vec<String>,
-    /// The nine data kinds (eight filters, then `log_delivery`).
-    pub(crate) feeds: [bool; 9],
+    /// The supported filters and the core-side log request.
+    pub(crate) feeds: [bool; FEED_FLAGS.len()],
     /// An older core keeps sending its log although `log_delivery` is off.
     pub(crate) log_ignored: bool,
     pub(crate) proto: Option<TransportVersion>,
@@ -995,17 +995,14 @@ pub(crate) fn core_card(
             .gap(design::ui_px(cx, 6.0))
             .pb(design::ui_px(cx, 8.0));
         for (index, on_now) in card.feeds.iter().copied().enumerate() {
-            let label = match FEED_FLAGS.get(index) {
-                Some((key, _, _)) => t!(*key).to_string(),
-                None if card.log_ignored => format!(
-                    "{} ({})",
-                    t!("conn.tip.log_delivery"),
-                    t!("conn.log_delivery_ignored")
-                ),
-                None => t!("conn.tip.log_delivery").to_string(),
+            let (card_id, key, _, _) = FEED_FLAGS[index];
+            let label = if key == "conn.tip.log_delivery" && card.log_ignored {
+                format!("{} ({})", t!(key), t!("conn.log_delivery_ignored"))
+            } else {
+                t!(key).to_string()
             };
             let act = act.clone();
-            let id = format!("core-card-feed-{index}");
+            let id = format!("core-card-feed-{card_id}");
             col = col.child(floored_checkbox(
                 &id,
                 &label,

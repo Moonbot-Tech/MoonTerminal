@@ -750,15 +750,8 @@ impl Shell {
                 // number in both. Machines only a configuration names (offline cores) follow them,
                 // numbered after every machine Core Status can show, so they never shift its numbers.
                 let (server_order, server_names) = if prefs.group_by_server {
-                    let mut reported: Vec<std::net::IpAddr> = backend
-                        .config
-                        .servers
-                        .iter()
-                        .filter_map(|server| store.core(server.id)?.endpoint)
-                        .map(|endpoint| endpoint.address)
-                        .collect();
-                    reported.sort_unstable();
-                    reported.dedup();
+                    let mut reported =
+                        crate::panels::reported_server_addresses(&backend.config, store);
                     let mut configured: Vec<std::net::IpAddr> = machines
                         .values()
                         .copied()

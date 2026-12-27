@@ -256,6 +256,7 @@ fn next_regular_poll(now_unix: u64, attempt_unix: u64, phase_seconds: u64) -> u6
 fn failure_backoff(retry: DiscoveryRetry, streak: usize) -> Duration {
     let index = streak.saturating_sub(1);
     let seconds = match retry {
+        DiscoveryRetry::Transport => POLL_WINDOW_SECONDS,
         DiscoveryRetry::RateLimited => {
             RATE_BACKOFF_SECONDS[index.min(RATE_BACKOFF_SECONDS.len() - 1)]
         }
@@ -412,7 +413,13 @@ impl UpdateController {
                     controller.update(cx, |this, cx| {
                         match result {
                             Ok(result) => this.adopt_discovery(result.eligibility, cx),
-                            Err(error) => log::warn!("update check failed: {error}"),
+                            Err(error)
+                                if error.retry() != DiscoveryRetry::Transport
+                                    || schedule.failure_streak == 1 =>
+                            {
+                                log::warn!("update check failed: {error}")
+                            }
+                            Err(_) => {}
                         }
                         polling_continues_after(&this.state)
                     })

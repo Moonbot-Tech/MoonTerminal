@@ -530,5 +530,22 @@ pub(crate) fn visual_app() -> gpui::TestAppContext {
     cx
 }
 
+/// A directory per warning test keeps the SQLite file and any WAL or SHM sidecars
+/// under one guard. Bind the guard before opening a connection so it drops last.
+pub(crate) fn warning_database() -> (impl Drop, std::path::PathBuf) {
+    struct Guard(std::path::PathBuf);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("moon-warning-{}-{n}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("warnings.sqlite");
+    (Guard(dir), path)
+}
+
 #[cfg(test)]
 mod tests;

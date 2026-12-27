@@ -669,9 +669,8 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
     // `cfg/` directory is settled before anything is added to it. `diagnostics.toml` is in neither
     // migration's file list, so no move could reach it either way.
     moon_core::diagnostics::ensure_file();
-    // Announced only now, and from the ACTIVE state rather than the one `init` returned:
-    // `ensure_file` may have found a file that appeared in between and re-applied it, and a
-    // warning naming the switches has to name the ones actually in force.
+    // Pick up a file that appeared after early logger initialization.
+    let _ = moon_core::diagnostics::poll();
     moon_core::diagnostics::announce(&moon_core::diagnostics::active());
 
     // Read the core-keyed stores BEFORE the config: `AppConfig::load` assigns uids to entries

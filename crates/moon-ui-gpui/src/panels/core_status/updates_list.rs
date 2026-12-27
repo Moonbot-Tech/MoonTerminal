@@ -68,7 +68,7 @@ fn columns() -> Vec<MoonDataTableColumn> {
 ///     server_names: Server display name per lane/endpoint IP -- never the raw address.
 ///     state: Persisted table interaction state.
 ///     zone: User-selected display time zone.
-///     now_ms: Injected clock, used to compute a live in-flight duration.
+///     now: Monotonic clock, used to compute a live in-flight duration.
 ///     backend: Shared terminal state a failed history row's retry button commands.
 ///     cx: Panel context.
 ///
@@ -84,7 +84,7 @@ pub(super) fn updates_table(
     server_names: Rc<HashMap<IpAddr, String>>,
     state: &Entity<MoonDataTableState>,
     zone: &jiff::tz::TimeZone,
-    now_ms: i64,
+    now: std::time::Instant,
     backend: &Entity<Backend>,
     cx: &Context<CoreStatusView>,
 ) -> impl IntoElement {
@@ -104,7 +104,7 @@ pub(super) fn updates_table(
             let zone = zone.clone();
             move |ix, _window, app| {
                 if ix < live_count {
-                    live_row(ix, &live_rows[ix], &server_names, &zone, now_ms)
+                    live_row(ix, &live_rows[ix], &server_names, &zone, now)
                 } else {
                     let hist_ix = ix - live_count;
                     history_row(
@@ -136,7 +136,7 @@ fn live_row(
     row: &CoreStatusRow,
     server_names: &HashMap<IpAddr, String>,
     zone: &jiff::tz::TimeZone,
-    now_ms: i64,
+    now: std::time::Instant,
 ) -> MoonDataRow {
     let server = row
         .endpoint
@@ -151,24 +151,27 @@ fn live_row(
             target,
             from,
             from_suffix,
-            sent_at_ms,
+            sent_at,
             ..
         }
         | CoreUpdatePhase::Waiting {
             target,
             from,
             from_suffix,
-            sent_at_ms,
+            sent_at,
             ..
         } => steps_row(
             ix,
-            time_text(*sent_at_ms, zone),
+            time_text(sent_at.unix_ms, zone),
             core,
             server,
             live_from_to(*from, from_suffix.as_deref()),
             target_text(target),
             phase,
-            crate::panels::common::warn_duration_text(*sent_at_ms, Some(now_ms)),
+            crate::panels::common::warn_duration_text(
+                0,
+                Some(now.saturating_duration_since(sent_at.instant).as_millis() as i64),
+            ),
         ),
         // `Queued` carries only a lane address and a stall flag -- no timestamp, target or
         // baseline build -- so every column but the phase steps stays a dash until the queue

@@ -66,9 +66,7 @@ diag_counters!(
     CHART_ARRIVAL_PULSE => "chart_arrival_pulse",
     // Order-line hover enter/leave inside the fast mouse-move branch. Each one is a `cx.notify()`
     // that dirties the view AND every ancestor, and a re-rendered root bypasses every descendant's
-    // cache — so one of these repaints the entire window. `chart_input_notify` and
-    // `chart_canvas_notify` do NOT cover this path, which is why storm-time window repaints have
-    // gone unexplained: the gate watched counters blind to the branch that fires.
+    // cache. This is a separate source of window repaints from chart input notifications.
     CHART_HOVER_NOTIFY => "chart_hover_notify",
     SHELL_RENDER      => "shell_render",
     // Microseconds per second inside `Shell::render` — the group window's OWN element tree: the
@@ -385,7 +383,6 @@ diag_counters!(
     SHELL_OBS_NOTIFY  => "shell_obs_notify",
     CHART_OBS_FIRE    => "chart_obs_fire",
     CHART_OBS_NOTIFY  => "chart_obs_notify",
-    CHART_OPEN_NOTIFY => "chart_open_notify",
     CHART_TTL_NOTIFY  => "chart_ttl_notify",
     CHART_INPUT_NOTIFY => "chart_input_notify",
     // Drag moves whose notify the pacer dropped. Without it, "the drag was cheap" and "there was no
@@ -395,7 +392,6 @@ diag_counters!(
     // gesture. Read `chart_input_notify` against `shell_render` — one notify repaints the whole
     // window, so those two moving in step is the cost this pacing exists to bound.
     CHART_INPUT_NOTIFY_PACED => "chart_input_notify_paced",
-    CHART_CANVAS_NOTIFY => "chart_canvas_notify",
     CHART_MOUSE_MOVE => "chart_mouse_move",
     CHART_MOUSE_MOVE_FAST => "chart_mouse_move_fast",
     CHART_MOUSE_MOVE_ENTITY => "chart_mouse_move_entity",
@@ -552,7 +548,7 @@ diag_counters!(
     DETECTS_RENDER_US => "detects_render_us",
     // Screener rebuilds, each a full pass over all markets; a positive rate means it is open.
     SCREENER_REBUILD => "screener_rebuild",
-    // Actual core-detect scans in `play_detect_sounds`, after its `detects_rev` gate. Counting before
+    // Actual core-detect scans in `play_detect_sounds`, after its sequence check. Counting before
     // that gate would show the feed-drain wake rate of roughly 250 Hz; this counts only revisions.
     DETECT_SCAN => "detect_scan",
     // `sync_orders_from_backend_notify` calls from chart-panel observers, multiplied by the number
@@ -672,19 +668,7 @@ diag_counters!(
     //     it was told to cache, and these panes are functions returning elements, not views. So
     //     this split is the go/no-go for caching them — a large `strat_model_us` is worth a cache,
     //     a small one means the cost is in element construction and only a real view would help.
-    // The Settings window's own render rate, and how much of the Connections tab each of those
-    // renders pays for. A wheel notch over a scrolling GPUI div ends in `cx.notify(current_view)`,
-    // so `settings_render` tracks the wheel rate rather than any data change -- it is the
-    // MULTIPLIER, not the problem.
-    //
-    // The number to read is `settings_conn_row_build / settings_conn_tab_build`: CORE ROWS BUILT
-    // PER TAB RENDER. Unvirtualized that equals the configured core count whatever is on screen,
-    // so at 56 cores it reads 56 and grows with the account; virtualized it holds near the number
-    // of rows the viewport can show and stops growing. A ratio that climbs back toward the core
-    // count means the list stopped virtualizing.
     SETTINGS_RENDER => "settings_render",
-    SETTINGS_CONN_TAB_BUILD => "settings_conn_tab_build",
-    SETTINGS_CONN_ROW_BUILD => "settings_conn_row_build",
     STRAT_RENDER => "strat_render",
     STRAT_ROW_RENDER => "strat_row_render",
     STRAT_TREE_US => "strat_tree_us",

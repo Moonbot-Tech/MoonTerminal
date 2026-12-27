@@ -105,14 +105,9 @@ function dotClass(core) {
     return "dot dot-wait";
 }
 
-function faultLabel(kind) {
-    var specific = tr("mini_fault_" + kind);
-    return specific || tr("mini_fault");
-}
-
 /** Give the fault precedence over the transport state in every summary. */
 function stateText(core) {
-    return core.fault ? faultLabel(core.fault) : tr("mini_core_" + (core.conn || ""));
+    return core.fault || tr("mini_core_" + (core.conn || ""));
 }
 
 /** List available readings in order, mentioning trading only when off or unknown. */

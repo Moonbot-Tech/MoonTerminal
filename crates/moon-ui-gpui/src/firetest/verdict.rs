@@ -118,10 +118,9 @@ impl Runtime {
         let cpu_delta = (avg_cpu - baseline.avg_cpu()).max(0.0);
         let static_text_avg_cpu = static_text_storm.avg_cpu();
 
-        let avg_gpu_process = storm.avg_gpu_process();
-        let max_gpu_process = storm.max_gpu_process();
-        let gpu_process_delta = (avg_gpu_process - baseline.avg_gpu_process()).max(0.0);
-        let static_text_avg_gpu_process = static_text_storm.avg_gpu_process();
+        let (avg_gpu_process, max_gpu_process) = storm.gpu_process().unzip();
+        let gpu_process_delta = gpu_delta(avg_gpu_process, &baseline);
+        let static_text_avg_gpu_process = static_text_storm.gpu_process().map(|(avg, _)| avg);
 
         let avg_gpu_frame_ms = storm.avg_gpu_frame_ms();
         let max_gpu_frame_ms = storm.max_gpu_frame_ms();
@@ -321,7 +320,7 @@ impl Runtime {
         // order books, so a fixed-MB growth ceiling only produces false failures against real data.
 
         let summary = format!(
-            "mouse_sent={:.0}/s chart_mouse={:.0}/s fast={:.0}/s entity={:.0}/s fast_stop={:.0}/s shell={:.0}/s orders={:.0}/s chart_render={:.0}/s input_notify={:.0}/s text_draw={:.0}/s text_cold={:.0}/s static_text_labels={} static_text_chart_mouse={:.0}/s static_text_fast={:.0}/s static_text_cpu_avg={:.1}% static_text_gpu_proc_avg={:.1}% static_text_text_draw={:.0}/s static_text_text_cold={:.0}/s cpu_avg={:.1}% cpu_delta={:.1}% gpu_proc_avg={:.1}% gpu_proc_delta={:.1}% gpu_proc_max={:.1}% gpu_frame_avg={:.3}ms gpu_frame_max={:.3}ms mem_growth={:.1}MB present={:.0}/s cam_step={:.0}/s gpu_prepare={:.0}/s(+{:.0}) bg_draw={:.0}/s(+{:.0}) combo_draw={:.0}/s(+{:.0}) base_bake={:.0}/s(+{:.0}) combo_bake={:.0}/s(+{:.0}) book_bake={:.0}/s(+{:.0})",
+            "mouse_sent={:.0}/s chart_mouse={:.0}/s fast={:.0}/s entity={:.0}/s fast_stop={:.0}/s shell={:.0}/s orders={:.0}/s chart_render={:.0}/s input_notify={:.0}/s text_draw={:.0}/s text_cold={:.0}/s static_text_labels={} static_text_chart_mouse={:.0}/s static_text_fast={:.0}/s static_text_cpu_avg={:.1}% static_text_gpu_proc_avg={} static_text_text_draw={:.0}/s static_text_text_cold={:.0}/s cpu_avg={:.1}% cpu_delta={:.1}% gpu_proc_avg={} gpu_proc_delta={} gpu_proc_max={} gpu_frame_avg={:.3}ms gpu_frame_max={:.3}ms mem_growth={:.1}MB present={:.0}/s cam_step={:.0}/s gpu_prepare={:.0}/s(+{:.0}) bg_draw={:.0}/s(+{:.0}) combo_draw={:.0}/s(+{:.0}) base_bake={:.0}/s(+{:.0}) combo_bake={:.0}/s(+{:.0}) book_bake={:.0}/s(+{:.0})",
             avg_rate("firetest_mouse_sent"),
             avg_rate("chart_mouse_move"),
             avg_rate("chart_mouse_move_fast"),
@@ -337,14 +336,14 @@ impl Runtime {
             static_text_avg_rate("chart_mouse_move"),
             static_text_avg_rate("chart_mouse_move_fast"),
             static_text_avg_cpu,
-            static_text_avg_gpu_process,
+            gpu_pct(static_text_avg_gpu_process),
             static_text_avg_rate("firetest_text_draw"),
             static_text_avg_rate("firetest_text_cold"),
             avg_cpu,
             cpu_delta,
-            avg_gpu_process,
-            gpu_process_delta,
-            max_gpu_process,
+            gpu_pct(avg_gpu_process),
+            gpu_pct(gpu_process_delta),
+            gpu_pct(max_gpu_process),
             avg_gpu_frame_ms,
             max_gpu_frame_ms,
             mem_growth,
@@ -557,7 +556,7 @@ fn check_storm(
     // where the per-chart term cancels in the subtraction.
     //
     // The narrower contract — cursor movement must not wake the chart entity at all — is stated
-    // directly by `chart_mouse_move_entity`, `chart_input_notify` and `chart_canvas_notify`, which
+    // directly by `chart_mouse_move_entity` and `chart_input_notify`, which
     // the caller checks and which read 0 on a healthy run. Those are the oracle; this is the
     // backstop for a wake arriving by some other route.
     //
@@ -683,13 +682,20 @@ fn check_storm_input(fail: &mut Vec<String>, prefix: &str, storm: &PhaseStats) {
             0.90,
         );
     }
-    for label in [
-        "chart_mouse_move_entity",
-        "chart_input_notify",
-        "chart_canvas_notify",
-    ] {
-        check_max(fail, &named(label), storm.max_rate(label), 5.0);
+    for label in ["chart_mouse_move_entity", "chart_input_notify"] {
+        match storm.measured_max_rate(label) {
+            Some(peak) => check_max(fail, &named(label), peak, 5.0),
+            None => fail.push(format!("{} counter missing", named(label))),
+        }
     }
+}
+
+fn gpu_delta(avg: Option<f64>, baseline: &PhaseStats) -> Option<f64> {
+    Some((avg? - baseline.gpu_process()?.0).max(0.0))
+}
+
+fn gpu_pct(value: Option<f64>) -> String {
+    value.map_or_else(|| "n/a".to_owned(), |value| format!("{value:.1}%"))
 }
 
 /// The process-load contract every storm phase carries: CPU, process GPU and GPU frame time.
@@ -712,25 +718,12 @@ fn check_storm_load(
         12.0,
     );
     check_max(fail, &named("cpu_process_max"), storm.max_cpu(), 40.0);
-    if storm.max_gpu_process() > 0.1 {
-        check_max(
-            fail,
-            &named("gpu_process_avg"),
-            storm.avg_gpu_process(),
-            35.0,
-        );
-        check_max(
-            fail,
-            &named("gpu_process_delta"),
-            (storm.avg_gpu_process() - baseline.avg_gpu_process()).max(0.0),
-            25.0,
-        );
-        check_max(
-            fail,
-            &named("gpu_process_max"),
-            storm.max_gpu_process(),
-            70.0,
-        );
+    if let Some((avg, peak)) = storm.gpu_process() {
+        check_max(fail, &named("gpu_process_avg"), avg, 35.0);
+        if let Some(delta) = gpu_delta(Some(avg), baseline) {
+            check_max(fail, &named("gpu_process_delta"), delta, 25.0);
+        }
+        check_max(fail, &named("gpu_process_max"), peak, 70.0);
     }
     if storm.max_gpu_frame_ms() > 0.01 {
         check_max(
@@ -761,3 +754,6 @@ fn check_max(fail: &mut Vec<String>, label: &str, got: f64, max: f64) {
         fail.push(format!("{label} {got:.1} > {max:.1}"));
     }
 }
+
+#[cfg(test)]
+mod tests;

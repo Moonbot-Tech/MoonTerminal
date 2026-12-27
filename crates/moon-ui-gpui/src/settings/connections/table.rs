@@ -12,44 +12,40 @@ use moon_core::config::{FeedFlags, Secret, ServerConfig, TotalMode, WorkspaceMem
 use moon_core::feed::ConnStatus;
 use moon_core::session::CoreId;
 
-/// The eight client-side filters on incoming core data, each with a label key, getter, and
-/// setter. The ninth item of the menu, `FeedFlags::log_delivery`, is a request to the core and is
-/// built apart from these. The constant stores static locale keys rather than rendered labels.
-pub(super) const FEED_FLAGS: [(&str, fn(&FeedFlags) -> bool, fn(&mut FeedFlags, bool)); 8] = [
-    ("conn.tip.orders", |f| f.orders, |f, v| f.orders = v),
-    ("conn.tip.detects", |f| f.detects, |f, v| f.detects = v),
-    ("conn.tip.reports", |f| f.reports, |f, v| f.reports = v),
-    ("conn.tip.balance", |f| f.balance, |f, v| f.balance = v),
-    ("conn.tip.strat", |f| f.strategies, |f, v| f.strategies = v),
-    ("conn.tip.log", |f| f.log, |f, v| f.log = v),
-    ("conn.tip.alerts", |f| f.alerts, |f, v| f.alerts = v),
-    ("conn.tip.arb", |f| f.arb, |f, v| f.arb = v),
+/// The stable card id, label, reader and writer for each effective switch.
+/// Keep the original ids after retiring unused balance and arbitrage controls.
+pub(super) const FEED_FLAGS: [(u8, &str, fn(&FeedFlags) -> bool, fn(&mut FeedFlags, bool)); 7] = [
+    (0, "conn.tip.orders", |f| f.orders, |f, v| f.orders = v),
+    (1, "conn.tip.detects", |f| f.detects, |f, v| f.detects = v),
+    (2, "conn.tip.reports", |f| f.reports, |f, v| f.reports = v),
+    (
+        4,
+        "conn.tip.strat",
+        |f| f.strategies,
+        |f, v| f.strategies = v,
+    ),
+    (5, "conn.tip.log", |f| f.log, |f, v| f.log = v),
+    (6, "conn.tip.alerts", |f| f.alerts, |f, v| f.alerts = v),
+    (
+        8,
+        "conn.tip.log_delivery",
+        |f| f.log_delivery,
+        |f, v| f.log_delivery = v,
+    ),
 ];
 
-/// How many of the nine data kinds a core sends: the eight client-side filters plus
-/// `log_delivery`. The `n/9` the table trigger and the Cores list tag show.
+pub(super) const FEED_TOTAL: u8 = FEED_FLAGS.len() as u8;
+
 pub(super) fn feed_count(feed: &FeedFlags) -> u8 {
-    let on = FEED_FLAGS.iter().filter(|(_, g, _)| g(feed)).count() + usize::from(feed.log_delivery);
-    on as u8
+    FEED_FLAGS.iter().filter(|(_, _, get, _)| get(feed)).count() as u8
 }
 
-/// Every one of the nine data kinds: eight filters, then `log_delivery`.
-pub(super) const FEED_TOTAL: u8 = FEED_FLAGS.len() as u8 + 1;
-
-/// Read data kind `ix` (0..8 the filters, 8 `log_delivery`).
 pub(super) fn feed_get(feed: &FeedFlags, ix: usize) -> bool {
-    match FEED_FLAGS.get(ix) {
-        Some((_, get, _)) => get(feed),
-        None => feed.log_delivery,
-    }
+    FEED_FLAGS[ix].2(feed)
 }
 
-/// Set data kind `ix` (0..8 the filters, 8 `log_delivery`).
 pub(super) fn feed_set(feed: &mut FeedFlags, ix: usize, on: bool) {
-    match FEED_FLAGS.get(ix) {
-        Some((_, _, set)) => set(feed, on),
-        None => feed.log_delivery = on,
-    }
+    FEED_FLAGS[ix].3(feed, on);
 }
 
 /// Whether the station dials this core's typed address too. One writer for the table's cloud

@@ -57,7 +57,6 @@ use crate::media::icons::IconSet;
 use moon_core::config::{AppConfig, CoreSortMode, GroupConfig, LiveScope, Notation, UiThemeMode};
 use moon_core::db::valuation::ValuationMode;
 use moon_core::market::MarketDataMode;
-use moon_core::session::CoreId;
 
 use badges::BadgesEd;
 use common::{color_row, draft_color, draft_slider, open_folder};
@@ -430,7 +429,7 @@ pub struct SettingsView {
     nav_pick: Entity<MoonSelectState<Tab>>,
     /// Captions the picker was last filled with, so it is refilled only when one changes.
     nav_pick_labels: Vec<String>,
-    /// Numbers beside page names, recomputed only when [`Self::last_sig`] moves.
+    /// Draft counts follow [`Self::last_sig`]. The station count follows the rendered comparison.
     nav_counts: nav::NavCounts,
     /// Pages whose config fields differ from the saved config; empty while the draft is clean.
     dirty_pages: TabSet,
@@ -487,10 +486,6 @@ pub struct SettingsView {
     hotkeys_gesture_open: HashSet<String>,
     /// The built-in combos block on the Hotkeys page is unfolded.
     hotkeys_builtin_open: bool,
-    /// Core and `core_config_recv_rev` baseline of an in-flight "pull hotkey layout from core"
-    /// request, or `None` when none is pending. The baseline is the revision seen when the pull
-    /// was requested; the request is settled once the store's revision has moved past it.
-    core_pull: Option<(CoreId, u64)>,
     /// Storage-tab state: `storage.toml` configuration plus a background size/count snapshot.
     storage: storage::StorageEd,
     /// Group-icon cache for the Connections tab.
@@ -906,18 +901,10 @@ impl SettingsView {
             let mut changed = false;
             if sig != this.last_sig || dirty != this.draft_dirty {
                 if sig != this.last_sig {
-                    let diverging = this.nav_counts.station_diverging;
                     this.nav_counts = nav_counts(b);
-                    this.nav_counts.station_diverging = diverging;
                 }
                 this.last_sig = sig;
                 this.draft_dirty = dirty;
-                changed = true;
-            }
-            // The station's count moves with the station's answers, not with the draft.
-            let diverging = this.station_diverging_count(cx);
-            if diverging != this.nav_counts.station_diverging {
-                this.nav_counts.station_diverging = diverging;
                 changed = true;
             }
             // Per-page dirt is hashed only while the draft is dirty at all, and then on every
@@ -992,7 +979,6 @@ impl SettingsView {
             hotkeys_conflicts_only: false,
             hotkeys_gesture_open: HashSet::new(),
             hotkeys_builtin_open: false,
-            core_pull: None,
             storage: storage_ed,
             icons: IconSet::discover(),
             picking: None,
@@ -1066,11 +1052,9 @@ fn settings_sig(b: &Backend) -> u64 {
         s.feed.orders.hash(&mut h);
         s.feed.detects.hash(&mut h);
         s.feed.reports.hash(&mut h);
-        s.feed.balance.hash(&mut h);
         s.feed.strategies.hash(&mut h);
         s.feed.log.hash(&mut h);
         s.feed.alerts.hash(&mut h);
-        s.feed.arb.hash(&mut h);
         s.feed.log_delivery.hash(&mut h);
         // Key input and Paste callbacks explicitly refresh draft endpoint cells.
         // Keep secret contents out of this broader settings signature.

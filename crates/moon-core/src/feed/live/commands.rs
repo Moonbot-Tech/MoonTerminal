@@ -1317,10 +1317,15 @@ pub(super) fn drain_commands(
                 // toasts; a success means the mode was saved and the restart accepted, and the
                 // Ping reports the new mode only after the restart.
                 match client.settings().set_extreme_memory_mode(on) {
-                    Ok(_ticket) => log::info!(
-                        "core {} set extreme memory mode -> {on}",
-                        crate::feed::core_label(server.id)
-                    ),
+                    Ok(_ticket) => {
+                        log::info!(
+                            "core {} set extreme memory mode -> {on}",
+                            crate::feed::core_label(server.id)
+                        );
+                        let _ = tx.send(FeedMsg::ReconnectExpected(
+                            crate::feed::EngineActionKind::ExtremeMemoryMode { on },
+                        ));
+                    }
                     Err(error) => {
                         log::warn!(
                             "core {} set extreme memory mode -> {on} failed: {error}",
@@ -1375,10 +1380,15 @@ pub(super) fn drain_commands(
                     None => Err(format!("the core does not offer {name}")),
                 };
                 match sent {
-                    Ok(()) => log::info!(
-                        "core {} set quote currency -> {name}",
-                        crate::feed::core_label(server.id)
-                    ),
+                    Ok(()) => {
+                        log::info!(
+                            "core {} set quote currency -> {name}",
+                            crate::feed::core_label(server.id)
+                        );
+                        let _ = tx.send(FeedMsg::ReconnectExpected(
+                            crate::feed::EngineActionKind::SpotCurrency { currency: name },
+                        ));
+                    }
                     Err(error) => {
                         log::warn!(
                             "core {} set quote currency -> {name} failed: {error}",

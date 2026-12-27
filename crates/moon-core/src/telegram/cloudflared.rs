@@ -325,7 +325,7 @@ fn parse_hex_sha256(hex: &str) -> Option<[u8; 32]> {
 fn map_discovery(error: DiscoveryError) -> CloudflaredUnavailable {
     match error.retry() {
         DiscoveryRetry::RateLimited => CloudflaredUnavailable::RateLimited,
-        DiscoveryRetry::Transient => CloudflaredUnavailable::Transport,
+        DiscoveryRetry::Transport | DiscoveryRetry::Transient => CloudflaredUnavailable::Transport,
         DiscoveryRetry::Protocol => CloudflaredUnavailable::Protocol,
     }
 }

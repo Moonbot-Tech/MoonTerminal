@@ -145,6 +145,7 @@ fn fixture() -> (Vec<CoreStatusRow>, Vec<ServerStatusGroup>) {
             version_behind: None,
             update: None,
             restarting: false,
+            link_lost: false,
             moon_streamer: Default::default(),
         })
         .collect();
@@ -346,6 +347,7 @@ fn sample(id: u64, name: &str, status: ConnStatus) -> CoreStatusRow {
         version_behind: None,
         update: None,
         restarting: false,
+        link_lost: false,
         moon_streamer: Default::default(),
     }
 }

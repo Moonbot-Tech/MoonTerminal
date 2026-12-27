@@ -41,6 +41,7 @@ fn row(
         version_behind: None,
         update: None,
         restarting: false,
+        link_lost: false,
         moon_streamer: Default::default(),
     }
 }
@@ -469,47 +470,25 @@ fn a_successful_answer_without_a_date_is_unlimited_and_no_answer_is_unknown() {
     );
 }
 
-/// The two thresholds of this feature live in different crates, and only their ORDER keeps the
-/// panel honest: the warning horizon must stay below the point where a count turns into ∞, or the
-/// engine would light a triangle on a cell that says "cannot expire". Nothing else asserts it.
 #[test]
-fn the_warning_horizon_stays_below_the_unlimited_cut() {
-    assert!(
-        i32::from(moon_core::config::layout::API_WARN_MAX_DAYS) < super::API_PERPETUAL_DAYS,
-        "a horizon reaching into the unlimited range would warn on an infinity cell"
-    );
-}
-
-/// A lifetime of a year or more is not a number an operator acts on, and a round 1000 is what two
-/// Bybit cores answer live — too round to be a real date. Both read as unlimited, while anything
-/// inside a year keeps its exact day count.
-#[test]
-fn a_year_or_more_reads_as_unlimited() {
-    let dated = |days: i64| {
-        Some(moon_core::session::ApiKeyExpiry {
+fn only_explicit_perpetual_keys_hide_their_day_count() {
+    for days in [364, 365, 1000] {
+        let expiry = moon_core::session::ApiKeyExpiry {
             unlimited: false,
             known: true,
-            days_left: Some(days as i32),
-            at_unix: Some(days * 86_400),
+            days_left: Some(days),
+            at_unix: Some(i64::from(days) * 86400),
             checked_ms: 0,
-        })
-    };
-
-    assert_eq!(
-        super::ApiKeyState::of(dated(1000), 0),
-        super::ApiKeyState::Perpetual,
-        "the round 1000 two Bybit cores answer live"
-    );
-    assert_eq!(
-        super::ApiKeyState::of(dated(365), 0),
-        super::ApiKeyState::Perpetual,
-        "exactly a year is already unlimited"
-    );
-    assert_eq!(
-        super::ApiKeyState::of(dated(364), 0),
-        super::ApiKeyState::Days(364),
-        "one day inside the year keeps its count"
-    );
+        };
+        assert_eq!(
+            super::ApiKeyState::of(Some(expiry), 0),
+            super::ApiKeyState::Days(days)
+        );
+        assert_eq!(
+            super::ApiKeyState::of(Some(expiry), 86400000),
+            super::ApiKeyState::Days(days - 1)
+        );
+    }
 }
 
 /// An answer with a real day count but NO usable date must reach the column as that count. The
@@ -535,4 +514,16 @@ fn a_count_without_a_date_reaches_the_column() {
         super::ApiKeyState::of(Some(dateless), 40 * 86_400_000),
         super::ApiKeyState::Days(2)
     );
+}
+
+#[test]
+fn low_quota_pins_the_server_without_changing_key_expiry() {
+    let mut core = key_row(1, [10, 0, 0, 1], super::ApiKeyState::Perpetual);
+    for active in [false, true, false] {
+        core.api_quota_warn = active;
+        let groups = aggregate_servers(std::slice::from_ref(&core));
+        assert_eq!(groups[0].has_warn(), active);
+        assert_eq!(groups[0].api_key, super::ApiKeyState::Perpetual);
+        assert!(!groups[0].cores[0].api_warn);
+    }
 }

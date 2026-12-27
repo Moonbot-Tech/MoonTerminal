@@ -206,3 +206,31 @@ fn the_allow_lists_carry_a_reason_for_every_entry() {
         );
     }
 }
+
+#[test]
+fn first_run_and_reload_preserve_the_installing_programs_log_targets() {
+    use moon_core::{applog, config::paths, diagnostics};
+    let root = tempfile::tempdir().unwrap();
+    assert!(paths::set_data_dir_override(root.path().into()));
+    let filter = |cfg: &diagnostics::DiagCfg| {
+        format!(
+            "{},moon_station=info,moon_ai=info",
+            diagnostics::filter_string(cfg)
+        )
+    };
+    let (cfg, _) = diagnostics::init();
+    applog::set_file_logging(false, 0);
+    applog::install(&filter(&cfg)).unwrap();
+    let enabled = || {
+        log::log_enabled!(target:"moon_station",log::Level::Info)
+            && log::log_enabled!(target:"moon_ai::mcp",log::Level::Info)
+    };
+    assert!(enabled());
+    diagnostics::ensure_file();
+    assert!(diagnostics::poll_with_filter(filter).is_none());
+    assert!(enabled(), "first start");
+    std::fs::write(paths::diagnostics_path(), "[log]\nbalances=true\n").unwrap();
+    assert!(diagnostics::poll_with_filter(filter).unwrap().log.balances);
+    assert!(enabled(), "after reload");
+    assert!(log::log_enabled!(target:"moon_core::feed::live", log::Level::Debug));
+}

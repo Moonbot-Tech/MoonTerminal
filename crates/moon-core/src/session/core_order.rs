@@ -11,6 +11,56 @@ use crate::feed::ExchangeId;
 use crate::session::CoreId;
 use crate::venue::CoreVenue;
 
+/// Compare two names case-insensitively, reading each run of ASCII digits as one number.
+///
+/// Leading zeros do not change a number's value; names equal under that reading fall back to
+/// the raw text, so the order is total.
+///
+/// Args:
+///     a: First name.
+///     b: Second name.
+///
+/// Returns:
+///     The natural order of `a` against `b`.
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    use std::iter::Peekable;
+    use std::str::Chars;
+
+    /// Consume one digit run and return it without leading zeros.
+    fn number(chars: &mut Peekable<Chars<'_>>) -> String {
+        let mut digits = String::new();
+        while let Some(c) = chars.next_if(char::is_ascii_digit) {
+            digits.push(c);
+        }
+        digits.trim_start_matches('0').to_string()
+    }
+
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(p), Some(q)) if p.is_ascii_digit() && q.is_ascii_digit() => {
+                let (m, n) = (number(&mut x), number(&mut y));
+                let by_value = m.len().cmp(&n.len()).then_with(|| m.cmp(&n));
+                if by_value != Ordering::Equal {
+                    return by_value;
+                }
+            }
+            (Some(p), Some(q)) => {
+                let by_char = p.to_lowercase().cmp(q.to_lowercase());
+                if by_char != Ordering::Equal {
+                    return by_char;
+                }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+
 /// Cores in canonical order, paired with the name to display.
 ///
 /// Its private field prevents callers from presenting an unranked pair list as canonical.

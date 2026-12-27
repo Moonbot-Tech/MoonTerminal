@@ -21,6 +21,7 @@ status.license: "Ліцензія: %{value}"
 # for a build with no release tag reachable from HEAD) — a value, not prose, so it is not stored
 # here. This is the full build line a tester is asked to quote, matching what startup.rs logs.
 status.version_tooltip: "Реліз %{release} · збірка %{build} · MoonUI %{moonui}"
+status.ui_fps_hint: "Перемальовування головного вікна за секунду. Графіки оновлюються окремо."
 # Active trading-core selector in the header: text shown when the group has no cores.
 header.no_cores: "немає ядер"
 # Visible core's emulator vs real mode, in the header cluster beside the core pill.

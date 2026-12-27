@@ -32,6 +32,7 @@ struct EventEffects {
     address: Option<(String, u16)>,
     /// The connection key a current-worker exchange switch handed back, for the core's row.
     exchange_key: Option<Zeroizing<String>>,
+    restart: Option<(Instant, bool)>,
 }
 
 /// Resolve a saved core's current connection host and MoonProto port without DNS.
@@ -403,6 +404,9 @@ impl Backend {
             self.core_cmds_address_changed(uid, &host, port, cx);
             effects.changed = true;
         }
+        if let Some((started, refused)) = effects.restart {
+            self.session.service_restart(uid, started, refused);
+        }
         if let Some(key) = effects.exchange_key.take() {
             self.core_cmds_exchange_key(uid, &key, cx);
             effects.changed = true;
@@ -518,6 +522,14 @@ impl CoreCmdsState {
                     ..EventEffects::default()
                 }
             }
+            worker::Event::RestartWindow { started, refused } => EventEffects {
+                restart: self
+                    .workers
+                    .get(&uid)
+                    .is_some_and(|worker| worker_endpoint_matches(worker, endpoint))
+                    .then_some((started, refused)),
+                ..EventEffects::default()
+            },
             // Like an address, a key belongs to the endpoint its worker was made for.
             worker::Event::ExchangeKey(key) => {
                 if !self
@@ -712,6 +724,7 @@ impl CoreFacts {
     /// Apply a worker event that does not alter the terminal's saved endpoint.
     fn apply(&mut self, event: worker::Event) -> bool {
         match event {
+            worker::Event::RestartWindow { .. } => return false,
             worker::Event::Phase(cmd, phase) => {
                 if cmd == Cmd::ConnectionKey
                     && matches!(phase, CmdPhase::Running { .. })

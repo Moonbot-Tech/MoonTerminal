@@ -9,6 +9,14 @@ use crate::market::{MarketDataMode, MarketDataSource, MarketStore};
 use crate::session::CoreStore;
 use crate::session::store::CoreData;
 
+fn tick(ms: i64) -> UpdateTime {
+    static START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+    UpdateTime {
+        unix_ms: ms,
+        instant: *START + std::time::Duration::from_millis(ms as u64),
+    }
+}
+
 /// Retaining the old handle during reconnect would leave its retry loop sleeping or retrying
 /// beside the replacement feed. Exercise the same public entry point used by update respawns.
 #[test]
@@ -154,7 +162,7 @@ fn moved_in_flight_core_blocks_a_ready_sibling_on_its_new_ip() {
             from: Some(100),
             from_suffix: None,
             epoch0: 0,
-            sent_at_ms: 0,
+            sent_at: tick(0),
             rejects0: 0,
             addressed: None,
         },
@@ -178,7 +186,7 @@ fn moved_in_flight_core_blocks_a_ready_sibling_on_its_new_ip() {
     manager.core_updates.attempts.insert(
         queued_core,
         AttemptMeta {
-            started_ms: 0,
+            started: tick(0),
             core_name: "queued".to_string(),
             target: UpdateTarget::Release,
             from: Some(100),
@@ -195,7 +203,7 @@ fn moved_in_flight_core_blocks_a_ready_sibling_on_its_new_ip() {
         },
     );
 
-    manager.pop_ready_lanes(1);
+    manager.pop_ready_lanes(tick(1));
 
     assert!(
         matches!(
@@ -223,7 +231,7 @@ fn unchanged_connection_epoch_keeps_a_sent_update_out_of_waiting() {
             from: Some(100),
             from_suffix: None,
             epoch0: 41,
-            sent_at_ms: 0,
+            sent_at: tick(0),
             rejects0: 0,
             addressed: None,
         },
@@ -237,7 +245,7 @@ fn unchanged_connection_epoch_keeps_a_sent_update_out_of_waiting() {
         },
     );
 
-    manager.advance_in_flight_updates(1);
+    manager.advance_in_flight_updates(tick(1));
 
     assert!(
         matches!(
@@ -268,8 +276,7 @@ fn waiting_settles_on_the_build_the_kept_client_reports() {
             from: Some(100),
             from_suffix: None,
             epoch0: 11,
-            sent_at_ms: 0,
-            left_at_ms: 1,
+            sent_at: tick(0),
             addressed: None,
         },
     );
@@ -282,7 +289,7 @@ fn waiting_settles_on_the_build_the_kept_client_reports() {
         },
     );
 
-    manager.advance_in_flight_updates(2);
+    manager.advance_in_flight_updates(tick(2));
     assert!(
         matches!(
             manager.core_update_phase(core),
@@ -296,7 +303,7 @@ fn waiting_settles_on_the_build_the_kept_client_reports() {
         .core_mut(core)
         .expect("inserted core must remain in the retained store")
         .server_version = Some(101);
-    manager.advance_in_flight_updates(3);
+    manager.advance_in_flight_updates(tick(3));
 
     assert!(
         matches!(
@@ -345,8 +352,7 @@ fn waiting_core_blocks_a_ready_sibling_on_its_new_ip() {
             from: Some(100),
             from_suffix: None,
             epoch0: 11,
-            sent_at_ms: 0,
-            left_at_ms: 1,
+            sent_at: tick(0),
             addressed: None,
         },
     );
@@ -369,7 +375,7 @@ fn waiting_core_blocks_a_ready_sibling_on_its_new_ip() {
     manager.core_updates.attempts.insert(
         queued_core,
         AttemptMeta {
-            started_ms: 0,
+            started: tick(0),
             core_name: "queued".to_string(),
             target: UpdateTarget::Release,
             from: Some(100),
@@ -386,7 +392,7 @@ fn waiting_core_blocks_a_ready_sibling_on_its_new_ip() {
         },
     );
 
-    manager.pop_ready_lanes(2);
+    manager.pop_ready_lanes(tick(2));
 
     assert!(
         matches!(
@@ -418,8 +424,7 @@ fn settled_waiting_core_releases_its_lane_to_a_ready_sibling() {
             from: Some(100),
             from_suffix: None,
             epoch0: 11,
-            sent_at_ms: 0,
-            left_at_ms: 1,
+            sent_at: tick(0),
             addressed: None,
         },
     );
@@ -434,7 +439,7 @@ fn settled_waiting_core_releases_its_lane_to_a_ready_sibling() {
     manager.core_updates.attempts.insert(
         queued_core,
         AttemptMeta {
-            started_ms: 0,
+            started: tick(0),
             core_name: "queued".to_string(),
             target: UpdateTarget::Release,
             from: Some(100),
@@ -451,8 +456,8 @@ fn settled_waiting_core_releases_its_lane_to_a_ready_sibling() {
         },
     );
 
-    manager.advance_in_flight_updates(2);
-    manager.pop_ready_lanes(2);
+    manager.advance_in_flight_updates(tick(2));
+    manager.pop_ready_lanes(tick(2));
 
     assert!(
         matches!(
@@ -467,8 +472,8 @@ fn settled_waiting_core_releases_its_lane_to_a_ready_sibling() {
         .core_mut(waiting_core)
         .expect("inserted core must remain in the retained store")
         .server_version = Some(101);
-    manager.advance_in_flight_updates(3);
-    manager.pop_ready_lanes(3);
+    manager.advance_in_flight_updates(tick(3));
+    manager.pop_ready_lanes(tick(3));
 
     assert!(
         matches!(
@@ -499,7 +504,7 @@ fn departed_named_update_enters_waiting_before_a_later_rejection_is_considered()
             from: Some(100),
             from_suffix: None,
             epoch0: 42,
-            sent_at_ms: 0,
+            sent_at: tick(0),
             rejects0: 7,
             addressed: None,
         },
@@ -513,16 +518,12 @@ fn departed_named_update_enters_waiting_before_a_later_rejection_is_considered()
         },
     );
 
-    manager.advance_in_flight_updates(1);
+    manager.advance_in_flight_updates(tick(1));
 
     assert!(
         matches!(
             manager.core_update_phase(core),
-            Some(CoreUpdatePhase::Waiting {
-                epoch0: 42,
-                left_at_ms: 1,
-                ..
-            })
+            Some(CoreUpdatePhase::Waiting { epoch0: 42, .. })
         ),
         "a moved connection epoch proves departure, so a simultaneous rejection cannot release the in-flight IP lane"
     );
@@ -557,7 +558,7 @@ fn rejection_finishes_named_updates_but_leaves_release_updates_sent() {
                 from: Some(100),
                 from_suffix: None,
                 epoch0: 50,
-                sent_at_ms: 0,
+                sent_at: tick(0),
                 rejects0: 3,
                 addressed: None,
             },
@@ -572,7 +573,7 @@ fn rejection_finishes_named_updates_but_leaves_release_updates_sent() {
         );
     }
 
-    manager.advance_in_flight_updates(1);
+    manager.advance_in_flight_updates(tick(1));
 
     assert!(
         matches!(
@@ -759,15 +760,14 @@ fn a_named_install_is_judged_from_the_restarted_process_letter() {
             from: Some(771),
             from_suffix: Some("R2".to_string()),
             epoch0: 41,
-            sent_at_ms: 0,
-            left_at_ms: 1,
+            sent_at: tick(0),
             addressed: None,
         },
     );
     manager.core_updates.attempts.insert(
         core,
         AttemptMeta {
-            started_ms: 0,
+            started: tick(0),
             core_name: "named".to_string(),
             target: UpdateTarget::Named("MoonBot-R3".to_string()),
             from: Some(771),
@@ -784,7 +784,7 @@ fn a_named_install_is_judged_from_the_restarted_process_letter() {
         },
     );
 
-    manager.advance_in_flight_updates(2);
+    manager.advance_in_flight_updates(tick(2));
 
     assert!(
         matches!(
@@ -800,7 +800,7 @@ fn a_named_install_is_judged_from_the_restarted_process_letter() {
         .expect("inserted core must remain in the retained store");
     data.server_version = Some(771);
     data.server_version_suffix = Some("R3".to_string());
-    manager.advance_in_flight_updates(3);
+    manager.advance_in_flight_updates(tick(3));
 
     assert!(
         matches!(
@@ -1157,7 +1157,7 @@ fn addressed_in_flight(
             from: Some(773),
             from_suffix: Some("N5".to_string()),
             epoch0,
-            sent_at_ms,
+            sent_at: tick(sent_at_ms),
             rejects0: 0,
             addressed: Some(AddressedUpdate::sent(0)),
         },
@@ -1165,7 +1165,7 @@ fn addressed_in_flight(
     manager.core_updates.attempts.insert(
         core,
         AttemptMeta {
-            started_ms: sent_at_ms,
+            started: tick(sent_at_ms),
             core_name: "n6".to_string(),
             target: UpdateTarget::Named("MoonBot-N6".to_string()),
             from: Some(773),
@@ -1205,7 +1205,7 @@ fn addressed_update_records_its_stage_and_closes_on_the_cores_refusal() {
     data.core_update_progress = Some(progress(0xA1, CoreUpdateStage::Downloading, ""));
     let mut manager = addressed_in_flight(ip, core, data, 0);
 
-    manager.advance_in_flight_updates(1);
+    manager.advance_in_flight_updates(tick(1));
     assert!(
         matches!(
             manager.core_update_phase(core),
@@ -1224,7 +1224,7 @@ fn addressed_update_records_its_stage_and_closes_on_the_cores_refusal() {
 
     manager.store.core_mut(core).unwrap().core_update_reply =
         Some((0xA1, "build MoonBot-N6 not found".to_string()));
-    manager.advance_in_flight_updates(2);
+    manager.advance_in_flight_updates(tick(2));
     assert_eq!(
         manager.core_update_phase(core),
         Some(&CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(
@@ -1249,7 +1249,7 @@ fn an_earlier_requests_failure_is_not_this_attempts() {
     data.core_update_progress = Some(progress(0xB0, CoreUpdateStage::Failed, "previous attempt"));
     let mut manager = addressed_in_flight(ip, core, data, 0);
 
-    manager.advance_in_flight_updates(1);
+    manager.advance_in_flight_updates(tick(1));
 
     assert!(matches!(
         manager.core_update_phase(core),
@@ -1275,7 +1275,7 @@ fn an_addressed_request_the_feed_could_not_send_frees_the_lane() {
     data.core_update_request = None;
     let mut manager = addressed_in_flight(ip, core, data, 0);
 
-    manager.advance_in_flight_updates(1);
+    manager.advance_in_flight_updates(tick(1));
 
     assert_eq!(
         manager.core_update_phase(core),
@@ -1297,15 +1297,15 @@ fn a_downloading_core_outlasts_the_never_dropped_budget() {
     data.core_update_request = Some(0xC1);
     data.core_update_progress = Some(progress(0xC1, CoreUpdateStage::Downloading, ""));
     let mut working = addressed_in_flight(ip, core, data, 0);
-    working.advance_in_flight_updates(1);
-    working.advance_in_flight_updates(SEND_TO_DROP_TIMEOUT_MS + 1);
+    working.advance_in_flight_updates(tick(1));
+    working.advance_in_flight_updates(tick(SEND_TO_DROP_TIMEOUT_MS + 1));
     assert!(matches!(
         working.core_update_phase(core),
         Some(CoreUpdatePhase::Sent { .. })
     ));
 
     let mut silent = addressed_in_flight(ip, core, ready_core(ip), 0);
-    silent.advance_in_flight_updates(SEND_TO_DROP_TIMEOUT_MS + 1);
+    silent.advance_in_flight_updates(tick(SEND_TO_DROP_TIMEOUT_MS + 1));
     assert_eq!(
         silent.core_update_phase(core),
         Some(&CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(
@@ -1334,8 +1334,7 @@ fn a_dropped_link_back_on_the_same_downloading_process_returns_to_sent() {
             from: Some(773),
             from_suffix: Some("N5".to_string()),
             epoch0: 4,
-            sent_at_ms: 0,
-            left_at_ms: 1,
+            sent_at: tick(0),
             addressed: Some(AddressedUpdate {
                 sends0: 0,
                 uid: Some(0xD1),
@@ -1345,14 +1344,14 @@ fn a_dropped_link_back_on_the_same_downloading_process_returns_to_sent() {
         },
     );
 
-    manager.advance_in_flight_updates(2);
+    manager.advance_in_flight_updates(tick(2));
 
     assert!(
         matches!(
             manager.core_update_phase(core),
             Some(CoreUpdatePhase::Sent {
                 epoch0: 5,
-                sent_at_ms: 0,
+                sent_at: UpdateTime { unix_ms: 0, .. },
                 ..
             })
         ),
@@ -1379,13 +1378,12 @@ fn a_request_dropped_with_the_link_closes_as_not_sent_while_waiting() {
             from: Some(773),
             from_suffix: Some("N5".to_string()),
             epoch0: 4,
-            sent_at_ms: 0,
-            left_at_ms: 1,
+            sent_at: tick(0),
             addressed: Some(AddressedUpdate::sent(0)),
         },
     );
 
-    manager.advance_in_flight_updates(2);
+    manager.advance_in_flight_updates(tick(2));
 
     assert_eq!(
         manager.core_update_phase(core),
@@ -1409,7 +1407,7 @@ fn queue_for(manager: &mut SessionManager, core: CoreId, ip: IpAddr, target: Upd
     manager.core_updates.attempts.insert(
         core,
         AttemptMeta {
-            started_ms: 0,
+            started: tick(0),
             core_name: format!("CORE_{core}"),
             target,
             from: Some(773),
@@ -1495,7 +1493,7 @@ fn a_refused_typed_release_is_not_sent_and_frees_its_lane() {
     queue_for(&mut manager, refused, ip, UpdateTarget::ReleaseVersion(774));
     queue_for(&mut manager, sibling, ip, UpdateTarget::ReleaseVersion(774));
 
-    manager.pop_ready_lanes(1);
+    manager.pop_ready_lanes(tick(1));
     assert_eq!(
         manager.core_update_phase(refused),
         Some(&CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(
@@ -1507,7 +1505,7 @@ fn a_refused_typed_release_is_not_sent_and_frees_its_lane() {
     );
     assert_eq!(manager.core_updates.lanes[&ip].active, None);
 
-    manager.pop_ready_lanes(2);
+    manager.pop_ready_lanes(tick(2));
     // No session in this harness: the send was ATTEMPTED, which a refusal never does.
     assert_eq!(
         manager.core_update_phase(sibling),
@@ -1535,7 +1533,7 @@ fn a_typed_release_the_core_already_runs_is_refused() {
         UpdateTarget::ReleaseVersion(774),
     );
 
-    manager.pop_ready_lanes(1);
+    manager.pop_ready_lanes(tick(1));
     assert_eq!(
         manager.core_update_phase(current),
         Some(&CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(
@@ -1616,7 +1614,7 @@ fn version_not_found_finishes_a_named_update_at_once() {
                 from: Some(773),
                 from_suffix: None,
                 epoch0: 5,
-                sent_at_ms: 0,
+                sent_at: tick(0),
                 rejects0: 2,
                 addressed: None,
             },
@@ -1639,7 +1637,7 @@ fn version_not_found_finishes_a_named_update_at_once() {
     }
 
     // One second after the send: far inside the 180 s silence budget.
-    manager.advance_in_flight_updates(1_000);
+    manager.advance_in_flight_updates(tick(1_000));
 
     assert_eq!(
         manager.core_update_phase(41),
@@ -1687,4 +1685,97 @@ fn typed_release_rows_round_trip_beside_old_ones() {
     let text = serde_json::to_string(&row).expect("serialize");
     let back: CoreUpdateRecord = serde_json::from_str(&text).expect("round trip");
     assert_eq!(back, row);
+}
+
+#[test]
+fn a_clock_correction_cannot_hold_a_silent_update_past_its_budget() {
+    let ip = IpAddr::from([10, 0, 0, 47]);
+    let mut manager = addressed_in_flight(ip, 7, ready_core(ip), 3_600_000);
+    manager.advance_in_flight_updates(UpdateTime {
+        unix_ms: 86_400_000,
+        ..tick(3_600_001)
+    });
+    assert!(matches!(
+        manager.core_update_phase(7),
+        Some(CoreUpdatePhase::Sent { .. })
+    ));
+    manager.advance_in_flight_updates(UpdateTime {
+        unix_ms: SEND_TO_DROP_TIMEOUT_MS,
+        ..tick(3_600_000 + SEND_TO_DROP_TIMEOUT_MS)
+    });
+    assert_eq!(
+        manager.core_update_phase(7),
+        Some(&CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(
+            UpdateFailure::NeverDropped
+        )))
+    );
+    let record = manager.core_update_history().back().unwrap();
+    assert_eq!(record.ended_ms - record.started_ms, SEND_TO_DROP_TIMEOUT_MS);
+}
+
+#[test]
+fn removing_the_failed_owner_releases_its_server_lane() {
+    let ip = IpAddr::from([10, 0, 0, 48]);
+    let mut manager = manager();
+    stalled_by(&mut manager, 7, 8, ip);
+    manager.sessions[0].id = 8;
+    assert!(manager.reconcile_vanished_updates(tick(5).instant));
+    let lane = &manager.core_updates.lanes[&ip];
+    assert_eq!(lane.active, None);
+    assert!(!lane.stalled);
+    assert_eq!(lane.order, VecDeque::from([8]));
+    assert!(matches!(
+        manager.core_update_phase(8),
+        Some(CoreUpdatePhase::Queued { held: false, .. })
+    ));
+    assert!(manager.core_update_history().is_empty());
+}
+
+#[test]
+fn a_planned_update_hides_loss_only_until_the_wait_ends() {
+    let ip = IpAddr::from([10, 0, 0, 49]);
+    let mut manager = manager();
+    ready_core_on_build(&mut manager, 1, ip, "N5");
+    let data = manager.store.core_mut(1).unwrap();
+    data.apply(FeedMsg::Status(ConnStatus::Stage("reconnecting…".into())));
+    let now = Instant::now() + std::time::Duration::from_secs(10);
+    manager.core_updates.phases.insert(
+        1,
+        CoreUpdatePhase::Waiting {
+            target: UpdateTarget::Named("MoonBot-N6".into()),
+            from: Some(773),
+            from_suffix: Some("N5".into()),
+            epoch0: 0,
+            sent_at: tick(0),
+            addressed: None,
+        },
+    );
+    assert!(!manager.refresh_link_warnings(now));
+    manager.core_updates.phases.insert(
+        1,
+        CoreUpdatePhase::Done(CoreUpdateOutcome::Failed(UpdateFailure::Timeout)),
+    );
+    assert!(manager.refresh_link_warnings(now));
+    assert!(manager.store.core(1).unwrap().link_lost);
+    manager
+        .store
+        .core_mut(1)
+        .unwrap()
+        .apply(FeedMsg::Status(ConnStatus::Ready));
+    assert!(!manager.store.core(1).unwrap().link_lost);
+}
+
+#[test]
+fn a_silent_core_cannot_start_a_second_restart_wait_on_disconnect() {
+    use std::time::Duration;
+    let mut manager = manager();
+    ready_core_on_build(&mut manager, 1, IpAddr::from([10, 0, 0, 49]), "N5");
+    let data = manager.store.core_mut(1).unwrap();
+    data.apply(FeedMsg::CoreRestartSent(Ok(8)));
+    let sent = data.restart.unwrap().sent_at;
+    data.apply(FeedMsg::Status(ConnStatus::Connecting));
+    assert!(!manager.refresh_link_warnings(sent + Duration::from_secs(599)));
+    assert!(manager.refresh_link_warnings(sent + Duration::from_secs(600)));
+    let core = manager.store.core(1).unwrap();
+    assert!(core.restart.is_none() && core.link_lost);
 }

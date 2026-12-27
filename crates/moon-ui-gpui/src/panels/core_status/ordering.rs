@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use moon_core::feed::ConnStatus;
 use moon_core::session::CoreId;
+pub(super) use moon_core::session::core_order::natural_cmp;
 use moon_core::venue::{Brand, CoreVenue};
 use rust_i18n::t;
 
@@ -175,34 +176,34 @@ fn version_rank(version: Option<u32>, suffix: Option<&str>) -> (u8, u32, Option<
     }
 }
 
-/// Fill each group's display name from a custom name or a stable `Server N` ordinal.
-///
-/// Ordinals rank address servers by sorted address so a name stays put under attention-first
-/// reordering. Unknown-endpoint servers keep a core-qualified fallback label.
-///
-/// Args:
-///     groups: Aggregated server snapshots to name in place.
-///     names: Custom names keyed by endpoint IP string.
-///
-/// Returns:
-///     Nothing; `display_name` is set on every group.
+/// A name must survive changes of group, preset and local core filter.
+/// Config-only machines follow these on the rail, so they cannot shift an endpoint's number.
+pub(crate) fn reported_server_addresses(
+    config: &moon_core::config::AppConfig,
+    store: &moon_core::session::CoreStore,
+) -> Vec<IpAddr> {
+    let mut addresses: Vec<_> = config
+        .servers
+        .iter()
+        .filter_map(|server| Some(store.core(server.id)?.endpoint?.address))
+        .collect();
+    addresses.sort_unstable();
+    addresses.dedup();
+    addresses
+}
+
+/// Give visible groups the same names as the rail, preserving the unknown-endpoint fallback.
 pub(super) fn assign_server_names(
     groups: &mut [ServerStatusGroup],
     names: &HashMap<String, String>,
+    addresses: &[IpAddr],
 ) {
-    let mut addresses = groups
-        .iter()
-        .filter_map(|group| group.address)
-        .collect::<Vec<IpAddr>>();
-    addresses.sort();
     for group in groups.iter_mut() {
         group.display_name = match group.address {
             Some(address) => {
                 let ordinal = addresses
-                    .iter()
-                    .position(|candidate| *candidate == address)
-                    .map(|index| index + 1)
-                    .unwrap_or(0);
+                    .binary_search(&address)
+                    .map_or(0, |index| index + 1);
                 server_display_name(address, ordinal, names)
             }
             None => {
@@ -255,60 +256,6 @@ fn status_ord(s: &ConnStatus) -> u64 {
         ConnStatus::Disconnected => 2,
         ConnStatus::Failed(_) => 3,
     }
-}
-
-/// Compare two names in natural order: digit runs compare as numbers, everything else
-/// case-insensitively. So `Server 2` sorts before `Server 10`, and `F1` before `Server 1`.
-///
-/// Args:
-///     a: First name.
-///     b: Second name.
-///
-/// Returns:
-///     The natural ordering of the two names.
-pub(super) fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let mut a = a.chars().peekable();
-    let mut b = b.chars().peekable();
-    loop {
-        match (a.peek().copied(), b.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(ca), Some(cb)) if ca.is_ascii_digit() && cb.is_ascii_digit() => {
-                // Compare digit runs numerically without parsing: strip leading zeros, then longer
-                // run wins, then lexically.
-                let da = take_digits(&mut a);
-                let db = take_digits(&mut b);
-                let na = da.trim_start_matches('0');
-                let nb = db.trim_start_matches('0');
-                match na.len().cmp(&nb.len()).then_with(|| na.cmp(nb)) {
-                    Ordering::Equal => {}
-                    ord => return ord,
-                }
-            }
-            (Some(ca), Some(cb)) => match ca.to_ascii_lowercase().cmp(&cb.to_ascii_lowercase()) {
-                Ordering::Equal => {
-                    a.next();
-                    b.next();
-                }
-                ord => return ord,
-            },
-        }
-    }
-}
-
-/// Consume and return a run of consecutive ASCII digits from a peekable char iterator.
-fn take_digits<I: Iterator<Item = char>>(it: &mut std::iter::Peekable<I>) -> String {
-    let mut digits = String::new();
-    while let Some(&c) = it.peek() {
-        if c.is_ascii_digit() {
-            digits.push(c);
-            it.next();
-        } else {
-            break;
-        }
-    }
-    digits
 }
 
 /// Compare two flat rows on one column key for header-click sorting.

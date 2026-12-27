@@ -72,6 +72,16 @@ pub(super) fn status_level(status: &ConnStatus) -> LoadLevel {
     }
 }
 
+impl super::model::CoreStatusRow {
+    pub(super) fn link_level(&self) -> LoadLevel {
+        if self.link_lost {
+            LoadLevel::Critical
+        } else {
+            status_level(&self.status)
+        }
+    }
+}
+
 /// Return the localized connection label for reuse outside the Core Status panel.
 ///
 /// Args:

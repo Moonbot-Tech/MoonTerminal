@@ -52,7 +52,7 @@ mod warnings;
 
 pub(crate) use interactions::problem_confirm_dialog;
 pub(crate) use open::open_updates;
-pub(crate) use ordering::server_display_name;
+pub(crate) use ordering::{reported_server_addresses, server_display_name};
 pub(crate) use presentation::connection_status_text;
 pub(crate) use restart::confirm_core_restart;
 pub(crate) use startup::{problem_diagnostic_text, startup_diagnostic_text};

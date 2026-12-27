@@ -315,7 +315,7 @@ impl CoreStatusView {
             return;
         }
         let available: Vec<CoreId> = self
-            .scope_cores(self.backend.read(cx))
+            .displayed_scope_cores(self.backend.read(cx))
             .into_iter()
             .map(|(id, _)| id)
             .collect();
@@ -1419,6 +1419,7 @@ impl CoreStatusView {
                                         .child(
                                             MoonInput::new("core-status-fleet-named-input")
                                                 .state(&field)
+                                                .placeholder(t!("core_update.menu.named_ph").to_string())
                                                 .size(design::INPUT_SIZE),
                                         )
                                         // The latest test build the scope's cores report, as the

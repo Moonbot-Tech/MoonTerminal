@@ -11,6 +11,7 @@
 //! one, so a restarted core does not always announce itself as a different process.
 
 use crate::feed::{ConnStatus, CoreStartupState};
+use std::time::{Duration, Instant};
 
 /// Longest a restart is waited for before the row stops calling the core restarting.
 ///
@@ -18,7 +19,7 @@ use crate::feed::{ConnStatus, CoreStartupState};
 /// is generous; it exists because an accepted request can still leave a process that never goes
 /// away, and an endless wait would hide the core's real state and keep the restart entry
 /// disabled. Past it the row shows the connection as it is and a new press is allowed again.
-pub const RESTART_WAIT_MS: i64 = 10 * 60 * 1000;
+pub(super) const RESTART_WAIT: Duration = Duration::from_secs(10 * 60);
 
 /// A restart this terminal asked one core for and has not yet seen through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,16 +28,14 @@ pub struct CoreRestart {
     pub request: u64,
     /// `CoreData::conn_epoch` when the request left: a later value proves the link dropped since.
     pub conn_epoch: u64,
-    /// Wall-clock milliseconds when the request left, for [`RESTART_WAIT_MS`].
-    pub sent_ms: i64,
+    /// Monotonic send time, including any wait before the link goes down.
+    pub sent_at: Instant,
 }
 
 impl CoreRestart {
-    /// Whether the wait has run past [`RESTART_WAIT_MS`] without the core coming back.
-    ///
-    /// A clock stepped backwards reads as a shorter wait, never as an expired one.
-    pub fn expired(&self, now_ms: i64) -> bool {
-        now_ms.saturating_sub(self.sent_ms) >= RESTART_WAIT_MS
+    /// Whether the restart has exhausted its budget since the request.
+    pub fn expired(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.sent_at) >= RESTART_WAIT
     }
 
     /// Whether the core is back from this restart.

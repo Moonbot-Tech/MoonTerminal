@@ -89,6 +89,7 @@ pub(super) struct CoreStatusRow {
     /// A process restart this terminal asked for is under way (`CoreData::restart`): from the
     /// press until the core is back.
     pub(super) restarting: bool,
+    pub(super) link_lost: bool,
     /// What the core last reported about Moon Streamer. The session refreshes the counters of a
     /// core that uses it in the background, so the cell is at most one interval behind.
     pub(super) moon_streamer: moon_core::feed::MoonStreamerReport,
@@ -105,22 +106,13 @@ pub(super) enum ApiKeyState {
     /// The check produced nothing to show: never asked, the core is down, the check failed, or the
     /// answer carried a date this terminal could not use.
     Unknown,
-    /// No expiration at all, or a lifetime long enough to read as none — see
-    /// [`API_PERPETUAL_DAYS`].
+    /// The core reported an unlimited key.
     Perpetual,
     /// Whole days remaining: zero means less than a day, negative means already expired. One
     /// variant rather than a separate `Expired`, so "how long ago" survives — two keys dead by a
     /// day and by a year must not compare equal in the column that ranks urgency.
     Days(i32),
 }
-
-/// A remaining lifetime of at least this many days reads as unlimited rather than as a number.
-///
-/// Two reasons. A count beyond a year is not information an operator acts on — the column exists
-/// to catch a key about to die. And a round `1000` is what two Bybit cores answer here (observed
-/// live, with `known == true`): too round to be a real date, most likely a core-side stand-in, and
-/// rendering it as "1000" would present that constant as a measurement.
-const API_PERPETUAL_DAYS: i32 = 365;
 
 /// Purely VISUAL horizon: a key inside it colours, but opens no episode, plays no sound and
 /// creates no setting. NOT a threshold the engine ever sees -- `WarnTuning::api_days` remains the
@@ -153,7 +145,6 @@ impl ApiKeyState {
             return Self::Perpetual;
         }
         match expiry.days_left_at(now_ms) {
-            Some(days) if days >= API_PERPETUAL_DAYS => Self::Perpetual,
             Some(days) => Self::Days(days),
             // Dated, but the date is unusable — a legacy answer outside the plausible range. Nothing
             // honest to show and nothing to warn on.
@@ -323,12 +314,9 @@ pub(super) struct ServerStatusGroup {
     pub(super) ping_warn: bool,
     /// Exch-ping warning: any core on this server has a sustained above-baseline core→exchange ping.
     pub(super) exch_warn: bool,
-    /// API-key warning: any core on this server has a key inside the warning horizon. The key
-    /// belongs to the core, so the server row only carries the attention state, like ping.
+    /// A key-expiry or quota warning on any core pins this server.
     pub(super) api_warn: bool,
-    /// Whether any core on this server has a key inside the purely visual notice horizon. Decided
-    /// together with `api_warn` from the same cores so the two halves of the API aggregate cannot
-    /// drift apart.
+    /// Whether any key is inside the purely visual notice horizon.
     pub(super) api_notice: bool,
     /// The most urgent key among this server's cores — the one the server row shows and sorts by.
     /// A real day count wins whenever any core has one; `Unknown` when none does and at least one
@@ -465,10 +453,11 @@ fn finish_group(group: &mut ServerStatusGroup) {
     group.logical_cpu_count =
         freshest_metric(&group.cores, |sys| sys.logical_cpu_count).map(|(_, value)| value);
 
-    // All three halves of the API-key aggregate derive from the rows this group already holds, so
-    // they are decided together — the displayed key and the flags beside it cannot drift apart.
     group.api_key = soonest_key(&group.cores);
-    group.api_warn = group.cores.iter().any(|core| core.api_warn);
+    group.api_warn = group
+        .cores
+        .iter()
+        .any(|core| core.api_warn || core.api_quota_warn);
     group.api_notice = group.cores.iter().any(|core| core.api_notice);
     group.version = group_version(&group.cores);
     // A collapsed row may only be marked about the build it actually DISPLAYS. `Mixed` prints an

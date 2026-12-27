@@ -2481,16 +2481,17 @@ enabled: publication locks the verified tag and assets.
 The text below describes Windows; Linux differs only where the last part of the section says so.
 
 An ordinary Windows process after `startup::boot` starts one `Backend`-owned discovery loop:
-the first scan runs immediately, later ones are pinned to UTC half-hours with a stable process phase
-and a minimum five-minute gap after start. In the normal case a new publication is visible no
-later than 30 minutes, and on the start boundary — 35 minutes; suspend, the network and the mandatory
-GitHub deadline can increase the delay.
+the first scan runs immediately. Regular checks follow a UTC quarter-hour grid with a stable
+process phase and a minimum five-minute gap after start. When the connection fails before a complete response arrives, retry
+after 15 minutes or at the next eligible slot if that is later. Repeated transport failures
+do not extend the wait to hours. HTTP server errors, protocol failures and rate limits keep
+their own backoff schedules. A later GitHub deadline always takes precedence.
 
 Discovery is limited to the first 200 releases: two pages of 100 entries and no more than two
 consecutive metadata requests per scan. The first page is conditionally rechecked every cycle,
 the second — when there is no cache, the first changed, or by a daily sentinel. The ETag is stored separately
 for the exact page URL; a `304` without the matching validator and an incomplete two-page scan
-end fail-closed with no partial cache update. A stable full cache spends up to 49
+end fail-closed with no partial cache update. A stable full cache spends up to 97
 requests per day per process. With little remaining quota the optional second page is skipped;
 `Retry-After`, an exhausted `X-RateLimit-Reset` and a bounded local backoff only delay
 the next scan. The GitHub limit is shared per IP, so an unknown number of processes behind one NAT cannot

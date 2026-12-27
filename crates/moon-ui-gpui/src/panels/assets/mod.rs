@@ -506,11 +506,8 @@ impl AssetsView {
 
     /// Return connected scope cores in canonical order: one group or all groups.
     ///
-    /// Unfiltered by workspace-preset membership on purpose — the retained-selection callers
-    /// (`toggle_exchange_cores`, `adopt_broadcast_core_filter`) reconcile `sel_cores` against this
-    /// list independently of what is currently displayed, and narrowing it here would let a
-    /// membership change silently drop a core from a retained filter instead of just hiding it.
-    /// The interactive picker uses [`Self::displayed_scope_cores`] instead.
+    /// Reconcile retained selections against the full group, even while a preset hides them.
+    /// The picker and incoming broadcasts use [`Self::displayed_scope_cores`] instead.
     pub(super) fn scope_cores(&self, b: &Backend) -> OrderedCores {
         CoreOrder::new(&b.config).from_sessions(b.session.sessions(), |s| match &self.scope {
             AssetsScope::Group(g) => &s.group == g,
@@ -794,7 +791,7 @@ impl AssetsView {
             return;
         };
         let available: Vec<CoreId> = self
-            .scope_cores(self.backend.read(cx))
+            .displayed_scope_cores(self.backend.read(cx))
             .into_iter()
             .map(|(id, _)| id)
             .collect();

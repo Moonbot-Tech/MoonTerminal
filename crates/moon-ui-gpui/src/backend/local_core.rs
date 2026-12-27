@@ -744,10 +744,12 @@ async fn carry_out(
     match act {
         LocalAct::Start => start(this, uid, core, cx).await,
         LocalAct::Restart => {
-            let restarting = core.clone();
-            cx.background_spawn(async move { restarting.restart() })
-                .await
-                .map_err(worded)?;
+            let started = std::time::Instant::now();
+            let _ = this.update(cx, |b, _| b.session.service_restart(uid, started, false));
+            if let Err(error) = cx.background_spawn(async move { core.restart() }).await {
+                let _ = this.update(cx, |b, _| b.session.service_restart(uid, started, true));
+                return Err(worded(error));
+            }
             connect_now(this, uid, cx);
             Ok(())
         }

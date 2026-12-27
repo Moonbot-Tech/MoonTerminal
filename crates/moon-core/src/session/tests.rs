@@ -13,6 +13,17 @@ fn server(transport: Option<TransportVersion>) -> ServerConfig {
     }
 }
 
+#[test]
+fn inactive_feed_preferences_cannot_restart_the_core() {
+    let mut entry = server(None);
+    let before = conn_sig(&entry);
+    entry.feed.balance = !entry.feed.balance;
+    entry.feed.arb = !entry.feed.arb;
+    assert_eq!(conn_sig(&entry), before);
+    entry.feed.detects = !entry.feed.detects;
+    assert_ne!(conn_sig(&entry), before);
+}
+
 /// The transport mode is chosen when `ClientConfig` is built, so a live feed thread cannot adopt a
 /// new one. `SessionManager::reconcile` respawns a core only when this signature moves — leave the
 /// mode out of it and the Settings dropdown changes nothing until the next restart, which is

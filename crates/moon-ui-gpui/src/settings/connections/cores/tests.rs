@@ -55,10 +55,23 @@ fn server(name: &str, group: &str) -> ServerConfig {
     }
 }
 
-/// Catches the amber tag missing on a core that drops a data kind, or shown on one that receives
-/// everything: `log_delivery` is the ninth kind and counts like the eight filters.
 #[test]
-fn the_feeds_tag_shows_exactly_below_nine() {
+fn the_feed_card_counts_only_effective_switches() {
+    let mut feed = FeedFlags::default();
+    let before = feed_count(&feed);
+    feed.balance = !feed.balance;
+    assert_eq!(feed_count(&feed), before);
+    feed.arb = !feed.arb;
+    assert_eq!(feed_count(&feed), before);
+    feed_set(&mut feed, usize::from(FEED_TOTAL - 1), false);
+    assert!(!feed.log_delivery);
+    assert_eq!(feed_count(&feed), before - 1);
+}
+
+/// Catches the amber tag missing on a core that drops a data kind, or shown on one that receives
+/// everything. Log delivery counts alongside the local filters.
+#[test]
+fn the_feeds_tag_shows_only_for_partial_subscriptions() {
     let mut feed = FeedFlags {
         log_delivery: true,
         ..Default::default()
@@ -66,11 +79,14 @@ fn the_feeds_tag_shows_exactly_below_nine() {
     assert_eq!(feed_count(&feed), FEED_TOTAL);
     assert!(!feeds_partial(feed_count(&feed)));
     feed.log_delivery = false;
-    assert_eq!(feed_count(&feed), 8);
-    assert!(feeds_partial(feed_count(&feed)), "log_delivery off is 8/9");
+    assert_eq!(feed_count(&feed), FEED_TOTAL - 1);
+    assert!(
+        feeds_partial(feed_count(&feed)),
+        "log_delivery off is partial"
+    );
     feed.log_delivery = true;
     feed_set(&mut feed, 0, false);
-    assert!(feeds_partial(feed_count(&feed)), "a filter off is 8/9");
+    assert!(feeds_partial(feed_count(&feed)), "a filter off is partial");
 }
 
 /// Catches a selection that names a deleted row or a stale key after the rows were rebuilt: the
@@ -231,16 +247,28 @@ fn model() -> CoresModel {
                         "Binance Futures",
                         vec![
                             linked(
-                                row(0, "ALPHA ~ EX-X / SUB 07", "10.0.4.17:3100", 9, CoreDot::Ok),
+                                row(
+                                    0,
+                                    "ALPHA ~ EX-X / SUB 07",
+                                    "10.0.4.17:3100",
+                                    FEED_TOTAL,
+                                    CoreDot::Ok,
+                                ),
                                 "default",
                                 "a-chart-link-name-too-long-for-its-column",
                             ),
-                            row(1, "ALPHA ~ EX-X / SUB 08", "10.0.4.18:3100", 9, CoreDot::Ok),
+                            row(
+                                1,
+                                "ALPHA ~ EX-X / SUB 08",
+                                "10.0.4.18:3100",
+                                FEED_TOTAL,
+                                CoreDot::Ok,
+                            ),
                             row(
                                 2,
                                 "ORION ~ EX-X / SUB 21",
                                 "10.0.4.21:3100",
-                                7,
+                                FEED_TOTAL - 2,
                                 CoreDot::Wait,
                             ),
                         ],
@@ -251,7 +279,7 @@ fn model() -> CoresModel {
                             3,
                             "VEGA ~ F-BB / SUB 13",
                             "10.0.5.13:3100",
-                            9,
+                            FEED_TOTAL,
                             CoreDot::Bad,
                         )],
                     ),
@@ -265,13 +293,25 @@ fn model() -> CoresModel {
                     "Binance Futures",
                     vec![
                         linked(
-                            row(4, "LYRA ~ EX-X / SUB 30", "10.0.6.30:3100", 9, CoreDot::Ok),
+                            row(
+                                4,
+                                "LYRA ~ EX-X / SUB 30",
+                                "10.0.6.30:3100",
+                                FEED_TOTAL,
+                                CoreDot::Ok,
+                            ),
                             "Scalp",
                             "BTC-main",
                         ),
-                        row(5, "LYRA ~ EX-X / SUB 31", "10.0.6.31:3100", 8, CoreDot::Off),
+                        row(
+                            5,
+                            "LYRA ~ EX-X / SUB 31",
+                            "10.0.6.31:3100",
+                            FEED_TOTAL - 1,
+                            CoreDot::Off,
+                        ),
                         linked(
-                            row(7, LONG_NAME, "203.0.113.7:3100", 9, CoreDot::Ok),
+                            row(7, LONG_NAME, "203.0.113.7:3100", FEED_TOTAL, CoreDot::Ok),
                             "Scalp",
                             "ETH",
                         ),
@@ -284,7 +324,13 @@ fn model() -> CoresModel {
                 icon: 0,
                 exchanges: vec![ex(
                     "Not identified",
-                    vec![row(6, "DRACO ~ S-OK / SUB 02", "", 9, CoreDot::Unknown)],
+                    vec![row(
+                        6,
+                        "DRACO ~ S-OK / SUB 02",
+                        "",
+                        FEED_TOTAL,
+                        CoreDot::Unknown,
+                    )],
                 )],
             },
         ],
@@ -315,7 +361,7 @@ fn card() -> CoreCard {
         for_station: false,
         group: "default".into(),
         groups: vec!["default".into(), "Scalp".into()],
-        feeds: [true, true, true, true, true, true, true, true, false],
+        feeds: [true, true, true, true, true, true, false],
         log_ignored: true,
         proto: Some(TransportVersion::ALL[0]),
         preset: WorkspaceMembership::default(),

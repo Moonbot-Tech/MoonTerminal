@@ -199,8 +199,11 @@ fn measured_round_trip(ms: Option<u32>) -> Option<u32> {
 pub(in crate::feed::live) fn sys_status_from_proto(
     h: moonproto::state::KernelHealth,
     updated_ms: i64,
-) -> CoreSysStatus {
-    CoreSysStatus {
+) -> Option<CoreSysStatus> {
+    // A token reset clears the mode but can retain the previous CPU and latency.
+    // Only a Ping from this session supplies the mode again.
+    h.extreme_memory_mode?;
+    Some(CoreSysStatus {
         process_cpu_percent: Some(h.process_cpu_percent),
         system_cpu_percent: Some(h.system_cpu_percent),
         used_memory_mb: h.used_memory_mb,
@@ -210,7 +213,7 @@ pub(in crate::feed::live) fn sys_status_from_proto(
         order_api_latency_ms: h.order_api_latency_ms,
         extreme_memory_mode: h.extreme_memory_mode,
         updated_ms,
-    }
+    })
 }
 
 /// Project one moonproto `StartupState` into the terminal's own phase.

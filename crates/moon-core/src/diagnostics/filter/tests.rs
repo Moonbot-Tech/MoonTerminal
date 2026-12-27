@@ -366,3 +366,25 @@ fn ai_access_lines_pass_the_base_filter_and_single_calls_do_not() {
         log::Level::Warn
     ));
 }
+
+#[test]
+fn application_events_reach_the_default_filter_under_their_real_targets() {
+    let targets = [
+        "moon_market_record::tape::catchup::state",
+        "moon_app::manual_trading::sizing",
+        "moon_remote::core_cmds",
+        "backtest",
+    ];
+    let default = compose(&DiagCfg::default(), None);
+    for target in targets {
+        assert!(allows(&default, target, log::Level::Info), "{target}");
+        assert!(!allows(&default, target, log::Level::Debug));
+        assert!(!allows(
+            &compose(&DiagCfg::default(), Some("warn")),
+            target,
+            log::Level::Info
+        ));
+    }
+    assert!(!allows(&default, "moon_station", log::Level::Info));
+    assert!(!allows(&default, "moon_ai", log::Level::Info));
+}

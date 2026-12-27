@@ -80,7 +80,7 @@ pub(super) fn updates_blocks(lagging: bool, live: bool, history: bool) -> Update
 ///     server_names: Display name per lane address.
 ///     state: Persisted updates-table state.
 ///     zone: Display time zone.
-///     now_ms: Injected clock for live durations.
+///     now: Monotonic clock for live durations.
 ///     weak: Callback handle. Upgraded only inside a click.
 ///     backend: Shared terminal state the history retry button commands. Not read as the view.
 ///     cx: Panel context for palette and the table. Not read as the view entity.
@@ -104,7 +104,7 @@ pub(super) fn updates_pane(
     server_names: Rc<HashMap<IpAddr, String>>,
     state: &Entity<MoonDataTableState>,
     zone: &jiff::tz::TimeZone,
-    now_ms: i64,
+    now: std::time::Instant,
     weak: WeakEntity<CoreStatusView>,
     backend: &Entity<Backend>,
     cx: &Context<CoreStatusView>,
@@ -127,7 +127,7 @@ pub(super) fn updates_pane(
                 server_names,
                 state,
                 zone,
-                now_ms,
+                now,
                 backend,
                 cx,
             )))
@@ -141,7 +141,7 @@ pub(super) fn updates_pane(
             server_names,
             state,
             zone,
-            now_ms,
+            now,
             backend,
             cx,
         )

@@ -35,6 +35,7 @@ fn row(name: &str, status: ConnStatus) -> CoreStatusRow {
         version_behind: None,
         update: None,
         restarting: false,
+        link_lost: false,
         moon_streamer: Default::default(),
     }
 }
@@ -344,4 +345,12 @@ fn dock_status_counts_current_attention_once_per_core() {
     assert!(
         panel.contains("self.attention") && panel.contains("counters_visible(self.panel_name())")
     );
+}
+
+#[test]
+fn sustained_reconnect_belongs_to_the_offline_filter() {
+    let mut core = row("Offline", ConnStatus::Stage("reconnecting…".into()));
+    assert!(!row_matches(&core, HealthFilter::Offline));
+    core.link_lost = true;
+    assert!(row_matches(&core, HealthFilter::Offline));
 }

@@ -10,10 +10,8 @@ use moon_core::session::core_order::{CoreOrder, OrderedCores};
 impl CoreStatusView {
     /// Return this panel group's cores in canonical order.
     ///
-    /// Unfiltered by workspace-preset membership on purpose — the retained-selection callers
-    /// (`toggle_exchange_cores`, `adopt_broadcast_core_filter`) reconcile `sel_cores` against this
-    /// list independently of what is currently displayed. The interactive picker uses
-    /// [`Self::displayed_scope_cores`] instead.
+    /// Reconcile retained selections against the full group, even while a preset hides them.
+    /// The picker and incoming broadcasts use [`Self::displayed_scope_cores`] instead.
     pub(in crate::panels) fn scope_cores(&self, b: &Backend) -> OrderedCores {
         CoreOrder::new(&b.config).from_sessions(b.session.sessions(), |s| s.group == self.group)
     }

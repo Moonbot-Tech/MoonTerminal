@@ -293,7 +293,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "panels::core_status::startup::tests::an_absent_upstream_value_contributes_no_fact_line",
     "panels::core_status::startup::tests::problem_diagnostic_keeps_verdict_and_socket_facts_on_the_failed_attempt",
     "panels::core_status::table::tests::cell_text_for_dashes_numeric_keys_when_the_core_is_offline",
-    "panels::core_status::table::tests::cell_text_for_keeps_numbers_while_the_core_is_connecting",
+    "panels::core_status::table::tests::a_connecting_core_has_no_live_health_readings",
     "panels::core_status::time_offset::tests::an_unmeasured_status_reports_no_offset_line",
     "panels::core_status::time_offset::tests::the_tooltip_is_built_from_the_facts_not_restated",
     "panels::core_status::time_offset::tests::unknown_never_renders_as_utc",

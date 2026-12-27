@@ -90,6 +90,17 @@ impl<'a> PhaseStats<'a> {
         self.avg(|s| rate(s, label))
     }
 
+    /// A zero is evidence of quiet input only when each sample measured this counter.
+    pub(super) fn measured_max_rate(&self, label: &str) -> Option<f64> {
+        if self.samples.is_empty() {
+            return None;
+        }
+        self.samples.iter().try_fold(0.0_f64, |peak, s| {
+            let rate = s.rates.iter().find(|r| r.label == label)?;
+            Some(peak.max(rate.hz))
+        })
+    }
+
     /// Peak rate of one diag counter over the phase — what an absolute ceiling measures, and what a
     /// baseline contributes to a delta, so one hot second cannot be averaged away.
     pub(super) fn max_rate(&self, label: &str) -> f64 {
@@ -106,15 +117,22 @@ impl<'a> PhaseStats<'a> {
         self.max(|s| s.metrics.cpu_process as f64)
     }
 
-    /// Mean process GPU percentage over the phase. Windows-only in practice: elsewhere the metric
-    /// stays zero and the verdict skips its checks rather than assert on a fabricated number.
-    pub(super) fn avg_gpu_process(&self) -> f64 {
-        self.avg(|s| s.metrics.gpu_process as f64)
-    }
-
-    /// Peak process GPU percentage over the phase.
-    pub(super) fn max_gpu_process(&self) -> f64 {
-        self.max(|s| s.metrics.gpu_process as f64)
+    /// Mean and peak over actual process readings. A measured zero is valid.
+    pub(super) fn gpu_process(&self) -> Option<(f64, f64)> {
+        let mut total = 0.0;
+        let mut peak = 0.0_f64;
+        let mut n = 0;
+        for value in self
+            .samples
+            .iter()
+            .filter_map(|s| s.metrics.gpu_process)
+            .map(f64::from)
+        {
+            total += value;
+            peak = peak.max(value);
+            n += 1;
+        }
+        (n > 0).then(|| (total / f64::from(n), peak))
     }
 
     /// Mean measured GPU frame time over the phase, from the backend's own completed-frame timing.

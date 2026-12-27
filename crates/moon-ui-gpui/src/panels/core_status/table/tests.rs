@@ -117,7 +117,6 @@ fn cell_text_for_dashes_numeric_keys_when_the_core_is_offline() {
         "mem_used",
         "free_phys",
         "cpus",
-        "api_quota",
         "startup",
         "tz_off",
     ];
@@ -136,15 +135,14 @@ fn cell_text_for_dashes_numeric_keys_when_the_core_is_offline() {
     assert_eq!(cell_text_for(&live, "tz_off"), "UTC+02:00");
 }
 
-/// A connecting core is not offline. Its numbers stay, including a core that is only warning.
-///
-/// Breaks when every non-ready status is dashed: a core still coming up would look dead.
+/// A reconnect can still report its startup step, but the last process load and ping are stale.
 #[test]
-fn cell_text_for_keeps_numbers_while_the_core_is_connecting() {
+fn a_connecting_core_has_no_live_health_readings() {
     let _locale = crate::test_locale::force("en");
     let connecting = sample_row(ConnStatus::Connecting);
-    assert_eq!(cell_text_for(&connecting, "cpu_proc"), "7%");
-    assert_eq!(cell_text_for(&connecting, "ping"), "12 ms");
+    assert_eq!(cell_text_for(&connecting, "cpu_proc"), "—");
+    assert_eq!(cell_text_for(&connecting, "ping"), "—");
+    assert_eq!(cell_text_for(&connecting, "api_quota"), "50");
 }
 
 /// A fixed name budget leaves numeric padding while cutting the only differing digits.
@@ -332,6 +330,7 @@ fn sample_row(status: ConnStatus) -> CoreStatusRow {
         version_behind: None,
         update: None,
         restarting: false,
+        link_lost: false,
         moon_streamer: Default::default(),
     }
 }

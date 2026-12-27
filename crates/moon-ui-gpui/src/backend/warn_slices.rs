@@ -68,7 +68,7 @@ pub(crate) struct PendingWarnSlice {
     pub(crate) roster: Vec<CoreId>,
     /// The episode start; the window is `[start - BACK, start + FWD]`.
     pub(crate) start_ms: i64,
-    /// Unix ms at which the forward tail is expected to be present.
+    /// Monotonic sampling time when the forward tail will be present.
     pub(crate) capture_at_ms: i64,
 }
 

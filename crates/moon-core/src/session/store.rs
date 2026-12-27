@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use crate::applog::LogLine;
 use crate::feed::{
@@ -302,6 +303,12 @@ pub struct CoreData {
     /// the wait instead. Deliberately NOT reset by [`Self::begin_connection_attempt`]: a monotonic
     /// episode counter that resets on a retry is not one.
     pub conn_epoch: u64,
+    /// Monotonic edge of a working connection dropping, retained across retries.
+    lost_at: Option<Instant>,
+    /// Grace deadline and, for an SDK switch, the request a refusal must match.
+    reconnect_grace: Option<(Instant, Option<EngineActionKind>)>,
+    /// Sustained link loss, refreshed by the status sampler even without feed events.
+    pub link_lost: bool,
     /// Monotonic count of `FeedMsg::CoreUpdateRejected` this core has reported, wrapping on
     /// overflow.
     ///
@@ -647,6 +654,8 @@ pub struct CoreData {
     /// Advances when typed `KernelHealth` metric values or the decoded endpoint change, gating
     /// Core Status without repainting for receipt-time-only updates.
     pub sys_rev: u64,
+    /// Cleared only by a health sample from the current connection.
+    sys_stale: bool,
     /// Advances only when the core's confirmed-diagnostics projection actually differs.
     ///
     /// The gate earns its keep here rather than being ceremony: the core republishes its complete
@@ -881,6 +890,9 @@ impl CoreData {
             server_version_suffix: None,
             api_key: None,
             conn_epoch: 0,
+            lost_at: None,
+            reconnect_grace: None,
+            link_lost: false,
             update_rejects: 0,
             last_update_refusal: None,
             log_delivery_ignored: false,
@@ -949,6 +961,7 @@ impl CoreData {
             report_traces_rev: 0,
             report_traces_epoch: 0,
             sys_rev: 0,
+            sys_stale: false,
             problems: crate::feed::CoreProblems::default(),
             folders: crate::feed::CoreFolders::default(),
             telegram: None,
@@ -1067,27 +1080,29 @@ impl CoreData {
     }
 
     /// End the restart wait once the core is back, with the toast that says so — or once it ran
-    /// past [`restart::RESTART_WAIT_MS`], silently, so the row shows the core as it really is.
+    /// past [`restart::RESTART_WAIT`], silently, so the row shows the core as it really is.
     ///
     /// Called after every status and startup change, the only two inputs [`CoreRestart::finished`]
     /// reads besides the connection epoch, which advances inside the status arm, and after every
-    /// Ping, so the wait also ends for a core that accepted and never left.
-    fn settle_restart(&mut self) {
+    /// Ping. The link sampler also checks this deadline during a silent outage.
+    pub(super) fn settle_restart(&mut self, now: Instant) -> bool {
         let Some(restart) = self.restart else {
-            return;
+            return false;
         };
         if restart.finished(self.conn_epoch, &self.status, self.startup.state) {
-            self.restart = None;
             self.push_tracked_toast(EngineActionKind::CoreRestarted, String::new());
-        } else if restart.expired(now_unix_ms_i64()) {
+        } else if restart.expired(now) {
             // No toast: nothing is known about why, and the row already shows the connection.
             log::warn!(
                 "core restart request {:016x} not seen through within {} min; wait dropped",
                 restart.request,
-                restart::RESTART_WAIT_MS / 60_000
+                restart::RESTART_WAIT.as_secs() / 60
             );
-            self.restart = None;
+        } else {
+            return false;
         }
+        self.restart = None;
+        true
     }
 
     /// End the deployer switch wait once the link dropped after the send — the core switched and
@@ -1277,7 +1292,10 @@ impl CoreData {
     /// Returns:
     ///     Nothing; status becomes connecting and Core Status inputs are cleared in place.
     pub(crate) fn begin_connection_attempt(&mut self) {
+        // Replacing the feed is a local action. Preserve any outage that preceded it.
+        let loss = self.lost_at;
         self.apply(FeedMsg::Status(ConnStatus::Connecting));
+        self.lost_at = loss;
         let inputs_changed =
             self.endpoint.take().is_some() || self.sys != crate::feed::CoreSysStatus::default();
         self.sys = crate::feed::CoreSysStatus::default();
@@ -1481,6 +1499,7 @@ impl CoreData {
                 if !matches!(s, ConnStatus::Ready) {
                     self.orders_confirmed = false;
                     self.assets_stale = true;
+                    self.sys_stale = true;
                     self.core_config_stale = true;
                     self.client_settings_stale = true;
                 }
@@ -1489,6 +1508,11 @@ impl CoreData {
                 // red verdict beside a healthy core for the rest of the session.
                 if matches!(s, ConnStatus::Ready) {
                     self.fault = None;
+                    self.lost_at = None;
+                    self.link_lost = false;
+                    if self.status != ConnStatus::Ready {
+                        self.reconnect_grace = None;
+                    }
                 }
                 // The reported BUILD describes the connection that reported it. MoonProto
                 // publishes the snapshot behind it only at Ready, so a core that has left Ready has
@@ -1514,6 +1538,7 @@ impl CoreData {
                     // declare an update complete that never started. This is the
                     // highest-blast-radius line in the whole feature.
                     if matches!(self.status, ConnStatus::Ready) {
+                        self.record_link_loss();
                         self.conn_epoch = self.conn_epoch.wrapping_add(1);
                         self.report_caught_up = false;
                     }
@@ -1998,7 +2023,8 @@ impl CoreData {
                 // Keep every timestamp: server aggregation selects the freshest core sample.
                 // Metric identity excludes that timestamp; the warning sampler owns periodic
                 // presentation, so a health ping does not wake unrelated backend observers.
-                let metrics_changed = !self.sys.metrics_eq(&sys);
+                let metrics_changed = self.sys_stale || !self.sys.metrics_eq(&sys);
+                self.sys_stale = false;
                 self.sys = sys;
                 if metrics_changed {
                     self.sys_rev = self.sys_rev.wrapping_add(1);
@@ -2186,7 +2212,9 @@ impl CoreData {
                     self.api_quota_rev = self.api_quota_rev.wrapping_add(1);
                 }
             }
+            FeedMsg::ReconnectExpected(kind) => self.expect_engine_switch(kind),
             FeedMsg::EngineActions(results) => {
+                self.settle_engine_switch(&results);
                 // Counted here, not at the toast drain: the drain names the core by its display
                 // name, while every Report panel must learn which core refused so it can drop
                 // that core's selection and read again.
@@ -2354,7 +2382,7 @@ impl CoreData {
                 self.restart = Some(CoreRestart {
                     request,
                     conn_epoch: self.conn_epoch,
-                    sent_ms: now_unix_ms_i64(),
+                    sent_at: Instant::now(),
                 });
             }
             FeedMsg::CoreRestartSent(Err(error)) => {
@@ -2421,7 +2449,7 @@ impl CoreData {
             | FeedMsg::TelegramEvents(_) => {}
         }
         if settles_restart {
-            self.settle_restart();
+            self.settle_restart(Instant::now());
             self.settle_dex_switch();
         }
     }

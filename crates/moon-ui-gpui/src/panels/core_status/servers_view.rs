@@ -26,7 +26,7 @@ use super::model::{ServerKey, ServerStatusGroup};
 use super::ordering::natural_cmp;
 use super::presentation::{
     BuildParts, LoadLevel, card_attention_color, cpu_level, cpu_load, free_mem_level,
-    group_build_parts, memory_free, status_level, version_behind_tooltip,
+    group_build_parts, memory_free, version_behind_tooltip,
 };
 use super::update_menu;
 
@@ -585,7 +585,7 @@ fn core_chips(
 ) -> impl IntoElement + use<> {
     let chips = group.cores.iter().map(|core| {
         let id = core.id;
-        let offline = matches!(status_level(&core.status), LoadLevel::Critical);
+        let offline = matches!(core.link_level(), LoadLevel::Critical);
         let selected = selection.contains(Some(id));
         let weak_view = weak_view.clone();
         let menu_view = weak_view.clone();
@@ -668,7 +668,7 @@ fn core_chips(
 fn worst_dot(group: &ServerStatusGroup, p: MoonPalette) -> u32 {
     let mut rank = 0u8;
     for core in &group.cores {
-        let next = match status_level(&core.status) {
+        let next = match core.link_level() {
             LoadLevel::Critical => 3,
             LoadLevel::Warning => 2,
             LoadLevel::Notice => 1,

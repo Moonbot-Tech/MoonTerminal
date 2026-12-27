@@ -522,3 +522,52 @@ fn release_json_with_asset(tag: &str, asset: &str) -> String {
 fn fixture_release(tag: &str) -> GitHubRelease {
     serde_json::from_str(&release_json(tag)).unwrap()
 }
+
+#[test]
+fn a_dropped_transport_is_distinct_from_an_http_failure() {
+    let server = ScriptedServer::start(vec![String::new()]);
+    let mut discovery = ReleaseDiscovery::with_client(
+        BuildIdentity::from_release_base("v0.21"),
+        GitHubReleaseClient::for_test(&server.url),
+    );
+    let error = discovery.scan_at(1000).unwrap_err();
+    assert_eq!(error.retry(), DiscoveryRetry::Transport);
+    assert_eq!(server.finish().len(), 1);
+}
+
+#[test]
+fn interrupted_release_body_preserves_the_server_deadline() {
+    let mut response = http_response(200, &[("Retry-After", "5000")], "[]");
+    response.pop();
+    let server = ScriptedServer::start(vec![response]);
+    let mut discovery = ReleaseDiscovery::with_client(
+        BuildIdentity::from_release_base("v0.21"),
+        GitHubReleaseClient::for_test(&server.url),
+    );
+    let error = discovery.scan_at(1000).unwrap_err();
+    assert_eq!(error.retry(), DiscoveryRetry::Transport, "{error:?}");
+    assert_eq!(error.not_before_unix(), Some(6000));
+    assert_eq!(server.finish().len(), 1);
+}
+
+#[test]
+fn complete_invalid_and_oversized_release_bodies_stay_protocol_errors() {
+    let server = ScriptedServer::start(vec![
+        http_response(200, &[], "["),
+        http_response(200, &[], "[123]"),
+    ]);
+    let mut discovery = ReleaseDiscovery::with_client(
+        BuildIdentity::from_release_base("v0.21"),
+        GitHubReleaseClient::for_test(&server.url),
+    );
+    assert_eq!(
+        discovery.scan_at(1000).unwrap_err().retry(),
+        DiscoveryRetry::Protocol
+    );
+    let error = discovery
+        .client
+        .fetch_release_list_page("test", 1, 1, None, 1000, 3)
+        .unwrap_err();
+    assert_eq!(error.retry(), DiscoveryRetry::Protocol);
+    assert_eq!(server.finish().len(), 2);
+}

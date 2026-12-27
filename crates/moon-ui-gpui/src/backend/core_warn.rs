@@ -5,10 +5,10 @@
 //! second, keeps the rolling CPU/memory history the warnings need, and turns the SUSTAINED/trend
 //! signals into WARNING EPISODES with a start and an end time.
 //!
-//! Six axes:
+//! Warning axes:
 //! - `SysCpu` — a machine's system CPU held at/above the threshold (per server IP).
 //! - `MemGrowth` — a core's used memory rising above its window minimum (per core).
-//! - `Unreachable` — a core that had reached Ready is now Disconnected/Failed — a real drop, on any
+//! - `Unreachable` — a previously ready core has a sustained, unexpected loss on any
 //!   server (per server IP), including a single-core server going fully down.
 //! - `Ping` — the client↔core UDP round-trip held ABOVE THE CORE'S OWN BASELINE (per core).
 //! - `ExchPing` — the core→exchange order-API latency held ABOVE THE CORE'S OWN BASELINE (per core).
@@ -16,9 +16,7 @@
 //! - `ApiQuota` — the core's remaining exchange API request quota is at or below the configured
 //!   floor (per core). Only HyperLiquid cores report a quota.
 //!
-//! `SysCpu` and `MemGrowth` are ported verbatim from the panel so their displayed warnings do not
-//! change; `Unreachable` uses the same connectivity rule the panel showed, now sourced here (so it
-//! also becomes an episode). `Ping`/`ExchPing` are PURELY RELATIVE: each is judged against that
+//! Link loss uses the same decision as the panel and status bar. Both latency axes use the
 //! core's rolling mean latency, so a link that is *always* slow makes that its own baseline and never
 //! warns, while a spike above the usual does — even on a fast link. All drive both the panel display
 //! and the episode log.
@@ -72,9 +70,10 @@ const API_QUOTA_WARN_MIN: u64 = 5000;
 /// Where a latency sample sits relative to its rolling baseline, higher = worse.
 ///
 /// Ordered so a caller can combine severities with `max` (`Normal < Warning < Critical`).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub(crate) enum LatencySeverity {
     /// At or near the usual — no colour, no warning.
+    #[default]
     Normal,
     /// Notably above the usual — the yellow colour.
     Warning,
@@ -122,11 +121,8 @@ pub(crate) fn latency_severity(
 /// Mean of a latency window in ms over the OLDER samples (at least `exclude_secs` seconds before
 /// `now_sec`), or `None` until at least the minimum count of such samples exists.
 ///
-/// The most recent `exclude_secs` are dropped so a spike — which the current value is judged against —
-/// does not pollute the very baseline it is measured against while it is being flagged. The retained
-/// older window is the "established normal": a spike is judged against the pre-spike mean and warns,
-/// and only once it has persisted long enough to age INTO the retained window does it become the new
-/// normal and stop warning. Callers pass `window / 2`, so a spike warns for roughly half the window.
+/// Exclude the recent half of the window so the first high samples cannot raise
+/// their own reference before a slowdown is detected.
 fn latency_baseline(window: &VecDeque<(i64, u16)>, now_sec: i64, exclude_secs: i64) -> Option<u32> {
     let prior = window
         .iter()
@@ -139,59 +135,54 @@ fn latency_baseline(window: &VecDeque<(i64, u16)>, now_sec: i64, exclude_secs: i
     Some((sum / n as u64).min(u64::from(u32::MAX)) as u32)
 }
 
-/// Advance one core's per-axis latency sustain counter and fill its warning set, shared by the
-/// client↔core-ping and core→exchange-ping axes (identical logic, different fields).
-///
-/// A latency stays CRITICAL (≥ baseline × threshold) while Ready; the counter counts consecutive
-/// critical seconds and resets otherwise, and the warning fires once it holds the sustain window —
-/// but only while the axis is enabled (the counter advances regardless, so re-enabling reacts fast).
-///
-/// Args:
-///     high: Per-core consecutive-critical-seconds counter for this axis.
-///     warn: Per-core warning set for this axis, filled here.
-///     id: The core being judged.
-///     critical: Whether this second's latency is at/above the critical threshold (Ready-gated).
-///     hold: Consecutive critical seconds required before the warning fires.
-///     enabled: Whether this axis is switched on.
-fn advance_latency_warn(
-    high: &mut HashMap<CoreId, u32>,
-    warn: &mut HashSet<CoreId>,
-    id: CoreId,
-    critical: bool,
-    hold: u32,
-    enabled: bool,
-) {
-    let next = if critical {
-        high.get(&id).copied().unwrap_or(0).saturating_add(1)
-    } else {
-        0
-    };
-    high.insert(id, next);
-    if enabled && next >= hold {
-        warn.insert(id);
-    }
+/// Keep collecting measurements during a slowdown, but hold the pre-spike
+/// baseline for at most one hour. Both amber and red readings count.
+#[derive(Default, Clone)]
+struct LatencyTrack {
+    samples: VecDeque<(i64, u16)>,
+    raised: Option<(u32, i64)>,
+    level: LatencySeverity,
+    critical_secs: u32,
 }
 
-/// Fold one Ready-second latency reading into a rolling baseline window, dropping samples older than
-/// `window_secs`. A `None` reading is skipped (the window keeps its last values).
-fn record_latency(
-    window: &mut VecDeque<(i64, u16)>,
-    now_sec: i64,
-    value: Option<u16>,
-    window_secs: i64,
-) {
-    let Some(v) = value else {
-        return;
-    };
-    if window.back().map(|(sec, _)| *sec) == Some(now_sec) {
-        window.back_mut().unwrap().1 = v;
-    } else {
-        window.push_back((now_sec, v));
-        while window
+impl LatencyTrack {
+    fn observe(&mut self, sec: i64, value: Option<u32>, window: i64, yellow: u32, red: u32) {
+        // A missing reading breaks the streak but preserves the pre-spike reference.
+        let Some(value) = value else {
+            self.level = LatencySeverity::Normal;
+            self.critical_secs = 0;
+            return;
+        };
+        self.samples
+            .push_back((sec, value.min(u32::from(u16::MAX)) as u16));
+        while self
+            .samples
             .front()
-            .is_some_and(|(sec, _)| now_sec - sec > window_secs)
+            .is_some_and(|(at, _)| sec - at > window)
         {
-            window.pop_front();
+            self.samples.pop_front();
+        }
+        let reference = self
+            .raised
+            .filter(|(_, since)| sec - since < 3600)
+            .or_else(|| {
+                latency_baseline(&self.samples, sec, (window / 2).max(1)).map(|base| (base, sec))
+            });
+        self.level = latency_severity(value, reference.map(|(base, _)| base), yellow, red);
+        self.raised = reference.filter(|_| self.level != LatencySeverity::Normal);
+        self.critical_secs = if self.level == LatencySeverity::Critical {
+            self.critical_secs.saturating_add(1)
+        } else {
+            0
+        };
+    }
+
+    // The streak advances even with warnings disabled. Re-enabling reacts on the next tick.
+    fn warning(&self, enabled: bool, hold: u32) -> Option<u16> {
+        if enabled && self.critical_secs >= hold {
+            self.samples.back().map(|(_, ms)| *ms)
+        } else {
+            None
         }
     }
 }
@@ -308,8 +299,9 @@ pub(crate) struct CoreSample {
     pub(crate) id: CoreId,
     /// Decoded endpoint address, or `None` until the store learns it.
     pub(crate) ip: Option<IpAddr>,
-    /// Latest connection state, for the connectivity (dropped-core) warning.
+    /// Whether this connection currently provides live telemetry.
     pub(crate) status: ConnStatus,
+    pub(crate) link_lost: bool,
     /// Latest process/machine telemetry.
     pub(crate) sys: CoreSysStatus,
     /// Days left on this core's exchange API key, or `None` when there is nothing to judge: the
@@ -441,16 +433,18 @@ struct CpuBucket {
 /// Per-core rolling telemetry for CPU averaging and memory-growth detection.
 #[derive(Default, Clone)]
 struct CoreTrack {
+    /// Keep the baseline through a temporary loss of endpoint metadata.
+    server: Option<IpAddr>,
     /// Three one-second CPU buckets, indexed by `second % 3`.
     cpu: [CpuBucket; 3],
     /// One `(second, used MB)` sample per second over the memory-growth window.
     mem: VecDeque<(i64, u16)>,
     /// One `(second, client↔core round-trip ms)` per second over the latency-baseline window,
     /// recorded only while the core is Ready (a stale reading must not skew the baseline).
-    link: VecDeque<(i64, u16)>,
+    link: LatencyTrack,
     /// One `(second, core→exchange order latency ms)` per second over the latency-baseline window,
     /// Ready-seconds only.
-    exch: VecDeque<(i64, u16)>,
+    exch: LatencyTrack,
 }
 
 impl CoreTrack {
@@ -481,6 +475,7 @@ struct OpenWarn {
     id: u64,
     /// Unix ms it became active.
     start_ms: i64,
+    started_at_ms: i64,
     /// Server this warning belongs to.
     server_ip: Option<IpAddr>,
     /// Core for a per-core axis.
@@ -543,18 +538,10 @@ pub(crate) fn axis_has_series(axis: WarnAxis) -> bool {
 /// Backend warning engine: rolling per-core history, current warning state, and the episode log.
 #[derive(Default)]
 pub(crate) struct CoreWarnEngine {
-    /// Per-core rolling CPU/memory history.
+    /// Per-core CPU, memory and latency history.
     track: HashMap<CoreId, CoreTrack>,
     /// Per-server consecutive high-CPU seconds.
     sys_high: HashMap<IpAddr, u32>,
-    /// Per-core consecutive above-baseline client↔core-ping seconds.
-    ping_high: HashMap<CoreId, u32>,
-    /// Per-core consecutive above-baseline core→exchange-ping seconds.
-    exch_high: HashMap<CoreId, u32>,
-    /// Per-core rolling client↔core-ping baseline (ms), refreshed each tick for the panel colouring.
-    ping_base: HashMap<CoreId, u32>,
-    /// Per-core rolling core→exchange-ping baseline (ms), refreshed each tick.
-    exch_base: HashMap<CoreId, u16>,
     /// Axis master switches, refreshed from the layout each tick.
     enabled: WarnEnabled,
     /// Currently-open warnings, keyed by subject.
@@ -565,7 +552,7 @@ pub(crate) struct CoreWarnEngine {
     next_id: u64,
     /// Bumped whenever an episode opens or closes, so chart mark caches know to rebuild.
     episode_rev: u64,
-    /// Last processed Unix second, so a faster caller is throttled to 1 Hz.
+    /// Last processed monotonic second, so a faster caller is throttled to 1 Hz.
     last_sec: i64,
     /// Cached averaged `(process, system)` CPU per core, for the panel's smoothed display.
     avg: HashMap<CoreId, (Option<u8>, Option<u8>)>,
@@ -575,13 +562,8 @@ pub(crate) struct CoreWarnEngine {
     sys_warn: HashSet<IpAddr>,
     /// Servers with a core that was up and has now dropped (the connectivity warning).
     conn_warn: HashSet<IpAddr>,
-    /// Cores that have reached `Ready` at least once, so a later drop is a real disconnect rather
-    /// than a never-connected core (which must not warn).
-    ever_ready: HashSet<CoreId>,
-    /// Cores whose client↔core round-trip is sustained above their baseline (the ping warning).
-    ping_warn: HashSet<CoreId>,
-    /// Cores whose core→exchange latency is sustained above their baseline (the exch-ping warning).
-    exch_warn: HashSet<CoreId>,
+    /// Group staggered disconnects into one audible warning.
+    last_link_sound: Option<i64>,
     /// Cores whose exchange API key is at or inside the warning horizon, with the day count that
     /// triggered it (kept so the episode can record it without re-reading the store).
     api_warn: HashMap<CoreId, i32>,
@@ -590,59 +572,62 @@ pub(crate) struct CoreWarnEngine {
     api_quota_warn: HashMap<CoreId, u64>,
     /// Numeric detection thresholds, refreshed from the layout each tick.
     tuning: WarnTuning,
-    /// Current per-core client↔core-ping colour severity (relative to its baseline and the axis
-    /// thresholds), so the panel colours the row without re-deriving the thresholds.
-    ping_level: HashMap<CoreId, LatencySeverity>,
-    /// Current per-core core→exchange-ping colour severity, for the same reason.
-    exch_level: HashMap<CoreId, LatencySeverity>,
 }
 
 impl CoreWarnEngine {
-    /// Whether the clock has advanced past the last processed second, including rollback.
-    pub(crate) fn tick_due(&self, now_ms: i64) -> bool {
-        now_ms / 1000 > self.last_sec
+    /// One outage can reach the per-core reconnect thresholds on adjacent ticks.
+    pub(crate) fn admit_sound(&mut self, axis: WarnAxis) -> bool {
+        if axis == WarnAxis::Unreachable {
+            if self
+                .last_link_sound
+                .is_some_and(|last| self.last_sec - last < 5)
+            {
+                return false;
+            }
+            self.last_link_sound = Some(self.last_sec);
+        }
+        true
     }
 
-    /// Collect live telemetry only when the engine can advance; otherwise return an empty tick.
+    /// Whether a second has elapsed on the monotonic sampling clock.
+    pub(crate) fn tick_due(&self, elapsed_ms: i64) -> bool {
+        elapsed_ms / 1000 > self.last_sec
+    }
+
+    #[cfg(test)]
+    fn tick(&mut self, samples: &[CoreSample], ms: i64) -> TickResult {
+        if !self.tick_due(ms) {
+            return TickResult::default();
+        }
+        self.tick_at(samples, ms, ms)
+    }
+
+    /// Keep intervals and ring positions monotonic. Only label an episode with wall time.
     pub(crate) fn tick_with_samples(
         &mut self,
         now_ms: i64,
+        elapsed_ms: i64,
         samples: impl FnOnce() -> Vec<CoreSample>,
     ) -> TickResult {
-        if !self.tick_due(now_ms) {
+        if !self.tick_due(elapsed_ms) {
             return TickResult::default();
         }
-        self.tick(&samples(), now_ms)
+        self.tick_at(&samples(), now_ms, elapsed_ms)
     }
 
-    /// Advance the engine by one second's worth of samples (a no-op within the same second).
-    ///
-    /// Args:
-    ///     samples: One entry per live core this tick.
-    ///     now_ms: Current Unix milliseconds.
-    ///
-    /// Returns:
-    ///     Closed episodes to persist and the raw ring samples for this second. Both empty within
-    ///     the same second (a no-op).
-    pub(crate) fn tick(&mut self, samples: &[CoreSample], now_ms: i64) -> TickResult {
-        let now_sec = now_ms / 1000;
-        if now_sec <= self.last_sec {
-            return TickResult::default();
-        }
+    fn tick_at(&mut self, samples: &[CoreSample], now_ms: i64, elapsed_ms: i64) -> TickResult {
+        let now_sec = elapsed_ms / 1000;
         self.last_sec = now_sec;
 
         let present: HashSet<CoreId> = samples.iter().map(|s| s.id).collect();
         self.track.retain(|id, _| present.contains(id));
 
         for sample in samples {
-            if sample.sys.updated_ms == 0 {
-                continue;
-            }
             self.accumulate(sample, now_sec);
         }
 
         self.recompute_state(samples, now_sec);
-        let (closed, opened) = self.reconcile_episodes(samples, now_ms);
+        let (closed, opened) = self.reconcile_episodes(samples, now_ms, elapsed_ms);
         TickResult {
             closed,
             rings: build_ring_samples(samples),
@@ -656,14 +641,36 @@ impl CoreWarnEngine {
         self.tuning = tuning;
     }
 
-    /// Fold one core's current sample into its rolling CPU and memory windows.
+    /// Update CPU, memory and latency for the same server.
     fn accumulate(&mut self, sample: &CoreSample, now_sec: i64) {
-        let (mem_window, ping_window, exch_window) = (
-            self.tuning.mem_window,
-            self.tuning.ping_window,
-            self.tuning.exch_window,
-        );
+        let t = &self.tuning;
         let track = self.track.entry(sample.id).or_default();
+        if let Some(ip) = sample.ip {
+            if track.server.is_some_and(|previous| previous != ip) {
+                *track = CoreTrack::default();
+            }
+            track.server = Some(ip);
+        }
+        let live = (sample.status == ConnStatus::Ready).then_some(&sample.sys);
+        track.link.observe(
+            now_sec,
+            live.and_then(|sys| sys.round_trip_ms),
+            t.ping_window,
+            t.ping_yellow_num,
+            t.ping_red_num,
+        );
+        track.exch.observe(
+            now_sec,
+            live.and_then(|sys| sys.order_api_latency_ms).map(u32::from),
+            t.exch_window,
+            t.exch_yellow_num,
+            t.exch_red_num,
+        );
+        if sample.sys.updated_ms == 0 {
+            track.cpu = Default::default();
+            track.mem.clear();
+            return;
+        }
         let slot = &mut track.cpu[now_sec.rem_euclid(3) as usize];
         if slot.sec != now_sec {
             *slot = CpuBucket {
@@ -687,31 +694,11 @@ impl CoreWarnEngine {
                 while track
                     .mem
                     .front()
-                    .is_some_and(|(sec, _)| now_sec - sec > mem_window)
+                    .is_some_and(|(sec, _)| now_sec - sec > t.mem_window)
                 {
                     track.mem.pop_front();
                 }
             }
-        }
-
-        // Latency baselines: only a Ready core's live reading feeds the rolling mean — a dropped
-        // core keeps its last (possibly timed-out) sample, which must not become the "usual".
-        if sample.status == ConnStatus::Ready {
-            record_latency(
-                &mut track.link,
-                now_sec,
-                sample
-                    .sys
-                    .round_trip_ms
-                    .map(|ms| ms.min(u32::from(u16::MAX)) as u16),
-                ping_window,
-            );
-            record_latency(
-                &mut track.exch,
-                now_sec,
-                sample.sys.order_api_latency_ms,
-                exch_window,
-            );
         }
     }
 
@@ -720,21 +707,10 @@ impl CoreWarnEngine {
         let t = self.tuning;
         self.avg.clear();
         self.mem_growing.clear();
-        self.ping_base.clear();
-        self.exch_base.clear();
-        self.ping_level.clear();
-        self.exch_level.clear();
         for (id, track) in &self.track {
             self.avg.insert(*id, track.averaged(now_sec));
             if self.enabled.mem && mem_grew(&track.mem, t.mem_pct) {
                 self.mem_growing.insert(*id);
-            }
-            if let Some(base) = latency_baseline(&track.link, now_sec, (t.ping_window / 2).max(1)) {
-                self.ping_base.insert(*id, base);
-            }
-            if let Some(base) = latency_baseline(&track.exch, now_sec, (t.exch_window / 2).max(1)) {
-                self.exch_base
-                    .insert(*id, base.min(u32::from(u16::MAX)) as u16);
             }
         }
 
@@ -760,94 +736,21 @@ impl CoreWarnEngine {
             }
         }
 
-        // Connectivity: a core that had reached Ready is now Disconnected/Failed — a real drop, on
-        // ANY server (a single-core server going fully down warns too). A never-connected core
-        // (Disconnected but never Ready, e.g. at startup or intentionally off) is NOT a drop, and a
-        // still-connecting core is not a drop.
-        let present: HashSet<CoreId> = samples.iter().map(|sample| sample.id).collect();
-        for sample in samples {
-            if sample.status == ConnStatus::Ready {
-                self.ever_ready.insert(sample.id);
-            }
-        }
-        self.ever_ready.retain(|id| present.contains(id));
         self.conn_warn.clear();
         for sample in samples {
-            let Some(ip) = sample.ip else {
+            if !self.enabled.conn || !sample.link_lost {
                 continue;
-            };
-            let dropped = self.ever_ready.contains(&sample.id)
-                && matches!(
-                    sample.status,
-                    ConnStatus::Disconnected | ConnStatus::Failed(_)
-                );
-            if self.enabled.conn && dropped {
+            }
+            // A retry clears the endpoint during resolution. It cannot close
+            // a known outage or open a new one against the previous address.
+            if let Some(ip) = sample.ip.or_else(|| {
+                self.track
+                    .get(&sample.id)?
+                    .server
+                    .filter(|ip| self.open.contains_key(&WarnKey::Conn(*ip)))
+            }) {
                 self.conn_warn.insert(ip);
             }
-        }
-
-        // Ping (client↔core) and exch (core→exchange): a Ready core whose smoothed latency stays
-        // CRITICAL — at/above its own baseline × the red multiplier — for the sustain window.
-        // Purely relative, so a link that is always slow never warns while a spike above the usual
-        // does. The counter advances regardless of the enable switch so re-enabling reacts on the
-        // next second, but the warning set only fills while enabled. Only a Ready core is judged: a
-        // Disconnected/Failed core keeps its last reading, which must not climb the counter.
-        self.ping_high.retain(|id, _| present.contains(id));
-        self.exch_high.retain(|id, _| present.contains(id));
-        self.ping_warn.clear();
-        self.exch_warn.clear();
-        for sample in samples {
-            let ready = sample.status == ConnStatus::Ready;
-            // Ping: severity is computed once (and cached for the panel colour); the warning is the
-            // critical severity sustained for the hold window. A non-Ready core has no live reading,
-            // so it stays Normal and its counter resets.
-            let ping_sev = ready
-                .then_some(sample.sys.round_trip_ms)
-                .flatten()
-                .map(|ms| {
-                    latency_severity(
-                        ms,
-                        self.ping_base.get(&sample.id).copied(),
-                        t.ping_yellow_num,
-                        t.ping_red_num,
-                    )
-                })
-                .unwrap_or(LatencySeverity::Normal);
-            if ready {
-                self.ping_level.insert(sample.id, ping_sev);
-            }
-            advance_latency_warn(
-                &mut self.ping_high,
-                &mut self.ping_warn,
-                sample.id,
-                ping_sev == LatencySeverity::Critical,
-                t.ping_hold,
-                self.enabled.ping,
-            );
-
-            let exch_sev = ready
-                .then_some(sample.sys.order_api_latency_ms)
-                .flatten()
-                .map(|ms| {
-                    latency_severity(
-                        u32::from(ms),
-                        self.exch_base.get(&sample.id).copied().map(u32::from),
-                        t.exch_yellow_num,
-                        t.exch_red_num,
-                    )
-                })
-                .unwrap_or(LatencySeverity::Normal);
-            if ready {
-                self.exch_level.insert(sample.id, exch_sev);
-            }
-            advance_latency_warn(
-                &mut self.exch_high,
-                &mut self.exch_warn,
-                sample.id,
-                exch_sev == LatencySeverity::Critical,
-                t.exch_hold,
-                self.enabled.exch,
-            );
         }
 
         // Expiring API key: a plain threshold on a value that changes once a day, so it has no
@@ -887,6 +790,7 @@ impl CoreWarnEngine {
         &mut self,
         samples: &[CoreSample],
         now_ms: i64,
+        elapsed_ms: i64,
     ) -> (Vec<WarnEpisode>, Vec<WarnAxis>) {
         let ip_of: HashMap<CoreId, IpAddr> = samples
             .iter()
@@ -922,30 +826,16 @@ impl CoreWarnEngine {
         for ip in &self.conn_warn {
             active.insert(WarnKey::Conn(*ip), (Some(*ip), None, 0));
         }
-        // Ping peak is the current round-trip in ms (clamped to the peak field's width).
-        for id in &self.ping_warn {
-            let peak = samples
-                .iter()
-                .find(|sample| sample.id == *id)
-                .and_then(|sample| sample.sys.round_trip_ms)
-                .unwrap_or(0)
-                .min(u32::from(u16::MAX)) as u16;
-            active.insert(
-                WarnKey::Ping(*id),
-                (ip_of.get(id).copied(), Some(*id), peak),
-            );
-        }
-        // Exch-ping peak is the current core→exchange latency in ms.
-        for id in &self.exch_warn {
-            let peak = samples
-                .iter()
-                .find(|sample| sample.id == *id)
-                .and_then(|sample| sample.sys.order_api_latency_ms)
-                .unwrap_or(0);
-            active.insert(
-                WarnKey::ExchPing(*id),
-                (ip_of.get(id).copied(), Some(*id), peak),
-            );
+        for (&id, track) in &self.track {
+            if let Some(ms) = track.link.warning(self.enabled.ping, self.tuning.ping_hold) {
+                active.insert(WarnKey::Ping(id), (ip_of.get(&id).copied(), Some(id), ms));
+            }
+            if let Some(ms) = track.exch.warning(self.enabled.exch, self.tuning.exch_hold) {
+                active.insert(
+                    WarnKey::ExchPing(id),
+                    (ip_of.get(&id).copied(), Some(id), ms),
+                );
+            }
         }
         // API-key peak is the days left, clamped into the peak field: an already-expired key
         // records 0 rather than wrapping to a huge positive count.
@@ -987,6 +877,7 @@ impl CoreWarnEngine {
                         OpenWarn {
                             id,
                             start_ms: now_ms,
+                            started_at_ms: elapsed_ms,
                             server_ip: *server_ip,
                             core_id: *core_id,
                             peak: *peak,
@@ -1019,7 +910,7 @@ impl CoreWarnEngine {
                 server_ip: open.server_ip,
                 core_id: open.core_id,
                 start_ms: open.start_ms,
-                end_ms: Some(now_ms),
+                end_ms: Some(open.start_ms + (elapsed_ms - open.started_at_ms)),
                 peak: open.peak,
                 snap: open.snap,
             };
@@ -1060,12 +951,12 @@ impl CoreWarnEngine {
 
     /// Whether one core's client↔core round-trip is sustained above its baseline (the ping warning).
     pub(crate) fn core_ping_warn(&self, id: CoreId) -> bool {
-        self.ping_warn.contains(&id)
+        self.open.contains_key(&WarnKey::Ping(id))
     }
 
     /// Whether one core's core→exchange latency is sustained above its baseline (the exch warning).
     pub(crate) fn core_exch_warn(&self, id: CoreId) -> bool {
-        self.exch_warn.contains(&id)
+        self.open.contains_key(&WarnKey::ExchPing(id))
     }
 
     /// Whether one core's exchange API key is inside the warning horizon (the API-key warning).
@@ -1081,18 +972,16 @@ impl CoreWarnEngine {
     /// One core's current client↔core-ping colour severity (relative to its baseline and thresholds).
     /// The engine owns the classification, so the panel colour and the warning always agree.
     pub(crate) fn core_ping_level(&self, id: CoreId) -> LatencySeverity {
-        self.ping_level
+        self.track
             .get(&id)
-            .copied()
-            .unwrap_or(LatencySeverity::Normal)
+            .map_or(LatencySeverity::Normal, |t| t.link.level)
     }
 
     /// One core's current core→exchange-ping colour severity.
     pub(crate) fn core_exch_level(&self, id: CoreId) -> LatencySeverity {
-        self.exch_level
+        self.track
             .get(&id)
-            .copied()
-            .unwrap_or(LatencySeverity::Normal)
+            .map_or(LatencySeverity::Normal, |t| t.exch.level)
     }
 
     /// Refresh the axis master switches from the layout (called each tick before sampling).

@@ -104,6 +104,13 @@ const SLOW_PASS: Duration = Duration::from_secs(2);
 #[global_allocator]
 static HEAP: heap::Tracking = heap::Tracking;
 
+fn log_filter(cfg: &moon_core::diagnostics::DiagCfg) -> String {
+    format!(
+        "{},moon_station=info,moon_ai=info",
+        moon_core::diagnostics::filter_string(cfg)
+    )
+}
+
 /// Answer stateless helper queries first, then run the station with unavailable credentials visible.
 fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
@@ -162,12 +169,7 @@ fn main() -> anyhow::Result<()> {
         "data root already set"
     );
     let (diag_cfg, diag_err) = moon_core::diagnostics::init();
-    // The terminal's base filter raises only its own crates to `info`; the station's startup,
-    // tape-window and minute status lines, and the AI access log, come from these.
-    let filter = format!(
-        "{},moon_station=info,moon_ai=info",
-        moon_core::diagnostics::filter_string(&diag_cfg)
-    );
+    let filter = log_filter(&diag_cfg);
     if let Err(e) = moon_core::applog::install(&filter) {
         eprintln!("logger not installed: {e}");
     }
@@ -440,7 +442,7 @@ fn main() -> anyhow::Result<()> {
         host.tick(now);
         if now.duration_since(last_diag) >= DIAG_POLL_EVERY {
             last_diag = now;
-            if let Some(changed) = moon_core::diagnostics::poll() {
+            if let Some(changed) = moon_core::diagnostics::poll_with_filter(log_filter) {
                 moon_core::diagnostics::announce(&changed);
             }
         }

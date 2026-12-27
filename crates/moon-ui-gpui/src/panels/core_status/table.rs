@@ -14,7 +14,7 @@ use super::presentation::{
     LoadLevel, api_expiry_level, api_expiry_text, api_expiry_tooltip, api_quota_level,
     api_quota_text, build_parts, card_attention_color, connection_presentation, cpu_level,
     free_mem_level, lat_level, level_color, memory_u16, percent, ping, ping_cell_level,
-    status_level, update_badge, update_tooltip, version_behind_tooltip, version_color,
+    update_badge, update_tooltip, version_behind_tooltip, version_color,
 };
 use super::startup::{
     startup_cell, startup_cell_text, startup_facts, startup_level, startup_tooltip,
@@ -1036,9 +1036,8 @@ fn section_aggregate_line(summary: &str, not_connected: usize, p: MoonPalette, c
 /// the cell draws. The em dash is distinct from the ASCII `"-"` the formatters use for a value
 /// that has not arrived yet.
 ///
-/// Numeric keys are the telemetry columns: both pings, both CPUs, both memories, the CPU count,
-/// the API quota, startup and the clock offset. Name, server, status, build and the API key are
-/// not numeric.
+/// Only live health values need the Ready gate. Key lifetime and reported API quota
+/// are retained across a reconnect, and startup can progress before Ready.
 ///
 /// Args:
 ///     row: The core snapshot.
@@ -1047,7 +1046,9 @@ fn section_aggregate_line(summary: &str, not_connected: usize, p: MoonPalette, c
 /// Returns:
 ///     The cell text. An unknown key is empty.
 pub(super) fn cell_text_for(row: &CoreStatusRow, key: &str) -> String {
-    if is_offline(row) && is_numeric_key(key) {
+    if (row.status != moon_core::feed::ConnStatus::Ready && is_numeric_key(key))
+        || (is_offline(row) && matches!(key, "startup" | "tz_off"))
+    {
         return "—".to_string();
     }
     let sys = &row.sys;
@@ -1073,23 +1074,14 @@ pub(super) fn cell_text_for(row: &CoreStatusRow, key: &str) -> String {
 /// Critical is the alarm level. Connecting and a ready core that still holds a fault are not
 /// offline: the first is in progress, the second is healthy.
 fn is_offline(row: &CoreStatusRow) -> bool {
-    matches!(status_level(&row.status), LoadLevel::Critical)
+    matches!(row.link_level(), LoadLevel::Critical)
 }
 
 /// Columns whose text is a number or a metric phrase that goes stale when the core drops.
 fn is_numeric_key(key: &str) -> bool {
     matches!(
         key,
-        "ping"
-            | "ping_exch"
-            | "cpu_proc"
-            | "cpu_sys"
-            | "mem_used"
-            | "free_phys"
-            | "cpus"
-            | "api_quota"
-            | "startup"
-            | "tz_off"
+        "ping" | "ping_exch" | "cpu_proc" | "cpu_sys" | "mem_used" | "free_phys" | "cpus"
     )
 }
 
@@ -1263,7 +1255,7 @@ fn cpu_bar_cell(
 /// would leave a healthy dot looking uncolored, so that one case uses the palette green. Warning
 /// and critical use [`level_color`].
 fn status_dot(r: &CoreStatusRow, p: MoonPalette) -> Div {
-    let level = status_level(&r.status);
+    let level = r.link_level();
     let color = if matches!(level, LoadLevel::Normal) {
         p.green
     } else {
@@ -1402,7 +1394,7 @@ fn problem_reason(r: &CoreStatusRow, diag: Option<&Diagnosis>) -> Option<(String
             LoadLevel::Warning,
         ));
     }
-    let level = status_level(&r.status);
+    let level = r.link_level();
     if matches!(level, LoadLevel::Normal) {
         return None;
     }

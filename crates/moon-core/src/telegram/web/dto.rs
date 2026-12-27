@@ -441,9 +441,7 @@ pub enum ConnDto {
 
 /// Live status of one core, including the owner's outstanding buy orders when observable.
 ///
-/// `fault`, when present, is one of the closed kind keys [`crate::feed::fault_keys::fault_kind`]
-/// derives from [`crate::feed::ConnFaultKind`] (`key_empty`, `connect_timed_out`, ...). It is not
-/// localized text.
+/// `fault`, when present, is the localized short diagnosis shown by Core Status.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct CoreStatusDto {
     pub id: u64,

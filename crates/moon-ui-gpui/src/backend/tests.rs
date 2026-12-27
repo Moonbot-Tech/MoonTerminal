@@ -22,7 +22,7 @@ fn backend_warning_samples_are_built_inside_lazy_tick() {
         .chars()
         .filter(|ch| !ch.is_whitespace())
         .collect();
-    assert!(source.contains("letresult=self.warn.tick_with_samples(now_ms,||{letstore=self.session.store();self.session.sessions().iter().filter_map("));
+    assert!(source.contains("letresult=self.warn.tick_with_samples(now_ms,elapsed_ms,||{letstore=self.session.store();self.session.sessions().iter().filter_map("));
 }
 
 /// Build one warning episode for scope/ordering regressions.

@@ -78,12 +78,12 @@ pub(crate) use chart::shot;
 pub use coins::CoinsPanel;
 pub use core_status::CoreStatusView;
 pub(crate) use core_status::open_updates;
-/// Shared with the Auto rail's server headings, so a renamed machine reads the same in both.
-pub(crate) use core_status::server_display_name;
 pub(crate) use core_status::{
     confirm_core_restart, connection_status_text, problem_confirm_dialog, problem_diagnostic_text,
     startup_diagnostic_text,
 };
+/// Shared with the Auto rail's server headings, so a renamed machine reads the same in both.
+pub(crate) use core_status::{reported_server_addresses, server_display_name};
 pub use detects::DetectsPanel;
 pub(crate) use detects::{
     feed_admits as detect_feed_admits, lite_gear_preview as detects_lite_gear_preview,

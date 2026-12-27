@@ -101,3 +101,22 @@ fn probe_status_reply() {
         "status must not wait for release discovery"
     );
 }
+
+#[test]
+fn a_station_can_exit_while_a_chat_release_check_is_blocked() {
+    let mut watch = ReleaseWatch::default();
+    let (release, blocked) = mpsc::channel();
+    let (finished, done) = mpsc::channel();
+    watch.refresh_with(UNIX_EPOCH, move || {
+        let _ = blocked.recv_timeout(Duration::from_secs(5));
+        ReleaseCheck::Current
+    });
+    let owner = std::thread::spawn(move || {
+        drop(watch);
+        finished.send(()).unwrap();
+    });
+    let returned = done.recv_timeout(Duration::from_secs(1));
+    let _ = release.send(());
+    owner.join().unwrap();
+    assert!(returned.is_ok());
+}

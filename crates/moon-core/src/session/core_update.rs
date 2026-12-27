@@ -2,16 +2,15 @@
 //!
 //! Cores are enqueued, at most ONE core per IP lane is ever in flight, different IPs proceed in
 //! parallel, and each in-flight core is carried to a decided outcome by a state machine driven
-//! entirely by an injected clock (`now_ms`) plus what the store already reports. Modeled on
+//! by the clock and the state the store already reports. Modeled on
 //! `session/run_state.rs`: pure typed values plus one `impl SessionManager` block, so there is
 //! exactly one owner of the rules.
 //!
 //! `moon-core` structurally cannot localize: every value here is typed so the UI can route it
 //! through `t!` itself, never a `String` meant for display.
 //!
-//! The UI coordinator calls [`SessionManager::tick_core_updates`] from its regular tick with a
-//! real clock; this module keeps the state machine deterministic by accepting that clock as an
-//! argument alongside the store reads it needs.
+//! Wall time labels the history. Measure waits on a monotonic clock, so a system
+//! clock correction can neither stall a server's queue nor expire an update early.
 //!
 //! Lanes key on [`std::net::IpAddr`] directly. An earlier draft of this module had a
 //! `UpdateLane::Unknown(CoreId)` variant for a core with no known address, but [`eligible`]
@@ -22,6 +21,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -52,7 +52,6 @@ impl SessionManager {
     /// Returns:
     ///     Whether the core was accepted. `false` means [`eligible`] rejected it.
     pub fn enqueue_core_update(&mut self, core: CoreId, target: UpdateTarget, now_ms: i64) -> bool {
-        let now_ms = self.core_updates.clamped_now(now_ms);
         let Some(addr) = self.eligible(core) else {
             return false;
         };
@@ -96,7 +95,10 @@ impl SessionManager {
         self.core_updates.attempts.insert(
             core,
             AttemptMeta {
-                started_ms: now_ms,
+                started: UpdateTime {
+                    unix_ms: now_ms,
+                    instant: Instant::now(),
+                },
                 core_name,
                 target,
                 from,
@@ -131,7 +133,6 @@ impl SessionManager {
         target: UpdateTarget,
         now_ms: i64,
     ) -> UpdateEnqueueReport {
-        let now_ms = self.core_updates.clamped_now(now_ms);
         let mut report = UpdateEnqueueReport::default();
         for &core in cores {
             if self.is_in_flight(core) {
@@ -188,24 +189,20 @@ impl SessionManager {
     /// every queued entry.
     ///
     /// Args:
-    ///     now_ms: Injected clock. The only time source this queue ever reads.
+    ///     now_ms: Unix milliseconds for the history and live display.
     ///
     /// Returns:
     ///     Whether any phase, lane, or history entry changed -- a caller uses this to skip a
     ///     pointless repaint.
     pub fn tick_core_updates(&mut self, now_ms: i64) -> bool {
-        // Clamp to non-decreasing: `now_ms` is `SystemTime`-backed and can step backward on a
-        // manual clock change or a stepped NTP correction. A forward jump fails safe into a
-        // visible stall (the existing timeouts fire early); a backward jump fails open into an
-        // invisible wedge (a timeout difference that goes negative never reaches its threshold),
-        // so only the backward direction needs clamping here. Shared with every other public
-        // entry point that stamps a timestamp into a tracked record (`clamped_now`), precisely so
-        // a `started_ms` and an `ended_ms` can never be drawn from different clocks.
-        let now_ms = self.core_updates.clamped_now(now_ms);
+        let now = UpdateTime {
+            unix_ms: now_ms,
+            instant: Instant::now(),
+        };
         let mut changed = false;
-        changed |= self.reconcile_vanished_updates(now_ms);
-        changed |= self.advance_in_flight_updates(now_ms);
-        changed |= self.pop_ready_lanes(now_ms);
+        changed |= self.reconcile_vanished_updates(now.instant);
+        changed |= self.advance_in_flight_updates(now);
+        changed |= self.pop_ready_lanes(now);
         changed |= self.refresh_held_flags();
         if changed {
             self.core_updates.bump_rev();
@@ -360,7 +357,6 @@ impl SessionManager {
     ///     Whether re-enqueueing succeeded. `false` means the core is not in a `Done` phase or
     ///     [`eligible`] rejects it now; in either case its existing phase is left untouched.
     pub fn retry_core_update(&mut self, core: CoreId, target: UpdateTarget, now_ms: i64) -> bool {
-        let now_ms = self.core_updates.clamped_now(now_ms);
         if !matches!(
             self.core_updates.phases.get(&core),
             Some(CoreUpdatePhase::Done(_))
@@ -433,13 +429,10 @@ impl SessionManager {
     /// durable marker closes this gap: the cost would be a disk write on every transition for a
     /// bounded, minutes-long campaign, which is not worth paying for a crash-only edge case.
     ///
-    /// Args:
-    ///     now_ms: Injected clock, recorded as `ended_ms` on every abandoned record.
-    ///
     /// Returns:
     ///     How many attempts were abandoned.
-    pub fn abandon_core_updates(&mut self, now_ms: i64) -> usize {
-        let now_ms = self.core_updates.clamped_now(now_ms);
+    pub fn abandon_core_updates(&mut self) -> usize {
+        let now = Instant::now();
         let pending: Vec<CoreId> = self
             .core_updates
             .phases
@@ -474,7 +467,7 @@ impl SessionManager {
                 from,
                 from_suffix,
                 CoreUpdateOutcome::Failed(UpdateFailure::Abandoned),
-                now_ms,
+                now,
             );
             // Mirror every sibling closure path (`reconcile_vanished_updates`,
             // `advance_in_flight_updates`): an abandoned lane must not keep pointing at a core
@@ -607,7 +600,7 @@ impl SessionManager {
     ///         [`CoreUpdateRecord::from`].
     ///     from_suffix: Letter paired with `from`.
     ///     outcome: How the attempt ended.
-    ///     now_ms: Injected clock, used as `ended_ms`.
+    ///     now: Monotonic time for recording the duration.
     fn finish_core(
         &mut self,
         core: CoreId,
@@ -615,7 +608,7 @@ impl SessionManager {
         from: Option<u32>,
         from_suffix: Option<String>,
         outcome: CoreUpdateOutcome,
-        now_ms: i64,
+        now: Instant,
     ) {
         // Deliberately retained: a failed core keeps its `Done` phase and its retry
         // affordance indefinitely, so the attempt's TARGET must stay reachable for at least as
@@ -630,8 +623,12 @@ impl SessionManager {
                 lane_addr,
                 from,
                 from_suffix,
-                started_ms: meta.started_ms,
-                ended_ms: now_ms,
+                started_ms: meta.started.unix_ms,
+                // Keep the recorded start and measure the duration on one clock.
+                ended_ms: meta.started.unix_ms.saturating_add(
+                    now.saturating_duration_since(meta.started.instant)
+                        .as_millis() as i64,
+                ),
                 target: meta.target.clone(),
                 outcome: outcome.clone(),
             };
@@ -649,7 +646,7 @@ impl SessionManager {
     /// Step 1 of [`Self::tick_core_updates`]: reconcile cores whose session no longer exists
     /// (removed from configuration), rather than in `lifecycle::drop_core` -- one owner of the
     /// rule, so `drop_core` never grows a dependency on this queue.
-    fn reconcile_vanished_updates(&mut self, now_ms: i64) -> bool {
+    fn reconcile_vanished_updates(&mut self, now: Instant) -> bool {
         let vanished_active: Vec<(CoreId, IpAddr, Option<u32>, Option<String>)> = self
             .core_updates
             .phases
@@ -678,11 +675,8 @@ impl SessionManager {
                 }
             })
             .collect();
-        // A core removed from configuration keeps its terminal `Done` phase around forever
-        // otherwise -- `CoreId`s are never reused, so every remove-then-re-add cycle over a long
-        // session would leave one more dead entry. No history or lane side effects are owed: the
-        // record is already written and the lane was already settled when the phase became
-        // `Done`.
+        // The failed owner may still be holding its lane. Once removed, there
+        // is no longer a row on which the user can release the stall.
         let vanished_done: Vec<CoreId> = self
             .core_updates
             .phases
@@ -705,7 +699,7 @@ impl SessionManager {
                 from,
                 from_suffix,
                 CoreUpdateOutcome::Failed(UpdateFailure::Gone),
-                now_ms,
+                now,
             );
             if let Some(lane) = self.core_updates.lanes.get_mut(&lane_addr) {
                 lane.active = None;
@@ -721,6 +715,7 @@ impl SessionManager {
             }
         }
         for core in vanished_done {
+            self.clear_stalled_lane(core);
             self.core_updates.phases.remove(&core);
             self.core_updates.attempts.remove(&core);
         }
@@ -729,7 +724,7 @@ impl SessionManager {
 
     /// Step 2 of [`Self::tick_core_updates`]: advance every in-flight core, per the transition
     /// table.
-    fn advance_in_flight_updates(&mut self, now_ms: i64) -> bool {
+    fn advance_in_flight_updates(&mut self, now: UpdateTime) -> bool {
         let mut transitions: Vec<(CoreId, Transition)> = Vec::new();
         for (&core, phase) in &self.core_updates.phases {
             match phase {
@@ -738,7 +733,7 @@ impl SessionManager {
                     from,
                     from_suffix,
                     epoch0,
-                    sent_at_ms,
+                    sent_at,
                     rejects0,
                     addressed,
                 } => {
@@ -766,8 +761,7 @@ impl SessionManager {
                                 from: *from,
                                 from_suffix: from_suffix.clone(),
                                 epoch0: *epoch0,
-                                sent_at_ms: *sent_at_ms,
-                                left_at_ms: now_ms,
+                                sent_at: *sent_at,
                                 addressed: latest,
                             },
                         ));
@@ -837,7 +831,7 @@ impl SessionManager {
                                 stall: false,
                             },
                         ));
-                    } else if now_ms - sent_at_ms
+                    } else if now.elapsed_since(sent_at.instant)
                         >= if latest.is_some_and(|a| a.is_working()) {
                             // A core downloading or preparing has not hung: give it the budget a
                             // whole update gets rather than the one for a core that never moved.
@@ -867,7 +861,7 @@ impl SessionManager {
                     target,
                     from,
                     from_suffix,
-                    sent_at_ms,
+                    sent_at,
                     addressed,
                     ..
                 } => {
@@ -941,7 +935,7 @@ impl SessionManager {
                                 from: *from,
                                 from_suffix: from_suffix.clone(),
                                 epoch0: data.conn_epoch,
-                                sent_at_ms: *sent_at_ms,
+                                sent_at: *sent_at,
                                 rejects0: data.update_rejects,
                                 addressed,
                             },
@@ -972,7 +966,7 @@ impl SessionManager {
                                 stall: false,
                             },
                         ));
-                    } else if now_ms - sent_at_ms >= DROP_TO_READY_TIMEOUT_MS {
+                    } else if now.elapsed_since(sent_at.instant) >= DROP_TO_READY_TIMEOUT_MS {
                         let Some(lane_addr) = self.lane_or_skip(core, "Waiting") else {
                             continue;
                         };
@@ -1000,8 +994,7 @@ impl SessionManager {
                     from,
                     from_suffix,
                     epoch0,
-                    sent_at_ms,
-                    left_at_ms,
+                    sent_at,
                     addressed,
                 } => {
                     // The departure tick may be the first to see a stage (often `Closing`).
@@ -1021,8 +1014,7 @@ impl SessionManager {
                             from,
                             from_suffix,
                             epoch0,
-                            sent_at_ms,
-                            left_at_ms,
+                            sent_at,
                             addressed,
                         },
                     );
@@ -1040,7 +1032,7 @@ impl SessionManager {
                     from,
                     from_suffix,
                     epoch0,
-                    sent_at_ms,
+                    sent_at,
                     rejects0,
                     addressed,
                 } => {
@@ -1051,7 +1043,7 @@ impl SessionManager {
                             from,
                             from_suffix,
                             epoch0,
-                            sent_at_ms,
+                            sent_at,
                             rejects0,
                             addressed: Some(addressed),
                         },
@@ -1064,7 +1056,7 @@ impl SessionManager {
                     outcome,
                     stall,
                 } => {
-                    self.finish_core(core, lane_addr, from, from_suffix, outcome, now_ms);
+                    self.finish_core(core, lane_addr, from, from_suffix, outcome, now.instant);
                     if let Some(lane) = self.core_updates.lanes.get_mut(&lane_addr) {
                         if stall {
                             lane.stalled = true;
@@ -1086,7 +1078,7 @@ impl SessionManager {
     /// `reconcile` respawns the session whenever the connection signature changes, clearing the
     /// old endpoint before the replacement feed publishes a new one, so the window between those
     /// two events is real, not theoretical.
-    fn pop_ready_lanes(&mut self, now_ms: i64) -> bool {
+    fn pop_ready_lanes(&mut self, now: UpdateTime) -> bool {
         let ready_lanes: Vec<IpAddr> = self
             .core_updates
             .lanes
@@ -1137,7 +1129,7 @@ impl SessionManager {
                         // / `Timeout` do for the phases that follow this one.
                         //
                         // Measured from `not_ready_since` -- the first time THIS attempt failed a
-                        // pop-time Ready check -- never from `AttemptMeta::started_ms` (when it was
+                        // pop-time Ready check -- never from `AttemptMeta::started` (when it was
                         // ENQUEUED). A fleet routinely holds a core queued behind a busy or stalled
                         // lane far longer than `SEND_TO_DROP_TIMEOUT_MS`, and the first pop of such
                         // a core -- an ordinary reconnect blip, exactly what this check exists to
@@ -1151,7 +1143,7 @@ impl SessionManager {
                         };
                         let stalled_out = matches!(
                             not_ready_since,
-                            Some(since) if now_ms - since >= SEND_TO_DROP_TIMEOUT_MS
+                            Some(since) if now.elapsed_since(since) >= SEND_TO_DROP_TIMEOUT_MS
                         );
                         if stalled_out {
                             self.finish_core(
@@ -1160,7 +1152,7 @@ impl SessionManager {
                                 from,
                                 from_suffix.clone(),
                                 CoreUpdateOutcome::Failed(UpdateFailure::NotReady),
-                                now_ms,
+                                now.instant,
                             );
                             if let Some(lane) = self.core_updates.lanes.get_mut(&addr) {
                                 // `active` is set here (it was `None`, this lane was ready to
@@ -1188,7 +1180,7 @@ impl SessionManager {
                             CoreUpdatePhase::Queued {
                                 lane: addr,
                                 held,
-                                not_ready_since: Some(not_ready_since.unwrap_or(now_ms)),
+                                not_ready_since: Some(not_ready_since.unwrap_or(now.instant)),
                             },
                         );
                         log::info!(
@@ -1266,7 +1258,7 @@ impl SessionManager {
                                 from,
                                 from_suffix,
                                 CoreUpdateOutcome::Failed(failure),
-                                now_ms,
+                                now.instant,
                             );
                             continue;
                         }
@@ -1286,7 +1278,7 @@ impl SessionManager {
                                     from,
                                     from_suffix,
                                     epoch0,
-                                    sent_at_ms: now_ms,
+                                    sent_at: now,
                                     rejects0,
                                     addressed: addressed.then(|| AddressedUpdate::sent(sends0)),
                                 },
@@ -1302,7 +1294,7 @@ impl SessionManager {
                                 from,
                                 from_suffix,
                                 CoreUpdateOutcome::Failed(UpdateFailure::NotSent),
-                                now_ms,
+                                now.instant,
                             );
                         }
                     }
@@ -1354,7 +1346,7 @@ impl SessionManager {
                         from,
                         from_suffix,
                         CoreUpdateOutcome::Failed(UpdateFailure::Gone),
-                        now_ms,
+                        now.instant,
                     );
                 }
             }

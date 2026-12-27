@@ -1809,3 +1809,15 @@ fn auto_topology_excludes_manual_panels() {
         assert!(!super::topology::AUTO_PANEL_ORDER.contains(&name), "{name}");
     }
 }
+
+#[test]
+fn the_status_cache_expires_on_a_sustained_loss_without_a_new_message() {
+    let _locale = crate::test_locale::force("en");
+    let mut fixture = PanelFixture::new(1, 0, 0, 0, 0);
+    let mut memo = StatusMemo::default();
+    let core = fixture.sessions[0].id;
+    fixture.store.core_mut(core).unwrap().status = ConnStatus::Stage("reconnecting…".into());
+    assert!(!cached_test_status(&mut memo, &test_status_inputs(&fixture), &fixture).any_failed);
+    fixture.store.core_mut(core).unwrap().link_lost = true;
+    assert!(cached_test_status(&mut memo, &test_status_inputs(&fixture), &fixture).any_failed);
+}

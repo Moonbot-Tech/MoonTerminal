@@ -484,7 +484,8 @@ impl CoreStatusView {
                 || b.warn.core_mem_warn(id)
                 || ping_warn
                 || b.warn.core_exch_warn(id)
-                || api_warn;
+                || api_warn
+                || b.warn.core_api_quota_warn(id);
             // Keep the hidden path free of full table rows, names and warning history.
             attention += usize::from(health::needs_attention(
                 core.is_some_and(|core| core.status == ConnStatus::Ready),
@@ -530,7 +531,7 @@ impl CoreStatusView {
             let api_expiry = core.and_then(|core| core.api_expiry);
             let fault = core.and_then(|core| core.fault.clone());
             let (status, mut sys, startup) = core
-                .map(|c| (c.status.clone(), c.sys, c.startup))
+                .map(|c| (c.status.clone(), c.live_sys(), c.startup))
                 .unwrap_or((
                     ConnStatus::Disconnected,
                     CoreSysStatus::default(),
@@ -540,7 +541,11 @@ impl CoreStatusView {
             // separate `time_offset_rev` consumer: the next tick always picks up a fresh adoption.
             let time_offset = core.map(|c| c.time_offset).unwrap_or_default();
             // Smooth the displayed CPU with the engine's rolling average (computed backend-side).
-            let (proc, system) = b.warn.avg_cpu(id);
+            let (proc, system) = if sys.updated_ms != 0 {
+                b.warn.avg_cpu(id)
+            } else {
+                (None, None)
+            };
             if let Some(proc) = proc {
                 sys.process_cpu_percent = Some(proc);
             }
@@ -590,6 +595,7 @@ impl CoreStatusView {
                 version_behind: b.session.core_release_offer(id),
                 update: b.session.core_update_phase(id).cloned(),
                 restarting: core.is_some_and(|core| core.restart.is_some()),
+                link_lost: core.is_some_and(|core| core.link_lost),
                 moon_streamer: core.map(|core| core.moon_streamer).unwrap_or_default(),
             });
         }
@@ -663,9 +669,9 @@ impl CoreStatusView {
             let b = backend.read(cx);
             let api_axis_on = b.warn_axes().api;
             let rows = self.collect(b, api_axis_on);
-            let names = b.layout.core_server_names.clone();
+            let addresses = ordering::reported_server_addresses(&b.config, b.session.store());
             let mut groups = aggregate_servers(&rows);
-            assign_server_names(&mut groups, &names);
+            assign_server_names(&mut groups, &b.layout.core_server_names, &addresses);
             // All three warning axes come from the backend engine's current state.
             for group in &mut groups {
                 group.cpu_warn = group.address.is_some_and(|ip| b.warn.server_cpu_warn(ip));

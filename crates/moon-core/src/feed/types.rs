@@ -486,6 +486,8 @@ pub enum FeedMsg {
     /// this terminal as `Ok(request_uid)`, or could not (`Err` carries a technical token for the
     /// log). Sent before the core can answer it, so the store opens the wait first.
     CoreRestartSent(Result<u64, String>),
+    /// The SDK accepted a mode or currency switch which can close the link before replying.
+    ReconnectExpected(EngineActionKind),
     /// The core answered a restart request: an empty `error` means it accepted and is shutting
     /// down. The answer can be lost when the process exits first, so the wait never depends on it.
     CoreRestartReply {

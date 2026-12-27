@@ -957,7 +957,7 @@ footer .built{font-family:var(--mono);font-size:12px;margin-top:10px;color:var(-
       <li><strong>Лента детектов</strong> — Карточки сработавших детектов по паре «ядро — монета». Вид настраивается шестерёнкой: размер, поля, мини-график, цветная полоса сервера.</li>
       <li><strong>Вкладки дока</strong> — Клик — выбрать · двойной клик или перетаскивание — открепить в окно. Правый клик по вкладке включает счётчики непрочитанного.</li>
       <li><strong>Тело панели</strong> — Таблица активной вкладки. Ширины колонок, их видимость и сортировка запоминаются отдельно для дока и для открепленного окна — одна панель в двух местах не спорит сама с собой.</li>
-      <li><strong>Статус-бар</strong> — Соединение: зелёный — все ядра готовы, красный — хотя бы одно отвалилось, жёлтый — ещё подключаются. Дальше лицензия, глубина стакана, FPS и расход CPU / GPU / RAM.</li>
+      <li><strong>Статус-бар</strong> — Соединение: зелёный — все ядра готовы, красный — хотя бы одно отвалилось, жёлтый — ещё подключаются. Дальше лицензия, глубина стакана, частота перерисовки окна (UI FPS) и расход CPU / GPU / RAM.</li>
     </ol>
     <h3>AUTO режим</h3>
     <ol>
@@ -979,7 +979,7 @@ footer .built{font-family:var(--mono);font-size:12px;margin-top:10px;color:var(-
       <li><strong>Область графика</strong> — Тот же GPU-график, что в MANUAL. Колесо — зум по времени, Shift или Alt + колесо — прокрутка. Ctrl+Shift+колесо — супер-зум до 0,6 секунды. В Обзоре выбор сводки не подменяет Main-график чужим ядром. Escape по последнему Main в режиме AUTO возвращает на Report.</li>
       <li><strong>Стакан</strong> — Глубина рынка справа от графика. По нему же работают мышиные жесты: двойной клик — поставить лонг, Shift+клик — двинуть открытый лонг, Ctrl+клик — двинуть линии выхода.</li>
       <li><strong>Нижняя поверхность ордеров</strong> — Отдельная нижняя панель, не кандидат на стартовую вкладку режима AUTO. На первом запуске она выше обычного на четыре строки таблицы. Открепить её из режима AUTO нельзя.</li>
-      <li><strong>Статус-бар</strong> — Соединение: зелёный — все ядра готовы, красный — хотя бы одно отвалилось, жёлтый — ещё подключаются. Дальше лицензия, глубина стакана, FPS и расход CPU / GPU / RAM. Выбранное на рейке ядро эти цифры не сужает.</li>
+      <li><strong>Статус-бар</strong> — Соединение: зелёный — все ядра готовы, красный — хотя бы одно отвалилось, жёлтый — ещё подключаются. Дальше лицензия, глубина стакана, частота перерисовки окна (UI FPS) и расход CPU / GPU / RAM. Выбранное на рейке ядро эти цифры не сужает.</li>
     </ol>
     </div>
     </noscript>
@@ -1565,11 +1565,11 @@ const MODES = {
         "n": 19,
         "ru": [
           "Статус-бар",
-          "Соединение: зелёный — все ядра готовы, красный — хотя бы одно отвалилось, жёлтый — ещё подключаются. Дальше лицензия, глубина стакана, FPS и расход CPU / GPU / RAM."
+          "Соединение: зелёный — все ядра готовы, красный — хотя бы одно отвалилось, жёлтый — ещё подключаются. Дальше лицензия, глубина стакана, частота перерисовки окна (UI FPS) и расход CPU / GPU / RAM."
         ],
         "en": [
           "Status bar",
-          "Connection: green when every core is ready, red when one failed, amber while they are still connecting. Then licence, order-book depth, FPS and CPU / GPU / RAM usage."
+          "Connection: green when every core is ready, red when one failed, amber while they are still connecting. Then licence, order-book depth, window redraw rate (UI FPS) and CPU / GPU / RAM usage."
         ],
         "src": "shell/status_bar.rs"
       }
@@ -1830,11 +1830,11 @@ const MODES = {
         "n": 19,
         "ru": [
           "Статус-бар",
-          "Соединение: зелёный — все ядра готовы, красный — хотя бы одно отвалилось, жёлтый — ещё подключаются. Дальше лицензия, глубина стакана, FPS и расход CPU / GPU / RAM. Выбранное на рейке ядро эти цифры не сужает."
+          "Соединение: зелёный — все ядра готовы, красный — хотя бы одно отвалилось, жёлтый — ещё подключаются. Дальше лицензия, глубина стакана, частота перерисовки окна (UI FPS) и расход CPU / GPU / RAM. Выбранное на рейке ядро эти цифры не сужает."
         ],
         "en": [
           "Status bar",
-          "Connection: green when every core is ready, red when one failed, amber while they are still connecting. Then licence, order-book depth, FPS and CPU / GPU / RAM usage. The rail's selected core does not narrow these figures."
+          "Connection: green when every core is ready, red when one failed, amber while they are still connecting. Then licence, order-book depth, window redraw rate (UI FPS) and CPU / GPU / RAM usage. The rail's selected core does not narrow these figures."
         ],
         "src": "shell/status_bar.rs; docs/ARCHITECTURE.md — Auto status bar"
       }
