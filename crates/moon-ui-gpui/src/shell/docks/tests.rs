@@ -47,7 +47,7 @@ fn exchange_books_detach_captures_the_preferred_split_basis(cx: &mut gpui::TestA
             .info(PanelInfo::stack(vec![0., fitted], true)),
         ..Default::default()
     };
-    let Some(super::DockSlot::Split { size, .. }) =
+    let Some(super::DockSlot::Split(super::DockSplitSlot { size, .. })) =
         super::captured_slot(state, "ExchangeBooks", Some(&fit))
     else {
         panic!("split slot")
@@ -64,7 +64,10 @@ fn exchange_books_detach_captures_the_preferred_split_basis(cx: &mut gpui::TestA
     };
     assert!(matches!(
         super::captured_slot(tabbed, "ExchangeBooks", Some(&fit)),
-        Some(super::DockSlot::Split { size: 398., .. })
+        Some(super::DockSlot::Split(super::DockSplitSlot {
+            size: 398.,
+            ..
+        }))
     ));
     let split = super::DockSplitSlot {
         siblings: vec!["ChartTabs".into()],
@@ -268,7 +271,7 @@ fn repin_drain_refuses_to_dock_panels_while_quitting() {
         .find("if self.backend.read(cx).quitting")
         .expect("the repin drain must refuse to run during application quit");
     let consume = body
-        .find("b.repin_request.retain")
+        .find("b.repin_request")
         .expect("the repin drain must consume queued requests");
     assert!(
         gate < consume,

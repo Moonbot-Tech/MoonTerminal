@@ -13,8 +13,8 @@ use gpui::*;
 use moon_core::feed::ConnStatus;
 use moon_core::session::CoreId;
 use moon_ui::{
-    DockArea, MoonDataCell, MoonDataRow, MoonDataTable, MoonDataTableColumn, MoonDataTableState,
-    MoonPalette, Panel, PanelEvent, PanelState, v_flex,
+    MoonDataCell, MoonDataRow, MoonDataTable, MoonDataTableColumn, MoonDataTableState, MoonPalette,
+    Panel, PanelEvent, PanelState, v_flex,
 };
 use rust_i18n::t;
 
@@ -38,7 +38,6 @@ pub struct CoinsPanel {
     backend: Entity<Backend>,
     group: String,
     focus: FocusHandle,
-    dock: Option<WeakEntity<DockArea>>,
     table_state: Entity<MoonDataTableState>,
     /// The accepted publication and the display order shared by painting and clicks.
     rows: Rc<Vec<table::Entry>>,
@@ -98,7 +97,6 @@ impl CoinsPanel {
             backend,
             group,
             focus: cx.focus_handle(),
-            dock: None,
             table_state,
             rows: Rc::new(Vec::new()),
             order: Rc::new(Vec::new()),
@@ -358,14 +356,6 @@ impl Panel for CoinsPanel {
     }
     fn dump(&self, _cx: &App) -> PanelState {
         crate::persistence::dock_persist::panel_state_with_group(PANEL_NAME, &self.group)
-    }
-    fn on_added_to(
-        &mut self,
-        dock_area: WeakEntity<DockArea>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) {
-        self.dock = Some(dock_area);
     }
 }
 

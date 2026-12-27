@@ -347,18 +347,11 @@ impl ChartTabs {
         if self.backend.read(cx).quitting {
             return;
         }
-        let group = self.group.clone();
         let reqs: Vec<(u32, ChartBucket)> = self.backend.update(cx, |b, _| {
-            let mut out = Vec::new();
-            b.chart_repin_request.retain(|(g, n, c)| {
-                if *g == group {
-                    out.push((*n, c.clone()));
-                    false
-                } else {
-                    true
-                }
-            });
-            out
+            b.chart_repin_request
+                .extract_if(.., |(g, _, _)| *g == self.group)
+                .map(|(_, number, bucket)| (number, bucket))
+                .collect()
         });
         for (n, bucket) in reqs {
             // `custom_coins` alone classifies the tab as Custom; retrieve its optional label afterward.

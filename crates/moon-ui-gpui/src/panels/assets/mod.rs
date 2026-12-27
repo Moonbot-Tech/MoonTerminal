@@ -53,8 +53,8 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
-    DockArea, MoonBackgroundPolicy, MoonButton, MoonButtonSize, MoonButtonVariant, MoonDataCell,
-    MoonDataRow, MoonDataTable, MoonDataTableColumn, MoonDataTableState, MoonDropdown, MoonInput,
+    MoonBackgroundPolicy, MoonButton, MoonButtonSize, MoonButtonVariant, MoonDataCell, MoonDataRow,
+    MoonDataTable, MoonDataTableColumn, MoonDataTableState, MoonDropdown, MoonInput,
     MoonInputState, MoonMenuItem, MoonPalette, MoonSlider, MoonSliderEvent, MoonSliderState,
     MoonTone, MoonWindowFrame, Panel, PanelEvent, PanelState, Root, h_flex, v_flex,
 };
@@ -212,7 +212,6 @@ pub struct AssetsView {
     roster_widths_id: String,
     /// Live roster-column divider drag, or `None` between drags.
     roster_drag: Option<table::RosterDragAnchor>,
-    dock: Option<WeakEntity<DockArea>>,
     focus: FocusHandle,
 }
 
@@ -458,7 +457,6 @@ impl AssetsView {
             roster_widths,
             roster_widths_id,
             roster_drag: None,
-            dock: None,
             focus: cx.focus_handle(),
         };
         // Request transfer assets from every scoped core. Spot wallets feed both the selected

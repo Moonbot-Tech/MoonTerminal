@@ -44,14 +44,6 @@ impl Panel for AssetsView {
         };
         crate::persistence::dock_persist::panel_state_with_group("Assets", &group)
     }
-    fn on_added_to(
-        &mut self,
-        dock_area: WeakEntity<DockArea>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) {
-        self.dock = Some(dock_area);
-    }
     /// Builds the toolbar action that opens the singleton global Assets window for all cores. Unlike
     /// Orders detachment, this is not scoped to the current group. Auto hides it: navigation stays
     /// inside the group window, and the docked tab already shows the window-form wallets.
