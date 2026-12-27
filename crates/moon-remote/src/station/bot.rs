@@ -346,6 +346,7 @@ pub fn transfer_bot(
         Ok(script::checked(conn.run(&command, stdin, STEP_TIMEOUT)?)?.stdout_text())
     };
     let status = current_helper_status(&conn)?;
+    super::require_capability(&status, "bot_settings_merge")?;
     anyhow::ensure!(
         script::value(&status, "config") == Some("yes"),
         StationError::ConfigMissing

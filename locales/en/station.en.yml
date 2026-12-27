@@ -135,3 +135,4 @@ station.error.InstallUnfinished: "The station setup did not finish on this serve
 station.error.StationRemoved: "The station was removed from this server, here or from another terminal. Core keys are not sent back to it, and the server was left as it is. Only a new install brings the station back."
 station.linux.updater_missing: "The server has no service taking the Linux update request. Press Set up again in the Station tab of the terminal's Settings."
 station.linux.request_stale: "The previous Linux update request was not taken. Press Set up again in the Station tab of the terminal's Settings."
+station.error.MissingCapability: "The station helper does not report support for %{key}."

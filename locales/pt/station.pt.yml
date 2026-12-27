@@ -135,3 +135,4 @@ station.error.InstallUnfinished: "A instalação da estação não terminou nest
 station.error.StationRemoved: "A estação foi removida deste servidor, aqui ou em outro terminal. As chaves dos núcleos não voltam para ela e o servidor ficou como estava. Só uma nova instalação traz a estação de volta."
 station.linux.updater_missing: "O servidor não tem o serviço que recebe o pedido de atualização do Linux. Pressione Configurar de novo na aba Estação das Configurações do terminal."
 station.linux.request_stale: "O pedido anterior de atualização do Linux não foi atendido. Pressione Configurar de novo na aba Estação das Configurações do terminal."
+station.error.MissingCapability: "O assistente da estação não confirmou o suporte a %{key}."

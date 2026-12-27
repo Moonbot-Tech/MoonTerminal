@@ -790,28 +790,20 @@ fn edit_config_using(
 /// Bump for changes to the installed helper or the setup steps delivered with it.
 const HELPER_VERSION: u32 = 1;
 
-/// Require guarded removal, bot preservation and an explicit installed-binary capability reading.
-/// Both yes and no are current: an old binary must not cause repeated helper refreshes. The
-/// `languages` line is required the same way, whatever it holds: a helper without it cannot say
-/// which bot languages the binary parses ([`peer_bot_change`]). `linux_update`: a helper without
-/// the Linux commands is replaced, which also installs their units (bootstrap's `helper` step).
+/// A newer helper can omit a capability without authorizing a downgrade.
 fn helper_is_current(status: &str) -> bool {
-    let version = script::value(status, "helper_version")
+    script::value(status, "helper_version")
         .and_then(|value| value.parse::<u32>().ok())
-        .unwrap_or(0);
-    version >= HELPER_VERSION
-        && script::value(status, "linux_update") == Some("yes")
-        && script::value(status, "bot_return") == Some("yes")
-        && script::value(status, "remove_station") == Some("yes")
-        && script::value(status, "removal_guard") == Some("yes")
-        && script::value(status, "bot_settings_merge") == Some("yes")
-        && script::value(status, "tunnel_key_store") == Some("yes")
-        && matches!(
-            script::value(status, "core_endpoint_override"),
-            Some("yes" | "no")
-        )
-        && matches!(script::value(status, "mcp_tunnel"), Some("yes" | "no"))
-        && script::value(status, "languages").is_some()
+        .is_some_and(|version| version >= HELPER_VERSION)
+}
+
+/// Require support where the operation needs it, before its first write.
+fn require_capability(status: &str, key: &'static str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        script::value(status, key) == Some("yes"),
+        StationError::MissingCapability(key)
+    );
+    Ok(())
 }
 
 /// The helper's `status`, after putting this crate's helper in place when the server's is older —
@@ -930,6 +922,8 @@ pub fn push_cores_with_add_flags(
     // Read before anything is written: an old helper or an unreadable file stops the push here,
     // not between the credentials and the configuration. No file yet is the first push.
     let status = current_helper_status(&conn)?;
+    let cores = peer_cores(cores, &status, say)?;
+    let cores = cores.as_slice();
     // Before this push reads the file: the take-back a dropped connection left owed.
     settle_unfinished(
         &target.addr(),
@@ -940,13 +934,6 @@ pub fn push_cores_with_add_flags(
         &mut |command, stdin| conn.run(command, stdin, STEP_TIMEOUT),
         say,
     )?;
-    // `peer_cores` drops the addresses an older binary would refuse; the user who ticked one for
-    // the station is told rather than left to find the core on its key's address.
-    for name in endpoints_not_sent(cores, &status) {
-        say(Progress::step(Step::EndpointNotSent, name));
-    }
-    let cores = peer_cores(cores, &status);
-    let cores = cores.as_slice();
     let exists = script::value(&status, "config") == Some("yes");
     // Existing history needs a live reading before an add; stopped/unreadable stations fail closed.
     let high_water = if exists && adds.contains(&true) {
@@ -1224,34 +1211,33 @@ fn settle_unfinished(
     Ok(())
 }
 
-/// The cores whose ticked address `peer_cores` is about to drop because the installed station
-/// binary does not advertise `core_endpoint_override`: their names, for one notice each.
-fn endpoints_not_sent(cores: &[CoreKey], status: &str) -> Vec<String> {
-    if script::value(status, "core_endpoint_override") == Some("yes") {
-        return Vec::new();
-    }
+/// A peer advertising "no" still receives key changes. An unreadable capability must not
+/// silently clear an existing address when the user asked to send an override.
+fn peer_cores(
+    cores: &[CoreKey],
+    status: &str,
+    say: &mut dyn FnMut(Progress),
+) -> anyhow::Result<Vec<CoreKey>> {
+    let support = script::value(status, "core_endpoint_override");
     cores
         .iter()
-        .filter(|core| !core.endpoint_override.is_empty())
-        .map(|core| core.name.clone())
-        .collect()
-}
-
-/// Suppress unknown TOML fields for old binaries; helper upgrades alone cannot enable overrides.
-fn peer_cores(cores: &[CoreKey], status: &str) -> Vec<CoreKey> {
-    let supports = script::value(status, "core_endpoint_override") == Some("yes");
-    cores
-        .iter()
-        .map(|core| CoreKey {
-            uid: core.uid,
-            name: core.name.clone(),
-            transport: core.transport,
-            key: core.key.clone(),
-            endpoint_override: if supports {
-                core.endpoint_override.clone()
-            } else {
-                String::new()
-            },
+        .map(|core| {
+            let endpoint_override = match support {
+                Some("yes") => core.endpoint_override.clone(),
+                _ if core.endpoint_override.is_empty() => String::new(),
+                Some("no") => {
+                    say(Progress::step(Step::EndpointNotSent, &core.name));
+                    String::new()
+                }
+                _ => return Err(StationError::MissingCapability("core_endpoint_override").into()),
+            };
+            Ok(CoreKey {
+                uid: core.uid,
+                name: core.name.clone(),
+                transport: core.transport,
+                key: core.key.clone(),
+                endpoint_override,
+            })
         })
         .collect()
 }

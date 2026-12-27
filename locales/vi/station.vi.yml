@@ -135,3 +135,4 @@ station.error.InstallUnfinished: "Việc cài trạm trên máy chủ này chưa
 station.error.StationRemoved: "Trạm đã bị gỡ khỏi máy chủ này, tại đây hoặc từ terminal khác. Khóa core không được gửi lại, máy chủ giữ nguyên. Chỉ cài mới mới đưa trạm trở lại."
 station.linux.updater_missing: "Máy chủ không có dịch vụ nhận yêu cầu cập nhật Linux. Nhấn Thiết lập lại ở tab Trạm trong Cài đặt của terminal."
 station.linux.request_stale: "Yêu cầu cập nhật Linux trước chưa được xử lý. Nhấn Thiết lập lại ở tab Trạm trong Cài đặt của terminal."
+station.error.MissingCapability: "Trợ lý của trạm chưa xác nhận hỗ trợ %{key}."

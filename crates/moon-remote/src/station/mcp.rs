@@ -174,6 +174,7 @@ pub fn tunnel_setup(target: &Target, tunnel_id: &str, key: &Secret) -> Result<Ad
     );
     let conn = admin_conn(target)?;
     let status = current_helper_status(&conn)?;
+    super::require_capability(&status, "tunnel_key_store")?;
     ensure!(
         script::value(&status, "mcp_tunnel") == Some("yes"),
         "update the station before connecting ChatGPT"
@@ -232,7 +233,7 @@ fn wait_for_tunnel(conn: &super::AdminConn) -> Result<AdminState> {
 /// reconnecting the same tunnel needs no new codes.
 pub fn tunnel_remove(target: &Target) -> Result<AdminState> {
     let conn = admin_conn(target)?;
-    current_helper_status(&conn)?;
+    super::require_capability(&current_helper_status(&conn)?, "tunnel_key_store")?;
     edit_config(&conn, true, without_tunnel)?;
     script::checked(conn.run(&script::helper("drop-tunnel-key", &[]), &[], STEP_TIMEOUT)?)?;
     script::checked(conn.run(&script::helper("restart", &[]), &[], STEP_TIMEOUT)?)?;

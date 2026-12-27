@@ -4,19 +4,6 @@ use moon_core::telegram::runtime::mini_app::MiniAppStatus;
 
 use super::*;
 
-/// Ignoring a missing bot-merge marker despite other capability readings would make transfer destructive.
-#[test]
-fn transfer_refreshes_helpers_that_cannot_preserve_bot_settings() {
-    let old = "helper_version=1\nlinux_update=yes\nbot_return=yes\nremove_station=yes\nremoval_guard=yes\ntunnel_key_store=yes\ncore_endpoint_override=no\nmcp_tunnel=no\nlanguages=none\n";
-    assert!(!super::super::helper_is_current(old));
-    assert!(!super::super::helper_is_current(&format!(
-        "{old}bot_settings_merge=no\n"
-    )));
-    assert!(super::super::helper_is_current(&format!(
-        "{old}bot_settings_merge=yes\n"
-    )));
-}
-
 /// Execute the real transfer writer against synthetic files, with service/ownership commands
 /// replaced locally; this exercises station-side merging without opening an SSH connection.
 fn transfer_pairing_fixture(

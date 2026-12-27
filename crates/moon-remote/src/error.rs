@@ -9,6 +9,7 @@ pub enum StationError {
     CoreMissing(u64),
     CoreWithoutKey(String),
     HelperTooOld,
+    MissingCapability(&'static str),
     ServiceTooOld,
     TerminalTooOld,
     /// A command on an open connection did not end within its deadline.
@@ -56,6 +57,7 @@ impl std::fmt::Display for StationError {
         match self {
             Self::CoreMissing(uid) => write!(f, "core {uid} is not in servers.enc"),
             Self::CoreWithoutKey(name) => write!(f, "core {name:?} has no key"),
+            Self::MissingCapability(key) => write!(f, "the station helper does not report {key}"),
             kind => f.write_str(match kind {
                 Self::EmptyPassword => "the password is empty",
                 Self::PasswordOneLine => "a password must be one line",
@@ -90,7 +92,9 @@ impl std::fmt::Display for StationError {
                 Self::StationRemoved => {
                     "the station was removed from this server on purpose; nothing was changed"
                 }
-                Self::CoreMissing(_) | Self::CoreWithoutKey(_) => unreachable!(),
+                Self::CoreMissing(_) | Self::CoreWithoutKey(_) | Self::MissingCapability(_) => {
+                    unreachable!()
+                }
             }),
         }
     }

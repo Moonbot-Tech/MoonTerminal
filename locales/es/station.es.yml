@@ -135,3 +135,4 @@ station.error.InstallUnfinished: "La instalación de la estación no terminó en
 station.error.StationRemoved: "La estación se eliminó de este servidor, aquí o desde otro terminal. Las claves de los núcleos no vuelven a él y el servidor quedó como estaba. Solo una instalación nueva trae la estación de vuelta."
 station.linux.updater_missing: "El servidor no tiene el servicio que recibe la solicitud de actualización de Linux. Pulsa Configurar de nuevo en la pestaña Estación de los ajustes del terminal."
 station.linux.request_stale: "La solicitud anterior de actualización de Linux no se atendió. Pulsa Configurar de nuevo en la pestaña Estación de los ajustes del terminal."
+station.error.MissingCapability: "El asistente de la estación no confirmó la compatibilidad con %{key}."

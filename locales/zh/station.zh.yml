@@ -135,3 +135,4 @@ station.error.InstallUnfinished: "此服务器上的服务站安装没有完成�
 station.error.StationRemoved: "服务站已从此服务器删除（在此处或另一个终端）。内核密钥不会再发送到这里，服务器保持原样。只有重新安装才能恢复服务站。"
 station.linux.updater_missing: "服务器上没有接收 Linux 更新请求的服务。请在终端设置的“服务站”标签页中点击“重新设置”。"
 station.linux.request_stale: "上一个 Linux 更新请求未被处理。请在终端设置的“服务站”标签页中点击“重新设置”。"
+station.error.MissingCapability: "工作站助手未确认支持 %{key}。"

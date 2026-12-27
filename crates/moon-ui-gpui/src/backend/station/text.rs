@@ -81,6 +81,9 @@ fn station_error(kind: &StationError) -> String {
         StationError::PasswordOneLine => t!("station.error.PasswordOneLine").to_string(),
         StationError::NoCorePicked => t!("station.error.NoCorePicked").to_string(),
         StationError::HelperTooOld => t!("station.error.HelperTooOld").to_string(),
+        StationError::MissingCapability(key) => {
+            t!("station.error.MissingCapability", key = key).to_string()
+        }
         StationError::ServiceTooOld => t!("station.error.ServiceTooOld").to_string(),
         StationError::TerminalTooOld => t!("station.error.TerminalTooOld").to_string(),
         StationError::Timeout => t!("station.error.Timeout").to_string(),

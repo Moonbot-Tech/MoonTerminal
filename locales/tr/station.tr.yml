@@ -135,3 +135,4 @@ station.error.InstallUnfinished: "İstasyon kurulumu bu sunucuda tamamlanmadı. 
 station.error.StationRemoved: "İstasyon bu sunucudan burada ya da başka bir terminalde kaldırıldı. Çekirdek anahtarları geri gönderilmez, sunucuya dokunulmadı. İstasyonu yalnızca yeni bir kurulum geri getirir."
 station.linux.updater_missing: "Sunucuda Linux güncelleme isteğini alan hizmet yok. Terminalin Ayarlar’ında İstasyon sekmesindeki Yeniden kur’a basın."
 station.linux.request_stale: "Önceki Linux güncelleme isteği işlenmedi. Terminalin Ayarlar’ında İstasyon sekmesindeki Yeniden kur’a basın."
+station.error.MissingCapability: "İstasyon yardımcısı %{key} desteğini doğrulamadı."
