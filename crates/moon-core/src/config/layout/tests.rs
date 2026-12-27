@@ -1496,6 +1496,8 @@ fn profit_monitor_preferences_round_trip_without_endangering_layout() {
         profit_monitor_open: true,
         profit_monitor_exchange_icons: Some(false),
         profit_monitor_last_trade: Some(true),
+        profit_monitor_win_rate: Some(true),
+        profit_monitor_profit_factor: Some(false),
         profit_monitor_flash: Some(false),
         profit_monitor_core_filter: Some(false),
         profit_monitor_group_sections: Some(false),
@@ -1531,6 +1533,8 @@ fn profit_monitor_preferences_round_trip_without_endangering_layout() {
     // would pass a test that only checked the one just changed.
     assert_eq!(decoded.profit_monitor_exchange_icons, Some(false));
     assert_eq!(decoded.profit_monitor_last_trade, Some(true));
+    assert_eq!(decoded.profit_monitor_win_rate, Some(true));
+    assert_eq!(decoded.profit_monitor_profit_factor, Some(false));
     assert_eq!(decoded.profit_monitor_flash, Some(false));
     assert_eq!(decoded.profit_monitor_core_filter, Some(false));
     assert_eq!(decoded.profit_monitor_group_sections, Some(false));
@@ -1545,7 +1549,7 @@ fn profit_monitor_preferences_round_trip_without_endangering_layout() {
     // The display flags are booleans, so `true` is a VALID value there and cannot double as garbage.
     for written in ["17", "\"maybe\"", "[1, 2]", "{ x = 240 }"] {
         let doc = format!(
-            "analytics_period = \"p-cur-month\"\nprofit_monitor_open = {written}\nprofit_monitor_exchange_icons = {written}\nprofit_monitor_last_trade = {written}\nprofit_monitor_flash = {written}\nprofit_monitor_core_filter = {written}\nprofit_monitor_group_sections = {written}\nprofit_monitor_idle_cores = {written}\nprofit_monitor_core_status = {written}\nprofit_monitor_trading_buttons = {written}\nprofit_monitor_group_trading = {written}\nprofit_monitor_auto_buttons = {written}\nprofit_monitor_group_controls = {written}\nprofit_monitor_header_controls = {written}\n"
+            "analytics_period = \"p-cur-month\"\nprofit_monitor_open = {written}\nprofit_monitor_exchange_icons = {written}\nprofit_monitor_last_trade = {written}\nprofit_monitor_win_rate = {written}\nprofit_monitor_profit_factor = {written}\nprofit_monitor_flash = {written}\nprofit_monitor_core_filter = {written}\nprofit_monitor_group_sections = {written}\nprofit_monitor_idle_cores = {written}\nprofit_monitor_core_status = {written}\nprofit_monitor_trading_buttons = {written}\nprofit_monitor_group_trading = {written}\nprofit_monitor_auto_buttons = {written}\nprofit_monitor_group_controls = {written}\nprofit_monitor_header_controls = {written}\n"
         );
         let decoded: WindowLayout = toml::from_str(&doc)
             .unwrap_or_else(|error| panic!("{written} must not reject the layout: {error}"));
@@ -1553,6 +1557,8 @@ fn profit_monitor_preferences_round_trip_without_endangering_layout() {
         assert!(!decoded.profit_monitor_open);
         assert!(decoded.profit_monitor_exchange_icons.is_none());
         assert!(decoded.profit_monitor_last_trade.is_none());
+        assert!(decoded.profit_monitor_win_rate.is_none());
+        assert!(decoded.profit_monitor_profit_factor.is_none());
         assert!(decoded.profit_monitor_flash.is_none());
         assert!(decoded.profit_monitor_core_filter.is_none());
         assert!(decoded.profit_monitor_group_sections.is_none());

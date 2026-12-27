@@ -262,13 +262,11 @@ pub(super) struct RowSelect {
 ///     profit: Profit text.
 ///     profit_sign: Sign represented by the already-rounded profit text.
 ///     trades: Trade-count text.
-///     win_rate: Optional win-rate text.
-///     profit_factor: Optional profit-factor text.
+///     win_rate: Width and text when the win rate column is visible.
+///     profit_factor: Text when the profit factor column is visible.
 ///     average_order: Optional average-order text.
 ///     show_trades: Whether the current width retains trade count.
 ///     trade_width: Room for the translated count heading and sort arrow.
-///     win_width: Room for the localized win-rate heading when this column, and the profit factor
-///         beside it, are visible.
 ///     show_average: Whether the current width retains average order.
 ///     chrome: Hierarchy role, logo, arrival highlight, and profit-column width.
 ///     palette: Active MoonUI palette.
@@ -282,12 +280,11 @@ pub(super) fn table_row(
     profit: String,
     profit_sign: DeltaSign,
     trades: String,
-    win_rate: Option<String>,
+    win_rate: Option<(f32, String)>,
     profit_factor: Option<String>,
     average_order: Option<String>,
     show_trades: bool,
     trade_width: f32,
-    win_width: Option<f32>,
     show_average: bool,
     chrome: RowChrome,
     palette: MoonPalette,
@@ -299,6 +296,13 @@ pub(super) fn table_row(
         palette.text,
     );
     let role = chrome.role;
+    let win_rate = win_rate.map(|(width, text)| {
+        numeric_cell(text, width, cx).debug_selector(|| format!("{}-win-rate", chrome.id))
+    });
+    let profit_factor = profit_factor.map(|text| {
+        numeric_cell(text, PROFIT_FACTOR_COLUMN_WIDTH, cx)
+            .debug_selector(|| format!("{}-profit-factor", chrome.id))
+    });
     let logo_size = design::ui_px(cx, EXCHANGE_LOGO_SIZE);
     // The arrival tint is the News feed's, from the one shared definition: a full-bleed layer
     // declared BEFORE the cells so it sits under the text, and driven by the owner's own stamp
@@ -318,6 +322,7 @@ pub(super) fn table_row(
     )
     // The WHOLE row is the click target, not the name cell: the numbers belong to the same core,
     // and a row where four of five cells silently do nothing reads as a broken control.
+    .debug_selector(|| chrome.id.to_string())
     .id(chrome.id)
     .when(role == RowRole::SectionSubtotal, |element| {
         element.border_t(px(1.0))
@@ -376,15 +381,8 @@ pub(super) fn table_row(
         .when(show_trades, |element| {
             element.child(numeric_cell(trades, trade_width, cx))
         })
-        .when_some(win_width, |element, width| {
-            element
-                .child(numeric_cell(win_rate.unwrap_or_default(), width, cx))
-                .child(numeric_cell(
-                    profit_factor.unwrap_or_default(),
-                    PROFIT_FACTOR_COLUMN_WIDTH,
-                    cx,
-                ))
-        })
+        .children(win_rate)
+        .children(profit_factor)
         .when(show_average, |element| {
             element.child(numeric_cell(
                 average_order.unwrap_or_default(),

@@ -470,6 +470,12 @@ pub struct WindowLayout {
     /// Profit Monitor: whether the profit cell appends the latest closed trade in parentheses.
     #[serde(default, deserialize_with = "de_lenient")]
     pub profit_monitor_last_trade: Option<bool>,
+    /// Profit Monitor: opt in to the win rate column when the window is wide enough.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub profit_monitor_win_rate: Option<bool>,
+    /// Profit Monitor: opt in to the profit factor column independently of win rate.
+    #[serde(default, deserialize_with = "de_lenient")]
+    pub profit_monitor_profit_factor: Option<bool>,
     /// Profit Monitor: whether a row lights up and fades when its core closes a new trade.
     #[serde(default, deserialize_with = "de_lenient")]
     pub profit_monitor_flash: Option<bool>,
