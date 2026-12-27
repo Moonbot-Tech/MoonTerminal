@@ -963,6 +963,12 @@ pub(super) fn drain_commands(
                         "core {} chart alert upsert {market} uid={obj_uid} failed: {error}",
                         crate::feed::core_label(server.id)
                     );
+                    super::service::command_failed(
+                        tx,
+                        "chart.fig_menu.alert_on",
+                        market,
+                        error.to_string(),
+                    );
                 } else {
                     log::info!(
                         "core {} chart alert upsert {market} uid={obj_uid}",
@@ -991,6 +997,12 @@ pub(super) fn drain_commands(
                     log::warn!(
                         "core {} chart alert delete {market} uid={obj_uid} failed: {error}",
                         crate::feed::core_label(server.id)
+                    );
+                    super::service::command_failed(
+                        tx,
+                        "chart.fig_menu.alert_off",
+                        market,
+                        error.to_string(),
                     );
                 } else {
                     log::info!(
