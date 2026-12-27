@@ -3,10 +3,10 @@
 //! `suggest_volatile` and `hits_for` need a live `Backend`, which is not constructible in a unit
 //! test, so these tests exercise the pure helpers they delegate to instead.
 
+use super::ranking::MOVER_VOL_REF;
 use super::{
-    CoinHit, CoinResults, MOVER_VOL_REF, Mover, direct_row_count, enter_target, group_hits,
-    group_is_open, group_starts_expanded, merge_ranked_heads, mover_score,
-    neutralize_blind_provider, pick_core, turnover_usd, whole_row_cap,
+    CoinHit, CoinResults, Mover, direct_row_count, enter_target, group_hits, group_is_open,
+    group_starts_expanded, merge_ranked_heads, mover_score, pick_core, turnover_usd, whole_row_cap,
 };
 use moon_core::market::MarketLabel;
 use moon_core::venue::CoreVenue;
@@ -35,7 +35,7 @@ fn coin_hit(core: u64, venue: u8, coin: &str) -> CoinHit {
 /// about.
 fn mover(movement: f64, turnover: f64, market: &str, slot: usize) -> Mover {
     Mover {
-        score: mover_score(movement, turnover),
+        score: mover_score(movement, Some(turnover)),
         movement,
         turnover: Some(turnover),
         market: market.to_string(),
@@ -44,10 +44,10 @@ fn mover(movement: f64, turnover: f64, market: &str, slot: usize) -> Mover {
 }
 
 /// Build a candidate whose quote could not be converted, so its turnover is UNKNOWN rather than
-/// a known zero — the case the blind-provider rule exists for.
+/// a known zero.
 fn unpriced_mover(movement: f64, market: &str, slot: usize) -> Mover {
     Mover {
-        score: mover_score(movement, MOVER_VOL_REF),
+        score: mover_score(movement, None),
         movement,
         turnover: None,
         market: market.to_string(),
@@ -97,8 +97,8 @@ fn merge_ranked_heads_ranks_across_every_provider_not_just_the_first() {
 #[test]
 fn a_liquid_mover_outranks_a_dust_spike() {
     // A near-dead market printing 40%, against a heavily traded one printing 15%.
-    let dust = mover_score(40.0, 2_000.0);
-    let liquid = mover_score(15.0, 50_000_000.0);
+    let dust = mover_score(40.0, Some(2_000.0));
+    let liquid = mover_score(15.0, Some(50_000_000.0));
 
     assert!(
         liquid > dust,
@@ -118,12 +118,12 @@ fn a_liquid_mover_outranks_a_dust_spike() {
 #[test]
 fn a_score_without_turnover_is_zero_and_finite() {
     assert_eq!(
-        mover_score(10.0, 0.0),
+        mover_score(10.0, Some(0.0)),
         0.0,
         "no turnover scores exactly zero"
     );
     for bad in [f64::NAN, -1.0, f64::NEG_INFINITY] {
-        let score = mover_score(10.0, bad);
+        let score = mover_score(10.0, Some(bad));
         assert!(
             score.is_finite() && score == 0.0,
             "turnover {bad} must be treated as absent, not propagated: got {score}"
@@ -144,7 +144,7 @@ fn an_extra_decade_of_turnover_is_worth_one_point() {
     // between decades converges on exactly one. The oracle is the arithmetic of a base-10
     // logarithm, not a number read back out of the implementation.
     let base = 1_000.0 * MOVER_VOL_REF;
-    let step = mover_score(1.0, 10.0 * base) - mover_score(1.0, base);
+    let step = mover_score(1.0, Some(10.0 * base)) - mover_score(1.0, Some(base));
 
     assert!(
         (step - 1.0).abs() < 0.01,
@@ -152,17 +152,11 @@ fn an_extra_decade_of_turnover_is_worth_one_point() {
     );
 }
 
-/// `coin_search.rs:neutralize_blind_provider` must rescue a provider when none of its candidates'
-/// quote currencies can be converted to USD.
-///
-/// Breakage this pins: deleting the rule, or gating it on one row rather than the whole provider.
-/// The provider would then lose the merged suggestions because missing conversion rates make its
-/// liquidity incomparable, not because its markets are known to be thin.
+/// Missing rates allow movement to compete even where a reported zero scores nothing.
 #[test]
 fn a_provider_reporting_no_turnover_still_competes() {
     // No candidate has a convertible quote, so every turnover is UNKNOWN rather than zero.
-    let mut blind = vec![unpriced_mover(8.0, "AAA", 0), unpriced_mover(3.0, "BBB", 0)];
-    neutralize_blind_provider(&mut blind);
+    let blind = [unpriced_mover(8.0, "AAA", 0), unpriced_mover(3.0, "BBB", 0)];
 
     assert!(
         blind.iter().all(|m| m.score > 0.0),
@@ -176,8 +170,7 @@ fn a_provider_reporting_no_turnover_still_competes() {
     );
     // Any convertible turnover makes the provider comparable, and a converted zero is genuine
     // information about a dead market — including when EVERY value is zero.
-    let mut sighted = vec![mover(8.0, 0.0, "AAA", 0), mover(3.0, 5_000_000.0, "BBB", 0)];
-    neutralize_blind_provider(&mut sighted);
+    let sighted = [mover(8.0, 0.0, "AAA", 0), mover(3.0, 5_000_000.0, "BBB", 0)];
     assert_eq!(
         sighted[0].score, 0.0,
         "one reporting market makes the provider's zeros meaningful, so a dead market must stay          at zero"
@@ -186,8 +179,7 @@ fn a_provider_reporting_no_turnover_still_competes() {
         sighted[1].score > 0.0,
         "and the market that does report turnover keeps its weighted score"
     );
-    let mut all_dead = vec![mover(8.0, 0.0, "AAA", 0), mover(3.0, 0.0, "BBB", 0)];
-    neutralize_blind_provider(&mut all_dead);
+    let all_dead = [mover(8.0, 0.0, "AAA", 0), mover(3.0, 0.0, "BBB", 0)];
     assert!(
         all_dead.iter().all(|m| m.score == 0.0),
         "a provider REPORTING zero everywhere is describing dead markets, not staying silent:          rescuing those puts the dead curves straight back on top"
@@ -223,8 +215,8 @@ fn a_market_that_traded_nothing_is_not_a_market_of_unknown_turnover() {
     assert_eq!(turnover_usd(3.0, Some(70_000.0)), Some(210_000.0));
 
     // And the two answers must reach different scores.
-    let dead = mover_score(40.0, turnover_usd(0.0, Some(1.0)).unwrap_or(MOVER_VOL_REF));
-    let unknown = mover_score(40.0, turnover_usd(5.0, None).unwrap_or(MOVER_VOL_REF));
+    let dead = mover_score(40.0, turnover_usd(0.0, Some(1.0)));
+    let unknown = mover_score(40.0, turnover_usd(5.0, None));
     assert_eq!(dead, 0.0, "a dead market scores zero");
     assert!(unknown > 0.0, "an unknown one still competes: {unknown}");
 }

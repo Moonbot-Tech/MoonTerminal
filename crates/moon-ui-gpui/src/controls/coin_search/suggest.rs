@@ -191,7 +191,7 @@ pub(crate) fn suggest_volatile(
                     .or_insert_with(|| ms.quote_usd_rate(*provider, &row.market));
                 let turnover = turnover_usd(row.vol_24h, rate);
                 Mover {
-                    score: mover_score(row.d_24h, turnover.unwrap_or(MOVER_VOL_REF)),
+                    score: mover_score(row.d_24h, turnover),
                     movement: row.d_24h,
                     turnover,
                     market: row.market,
@@ -212,10 +212,6 @@ pub(crate) fn suggest_volatile(
                 .iter()
                 .any(|own| own.as_ref().is_none_or(|own| own.carries(&mover.market)))
         });
-        // A provider with no convertible turnover is rescored so it still competes; see
-        // `neutralize_blind_provider`. This runs before the head is cut because rescoring may
-        // change which candidates belong in that head.
-        neutralize_blind_provider(&mut ranked);
         heads.extend(merge_ranked_heads(ranked, limit));
     }
     // A Compact-only group split between its cores ranks every member's catalog apart, so one
