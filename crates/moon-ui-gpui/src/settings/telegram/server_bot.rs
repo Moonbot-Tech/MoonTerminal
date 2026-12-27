@@ -70,9 +70,8 @@ pub(in crate::settings) struct ServerBotEd {
     bot_asked: bool,
     /// The backend's job end last seen: a newer one clears the secrets typed for it.
     seen_finished: u64,
-    /// The backend's hand-over erase last seen: a newer one clears the bot's token input.
-    seen_erased: u64,
-    seen_restored: u64,
+    /// Start at the revision used to seed this window, even after an earlier handover.
+    seen_token: u64,
     /// The server's chat editor, wired to `access_draft` by the tab's `build`.
     pub(super) chats: ChatEd,
     /// The server's chats as last read.
@@ -130,6 +129,7 @@ pub(in crate::settings) fn build<T: 'static>(
     window: &mut Window,
     cx: &mut Context<T>,
     known: Option<Target>,
+    seen_token: u64,
 ) -> ServerBotEd {
     let login = input(window, cx, false);
     login.update(cx, |st, c| st.set_value("root", window, c));
@@ -150,8 +150,7 @@ pub(in crate::settings) fn build<T: 'static>(
         seen_line_seq: 0,
         bot_asked: false,
         seen_finished: 0,
-        seen_erased: 0,
-        seen_restored: 0,
+        seen_token,
         chats: ChatEd::new(window, cx),
         access_seen: None,
         cores_cache: Default::default(),
@@ -308,13 +307,13 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (finished, probe_pending, erased, line_seq, bot_unknown, new_access, bot_gone) = {
+        let (finished, probe_pending, token_revision, line_seq, bot_unknown, new_access, bot_gone) = {
             let b = self.backend.read(cx);
             let access = b.station.bot.as_ref().and_then(|s| s.access.as_ref());
             (
                 b.station.finished,
                 b.station.install_probe.is_some(),
-                b.station.erased,
+                b.station.token_revision,
                 b.station.line_seq,
                 b.station.bot.is_none() && b.station.bot_error.is_none(),
                 // Cloned only when it differs from the last read.
@@ -393,16 +392,11 @@ impl SettingsView {
             self.backend.update(cx, |b, bcx| b.station_refresh_bot(bcx));
         }
         let ed = &mut self.telegram.server;
-        if erased != ed.seen_erased {
-            ed.seen_erased = erased;
-            self.telegram
-                .token
-                .update(cx, |st, c| st.set_value("", window, c));
-        }
-        let restored = self.backend.read(cx).station.restored;
-        if restored != self.telegram.server.seen_restored {
-            self.telegram.server.seen_restored = restored;
-            let token = self.backend.read(cx).config.telegram.token.clone();
+        if token_revision != ed.seen_token {
+            ed.seen_token = token_revision;
+            let b = self.backend.read(cx);
+            let draft = b.preview.as_ref().unwrap_or(&b.config);
+            let token = draft.telegram.token.clone();
             self.telegram
                 .token
                 .update(cx, |st, c| st.set_value(token.expose(), window, c));

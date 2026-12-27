@@ -192,10 +192,8 @@ pub(crate) struct StationJobs {
     pub(crate) needs_old_admin: bool,
     /// Bumped at every user job's end, so an open segment clears the secrets it was given.
     pub(crate) finished: u64,
-    /// Bumped when a hand-over erased the terminal's token, so the segment clears its input.
-    pub(crate) erased: u64,
-    /// Bumped after restoration so Settings refreshes its masked token input.
-    pub(crate) restored: u64,
+    /// A handover or return changed the terminal's token in both saved settings and the draft.
+    pub(crate) token_revision: u64,
     /// An incomplete removal or failed disk save retains the credential for another return attempt.
     returned: Option<moon_remote::station::bot::ReturnedBot>,
     /// Source identities captured with the quarantined station bot, never terminal-numbered grants.
@@ -1545,7 +1543,7 @@ impl Backend {
         self.resume_terminal_telegram();
         if restored {
             self.station.unmapped_cores = unmapped;
-            self.station.restored = self.station.restored.wrapping_add(1);
+            self.station.token_revision = self.station.token_revision.wrapping_add(1);
         }
         self.station.returned_cores.clear();
         self.station.outcome = Some(Ok(if restored {
@@ -1615,7 +1613,7 @@ impl Backend {
             forget_bot(&mut draft.telegram);
         }
         // The Settings input must forget the token even if clearing the journal then fails.
-        self.station.erased = self.station.erased.wrapping_add(1);
+        self.station.token_revision = self.station.token_revision.wrapping_add(1);
         self.station_clear_handover()?;
         self.resume_terminal_telegram();
         Ok(())

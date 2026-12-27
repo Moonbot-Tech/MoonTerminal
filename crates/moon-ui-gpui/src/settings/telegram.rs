@@ -90,10 +90,14 @@ pub(super) fn build(
     window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> TelegramEd {
-    let initial = {
+    let (initial, known, revision) = {
         let b = backend.read(cx);
         let d = b.preview.as_ref().unwrap_or(&b.config);
-        d.telegram.token.expose().to_string()
+        (
+            d.telegram.token.expose().to_string(),
+            b.station.known.clone(),
+            b.station.token_revision,
+        )
     };
     let token = cx.new(|cx| {
         MoonInputState::new(window, cx)
@@ -123,7 +127,7 @@ pub(super) fn build(
         history_loading: false,
         history_failed: false,
         core: core_section::build(window, cx),
-        server: server_bot::build(window, cx, backend.read(cx).station.known.clone()),
+        server: server_bot::build(window, cx, known, revision),
         menu: bot_menu::BotMenuEd::new(cx),
         message_layout: message_layout::MessageLayoutEd::default(),
     };
