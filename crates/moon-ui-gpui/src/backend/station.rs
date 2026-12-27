@@ -213,7 +213,7 @@ pub(crate) struct StationJobs {
     core_moves: Vec<u64>,
     /// The moved core whose address the running job sends.
     core_move_running: Option<u64>,
-    /// The last user job said nothing about the bot: its state is read again after it.
+    /// The last job requested a fresh bot and tape status.
     pending_refresh: bool,
     /// A queued or running "Apply on the server" of the chats and the bot's menu.
     pub(crate) applying: bool,
@@ -227,18 +227,10 @@ pub(crate) struct StationJobs {
     /// This terminal's release was sent to the station: once per configured destination, whatever
     /// came of it, so a station that cannot take it is not asked at every read.
     terminal_version_sent: bool,
-    /// Payload and job epoch of the most recent automatic window attempt.
-    window_attempt: Option<(TapeWindow, u64)>,
-    /// Initial write plus at most one retry caused by its verification reads.
-    window_attempts: u8,
+    /// A failed write waits for a different window or an independent station request.
+    window_attempt: Option<TapeWindow>,
     /// Suppress an unchanged automatic failure until its payload or reason changes.
     window_failure: Option<(TapeWindow, String)>,
-    /// The next pending quiet refresh was scheduled by a successful window write.
-    window_refresh_pending: bool,
-    /// The running quiet read verifies a window write rather than unrelated work.
-    window_verification: bool,
-    /// Advances for every started job, distinguishing a push from unrelated work.
-    job_epoch: u64,
     /// Earliest UTC millisecond for another unreconciled station read.
     reconnect_at: Option<i64>,
     /// Last reconnect delay, doubled after failures up to fifteen minutes.
@@ -277,19 +269,12 @@ impl StationJobs {
             local,
             self.bot.as_ref().and_then(|bot| bot.tape),
             self.window_reconciled,
-            self.window_attempt,
-            self.job_epoch,
-            self.kind,
         );
         let effective = step.adopt.unwrap_or(local);
-        if self
-            .window_attempt
-            .is_some_and(|(payload, _)| payload != effective)
-        {
-            self.window_attempts = 0;
-        }
-        if self.window_attempts >= 2 {
+        if self.window_attempt == Some(effective) {
             step.push = None;
+        } else if !self.running {
+            self.window_attempt = None;
         }
         self.window_reconciled = step.reconciled;
         if step.reconciled {
@@ -299,50 +284,36 @@ impl StationJobs {
         step
     }
 
-    /// Record the actual start so only unrelated work releases the same-payload latch.
+    fn allow_pushes(&mut self) {
+        self.min_tail_pushed = None;
+        self.zone_pushed = None;
+        self.window_attempt = None;
+    }
+
+    /// Automatic writes and their own refreshes must not retry one another.
     fn begin_job(&mut self, kind: Kind, job: &job::Job) {
-        self.job_epoch = self.job_epoch.wrapping_add(1);
         self.kind = kind;
         self.running = true;
-        self.window_verification =
-            kind == Kind::Quiet && std::mem::take(&mut self.window_refresh_pending);
-        if kind == Kind::Quiet {
-            self.pending_refresh = false;
+        let independent = match kind {
+            Kind::Quiet | Kind::Recovery => !std::mem::take(&mut self.pending_refresh),
+            _ => !kind.is_background(),
+        };
+        if independent {
+            self.allow_pushes();
         }
         if kind == Kind::Window
             && let job::Job::Tape { tape, .. } = job
         {
-            if self
-                .window_attempt
-                .is_none_or(|(payload, _)| payload != *tape)
-            {
-                self.window_attempts = 0;
-            }
-            self.window_attempts += 1;
-            self.window_attempt = Some((*tape, self.job_epoch));
+            self.window_attempt = Some(*tape);
         }
-    }
-
-    /// Only non-automatic completions release the window verification budget.
-    fn finish_job(&mut self) {
-        self.running = false;
-        if !matches!(
-            self.kind,
-            Kind::Window | Kind::Zone | Kind::Tail | Kind::Groups | Kind::TerminalVersion
-        ) && !self.window_verification
-        {
-            self.window_attempts = 0;
-        }
-        self.window_verification = false;
     }
 
     /// Refresh a successful window write without replacing the user's last outcome.
     fn apply_window(&mut self, done: job::Done) {
-        self.finish_job();
+        self.running = false;
         match done {
             job::Done::Ok { bot, .. } | job::Done::Installed { bot, .. } => {
                 self.pending_refresh = true;
-                self.window_refresh_pending = true;
                 if let Some(bot) = bot {
                     self.observe_bot(bot);
                     self.bot_error = None;
@@ -353,7 +324,7 @@ impl StationJobs {
                 self.push_line(t!("telegram.server.needs_old_admin").to_string());
             }
             job::Done::Failed { reason, .. } => {
-                if let Some((payload, _)) = self.window_attempt {
+                if let Some(payload) = self.window_attempt {
                     let failure = (payload, reason.clone());
                     if self.window_failure.as_ref() != Some(&failure) {
                         self.push_line(reason);
@@ -426,9 +397,12 @@ impl StationJobs {
             && self.reconnect_at.is_some_and(|deadline| now_ms >= deadline)
     }
 
-    /// Retry after unrelated work, or when the requested floor changed during the last push.
-    fn min_tail_retry_due(&self) -> bool {
-        self.kind != Kind::Tail || self.min_tail_pending != self.min_tail_pushed
+    fn zone_due(&mut self, wanted: &str) -> bool {
+        if self.zone_pushed.as_deref() == Some(wanted) {
+            return false;
+        }
+        self.zone_pushed = None;
+        !self.running && zone_push_due(self.access(), wanted)
     }
 
     /// Retain the latest tail until a status acknowledges it, retrying when idle and supported.
@@ -441,6 +415,10 @@ impl StationJobs {
         let catchup = bot.station.as_ref()?.tape_catchup.as_deref()?;
         if catchup.min_tail_s? == secs {
             self.min_tail_pending = None;
+            self.min_tail_pushed = None;
+            return None;
+        }
+        if self.min_tail_pushed == Some(secs) {
             return None;
         }
         min_tail_job(bot, catchup, self.known.clone()?, secs, window)
@@ -619,7 +597,7 @@ impl StationJobs {
     /// Apply a quiet read's end: bot state and core identities, or the reason the read failed,
     /// while the user's outcome stays untouched; failed capability reads arm reconnect.
     fn apply_quiet(&mut self, done: job::Done) {
-        self.finish_job();
+        self.running = false;
         let answered = matches!(
             &done,
             job::Done::Ok { bot: Some(_), .. } | job::Done::Installed { bot: Some(_), .. }
@@ -663,15 +641,10 @@ impl StationJobs {
         st.bot_error = None;
         st.needs_old_admin = false;
         st.pending_refresh = false;
-        st.zone_pushed = None;
+        st.allow_pushes();
         st.window_reconciled = false;
         st.terminal_version_sent = false;
-        st.window_attempt = None;
-        st.window_attempts = 0;
         st.window_failure = None;
-        st.window_refresh_pending = false;
-        st.window_verification = false;
-        st.job_epoch = 0;
         st.reconnect_at = None;
         st.reconnect_delay_ms = 0;
         st.groups_sync = groups_sync::GroupsSync::default();
@@ -693,14 +666,7 @@ struct WindowStep {
 }
 
 /// Adopt the larger first report, then allow lower user values without immediate self-retry.
-fn window_admit(
-    local: TapeWindow,
-    reported: Option<TapeWindow>,
-    reconciled: bool,
-    attempt: Option<(TapeWindow, u64)>,
-    epoch_now: u64,
-    last_kind: Kind,
-) -> WindowStep {
+fn window_admit(local: TapeWindow, reported: Option<TapeWindow>, reconciled: bool) -> WindowStep {
     let Some(reported) = reported else {
         return WindowStep {
             adopt: None,
@@ -713,10 +679,9 @@ fn window_admit(
     } else {
         trade_replay::adopt_larger(local, reported)
     };
-    let same_push_end = attempt == Some((effective, epoch_now)) && last_kind == Kind::Window;
     WindowStep {
         adopt: (effective != local).then_some(effective),
-        push: (reported != effective && !same_push_end).then_some(effective),
+        push: (reported != effective).then_some(effective),
         reconciled: true,
     }
 }
@@ -953,31 +918,21 @@ impl Backend {
         }
     }
 
-    /// Push the header clock's zone to the station when the station's bot reports another one;
-    /// a job that runs pushes it after. Nothing for a station without a bot or one that predates
-    /// the bot's settings (its access carries none). A push that failed is tried again after the
-    /// next job or read, never straight from its own end (see [`Self::station_next`]).
+    /// Send a changed clock zone once the station has reported support.
     pub(crate) fn station_zone_sync(&mut self, cx: &mut Context<Self>) {
-        let wanted = moon_core::util::display_time::zone_or_utc(self.header_clock_zone())
-            .iana_name()
-            .unwrap_or("UTC")
-            .to_owned();
-        let access = self
-            .station
-            .bot
-            .as_ref()
-            .and_then(|bot| bot.access.as_ref());
-        if self.station.running || !zone_push_due(access, &wanted) {
+        let wanted = moon_core::util::display_time::zone_or_utc(self.header_clock_zone());
+        let zone = wanted.iana_name().unwrap_or("UTC");
+        if !self.station.zone_due(zone) {
             return;
         }
         let Some(target) = self.station.known.clone() else {
             return;
         };
-        self.station.zone_pushed = Some(wanted.clone());
+        self.station.zone_pushed = Some(zone.to_owned());
         self.station_begin(
             job::Job::Zone {
                 target,
-                zone: wanted,
+                zone: zone.to_owned(),
             },
             Kind::Zone,
             cx,
@@ -1211,21 +1166,14 @@ impl Backend {
             let uid = self.station.core_moves.remove(0);
             self.station_follow_core(uid, cx);
         }
-        if !self.station.running && std::mem::take(&mut self.station.pending_refresh) {
+        if !self.station.running && self.station.pending_refresh {
             self.station_refresh_bot(cx);
+            // A missing destination means no job consumed the request.
+            self.station.pending_refresh = false;
         }
         self.station_window_sync(cx);
-        if self.station.min_tail_retry_due() {
-            self.station_push_min_tail(cx);
-        }
-        // Last: with the bot's state as now read, its zone may lag the header clock's. After a push
-        // itself only when the header clock moved during it: the same zone refused would be sent
-        // again at once, in a loop.
-        let wanted = moon_core::util::display_time::zone_or_utc(self.header_clock_zone());
-        let wanted = wanted.iana_name().unwrap_or("UTC");
-        if self.station.kind != Kind::Zone || self.station.zone_pushed.as_deref() != Some(wanted) {
-            self.station_zone_sync(cx);
-        }
+        self.station_push_min_tail(cx);
+        self.station_zone_sync(cx);
         self.station_groups_sync(cx);
         self.station_terminal_version_sync(cx);
     }
@@ -1329,7 +1277,7 @@ impl Backend {
         let handing_over = std::mem::take(&mut self.station.handing_over);
         let kind = self.station.kind;
         if !matches!(kind, Kind::Quiet | Kind::Tail | Kind::Window) {
-            self.station.finish_job();
+            self.station.running = false;
         }
         self.station.running_label = None;
         self.station.cores_job = false;

@@ -42,7 +42,7 @@ fn a_quiet_read_reserves_the_first_button_until_it_starts() {
         station.running_label,
         Some(job::JobButton::Key("telegram.server.update"))
     );
-    station.finish_job();
+    station.running = false;
     assert!(matches!(
         station.waiting.take(),
         Some(job::Job::Update { .. })
@@ -328,10 +328,8 @@ fn shared_window_success_verifies_and_bounds_stale_report_retries() {
         assert_eq!(jobs.outcome, Some(Ok("synthetic user outcome".into())));
         assert!(!jobs.pending_refresh);
         assert_eq!(jobs.window_step(local).push, None);
-        if acknowledged {
-            assert_eq!(sequence, ["Window", "Quiet"]);
-        } else {
-            assert_eq!(sequence, ["Window", "Quiet", "Window", "Quiet"]);
+        assert_eq!(sequence, ["Window", "Quiet"]);
+        if !acknowledged {
             jobs.begin_job(
                 Kind::Zone,
                 &job::Job::Zone {
@@ -339,7 +337,7 @@ fn shared_window_success_verifies_and_bounds_stale_report_retries() {
                     zone: "UTC".into(),
                 },
             );
-            jobs.finish_job();
+            jobs.running = false;
             assert_eq!(jobs.window_step(local).push, None);
             jobs.begin_job(
                 Kind::User,
@@ -347,7 +345,7 @@ fn shared_window_success_verifies_and_bounds_stale_report_retries() {
                     target: window_target(),
                 },
             );
-            jobs.finish_job();
+            jobs.running = false;
             assert_eq!(jobs.window_step(local).push, Some(local));
             let mut retried = Vec::new();
             for _ in 0..4 {
@@ -362,7 +360,7 @@ fn shared_window_success_verifies_and_bounds_stale_report_retries() {
                 jobs.begin_job(kind, &read);
                 jobs.apply_quiet(window_answer(Some(old)));
             }
-            assert_eq!(retried, ["Window", "Quiet", "Window", "Quiet"]);
+            assert_eq!(retried, ["Window", "Quiet"]);
             let lowered = TapeWindow {
                 margin_s: 120,
                 long_position_min: 5,
@@ -540,17 +538,22 @@ fn tape_min_tail_job_changes_only_the_supported_floor() {
         station_may_poll: false,
     });
     assert!(queued.outcome.is_none());
-    queued.kind = super::Kind::Tail;
     queued.min_tail_pushed = Some(180);
-    assert!(
-        !queued.min_tail_retry_due(),
-        "a failed write cannot re-push from its own end"
-    );
-    queued.kind = super::Kind::Quiet;
-    assert!(
-        queued.min_tail_retry_due(),
-        "an unrelated read permits another attempt"
-    );
+    let check = job::Job::BotState {
+        target: window_target(),
+    };
+    for kind in [super::Kind::Tail, super::Kind::Zone, super::Kind::Groups] {
+        queued.begin_job(kind, &check);
+        queued.apply_quiet(window_failed());
+        assert!(queued.take_min_tail_job(window).is_none());
+    }
+    queued.min_tail_pending = Some(60);
+    assert!(queued.take_min_tail_job(window).is_none());
+    queued.min_tail_pending = Some(180);
+    assert!(queued.take_min_tail_job(window).is_some());
+    queued.min_tail_pushed = Some(180);
+    queued.begin_job(super::Kind::Quiet, &check);
+    queued.apply_quiet(window_failed());
     assert!(matches!(queued.take_min_tail_job(window),
         Some(job::Job::Tape { keep: Some(keep), .. }) if keep.min_tail_s == Some(180)));
     queued
@@ -1202,6 +1205,32 @@ fn the_zone_is_pushed_to_a_station_that_takes_it() {
     };
     assert!(!super::zone_push_due(Some(&old), "Europe/Moscow"));
     assert!(!super::zone_push_due(None, "Europe/Moscow"));
+    let mut jobs = StationJobs {
+        bot: Some(moon_remote::station::bot::BotState {
+            access: Some(current),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    jobs.zone_pushed = Some("Europe/Moscow".into());
+    let check = job::Job::BotState {
+        target: window_target(),
+    };
+    jobs.begin_job(super::Kind::Tail, &check);
+    jobs.apply_quiet(window_failed());
+    assert!(!jobs.zone_due("Europe/Moscow"));
+    assert!(!jobs.zone_due("UTC"));
+    assert!(jobs.zone_due("Europe/Moscow"));
+    for kind in [super::Kind::Quiet, super::Kind::Recovery] {
+        jobs.zone_pushed = Some("Europe/Moscow".into());
+        jobs.pending_refresh = true;
+        jobs.begin_job(kind, &check);
+        jobs.apply_quiet(window_failed());
+        assert!(!jobs.zone_due("Europe/Moscow"));
+        jobs.begin_job(kind, &check);
+        jobs.apply_quiet(window_failed());
+        assert!(jobs.zone_due("Europe/Moscow"));
+    }
 }
 
 /// A synthetic station's answer to a bot read: a running bot with two paired chats, their
