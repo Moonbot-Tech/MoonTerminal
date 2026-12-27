@@ -79,6 +79,24 @@ fn detect_view_roundtrip_preserves_every_field() {
     assert_eq!(back.group("нет такой"), DetectViewCfg::default());
 }
 
+#[test]
+fn paste_requires_a_card_size_table() {
+    for text in [
+        "",
+        "size = 1",
+        "[colors]\nw = 50",
+        "mini = 3",
+        "[medium]",
+        "[medium]\nother = 1",
+    ] {
+        assert!(DetectViewCfg::parse_share(text).is_none());
+    }
+    assert_eq!(
+        DetectViewCfg::parse_share("[mini]\nw = 50").unwrap().mini.w,
+        50
+    );
+}
+
 /// A partial entry (old/foreign file without new fields) is completed with defaults.
 #[test]
 fn detect_view_partial_toml_fills_defaults() {

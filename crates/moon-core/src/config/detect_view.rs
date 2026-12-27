@@ -306,10 +306,19 @@ impl DetectViewCfg {
         toml::to_string_pretty(self).ok()
     }
 
-    /// Parses "Paste" text (one group's configuration). Invalid TOML yields None; valid TOML
-    /// uses serde defaults for fields it does not contain.
+    /// Pasted text must describe at least one card size. Serde alone
+    /// accepts empty or unrelated TOML and would reset the whole group.
     pub fn parse_share(text: &str) -> Option<Self> {
-        toml::from_str::<Self>(text).ok()
+        let value: toml::Value = toml::from_str(text).ok()?;
+        const FIELDS: &[&str] = &["w", "h", "chart", "rail_w", "rail_grad", "slots"];
+        if !["mini", "medium", "large"]
+            .iter()
+            .filter_map(|name| value.get(*name)?.as_table())
+            .any(|size| FIELDS.iter().any(|key| size.contains_key(*key)))
+        {
+            return None;
+        }
+        value.try_into().ok()
     }
 }
 
