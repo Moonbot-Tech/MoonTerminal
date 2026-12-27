@@ -191,17 +191,6 @@ impl ProfitMonitorView {
         // Core Status.
         let scope_marker = self.live.scope_marker();
         match &self.data {
-            ProfitLoadState::Loading => {
-                centered_message(t!("common.loading").to_string(), palette, cx)
-            }
-            ProfitLoadState::NotReady => {
-                centered_message(t!("profit_monitor.not_ready").to_string(), palette, cx)
-            }
-            ProfitLoadState::Failed(error) => centered_alert(
-                t!("profit_monitor.read_failed").to_string(),
-                error.to_string(),
-                cx,
-            ),
             ProfitLoadState::Split(totals) => {
                 let core_label = t!("profit_monitor.core_fallback").to_string();
                 let unknown = t!("profit_monitor.currency_unknown").to_string();
@@ -253,7 +242,27 @@ impl ProfitMonitorView {
                     cx,
                 )
             }
-            ProfitLoadState::Ready { unit, data } => {
+            _ => {
+                let data = match self.data.view(|_| false) {
+                    Ok(data) => data,
+                    Err(crate::load_state::Note::NotReady) => {
+                        return centered_message(
+                            t!("profit_monitor.not_ready").to_string(),
+                            palette,
+                            cx,
+                        );
+                    }
+                    Err(note) => {
+                        return crate::load_state::note_el(
+                            "profit-monitor-error",
+                            note,
+                            12.,
+                            palette,
+                            cx,
+                        );
+                    }
+                };
+                let unit = self.data.unit();
                 let core_label = t!("profit_monitor.core_fallback").to_string();
                 let rows = grouped_rows(
                     data,
@@ -288,11 +297,11 @@ impl ProfitMonitorView {
                 // column are stated against it.
                 let scale = design::ui_value(cx, 1.0);
                 let layout = MonitorLayout::for_width(width, scale);
-                let column = self.profit_column(&entries, &total, *unit, layout, width, scale, cx);
+                let column = self.profit_column(&entries, &total, unit, layout, width, scale, cx);
                 table::table(
                     entries,
                     total,
-                    *unit,
+                    unit,
                     None,
                     column,
                     layout,
@@ -345,6 +354,30 @@ impl Render for ProfitMonitorView {
             .track_focus(&self.focus)
             .child(window_header(palette, cx))
             .child(self.controls(width, palette, cx))
+            .when(
+                !self.db_active
+                    && self
+                        .refresh_error
+                        .as_ref()
+                        .and_then(ReadFail::kind)
+                        .is_some_and(crate::load_state::db_read_failed_retryable),
+                |body| {
+                    let owner = cx.entity();
+                    body.child(
+                        moon_ui::MoonButton::new("profit-monitor-retry")
+                            .label(t!("profit_monitor.days.retry").to_string())
+                            .size(MoonButtonSize::density(cx))
+                            .variant(MoonButtonVariant::Soft)
+                            .on_click(move |_, _, app| {
+                                owner.update(app, |this, cx| {
+                                    this.busy_retries.reset();
+                                    this.reload(true, cx);
+                                })
+                            })
+                            .render(),
+                    )
+                },
+            )
             .child(
                 AnyView::from(self.content.clone())
                     .cached(StyleRefinement::default().flex_1().min_h(px(0.0)).w_full()),

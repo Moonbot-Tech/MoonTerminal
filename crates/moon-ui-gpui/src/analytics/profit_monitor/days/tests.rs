@@ -110,7 +110,17 @@ fn background_read_retains_figures_but_navigation_and_failure_withhold_them() {
         state.data().is_some(),
         "the renderer must retain its month rows during catch-up"
     );
-    state.apply(Err(moon_core::db::ReadFail::IncomparableQuote));
+    let busy = moon_core::db::ReadFail::failed(
+        moon_core::db::FailKind::Busy,
+        "busy",
+        "reports.sqlite",
+        "test",
+        moon_core::db::FailCode::None,
+    );
+    state.apply_or_keep(Err(busy), true);
+    assert_eq!(state.data().unwrap().total.orders, 3);
+    begin_days_read(&mut state, true);
+    state.apply_or_keep(Err(moon_core::db::ReadFail::IncomparableQuote), false);
     assert!(
         state.data().is_none(),
         "a completed failure must remove figures even after catch-up"

@@ -15,8 +15,8 @@ use gpui::*;
 use moon_core::db::{ProfitUnit, QuoteTotalDisplay};
 use moon_core::session::CoreId;
 use moon_ui::{
-    MoonAlert, MoonPalette, MoonScrollbarVisibility, MoonVirtualList, MoonVirtualListScrollHandle,
-    h_flex, v_flex,
+    MoonPalette, MoonScrollbarVisibility, MoonVirtualList, MoonVirtualListScrollHandle, h_flex,
+    v_flex,
 };
 use rust_i18n::t;
 
@@ -66,28 +66,6 @@ pub(super) fn centered_message(message: String, palette: MoonPalette, cx: &App) 
         .text_color(moon(palette.text_muted))
         .text_size(design::t_body(cx))
         .child(message)
-        .into_any_element()
-}
-
-/// Render a centered classified read failure.
-///
-/// Args:
-///     title: Localized heading.
-///     detail: Classified database detail.
-///     cx: Render context.
-///
-/// Returns:
-///     Centered MoonAlert.
-pub(super) fn centered_alert(title: String, detail: String, cx: &App) -> AnyElement {
-    div()
-        .flex_1()
-        .w_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .px(design::ui_px(cx, 20.0))
-        .font_family(design::ui_font())
-        .child(MoonAlert::error("profit-monitor-error", detail).title(title))
         .into_any_element()
 }
 

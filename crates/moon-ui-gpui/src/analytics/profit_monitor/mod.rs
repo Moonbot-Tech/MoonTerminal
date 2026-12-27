@@ -59,9 +59,7 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::ProfitLoadState;
-use super::refresh::{
-    BusyRetryBudget, RefreshGate, RefreshPlan, RefreshUrgency, report_result_is_stale,
-};
+use super::refresh::{BusyRetryBudget, RefreshGate, RefreshPlan, report_result_is_stale};
 use crate::controls::core_run::{RunSlots, run_scope_rev};
 use crate::design::{moon, moon_alpha};
 use crate::{Backend, design};
@@ -75,7 +73,7 @@ use moon_core::session::core_order::CoreOrder;
 use rows::{GroupMode, LiveContext, MonitorRow, RowLabels, fold_total, grouped_rows};
 use sections::{MonitorEntry, SectionLabels};
 use settings::MonitorPrefs;
-use table::{centered_alert, centered_message};
+use table::centered_message;
 
 /// State of the independent Profit Monitor window.
 pub(crate) struct ProfitMonitorView {

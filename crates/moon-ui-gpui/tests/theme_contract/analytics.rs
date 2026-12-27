@@ -2780,9 +2780,9 @@ fn profit_monitor_display_preferences_and_open_state_stay_wired() {
         "the arrival tint must be the shared pulse-driven one, not a vblank animation"
     );
     assert!(
-        reload.contains("self.rebaseline_arrivals()")
+        braced_body(&reload, "if !after_report").contains("self.rebaseline_arrivals()")
             && code_only(braced_body(&source, "fn start_clock_refresh("))
-                .contains("this.rebaseline_arrivals()"),
+                .contains("this.reload(this.days_open, cx)"),
         "a query change — including a period boundary — replaces every value at once and must not \
          read as a table full of arrivals"
     );
