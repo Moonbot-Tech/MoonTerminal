@@ -806,11 +806,15 @@ fn new_strategy_dialog_controls_stay_inside_the_scaled_card() {
 
     let confirm_packed: String = confirm.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(
-        confirm_packed.contains("ifname.trim().is_empty(){returnOk(false);}"),
+        confirm_packed.contains("ifop_uses_input(&op)")
+            && confirm_packed.contains("value().trim().to_owned()")
+            && confirm_packed.contains("ifname.is_empty(){returnOk(false);}"),
         "empty-name Create must still reject with Ok(false) and keep the dialog open"
     );
     assert!(
-        footer.contains("MoonNotification::warning(t!(\"dialogs.name_required\")"),
+        footer.contains("this.confirm_op_dialog_and_report(")
+            && braced_body(&src, "fn confirm_op_dialog_and_report(")
+                .contains("MoonNotification::warning(t!(\"dialogs.name_required\")"),
         "the footer must still warn with dialogs.name_required when validation rejects"
     );
 }

@@ -188,21 +188,19 @@ fn op_title(op: &TreeOp) -> String {
     }
 }
 
-fn op_ok_label(op: &TreeOp) -> String {
-    match op {
-        TreeOp::CreateStrategy { .. } | TreeOp::CreateFolder { .. } => {
-            t!("dialogs.create").to_string()
+fn op_ok_label(op: &TreeOp) -> Option<String> {
+    Some(
+        match op {
+            TreeOp::CreateStrategy { .. } | TreeOp::CreateFolder { .. } => t!("dialogs.create"),
+            TreeOp::RenameFolder { .. } | TreeOp::RenameStrategy { .. } => t!("dialogs.rename"),
+            TreeOp::ConfirmDeleteStrategies { .. }
+            | TreeOp::ConfirmDeleteFolder { .. }
+            | TreeOp::ConfirmDeleteEmptyFolders { .. } => t!("dialogs.yes"),
+            TreeOp::ConfirmForget { .. } => t!("strat.forget_ok"),
+            TreeOp::MoveToFolder { .. } => return None,
         }
-        TreeOp::RenameFolder { .. } | TreeOp::RenameStrategy { .. } => {
-            t!("dialogs.rename").to_string()
-        }
-        TreeOp::ConfirmDeleteStrategies { .. }
-        | TreeOp::ConfirmDeleteFolder { .. }
-        | TreeOp::ConfirmDeleteEmptyFolders { .. } => t!("dialogs.yes").to_string(),
-        TreeOp::ConfirmForget { .. } => t!("strat.forget_ok").to_string(),
-        // Picked by clicking a destination, so the footer carries Cancel alone.
-        TreeOp::MoveToFolder { .. } => t!("dialogs.cancel").to_string(),
-    }
+        .to_string(),
+    )
 }
 
 fn op_has_close_button(op: &TreeOp) -> bool {
@@ -622,10 +620,9 @@ fn op_dialog_body(
 fn op_dialog_footer(
     view: Entity<StrategiesView>,
     p: MoonPalette,
-    ok_label: impl Into<SharedString>,
+    ok_label: Option<String>,
     danger: bool,
 ) -> AnyElement {
-    let ok_label = ok_label.into();
     let ok_variant = if danger {
         MoonButtonVariant::Danger
     } else {
@@ -647,30 +644,21 @@ fn op_dialog_footer(
                 })
                 .render(),
         )
-        .child(
-            MoonButton::new("modal-ok")
-                .variant(ok_variant)
-                .label(ok_label)
-                .on_click(move |_, window, cx| {
-                    match ok_view.update(cx, |this, cx| this.confirm_op_dialog(window, cx)) {
-                        Ok(true) => window.close_dialog(cx),
-                        // Keep the dialog open when validation rejects an empty strategy name and
-                        // explain the reason instead of failing silently.
-                        Ok(false) => {
-                            window.push_notification(
-                                MoonNotification::warning(t!("dialogs.name_required").to_string()),
-                                cx,
-                            );
+        .when_some(ok_label, |footer, label| {
+            footer.child(
+                MoonButton::new("modal-ok")
+                    .variant(ok_variant)
+                    .label(label)
+                    .on_click(move |_, window, cx| {
+                        if ok_view
+                            .update(cx, |this, cx| this.confirm_op_dialog_and_report(window, cx))
+                        {
+                            window.close_dialog(cx);
                         }
-                        Err(error) => {
-                            log::warn!("strategies operation failed: {error}");
-                            window
-                                .push_notification(MoonNotification::error(error.to_string()), cx);
-                        }
-                    }
-                })
-                .render(),
-        )
+                    })
+                    .render(),
+            )
+        })
         .text_color(moon(p.text))
         .into_any_element()
 }
@@ -972,6 +960,19 @@ impl StrategiesView {
             return Ok(true);
         };
 
+        let name = if op_uses_input(&op) {
+            let name = self
+                .op_input
+                .as_ref()
+                .map(|input| input.read(cx).value().trim().to_owned())
+                .unwrap_or_default();
+            if name.is_empty() {
+                return Ok(false);
+            }
+            name
+        } else {
+            String::new()
+        };
         match op {
             TreeOp::CreateStrategy {
                 core,
@@ -979,14 +980,6 @@ impl StrategiesView {
                 kind,
                 workspace_generation,
             } => {
-                let name = self
-                    .op_input
-                    .as_ref()
-                    .map(|i| i.read(cx).value().to_string())
-                    .unwrap_or_default();
-                if name.trim().is_empty() {
-                    return Ok(false);
-                }
                 if let Some(kind) = kind {
                     self.confirm_create_strategy(
                         core,
@@ -1003,20 +996,13 @@ impl StrategiesView {
                 target,
                 workspace_generation,
             } => {
-                let name = self
-                    .op_input
-                    .as_ref()
-                    .map(|i| i.read(cx).value().to_string())
-                    .unwrap_or_default();
-                if !name.trim().is_empty()
-                    && tree_op_authorized(
-                        workspace_generation,
-                        self.action_workspace_generation(cx),
-                        self.workspace_cores.as_deref(),
-                        core,
-                    )
-                {
-                    self.create_folder(core, &target, name.trim(), cx);
+                if tree_op_authorized(
+                    workspace_generation,
+                    self.action_workspace_generation(cx),
+                    self.workspace_cores.as_deref(),
+                    core,
+                ) {
+                    self.create_folder(core, &target, &name, cx);
                     self.persist_session(cx);
                 }
             }
@@ -1025,20 +1011,7 @@ impl StrategiesView {
                 old_path,
                 workspace_generation,
             } => {
-                let name = self
-                    .op_input
-                    .as_ref()
-                    .map(|i| i.read(cx).value().to_string())
-                    .unwrap_or_default();
-                if !name.trim().is_empty() {
-                    self.confirm_rename_folder(
-                        core,
-                        &old_path,
-                        name.trim(),
-                        workspace_generation,
-                        cx,
-                    )?;
-                }
+                self.confirm_rename_folder(core, &old_path, &name, workspace_generation, cx)?;
             }
             TreeOp::ConfirmDeleteStrategies {
                 targets,
@@ -1067,14 +1040,6 @@ impl StrategiesView {
                 id,
                 workspace_generation,
             } => {
-                let name = self
-                    .op_input
-                    .as_ref()
-                    .map(|i| i.read(cx).value().to_string())
-                    .unwrap_or_default();
-                if name.trim().is_empty() {
-                    return Ok(false);
-                }
                 return self.confirm_rename_strategy(core, id, name, workspace_generation, cx);
             }
             // Confirmed by clicking a destination in the body, not by an OK button.
@@ -1133,12 +1098,7 @@ impl StrategiesView {
                     .as_ref()
                     .map(op_title)
                     .unwrap_or_else(|| t!("dialogs.operation").to_string());
-                let ok_label = view
-                    .read(cx)
-                    .op
-                    .as_ref()
-                    .map(op_ok_label)
-                    .unwrap_or_else(|| "OK".to_string());
+                let ok_label = view.read(cx).op.as_ref().and_then(op_ok_label);
                 let close_button = view
                     .read(cx)
                     .op
@@ -1516,7 +1476,6 @@ impl StrategiesView {
         ) {
             return Ok(());
         }
-        let name = name.trim().to_owned();
         let backend = self.backend.read(cx);
         let store = backend.session.store();
         let Some(data) = store.core(core) else {
@@ -1582,7 +1541,6 @@ impl StrategiesView {
         ) {
             return Ok(true);
         }
-        let name = name.trim().to_string();
         let old = {
             let store = self.backend.read(cx).session.store();
             let Some(cd) = store.core(core) else {

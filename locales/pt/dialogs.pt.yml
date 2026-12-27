@@ -19,7 +19,7 @@ dialogs.operation: "Operação"
 
 # --- Dialog fields and hints ---
 dialogs.name_ph: "nome"
-dialogs.name_required: "Digite um nome de estratégia"
+dialogs.name_required: "Digite um nome"
 dialogs.folder_prefix: "pasta: %{path}"
 dialogs.into_prefix: "em: %{path}"
 dialogs.delete_confirm: "Excluir %{what}? Esta ação não pode ser desfeita."

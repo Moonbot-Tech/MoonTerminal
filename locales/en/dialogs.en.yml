@@ -19,7 +19,7 @@ dialogs.operation: "Operation"
 
 # --- Dialog fields and hints ---
 dialogs.name_ph: "name"
-dialogs.name_required: "Enter a strategy name"
+dialogs.name_required: "Enter a name"
 dialogs.folder_prefix: "folder: %{path}"
 dialogs.into_prefix: "into: %{path}"
 dialogs.delete_confirm: "Delete %{what}? This cannot be undone."

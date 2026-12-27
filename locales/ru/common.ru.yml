@@ -51,8 +51,7 @@ common.core_pick.manage_groups: "Управление группами…"
 common.core_pick.save_title: "Новая группа ядер"
 common.core_pick.manage_title: "Группы ядер"
 # Refuses BOTH an empty name and a save blocked by the group ceiling: either way nothing was
-# created, and the dialog stays open. `dialogs.name_required` cannot be reused — it names a
-# strategy in all three languages.
+# created, and the dialog stays open.
 common.core_pick.group_name_required: "Введите название группы"
 common.core_pick.group_name_ph: "Название группы"
 # Two-step delete rather than a confirmation dialog: MoonUI paints one dialog at a time, so a

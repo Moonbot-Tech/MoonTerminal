@@ -19,7 +19,7 @@ dialogs.operation: "İşlem"
 
 # --- Dialog fields and hints ---
 dialogs.name_ph: "ad"
-dialogs.name_required: "Bir strateji adı girin"
+dialogs.name_required: "Bir ad girin"
 dialogs.folder_prefix: "klasör: %{path}"
 dialogs.into_prefix: "hedef: %{path}"
 dialogs.delete_confirm: "%{what} silinsin mi? Bu geri alınamaz."

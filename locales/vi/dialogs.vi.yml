@@ -19,7 +19,7 @@ dialogs.operation: "Thao tác"
 
 # --- Dialog fields and hints ---
 dialogs.name_ph: "tên"
-dialogs.name_required: "Nhập tên chiến lược"
+dialogs.name_required: "Nhập tên"
 dialogs.folder_prefix: "thư mục: %{path}"
 dialogs.into_prefix: "vào: %{path}"
 dialogs.delete_confirm: "Xóa %{what}? Không hoàn tác được."

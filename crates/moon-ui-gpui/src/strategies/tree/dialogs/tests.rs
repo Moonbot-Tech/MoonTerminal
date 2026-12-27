@@ -140,8 +140,8 @@ fn enter_and_ok_share_tree_dialog_confirmation() {
         .split_once("impl StrategiesView")
         .expect("tree dialog footer end must be found")
         .0;
-    assert!(footer.contains("this.confirm_op_dialog(window, cx)"));
-    assert!(footer.contains("dialogs.name_required"));
+    assert!(footer.contains("this.confirm_op_dialog_and_report(window, cx)"));
+    assert!(!footer.contains("this.confirm_op_dialog(window, cx)"));
     let report = source
         .split_once("fn confirm_op_dialog_and_report(")
         .expect("shared confirmation reporter must exist")
@@ -380,4 +380,14 @@ fn create_kind_list_hides_chart_wall_and_keeps_moonshot_first() {
             (20, "MoonHook".to_string()),
         ]
     );
+}
+
+#[test]
+fn move_picker_has_no_duplicate_confirmation_button() {
+    let picker = TreeOp::MoveToFolder {
+        core: 1,
+        sources: super::ops::MoveSources::Strategies(vec![2]),
+        workspace_generation: None,
+    };
+    assert_eq!(super::op_ok_label(&picker), None);
 }
