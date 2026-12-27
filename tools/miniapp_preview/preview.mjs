@@ -770,18 +770,44 @@ const axisOverlaps = (p, minTags = 2) => p.evaluate((minTags) => {
 // sheets keep their 10 % of the price, widened only as far as the admitted span needs; the Chart
 // tab's live "A" is that span around the last print, ×1.20, held until it moves 15 %.
 const LIVE_SHARE = 0.10;
-const liveScaleProblems = (p, ref, lines, off = []) => p.evaluate(({ ref, lines, off, share }) => {
+const liveScaleProblems = (p, ref, lines, off = []) => p.evaluate(async ({ ref, lines, off, share, base }) => {
+    const slots = await import(base + "/js/tabs/sheets/chart-slot.js");
+    const coin = await import(base + "/js/chart/coin-view.js");
     const wrap = (document.querySelector("#sheet:not([hidden]) .chart-wrap") || document.querySelector("#coin-view .chart-wrap"));
     const sheet = !!document.querySelector("#sheet:not([hidden]) .chart-wrap");
-    const drawn = wrap.querySelector("canvas").drawnBoxes || {};
+    const chart = sheet ? slots.sheetChart : coin.viewChart;
+    if (!chart || chart.canvas !== wrap.querySelector("canvas")) return ["missing active chart"];
+    // Read the displayed frame without asking the chart to repaint.
+    const drawn = chart.canvas.drawnBoxes;
     const lo = +wrap.getAttribute("data-lo");
     const hi = +wrap.getAttribute("data-hi");
+    if (!drawn || lo !== chart.view.lo || hi !== chart.view.hi) return ["stale chart frame"];
     const errors = [];
     if (!(hi > lo)) return [`no price window: ${lo}..${hi}`];
     const width = hi - lo;
     // The Chart tab's fit counts the fills in view as window data, the sheet's does not.
-    const prints = drawn.prints || null;
-    const fills = sheet ? null : drawn.fills || null;
+    const { from, to } = chart.view;
+    let low = Infinity, high = -Infinity;
+    for (const [time, price] of chart.opts.ticks()) {
+        if (time < from || time > to) continue;
+        low = Math.min(low, price);
+        high = Math.max(high, price);
+    }
+    for (const bars of [chart.visibleCandles(), chart.shownHistory().bars]) {
+        for (const bar of bars) {
+            low = Math.min(low, bar[3]);
+            high = Math.max(high, bar[2]);
+        }
+    }
+    const prints = Number.isFinite(low) ? { lo: low, hi: high } : null;
+    low = Infinity;
+    high = -Infinity;
+    if (!sheet) for (const mark of chart.marks) {
+        if (mark.t < from || mark.t > to) continue;
+        low = Math.min(low, mark.price);
+        high = Math.max(high, mark.price);
+    }
+    const fills = Number.isFinite(low) ? { lo: low, hi: high } : null;
     const data = prints && fills ? { lo: Math.min(prints.lo, fills.lo), hi: Math.max(prints.hi, fills.hi) } : prints || fills;
     let band = data;
     if (lines.length) {
@@ -827,7 +853,7 @@ const liveScaleProblems = (p, ref, lines, off = []) => p.evaluate(({ ref, lines,
     if (width > need * 1.2) errors.push(`window ${width} is wider than the ${need} it needs`);
     if (ref < lo || ref > hi) errors.push(`the price ${ref} is outside ${lo}..${hi}`);
     return errors;
-}, { ref, lines, off, share: LIVE_SHARE }).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
+}, { ref, lines, off, share: LIVE_SHARE, base: ASSET_BASE }).then((errors) => { if (errors.length) throw new Error(errors.join(", ")); });
 // A far take profit, 30 % above the price: past the order-line cap once prints are in view, so
 // it is drawn off the plot as an edge mark; before the first print it is all there is to fit.
 const FAR_TAKE = 3.15;
@@ -1968,9 +1994,10 @@ const TRADE_SCREENS = [
         await settle(p);
         const read = () => p.evaluate(() => {
             const wrap = document.querySelector("#coin-view .chart-wrap");
-            const times = (document.querySelector("#coin-view canvas").drawnBoxes || {}).times || [];
+            const { times, gridXs, gridYs } = document.querySelector("#coin-view canvas").drawnBoxes;
+            const grid = values => values.map(x => x.toFixed(2)).join(",");
             return {
-                grid: wrap.getAttribute("data-grid"), ys: wrap.getAttribute("data-grid-y"), xs: wrap.getAttribute("data-grid-x"),
+                grid: wrap.getAttribute("data-grid"), ys: grid(gridYs), xs: grid(gridXs),
                 follow: wrap.getAttribute("data-follow"), times: times.map((b) => +b.x.toFixed(2)).join(","),
                 scheme: document.documentElement.getAttribute("data-scheme") || "auto",
             };
