@@ -299,84 +299,22 @@ impl TailHide {
     }
 }
 
-/// Root gaps and in-section gaps the row actually draws.
-///
-/// `root` uses the row's own gap, which a starved row may tighten. `inner` is the gap inside a
-/// [`design::chrome_section`] and the caption gap in front of a strip; its pixel size is
-/// [`RowBudget::inner_gap`], not this count. When `hide` is [`TailHide::none`] and no size
-/// section has been removed, `root + inner` equals `21 - shape.dropped_gaps()`.
-///
-/// Args:
-///     shape: Which controls Lite draws before tail omission.
-///     hide: Whole controls omitted from the tail.
-///     size_n: Size cells Lite draws before omission.
-///     sell_n: Sell cells Lite draws before omission.
-///
-/// Returns:
-///     `(root_gaps, inner_gaps)`.
-pub(super) fn gap_counts(
-    shape: RowShape,
-    hide: TailHide,
-    size_n: usize,
-    sell_n: usize,
-) -> (f32, f32) {
-    let mut root = 16.0;
-    let mut inner = 5.0;
-    let own = shape.own_trade && !hide.own;
-    let lev = shape.leverage && !hide.lev;
-    let tp = shape.take_profit && !hide.tp;
-    let sells = shape.sells && hide.sell_drop < sell_n;
-    let live = shape.live && !hide.live;
-    if !own {
-        root -= 1.0;
-    }
-    if !lev {
-        root -= 2.0;
-        inner -= 1.0;
-    } else if hide.max {
-        inner -= 1.0;
-    }
-    match (tp, sells) {
-        (false, false) => {
-            root -= 2.0;
-            inner -= 1.0;
-        }
-        (true, true) => {}
-        _ => inner -= 1.0,
-    }
-    if !live {
-        root -= 2.0;
-    }
-    let pair = |drawn: usize, root: &mut f32, inner: &mut f32| match drawn {
-        0 => {
-            *root -= 2.0;
-            *inner -= 1.0;
-        }
-        1 => *inner -= 1.0,
-        _ => {}
-    };
-    pair(
+/// One divider per visible section, and one internal gap per pair. Each section
+/// and its rule add two root gaps around the spacer. Own and size have no rule.
+pub(super) fn gap_counts(shape: RowShape, hide: TailHide, size: bool) -> (f32, f32, f32) {
+    let sections: [usize; 7] = [
+        usize::from(shape.leverage) + usize::from(shape.leverage && !hide.max),
+        usize::from(!hide.sl) + usize::from(!hide.sl_toggle),
+        usize::from(shape.take_profit) + usize::from(shape.sells),
+        usize::from(shape.live),
         shape.drawn([Launcher::ProfitMonitor, Launcher::Screener]),
-        &mut root,
-        &mut inner,
-    );
-    pair(
         shape.drawn([Launcher::Strategies, Launcher::Analytics]),
-        &mut root,
-        &mut inner,
-    );
-    if size_n > 0 && hide.size_drop >= size_n {
-        root -= 1.0;
-    }
-    match (hide.sl, hide.sl_toggle) {
-        (true, true) => {
-            root -= 2.0;
-            inner -= 1.0;
-        }
-        (true, false) | (false, true) => inner -= 1.0,
-        (false, false) => {}
-    }
-    (root, inner)
+        usize::from(shape.shows(Launcher::Settings)),
+    ];
+    let rules = sections.iter().filter(|&&n| n > 0).count();
+    let root = 2 * rules + usize::from(shape.own_trade) + usize::from(size);
+    let inner = sections.iter().filter(|&&n| n == 2).count();
+    (rules as f32, root as f32, inner as f32)
 }
 
 /// Gap and tail-omission inputs of one [`row_fit`] call.
@@ -407,10 +345,8 @@ pub(super) struct RowResolve {
     pub(super) inner_gap: f32,
     /// Tail controls this plan omits.
     pub(super) hide: TailHide,
-    /// Lite's shape, before tail omission.
+    /// Trading controls still drawn after tail omission.
     pub(super) shape: RowShape,
-    /// Sell cells Lite draws before omission.
-    pub(super) sell_n: usize,
 }
 
 impl RowResolve {
@@ -419,7 +355,7 @@ impl RowResolve {
     /// Returns:
     ///     `true` when Lite shows it and the tail pass kept it.
     pub(super) fn draws_own(&self) -> bool {
-        self.shape.own_trade && !self.hide.own
+        self.shape.own_trade
     }
 
     /// Whether the size section is drawn.
@@ -438,7 +374,7 @@ impl RowResolve {
     /// Returns:
     ///     `true` when Lite shows leverage and the tail pass kept the button.
     pub(super) fn draws_lev(&self) -> bool {
-        self.shape.leverage && !self.hide.lev
+        self.shape.leverage
     }
 
     /// Whether the MAX readout is drawn.
@@ -478,7 +414,7 @@ impl RowResolve {
     /// Returns:
     ///     `true` when Lite shows it and the tail pass kept it.
     pub(super) fn draws_tp(&self) -> bool {
-        self.shape.take_profit && !self.hide.tp
+        self.shape.take_profit
     }
 
     /// Whether any sell cell is drawn.
@@ -486,7 +422,7 @@ impl RowResolve {
     /// Returns:
     ///     `true` when Lite shows the strip and at least one cell remains.
     pub(super) fn draws_sells(&self) -> bool {
-        self.shape.sells && self.hide.sell_drop < self.sell_n
+        self.shape.sells
     }
 
     /// Whether the exit section (and its rule) is drawn.
@@ -502,7 +438,7 @@ impl RowResolve {
     /// Returns:
     ///     `true` when Lite shows it and the tail pass kept it.
     pub(super) fn draws_live(&self) -> bool {
-        self.shape.live && !self.hide.live
+        self.shape.live
     }
 }
 
@@ -570,12 +506,8 @@ pub(super) fn row_fit(
     let root_px = design::ui_value(cx, budget.rule_gap);
     let inner_px = design::ui_value(cx, budget.inner_gap);
     let fw = |v: f32| design::font_w(cx, v);
-    let lev_drawn = shape.leverage && !hide.lev;
-    let max_drawn = lev_drawn && !hide.max;
-    let tp_drawn = shape.take_profit && !hide.tp;
-    let live_drawn = shape.live && !hide.live;
-    let own_drawn = shape.own_trade && !hide.own;
-    let sells_drawn = shape.sells && hide.sell_drop < budget.sell_n;
+    let shape = shape.after(hide, budget.sell_n);
+    let max_drawn = shape.leverage && !hide.max;
     let size_section = !(budget.size_n > 0 && hide.size_drop >= budget.size_n);
     // Everything the row cannot shed, with the settings button at its icon-only width. The SL
     // toggle is the one entry the row does not render from a width — the widget sizes itself, so
@@ -587,16 +519,12 @@ pub(super) fn row_fit(
     let hidden_launchers = shape.launchers.iter().filter(|&&v| !v).count() as f32;
     let controls = size.total_width()
         + sell.total_width()
-        + when(lev_drawn, fw(LEV_W))
+        + when(shape.leverage, fw(LEV_W))
         + when(!hide.sl, fw(SL_W))
-        + when(tp_drawn, fw(TP_W))
+        + when(shape.take_profit, fw(TP_W))
         + when(!hide.sl_toggle, sl_toggle_width(cx))
-        // Budgeted unconditionally even though it is drawn only for an addressed core: a budget
-        // that shrank with the switch would let the row fit at a width it cannot hold the moment a
-        // chart is addressed, and re-widen only after the clipping had already happened. Only Lite
-        // hiding it outright, or the tail pass omitting it, takes it out.
-        + when(own_drawn, own_trade_toggle_width(cx))
-        + when(live_drawn, live_button_width(cx))
+        + when(shape.own_trade, own_trade_toggle_width(cx))
+        + when(shape.live, live_button_width(cx))
         + design::glyph_btn_w(cx) * 5.0
         - design::glyph_btn_w(cx) * hidden_launchers
         // The exchange max-order VALUE is permanent on a row that fits — outcome 4 asks for a
@@ -607,31 +535,7 @@ pub(super) fn row_fit(
             max_drawn,
             design::ui_text_width_zoomed(cx, max_order_value, design::BODY_TEXT, 400.0, true),
         );
-    // Seven 1px rules — the hairline is deliberately NOT font-scaled (see `design::vline`). Pinned
-    // against the row itself by `toolbar_row_budget_counts_every_rule_it_draws` in
-    // `tests/theme_contract/shell.rs`: adding a section here without updating this count is invisible
-    // until the trailing cluster clips off the edge of some narrow window.
-    let rules = 7.0;
-    // Lite takes a hidden section's rule out with it; see `RowShape::dropped_rules`. The tail
-    // pass drops the risk rule only once both stop-loss pieces are gone.
-    let mut rules = rules - shape.dropped_rules();
-    if hide.sl && hide.sl_toggle {
-        rules -= 1.0;
-    }
-    // Row gaps: 16 between the 17 root children (the leading per-core switch and both sides of the
-    // zero-width spacer included) plus 5 inside sections — one in Leverage, one in Risk, one in
-    // Exit, one between Profit Monitor and Screener, and one between Analytics and Strategies.
-    // Settings is a one-child section and adds none.
-    // Count them ALL: an undercount moves every threshold, so a label stays visible after the row's
-    // fixed part has already outgrown the window — and the spacer cannot shrink past zero.
-    //
-    // LEVERAGE earned its in-section gap when the permanent max-order value joined the metric
-    // button there. That gap is counted HERE rather than on the ladder because the value never
-    // sheds; the max-order CAPTION does shed, and its own preceding gap travels inside its ladder
-    // width (see `caption_w`), so counting it again here would double it.
-    // Root gaps use `budget.rule_gap`, in-section gaps `budget.inner_gap`. With both at the full
-    // gap and nothing omitted the two sums equal `21 - dropped_gaps`.
-    let (root_gaps, inner_gaps) = gap_counts(shape, hide, budget.size_n, budget.sell_n);
+    let (rules, root_gaps, inner_gaps) = gap_counts(shape, hide, size_section);
     let gaps = root_px * root_gaps + inner_px * inner_gaps;
     let base = design::ui_value(cx, design::HEADER_PAD_X) * 2.0 + controls + rules + gaps;
     // A caption costs its own width plus the gap separating it from its strip. That gap is the
@@ -674,7 +578,7 @@ pub(super) fn row_fit(
                 shape.shows(Launcher::Analytics),
                 analytics_width - design::glyph_btn_w(cx),
             ),
-            sell: when(sells_drawn, caption_w(SELL_CAPTION)),
+            sell: when(shape.sells, caption_w(SELL_CAPTION)),
             // Measured from the REAL rendered strings, not a constant: the digit count of a max
             // order differs by orders of magnitude between coins, and the caption is localized.
             max_order_caption: when(max_drawn, caption_w(max_order_caption)),
@@ -697,20 +601,22 @@ pub(super) fn row_fit(
     // two root gaps beside it, and has one in-section gap less than it had launchers. Count exactly:
     // less leaves the gaps tighter than they need to be, more runs the overflow button past the edge.
     let launcher_w = design::glyph_btn_w(cx) + inner_px;
+    let section = root_px * 2.0 + 1.0 - inner_px;
     let launchers = launcher_fold_among(
         chrome_width,
         LauncherFoldWidths {
             icon_only: base,
             launcher: launcher_w,
-            overflow: launcher_w,
-            section: root_px * 2.0 + 1.0 - inner_px,
+            // Without Settings the overflow button creates its own section.
+            overflow: launcher_w + when(!shape.shows(Launcher::Settings), section),
+            section,
         },
         shape.launchers,
     );
     RowFit {
         launchers,
         size_caption,
-        sell_caption: (ladder.sell && sells_drawn).then(|| SharedString::from(SELL_CAPTION)),
+        sell_caption: (ladder.sell && shape.sells).then(|| SharedString::from(SELL_CAPTION)),
         screener_width: ladder.screener.then_some(screener_width),
         analytics_width: ladder.analytics.then_some(analytics_width),
         strategies_width: ladder.strategies.then_some(strategies_width),
@@ -782,8 +688,7 @@ pub(super) fn resolve_row(
         rule_gap,
         inner_gap,
         hide,
-        shape,
-        sell_n,
+        shape: shape.after(hide, sell_n),
     };
     let measure = |size: &strips::FittedCells,
                    sell: &strips::FittedCells,

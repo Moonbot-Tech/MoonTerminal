@@ -151,7 +151,8 @@ pub fn toolbar(
     let phase_us = crate::diag::timer();
     // Lite draws the first N buttons of each strip; Full draws all six. The cells carry the count,
     // so the strip and the budget below draw and measure the same buttons.
-    let shape = RowShape::of(lite);
+    let mut shape = RowShape::of(lite);
+    shape.own_trade &= display_core.is_some();
     // Two whole-block notices, in priority order. The strips going non-interactive comes first: it
     // explains why nothing on this row can be clicked (goal A2 FIX-3). A core-config rejection is
     // next — the numbers on the row are local config with nothing to be stale about, but the gear
