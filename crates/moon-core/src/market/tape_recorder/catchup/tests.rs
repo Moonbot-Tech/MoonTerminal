@@ -43,15 +43,7 @@ fn known_binance_futures_plan_snapshot() {
         format!("{snapshot:?}"),
         "[(206, \"Rest(BinanceUsdMAggTrades)\", [(-86460000, -86400000)], 86340000, -86400000)]"
     );
-    assert_eq!(
-        (
-            plan.complete,
-            plan.no_route,
-            plan.out_of_reach,
-            plan.too_fresh
-        ),
-        (0, 0, 0, 0)
-    );
+    assert_eq!((plan.complete, plan.no_route, plan.out_of_reach), (0, 0, 0));
     assert!(
         plan.complete_ids.is_empty()
             && plan.permanent_ids.is_empty()
@@ -575,16 +567,16 @@ fn short_retained_tail_is_backfilled_and_fresh_tail_waits() {
     );
     assert!(executor::needs_archive(&batch.jobs[0], NOW));
     let deadline = row.close_ms + 60_000 + crate::market::tape_recorder::plan::GIVE_UP_MS;
-    assert_eq!(
+    assert!(
         plan(
             std::slice::from_ref(&row),
-            |_| held.clone(),
+            |_| panic!("the recorder still owns this tail"),
             &HashMap::new(),
             deadline - 1,
             &shape
         )
-        .too_fresh,
-        1
+        .jobs
+        .is_empty()
     );
     assert_eq!(
         plan(&[row], |_| held.clone(), &HashMap::new(), deadline, &shape)
@@ -1149,7 +1141,7 @@ fn live_tail_waits_without_a_permanent_refusal() {
     let row = trade(1, Brand::Bybit, MarketKind::Futures, 120_999);
     let planned = plan(
         std::slice::from_ref(&row),
-        |_| Coverage::none(),
+        |_| panic!("fresh rows need no disk read"),
         &HashMap::new(),
         NOW,
         &super::Shape {
@@ -1158,7 +1150,7 @@ fn live_tail_waits_without_a_permanent_refusal() {
             tail_ms: 1000,
         },
     );
-    assert_eq!(planned.too_fresh, 1);
+    assert!(planned.permanent_ids.is_empty());
     assert_eq!(planned.no_route + planned.out_of_reach, 0);
     assert!(planned.jobs.is_empty());
     assert_eq!(

@@ -4,8 +4,6 @@ mod executor;
 mod state;
 
 #[cfg(test)]
-use std::borrow::Borrow;
-#[cfg(test)]
 use std::collections::HashMap;
 
 use super::Cmd;
@@ -214,22 +212,9 @@ pub(super) fn plan_with(
     archives: bool,
 ) -> CatchupPlan {
     let borrowed: Vec<_> = trades.iter().collect();
-    plan_refs(&borrowed, held, latched, now_ms, shape, archives)
-}
-
-/// Capture the host's retention and filtering choices for a pure planning pass.
-#[cfg(test)]
-fn plan_refs<H: Borrow<Coverage>>(
-    trades: &[&CatchupTrade],
-    held: impl Fn(&CatchupTrade) -> H,
-    latched: &HashMap<TradeId, Latch>,
-    now_ms: i64,
-    shape: &Shape,
-    archives: bool,
-) -> CatchupPlan {
     tape::catchup::plan_refs(
-        trades,
-        held,
+        &borrowed,
+        |trade| Some(held(trade)),
         latched,
         shape,
         PlanningWindow {

@@ -164,10 +164,9 @@ fn prune_hands_over_the_rows_it_drops() {
     assert!(state.known_trade(&queued.id).is_some());
 }
 
-/// Borrowed preparation must match the former owned ready slice, and a fresh latch must expire
-/// exactly when its tail becomes fetchable rather than suppressing or repeating later work.
+/// Only the settled rows have a coverage answer. The live row joins at its deadline.
 #[test]
-fn borrowed_prepare_matches_owned_plan_and_fresh_latch_expires() {
+fn borrowed_prepare_waits_for_recording_before_reading_coverage() {
     let _lock = SWITCH_LOCK.lock().unwrap();
     let _restore = Restore::new();
     let shape = catchup::Shape {
@@ -184,6 +183,7 @@ fn borrowed_prepare_matches_owned_plan_and_fresh_latch_expires() {
     complete.id.rec_id += 1;
     let rows = vec![fresh.clone(), ready.clone(), complete.clone()];
     let held = |trade: &CatchupTrade| {
+        assert_ne!(trade.id, fresh.id);
         if trade.id == complete.id {
             catchup::needed(trade, &shape)
         } else {
@@ -201,15 +201,11 @@ fn borrowed_prepare_matches_owned_plan_and_fresh_latch_expires() {
     assert_eq!(job.expires_at_ms, i64::MAX);
     assert_eq!(format!("{:?}", job.source), "Archive(BybitTradingDaily)");
     assert_eq!(actual.complete_ids, vec![complete.id]);
-    assert_eq!(
-        actual.too_fresh_ids,
-        vec![(fresh.id, fresh.close_ms + 60_000 + 120_000)]
-    );
+    assert!(state.pending.contains_key(&fresh.id));
 
     let mut fresh_only = fixture_state();
     fresh_only.submit(vec![fresh.clone()]);
-    let first = fresh_only.prepare(|_| Coverage::none(), NOW, &shape, true);
-    let retry_at = first.too_fresh_ids[0].1;
+    let retry_at = fresh.close_ms + 60_000 + 120_000;
     fresh_only.prepare(
         |_| panic!("fresh row reread before its fetch deadline"),
         retry_at - 1,
@@ -223,4 +219,37 @@ fn borrowed_prepare_matches_owned_plan_and_fresh_latch_expires() {
             .len(),
         1
     );
+}
+
+/// A timeout cannot justify a second download or a permanent refusal.
+#[test]
+fn unavailable_coverage_stays_pending_until_the_store_answers() {
+    let _lock = SWITCH_LOCK.lock().unwrap();
+    let _restore = Restore::new();
+    let shape = catchup::Shape {
+        margin_ms: 0,
+        long_ms: DAY,
+        tail_ms: 0,
+    };
+    let known = row();
+    let mut offline = row();
+    offline.id.rec_id += 1;
+    offline.market = "OTHER".into();
+    offline.venue = None;
+    let mut state = fixture_state();
+    state.submit(vec![known.clone(), offline.clone()]);
+    let waiting = state.prepare_with(|_| None::<Coverage>, NOW, &shape, true);
+    assert!(waiting.jobs.is_empty() && waiting.permanent_ids.is_empty());
+    assert_eq!(state.pending.len(), 2);
+    let next = state.prepare_with(
+        |trade| (trade.id == known.id).then(|| catchup::needed(trade, &shape)),
+        NOW,
+        &shape,
+        true,
+    );
+    assert_eq!(next.complete_ids, [known.id]);
+    assert!(next.jobs.is_empty() && next.permanent_ids.is_empty());
+    assert!(state.pending.contains_key(&offline.id));
+    let empty = state.prepare(|_| Coverage::none(), NOW, &shape, true);
+    assert_eq!(empty.permanent_ids, [offline.id]);
 }

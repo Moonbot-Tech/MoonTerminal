@@ -164,29 +164,6 @@ impl RecorderCatchup {
         }
     }
 
-    /// Plan against the captured address policy and the current retention horizon.
-    fn plan_refs<H: std::borrow::Borrow<Coverage>>(
-        &self,
-        trades: &[&CatchupTrade],
-        held: impl Fn(&CatchupTrade) -> H,
-        now_ms: i64,
-        shape: &Shape,
-        archives: bool,
-    ) -> CatchupPlan {
-        super::plan_refs(
-            trades,
-            held,
-            &self.latched,
-            shape,
-            PlanningWindow {
-                now_ms,
-                edge: control::edge_ms(&self.host.window, now_ms),
-                archives,
-            },
-            |trade| self.host.control.skipped(trade),
-        )
-    }
-
     /// Whether `id` is among the trades the catch-up and the retention know of.
     #[cfg(any(test, feature = "test-support"))]
     pub fn knows(&self, id: TradeId) -> bool {
@@ -735,25 +712,14 @@ impl RecorderCatchup {
         shape: &Shape,
         archives: bool,
     ) -> CatchupPlan {
-        self.prepare_with(held, now_ms, shape, archives)
+        self.prepare_with(|trade| Some(held(trade)), now_ms, shape, archives)
     }
 
-    /// Plan with reference-counted coverage shared by every trade of one market.
-    pub(super) fn prepare_shared(
-        &mut self,
-        held: impl Fn(&CatchupTrade) -> std::rc::Rc<Coverage>,
-        now_ms: i64,
-        shape: &Shape,
-        archives: bool,
-    ) -> CatchupPlan {
-        self.prepare_with(held, now_ms, shape, archives)
-    }
-
-    /// Apply one plan and its freshness/completion settlements without cloning pending rows.
+    /// Apply one plan without cloning pending rows.
     /// `archives` comes from the caller's switch snapshot, so one tick never mixes generations.
     fn prepare_with<H: std::borrow::Borrow<Coverage>>(
         &mut self,
-        held: impl Fn(&CatchupTrade) -> H,
+        held: impl Fn(&CatchupTrade) -> Option<H>,
         now_ms: i64,
         shape: &Shape,
         archives: bool,
@@ -765,14 +731,18 @@ impl RecorderCatchup {
             .iter()
             .filter_map(|(id, entry)| queued(&self.known, id, entry))
             .collect();
-        let batch = if archives {
-            self.plan_refs(&ready, held, now_ms, shape, true)
-        } else {
-            self.plan_refs(&ready, held, now_ms, shape, false)
-        };
-        for &(id, retry_at) in &batch.too_fresh_ids {
-            self.latched.insert(id, Latch::Fresh(retry_at));
-        }
+        let batch = super::plan_refs(
+            &ready,
+            held,
+            &self.latched,
+            shape,
+            PlanningWindow {
+                now_ms,
+                edge: control::edge_ms(&self.host.window, now_ms),
+                archives,
+            },
+            |trade| self.host.control.skipped(trade),
+        );
         for &id in &batch.permanent_ids {
             self.latched.insert(id, Latch::Permanent);
             self.pending.remove(&id);
@@ -965,7 +935,7 @@ impl RecorderCatchup {
         cache: &TradeCache,
         now_ms: i64,
         shape: &Shape,
-    ) -> Vec<(String, String, std::rc::Rc<Coverage>)> {
+    ) -> Vec<(String, String, Coverage)> {
         let edge = control::edge_ms(&self.host.window, now_ms);
         let mut bounds = HashMap::<(&str, &str), (i64, i64)>::new();
         for (id, entry) in &self.pending {
@@ -974,10 +944,7 @@ impl RecorderCatchup {
             };
             if self.host.control.skipped(trade)
                 || trade.close_ms < edge
-                || self.latched.get(id).is_some_and(|latch| match latch {
-                    Latch::Permanent => true,
-                    Latch::RetryAfter(at) | Latch::Fresh(at) => now_ms < *at,
-                })
+                || super::waits(trade, self.latched.get(id), shape, now_ms)
             {
                 continue;
             }
@@ -996,15 +963,14 @@ impl RecorderCatchup {
         bounds.sort_by_key(|(key, _)| *key);
         bounds
             .into_iter()
-            .map(|((exchange, market), (from, to))| {
-                let held = cache
-                    .held_spans(exchange, market, from, to)
-                    .unwrap_or_default();
-                (
+            // One timeout is enough for a pass. Missing answers stay pending.
+            .map_while(|((exchange, market), (from, to))| {
+                let held = cache.held_spans(exchange, market, from, to)?;
+                Some((
                     exchange.to_owned(),
                     market.to_owned(),
-                    std::rc::Rc::new(Coverage::from_spans(held)),
-                )
+                    Coverage::from_spans(held),
+                ))
             })
             .collect()
     }
@@ -1021,15 +987,15 @@ impl RecorderCatchup {
             return;
         }
         let coverage = self.market_coverages(cache, now_ms, shape);
-        let batch = self.prepare_shared(
+        let batch = self.prepare_with(
             |trade| {
                 let key = (trade.exchange.as_str(), trade.market.as_str());
                 coverage
                     .binary_search_by(|(exchange, market, _)| {
                         (exchange.as_str(), market.as_str()).cmp(&key)
                     })
-                    .map(|index| coverage[index].2.clone())
-                    .unwrap_or_else(|_| std::rc::Rc::new(Coverage::none()))
+                    .ok()
+                    .map(|index| &coverage[index].2)
             },
             now_ms,
             shape,
@@ -1046,7 +1012,6 @@ impl RecorderCatchup {
             status.no_route = status.no_route.saturating_add(batch.no_route);
             status.out_of_reach = status.out_of_reach.saturating_add(batch.out_of_reach);
         }
-        self.publish_pending();
         let hour = now_ms.div_euclid(HOUR_MS);
         if self.hour != Some(hour) {
             self.hour = Some(hour);
