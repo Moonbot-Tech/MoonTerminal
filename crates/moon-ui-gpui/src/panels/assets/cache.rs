@@ -249,7 +249,9 @@ impl AssetsView {
         // multi-core scope reach the gate's 4 Hz cap (`assets_rebuild` in the render diagnostics) —
         // so it costs one pass per rebuild and nothing per repaint. With no active sort this is a no-op and `collect`'s
         // descending-value order stands.
-        let mut entries = self.collect(b);
+        // Losing the last selected core above can turn a Classic filter back into "all".
+        let current = self.query_cores(b);
+        let mut entries = self.collect(b, &current);
         let markets = b.session.market_source();
         self.has_unresolved_market = entries.iter().any(|entry| {
             !entry.market_exists
@@ -260,7 +262,7 @@ impl AssetsView {
         });
         self.sort_entries(&mut entries);
         self.cached_entries = Rc::new(entries);
-        self.cached_aggs = Rc::new(self.per_core(b));
+        self.cached_aggs = Rc::new(Self::per_core(b, current));
         // The roster's measured width is a property of these aggregates, so it dies with them.
         // Clearing rather than recomputing: measuring needs an `App` this method does not have,
         // and the first `render` that actually shows the wallets section refills it.

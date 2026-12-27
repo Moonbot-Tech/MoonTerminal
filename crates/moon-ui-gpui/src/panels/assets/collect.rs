@@ -283,12 +283,12 @@ impl AssetsView {
     /// `min_value_usd` retains spot holdings at or above the threshold and open positions at or
     /// above their minimum lot; a non-positive threshold shows every spot row and every position.
     /// Per-market rows are filtered while borrowed so hidden dust needs no owned strings.
-    pub(super) fn collect(&self, b: &Backend) -> Vec<AssetEntry> {
+    pub(super) fn collect(&self, b: &Backend, cores: &[(CoreId, String)]) -> Vec<AssetEntry> {
         let store = b.session.store();
         // The top-bar dust threshold; a non-positive value shows every row.
         let thr = self.min_value_usd;
         let mut out = Vec::new();
-        for (id, name) in self.query_cores(b) {
+        for &(id, ref name) in cores {
             let Some(cd) = store.core(id) else { continue };
             // `channels.assets` logs the core's raw balance-position rows, distinguishing a row
             // hidden by filtering from one absent at the source.
@@ -437,10 +437,10 @@ impl AssetsView {
     /// Per-core free/total USD balances and the store-owned trust state for each figure.
     /// Missing store entries are represented as `Awaiting` so every scoped core remains visible.
     /// A single first-id mode index avoids scanning the configured fleet for every scoped core.
-    pub(super) fn per_core(&self, b: &Backend) -> Vec<CoreAgg> {
+    pub(super) fn per_core(b: &Backend, cores: Vec<(CoreId, String)>) -> Vec<CoreAgg> {
         let store = b.session.store();
         let modes = TotalModeIndex::new(&b.config.servers);
-        self.query_cores(b)
+        cores
             .into_iter()
             .map(|(id, name)| {
                 let merge = b.session.account_merge_key(id);

@@ -149,14 +149,17 @@ fn global_assets_selection_reaches_query_consumers() {
     assert!(query.contains(
         "letSome(scope)=self.effective_scope(b)else{returnglobal_query_cores(all,&self.sel_cores);};"
     ));
-    let collect = strip_rust_comments(include_str!("collect.rs"));
-    for method in ["fn collect(", "fn per_core("] {
-        assert!(function_source(&collect, method).contains("self.query_cores(b)"));
-    }
     let cache = strip_rust_comments(include_str!("cache.rs"));
     let rebuild = function_source(&cache, "fn rebuild_cache(");
-    assert!(rebuild.contains("let query_cores = self.query_cores(b)"));
-    assert!(rebuild.contains("self.cached_cores = query_cores"));
+    assert!(rebuild.contains("self.request_missing_transfers(b)"));
+    let (_, after) = rebuild
+        .split_once("reconcile_retained_assets_state(")
+        .unwrap();
+    let (_, rows) = after
+        .split_once("let current = self.query_cores(b)")
+        .unwrap();
+    assert!(rows.contains("self.collect(b, &current)"));
+    assert!(rows.contains("Self::per_core(b, current)"));
     assert!(
         function_source(&cache, "fn request_missing_transfers(").contains("&self.cached_cores")
     );
