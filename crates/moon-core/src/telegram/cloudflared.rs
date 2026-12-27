@@ -55,8 +55,8 @@ pub enum CloudflaredUnavailable {
     Protocol,
     /// Asset URL was outside the official Cloudflare GitHub download namespace.
     InvalidUrl,
-    /// macOS tarball did not contain a `cloudflared` regular file.
-    ArchiveLayout,
+    /// Download verification, extraction, or local installation failed.
+    Install(String),
 }
 
 /// Official Cloudflare asset chosen for this target, with a required digest.
@@ -193,38 +193,36 @@ pub fn download_verified_cloudflared(
     if dest.is_file() {
         return Ok(dest);
     }
-    if asset.gzip_tar {
-        let archive = paths::cloudflared_staging_dir().join(asset.name);
-        client
-            .stage_verified_asset(
-                &asset.download_url,
-                &archive,
-                asset.size,
-                &asset.sha256,
-                USER_AGENT,
-                MAX_CLOUDFLARED_BYTES,
-            )
-            .map_err(|_| CloudflaredUnavailable::Transport)?;
-        extract_cloudflared_from_tgz(&archive, &dest).map_err(|error| {
-            let _ = error;
-            CloudflaredUnavailable::ArchiveLayout
-        })?;
-        let _ = fs::remove_file(&archive);
-        set_executable_or_unpromote(&dest)?;
-        return Ok(dest);
-    }
+    let download = if asset.gzip_tar {
+        paths::cloudflared_staging_dir().join(asset.name)
+    } else {
+        dest.clone()
+    };
     client
         .stage_verified_asset(
             &asset.download_url,
-            &dest,
+            &download,
             asset.size,
             &asset.sha256,
             USER_AGENT,
             MAX_CLOUDFLARED_BYTES,
         )
-        .map_err(|_| CloudflaredUnavailable::Transport)?;
+        .map_err(install_error)?;
+    if asset.gzip_tar {
+        extract_cloudflared_from_tgz(&download, &dest).map_err(install_error)?;
+        let _ = fs::remove_file(&download);
+    }
     set_executable_or_unpromote(&dest)?;
     Ok(dest)
+}
+
+/// Ignore unique staging paths when the underlying I/O failure is unchanged.
+fn install_error(error: anyhow::Error) -> CloudflaredUnavailable {
+    let detail = match error.downcast_ref::<io::Error>() {
+        Some(cause) => cause.to_string(),
+        None => error.to_string(),
+    };
+    CloudflaredUnavailable::Install(detail)
 }
 
 /// Resolve and, if absent, download the verified `cloudflared` for this target.
@@ -476,10 +474,11 @@ fn set_executable(path: &Path) -> Result<(), CloudflaredUnavailable> {
     {
         use std::os::unix::fs::PermissionsExt;
         let mut permissions = fs::metadata(path)
-            .map_err(|_| CloudflaredUnavailable::Transport)?
+            .map_err(|error| CloudflaredUnavailable::Install(error.to_string()))?
             .permissions();
         permissions.set_mode(0o755);
-        fs::set_permissions(path, permissions).map_err(|_| CloudflaredUnavailable::Transport)?;
+        fs::set_permissions(path, permissions)
+            .map_err(|error| CloudflaredUnavailable::Install(error.to_string()))?;
     }
     let _ = path;
     Ok(())

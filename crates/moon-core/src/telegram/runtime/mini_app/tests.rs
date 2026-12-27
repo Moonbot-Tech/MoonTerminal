@@ -109,3 +109,41 @@ fn mini_app_identical_poll_burst_scale() {
         started.elapsed().as_secs_f64() * 1000.0
     );
 }
+
+#[test]
+fn repeated_start_failures_reach_the_owner_until_it_recovers() {
+    use super::super::{Work, WorkSender};
+    use super::{MiniAppFailReason, MiniAppStatus, publish_status};
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let tx = WorkSender {
+        tx,
+        waker: Default::default(),
+    };
+    let mut last = MiniAppStatus::Stopped;
+    let failed = MiniAppStatus::Failed {
+        reason: MiniAppFailReason::Tunnel,
+    };
+    for result in [
+        failed.clone(),
+        failed,
+        MiniAppStatus::Listening { port: 42 },
+    ] {
+        publish_status(&tx, &mut last, &MiniAppStatus::Starting);
+        publish_status(&tx, &mut last, &result);
+        assert_eq!(last, MiniAppStatus::Starting, "full queue");
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Work::MiniStatus(MiniAppStatus::Starting))
+        ));
+        publish_status(&tx, &mut last, &result);
+        assert!(matches!(rx.try_recv(), Ok(Work::MiniStatus(status)) if status == result));
+    }
+    assert_eq!(
+        super::mini_app_retry_wait(12, super::DOWNLOAD_RETRY_CAP).as_secs(),
+        600
+    );
+    assert_eq!(
+        super::mini_app_retry_wait(12, super::MINI_APP_RETRY_CAP).as_secs(),
+        32
+    );
+}
