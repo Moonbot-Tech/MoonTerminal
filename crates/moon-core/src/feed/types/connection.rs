@@ -1,7 +1,7 @@
 //! Connection, market freshness and identity status types.
 
 /// Connection status for a core.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ConnStatus {
     Connecting,
     /// Intermediate connection or initialization stage, carrying badge text.

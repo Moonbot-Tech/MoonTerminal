@@ -1063,7 +1063,7 @@ fn settings_sig(b: &Backend) -> u64 {
     statuses.sort_by_key(|(id, _)| *id);
     for (id, status) in statuses {
         id.hash(&mut h);
-        format!("{status:?}").hash(&mut h);
+        status.hash(&mut h);
         // The fault is hashed by the few fields the tooltip turns into words, not by Debug-
         // serialising the whole record: a `ConnFault` carries an entire frozen startup snapshot,
         // and formatting that per core per notify is a string built only to be thrown away.
@@ -1074,8 +1074,8 @@ fn settings_sig(b: &Backend) -> u64 {
         // Only the fields the tooltip actually shows: hashing the whole snapshot would churn the
         // signature on byte counters that move every poll and change nothing a reader can see.
         if let Some(s) = startups.get(&id) {
-            format!("{:?}", s.state).hash(&mut h);
-            format!("{:?}", s.current_step).hash(&mut h);
+            s.state.hash(&mut h);
+            s.current_step.hash(&mut h);
             s.completed_mask.hash(&mut h);
             (s.elapsed_ms / 1000).hash(&mut h);
         }

@@ -176,7 +176,7 @@ impl CoreSysStatus {
 /// never heard of. Folding such a phase into a known one would render a guess as fact, so it lands
 /// on [`Self::Unknown`] and the UI shows "no data" rather than inventing progress. Moonproto-free —
 /// the projection lives in `feed::live::convert`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum CoreStartupState {
     /// Transport handshake has not completed yet. Mirrors moonproto's own default.
     #[default]
@@ -207,7 +207,7 @@ impl CoreStartupState {
 ///
 /// The discriminants are moonproto's own values, which is what the completed-step bitmask is keyed
 /// by. [`INIT_STEPS`] holds the order the core runs them in, which differs for the last-added step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum CoreInitStep {
     /// Verify protocol/core compatibility and read core identity.
