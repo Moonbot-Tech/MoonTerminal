@@ -43,7 +43,7 @@ use super::candles::{ChartCandle, bucket_open_ms, deep_kind_min_for_tf, resample
 use super::kline_cache::{KIND_5M_MS, KlineCache, RING_5M_KIND};
 use super::kline_fill::{self, FillWindow, holes_in, plan_fill, windows_of};
 use super::source::{MarketDataSource, aggregate_recorder_trade};
-use super::trade_replay::venue_caps::kline_route;
+use super::trade_replay::venue_caps::{KlineRoute, kline_route};
 use crate::automation::candles::venue_of_key;
 use crate::session::CoreId;
 
@@ -579,10 +579,15 @@ pub fn is_answered(exchange: &str, market: &str, window: FillWindow) -> bool {
         .is_none_or(|venue| kline_fill::shared().settled(exchange, venue, market, window))
 }
 
+/// The candle route determines both the host queue and the delay between top-ups.
+pub fn background_route(exchange: &str) -> Option<KlineRoute> {
+    venue_of_key(exchange).and_then(kline_route)
+}
+
 /// How long background work waits after asking for `window` before it asks for the next one, ms: as
 /// long as the window's pages take of the share of the host's budget that is not the charts'.
 pub fn pause_after(exchange: &str, window: FillWindow) -> i64 {
-    let Some(route) = venue_of_key(exchange).and_then(kline_route) else {
+    let Some(route) = background_route(exchange) else {
         return 0;
     };
     let bars = (window.to_ms - window.from_ms) / (i64::from(window.kind_min.max(1)) * MINUTE_MS);

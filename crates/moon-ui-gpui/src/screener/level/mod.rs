@@ -41,7 +41,7 @@
 //! # What it asks of the network
 //!
 //! Only the chart's own top-up service, and only for history that is missing: what a coin lacks when
-//! it comes into a cell, at once, and what the coins chosen from lack, one request after another
+//! it comes into a cell, at once, and what the coins chosen from lack, one request per host at a time
 //! while the tab is on screen ([`load::PoolTopUp`]) — of the most volatile ones only, never of all.
 //! The service remembers what was asked and answered. The coins whose history came are ranked anew
 //! with all the others, a little earlier than in their turn.
