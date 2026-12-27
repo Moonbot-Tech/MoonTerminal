@@ -295,7 +295,7 @@ fn check_optional_columns() {
     }
 }
 
-/// A too-wide popover or a second click handler would make saved choices unreachable or inert.
+/// Catch clipped or inert settings, repeated flips, and edits that leave the popup stale.
 #[test]
 fn monitor_settings_fit_and_preserve_choices() {
     use crate::test_support::fixtures;
@@ -326,8 +326,10 @@ const GROUP_MUTED: &str = "profit-monitor-pref-group-controls:muted";
 const HEADER_ON: &str = "profit-monitor-pref-header-controls:label";
 const HEADER_MUTED: &str = "profit-monitor-pref-header-controls:muted";
 
-/// Start with an old mixed layout, including both placements but only the status button.
+/// Start with a mixed saved layout and check real clicks, including notification before redraw.
 fn check_monitor_settings() {
+    use std::{cell::Cell, rc::Rc};
+
     use crate::test_support::fixtures;
     use gpui::{AppContext, VisualTestContext, point, px, size};
     use moon_core::config::{Language, UiThemeMode};
@@ -388,15 +390,37 @@ fn check_monitor_settings() {
         }
     }
 
+    // Reserve invisible window decorations on both axes, as on a client-decorated desktop.
+    let inset = px(8.0);
+    v.update(|window, _| window.set_client_inset(inset));
+    draw_monitor(v);
+    let frame = v.debug_bounds(POPUP).unwrap();
+    assert_eq!(frame.size, size(px(278.0), px(288.0)));
+    assert!(frame.left() >= inset && frame.right() <= px(310.0) - inset);
+    assert!(frame.top() >= inset && frame.bottom() <= px(320.0) - inset);
+    v.update(|window, _| window.set_client_inset(px(0.0)));
     v.simulate_resize(regular);
     draw_monitor(v);
+    let notifications = Rc::new(Cell::new(0usize));
+    let _observer = v.update(|_, cx| {
+        let count = notifications.clone();
+        cx.observe(&monitor, move |_, _| count.set(count.get() + 1))
+    });
     // Each click must change only its own saved key, including while its placement is muted.
     macro_rules! flip {
         ($selector:expr, $field:ident, $stored:ident, $before:expr) => {{
             let mut expected = v.update(|_, cx| monitor.read(cx).prefs);
             assert_eq!(expected.$field, $before, "{}", $selector);
             expected.$field = !$before;
-            click_setting(v, $selector);
+            // Click near the right border so growing a button's wrapper alone cannot pass.
+            let bounds = v.debug_bounds($selector).expect($selector);
+            notifications.set(0);
+            v.simulate_click(
+                point(bounds.right() - px(2.0), bounds.center().y),
+                gpui::Modifiers::none(),
+            );
+            let count = notifications.get();
+            draw_monitor(v);
             v.update(|_, cx| {
                 let state = backend.read(cx);
                 assert!(state.layout_dirty);
@@ -404,9 +428,10 @@ fn check_monitor_settings() {
                 assert_eq!(monitor.read(cx).prefs, expected);
                 assert_eq!(super::MonitorPrefs::restore(&state.layout), expected);
             });
+            count
         }};
     }
-    flip!(
+    let chip_notifications = flip!(
         HEADER_MUTED,
         header_controls,
         profit_monitor_header_controls,
@@ -418,11 +443,16 @@ fn check_monitor_settings() {
         profit_monitor_header_controls,
         false
     );
-    flip!(
+    let switch_notifications = flip!(
         "profit-monitor-pref-group-sections:label",
         group_sections,
         profit_monitor_group_sections,
         true
+    );
+    // The label path cannot rely on MoonToggle's own parent notification.
+    assert!(
+        chip_notifications > 0 && switch_notifications > 0,
+        "monitor notifications before forced refresh: chip={chip_notifications}, switch={switch_notifications}"
     );
     assert!(
         v.debug_bounds("profit_monitor.settings.also:muted")
@@ -540,7 +570,7 @@ fn check_monitor_settings() {
     assert!(v.debug_bounds(POPUP).is_none());
 }
 
-/// Measure the visible text independently of flex layout, including wrapped switch labels.
+/// Check text fit independently of flex layout and return the natural width including padding.
 fn check_setting_text(
     v: &mut gpui::VisualTestContext,
     bounds: gpui::Bounds<gpui::Pixels>,
@@ -549,7 +579,7 @@ fn check_setting_text(
     weight: gpui::FontWeight,
     padding: f32,
     wrap: bool,
-) {
+) -> gpui::Pixels {
     use gpui::{Font, TextRun, font, px};
 
     let text = rust_i18n::t!(key).to_string();
@@ -580,18 +610,13 @@ fn check_setting_text(
                 "{text}: {bounds:?}"
             );
         } else {
-            if padding > 0.0 {
-                assert!(
-                    width <= natural + px(1.0),
-                    "stretched chip {text}: {natural:?} in {bounds:?}"
-                );
-            }
             assert!(
                 natural <= width + px(1.0),
                 "{text}: {natural:?} in {bounds:?}"
             );
         }
-    });
+        natural + px(padding)
+    })
 }
 
 /// Check the full document in reading order, then use the track to reach the final chips.
@@ -628,6 +653,7 @@ fn check_settings_layout(v: &mut gpui::VisualTestContext, viewport: gpui::Size<g
     let right = body.right() - px(12.0);
     let mut bottom = body.top();
     let mut seen = Vec::new();
+    let mut run_chips = Vec::new();
     let mut check = |v: &mut gpui::VisualTestContext, id: &'static str, key: &str, kind: &str| {
         let b = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
         assert!(
@@ -642,16 +668,25 @@ fn check_settings_layout(v: &mut gpui::VisualTestContext, viewport: gpui::Size<g
         }
         seen.push((id, b));
         match kind {
-            "chip" => {
+            "chip" | "button" => {
                 assert_eq!(b.size.height, px(22.0), "{id}");
-                check_setting_text(v, b, key, 12.0, FontWeight::MEDIUM, 18.0, false);
+                let natural = check_setting_text(v, b, key, 12.0, FontWeight::MEDIUM, 18.0, false);
+                if kind == "button" {
+                    run_chips.push((b, natural));
+                } else {
+                    assert!(b.size.width <= natural + px(1.0), "stretched chip {id}");
+                }
             }
-            "section" => check_setting_text(v, b, key, 12.0, FontWeight::MEDIUM, 0.0, false),
+            "section" => {
+                check_setting_text(v, b, key, 12.0, FontWeight::MEDIUM, 0.0, false);
+            }
             "track" => {
                 assert_eq!(b.size, size(px(30.0), px(16.0)));
                 assert_eq!(b.right(), right);
             }
-            _ => check_setting_text(v, b, key, 14.0, FontWeight::NORMAL, 0.0, tiny),
+            _ => {
+                check_setting_text(v, b, key, 14.0, FontWeight::NORMAL, 0.0, tiny);
+            }
         }
         b
     };
@@ -722,10 +757,7 @@ fn check_settings_layout(v: &mut gpui::VisualTestContext, viewport: gpui::Size<g
         "label",
     );
     assert!(buttons.top() >= bottom);
-    // At either width a translated set can need a second line. Require an actual lack of
-    // space before a break, and alignment with the switches at the end of every line.
-    let mut previous: Option<Bounds<gpui::Pixels>> = None;
-    let mut line_start = left;
+    bottom = buttons.bottom();
     for (id, key) in [
         (
             "profit-monitor-pref-core-status:label",
@@ -740,31 +772,10 @@ fn check_settings_layout(v: &mut gpui::VisualTestContext, viewport: gpui::Size<g
             "profit_monitor.settings.short.auto_buttons",
         ),
     ] {
-        let chip = check(v, id, key, "chip");
+        let chip = check(v, id, key, "button");
         assert!(chip.top() >= buttons.bottom());
-        match previous {
-            Some(prev) if prev.top() == chip.top() => {
-                assert!(
-                    (chip.left() - prev.right() - px(6.0)).abs() <= px(1.0),
-                    "{id}"
-                );
-            }
-            Some(prev) => {
-                assert_eq!(prev.right(), right);
-                assert!(chip.top() >= prev.bottom() + px(6.0));
-                assert!(
-                    line_start - left < chip.size.width + px(6.0),
-                    "early wrap at {id}"
-                );
-                line_start = chip.left();
-            }
-            None => line_start = chip.left(),
-        }
-        previous = Some(chip);
+        bottom = bottom.max(chip.bottom());
     }
-    let last = previous.expect("run controls");
-    assert_eq!(last.right(), right);
-    bottom = last.bottom();
     let also = check(
         v,
         "profit_monitor.settings.also",
@@ -786,6 +797,32 @@ fn check_settings_layout(v: &mut gpui::VisualTestContext, viewport: gpui::Size<g
     assert!(also.top() >= bottom && group.top() >= bottom && group.right() < header.left());
     assert_eq!(group.top(), header.top());
     assert_eq!(header.right(), right);
+    // Each line shares the spare space equally after paying for its labels and gaps.
+    let mut previous = None;
+    for line in run_chips.chunk_by(|a, b| a.0.top() == b.0.top()) {
+        let (first, natural) = line[0];
+        assert_eq!(first.left(), left);
+        if let Some((end, spare)) = previous {
+            assert!(first.top() >= end + px(6.0));
+            assert!(spare < natural + px(6.0), "premature wrap before {first:?}");
+        }
+        let mut spare = right - left - px(6.0) * (line.len() - 1);
+        for (_, width) in line {
+            spare -= *width;
+        }
+        let mut next = left;
+        for (chip, width) in line {
+            assert!((chip.left() - next).abs() <= px(1.0), "{chip:?}");
+            let expected = *width + spare / line.len() as f32;
+            assert!(
+                (chip.size.width - expected).abs() <= px(1.0),
+                "{chip:?} expected {expected:?}"
+            );
+            next = chip.right() + px(6.0);
+        }
+        assert_eq!(next - px(6.0), right);
+        previous = Some((first.bottom(), spare));
+    }
     if tiny {
         assert!(header.bottom() > body.bottom());
         v.simulate_click(

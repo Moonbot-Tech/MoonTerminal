@@ -831,7 +831,7 @@ pub(super) fn table(
 ///     The heading's scope, or `None` when the table commands nothing — the preference is off, no
 ///     control slot is reserved, or no core is in scope.
 fn fleet_scope(action_cores: &[CoreId], slots: RunSlots, enabled: bool) -> Option<RunScope> {
-    if !enabled || !(slots.trading || slots.auto) || action_cores.is_empty() {
+    if !enabled || !slots.has_heading_controls() || action_cores.is_empty() {
         return None;
     }
     Some(RunScope {

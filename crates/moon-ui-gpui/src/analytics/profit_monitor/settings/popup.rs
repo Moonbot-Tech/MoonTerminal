@@ -29,7 +29,7 @@ impl ProfitMonitorView {
         &self,
         trigger: impl IntoElement,
         palette: MoonPalette,
-        width: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> MoonPopover {
         let view = cx.entity();
@@ -66,11 +66,16 @@ impl ProfitMonitorView {
             + design::ui_value(cx, LABEL_GAP + TRACK_WIDTH);
         let content =
             preferred.max(design::ui_value(cx, 320.0)) + design::ui_value(cx, 2.0 * INSET);
-        let room = width - 2.0 * (MARGIN + 1.0 + design::ui_value(cx, INSET));
+        // Match the anchor's clearance on all four sides, including window decorations.
+        let viewport = window.viewport_size();
+        let edge =
+            window.client_inset().unwrap_or(px(0.0)) + px(MARGIN + 1.0) + design::ui_px(cx, INSET);
+        let room = f32::from(viewport.width - edge * 2.0);
         let sections = Sections {
             prefs: self.prefs,
             view: view.clone(),
             palette,
+            max_height: viewport.height - edge * 2.0 - design::ui_px(cx, TITLE_HEIGHT + TITLE_GAP),
         };
         popover.content_width(content.min(room.max(0.0))).content(
             v_flex()
@@ -117,6 +122,7 @@ struct Sections {
     prefs: MonitorPrefs,
     view: Entity<ProfitMonitorView>,
     palette: MoonPalette,
+    max_height: Pixels,
 }
 
 impl RenderOnce for Sections {
@@ -128,9 +134,6 @@ impl RenderOnce for Sections {
             ScrollHandle::new()
         });
         let scroll = state.read(cx).clone();
-        let chrome =
-            design::ui_px(cx, TITLE_HEIGHT + TITLE_GAP + 2.0 * INSET) + px(2.0 * (MARGIN + 1.0));
-        let room = window.viewport_size().height - chrome;
         let sections = PREF_ROWS
             .chunk_by(|a, b| a.section == b.section)
             .enumerate()
@@ -143,7 +146,7 @@ impl RenderOnce for Sections {
                     .id("profit-monitor-settings-groups")
                     .debug_selector(|| "profit-monitor-settings-groups".into())
                     .w_full()
-                    .max_h(room.max(px(0.0)))
+                    .max_h(self.max_height.max(px(0.0)))
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
                     .pl(design::ui_px(cx, INSET))
@@ -180,7 +183,7 @@ impl Kind {
         let slots = run_slots(prefs);
         match self {
             Self::GroupPlacement => !prefs.group_sections || !slots.any(),
-            Self::HeaderPlacement => !(slots.trading || slots.auto),
+            Self::HeaderPlacement => !slots.has_heading_controls(),
             _ => false,
         }
     }
@@ -217,7 +220,8 @@ impl Sections {
             }))
     }
 
-    /// Stop a toggle click before it bubbles to the row. Both paths use the rendered value.
+    /// MoonToggle handles its own mouse-down. Both paths propose the inverse of the same
+    /// rendered value, so even a repeated delivery is a no-op in `write_pref`.
     fn switch(&self, row: &'static PrefRow, cx: &App) -> Stateful<Div> {
         let id = row.id;
         let checked = (row.read)(&self.prefs);
@@ -255,7 +259,6 @@ impl Sections {
                     })
                     .checked(checked)
                     .on_change(move |value, _, app| {
-                        app.stop_propagation();
                         toggle_view.update(app, |view, cx| view.write_pref(row, *value, cx));
                     }),
             )
@@ -301,8 +304,10 @@ impl Sections {
             )
     }
 
-    /// Change only the ink of an ineffective placement, keeping its saved selection clickable.
+    /// Run buttons share the remaining space on each line. Other chips stay at their natural
+    /// width, and even muted placements retain their selection and click target.
     fn chip(&self, row: &'static PrefRow, cx: &App) -> Div {
+        let fill = matches!(row.kind, Kind::Button);
         let selected = (row.read)(&self.prefs);
         let muted = row.kind.muted(self.prefs);
         let variant = if selected {
@@ -326,10 +331,11 @@ impl Sections {
                 let state = if muted { "muted" } else { "label" };
                 format!("profit-monitor-pref-{}:{state}", row.id)
             })
-            .flex_none()
+            .when_else(fill, Div::flex_auto, Div::flex_none)
             .whitespace_nowrap()
             .child(
                 MoonButton::new(row.id)
+                    .when(fill, MoonButton::full_width)
                     .variant(variant)
                     .selected(selected)
                     .size(MoonButtonSize::Custom {
