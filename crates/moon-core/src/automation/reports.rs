@@ -218,27 +218,6 @@ pub fn check_args(tool: &str, args: Value) -> Result<()> {
     Ok(())
 }
 
-/// The cores a filter names, as ids; empty means every core the client may read.
-///
-/// Errors:
-///     A value that is not a decimal core id.
-pub fn filter_cores(args: &Value) -> Result<Vec<u64>> {
-    let cores = args
-        .get("filter")
-        .and_then(|f| f.get("cores"))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    cores
-        .iter()
-        .map(|core| {
-            core.as_str()
-                .and_then(|s| s.parse::<u64>().ok())
-                .ok_or_else(|| anyhow::anyhow!("filter.cores holds decimal core ids as strings"))
-        })
-        .collect()
-}
-
 /// Preserve the report layer's classified failure in the model-visible tool error.
 pub(super) fn read_error(error: crate::db::ReadFail) -> anyhow::Error {
     anyhow::anyhow!("report read failed: {error}")

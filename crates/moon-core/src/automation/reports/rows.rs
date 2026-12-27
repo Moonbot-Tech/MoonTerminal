@@ -150,15 +150,7 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
     })?;
     let mut trades: Vec<&Trade> = loaded.trades.iter().collect();
     // Newest close first unless asked otherwise.
-    let sort = if args.sort.is_empty() {
-        vec![super::aggregate::Sort {
-            by: "close_utc_ms".into(),
-            dir: Dir::Desc,
-        }]
-    } else {
-        args.sort.clone()
-    };
-    for key in &sort {
+    for key in &args.sort {
         if !fields.contains(&key.by) && !DEFAULT_FIELDS.contains(&key.by.as_str()) {
             bail!(
                 "unknown sort key {:?}. Use a default report field ({}) or a field selected in `fields`.",
@@ -167,7 +159,7 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
             );
         }
     }
-    order(&mut trades, &sort, &want, &epochs);
+    order(&mut trades, &args.sort, &want, &epochs);
     let limit = args.limit.unwrap_or(100).clamp(1, 1000);
     let mut rows = Vec::new();
     let mut size = 0;
@@ -250,6 +242,11 @@ fn order(
     want: &Want,
     epochs: &HashMap<u64, i32>,
 ) {
+    if sort.is_empty() {
+        // Newest first, with the same precision and stable ties as numeric JSON cells.
+        trades.sort_by(|a, b| (b.close_ms as f64).total_cmp(&(a.close_ms as f64)));
+        return;
+    }
     trades.sort_by(|a, b| {
         for key in sort {
             let (x, y) = (
