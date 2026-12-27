@@ -24,7 +24,6 @@ use moon_ui::{
     MoonTheme, MoonToggle, MoonToggleLabelSide, MoonToggleSize, h_flex,
 };
 
-use moon_core::config::MANUAL_STRAT_SLOTS;
 use moon_core::feed::{StrategyRow, StrategySchemaModel};
 use moon_core::session::CoreId;
 
@@ -188,13 +187,13 @@ pub fn manual_strategy_controls(
     // config still decides which slots are ON SCREEN (`use_buttons` / `show_button[i]`), plus any
     // slot this terminal has assigned — that one must be reachable even if the core never showed
     // it, or an assignment could not be undone.
-    let slots = b.strat_slots(core);
     let buttons: Option<Vec<StratButtonSlot>> = on.then(|| {
-        let slots = slots.as_deref().unwrap_or_default();
-        (0..MANUAL_STRAT_SLOTS)
-            .filter(|&i| slots.get(i).is_some_and(|slot| slot.show))
-            .map(|i| {
-                let slot = slots.get(i).cloned().unwrap_or_default();
+        b.strat_slots(core)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter(|(_, slot)| slot.show)
+            .map(|(i, slot)| {
                 let strategy = slot.strategy.trim().to_string();
                 // Match the slot's STRATEGY NAME against this snapshot's Manual-kind strategies
                 // rather than its ordinal position: the slot is the core's slot `i` while an
@@ -708,30 +707,20 @@ mod tests;
 ///     `true` when that slot names a strategy this core actually has; `false` to let the hotkey
 ///     propagate otherwise.
 pub(crate) fn select_manual_strategy(b: &mut Backend, core: CoreId, ix: usize) -> bool {
-    let slot_strategy = b
-        .strat_slots(core)
-        .and_then(|slots| slots.get(ix).map(|slot| slot.strategy.trim().to_string()))
-        .filter(|strategy| !strategy.is_empty());
-    let sid = match slot_strategy {
-        Some(strategy) => b
-            .session
-            .store()
-            .core(core)
-            .and_then(|cd| manual_strategy_id(&cd.strategies, &strategy)),
-        // No slot to go by — the core has assigned none and this terminal owns none either, which
-        // is every core that has not reported its config yet. Fall back to the ordinal reading
-        // this used before slots existed, so the hotkeys keep working on an unconfigured core;
-        // once slots exist they are authoritative, and an empty slot fires nothing on purpose.
-        None if !b.core_owns_strat_trade_slots(core) => {
-            b.session.store().core(core).and_then(|cd| {
-                cd.strategies
-                    .iter()
-                    .filter(|s| s.kind_ordinal == MANUAL_STRATEGY_KIND)
-                    .nth(ix)
-                    .map(|s| s.id)
-            })
-        }
-        None => None,
+    let Some(data) = b.session.store().core(core) else {
+        return false;
+    };
+    let sid = match b.strat_slots(core) {
+        Some(slots) => slots
+            .get(ix)
+            .and_then(|slot| manual_strategy_id(&data.strategies, &slot.strategy)),
+        // An empty slot is authoritative. Only a core with no slot table uses ordinal hotkeys.
+        None => data
+            .strategies
+            .iter()
+            .filter(|s| s.kind_ordinal == MANUAL_STRATEGY_KIND)
+            .nth(ix)
+            .map(|s| s.id),
     };
     match sid {
         Some(sid) => {
