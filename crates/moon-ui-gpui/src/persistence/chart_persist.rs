@@ -12,67 +12,7 @@ use moon_core::config::{ChartBucket, ServerConfig, paths};
 use moon_core::session::CoreId;
 use serde::{Deserialize, Serialize};
 
-/// Restore geometry and native state of a detached chart-tab window.
-///
-/// Compared as a whole where "did this window move?" is asked: the display is part of the placement,
-/// and on macOS the same x/y on another monitor is a real move (coordinates there are relative to
-/// the window's own screen).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WinGeom {
-    pub x: i32,
-    pub y: i32,
-    pub w: u32,
-    pub h: u32,
-    /// Reopen maximized while retaining the normal restore rectangle.
-    #[serde(
-        default,
-        deserialize_with = "moon_core::config::layout::de_lenient_bool",
-        skip_serializing_if = "std::ops::Not::not"
-    )]
-    pub maximized: bool,
-    /// Fullscreen counterpart, restored before maximized when both flags are present.
-    #[serde(
-        default,
-        deserialize_with = "moon_core::config::layout::de_lenient_bool",
-        skip_serializing_if = "std::ops::Not::not"
-    )]
-    pub fullscreen: bool,
-    /// Display this window was last seen on, when the platform could name one.
-    ///
-    /// Without it a restored chart lands on whichever display its group window occupies, because
-    /// x/y identify a monitor only where window coordinates are global. Absent from older
-    /// `charts.json` files and from a platform that reports no display, so it stays optional and
-    /// unresolvable identities fall back to the previous coordinate/owner routes.
-    ///
-    /// Decoded leniently: charts.json holds every chart tab; a malformed identity must not cost the user all of them.
-    #[serde(
-        default,
-        deserialize_with = "moon_core::config::layout::de_lenient",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub display_uuid: Option<uuid::Uuid>,
-}
-
-impl WinGeom {
-    /// Keep a previously known display when the platform cannot name one right now.
-    ///
-    /// The `WinGeom` mirror of [`moon_core::config::layout::GeomRect::keeping_display_of`], carrying
-    /// the same rule for the same reason: an unknown display means "unknown", not "moved to
-    /// nowhere".
-    ///
-    /// Args:
-    ///     previous: Geometry this window was last saved with, if any.
-    ///
-    /// Returns:
-    ///     This geometry, keeping the earlier identity when it has none of its own.
-    #[must_use]
-    pub fn keeping_display_of(mut self, previous: Option<WinGeom>) -> Self {
-        self.display_uuid = self
-            .display_uuid
-            .or_else(|| previous.and_then(|previous| previous.display_uuid));
-        self
-    }
-}
+pub use moon_core::config::layout::GeomRect as WinGeom;
 
 /// Per-tab chart-stack layout mode:
 /// - `Fit`: slot extent zero stretches charts to share the window; an extent of at least 20 enables
@@ -131,7 +71,7 @@ pub enum PriceAxisPos {
 
 /// Persistent state for one chart tab. `num == 0` identifies Main; `num >= 1` identifies numbered
 /// AddToChart or custom tabs.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct ChartTabSpec {
     pub group: String,
     pub num: u32,
@@ -294,41 +234,8 @@ impl ChartTabSpec {
         Self {
             group,
             num,
-            core: None,
             bucket: Some(bucket),
-            scale: None,
-            detached: None,
-            layout_mode: None,
-            layout_height_fit: None,
-            layout_height_scroll: None,
-            orderbook_enabled: None,
-            liquidations_enabled: None,
-            show_zone: None,
-            auto_pin: None,
-            layout_orientation: None,
-            layout_columns: None,
-            layout_columns_exact: None,
-            layout_min_slot: None,
-            arrival_flash: None,
-            arrival_core_color: None,
-            arrival_hold: None,
-            max_charts: None,
-            max_charts_evict: None,
-            main_detects: None,
-            cancel_buy_pos: None,
-            panic_sell_pos: None,
-            custom_coins: None,
-            custom_label: None,
-            compare_anchor: None,
-            compare_orderbook_only: false,
-            price_axis_pos: None,
-            time_axis_visible: None,
-            line_labels: None,
-            cursor_labels: None,
-            candle_view: None,
-            chart_graphics: None,
-            chart_labels: None,
-            x_ppm: None,
+            ..Self::default()
         }
     }
 

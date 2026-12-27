@@ -550,54 +550,27 @@ pub(super) fn handle_compare_broom_requests<S: 'static>(
 pub(super) fn apply_compare<S: 'static>(
     entries: &[ChartStackEntry],
     anchor: &Option<(CoreId, String)>,
-    shared: &mut Option<(f32, f32)>,
     horizontal: bool,
     orderbook_only: bool,
     cx: &mut Context<S>,
 ) {
-    let key = anchor
+    let lead = anchor
         .as_ref()
-        .filter(|k| entries.iter().any(|e| e.core == k.0 && e.market == k.1));
-    let active = horizontal && key.is_some();
-    if !active {
-        *shared = None;
-        for e in entries {
-            e.panel.update(cx, |p, c| {
-                p.set_compare_eligible(horizontal, c);
-                p.set_compare_anchor(false, c);
-                p.set_locked_y(None, c);
-                p.set_orderbook_only(false, c);
-                p.set_compare_broom_on(false, c);
-                // Inactive comparison has no peers; this also clears the panel's own ghost.
-                p.set_ghost_peers(Vec::new());
-                p.set_compare_ref_price(None);
-            });
-        }
-        return;
-    }
-    // Ghost crosshair across all charts: give each panel weak engine handles for every OTHER panel.
-    // The hovered panel sends them its cursor price on mouse movement; see `sync_native_cursor`.
-    let ghosts: Vec<crate::chartdx::ChartGhostCursor> = entries
-        .iter()
-        .map(|e| e.panel.read(cx).ghost_cursor_handle())
-        .collect();
-    let key = key.unwrap();
-    // The leader is the anchor's current window, stable within an observer cycle for convergence.
-    // Do NOT lock the anchor: it retains its tab-scale, auto, or pan mode while followers copy its
-    // live window. Locking the anchor would freeze Y and disable scale and auto behavior.
-    let window = entries
-        .iter()
-        .find(|e| e.core == key.0 && e.market == key.1)
-        .and_then(|e| e.panel.read(cx).y_window());
-    *shared = window;
-    // Anchor Last price for the large "+0.12%" follower delta in broom mode. It renders only on
-    // order-book-only panels, gated in `chartdx/text/prepare.rs::prepare_text` by `pr.orderbook_only`.
-    let ref_price = entries
-        .iter()
-        .find(|e| e.core == key.0 && e.market == key.1)
-        .and_then(|e| e.panel.read(cx).last_price());
+        .filter(|_| horizontal)
+        .and_then(|key| entries.iter().find(|entry| entry.is(key)));
+    let ghosts: Vec<_> = if lead.is_some() {
+        entries
+            .iter()
+            .map(|entry| entry.panel.read(cx).ghost_cursor_handle())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let window = lead.and_then(|entry| entry.panel.read(cx).y_window());
+    let ref_price = lead.and_then(|entry| entry.panel.read(cx).last_price());
     for (ix, e) in entries.iter().enumerate() {
-        let is_anchor = e.core == key.0 && e.market == key.1;
+        let is_anchor =
+            lead.is_some_and(|leader| e.core == leader.core && e.market == leader.market);
         let peers: Vec<crate::chartdx::ChartGhostCursor> = ghosts
             .iter()
             .enumerate()
@@ -605,12 +578,12 @@ pub(super) fn apply_compare<S: 'static>(
             .map(|(_, g)| g.clone())
             .collect();
         e.panel.update(cx, |p, c| {
-            p.set_compare_eligible(true, c);
+            p.set_compare_eligible(horizontal, c);
             p.set_compare_anchor(is_anchor, c);
             // The anchor remains free and respects scale or auto; followers lock to its window.
             p.set_locked_y(if is_anchor { None } else { window }, c);
             // Broom mode makes followers order-book-only; the full anchor shows the active broom button.
-            p.set_orderbook_only(!is_anchor && orderbook_only, c);
+            p.set_orderbook_only(lead.is_some() && !is_anchor && orderbook_only, c);
             p.set_compare_broom_on(is_anchor && orderbook_only, c);
             p.set_ghost_peers(peers);
             p.set_compare_ref_price(if is_anchor { None } else { ref_price });
@@ -657,7 +630,6 @@ pub(super) fn compare_role(
 pub(super) fn sync_compare<S: 'static>(
     entries: &mut Vec<ChartStackEntry>,
     anchor: &mut Option<(CoreId, String)>,
-    shared: &mut Option<(f32, f32)>,
     orderbook_only: &mut bool,
     orientation: Option<StackOrientation>,
     cx: &mut Context<S>,
@@ -680,7 +652,7 @@ pub(super) fn sync_compare<S: 'static>(
     if anchor.is_none() {
         *orderbook_only = false;
     }
-    apply_compare(entries, anchor, shared, horizontal, *orderbook_only, cx);
+    apply_compare(entries, anchor, horizontal, *orderbook_only, cx);
     changed
 }
 

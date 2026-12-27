@@ -32,7 +32,17 @@ fn main_ends_the_comparison_with_its_lead_chart() {
                             m.compare_anchor = Some((1, "XALPHAUSDT".into()));
                             m.compare_orderbook_only = true;
                             m.sync_compare(c);
-                            assert!(m.compare_y.is_some());
+                            let window = m
+                                .charts
+                                .iter()
+                                .find(|e| e.core == 1)
+                                .unwrap()
+                                .panel
+                                .read(c)
+                                .y_window();
+                            assert!(window.is_some());
+                            let other = m.charts.iter().find(|e| e.core == 2).unwrap();
+                            assert_eq!(other.panel.read(c).comparison_window(), window);
                             match way {
                                 "Escape" => assert!(m.close_active(c)),
                                 "Shift+Escape" => assert!(m.close_all(c)),
@@ -48,7 +58,6 @@ fn main_ends_the_comparison_with_its_lead_chart() {
                     visual.update(|_, cx| {
                         let m = main.read(cx);
                         assert_eq!(m.compare_anchor, None, "{way}");
-                        assert_eq!(m.compare_y, None, "{way}");
                         assert!(!m.compare_orderbook_only, "{way}");
                         for panel in m.chart_panels() {
                             assert!(!panel.read(cx).follows_comparison(), "{way}");

@@ -127,8 +127,6 @@ pub(crate) struct AddChartStack {
     compare_anchor: Option<(CoreId, String)>,
     /// The chart the pointer last rested on, for the Exchange books panel. See [`rested`].
     rested: Option<(CoreId, String)>,
-    /// Shared comparison Y window `(center, range)`, tracking the comparison anchor's Y window.
-    compare_y: Option<(f32, f32)>,
     /// Broom mode: anchor neighbors show only the order book, hiding chart and price axis.
     compare_orderbook_only: bool,
     /// Whether to retain an empty slot after a chart leaves. Automatic AddToChart tabs reuse the
@@ -216,7 +214,6 @@ impl AddChartStack {
             detached: false,
             compare_anchor: None,
             rested: None,
-            compare_y: None,
             compare_orderbook_only: false,
             hold_vacated: true,
             last_count_change: Instant::now(),
@@ -582,7 +579,6 @@ impl AddChartStack {
         sync_compare(
             &mut self.charts,
             &mut self.compare_anchor,
-            &mut self.compare_y,
             &mut self.compare_orderbook_only,
             self.layout_orientation,
             cx,
@@ -895,7 +891,6 @@ impl AddChartStack {
         }
         self.orderbook_suspended = suspended;
         set_panels_orderbook_enabled(&self.charts, self.effective_orderbook(), cx);
-        self.backend.update(cx, |b, _| b.rebuild_orderbook_wanted());
         cx.notify();
     }
 

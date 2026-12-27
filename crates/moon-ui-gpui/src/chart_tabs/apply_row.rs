@@ -18,7 +18,7 @@ use moon_ui::{MoonButton, MoonButtonVariant, MoonCheckbox, MoonPalette, h_flex, 
 use rust_i18n::t;
 
 use super::apply_all::{ApplyAll, ApplyMode, KindTargets};
-use super::common::StackSetting;
+use super::common::{LayoutPopupHost, StackSetting};
 use crate::design;
 
 /// A press armed by ⧉ and not yet performed: the CHOICE only.
@@ -54,12 +54,6 @@ impl ApplyPress {
 pub(crate) trait ApplyRowHost: 'static + Sized {
     fn apply_press(&self) -> &ApplyPress;
     fn apply_press_mut(&mut self) -> &mut ApplyPress;
-    /// How many STORED tabs of each kind hold an override this press would drop.
-    fn apply_row_counts(
-        &self,
-        values: &[StackSetting],
-        cx: &App,
-    ) -> [usize; ChartTabKind::ALL.len()];
     /// Perform it: the strip walks its group, a detached window queues the walk for its strip.
     fn perform_apply(&mut self, apply: ApplyAll, cx: &mut Context<Self>);
 }
@@ -71,7 +65,7 @@ pub(crate) trait ApplyRowHost: 'static + Sized {
 ///     id_prefix: Per-host element identity prefix.
 ///     p: Active palette.
 ///     cx: Host context.
-pub(super) fn render_apply_row<T: ApplyRowHost>(
+pub(super) fn render_apply_row<T: LayoutPopupHost>(
     this: &T,
     id_prefix: &'static str,
     values: Vec<StackSetting>,
@@ -93,7 +87,7 @@ pub(super) fn render_apply_row<T: ApplyRowHost>(
     // tabs of the ticked kinds, and every one of them takes it. A count there would name a number
     // the reader cannot act on.
     let counts = match as_default {
-        true => this.apply_row_counts(&values, cx),
+        true => super::apply_all::override_counts(&this.backend().read(cx).chart_specs, &values),
         false => [0; ChartTabKind::ALL.len()],
     };
     let entity = cx.entity();

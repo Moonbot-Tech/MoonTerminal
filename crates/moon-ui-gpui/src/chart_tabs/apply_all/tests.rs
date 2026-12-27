@@ -482,11 +482,8 @@ fn a_stored_default_is_normalized_on_the_way_in() {
 
 // --- Order-book demand ---
 
-/// Only the order-book toggle rebuilds subscription demand, on both the single-setting path and
-/// the ⧉ walk — one definition, so the two cannot drift apart.
 #[test]
-fn only_an_orderbook_value_rebuilds_demand() {
-    assert!(StackSetting::Orderbook(false).rebuilds_orderbook_demand());
+fn layout_settings_do_not_change_the_orderbook_toggle() {
     assert!(
         !layout_values(
             &loud_snapshot(),
@@ -498,9 +495,7 @@ fn only_an_orderbook_value_rebuilds_demand() {
             (None, None, None)
         )
         .iter()
-        .any(|v| v.rebuilds_orderbook_demand()),
+        .any(|v| matches!(v, StackSetting::Orderbook(_))),
         "the order-book toggle moved to the graphics popup; the layout press no longer carries it"
     );
-    assert!(!StackSetting::CandleView(CandleViewCfg::default()).rebuilds_orderbook_demand());
-    assert!(!StackSetting::Graphics(ChartGraphicsCfg::default()).rebuilds_orderbook_demand());
 }

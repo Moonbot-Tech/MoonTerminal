@@ -116,6 +116,11 @@ impl ChartPanel {
         self.chart.y_window()
     }
 
+    #[cfg(test)]
+    pub(crate) fn comparison_window(&self) -> Option<(f32, f32)> {
+        self.locked_y
+    }
+
     /// Whether a comparison shapes this chart now: a price window imposed on it, or the order book
     /// drawn in place of the whole chart.
     #[cfg(test)]

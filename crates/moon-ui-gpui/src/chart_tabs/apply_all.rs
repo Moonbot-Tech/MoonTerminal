@@ -208,7 +208,6 @@ impl super::ChartTabs {
         }
         let reset = matches!(apply.mode, ApplyMode::ResetDefault(_));
         let targets = apply.targets;
-        let rebuild_orderbook = apply.values.iter().any(|v| v.rebuilds_orderbook_demand());
         self.backend.update(cx, |b, bcx| {
             let mut moved = false;
             match reset {
@@ -258,9 +257,6 @@ impl super::ChartTabs {
                 .push_back((rev, ClearDefaults { targets, slots }));
             while b.chart_defaults_clear.len() > CLEAR_QUEUE_KEEP {
                 b.chart_defaults_clear.pop_front();
-            }
-            if rebuild_orderbook {
-                b.rebuild_orderbook_wanted();
             }
             // Charts in other group windows follow these defaults and are not walked here; every
             // chart panel observes Backend, and this is what makes them re-read.
@@ -313,12 +309,7 @@ impl super::ChartTabs {
         values_for: impl Fn(bool, ChartTabKind) -> Option<V>,
         cx: &mut Context<Self>,
     ) {
-        let mut rebuild_orderbook = false;
         if let Some(requested) = values_for(true, self.main.read(cx).default_kind()) {
-            rebuild_orderbook |= requested
-                .as_ref()
-                .iter()
-                .any(StackSetting::rebuilds_orderbook_demand);
             // Filtered per TARGET, not once for the press: a value can mean something on one
             // addressed tab and nothing on the next, and writing it where it means nothing leaves a
             // setting in the spec that the tab's own popup does not show and cannot clear.
@@ -356,10 +347,6 @@ impl super::ChartTabs {
             let Some(requested) = values_for(false, stack.read(cx).default_kind()) else {
                 continue;
             };
-            rebuild_orderbook |= requested
-                .as_ref()
-                .iter()
-                .any(StackSetting::rebuilds_orderbook_demand);
             let values = applicable(
                 requested.as_ref(),
                 false,
@@ -375,9 +362,6 @@ impl super::ChartTabs {
                     v.clone().write_spec(s);
                 }
             });
-        }
-        if rebuild_orderbook {
-            self.backend.update(cx, |b, _| b.rebuild_orderbook_wanted());
         }
     }
 

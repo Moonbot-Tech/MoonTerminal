@@ -79,8 +79,6 @@ pub(crate) struct MainChartStack {
     /// The kind last pushed down to the panels, so an unchanged one costs nothing.
     pushed_kind: Option<moon_core::config::ChartTabKind>,
     compare_anchor: Option<(CoreId, String)>,
-    /// Shared comparison Y range copied from the anchor's current Y window.
-    compare_y: Option<(f32, f32)>,
     /// Broom mode makes the anchor's neighbors show only their order books.
     compare_orderbook_only: bool,
     /// The crowd statistics drawn on the empty screen, while at least one of their tables is
