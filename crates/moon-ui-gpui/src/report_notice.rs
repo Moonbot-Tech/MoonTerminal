@@ -151,10 +151,9 @@ pub(crate) fn recovery_notice_text(notice: Option<&RecoveryNotice>) -> (String, 
             );
         }
         Some(RecoveryNotice::RecordingStopped { snapshot_dir }) => {
-            let title = if matches!(
-                moon_core::db::integrity::status().as_deref(),
-                Some(moon_core::db::integrity::Integrity::Damaged(_))
-            ) {
+            let title = if moon_core::db::integrity::status()
+                .is_some_and(|s| matches!(*s, moon_core::db::integrity::Integrity::Damaged(_)))
+            {
                 t!("analytics.integrity_damaged")
             } else {
                 t!("analytics.writer_stopped")
