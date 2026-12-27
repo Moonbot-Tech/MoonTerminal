@@ -1459,6 +1459,7 @@ pub(super) fn run(
         // Never from a terminal: the answer replaces the strategy list together with the edits
         // its user has not seen confirmed yet.
         if station.is_some()
+            && server.feed.strategies
             && matches!(
                 saved_snapshot_pull,
                 automation_origin::SavedSnapshotPull::Idle
@@ -1470,12 +1471,13 @@ pub(super) fn run(
                 if let Some(version) = info
                     .server_version
                     .filter(|_| origin.matches(&client, &snap))
+                    // An open edit postpones the one attempt. A timeout is still open.
+                    .filter(|_| snap.strats().strategy_edits().next().is_none())
                 {
                     let ticket = if automation_origin::supports_saved_snapshot_request(
                         version,
                         info.version_suffix.as_deref(),
-                    ) && snap.strats().strategy_edits().next().is_none()
-                    {
+                    ) {
                         match client.strategies().request_snapshot() {
                             Ok(ticket) => Some(ticket),
                             Err(error) => {
