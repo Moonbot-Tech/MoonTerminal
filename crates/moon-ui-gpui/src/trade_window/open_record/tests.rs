@@ -428,6 +428,19 @@ fn trade_window_open_50k() {
     );
 }
 
+/// Formatting the two columns independently would put the exit before its marker in the title.
+#[test]
+fn instant_trade_captions_show_the_entry_time_for_both_fills() {
+    let mut record = period_history(&fixture(), 7, "BTC", &ReportFilter::default())
+        .expect("history")
+        .remove(0);
+    record.buy_ms = Some(120_001);
+    record.close_ms = Some(119_997);
+    let stamps = super::trade_stamps(&record, &ReportAxis::identity_core_local());
+    assert_eq!(stamps.0, "1970-01-01 00:02:00.001");
+    assert_eq!(stamps.1, stamps.0);
+}
+
 /// The entry and exit are formatted again when the display zone moves: the same trade reads three
 /// hours later in a zone three hours ahead, as the chart's own axis does.
 #[test]

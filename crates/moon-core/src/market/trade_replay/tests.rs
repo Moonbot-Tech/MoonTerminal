@@ -1,5 +1,34 @@
 use super::*;
 
+/// Rejecting every inverted exact pair hides instant deals, including across a second boundary.
+#[test]
+fn replay_accepts_only_subsecond_exact_inversions_and_same_second_truncation() {
+    use crate::db::ReportStamp::{Millis, Seconds};
+
+    let axis = crate::db::ReportAxis::identity_core_local();
+    let entry = 100_000_123;
+    let replay = |buy, close| {
+        let (open, end) = axis.stamp_pair_to_utc_ms(buy, close, 7);
+        replay_window_ms(open, end, 600_000).map(|w| (w.open_ms, w.close_ms))
+    };
+    for delta in [1, 4, 999] {
+        assert_eq!(
+            replay(Millis(entry), Millis(entry - delta)),
+            Some((entry, entry)),
+            "close {delta} ms early"
+        );
+    }
+    for delta in [1_000, 1_001] {
+        assert_eq!(replay(Millis(entry), Millis(entry - delta)), None);
+    }
+    assert_eq!(replay(Millis(entry), Seconds(100_000)), Some((entry, entry)));
+    assert_eq!(replay(Seconds(100_000), Millis(99_999_999)), None);
+    assert_eq!(
+        replay(Millis(entry), Millis(entry + 1)),
+        Some((entry, entry + 1))
+    );
+}
+
 /// A valid replay captures the terminal setting and invalid stamps still refuse a window.
 #[test]
 fn replay_window_captures_the_live_long_position_threshold() {
