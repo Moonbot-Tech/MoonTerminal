@@ -223,7 +223,6 @@ impl ChartTabs {
                 self.backend.clone(),
                 self.group.clone(),
                 n,
-                bucket.clone(),
                 self.epoch,
                 self.theme.clone(),
             )

@@ -9,7 +9,7 @@ use moon_core::session::CoreId;
 
 // Reuse shared panel view and source types, but NOT layout modes: one terminal `ChartEngine` owns at
 // most one market.
-pub use moon_chart::container::{ContainerKind, PaneSource};
+pub use moon_chart::container::PaneSource;
 
 /// Apply price scale to a view: `None` means Auto; `Some(fraction)` is a fraction of price.
 fn apply_scale(view: &mut ChartView, pct: Option<f32>) {
@@ -35,25 +35,14 @@ pub struct Pane {
     pub pinned: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Container {
-    /// Tab identity (`Main` or `Chart{num}`), reserved for later layout persistence.
-    #[allow(dead_code)]
-    pub kind: ContainerKind,
     pane: Option<Pane>,
     /// Current container price scale, with `None` for Auto; new panels start with this value.
     scale: Option<f32>,
 }
 
 impl Container {
-    pub fn new(kind: ContainerKind) -> Self {
-        Self {
-            kind,
-            pane: None,
-            scale: None,
-        }
-    }
-
     fn new_view(&self, epoch_ms: f64) -> ChartView {
         let mut view = ChartView::new(epoch_ms);
         apply_scale(&mut view, self.scale);

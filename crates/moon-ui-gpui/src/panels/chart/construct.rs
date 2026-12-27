@@ -431,13 +431,12 @@ impl ChartPanel {
         backend: Entity<Backend>,
         workspace_group: String,
         num: u32,
-        bucket: ChartBucket,
         epoch: f64,
         theme: ChartTheme,
         kind: moon_core::config::ChartTabKind,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut chart = ChartEngine::new_kind(epoch, theme, ContainerKind::Chart { num, bucket });
+        let mut chart = ChartEngine::new(epoch, theme);
         chart.set_market_source(Some(backend.read(cx).session.market_source()));
         chart.set_figures_store(backend.read(cx).figures.clone());
         // A fresh panel holds no override yet, so its effective values ARE the global defaults.

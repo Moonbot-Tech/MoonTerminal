@@ -72,7 +72,6 @@ fn the_detached_window_list_closes_from_another_panel() {
                                 backend.clone(),
                                 GROUP.into(),
                                 1,
-                                shared.clone(),
                                 0.0,
                                 Default::default(),
                             )

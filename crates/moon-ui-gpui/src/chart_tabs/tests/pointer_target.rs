@@ -135,9 +135,7 @@ impl Stand {
         let window = app.open_window(size(px(1200.), px(900.)), |window, cx| {
             let shared = ChartBucket::Shared;
             let theme = state.read(cx).config.chart_theme().clone();
-            let stack = cx.new(|_| {
-                AddChartStack::new(state.clone(), GROUP.into(), 1, shared.clone(), 0., theme)
-            });
+            let stack = cx.new(|_| AddChartStack::new(state.clone(), GROUP.into(), 1, 0., theme));
             stack.update(cx, |stack, cx| {
                 stack.set_detached(true, cx);
                 fill(stack, charts, cx);

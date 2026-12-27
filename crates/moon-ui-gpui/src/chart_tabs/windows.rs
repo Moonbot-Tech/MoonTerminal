@@ -452,14 +452,7 @@ impl ChartTabs {
                     let backend = this.backend.clone();
                     let workspace_group = this.group.clone();
                     let panel = cx.new(|_| {
-                        AddChartStack::new(
-                            backend,
-                            workspace_group,
-                            n,
-                            bucket.clone(),
-                            epoch,
-                            theme.clone(),
-                        )
+                        AddChartStack::new(backend, workspace_group, n, epoch, theme.clone())
                     });
                     if scale.is_some() {
                         panel.update(cx, |p, pcx| p.set_scale(scale, pcx));

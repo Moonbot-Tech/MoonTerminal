@@ -30,7 +30,7 @@ use super::stack::{
 use crate::Backend;
 use crate::panels::ChartPanel;
 use crate::persistence::chart_persist::{PriceAxisPos, StackLayoutMode, StackOrientation};
-use moon_core::config::{ChartBucket, ChartTheme};
+use moon_core::config::ChartTheme;
 use moon_core::session::CoreId;
 
 /// AddToChart tab that appears as one chart list while each chart is architecturally a separate
@@ -41,7 +41,6 @@ pub(crate) struct AddChartStack {
     /// Group whose Auto rail authorizes actions in every chart owned by this stack.
     workspace_group: String,
     num: u32,
-    bucket: ChartBucket,
     epoch: f64,
     theme: ChartTheme,
     charts: Vec<ChartStackEntry>,
@@ -167,7 +166,6 @@ impl AddChartStack {
     ///     backend: Shared application state and market session.
     ///     workspace_group: Group whose Auto rail authorizes child-chart actions.
     ///     num: Numbered AddToChart or Custom tab identifier.
-    ///     bucket: Detect routing bucket owned by the tab.
     ///     epoch: Chart time origin.
     ///     theme: Runtime chart theme.
     ///
@@ -177,7 +175,6 @@ impl AddChartStack {
         backend: Entity<Backend>,
         workspace_group: String,
         num: u32,
-        bucket: ChartBucket,
         epoch: f64,
         theme: ChartTheme,
     ) -> Self {
@@ -185,7 +182,6 @@ impl AddChartStack {
             backend,
             workspace_group,
             num,
-            bucket,
             epoch,
             theme,
             charts: Vec::new(),
@@ -706,23 +702,12 @@ impl AddChartStack {
         let backend = self.backend.clone();
         let workspace_group = self.workspace_group.clone();
         let num = self.num;
-        let bucket = self.bucket.clone();
         let epoch = self.epoch;
         let theme = self.theme.clone();
         let scale = self.scale;
         let kind = self.default_kind();
-        let panel = cx.new(|cx| {
-            ChartPanel::new_addto(
-                backend,
-                workspace_group,
-                num,
-                bucket,
-                epoch,
-                theme,
-                kind,
-                cx,
-            )
-        });
+        let panel = cx
+            .new(|cx| ChartPanel::new_addto(backend, workspace_group, num, epoch, theme, kind, cx));
         // Repaint the stack after any panel change, including a pin toggle: empty-panel pruning and
         // sorting pinned charts to the top happen during render.
         cx.observe(&panel, |this, panel, cx| {

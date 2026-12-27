@@ -17,12 +17,7 @@ use ghost::{hex3, initial_palette_from_theme};
 
 impl ChartEngine {
     pub fn new(epoch: f64, theme: ChartTheme) -> Self {
-        Self::new_kind(epoch, theme, ContainerKind::Main)
-    }
-
-    /// Initialise a chart and its retained theme colours for the requested container.
-    pub fn new_kind(epoch: f64, theme: ChartTheme, kind: ContainerKind) -> Self {
-        let container = Rc::new(RefCell::new(Container::new(kind)));
+        let container = Rc::new(RefCell::new(Container::default()));
         let state = Rc::new(RefCell::new(RenderState {
             order_book_width_px: moon_core::config::book_width::DEFAULT,
             panes: Vec::new(),

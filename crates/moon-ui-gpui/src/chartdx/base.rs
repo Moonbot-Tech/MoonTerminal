@@ -13,11 +13,10 @@
 use gpui::RawGpuAccess;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D11::*;
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 
 use super::gpu::{
-    BlitParams, create_dynamic_cb, create_point_sampler, create_scissor_rasterizer, full_viewport,
-    make_ps, make_vs, set_scissor_rect, update_dynamic,
+    BlitParams, create_cache_texture, create_dynamic_cb, create_point_sampler,
+    create_scissor_rasterizer, full_viewport, make_ps, make_vs, set_scissor_rect, update_dynamic,
 };
 
 const BLIT_HLSL: &str = include_str!("shaders/blit.hlsl");
@@ -142,40 +141,7 @@ impl BaseCache {
     }
 
     fn create_tex(device: &ID3D11Device, w: u32, h: u32, generation: u64) -> BaseTex {
-        let desc = D3D11_TEXTURE2D_DESC {
-            Width: w,
-            Height: h,
-            MipLevels: 1,
-            ArraySize: 1,
-            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
-            CPUAccessFlags: 0,
-            MiscFlags: 0,
-        };
-        let tex = unsafe {
-            let mut out = None;
-            device.CreateTexture2D(&desc, None, Some(&mut out)).unwrap();
-            out.unwrap()
-        };
-        let rtv = unsafe {
-            let mut out = None;
-            device
-                .CreateRenderTargetView(&tex, None, Some(&mut out))
-                .unwrap();
-            out.unwrap()
-        };
-        let srv = unsafe {
-            let mut out = None;
-            device
-                .CreateShaderResourceView(&tex, None, Some(&mut out))
-                .unwrap();
-            out.unwrap()
-        };
+        let (tex, rtv, srv) = create_cache_texture(device, w, h);
         BaseTex {
             _tex: tex,
             rtv,
