@@ -51,10 +51,10 @@ const QUICK_PERIODS: [LabelWindow; 7] = [
 ///
 /// Answered from raw trades, which is affordable precisely because the window is this short: a
 /// second of prints is a handful of rows even on the busiest market.
-const QUICK_SECONDS: [u16; 3] = [1, 10, 30];
+pub(in crate::panels) const QUICK_SECONDS: [u16; 3] = [1, 10, 30];
 
 /// Trade counts the menu offers, for the reader who counts prints rather than minutes.
-const QUICK_TRADES: [u32; 4] = [100, 250, 500, 1000];
+pub(in crate::panels) const QUICK_TRADES: [u32; 4] = [100, 250, 500, 1000];
 
 /// Captions the menu can switch on and off, with the locale key naming each.
 const TOGGLE_FIELDS: [ChartLabelField; 5] = [
@@ -229,18 +229,26 @@ fn set_span(row: &mut ChartLabelRow, span: LabelSpan, window: LabelWindow) {
     }
 }
 
+pub(in crate::panels) fn period_label(span: LabelSpan, window: LabelWindow) -> String {
+    match span {
+        LabelSpan::Window => t!(window.locale_key()).to_string(),
+        LabelSpan::Seconds(n) => t!("chart_labels.span.seconds", n = n).to_string(),
+        LabelSpan::Minutes(n) => t!("chart_labels.span.minutes", n = n).to_string(),
+        LabelSpan::Trades(n) => t!("chart_labels.span.trades", n = n).to_string(),
+    }
+}
+
 /// A period row: checked when it is the one in force.
 fn span_item(
     panel: &Entity<ChartPanel>,
     row_ix: usize,
-    label: String,
     key: String,
     current: (LabelSpan, LabelWindow),
     want: (LabelSpan, LabelWindow),
     pos: Point<Pixels>,
 ) -> MoonMenuItem {
     let panel = panel.clone();
-    MoonMenuItem::with_key(key, label)
+    MoonMenuItem::with_key(key, period_label(want.0, want.1))
         .selected(same_period(current, want))
         .on_click(move |_, window: &mut Window, app: &mut App| {
             edit_row(&panel, row_ix, app, |row| set_span(row, want.0, want.1));
@@ -283,24 +291,20 @@ fn build_items(
     ));
     // Sorted HERE rather than trusted from the constant: the list is picked by length, and the one
     // time it was assembled by hand it read `30м` then `2м`.
-    let mut periods = QUICK_PERIODS;
-    periods.sort_by_key(|window| window.millis());
     for secs in QUICK_SECONDS {
         items.push(span_item(
             &panel,
             row_ix,
-            t!("chart_labels.span.seconds", n = secs).to_string(),
             format!("vol-s-{secs}"),
             current,
             (LabelSpan::Seconds(secs), LabelWindow::default()),
             pos,
         ));
     }
-    for window in periods {
+    for window in QUICK_PERIODS {
         items.push(span_item(
             &panel,
             row_ix,
-            t!(window.locale_key()).to_string(),
             format!("vol-w-{window:?}"),
             current,
             (LabelSpan::Window, window),
@@ -315,7 +319,6 @@ fn build_items(
         items.push(span_item(
             &panel,
             row_ix,
-            t!("chart_labels.span.trades", n = trades).to_string(),
             format!("vol-t-{trades}"),
             current,
             (LabelSpan::Trades(trades), LabelWindow::default()),

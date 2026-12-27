@@ -52,23 +52,19 @@ impl ChartLabelsCfg {
                 if !choices.contains(&part.window) {
                     part.window = choices.first().copied().unwrap_or_default();
                 }
-                // A zero or unbounded custom span is repaired rather than dropped: the reader asked
-                // for a custom period, and falling back to the window would silently answer a
-                // different question than the one on screen.
-                part.span.sanitize();
+                // Movement reads a fixed window. Only volume captions read a custom span.
+                if part.field.in_volume_block() {
+                    part.span.sanitize();
+                } else {
+                    part.span = LabelSpan::Window;
+                }
                 // A timeframe on a caption that counts nothing down, dropped for the reason the
                 // span below it is: switching a caption's field must not leave a parameter behind
                 // that nothing reads and a later field change would suddenly obey.
                 if !part.field.uses_tf() {
                     part.tf = LabelTf::Auto;
                 }
-                // A span on a caption that reads no period at all is dropped, like the window
-                // repair above: switching a caption's field must not leave a period behind that
-                // nothing reads but a later field would suddenly obey.
                 if !part.field.uses_window() {
-                    part.span = LabelSpan::Window;
-                    // Same repair as the span: an anchor left on a caption that reads no period is
-                    // a setting nothing honours, waiting to surprise a later field change.
                     part.anchor = SpanAnchor::Now;
                 }
                 // A hand-edited `nan` is dropped, not clamped: it would survive the clamp, and a

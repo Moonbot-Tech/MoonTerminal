@@ -35,7 +35,7 @@ mod tests;
 mod trace_lines;
 mod trade;
 mod trade_history_hover;
-mod volume_menu;
+pub(super) mod volume_menu;
 mod warn;
 
 use std::collections::HashSet;

@@ -23,6 +23,7 @@ use rust_i18n::t;
 use super::LabelEditState;
 use crate::controls::field_picker;
 use crate::design::{self, moon};
+use crate::panels::chart::volume_menu::{QUICK_SECONDS, QUICK_TRADES, period_label};
 use crate::panels::{micro_button, popup_group, popup_group_inset_px, toggle_variant};
 
 /// Selectable font multipliers, inside the config's own clamp range.
@@ -575,7 +576,7 @@ fn caption_settings(
         let state = state.clone();
         let current = (part.span, part.window);
         let items = crate::panels::radio_items(
-            period_choices().into_iter().map(|(span, window)| {
+            period_choices(part.field, part.window).map(|(span, window)| {
                 (
                     (span, window),
                     SharedString::from(format!("le-p-{span:?}-{window:?}")),
@@ -949,31 +950,24 @@ fn preview(
 /// reader flips through while watching and holds the periods they switch between; this is the
 /// CATALOGUE, and a period reachable only from a menu that does not list it would be a setting the
 /// editor could show but never change.
-fn period_choices() -> Vec<(LabelSpan, LabelWindow)> {
-    let mut out: Vec<(LabelSpan, LabelWindow)> = vec![
-        (LabelSpan::Seconds(1), LabelWindow::default()),
-        (LabelSpan::Seconds(10), LabelWindow::default()),
-        (LabelSpan::Seconds(30), LabelWindow::default()),
-    ];
-    out.extend(
-        LabelWindow::ALL
-            .iter()
-            .map(|window| (LabelSpan::Window, *window)),
-    );
-    out.extend(
-        [100u32, 250, 500, 1000]
-            .iter()
-            .map(|n| (LabelSpan::Trades(*n), LabelWindow::default())),
-    );
-    out
-}
-
-/// How one period is spelled in that list, and on the control that opens it.
-fn period_label(span: LabelSpan, window: LabelWindow) -> String {
-    match span {
-        LabelSpan::Window => t!(window.locale_key()).to_string(),
-        LabelSpan::Seconds(n) => t!("chart_labels.span.seconds", n = n).to_string(),
-        LabelSpan::Minutes(n) => t!("chart_labels.span.minutes", n = n).to_string(),
-        LabelSpan::Trades(n) => t!("chart_labels.span.trades", n = n).to_string(),
-    }
+pub(super) fn period_choices(
+    field: ChartLabelField,
+    window: LabelWindow,
+) -> impl Iterator<Item = (LabelSpan, LabelWindow)> {
+    // Custom spans keep the previous window for switching back. Carry that
+    // same window in the menu value so the active row compares equal.
+    let seconds = QUICK_SECONDS
+        .into_iter()
+        .map(move |s| (LabelSpan::Seconds(s), window));
+    let windows = field
+        .window_choices()
+        .iter()
+        .map(|&w| (LabelSpan::Window, w));
+    let trades = QUICK_TRADES
+        .into_iter()
+        .map(move |n| (LabelSpan::Trades(n), window));
+    seconds
+        .chain(windows)
+        .chain(trades)
+        .filter(move |(span, _)| *span == LabelSpan::Window || field.in_volume_block())
 }
