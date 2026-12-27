@@ -1124,8 +1124,8 @@ impl ChartView {
         (self.render_range > 0.0 && pct.is_finite() && pct < 100_000.0).then_some(pct)
     }
 
-    /// The smallest window allowed for a chart priced at `price` — see [`MIN_RANGE_FRAC`].
-    fn min_range(price: f32) -> f32 {
+    /// The smallest window allowed for a chart priced at `price`.
+    pub fn min_range(price: f32) -> f32 {
         (price.abs() * MIN_RANGE_FRAC).max(f32::MIN_POSITIVE)
     }
 

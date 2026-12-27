@@ -72,3 +72,19 @@ fn hidden_book_with_the_toggle_off_has_no_zone() {
     // pixel of the plot for the stack's wheel either.
     assert_eq!(zone.x, PANE.x + PANE.w);
 }
+
+#[test]
+fn tiny_price_windows_hit_the_drawn_level() {
+    use moon_core::figures::Proj;
+    let mut map = super::PaneMap {
+        plot: PANE,
+        center: 1e-7,
+        range: 2e-10,
+        epoch_ms: 0.0,
+        left_rel: 0.0,
+        window_ms: 1.0,
+    };
+    assert!((map.y_of_price(map.price_at_y(40.0)) - 40.0).abs() < 0.1);
+    map.range = 0.0;
+    assert!(map.y_of_price(f64::from(map.center)).is_finite());
+}

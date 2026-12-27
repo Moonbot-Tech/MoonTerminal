@@ -41,7 +41,10 @@ impl Proj for PaneMap {
         self.price_at_rel(self.rel_y(y).clamp(0.0, 1.0))
     }
     fn y_of_price(&self, price: f64) -> f32 {
-        let rel_y = 0.5 - (price as f32 - self.center) / self.range.max(1e-9);
+        let range = self
+            .range
+            .max(moon_chart::view::ChartView::min_range(self.center));
+        let rel_y = 0.5 - (price as f32 - self.center) / range;
         self.plot.y + rel_y * self.plot.h
     }
 }
