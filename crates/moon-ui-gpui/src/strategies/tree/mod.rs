@@ -310,6 +310,10 @@ impl StrategiesView {
             .child(
                 constrain_folder_drag_to_tree(div())
                     .id("strat-tree-scroll")
+                    // MoonTree may have taken focus on empty space below the last row.
+                    .on_any_mouse_down(
+                        cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)),
+                    )
                     .flex_1()
                     .w_full()
                     .min_h_0()

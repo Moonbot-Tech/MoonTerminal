@@ -601,6 +601,16 @@ fn strategy_tree_shortcuts_require_exact_focus_and_share_copy_dispatch() {
     let window = read_src("strategies/mod.rs");
     assert_eq!(window.matches(".on_key_down(").count(), 1);
 
+    let panel = read_src("strategies/tree/mod.rs");
+    let body = code_only(braced_body(&panel, "pub(super) fn tree_panel("));
+    assert!(in_order(
+        &body,
+        &[
+            r#".id("strat-tree-scroll")"#,
+            ".on_any_mouse_down(",
+            "window.focus(&this.focus, cx)"
+        ]
+    ));
     let ui = read_src("strategies/tree/ui.rs");
     let keys = code_only(braced_body(&ui, "pub(crate) fn handle_tree_key("));
     let guard = keys
