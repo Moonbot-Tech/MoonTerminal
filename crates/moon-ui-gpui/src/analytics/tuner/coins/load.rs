@@ -128,20 +128,17 @@ impl AnalyticsView {
                     moon_core::db::tuner::coin_tuner_data(&q, &plan.variants, &picked_q, &picked);
                 // The headings count the listed coins THESE strategies traded, read off the
                 // per-coin aggregates this same pass produced.
-                let (bl_n, wl_n, auto_n) =
-                    plan.traded_reach(report.stats.as_ref().ok().map(Vec::as_slice));
+                let reach = plan.traded_reach(report.stats.as_ref().ok().map(Vec::as_slice));
                 (
                     report.stats,
                     report.kpi,
                     lists,
-                    bl_n,
-                    wl_n,
-                    auto_n,
+                    reach,
                     entries,
                     report.picked_strategies,
                 )
             },
-            move |this, (stats, kpi, lists, bl_n, wl_n, auto_n, entries, picked_strategies), cx| {
+            move |this, (stats, kpi, lists, reach, entries, picked_strategies), cx| {
                 let entries_outcome = CatchUpOutcome::of_read(&entries);
                 let picked_outcome = CatchUpOutcome::of_read(&picked_strategies);
                 let picked_error = picked_strategies.as_ref().err().cloned();
@@ -209,10 +206,7 @@ impl AnalyticsView {
                 this.coins.settle_filter();
                 if !edited {
                     let keep_kpi = this.keep_on_catch_up(after_report, kpi_outcome, report_req);
-                    this.coins.kpi.apply_or_keep(kpi, keep_kpi);
-                    this.coins.kpi_bl = bl_n;
-                    this.coins.kpi_wl = wl_n;
-                    this.coins.kpi_auto = auto_n;
+                    this.coins.apply_kpi(kpi, keep_kpi, reach);
                 } else {
                     // The edit's pending or running KPI was planned against the old saved
                     // baseline. Retire it and debounce one replacement over the rebased work.
@@ -351,8 +345,7 @@ impl AnalyticsView {
             return;
         }
         let plan = self.coins.plan(&universe);
-        let (bl_n, wl_n, auto_n) =
-            plan.traded_reach(self.coins.stats.data().map(|stats| stats.as_slice()));
+        let reach = plan.traded_reach(self.coins.stats.data().map(|stats| stats.as_slice()));
         let variants = plan.variants;
         self.spawn_latest_db(
             &[crate::analytics::bg::ReadLane::CoinKpi],
@@ -375,10 +368,7 @@ impl AnalyticsView {
                 if kpi.is_err() {
                     this.coins.dirty = true;
                 }
-                this.coins.kpi.apply(kpi);
-                this.coins.kpi_bl = bl_n;
-                this.coins.kpi_wl = wl_n;
-                this.coins.kpi_auto = auto_n;
+                this.coins.apply_kpi(kpi, false, reach);
                 cx.notify();
             },
         );

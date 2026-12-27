@@ -490,7 +490,9 @@ impl CoinsState {
         {
             stats.truncate(2);
         }
-        self.settle_filter();
+        if self.filter == CoinFilter::Suggested {
+            self.filter = CoinFilter::All;
+        }
     }
 
     /// Start a pick: retire any earlier request and return the new generation.
@@ -679,34 +681,6 @@ impl CoinsState {
         {
             *adopted = true;
             *awaiting_save = pending;
-        }
-    }
-
-    /// Retire an applied result once an actual pending edit reaches its saved baseline.
-    /// A no-op adoption keeps its hint instead of silently disappearing; later edits latch here.
-    /// Returning whether it retired lets the host rescore through its existing KPI scheduler.
-    pub(in crate::analytics::tuner) fn retire_saved_pick(&mut self) -> bool {
-        let pending = self.has_changes();
-        let retire = if let PickState::Done {
-            adopted: true,
-            awaiting_save,
-            ..
-        } = &mut self.pick
-        {
-            if pending {
-                *awaiting_save = true;
-                false
-            } else {
-                *awaiting_save
-            }
-        } else {
-            false
-        };
-        if retire {
-            self.drop_pick();
-            true
-        } else {
-            false
         }
     }
 
@@ -961,6 +935,27 @@ impl CoinsState {
         }
     }
 
+    /// Publish each matrix with its own headings. A pick may have been cleared
+    /// while a read containing its Auto column was in flight.
+    pub(super) fn apply_kpi(
+        &mut self,
+        mut result: ReadResult<Vec<VarStats>>,
+        keep: bool,
+        (bl, wl, auto): (usize, usize, Option<(usize, usize)>),
+    ) {
+        if let Ok(rows) = &mut result {
+            self.kpi_bl = bl;
+            self.kpi_wl = wl;
+            self.kpi_auto = if self.suggestion.is_some() {
+                auto
+            } else {
+                rows.truncate(2);
+                None
+            };
+        }
+        self.kpi.apply_or_keep(result, keep);
+    }
+
     /// Retire the current KPI request and start a new generation. Returns the new one.
     pub(in crate::analytics::tuner) fn bump_kpi(&mut self) -> u64 {
         self.kpi_seq = self.kpi_seq.wrapping_add(1);
@@ -972,6 +967,21 @@ impl CoinsState {
     /// deselecting a strategy leaves the table stuck on an empty "blacklist" view that
     /// reads as "no coins matched" when the truth is "no blacklist is known here".
     pub(in crate::analytics::tuner) fn settle_filter(&mut self) {
+        // An applied pick stays visible until a real edit reaches the saved baseline.
+        // A no-op adoption still has a useful verdict.
+        let pending = self.has_changes();
+        if let PickState::Done {
+            adopted: true,
+            awaiting_save,
+            ..
+        } = &mut self.pick
+        {
+            if pending {
+                *awaiting_save = true;
+            } else if *awaiting_save {
+                self.drop_pick();
+            }
+        }
         if !self.filter_available(self.filter) {
             self.filter = CoinFilter::All;
         }

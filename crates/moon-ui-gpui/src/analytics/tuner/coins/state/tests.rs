@@ -74,13 +74,43 @@ fn no_op_adoption_survives_until_a_real_edit_is_saved() {
     let seq = s.begin_pick();
     s.land_pick(seq, s.lists_rev, s.report_end, 30, Ok(pick_of(&["XBETA"])));
     s.adopt_pick();
-    assert!(!s.retire_saved_pick());
+    s.settle_filter();
     assert!(matches!(s.pick, PickState::Done { adopted: true, .. }));
     s.add_tokens(true, "XMANUAL");
-    assert!(!s.retire_saved_pick(), "pending edits must remain visible");
+    assert!(s.suggested().is_some(), "pending edits must remain visible");
     s.adopt(s.work.duplicate());
-    assert!(s.retire_saved_pick());
+    s.settle_filter();
     assert_eq!(s.pick, PickState::Idle);
+}
+
+/// A late matrix must not bring back a reset pick or relabel retained values.
+#[test]
+fn a_reset_while_recomputing_keeps_only_fact_and_manual() {
+    use moon_core::db::{FailCode, FailKind};
+    let mut s = CoinsState::default();
+    let seq = s.begin_pick();
+    assert!(s.land_pick(seq, 0, 0, 30, Ok(pick_of(&["XBETA"]))));
+    let seq = s.begin_pick();
+    s.apply_kpi(
+        Ok(vec![VarStats::default(); 3]),
+        false,
+        (2, 1, Some((3, 1))),
+    );
+    assert!(s.land_pick(seq, 0, 0, 30, Ok(pick_of(&[]))));
+    assert_eq!(s.kpi.data().unwrap().len(), 2);
+    assert_eq!(s.kpi_auto, None);
+
+    s.bump_kpi();
+    let busy = ReadFail::failed(
+        FailKind::Busy,
+        "synthetic",
+        "reports.sqlite",
+        "test",
+        FailCode::None,
+    );
+    s.apply_kpi(Err(busy), true, (0, 0, None));
+    assert_eq!(s.kpi.data().unwrap().len(), 2);
+    assert_eq!((s.kpi_bl, s.kpi_wl), (2, 1));
 }
 
 /// The header counts changed coins once even when both their list memberships change.

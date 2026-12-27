@@ -99,9 +99,13 @@ fn adopted_result_keeps_verdict_until_saved_baseline_arrives() {
         AutoView::Result(super::ResultModel { adopted: true, .. })
     ));
     assert!(m.pending.is_some());
-    assert!(!s.retire_saved_pick(), "unsaved edits retain their verdict");
+    s.settle_filter();
+    assert!(
+        s.suggested().is_some(),
+        "unsaved edits retain their verdict"
+    );
     s.adopt(s.work.duplicate());
-    assert!(s.retire_saved_pick());
+    s.settle_filter();
     assert!(s.suggested().is_none());
     let m = AutoCardModel::new(&s, true, false, true, 551);
     assert!(matches!(m.view, AutoView::Settings));
