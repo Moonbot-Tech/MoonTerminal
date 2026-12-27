@@ -112,7 +112,7 @@ impl WarnSlice {
         Self {
             badge,
             subject: subject.to_owned(),
-            blob: encode_series(base_ms, samples),
+            blob: encode_samples(base_ms, samples, <[u8; 2]>::from),
         }
     }
 
@@ -121,7 +121,7 @@ impl WarnSlice {
         Self {
             badge,
             subject: subject.to_owned(),
-            blob: encode_u16_series(base_ms, samples),
+            blob: encode_samples(base_ms, samples, u16::to_le_bytes),
         }
     }
 }
@@ -566,18 +566,7 @@ impl WarnStore {
         badge: i64,
         subject: &str,
     ) -> rusqlite::Result<Option<Vec<(u8, u8)>>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT blob FROM core_warning_series \
-             WHERE episode_id = ?1 AND badge = ?2 AND subject = ?3 LIMIT 1",
-        )?;
-        let mut rows = stmt.query(params![episode_id, badge, subject])?;
-        match rows.next()? {
-            Some(row) => {
-                let blob: Vec<u8> = row.get(0)?;
-                Ok(decode_series(&blob))
-            }
-            None => Ok(None),
-        }
+        self.stored_samples(episode_id, badge, subject, <(u8, u8)>::from)
     }
 
     /// Persist one episode's ±1 min ping slice (a `u16`-per-sample blob, as a round-trip exceeds a
@@ -621,6 +610,27 @@ impl WarnStore {
         badge: i64,
         subject: &str,
     ) -> rusqlite::Result<Option<Vec<u16>>> {
+        self.stored_samples(episode_id, badge, subject, u16::from_le_bytes)
+    }
+
+    /// Read one persisted slice and decode its samples: the shared body of both typed readers.
+    ///
+    /// Args:
+    ///     episode_id: The `core_warnings` row id.
+    ///     badge: Slice owner, zero for the server, otherwise the core id.
+    ///     subject: Persisted series kind.
+    ///     from_bytes: How the series kind reads its two-byte sample.
+    ///
+    /// Returns:
+    ///     The stored samples, `None` if no slice was captured or its blob is malformed, or a
+    ///     SQLite error.
+    fn stored_samples<T>(
+        &self,
+        episode_id: i64,
+        badge: i64,
+        subject: &str,
+        from_bytes: fn([u8; 2]) -> T,
+    ) -> rusqlite::Result<Option<Vec<T>>> {
         let mut stmt = self.conn.prepare(
             "SELECT blob FROM core_warning_series \
              WHERE episode_id = ?1 AND badge = ?2 AND subject = ?3 LIMIT 1",
@@ -629,7 +639,7 @@ impl WarnStore {
         match rows.next()? {
             Some(row) => {
                 let blob: Vec<u8> = row.get(0)?;
-                Ok(decode_u16_series(&blob))
+                Ok(decode_samples(&blob, from_bytes))
             }
             None => Ok(None),
         }
@@ -812,20 +822,22 @@ pub(crate) fn episodes_by_core(path: &Path) -> rusqlite::Result<HashMap<CoreId, 
     Ok(out)
 }
 
-/// Encode a scalar `u16` history slice as `[base_ms: i64 LE][n: u16 LE][n×(value u16 LE)]`.
-fn encode_u16_series(base_ms: i64, samples: &[u16]) -> Vec<u8> {
+/// Encode a history slice as `[base_ms: i64 LE][n: u16 LE][n×(two-byte sample)]`.
+///
+/// `to_bytes` lays one sample out: `(cpu u8, mem u8)` for a load slice, a `u16` LE for a ping one.
+fn encode_samples<T: Copy>(base_ms: i64, samples: &[T], to_bytes: fn(T) -> [u8; 2]) -> Vec<u8> {
     let n = samples.len().min(u16::MAX as usize);
     let mut out = Vec::with_capacity(10 + n * 2);
     out.extend_from_slice(&base_ms.to_le_bytes());
     out.extend_from_slice(&(n as u16).to_le_bytes());
-    for &value in samples.iter().take(n) {
-        out.extend_from_slice(&value.to_le_bytes());
+    for &sample in samples.iter().take(n) {
+        out.extend_from_slice(&to_bytes(sample));
     }
     out
 }
 
-/// Decode a slice written by [`encode_u16_series`]; `None` if the blob is truncated or malformed.
-fn decode_u16_series(blob: &[u8]) -> Option<Vec<u16>> {
+/// Decode a slice written by [`encode_samples`]; `None` if the blob is truncated or malformed.
+fn decode_samples<T>(blob: &[u8], from_bytes: fn([u8; 2]) -> T) -> Option<Vec<T>> {
     if blob.len() < 10 {
         return None;
     }
@@ -835,36 +847,7 @@ fn decode_u16_series(blob: &[u8]) -> Option<Vec<u16>> {
     }
     Some(
         (0..n)
-            .map(|i| u16::from_le_bytes([blob[10 + i * 2], blob[11 + i * 2]]))
-            .collect(),
-    )
-}
-
-/// Encode a history slice as `[base_ms: i64 LE][n: u16 LE][n×(cpu u8, mem u8)]`.
-fn encode_series(base_ms: i64, samples: &[(u8, u8)]) -> Vec<u8> {
-    let n = samples.len().min(u16::MAX as usize);
-    let mut out = Vec::with_capacity(10 + n * 2);
-    out.extend_from_slice(&base_ms.to_le_bytes());
-    out.extend_from_slice(&(n as u16).to_le_bytes());
-    for &(cpu, mem) in samples.iter().take(n) {
-        out.push(cpu);
-        out.push(mem);
-    }
-    out
-}
-
-/// Decode a slice written by [`encode_series`]; `None` if the blob is truncated or malformed.
-fn decode_series(blob: &[u8]) -> Option<Vec<(u8, u8)>> {
-    if blob.len() < 10 {
-        return None;
-    }
-    let n = u16::from_le_bytes([blob[8], blob[9]]) as usize;
-    if blob.len() < 10 + n * 2 {
-        return None;
-    }
-    Some(
-        (0..n)
-            .map(|i| (blob[10 + i * 2], blob[11 + i * 2]))
+            .map(|i| from_bytes([blob[10 + i * 2], blob[11 + i * 2]]))
             .collect(),
     )
 }
