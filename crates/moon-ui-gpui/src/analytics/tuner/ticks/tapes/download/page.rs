@@ -11,8 +11,8 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_core::market::tape_download::{CoinState, Snapshot, Stage};
 use moon_ui::{
-    MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant, MoonPalette, MoonProgress,
-    MoonTone, h_flex, v_flex,
+    MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonPalette, MoonProgress, MoonTone, h_flex,
+    v_flex,
 };
 use rust_i18n::t;
 
@@ -213,15 +213,10 @@ impl AnalyticsView {
     }
 
     /// "Download…" in the head of the sets, unfolded or in their column.
-    pub(in super::super) fn download_button(
-        &self,
-        p: MoonPalette,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(in super::super) fn download_button(&self, p: MoonPalette) -> Option<AnyElement> {
         let backend = self.backend.clone();
         let button = MoonButton::new("an-tapes-download")
             .variant(MoonButtonVariant::Soft)
-            .size(MoonButtonSize::density(cx))
             .mono(false)
             .leading_icon(MoonButtonIconSlot::new("icons/arrow-down.svg").color(p.text_soft))
             .when(self.is_managing(), |button| {

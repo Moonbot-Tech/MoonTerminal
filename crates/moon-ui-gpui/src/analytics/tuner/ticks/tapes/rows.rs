@@ -8,7 +8,7 @@ use gpui::*;
 use moon_backtest::tuner::tapes::{TapeAnswer, TapeTrade};
 use moon_core::db::tuner::ticks::tapes::Badge;
 use moon_ui::{
-    MoonButton, MoonButtonSize, MoonButtonVariant, MoonCheckbox, MoonDisclosure, MoonPalette,
+    MoonButton, MoonButtonVariant, MoonCheckbox, MoonDisclosure, MoonPalette,
     MoonScrollbarVisibility, MoonVirtualList, h_flex, v_flex,
 };
 use rust_i18n::t;
@@ -708,7 +708,6 @@ impl AnalyticsView {
                 h_flex().px(design::ui_px(cx, 10.0)).child(
                     MoonButton::new("an-tapes-filter-reset")
                         .variant(MoonButtonVariant::Soft)
-                        .size(MoonButtonSize::density(cx))
                         .mono(false)
                         .label(t!("analytics.backtest.filter_reset").to_string())
                         .on_click(cx.listener(move |this, _, _, cx| {

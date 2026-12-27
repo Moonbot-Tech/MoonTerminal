@@ -13,10 +13,10 @@ use moon_core::symbol::{Exchange, coin_match_key, coin_of_market_on, is_usd_stab
 use moon_core::util::fmt::{Form, short};
 use moon_core::venue::MarketKind;
 use moon_ui::{
-    MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant, MoonCheckbox,
-    MoonDisclosureDirection, MoonInput, MoonInputEvent, MoonInputState, MoonPalette, MoonPopover,
-    MoonPopoverPlacement, MoonScrollbarVisibility, MoonSize, MoonVirtualList,
-    MoonVirtualListScrollHandle, h_flex, v_flex,
+    MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonCheckbox, MoonDisclosureDirection,
+    MoonInput, MoonInputEvent, MoonInputState, MoonPalette, MoonPopover, MoonPopoverPlacement,
+    MoonScrollbarVisibility, MoonSize, MoonVirtualList, MoonVirtualListScrollHandle, h_flex,
+    v_flex,
 };
 use rust_i18n::t;
 
@@ -430,7 +430,6 @@ impl DownloadWindow {
         };
         let trigger = MoonButton::new("tape-download-coins-open")
             .label(label)
-            .size(MoonButtonSize::density(cx))
             .variant(MoonButtonVariant::Soft)
             .mono(false)
             .trailing_icon(MoonButtonIconSlot::caret(
@@ -463,7 +462,6 @@ impl DownloadWindow {
         let button = |id: &'static str, label: String| {
             MoonButton::new(id)
                 .label(label)
-                .size(MoonButtonSize::density(cx))
                 .variant(MoonButtonVariant::Soft)
                 .mono(false)
         };

@@ -291,7 +291,6 @@ impl AnalyticsView {
             .children(behind.then(|| {
                 MoonButton::new("an-tapes-refresh")
                     .variant(MoonButtonVariant::Soft)
-                    .size(MoonButtonSize::density(cx))
                     .mono(false)
                     .label(t!("analytics.ticks.sum.refresh").to_string())
                     .tooltip(t!("analytics.backtest.refresh_tip").to_string())
@@ -583,7 +582,6 @@ impl AnalyticsView {
                     .child(
                         MoonButton::new("an-tapes-idle")
                             .variant(MoonButtonVariant::Soft)
-                            .size(MoonButtonSize::density(cx))
                             .mono(false)
                             .label(act.to_string())
                             .tooltip(t!("analytics.backtest.idle_tip").to_string())

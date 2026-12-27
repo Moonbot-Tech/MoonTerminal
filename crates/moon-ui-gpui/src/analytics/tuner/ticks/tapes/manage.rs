@@ -26,8 +26,7 @@ use moon_core::market::cut::Conditions;
 use moon_core::market::tape_weights::{Snapshot, TAPE_WEIGHTS, Work, is_rewriting};
 use moon_core::market::trade_replay::trade_cache::cleanings;
 use moon_ui::{
-    MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant, MoonFacetKind, MoonPalette,
-    h_flex, v_flex,
+    MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonFacetKind, MoonPalette, h_flex, v_flex,
 };
 use rust_i18n::t;
 
@@ -347,7 +346,6 @@ impl AnalyticsView {
         let button = |id: &'static str, variant, label: String| {
             MoonButton::new(id)
                 .variant(variant)
-                .size(MoonButtonSize::density(cx))
                 .mono(false)
                 .label(label)
         };
@@ -454,7 +452,6 @@ impl AnalyticsView {
         let collection = self.ticks[TicksAxis::Backtest].tapes.collection();
         let pick_out = MoonButton::new("an-tapes-manage-cut")
             .variant(MoonButtonVariant::Soft)
-            .size(MoonButtonSize::density(cx))
             .mono(false)
             .label(t!("backtest_manage.cut").to_string())
             .tooltip(match collection {
@@ -470,7 +467,6 @@ impl AnalyticsView {
             .render();
         let close = MoonButton::new("an-tapes-manage-close")
             .variant(MoonButtonVariant::Soft)
-            .size(MoonButtonSize::density(cx))
             .mono(false)
             .leading_icon(MoonButtonIconSlot::new("icons/minimize.svg").color(p.text_soft))
             .label(t!("backtest_manage.close").to_string())
@@ -510,7 +506,7 @@ impl AnalyticsView {
                     .child(search)
                     .child(div().flex_1())
                     .child(pick_out)
-                    .children(self.download_button(p, cx))
+                    .children(self.download_button(p))
                     .child(self.insert_button(p, cx))
                     .child(self.save_menu(cx))
                     .child(close),

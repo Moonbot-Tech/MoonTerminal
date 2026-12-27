@@ -26,8 +26,8 @@ use moon_core::market::share::{
 use moon_core::market::trade_replay::trade_cache;
 use moon_core::market::trade_replay::venue_caps::TickValue;
 use moon_ui::{
-    MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant,
-    MoonContextMenuWindowExt as _, MoonMenuItem, MoonPalette, MoonWindowExt as _, h_flex,
+    MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonContextMenuWindowExt as _, MoonMenuItem,
+    MoonPalette, MoonWindowExt as _, h_flex,
 };
 use rust_i18n::t;
 
@@ -341,7 +341,6 @@ impl AnalyticsView {
         let n = self.ticks[TicksAxis::Backtest].tapes.meant_places().count();
         MoonButton::new("an-tapes-save-file")
             .variant(MoonButtonVariant::Soft)
-            .size(MoonButtonSize::density(cx))
             .leading_icon(MoonButtonIconSlot::new("icons/file.svg").color(p.text_soft))
             .tooltip(t!("backtest_files.save_tip", n = n).to_string())
             .disabled(n == 0 || self.has_files_job())
@@ -689,7 +688,6 @@ impl AnalyticsView {
         let button = |id: &'static str, label: String| {
             MoonButton::new(id)
                 .variant(MoonButtonVariant::Soft)
-                .size(MoonButtonSize::density(cx))
                 .mono(false)
                 .label(label)
         };

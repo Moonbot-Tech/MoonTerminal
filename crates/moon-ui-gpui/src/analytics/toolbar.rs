@@ -579,7 +579,6 @@ impl AnalyticsView {
                         } else {
                             MoonButtonVariant::Ghost
                         })
-                        .size(MoonButtonSize::density(cx))
                         .width(tab_width)
                         .selected(on)
                         .label(title)

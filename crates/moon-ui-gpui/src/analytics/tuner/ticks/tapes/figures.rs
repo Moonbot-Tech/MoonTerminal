@@ -4,9 +4,7 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_ui::{
-    MoonButton, MoonButtonSize, MoonButtonVariant, MoonPalette, MoonProgress, h_flex, v_flex,
-};
+use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, MoonProgress, h_flex, v_flex};
 use rust_i18n::t;
 use std::sync::Arc;
 
@@ -74,7 +72,6 @@ impl AnalyticsView {
                         .child(
                             MoonButton::new("an-tapes-count")
                                 .variant(MoonButtonVariant::Blue)
-                                .size(MoonButtonSize::density(cx))
                                 .mono(false)
                                 .label(label)
                                 .disabled(!pressable)
@@ -107,7 +104,6 @@ impl AnalyticsView {
         row.child(
             MoonButton::new("an-tapes-stop")
                 .variant(MoonButtonVariant::Soft)
-                .size(MoonButtonSize::density(cx))
                 .mono(false)
                 .label(t!("analytics.ticks.sum.stop").to_string())
                 .disabled(count.is_stopping())

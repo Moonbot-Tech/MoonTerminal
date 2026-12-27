@@ -4,10 +4,7 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_ui::{
-    MoonButton, MoonButtonSize, MoonButtonVariant, MoonPalette, MoonProgress, MoonTag, h_flex,
-    v_flex,
-};
+use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, MoonProgress, MoonTag, h_flex, v_flex};
 use rust_i18n::t;
 
 use super::super::axis::TicksAxis;
@@ -70,9 +67,8 @@ fn button(
     variant: MoonButtonVariant,
     enabled: bool,
     act: Act,
-    cx: &App,
 ) -> Div {
-    button_labelled(id, t!(key).to_string(), variant, enabled, act, cx)
+    button_labelled(id, t!(key).to_string(), variant, enabled, act)
 }
 
 /// [`button`] under a label already worded.
@@ -82,14 +78,12 @@ fn button_labelled(
     variant: MoonButtonVariant,
     enabled: bool,
     act: Act,
-    cx: &App,
 ) -> Div {
     tagged(
         id,
         MoonButton::new(id)
             .variant(variant)
             .mono(false)
-            .size(MoonButtonSize::density(cx))
             .label(label)
             .disabled(!enabled)
             .on_click(move |_, window, app| act(window, app))
@@ -342,7 +336,6 @@ fn confirmation(
                 MoonButtonVariant::Blue,
                 enabled,
                 acts.confirm.clone(),
-                cx,
             ))
             .child(button(
                 "an-ticks-sum-confirm-no",
@@ -350,7 +343,6 @@ fn confirmation(
                 MoonButtonVariant::Ghost,
                 true,
                 acts.cancel.clone(),
-                cx,
             )),
     )
 }
@@ -467,7 +459,6 @@ pub(in crate::analytics::tuner) fn summary_card_el(
                     MoonButtonVariant::Soft,
                     !running,
                     acts.refresh.clone(),
-                    cx,
                 )),
         );
     }
@@ -522,7 +513,6 @@ pub(in crate::analytics::tuner) fn summary_card_el(
                             MoonButtonVariant::Soft,
                             !*stopping,
                             acts.stop.clone(),
-                            cx,
                         )
                         .flex_none()
                         .self_start(),
@@ -555,7 +545,6 @@ pub(in crate::analytics::tuner) fn summary_card_el(
                 MoonButtonVariant::Blue,
                 true,
                 acts.engine.clone(),
-                cx,
             )
         }));
         if let Some(error) = &m.write_error {
@@ -684,7 +673,6 @@ pub(in crate::analytics::tuner) fn summary_card_el(
                 MoonButtonVariant::Ghost,
                 true,
                 acts.reset.clone(),
-                cx,
             ));
             body = body.child(actions).child(prose(
                 t!("analytics.ticks.sum.write_note").to_string(),

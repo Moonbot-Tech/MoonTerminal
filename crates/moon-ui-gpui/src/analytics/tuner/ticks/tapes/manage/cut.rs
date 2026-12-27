@@ -15,7 +15,7 @@ use moon_core::config::paths;
 use moon_core::db::backtest_sets::{self as store, Made, SetHead};
 use moon_core::market::cut::Conditions;
 use moon_core::market::kline_cache::KlineCache;
-use moon_ui::{MoonButton, MoonButtonSize, MoonButtonVariant, MoonPalette, h_flex, v_flex};
+use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, h_flex, v_flex};
 use rust_i18n::t;
 
 use super::super::super::axis::TicksAxis;
@@ -334,7 +334,6 @@ impl AnalyticsView {
         let button = |id: &'static str, variant, label: String| {
             MoonButton::new(id)
                 .variant(variant)
-                .size(MoonButtonSize::density(cx))
                 .mono(false)
                 .label(label)
         };

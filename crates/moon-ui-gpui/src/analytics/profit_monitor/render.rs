@@ -45,7 +45,6 @@ impl ProfitMonitorView {
                     .icon("icons/calendar.svg")
                     .tooltip(t!("profit_monitor.days.tooltip").to_string())
                     .variant(MoonButtonVariant::Soft)
-                    .size(MoonButtonSize::density(cx))
                     .selected(self.days_open)
                     .on_click(move |_, _, app| {
                         days_view.update(app, |this, cx| this.toggle_days(cx))

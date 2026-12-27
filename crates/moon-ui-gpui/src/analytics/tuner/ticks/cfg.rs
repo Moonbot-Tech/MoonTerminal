@@ -135,7 +135,6 @@ pub(in crate::analytics::tuner) fn pick_bar_el(
                         .tooltip(crate::panels::common::text_tooltip(model.one_tip.clone()))
                         .child(
                             MoonButton::new("tun-suggest-one-x")
-                                .size(MoonButtonSize::density(cx))
                                 .mono(false)
                                 .variant(MoonButtonVariant::Soft)
                                 .label(t!("analytics.ticks.pick.one").to_string())
@@ -152,7 +151,6 @@ pub(in crate::analytics::tuner) fn pick_bar_el(
                         .tooltip(crate::panels::common::text_tooltip(model.all_tip.clone()))
                         .child(
                             MoonButton::new("tun-suggest-run-x")
-                                .size(MoonButtonSize::density(cx))
                                 .mono(false)
                                 .variant(MoonButtonVariant::Blue)
                                 .label(model.all_label.clone())

@@ -28,7 +28,7 @@ use moon_core::market::mini_bars::pause_after;
 use moon_core::market::trade_replay::venue_caps::{KlineRoute, kline_route};
 use moon_core::util::now_unix_ms_i64;
 use moon_core::venue::Venue;
-use moon_ui::{MoonButton, MoonButtonSize, MoonButtonVariant, MoonPalette, h_flex};
+use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, h_flex};
 use rust_i18n::t;
 
 use super::super::axis::TicksAxis;
@@ -1065,7 +1065,6 @@ impl AnalyticsView {
         let button = |id: &'static str, label: String| {
             MoonButton::new(id)
                 .variant(MoonButtonVariant::Soft)
-                .size(MoonButtonSize::density(cx))
                 .mono(false)
                 .label(label)
         };

@@ -424,7 +424,6 @@ impl DownloadWindow {
         };
         let go = MoonButton::new("tape-download-go")
             .label(t!("backtest_download.go").to_string())
-            .size(MoonButtonSize::density(cx))
             .variant(MoonButtonVariant::Blue)
             .mono(false)
             .disabled(held_back.is_some() || form.is_ordering)

@@ -9,8 +9,8 @@ use jiff::tz::TimeZone;
 use moon_core::db::backtest_downloads::{Order, State};
 use moon_core::market::tape_download::{CoinState, JobView, Snapshot, Stage};
 use moon_ui::{
-    MoonButton, MoonButtonSize, MoonButtonVariant, MoonFacetKind, MoonPalette, MoonProgress,
-    MoonTone, h_flex, v_flex,
+    MoonButton, MoonButtonVariant, MoonFacetKind, MoonPalette, MoonProgress, MoonTone, h_flex,
+    v_flex,
 };
 use rust_i18n::t;
 
@@ -149,7 +149,6 @@ impl DownloadWindow {
                 .child(
                     MoonButton::new("tape-download-first")
                         .label(t!("backtest_download.tab.order").to_string())
-                        .size(MoonButtonSize::density(cx))
                         .variant(MoonButtonVariant::Soft)
                         .mono(false)
                         .on_click(cx.listener(|this, _, _, cx| this.show(Page::Order, cx)))
@@ -183,7 +182,6 @@ impl DownloadWindow {
         let button = |what: &'static str, key: &'static str, to: State, is_first: bool| {
             MoonButton::new(SharedString::from(format!("tape-download-{what}-{id}")))
                 .label(t!(key).to_string())
-                .size(MoonButtonSize::density(cx))
                 .variant(match is_first {
                     true => MoonButtonVariant::Blue,
                     false => MoonButtonVariant::Soft,
