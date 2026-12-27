@@ -153,14 +153,11 @@ impl CoreSysStatus {
     /// every Ping must not churn the panel's repaint signature (the panel keeps
     /// "Updated" live via its own 1 Hz tick).
     pub fn metrics_eq(&self, other: &Self) -> bool {
-        self.process_cpu_percent == other.process_cpu_percent
-            && self.system_cpu_percent == other.system_cpu_percent
-            && self.used_memory_mb == other.used_memory_mb
-            && self.free_physical_memory_mb == other.free_physical_memory_mb
-            && self.logical_cpu_count == other.logical_cpu_count
-            && self.round_trip_ms == other.round_trip_ms
-            && self.order_api_latency_ms == other.order_api_latency_ms
-            && self.extreme_memory_mode == other.extreme_memory_mode
+        *self
+            == Self {
+                updated_ms: self.updated_ms,
+                ..*other
+            }
     }
 
     /// Whether the core reported itself Compact. An unknown mode — no Ping yet — is not Compact,
@@ -425,33 +422,12 @@ impl CoreStartupStatus {
         if self.state == other.state && self.state.is_terminal() {
             return true;
         }
-        self.state == other.state
-            && self.current_step == other.current_step
-            && self.completed_mask == other.completed_mask
-            && self.elapsed_ms / 1000 == other.elapsed_ms / 1000
-            && self.received_sliced_bytes == other.received_sliced_bytes
-            && self.receive_rate_bytes_per_sec == other.receive_rate_bytes_per_sec
-            && self.active_sliced_transfers == other.active_sliced_transfers
-            && self.received_sliced_blocks == other.received_sliced_blocks
-            && self.duplicate_sliced_blocks == other.duplicate_sliced_blocks
-            && self.active_received_blocks == other.active_received_blocks
-            && self.active_expected_blocks == other.active_expected_blocks
-            && self.idle_for_ms == other.idle_for_ms
-            && self.current_step_retries == other.current_step_retries
-            && self.total_init_retries == other.total_init_retries
-            && self.reconnect_count == other.reconnect_count
-            && self.current_local_udp_port == other.current_local_udp_port
-            && self.current_port_sent_packets == other.current_port_sent_packets
-            && self.current_port_received_packets == other.current_port_received_packets
-            && self.previous_local_udp_port == other.previous_local_udp_port
-            && self.sent_packets_before_last_port_change
-                == other.sent_packets_before_last_port_change
-            && self.received_packets_before_last_port_change
-                == other.received_packets_before_last_port_change
-            && self.local_port_change_count == other.local_port_change_count
-            && self.round_trip_ms == other.round_trip_ms
-            && self.path_mtu_bytes == other.path_mtu_bytes
-            && self.downlink_delivery_percent == other.downlink_delivery_percent
+        self.elapsed_ms / 1000 == other.elapsed_ms / 1000
+            && *self
+                == Self {
+                    elapsed_ms: self.elapsed_ms,
+                    ..*other
+                }
     }
 }
 

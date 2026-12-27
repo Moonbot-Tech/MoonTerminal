@@ -35,7 +35,7 @@ use super::core_groups::{
     applicable_count, group_dead_count, group_facts, group_is_applied, saved_group_cores,
     saves_core,
 };
-use super::core_quick::{exchange_state_label, group_check_state, section_core_ids};
+use super::core_quick::{exchange_state_label, section_core_ids};
 use super::venue_label::venue_section_label;
 use crate::controls::CORE_COMBO_TRIGGER_W;
 use crate::controls::wrap_fit;
@@ -549,7 +549,7 @@ where
         }
         let exchange_label = venue_section_label(venue);
         let exchange_cores: Vec<u64> = section_core_ids(&members);
-        let trailing = exchange_state_label(group_check_state(&exchange_cores, selected));
+        let trailing = exchange_state_label(&exchange_cores, selected);
         let on_section = on_toggle_exchange.clone();
         let mut row =
             MoonMenuItem::action_label(format!("{id}-exchange-{section_index}"), exchange_label)
