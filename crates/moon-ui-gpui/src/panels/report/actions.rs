@@ -1409,6 +1409,7 @@ impl ReportPanel {
             let executor = cx.update(|cx| cx.background_executor().clone());
             let result = executor
                 .spawn(async move {
+                    let path = crate::persistence::with_ending(path, &suggested, std::path::Path::exists);
                     export::run(
                         &path,
                         fmt,

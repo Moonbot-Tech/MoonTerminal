@@ -616,7 +616,14 @@ impl Shell {
         cx.spawn_in(window, async move |view, cx| {
             let failed = match destination.await {
                 Ok(Ok(Some(path))) => cx
-                    .background_spawn(async move { user::export(&path, &preset) })
+                    .background_spawn(async move {
+                        let path = crate::persistence::with_ending(
+                            path,
+                            "preset.json",
+                            std::path::Path::exists,
+                        );
+                        user::export(&path, &preset)
+                    })
                     .await
                     .is_err(),
                 Ok(Err(_)) => true,

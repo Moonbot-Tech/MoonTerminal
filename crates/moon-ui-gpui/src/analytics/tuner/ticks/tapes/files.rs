@@ -36,6 +36,7 @@ use super::sets::{Chosen, stretch_of};
 use super::tree::Picked;
 use crate::analytics::AnalyticsView;
 use crate::design::{self, moon, moon_alpha};
+use crate::persistence::with_ending;
 
 /// How often work under way is looked at.
 const LOOK: Duration = Duration::from_millis(250);
@@ -178,36 +179,6 @@ fn zone_at(unix_ms: i64) -> i32 {
     (moon_core::util::time::local_utc_offset_ms_at(unix_ms) / 60_000) as i32
 }
 
-/// The path the user chose, with the ending of the name that was offered when he typed none. The
-/// system asked whether to replace the name as it was typed and no other, so one that the ending
-/// makes and that is taken gets a number.
-fn with_ending(path: PathBuf, offered: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
-    let Some(ending) = Path::new(offered).extension() else {
-        return path;
-    };
-    if path
-        .extension()
-        .is_some_and(|own| own.eq_ignore_ascii_case(ending))
-    {
-        return path;
-    }
-    let ending = ending.to_string_lossy();
-    let named = |number: &str| {
-        let mut name = path.clone().into_os_string();
-        name.push(format!("{number}.{ending}"));
-        PathBuf::from(name)
-    };
-    std::iter::once(named(""))
-        .chain(numbers().map(|number| named(&number)))
-        .find(|path| !taken(path))
-        .unwrap_or(path)
-}
-
-/// What tells a second one of a name from the first.
-fn numbers() -> impl Iterator<Item = String> {
-    (2..).map(|n| format!(" ({n})"))
-}
-
 /// Put stretches into a collection, or make one of this name. One that was deleted while the files
 /// were read is made anew. One that cannot be written is left as it is and a new one is made beside
 /// it: the tapes are in the store by now, and nothing else keeps them.
@@ -242,7 +213,7 @@ fn collect(into: Result<(i64, String), String>, of: &[sets::Stretch]) -> anyhow:
 
 /// A name beside one that is there.
 fn other_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
-    let other = numbers().map(|number| format!("{name}{number}"));
+    let other = crate::persistence::numbered_suffixes().map(|number| format!("{name}{number}"));
     { other }.find(|name| !taken(name)).unwrap_or_default()
 }
 
