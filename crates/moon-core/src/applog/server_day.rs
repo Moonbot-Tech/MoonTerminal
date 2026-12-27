@@ -122,7 +122,11 @@ fn convert_day(raw: &[u8], out: &mut impl Write) -> std::io::Result<usize> {
         }
         let text = match split_clock(line) {
             Some((stamp, rest)) => {
-                clock = stamp;
+                clock.clear();
+                clock.push_str(stamp);
+                if stamp.len() == 8 {
+                    clock.push_str(".000");
+                }
                 rest
             }
             None => line,
@@ -134,11 +138,11 @@ fn convert_day(raw: &[u8], out: &mut impl Write) -> std::io::Result<usize> {
     Ok(lines)
 }
 
-/// Splits a core log line into its clock, normalised to `HH:MM:SS.mmm`, and the text after it.
+/// Split off the original `HH:MM:SS` or `HH:MM:SS.mmm` stamp without allocating.
 ///
 /// Returns `None` for a line that does not start with a clock followed by white space (or by
 /// nothing): a message that merely begins with digits and colons is text, not a time.
-fn split_clock(line: &str) -> Option<(String, &str)> {
+pub fn split_clock(line: &str) -> Option<(&str, &str)> {
     let bytes = line.as_bytes();
     let digit = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
     let colon = |at: usize| bytes.get(at) == Some(&b':');
@@ -154,16 +158,16 @@ fn split_clock(line: &str) -> Option<(String, &str)> {
         return None;
     }
     // Every byte checked so far is ASCII, so these offsets are character boundaries.
-    let (end, millis) = if bytes.get(8) == Some(&b'.') && digit(9) && digit(10) && digit(11) {
-        (12, &line[9..12])
+    let end = if bytes.get(8) == Some(&b'.') && digit(9) && digit(10) && digit(11) {
+        12
     } else {
-        (8, "000")
+        8
     };
     let rest = &line[end..];
     if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
         return None;
     }
-    Some((format!("{}.{millis}", &line[..8]), rest.trim_start()))
+    Some((&line[..end], rest.trim_start()))
 }
 
 #[cfg(test)]

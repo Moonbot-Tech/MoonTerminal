@@ -42,15 +42,12 @@ fn a_line_without_a_clock_keeps_the_clock_before_it() {
 /// Text that only starts like a time is a message; cutting it would lose its first word.
 #[test]
 fn only_a_clock_followed_by_space_is_split_off() {
-    assert_eq!(
-        split_clock("01:02:03 text"),
-        Some(("01:02:03.000".into(), "text"))
-    );
+    assert_eq!(split_clock("01:02:03 text"), Some(("01:02:03", "text")));
     assert_eq!(
         split_clock("01:02:03.045\ttext"),
-        Some(("01:02:03.045".into(), "text"))
+        Some(("01:02:03.045", "text"))
     );
-    assert_eq!(split_clock("01:02:03"), Some(("01:02:03.000".into(), "")));
+    assert_eq!(split_clock("01:02:03"), Some(("01:02:03", "")));
     assert_eq!(split_clock("01:02:03x text"), None);
     assert_eq!(split_clock("01:02:03.4 text"), None);
     assert_eq!(split_clock("1:02:03 text"), None);
