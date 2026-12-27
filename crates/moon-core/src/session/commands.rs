@@ -671,11 +671,21 @@ impl SessionManager {
         core: CoreId,
         market: String,
         obj_uid: u64,
-        blob: Vec<u8>,
+        mut blob: Vec<u8>,
     ) -> Result<()> {
         if market.is_empty() || obj_uid == 0 || blob.is_empty() {
             return Ok(());
         }
+        let offset = self
+            .sessions
+            .iter()
+            .find(|s| s.id == core)
+            .and_then(|s| s.handle.client.get())
+            .and_then(|client| client.server_utc_offset_minutes());
+        anyhow::ensure!(
+            crate::alert_blob::shift_points(&mut blob, offset),
+            "chart alert needs the core clock"
+        );
         self.send_core_cmd(
             core,
             CoreCmd::ChartAlertUpsert {

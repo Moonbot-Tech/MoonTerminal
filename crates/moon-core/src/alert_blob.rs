@@ -105,6 +105,30 @@ fn tdatetime_to_unix_ms(dt: f64) -> f64 {
     (dt - DELPHI_UNIX_DAYS) * MS_PER_DAY
 }
 
+/// Translate the time coordinates between chart UTC and the core's local clock.
+/// A horizontal price has no time coordinate. The creation date at byte 22 is
+/// part of the object's identity and must survive every edit byte for byte.
+pub(crate) fn shift_points(blob: &mut [u8], minutes: Option<i64>) -> bool {
+    let points: &[usize] = match blob.first().copied() {
+        Some(T_SEGMENT) => &[48, 64],
+        Some(T_TRIANGLE) => &[48, 64, 80],
+        Some(T_FIBO) => &[64],
+        _ => return true,
+    };
+    let Some(minutes) = minutes else { return false };
+    let days = minutes as f64 / (24.0 * 60.0);
+    for &offset in points {
+        let Some(bytes) = blob
+            .get_mut(offset..)
+            .and_then(|b| b.first_chunk_mut::<8>())
+        else {
+            return false;
+        };
+        *bytes = (f64::from_le_bytes(*bytes) + days).to_le_bytes();
+    }
+    true
+}
+
 /// Decoded chart object (for displaying server alerts / round trips).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecodedAlert {

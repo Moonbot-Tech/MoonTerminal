@@ -550,6 +550,7 @@ pub(super) fn run(
     let log_delivery_off = !server.feed.log_delivery && station.is_none();
     let mut log_delivery_ignored = false;
     let mut ping_clock = ping_clock::PingClock::new(Instant::now());
+    let mut alerts_after_ping = false;
     // The offset in force, read once per connection: one indexed row from the replica the writer
     // keeps. Without a report sink nothing is stored for this core and nothing would be adopted
     // into the axis anyway (the adoption below is gated on the same sink). A read that fails
@@ -846,6 +847,7 @@ pub(super) fn run(
         // feed, but its packets prove nothing.
         let mut mixed_init_pass = false;
         let mut requalifying = false;
+        let mut request_alerts = false;
         for ev in lifecycle_events.drain(..) {
             if matches!(
                 &ev,
@@ -1295,14 +1297,20 @@ pub(super) fn run(
                 let _ = tx.send(FeedMsg::ChartAlerts(vec![
                     crate::feed::ChartAlertUpdate::Reset,
                 ]));
-                if server.feed.alerts {
-                    if let Err(error) = client.chart_alerts().request_snapshot() {
-                        log::warn!(
-                            "core {} request chart alerts snapshot failed: {error}",
-                            crate::feed::core_label(server.id)
-                        );
-                    }
-                }
+                request_alerts = server.feed.alerts;
+            }
+        }
+        // Prices alone need no clock. Ask again only if a timed object arrived before
+        // the first Ping, without retaining a second set of objects.
+        if is_ready
+            && (request_alerts || alerts_after_ping && client.server_utc_offset_minutes().is_some())
+        {
+            alerts_after_ping = false;
+            if let Err(error) = client.chart_alerts().request_snapshot() {
+                log::warn!(
+                    "core {} request chart alerts snapshot failed: {error}",
+                    crate::feed::core_label(server.id)
+                );
             }
         }
         if requalifying {
@@ -1763,11 +1771,17 @@ pub(super) fn run(
                                 obj.blob.len(),
                                 hex_dump(&obj.blob)
                             );
+                            let offset = client.server_utc_offset_minutes().map(|minutes| -minutes);
+                            let mut blob = obj.blob.clone();
+                            if !crate::alert_blob::shift_points(&mut blob, offset) {
+                                alerts_after_ping |= offset.is_none();
+                                continue;
+                            }
                             chart_alerts.push(crate::feed::ChartAlertUpdate::Upserted(
                                 crate::feed::ChartAlertRow {
                                     market: obj.market_name.clone(),
                                     obj_uid: obj.obj_uid,
-                                    blob: obj.blob.clone(),
+                                    blob,
                                 },
                             ));
                         }

@@ -42,6 +42,34 @@ fn bytes(hx: &str) -> Vec<u8> {
 }
 
 #[test]
+fn alert_points_follow_the_core_clock_but_the_creation_date_does_not() {
+    for (sample, points) in [
+        (BTC_SEGMENT, &[48, 64][..]),
+        (TRIANGLE, &[48, 64, 80]),
+        (MB_FIB_STRAT, &[64]),
+    ] {
+        let original = bytes(sample);
+        let mut blob = original.clone();
+        assert!(!shift_points(&mut blob, None));
+        assert_eq!(blob, original);
+        assert!(shift_points(&mut blob, Some(180)));
+        assert_eq!(&blob[..PAYLOAD_OFF], &original[..PAYLOAD_OFF]);
+        let at = |b: &[u8], i: usize| f64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+        for &i in points {
+            assert_eq!(at(&blob, i) - at(&original, i), 3.0 / 24.0);
+        }
+        assert!(shift_points(&mut blob, Some(-180)));
+        assert_eq!(blob, original);
+    }
+    for sample in [CHANNEL, HLINE_STRAT] {
+        let mut blob = bytes(sample);
+        assert!(shift_points(&mut blob, None));
+        assert!(shift_points(&mut blob, Some(180)));
+        assert_eq!(blob, bytes(sample));
+    }
+}
+
+#[test]
 fn decode_kinds() {
     assert!(matches!(
         decode(&bytes(MINA_HLINE)).unwrap().kind,
