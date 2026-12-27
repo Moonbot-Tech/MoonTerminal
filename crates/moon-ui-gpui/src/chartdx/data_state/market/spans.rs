@@ -63,7 +63,7 @@ pub(in crate::chartdx) fn read_volume_sets(
     Vec<((VolumeSpan, VolumeAt), VolumeSpanReadout)>,
     Vec<((VolumeSpan, VolumeAt), LiqSpanReadout)>,
 ) {
-    let started = std::time::Instant::now();
+    let started = crate::diag::timer();
     let rows: Vec<((VolumeSpan, VolumeAt), VolumeSpanReadout)> = resolve_span_keys(keys, cursor_ms)
         .into_iter()
         .filter_map(|(span, at)| {
@@ -85,10 +85,7 @@ pub(in crate::chartdx) fn read_volume_sets(
         })
         .collect();
     crate::diag::bump(&crate::diag::CHART_VOLUME_READS);
-    crate::diag::bump_by(
-        &crate::diag::CHART_VOLUME_READ_US,
-        started.elapsed().as_micros() as u64,
-    );
+    crate::diag::record_us(&crate::diag::CHART_VOLUME_READ_US, started);
     (rows, liq)
 }
 

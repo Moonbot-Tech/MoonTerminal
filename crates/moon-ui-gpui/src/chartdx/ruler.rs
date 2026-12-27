@@ -101,20 +101,17 @@ impl ChartEngine {
                 // the tick coverage, the bars outside it. The chart's drawn candles cannot — they
                 // are withheld wherever the prints are, which is the middle of the window (#1358).
                 if let Some(series) = replay.as_ref().filter(|_| !live) {
-                    let started = std::time::Instant::now();
+                    let started = crate::diag::timer();
                     let volume = series.volume_between(from, to);
                     crate::diag::bump(&crate::diag::CHART_VOLUME_READS);
-                    crate::diag::bump_by(
-                        &crate::diag::CHART_VOLUME_READ_US,
-                        started.elapsed().as_micros() as u64,
-                    );
+                    crate::diag::record_us(&crate::diag::CHART_VOLUME_READ_US, started);
                     return replay_volume_text(volume, &pr.quote);
                 }
                 // A frozen chart reads no live history: its rings hold the present, not the period
                 // on screen. The candles are the chart's own and answer for any period.
                 let readout = match (live, pr.core) {
                     (true, Some(core)) => {
-                        let started = std::time::Instant::now();
+                        let started = crate::diag::timer();
                         let readout = source.market_volume_span(
                             core,
                             &pr.market,
@@ -127,10 +124,7 @@ impl ChartEngine {
                         // path, and `render_diag.log` is where "does dragging the ruler cost
                         // anything" is answered. Only a read that happened is counted.
                         crate::diag::bump(&crate::diag::CHART_VOLUME_READS);
-                        crate::diag::bump_by(
-                            &crate::diag::CHART_VOLUME_READ_US,
-                            started.elapsed().as_micros() as u64,
-                        );
+                        crate::diag::record_us(&crate::diag::CHART_VOLUME_READ_US, started);
                         readout
                     }
                     _ => None,
