@@ -47,6 +47,34 @@ fn a_repeated_intent_gets_the_first_answer_for_ten_minutes() {
     );
 }
 
+/// Narrowing access replaces the transport while the same bot keeps its tap replies.
+#[test]
+fn a_grant_change_keeps_only_the_same_bots_answers() {
+    use moon_core::config::TelegramConfig;
+    let mut before = TelegramConfig {
+        authorized_chat_ids: vec![7, 8],
+        ..Default::default()
+    };
+    let mut state = crate::TelegramState::new(&before, crate::HostKind::Station);
+    let now = Instant::now();
+    state
+        .mini_trade_intents
+        .put(7, "tap".into(), now, answer("50"));
+    state.charts_busy = true;
+    let mut saved = before.clone();
+    saved.authorized_chat_ids.pop();
+    crate::reconcile(&mut state, &saved, &before);
+    assert!(state.charts_busy);
+    assert_eq!(
+        state.mini_trade_intents.get(7, "tap", now),
+        Some(answer("50"))
+    );
+
+    before.token = moon_core::config::Secret::new("fixture-only");
+    crate::reconcile(&mut state, &saved, &before);
+    assert_eq!(state.mini_trade_intents.get(7, "tap", now), None);
+}
+
 /// The ledger stays bounded: past its cap the OLDEST answer goes, and the newest is kept.
 #[test]
 fn the_ledger_forgets_the_oldest_past_its_cap() {
