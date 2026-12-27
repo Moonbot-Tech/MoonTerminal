@@ -35,33 +35,45 @@ fn a_segment_reads_back_as_the_state_after_every_change() {
     };
     let decoded = decode(seg.from_ms, &encode(&seg)).unwrap();
     let want = vec![
-        Decoded {
+        PriceSample {
             t_ms: 10_000,
             bid: 1.0e-8,
             ask: 1.1e-8,
             mark: 1.05e-8,
-            funding: Some((0.0001, 1_800_000)),
+            funding: Some(FundingRate {
+                rate: 0.0001,
+                next_ms: 1_800_000,
+            }),
         },
-        Decoded {
+        PriceSample {
             t_ms: 12_000,
             bid: 1.0e-8,
             ask: 1.2e-8,
             mark: 1.05e-8,
-            funding: Some((0.0001, 1_800_000)),
+            funding: Some(FundingRate {
+                rate: 0.0001,
+                next_ms: 1_800_000,
+            }),
         },
-        Decoded {
+        PriceSample {
             t_ms: 13_000,
             bid: 1.0e-8,
             ask: 1.2e-8,
             mark: 1.05e-8,
-            funding: Some((-0.0002, 1_800_000)),
+            funding: Some(FundingRate {
+                rate: -0.0002,
+                next_ms: 1_800_000,
+            }),
         },
-        Decoded {
+        PriceSample {
             t_ms: 14_000,
             bid: 0.9e-8,
             ask: 1.2e-8,
             mark: 1.0e-8,
-            funding: Some((-0.0002, 1_800_000)),
+            funding: Some(FundingRate {
+                rate: -0.0002,
+                next_ms: 1_800_000,
+            }),
         },
     ];
     assert_eq!(decoded, want);
@@ -96,7 +108,13 @@ fn funding_ahead_of_the_first_price_rides_on_it() {
     let decoded = decode(seg.from_ms, &encode(&seg)).unwrap();
     assert_eq!(decoded.len(), 1);
     assert_eq!(decoded[0].t_ms, 150);
-    assert_eq!(decoded[0].funding, Some((0.0003, 7)));
+    assert_eq!(
+        decoded[0].funding,
+        Some(FundingRate {
+            rate: 0.0003,
+            next_ms: 7
+        })
+    );
 }
 
 #[test]
@@ -150,7 +168,11 @@ fn a_cut_opens_with_the_state_in_force_and_keeps_only_its_stretch() {
     // 13 000 carries what held since 12 000; 18 000 is past the stretch.
     assert_eq!(shape, vec![(13_000, 1.1, 1.5), (15_000, 1.2, 1.6)]);
     assert!(
-        back.iter().all(|d| d.funding == Some((0.0001, 99_000))),
+        back.iter().all(|d| d.funding
+            == Some(FundingRate {
+                rate: 0.0001,
+                next_ms: 99_000
+            })),
         "funding in force carries into the cut"
     );
     // A stretch on a change starts with that change; one before the segment starts at it.

@@ -13,6 +13,7 @@
 //! the core sent.
 
 use super::ring::Segment;
+use super::{FundingRate, PriceSample};
 use crate::varint::{get_varint, put_varint, unzigzag, zigzag};
 
 /// Version of the layout above.
@@ -21,16 +22,6 @@ const BID: u8 = 1;
 const ASK: u8 = 2;
 const MARK: u8 = 4;
 const FUNDING: u8 = 8;
-
-/// The state one record leaves behind: every price, and funding once a record carried it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Decoded {
-    pub t_ms: i64,
-    pub bid: f64,
-    pub ask: f64,
-    pub mark: f64,
-    pub funding: Option<(f64, i64)>,
-}
 
 /// Why a blob could not be read back.
 #[derive(Debug, PartialEq, Eq)]
@@ -168,7 +159,7 @@ impl Reader<'_> {
 
 /// Decode a blob written by [`encode`] for a segment that starts at `from_ms`: the full state
 /// after every record.
-pub(super) fn decode(from_ms: i64, data: &[u8]) -> Result<Vec<Decoded>, DecodeError> {
+pub(super) fn decode(from_ms: i64, data: &[u8]) -> Result<Vec<PriceSample>, DecodeError> {
     let mut r = Reader { data, at: 0 };
     let version = r.byte()?;
     if version != VERSION {
@@ -176,13 +167,13 @@ pub(super) fn decode(from_ms: i64, data: &[u8]) -> Result<Vec<Decoded>, DecodeEr
     }
     let mut out = Vec::new();
     let mut t = from_ms;
-    let mut state: Option<Decoded> = None;
+    let mut state: Option<PriceSample> = None;
     while r.at < data.len() {
         t = t.saturating_add(i64::try_from(r.varint()?).unwrap_or(i64::MAX));
         let flags = r.byte()?;
         let mut next = match state {
             Some(s) => s,
-            None if flags & (BID | ASK | MARK) == BID | ASK | MARK => Decoded {
+            None if flags & (BID | ASK | MARK) == BID | ASK | MARK => PriceSample {
                 t_ms: t,
                 bid: 0.0,
                 ask: 0.0,
@@ -203,7 +194,10 @@ pub(super) fn decode(from_ms: i64, data: &[u8]) -> Result<Vec<Decoded>, DecodeEr
         }
         if flags & FUNDING != 0 {
             let rate = r.f64()?;
-            next.funding = Some((rate, unzigzag(r.varint()?)));
+            next.funding = Some(FundingRate {
+                rate,
+                next_ms: unzigzag(r.varint()?),
+            });
         }
         state = Some(next);
         out.push(next);
@@ -237,7 +231,7 @@ pub(super) fn cut(
         return Ok(None);
     }
     let kept = rest.iter().take_while(|r| r.t_ms <= to_ms);
-    let records: Vec<Decoded> = std::iter::once(Decoded {
+    let records: Vec<PriceSample> = std::iter::once(PriceSample {
         t_ms: start,
         ..state
     })
@@ -258,11 +252,12 @@ pub(super) fn cut(
         funding: records
             .iter()
             .filter_map(|r| {
-                r.funding.map(|(rate, next_ms)| super::ring::Funding {
-                    t_ms: r.t_ms,
-                    rate,
-                    next_ms,
-                })
+                r.funding
+                    .map(|FundingRate { rate, next_ms }| super::ring::Funding {
+                        t_ms: r.t_ms,
+                        rate,
+                        next_ms,
+                    })
             })
             .collect(),
     };
