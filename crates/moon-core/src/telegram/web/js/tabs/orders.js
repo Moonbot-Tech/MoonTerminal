@@ -91,10 +91,6 @@ function orderCoreLabel(order) {
     return order.core_name || "";
 }
 
-function orderIsProblem() {
-    return false;
-}
-
 /** Keep both sides of the price comparison even when the host lacks a quote. */
 function orderRow(order, data) {
     var row = el("div", "row order-row");
@@ -220,7 +216,6 @@ function paintOrders() {
             list,
             "orders",
             sectionsOf[s].items,
-            orderIsProblem,
             function (order) { return orderRow(order, data); },
             paintOrders,
             orderCoreKey,

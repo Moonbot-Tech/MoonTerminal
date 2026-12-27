@@ -123,20 +123,12 @@ function strategiesOf(core) {
     return out;
 }
 
-function strategyCoreProblem(core) {
-    var list = strategiesOf(core);
-    var i;
-    for (i = 0; i < list.length; i++) {
-        if (list[i].pending === "timed_out") return true;
-    }
-    return false;
-}
-
 /** Show checked and running counts together. Older stations omit the running state. */
 function strategyGroupSummary(items) {
     var on = 0;
     var total = 0;
     var running = 0;
+    var timedOut = 0;
     var reported = false;
     var i;
     var j;
@@ -145,6 +137,7 @@ function strategyGroupSummary(items) {
         for (j = 0; j < list.length; j++) {
             total += 1;
             if (list[j].checked) on += 1;
+            if (list[j].pending === "timed_out") timedOut += 1;
             if (list[j].active === true || list[j].active === false) reported = true;
             if (list[j].active === true) running += 1;
         }
@@ -152,6 +145,7 @@ function strategyGroupSummary(items) {
     var summary = el("span", "strategy-sum num");
     summary.appendChild(el("span", "", trf("mini_on_of", { on, total })));
     if (reported) summary.appendChild(el("span", "", trf("mini_strategies_running", { n: running })));
+    if (timedOut) summary.appendChild(el("span", "neg", trf("mini_strategies_unconfirmed", { n: timedOut }))).title = tr("mini_strategy_timed_out");
     return summary;
 }
 
@@ -506,7 +500,6 @@ function paintStrategies() {
             host,
             "strategies",
             sectionsOf[s].items,
-            strategyCoreProblem,
             function (core) { return strategyCoreBody(core, !!data.can_control); },
             paintStrategies,
             strategyCoreKey,
