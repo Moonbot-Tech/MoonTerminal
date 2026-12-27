@@ -105,11 +105,25 @@ pub enum ConfigLoad {
     Unreadable,
 }
 
-/// TOML's Display includes the original line, which can contain names and credentials.
-pub(super) fn parse_diagnostic(error: &toml::de::Error, text: &str) -> String {
-    let message = error.message();
-    let Some(prefix) = error.span().and_then(|span| text.get(..span.start)) else {
-        return message.to_owned();
+/// Replace the parser error before a caller can attach it to a printable error chain.
+pub fn parse_toml<T: DeserializeOwned>(text: &str) -> anyhow::Result<T> {
+    toml::from_str(text).map_err(|error| anyhow::Error::msg(parse_diagnostic(&error, text)))
+}
+
+/// Keep the failure and its location without the source line, key path or offending value.
+pub fn parse_diagnostic(error: &toml::de::Error, text: &str) -> String {
+    diagnostic(error.message(), error.span(), text)
+}
+
+/// The comment-preserving editor reports the same parser messages and byte offsets.
+pub(crate) fn diagnostic(
+    message: &str,
+    span: Option<std::ops::Range<usize>>,
+    text: &str,
+) -> String {
+    let message = parse_reason(message);
+    let Some(prefix) = span.and_then(|span| text.get(..span.start)) else {
+        return message;
     };
     let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
     let column = prefix
@@ -120,6 +134,50 @@ pub(super) fn parse_diagnostic(error: &toml::de::Error, text: &str) -> String {
         .count()
         + 1;
     format!("line {line}, column {column}: {message}")
+}
+
+/// Keys may themselves contain delimiters, so discard the entire detail of data-bearing errors.
+fn parse_reason(message: &str) -> String {
+    // Serde calls an unrecognized TOML key a field and includes its spelling.
+    if message.starts_with("unknown field") {
+        return "unknown key".to_owned();
+    }
+    for category in [
+        // The comment marker is grammar, so the complete recovery hint is safe.
+        "expected newline, `#`",
+        "duplicate key",
+        "dotted key",
+        "invalid type",
+        "invalid value",
+        "invalid length",
+        "unknown variant",
+        "missing field",
+        "duplicate field",
+    ] {
+        if message.lines().any(|line| line.starts_with(category)) {
+            return category.to_owned();
+        }
+    }
+    let mut reason = String::new();
+    let mut chars = message.chars();
+    while let Some(c) = chars.next() {
+        if matches!(c, '"' | '\'' | '`') {
+            while let Some(inner) = chars.next() {
+                if inner == c {
+                    break;
+                }
+                if inner == '\\' {
+                    chars.next();
+                }
+            }
+        } else {
+            reason.push(c);
+        }
+    }
+    if reason.trim().is_empty() {
+        return "invalid TOML".to_owned();
+    }
+    reason
 }
 
 /// Read TOML into `T` and report HOW it was read.
@@ -195,7 +253,7 @@ pub fn load_or_default<T: Default + DeserializeOwned>(
 /// Parsing an empty document follows the same defaulting path as an incomplete existing file.
 /// `T::default()` remains a fallback for a type that cannot be built from empty TOML.
 fn defaults_for_absent_file<T: Default + DeserializeOwned>(label: &str) -> T {
-    toml::from_str("").unwrap_or_else(|e| {
+    parse_toml("").unwrap_or_else(|e| {
         log::warn!("{label}: пустой документ не разбирается ({e}); беру Default");
         T::default()
     })

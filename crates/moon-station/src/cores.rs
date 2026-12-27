@@ -405,7 +405,7 @@ fn high_water_from_reports(
 /// station running and every core listed when one credential cannot be read, while rejecting
 /// malformed configuration. Listings never contain keys.
 fn from_station_file(text: &str, creds: Option<&Path>) -> anyhow::Result<Station> {
-    let file: StationFile = toml::from_str(text)?;
+    let file: StationFile = moon_core::config::parse_toml(text)?;
     anyhow::ensure!(!file.cores.is_empty(), "no [[core]] entries");
     // A uid keys a core's reports, traces and tape: two entries sharing one would merge two
     // cores' histories, and 0 means "unassigned" everywhere in the terminal.
@@ -451,7 +451,7 @@ fn from_station_file(text: &str, creds: Option<&Path>) -> anyhow::Result<Station
         });
         // Every other field keeps the terminal's own default for a new server.
         // `id` alone has no serde default; it is set from the uid below.
-        let mut server: ServerConfig = toml::from_str("id = 0")?;
+        let mut server: ServerConfig = moon_core::config::parse_toml("id = 0")?;
         server.uid = entry.uid;
         if entry.active {
             match key {
@@ -593,7 +593,7 @@ fn terminal_config(_missing: &Path) -> anyhow::Result<Station> {
 /// Returns:
 ///     `None` when the file lists cores of its own, which then load as on any station.
 fn terminal_config_with(text: &str) -> anyhow::Result<Option<Station>> {
-    let file: StationFile = toml::from_str(text)?;
+    let file: StationFile = moon_core::config::parse_toml(text)?;
     if !file.cores.is_empty() {
         return Ok(None);
     }

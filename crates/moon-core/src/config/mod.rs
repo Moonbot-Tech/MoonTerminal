@@ -72,7 +72,7 @@ mod tolerant;
 pub(crate) mod toml_io;
 pub use toml_io::{
     ConfigProblems, SettingsReset, config_problems, is_sealed, load_json,
-    preserve_unreadable_config, read_config_text,
+    parse_diagnostic, parse_toml, preserve_unreadable_config, read_config_text,
 };
 mod uid_counter;
 mod wire_id;

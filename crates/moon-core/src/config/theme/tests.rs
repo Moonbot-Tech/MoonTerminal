@@ -1,6 +1,16 @@
 use super::*;
 use crate::config::{HotkeysConfig, OrdersStyleSet};
 
+/// Both theme shapes must keep hand-edited colours out of a load warning.
+#[test]
+fn theme_errors_hide_the_bad_value() {
+    for text in ["bg = 'PRIVATE'", "[dark]\nbg = 'PRIVATE'"] {
+        let error = ChartThemeSet::resolve(Some(text)).expect_err("bad colour");
+        assert!(error.to_string().contains("invalid type"));
+        assert!(!format!("{error:#}").contains("PRIVATE"));
+    }
+}
+
 /// Builds a complete pre-marker file whose migrating colours are all retired defaults.
 fn legacy_retired_set() -> ChartThemeSet {
     let mut set = ChartThemeSet::default();

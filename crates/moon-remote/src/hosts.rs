@@ -87,8 +87,8 @@ impl Hosts {
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         match std::fs::read_to_string(path) {
             Ok(text) => {
-                let hosts: Self =
-                    toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
+                let hosts: Self = moon_core::config::parse_toml(&text)
+                    .with_context(|| format!("parse {}", path.display()))?;
                 hosts.remember_hosts();
                 Ok(hosts)
             }

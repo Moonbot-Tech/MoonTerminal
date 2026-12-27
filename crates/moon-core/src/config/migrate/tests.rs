@@ -3,6 +3,18 @@
 use super::servers::{TotalMode, WorkspaceMembership};
 use super::{FeedFlags, ServerConfig, config_from_legacy_enc};
 
+/// Legacy migration errors reach the same startup log as current server files.
+#[test]
+fn legacy_parse_errors_omit_private_lines() {
+    let text = "name = 'PRIVATE' key = 'PRIVATE_KEY'";
+    let error = config_from_legacy_enc(text.as_bytes(), None).expect_err("broken legacy file");
+    let chain = format!("{error:#}");
+    assert!(
+        chain.contains("line 1, column ") && !chain.contains("PRIVATE"),
+        "{chain}"
+    );
+}
+
 /// Regression target: removing group materialization from `config_from_legacy_enc` lets an older
 /// encrypted config reach schema v17 without durable Size, TP, or SL state for its server group.
 #[test]

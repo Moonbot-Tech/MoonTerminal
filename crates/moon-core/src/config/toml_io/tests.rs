@@ -5,6 +5,31 @@ use super::{
 };
 use std::path::{Path, PathBuf};
 
+/// A parser message can repeat the key and its table even after the source line is gone.
+#[test]
+fn private_toml_details_stay_out_of_chains() {
+    let text = "[PRIVATE_TABLE]\n'PRIVATE_KEY' = 1\n'PRIVATE_KEY' = 2";
+    let error = super::parse_toml::<toml::Table>(text).expect_err("duplicate key");
+    let chain = format!("{:#}", error.context("settings"));
+    assert!(
+        chain.contains("line 3, column ") && chain.contains("duplicate key"),
+        "{chain}"
+    );
+    assert!(!chain.contains("PRIVATE"), "{chain}");
+    let error = super::parse_toml::<SettingsFile>("version = 'PRIVATE'")
+        .err()
+        .expect("type");
+    assert_eq!(error.to_string(), "line 1, column 11: invalid type");
+    assert_eq!(
+        super::parse_reason("unknown variant `PRIVATE`"),
+        "unknown variant"
+    );
+    assert_eq!(
+        super::parse_reason(r#"unexpected "PR\"IVATE" between 'PRIVATE' and `PRIVATE`!"#),
+        "unexpected  between  and !"
+    );
+}
+
 /// Formatting the parser error directly would reveal the private contents of a broken line.
 #[test]
 fn broken_line_is_not_quoted_in_the_log() {

@@ -342,9 +342,37 @@ fn after_test_item(ts: &[&str]) -> usize {
     i
 }
 
+/// A helper's path argument has no visible origin. Restrict this check to picker and drop sources,
+/// where even an executable or a list of files can name an arbitrary private folder.
+fn dialog_path(call: &[&str], installer: bool) -> bool {
+    let private = |name: &str| {
+        matches!(
+            name,
+            "path" | "paths" | "dir" | "dirs" | "chosen" | "exe" | "destination" | "key_path"
+        ) || installer
+            && matches!(name, "e" | "error")
+            && !call.contains(&"file_failure")
+            && !call.contains(&"install_failure")
+    };
+    call.iter().any(|token| {
+        private(token)
+            || matches!(*token, "display" | "to_string_lossy")
+            || token
+                .split('{')
+                .skip(1)
+                .any(|field| field.split([':', '}']).next().is_some_and(private))
+    })
+}
+
 /// Check each call separately. Nested formatters inherit the outer writer's end position.
 fn offenders(source: &str, stall: bool) -> Vec<String> {
     let ts = tokens(source);
+    let picks_files = ts.iter().any(|token| {
+        matches!(
+            *token,
+            "prompt_for_paths" | "prompt_for_new_path" | "ExternalPaths"
+        )
+    });
     let mut bad = Vec::new();
     let mut bindings = Vec::new();
     let mut scopes = Vec::new();
@@ -403,7 +431,10 @@ fn offenders(source: &str, stall: bool) -> Vec<String> {
             if !matches!(&ts[..i], [.., "format" | "format_args", "!"]) {
                 writer_end = writer_end.max(i + end);
             }
-            if invalid(call, &bindings, i < writer_end) {
+            let log = matches!(&ts[..i], [.., "log", ":", ":", _, "!"] | [.., "log", "!"]);
+            if invalid(call, &bindings, i < writer_end)
+                || picks_files && log && dialog_path(call, ts.contains(&"download_moonbot"))
+            {
                 bad.push(call.concat().replace(['\n', '\r'], ""));
             }
         }
@@ -466,6 +497,23 @@ fn log_labels_recognize_private_arguments_and_prefixes() {
     ] {
         assert!(offenders(good, false).is_empty(), "false alarm {good}");
     }
+}
+
+/// A user-selected path must stay out of both success and failure records, even through Debug.
+#[test]
+fn log_labels_cover_file_pickers_and_drops() {
+    for bad in [
+        r#"cx.prompt_for_paths(opts); log::warn!("read {}", path.display());"#,
+        r#"cx.prompt_for_new_path(home, None); log::info!("wrote {dir:?}");"#,
+        r#"fn drop(p: ExternalPaths) { log::info!("files: {dirs:#?}"); }"#,
+        r#"cx.prompt_for_paths(opts); log::info!("started from {}", exe.display());"#,
+        r#"fn download_moonbot() { cx.prompt_for_paths(opts); log::warn!("failed: {e:#}"); }"#,
+        r#"cx.prompt_for_paths(opts); log::error!("{}", format!("{path:?}"));"#,
+    ] {
+        assert!(!offenders(bad, false).is_empty(), "missed {bad}");
+    }
+    let window = r#"cx.prompt_for_paths(opts); show(format!("{}", path.display()));"#;
+    assert!(offenders(window, false).is_empty());
 }
 
 /// Exceptions must still describe an actual violation, so obsolete exemptions cannot accumulate.

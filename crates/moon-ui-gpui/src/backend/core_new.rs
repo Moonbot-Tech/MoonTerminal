@@ -107,6 +107,8 @@ impl NewPhase {
             Self::Probing => "probe",
             Self::Review { .. } => "review",
             Self::Checking | Self::Checked { .. } => "check",
+            #[cfg(windows)]
+            Self::CheckingLocal | Self::ExistingLocal { .. } => "check",
             Self::Installing => "install",
             Self::Starting => "start",
             Self::Keys => "keys",

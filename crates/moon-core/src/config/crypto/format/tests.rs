@@ -3,6 +3,18 @@
 use super::*;
 use crate::config::crypto::slots::{Header, Slot};
 
+/// A malformed slot header must not expose its text through the unlock error chain.
+#[test]
+fn bad_header_reports_only_the_location_and_reason() {
+    let file = assemble(b"version = 'PRIVATE'", &[0; NONCE_LEN], b"payload");
+    let error = parse(&file).unwrap_err();
+    let chain = format!("{error:#}");
+    assert!(
+        chain.contains("line 1, column ") && !chain.contains("PRIVATE"),
+        "{chain}"
+    );
+}
+
 /// Build one machine-shaped slot with recognizable base64 content.
 fn slot(id: &str) -> Slot {
     Slot {

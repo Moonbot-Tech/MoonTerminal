@@ -6,12 +6,31 @@ use std::path::PathBuf;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use moon_core::applog::redact::file_failure;
 use moon_ui::{MoonButton, MoonPalette, MoonSpinner, h_flex, rgba_from, v_flex};
 use rust_i18n::t;
 
 use super::ConnectWizardView;
 use super::render::note;
 use crate::design;
+
+/// Only fixed installation steps may reach the log, since the context names the chosen folder.
+fn install_failure(error: &anyhow::Error) -> String {
+    let reason = error.to_string();
+    let step = match reason.split_whitespace().next() {
+        Some("download") => "download archive",
+        Some("read") => "read download",
+        Some("create") => "create folder",
+        Some("write") => "write file",
+        Some("open") => "open archive",
+        Some("start") => "start executable",
+        _ if reason.starts_with("the archive has no ") => "missing executable",
+        _ if reason.starts_with("the archive unpacks ") => "archive too large",
+        _ if reason.starts_with("the archive entry ") => "unsafe archive entry",
+        _ => "unpack archive",
+    };
+    file_failure(error, step)
+}
 
 /// Where the download stands.
 #[derive(Default)]
@@ -122,7 +141,10 @@ impl ConnectWizardView {
             let chosen = match selection.await {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
                 Ok(Err(error)) => {
-                    log::warn!("Moonbot folder dialog failed: {error}");
+                    log::warn!(
+                        "Moonbot folder dialog failed: {}",
+                        file_failure(&error, "selection")
+                    );
                     None
                 }
                 _ => None,
@@ -156,16 +178,15 @@ impl ConnectWizardView {
                     std::process::Command::new(&exe)
                         .current_dir(folder)
                         .spawn()
-                        .map_err(|e| anyhow::anyhow!("start {}: {e}", exe.display()))?;
-                    anyhow::Ok(exe)
+                        .map_err(|e| {
+                            anyhow::Error::new(e).context(format!("start {}", exe.display()))
+                        })?;
+                    anyhow::Ok(())
                 })
                 .await;
             match result {
-                Ok(exe) => {
-                    log::info!(
-                        "Moonbot started from {}; closing the terminal",
-                        exe.display()
-                    );
+                Ok(()) => {
+                    log::info!("Moonbot started; closing the terminal");
                     let _ = view.update(cx, |this, cx| {
                         this.download = Download::default();
                         cx.notify();
@@ -183,7 +204,7 @@ impl ConnectWizardView {
                     });
                 }
                 Err(e) => {
-                    log::warn!("Moonbot download failed: {e:#}");
+                    log::warn!("Moonbot download failed: {}", install_failure(&e));
                     let _ = view.update(cx, |this, cx| {
                         this.download = Download::Failed(
                             t!("connect_wizard.download.failed", reason = format!("{e:#}"))

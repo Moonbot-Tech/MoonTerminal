@@ -2,6 +2,23 @@
 
 use super::*;
 
+/// A malformed server file must not disclose a core name during tunnel setup or removal.
+#[test]
+fn mcp_edits_do_not_quote_cores() {
+    let text = Some("name = 'PRIVATE' key = 'PRIVATE_KEY'");
+    for error in [
+        with_mcp(text, "https://node.example").unwrap_err(),
+        with_tunnel(text, "fixture").unwrap_err(),
+        without_tunnel(text).unwrap_err(),
+    ] {
+        let chain = format!("{error:#}");
+        assert!(
+            chain.contains("line 1, column ") && !chain.contains("PRIVATE"),
+            "{chain}"
+        );
+    }
+}
+
 /// A user-provided destination must never become a URL path, local certificate, or shell argument.
 #[test]
 fn public_hosts_reject_local_destinations_and_injection() {

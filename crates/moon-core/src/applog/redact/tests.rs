@@ -1,5 +1,91 @@
 use super::*;
 
+/// A UNC marker is two separators, even though a Debug escape is also two backslashes.
+#[test]
+fn share_and_drive_roots_match_their_verbatim_and_debug_forms() {
+    let share = r"\\nas\share\MT";
+    let extended = r"\\?\UNC\nas\share\MT";
+    for (root, spelling) in [
+        (share, share),
+        (share, "//NAS/Share/mt"),
+        (share, extended),
+        (share, "//?/unc/NAS/share/MT"),
+        (extended, share),
+        (r"C:\Data", r"\\?\C:\Data"),
+        (r"\\?\C:\Data", "c:/data"),
+    ] {
+        let line = format!(r"{spelling}\x");
+        assert_eq!(root_len(&line, root, true), Some(spelling.len()), "{line}");
+        let debug = format!("{line:?}");
+        let quoted = debug.strip_prefix('"').unwrap();
+        let len = root_len(quoted, root, true).expect("escaped path");
+        assert_eq!(&quoted[len..], "\\\\x\"");
+        assert_eq!(root_len(&format!("{spelling}X"), root, true), None);
+    }
+    assert_eq!(root_len(r"\nas\share\MT\x", share, true), None);
+}
+
+/// Windows reports no parent for a share root even though it identifies a private server.
+#[cfg(windows)]
+#[test]
+fn share_roots_are_not_discarded_as_drive_letters() {
+    let mut known = Known::default();
+    known.add_root(Path::new(r"\\?\UNC\nas\share\"), "<data>");
+    assert_eq!(mask_line(r"\\NAS\share\x", &known), r"<data>\x");
+}
+
+/// An unresolved directory must still be private and the two macOS home spellings equivalent.
+#[test]
+fn unresolved_roots_and_volume_aliases_remain_private() {
+    let temp = tempfile::tempdir().unwrap();
+    let missing = temp.path().join("not-created");
+    let mut known = Known::default();
+    known.add_paths(&missing, "<data>");
+    assert_eq!(mask_line(&missing.display().to_string(), &known), "<data>");
+    let home = "/Users/Fixture";
+    let volume = "/System/Volumes/Data/Users/Fixture";
+    assert_eq!(mac_home_alias(home), volume);
+    assert_eq!(mac_home_alias(volume), home);
+}
+
+/// Registering only the link leaks the target in library errors that resolve it first.
+#[cfg(any(unix, windows))]
+#[test]
+fn linked_directory_and_resolved_target_are_both_masked() {
+    let temp = tempfile::tempdir().unwrap();
+    let real = temp.path().join("actual");
+    let link = temp.path().join("alias");
+    std::fs::create_dir(&real).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    #[cfg(windows)]
+    if let Err(error) = std::os::windows::fs::symlink_dir(&real, &link) {
+        if error.raw_os_error() == Some(1314) {
+            return; // Windows requires the symlink privilege or Developer Mode.
+        }
+        panic!("create symlink: {error}");
+    }
+    let mut known = Known::default();
+    known.add_paths(&link, "<data>");
+    for path in [link, real.canonicalize().unwrap()] {
+        assert_eq!(mask_line(&format!("{path:?}"), &known), "\"<data>\"");
+    }
+}
+
+/// Even the root cause may carry a file name; neither it nor its context belongs in the log.
+#[test]
+fn file_failure_keeps_the_step_and_io_kind_only() {
+    let io = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "PRIVATE");
+    let error = anyhow::Error::new(io).context("start PRIVATE");
+    assert_eq!(file_failure(&error, "start"), "start: PermissionDenied");
+    let error = anyhow::Error::new(std::io::Error::from_raw_os_error(5)).context("write PRIVATE");
+    assert!(file_failure(&error, "write").ends_with("(os error 5)"));
+    assert_eq!(
+        file_failure(&anyhow::anyhow!("PRIVATE"), "dialog"),
+        "dialog"
+    );
+}
+
 /// A username prefix must not consume another user's folder or leave a nested data root visible.
 #[test]
 fn private_paths_match_whole_components() {

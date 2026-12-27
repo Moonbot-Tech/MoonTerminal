@@ -1000,7 +1000,10 @@ impl SettingsView {
                     });
                 }
             }
-            Ok(Err(error)) => log::warn!("key file dialog failed: {error}"),
+            Ok(Err(error)) => log::warn!(
+                "key file dialog failed: {}",
+                moon_core::applog::redact::file_failure(&error, "selection")
+            ),
             _ => {}
         })
         .detach();

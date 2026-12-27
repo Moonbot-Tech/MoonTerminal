@@ -90,7 +90,7 @@ fn public_origin(host: &str) -> Result<(String, String)> {
 /// Preserve all unrelated station configuration and refuse to silently move an established audience.
 /// A section that holds only the ChatGPT tunnel gains the public origin beside it.
 fn with_mcp(current: Option<&str>, origin: &str) -> Result<Option<String>> {
-    let mut table: toml::Table = toml::from_str(current.context("station.toml is missing")?)?;
+    let mut table: toml::Table = super::station_table(current.context("station.toml is missing")?)?;
     if let Some(section) = table.get_mut("mcp").and_then(toml::Value::as_table_mut) {
         if section.get("public_url").is_none() {
             section.insert("public_url".into(), toml::Value::String(origin.into()));
@@ -121,7 +121,7 @@ fn with_mcp(current: Option<&str>, origin: &str) -> Result<Option<String>> {
 /// stays, so Claude's address and its clients survive adding ChatGPT. `None` when it already holds
 /// this tunnel.
 fn with_tunnel(current: Option<&str>, tunnel_id: &str) -> Result<Option<String>> {
-    let mut table: toml::Table = toml::from_str(current.context("station.toml is missing")?)?;
+    let mut table: toml::Table = super::station_table(current.context("station.toml is missing")?)?;
     let section = table
         .entry("mcp")
         .or_insert_with(|| toml::Value::Table(toml::Table::new()))
@@ -137,7 +137,7 @@ fn with_tunnel(current: Option<&str>, tunnel_id: &str) -> Result<Option<String>>
 /// `station.toml` without the tunnel: `tunnel_id` leaves `[mcp]`, and the section goes with it
 /// when no public origin is left in it. `None` when there was no tunnel.
 fn without_tunnel(current: Option<&str>) -> Result<Option<String>> {
-    let mut table: toml::Table = toml::from_str(current.context("station.toml is missing")?)?;
+    let mut table: toml::Table = super::station_table(current.context("station.toml is missing")?)?;
     let Some(section) = table.get_mut("mcp").and_then(toml::Value::as_table_mut) else {
         return Ok(None);
     };

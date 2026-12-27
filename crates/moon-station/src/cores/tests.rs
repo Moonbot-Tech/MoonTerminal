@@ -1,5 +1,26 @@
 use super::*;
 
+/// Reload prints the whole chain, including nested failures from station.toml.
+#[test]
+fn station_parse_errors_hide_private_lines_and_keys() {
+    for text in [
+        "name = 'PRIVATE' key = 'PRIVATE_KEY'",
+        "[PRIVATE]\n[PRIVATE]",
+        "[[core]]\nuid = 'PRIVATE'\nname = 'PRIVATE'",
+        "[[core]]\nuid = 3\nname = 'A'\nPRIVATE_FIELD = 'PRIVATE_KEY'",
+    ] {
+        let error = from_station_file(text, None)
+            .err()
+            .expect("invalid station");
+        let chain = format!("{:#}", error.context("reload"));
+        assert!(
+            chain.contains("line ") && chain.contains("column "),
+            "{chain}"
+        );
+        assert!(!chain.contains("PRIVATE"), "{chain}");
+    }
+}
+
 /// A dropped stored override would make the feed and listing disagree with the terminal after reload.
 #[test]
 fn stored_core_override_reaches_the_feed_and_listing_without_dns() {

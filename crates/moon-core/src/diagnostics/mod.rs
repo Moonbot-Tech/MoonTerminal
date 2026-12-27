@@ -399,7 +399,8 @@ fn read_file() -> FileState {
         Ok(text) => match config::parse(&text) {
             Ok(cfg) => FileState::Parsed(cfg),
             Err(e) => FileState::Unusable(format!(
-                "diagnostics.toml: {e}; используются значения по умолчанию, файл не изменяется"
+                "diagnostics.toml: {}; используются значения по умолчанию, файл не изменяется",
+                crate::config::parse_diagnostic(&e, &text)
             )),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => FileState::Absent,

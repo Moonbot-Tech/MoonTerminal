@@ -372,16 +372,16 @@ impl OrdersStyleSet {
     }
 
     /// Migrate valid legacy files without treating a malformed document as a default dark set.
-    fn resolve(text: &str) -> Result<(Self, bool), toml::de::Error> {
+    fn resolve(text: &str) -> anyhow::Result<(Self, bool)> {
         // Choosing the same lines in both themes is valid.
         if text.contains("[dark") || text.contains("[light") {
-            return Ok((toml::from_str(text)?, false));
+            return Ok((super::parse_toml(text)?, false));
         }
         // Old flat file → take the dark set from the file and the light set from its own default.
         // A file carrying no theme table can still hold the set-level switch — hand-trimmed to it,
         // say — and a stored answer is kept whatever shape the rest of the file has.
-        let flat: OrdersStyle = toml::from_str(text)?;
-        let value = toml::from_str::<toml::Value>(text)?;
+        let flat: OrdersStyle = super::parse_toml(text)?;
+        let value = super::parse_toml::<toml::Value>(text)?;
         // Both set-level switches default to on when absent, the shipped behaviour.
         let stored = |key: &str| {
             value

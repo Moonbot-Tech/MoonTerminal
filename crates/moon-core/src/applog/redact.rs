@@ -28,17 +28,17 @@ struct Known {
     hosts: Vec<String>,
 }
 
-/// Install the roots after the data override and before the logger accepts records.
+/// Resolve aliases before taking the logger lock, since a root may be on a network drive.
 pub(super) fn init_paths() {
-    let data = crate::config::paths::data_dir_raw();
-    let home = dirs::home_dir();
-    let mut known = KNOWN
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    known.add_root(&data, "<data>");
-    if let Some(home) = home {
-        known.add_root(&home, "<home>");
+    let mut paths = Known::default();
+    paths.add_paths(&crate::config::paths::data_dir_raw(), "<data>");
+    if let Some(home) = dirs::home_dir() {
+        paths.add_paths(&home, "<home>");
     }
+    KNOWN
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .roots = paths.roots;
 }
 
 /// Remember configured DNS endpoints only. Literal addresses already have their own scanner.
@@ -62,17 +62,39 @@ pub fn remember_endpoints<'a>(endpoints: impl IntoIterator<Item = &'a str>) {
 }
 
 impl Known {
+    /// Keep the launch spelling even when the directory does not exist yet.
+    fn add_paths(&mut self, path: &Path, mask: &'static str) {
+        self.add_root(path, mask);
+        if let Ok(resolved) = path.canonicalize() {
+            self.add_root(&resolved, mask);
+        }
+    }
+
     /// A drive or filesystem root alone would match unrelated paths.
     fn add_root(&mut self, path: &Path, mask: &'static str) {
-        if path.parent().is_none() || !path.is_absolute() {
+        if !path.is_absolute() {
             return;
         }
         let text = path.to_string_lossy();
+        // A share itself can be the resolved target of a mapped drive.
+        if path.parent().is_none() && !(cfg!(windows) && windows_path(&text).0) {
+            return;
+        }
         let root = text.trim_end_matches(std::path::is_separator);
-        if !root.is_empty() {
+        if !root.is_empty() && !self.roots.iter().any(|(known, _)| known == root) {
             self.roots.push((root.to_owned(), mask));
-            self.roots
-                .sort_by_key(|(root, _)| std::cmp::Reverse(root.len()));
+            if cfg!(target_os = "macos") && mask == "<home>" {
+                self.roots.push((mac_home_alias(root), mask));
+            }
+            // A verbatim prefix on a shorter home must not give it priority over nested data.
+            self.roots.sort_by_key(|(root, _)| {
+                let path = if cfg!(windows) {
+                    windows_path(root).1
+                } else {
+                    root
+                };
+                std::cmp::Reverse(path.len())
+            });
         }
     }
 
@@ -118,18 +140,61 @@ impl Known {
     }
 }
 
+/// A home on the writable volume can also appear under the unified macOS filesystem.
+fn mac_home_alias(home: &str) -> String {
+    const DATA: &str = "/System/Volumes/Data";
+    match home.strip_prefix(DATA).filter(|path| path.starts_with('/')) {
+        Some(path) => path.to_owned(),
+        None => format!("{DATA}{home}"),
+    }
+}
+
+/// Separate the UNC marker from the path so two leading slashes cannot become one Debug escape.
+/// Canonicalization may add a verbatim prefix to either a drive or a share.
+fn windows_path(text: &str) -> (bool, &str) {
+    let Some(rest) = text
+        .strip_prefix(r"\\\\")
+        .or_else(|| text.strip_prefix(r"\\"))
+        .or_else(|| text.strip_prefix("//"))
+    else {
+        return (false, text);
+    };
+    let Some(path) = rest.strip_prefix('?').and_then(strip_separator) else {
+        return (true, rest);
+    };
+    if let Some(share) = path
+        .get(..3)
+        .filter(|s| s.eq_ignore_ascii_case("UNC"))
+        .and_then(|_| path.get(3..))
+        .and_then(strip_separator)
+    {
+        return (true, share);
+    }
+    (false, path)
+}
+
+/// Debug output doubles a backslash but leaves a forward slash alone.
+fn strip_separator(text: &str) -> Option<&str> {
+    text.strip_prefix(r"\\")
+        .or_else(|| text.strip_prefix(['/', '\\']))
+}
+
 /// Windows path comparisons ignore separator direction and case, including non-ASCII home names.
 fn root_len(text: &str, root: &str, windows: bool) -> Option<usize> {
     let rest = if windows {
-        let mut chars = text.chars();
+        let (unc, path) = windows_path(text);
+        let (root_unc, root) = windows_path(root);
+        if unc != root_unc {
+            return None;
+        }
+        let mut chars = path.chars();
         for expected in root.chars() {
+            if matches!(expected, '/' | '\\') {
+                chars = strip_separator(chars.as_str())?.chars();
+                continue;
+            }
             let actual = chars.next()?;
-            if matches!(expected, '/' | '\\') && matches!(actual, '/' | '\\') {
-                // Debug-formatted Windows paths double each backslash.
-                if actual == '\\' && chars.as_str().starts_with('\\') {
-                    chars.next();
-                }
-            } else if !actual.eq_ignore_ascii_case(&expected)
+            if !actual.eq_ignore_ascii_case(&expected)
                 && !actual.to_lowercase().eq(expected.to_lowercase())
             {
                 return None;
@@ -152,6 +217,18 @@ const MASK: &str = "<addr>";
 /// Longest colon run worth scanning as an IPv6 literal; the longest legal form is 45 characters,
 /// and the extra room lets a trailing `:port` or a malformed tail be seen and rejected as a whole.
 const MAX_IPV6: usize = 64;
+
+/// A file dialog or writer can embed a private path even in the innermost error.
+/// Keep the OS cause when available and use the caller's fixed category otherwise.
+pub fn file_failure(error: &anyhow::Error, category: &'static str) -> String {
+    let Some(io) = error.downcast_ref::<std::io::Error>() else {
+        return category.to_owned();
+    };
+    match io.raw_os_error() {
+        Some(code) => format!("{category}: {:?} (os error {code})", io.kind()),
+        None => format!("{category}: {:?}", io.kind()),
+    }
+}
 
 /// Remove addresses and the current connection's configured key before text is bounded.
 pub(crate) fn core_diagnostic(text: &str, key: &str) -> String {

@@ -673,12 +673,12 @@ impl ChartThemeSet {
     ///     The set to install, and whether it must be written back. The flag is what keeps a
     ///     marker-shaped file that neither moved generation nor needed reshaping from being
     ///     rewritten on every launch.
-    fn resolve(text: Option<&str>) -> Result<(Self, bool), toml::de::Error> {
+    fn resolve(text: Option<&str>) -> anyhow::Result<(Self, bool)> {
         let Some(text) = text else {
             return Ok((Self::default(), true));
         };
         if has_set_tables(text) {
-            let mut set: Self = toml::from_str(text)?;
+            let mut set: Self = super::parse_toml(text)?;
             // This branch never re-saved before, so it still writes only when the palette
             // generation actually moved. An already-migrated or fully custom file costs no write.
             // That includes a file with no `[obsidian]` table: serde has already filled it with
@@ -687,7 +687,7 @@ impl ChartThemeSet {
             return Ok((set, moved));
         }
         // Migrate only a successfully parsed legacy flat theme.
-        let mut flat: ChartTheme = toml::from_str(text)?;
+        let mut flat: ChartTheme = super::parse_toml(text)?;
         // Scoped to the flat side deliberately: `light` below is built fresh from the current
         // defaults and cannot hold a retired byte, and a flat file predates the marker by
         // construction, so there is no generation to gate on either.

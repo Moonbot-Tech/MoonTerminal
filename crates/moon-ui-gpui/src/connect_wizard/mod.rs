@@ -25,6 +25,7 @@ mod start;
 mod tests;
 
 use gpui::*;
+use moon_core::applog::redact::file_failure;
 use moon_core::config::eula::EulaAcceptance;
 use moon_core::config::{Language, UiThemeMode};
 use moon_remote::core_move::CoreVersion;
@@ -692,7 +693,10 @@ impl ConnectWizardView {
                     });
                 }
             }
-            Ok(Err(error)) => log::warn!("settings archive dialog failed: {error}"),
+            Ok(Err(error)) => log::warn!(
+                "settings archive dialog failed: {}",
+                file_failure(&error, "selection")
+            ),
             _ => {}
         })
         .detach();
@@ -716,7 +720,10 @@ impl ConnectWizardView {
                     });
                 }
             }
-            Ok(Err(error)) => log::warn!("key file dialog failed: {error}"),
+            Ok(Err(error)) => log::warn!(
+                "key file dialog failed: {}",
+                file_failure(&error, "selection")
+            ),
             _ => {}
         })
         .detach();

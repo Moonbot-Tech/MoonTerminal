@@ -1,5 +1,27 @@
 use super::*;
 
+/// Hosts cannot be masked by registration when the file itself cannot be loaded.
+#[test]
+fn unreadable_hosts_never_print_the_login_or_key() {
+    let path = std::env::temp_dir().join(format!("hosts-{}.toml", std::process::id()));
+    for text in [
+        "admin = 'PRIVATE' fingerprint = 'PRIVATE_KEY'",
+        "[PRIVATE]\n[PRIVATE]",
+        "host = 'PRIVATE.example'",
+    ] {
+        std::fs::write(&path, text).expect("write fixture");
+        let result = Hosts::load(&path);
+        std::fs::remove_file(&path).expect("remove fixture");
+        let error = result.err().expect("invalid host file");
+        let chain = format!("{error:#}");
+        assert!(
+            chain.contains("line ") && chain.contains("column "),
+            "{chain}"
+        );
+        assert!(!chain.contains("PRIVATE"), "{chain}");
+    }
+}
+
 #[test]
 fn a_pin_is_kept_and_a_different_key_is_refused() {
     let mut hosts = Hosts::default();

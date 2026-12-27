@@ -113,7 +113,7 @@ impl ConfigFile {
             Format::Json(_) | Format::Jsonc(_) => {
                 serde_json::from_str(text).map_err(|e| self.unusable(&e))?
             }
-            Format::Toml => toml::from_str(text).map_err(|e| self.unusable(&e.message()))?,
+            Format::Toml => crate::config::parse_toml(text).map_err(|e| self.unusable(&e))?,
         };
         let key = self.servers_key();
         let servers = &config[key];
@@ -142,9 +142,13 @@ impl ConfigFile {
         text: &str,
         edit: impl FnOnce(&mut dyn TableLike) -> Option<()>,
     ) -> Result<String, Error> {
-        let mut config: DocumentMut = text
-            .parse()
-            .map_err(|e: toml_edit::TomlError| self.unusable(&e.message()))?;
+        let mut config: DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
+            self.unusable(&crate::config::toml_io::diagnostic(
+                e.message(),
+                e.span(),
+                text,
+            ))
+        })?;
         let servers = config.entry(TOML_SERVERS).or_insert_with(|| {
             let mut servers = Table::new();
             // No `[mcp_servers]` line of its own above ours.
