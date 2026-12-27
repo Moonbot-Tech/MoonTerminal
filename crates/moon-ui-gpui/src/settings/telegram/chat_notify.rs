@@ -360,22 +360,14 @@ fn settings_with_quotes(
     (trades, charts): &(QuoteTexts, QuoteTexts),
 ) -> Result<NotifySettings, &'static str> {
     let mut settings = settings_from(draft, fields)?;
-    let unknown = |rows: &[moon_core::telegram::notify::QuoteThresholds]| {
-        rows.iter()
-            .filter(|row| row.currency().is_none())
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    settings.trades.by_quote = rows_from(QuoteList::Trades, trades)?;
-    settings
-        .trades
-        .by_quote
-        .extend(unknown(&draft.trades.by_quote));
-    settings.charts.by_quote = rows_from(QuoteList::Charts, charts)?;
-    settings
-        .charts
-        .by_quote
-        .extend(unknown(&draft.charts.by_quote));
+    for (list, texts, rows) in [
+        (QuoteList::Trades, trades, &mut settings.trades.by_quote),
+        (QuoteList::Charts, charts, &mut settings.charts.by_quote),
+    ] {
+        let mut edited = rows_from(list, texts)?;
+        edited.extend(rows.drain(..).filter(|row| row.currency().is_none()));
+        *rows = edited;
+    }
     Ok(settings)
 }
 
@@ -406,13 +398,14 @@ impl SettingsView {
         match side {
             ChatsOf::Terminal => {
                 let b = self.backend.read(cx);
-                if !b.config.telegram.authorized_chat_ids.contains(&chat) {
-                    return Err(Unavailable::NotSaved);
-                }
-                moon_tg::notify_rows(&b.telegram, &b.config.telegram)
-                    .ok_or(Unavailable::BotOff)?
-                    .remove(&chat)
-                    .ok_or(Unavailable::NotSaved)
+                let telegram = &b.config.telegram;
+                b.telegram.notify_row(telegram, chat).ok_or_else(|| {
+                    if telegram.authorized_chat_ids.contains(&chat) {
+                        Unavailable::BotOff
+                    } else {
+                        Unavailable::NotSaved
+                    }
+                })
             }
             ChatsOf::Station => {
                 let seen = self

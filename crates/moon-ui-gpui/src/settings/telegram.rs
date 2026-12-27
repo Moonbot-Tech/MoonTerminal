@@ -69,10 +69,8 @@ impl TelegramEd {
     pub(super) fn reseed(&mut self, token: String, window: &mut Window, cx: &mut App) {
         self.token
             .update(cx, |state, cx| state.set_value(token, window, cx));
-        self.chats.active_chat = None;
-        self.chats.pending_owner = None;
-        self.server.chats.active_chat = None;
-        self.server.chats.pending_owner = None;
+        self.chats.close();
+        self.server.chats.close();
     }
 }
 
@@ -346,12 +344,7 @@ impl SettingsView {
     // An explicit width, not `w_full().max_w(..)`: see `render::scrollable_tab_content` — the
     // bottom of a long page would fall outside the scroll extent.
     fn page_column(&self, width: f32, children: Vec<AnyElement>, cx: &Context<Self>) -> AnyElement {
-        Self::column_of(width, None, children, cx)
-    }
-
-    /// A page column `width` wide less the body gutters, capped at `max` when given.
-    fn column_of(width: f32, max: Option<f32>, children: Vec<AnyElement>, cx: &App) -> AnyElement {
-        let column_w = page_column_w(width, cx).min(max.unwrap_or(f32::INFINITY));
+        let column_w = page_column_w(width, cx);
         v_flex()
             .w(px(column_w))
             .gap(design::ui_px(cx, CARD_GAP))
@@ -527,7 +520,7 @@ impl SettingsView {
         {
             cards.push(linux);
         }
-        let body = Self::column_of(width, None, cards, cx);
+        let body = self.page_column(width, cards, cx);
         self.page_parts(Tab::StOverview, body, Vec::new(), cx)
     }
 

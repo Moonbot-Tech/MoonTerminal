@@ -209,14 +209,11 @@ impl SettingsView {
         let mut children = vec![master::card_header(name, tag, toggle, cx)];
         children.extend(error_banners(state, cx));
         children.push(self.telegram_pulse_hook(cx).into_any_element());
-        let show_pending = self
-            .telegram
-            .core
-            .pending
-            .as_ref()
-            .is_some_and(|p| p.core == core && data.telegram_rev == p.rev_at_send);
-        if show_pending {
-            if self.pending_inside_deadline(cx) {
+        if let Some(pending) = self.telegram.core.pending.as_ref()
+            && pending.core == core
+            && data.telegram_rev == pending.rev_at_send
+        {
+            if pending.at.elapsed() < PENDING_DEADLINE {
                 children.push(muted_line(
                     t!("telegram_core.sent_waiting").to_string(),
                     muted,

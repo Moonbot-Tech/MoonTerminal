@@ -256,11 +256,32 @@ pub(super) fn store_settings(
 ///     The stored settings (initial rules for a chat with none); `None` when the bot has
 ///     no notifications store.
 pub(crate) fn chat_notify(host: &dyn TgHost, chat_id: i64) -> Option<NotifySettings> {
-    let store = settings_store(host.state())?;
+    stored_row(host.state(), chat_id).map(|row| row.settings)
+}
+
+impl crate::TelegramState {
+    /// Read the selected paired chat without copying every other chat's rules.
+    pub fn notify_row(
+        &self,
+        telegram: &moon_core::config::TelegramConfig,
+        chat: i64,
+    ) -> Option<moon_core::station_api::ChatNotifyRow> {
+        if !telegram.authorized_chat_ids.contains(&chat) {
+            return None;
+        }
+        stored_row(self, chat)
+    }
+}
+
+fn stored_row(
+    state: &crate::TelegramState,
+    chat: i64,
+) -> Option<moon_core::station_api::ChatNotifyRow> {
+    let store = settings_store(state)?;
     let guard = store
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    Some(settings_row(&guard.file, chat_id).settings)
+    Some(settings_row(&guard.file, chat))
 }
 
 /// Change this chat's notification settings from the bot's own Settings section, through the

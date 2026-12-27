@@ -450,33 +450,32 @@ fn item_row(
     if item == MenuItem::Status && side == ChatsOf::Terminal {
         caption = format!("{caption} — {}", t!("telegram.menu_editor.station_only"));
     }
-    let edit = move |app: &mut App, edit: Box<dyn FnOnce(&mut BotMenu) -> bool>| {
-        let _ = weak.update(app, |this, cx| {
-            this.bot_settings_edit(side, cx, |bot| edit(&mut bot.menu));
-        });
-    };
+    let edit =
+        move |app: &mut App, change: fn(&mut BotMenu, MenuItem, bool) -> bool, value: bool| {
+            let _ = weak.update(app, |this, cx| {
+                this.bot_settings_edit(side, cx, |bot| change(&mut bot.menu, item, value));
+            });
+        };
     let shown = {
         let edit = edit.clone();
         move |show: &bool, _: &mut Window, app: &mut App| {
-            let show = *show;
-            edit(app, Box::new(move |menu| menu.set_shown(item, show)));
+            edit(app, BotMenu::set_shown, *show);
         }
     };
     let starts = {
         let edit = edit.clone();
         move |starts: &bool, _: &mut Window, app: &mut App| {
-            let starts = *starts;
-            edit(app, Box::new(move |menu| menu.set_row_start(item, starts)));
+            edit(app, BotMenu::set_row_start, *starts);
         }
     };
     let up = {
         let edit = edit.clone();
         move |_: &ClickEvent, _: &mut Window, app: &mut App| {
-            edit(app, Box::new(move |menu| menu.move_item(item, true)));
+            edit(app, BotMenu::move_item, true);
         }
     };
     let down = move |_: &ClickEvent, _: &mut Window, app: &mut App| {
-        edit(app, Box::new(move |menu| menu.move_item(item, false)));
+        edit(app, BotMenu::move_item, false);
     };
     h_flex()
         .h(row_h)
