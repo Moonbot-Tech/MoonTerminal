@@ -128,11 +128,12 @@ use super::rank::ranked_at;
 use super::twins::{RowPick, TwinRow, select_rows};
 use super::{DetectCtx, Found, atr, bar_ok, detect, price_of, resample_5m, take, with_ring_rows};
 
-/// How long past a bucket's close the newest bucket waits for its missing 5-minute rows, ms.
+/// How long to wait for the newest closed bucket to receive its missing 5-minute bars, in ms.
 ///
-/// Mirrors `LAG_CAP_MS` of the chart's job: inside the cap an incomplete newest bucket is left out
-/// (its high and low would be wrong); past it the bucket is taken as it is — an illiquid market may
-/// simply have no row for a quiet five minutes.
+/// The recorder can still be writing the last of an hour's twelve bars. Using the partial
+/// bucket could leave a wrong high or low on screen until the next hour closes. The chart
+/// retries while the bucket is withheld. After this interval both the chart and screener
+/// use the available bars, since a quiet market may have no trades in the missing interval.
 pub const LAG_CAP_MS: i64 = 5 * 60_000;
 
 /// Longest a market's newest closed 5-minute row may have closed before `now_ms` for its lines to
@@ -547,7 +548,7 @@ fn run_rows(
         let listed_ms = own.and_then(|own| own.listed_ms);
         // A level that ends at the first wick is never one of the bars before a hole: price may
         // have gone past it in there.
-        let read = bars_to_search(&row.params, tail(bars, needed), tf_ms);
+        let read = bars_to_search(&row.params, newest_bars(bars, needed), tf_ms);
         let full_at = needed_since_listing(needed, &row.params, listed_ms, now_ms);
         if read.is_empty() || !history_full(read.len(), full_at, &row.params) {
             continue;
@@ -562,7 +563,7 @@ fn run_rows(
         runs.push(RowRun {
             row: at,
             found,
-            recent: tail(bars, events_tail).to_vec(),
+            recent: newest_bars(bars, events_tail).to_vec(),
         });
     }
 }
@@ -870,7 +871,7 @@ fn fill_from_native(
 }
 
 /// The newest `n` bars of `bars`.
-fn tail(bars: &[ChartCandle], n: u32) -> &[ChartCandle] {
+pub fn newest_bars(bars: &[ChartCandle], n: u32) -> &[ChartCandle] {
     let n = usize::try_from(n).unwrap_or(usize::MAX).min(bars.len());
     &bars[bars.len() - n..]
 }
