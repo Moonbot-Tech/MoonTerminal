@@ -148,7 +148,9 @@ impl NotificationBatch {
     }
 
     /// Describe changed candidate leaves and append-only payloads, preserving older queue rows.
-    pub fn finish(self) -> Update {
+    pub fn finish(mut self) -> Update {
+        // The draft starts with an empty queue and contributes only appends.
+        let appended = std::mem::take(&mut self.file.outbox);
         let mut update = Update::between(&self.before, &self.file);
         for (chat, change) in &mut update.chats {
             let Some(change) = change else { continue };
@@ -158,8 +160,8 @@ impl NotificationBatch {
             }
             change.prune_empty_seen = true;
         }
-        update.queue = (!self.file.outbox.is_empty())
-            .then(|| QueueUpdate::Append(self.file.outbox.into_iter().collect()));
+        update.queue =
+            (!appended.is_empty()).then(|| QueueUpdate::Append(appended.into_iter().collect()));
         update.prunes = self.prunes;
         update
     }

@@ -64,13 +64,6 @@ pub struct TradeRule {
     pub by_quote: Vec<QuoteThresholds>,
 }
 
-impl TradeRule {
-    /// The row that judges a trade in `quote`, if the rule lists that currency.
-    pub fn thresholds_for(&self, quote: Option<QuoteCurrency>) -> Option<&QuoteThresholds> {
-        find_quote(&self.by_quote, quote)
-    }
-}
-
 /// Deal chart rule: a picture of a closed trade's tape, sent on its own, whatever the card rule
 /// says (LinKvo 04.10: cards may be off while pictures are on). Off by default. The thresholds are
 /// the card's, in dollars, and the picture waits for the trade's dollar value before it is
@@ -97,11 +90,6 @@ impl ChartRule {
     /// Whether the rule is in its default, all-off state, which is not written.
     pub fn is_off(&self) -> bool {
         *self == Self::default()
-    }
-
-    /// The row that judges a trade in `quote`, if the rule lists that currency.
-    pub fn thresholds_for(&self, quote: Option<QuoteCurrency>) -> Option<&QuoteThresholds> {
-        find_quote(&self.by_quote, quote)
     }
 }
 

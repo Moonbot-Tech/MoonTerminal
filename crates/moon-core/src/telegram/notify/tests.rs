@@ -679,16 +679,11 @@ fn currency_rows_are_written_only_when_present_and_load_whatever_they_name() {
         serde_json::from_str(r#"{"trades":{"on":true,"by_quote":[{"quote":"KZT"}]}}"#).unwrap();
     assert!(future.trades.on);
     assert_eq!(QuoteCurrency::from_ticker("KZT"), None);
-    assert!(
-        future
-            .trades
-            .thresholds_for(Some(QuoteCurrency::usdt()))
-            .is_none()
-    );
+    assert!(find_quote(&future.trades.by_quote, Some(QuoteCurrency::usdt())).is_none());
     let rub = QuoteCurrency::from_ticker("rub");
-    assert!(settings.trades.thresholds_for(rub).is_some());
+    assert!(find_quote(&settings.trades.by_quote, rub).is_some());
     assert!(
-        settings.trades.thresholds_for(None).is_none(),
+        find_quote(&settings.trades.by_quote, None).is_none(),
         "an unknown quote has no row"
     );
 }
