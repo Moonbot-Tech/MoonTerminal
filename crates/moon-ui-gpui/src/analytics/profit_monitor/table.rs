@@ -254,7 +254,7 @@ fn available_width(
     for (shown, column) in [
         (layout.trades, trades_width(cx)),
         (layout.win_rate, win_rate_width(cx)),
-        (layout.win_rate, PROFIT_FACTOR_COLUMN_WIDTH),
+        (layout.profit_factor, PROFIT_FACTOR_COLUMN_WIDTH),
         (layout.average_order, AVERAGE_ORDER_COLUMN_WIDTH),
     ] {
         if shown {
@@ -429,6 +429,24 @@ pub(super) fn table(
     let trade_width = trades_width(cx);
     let split = split_totals.is_some();
     let win_width = layout.win_rate.then(|| win_rate_width(cx));
+    // None removes a cell. An enabled column keeps its place even without a denominator.
+    let win_cell = move |row: &MonitorRow| {
+        win_width.map(|width| {
+            (
+                width,
+                row.win_rate().map(format_win_rate).unwrap_or_default(),
+            )
+        })
+    };
+    let factor_cell = move |row: &MonitorRow, unpriced: bool| {
+        layout.profit_factor.then(|| {
+            if unpriced && row.trades > 0 {
+                "—".to_string()
+            } else {
+                row.profit_factor().map(ratio_text).unwrap_or_default()
+            }
+        })
+    };
     let show_average = layout.average_order;
     let sectioned = entries
         .iter()
@@ -630,27 +648,17 @@ pub(super) fn table(
             } else {
                 format_profit(row.profit, row.last_profit, row_unit, form)
             };
-            // Trades of an unknown currency have a factor nobody can state, like their profit; an
-            // idle core has no trade to state one about, so its cell stays empty like its win rate.
-            let factor = if unpriced && row.trades > 0 {
-                Some("—".to_string())
-            } else {
-                row.profit_factor().map(ratio_text)
-            };
             table_row(
                 name,
                 profit,
                 profit_sign,
                 format_trade_count(row.trades),
-                // Empty, not `0.0%` and not `0.00 USDT`, when the ratio has no denominator: the
-                // one definition lives on the row itself.
-                row.win_rate().map(format_win_rate),
-                factor,
+                win_cell(row),
+                factor_cell(row, unpriced),
                 row.average_order()
                     .map(|value| format_amount(value, row_unit)),
                 show_trades,
                 trade_width,
-                win_width,
                 show_average,
                 RowChrome {
                     id,
@@ -721,14 +729,13 @@ pub(super) fn table(
         total_profit,
         total_profit_sign,
         format_trade_count(total.trades),
-        total.win_rate().map(format_win_rate),
-        total.profit_factor().map(ratio_text),
+        win_cell(&total),
+        factor_cell(&total, false),
         total
             .average_order()
             .map(|value| format_amount(value, unit)),
         show_trades,
         trade_width,
-        win_width,
         show_average,
         RowChrome {
             // Its own prefix rather than a core id, which a real core could otherwise collide with.
@@ -857,6 +864,7 @@ fn table_header(
         let active = sort.is_some_and(|active| active.column == column);
         let target = view.clone();
         let mut cell = div()
+            .debug_selector(|| id.into())
             .id(id)
             .min_w_0()
             .overflow_hidden()
@@ -930,21 +938,22 @@ fn table_header(
             ))
         })
         .when(layout.win_rate, |header| {
-            header
-                .child(sortable(
-                    "profit-monitor-heading-win-rate",
-                    t!("profit_monitor.column.win_rate").to_string(),
-                    MonitorSortColumn::WinRate,
-                    Some(win_rate_width(cx)),
-                    true,
-                ))
-                .child(sortable(
-                    "profit-monitor-heading-profit-factor",
-                    t!("analytics.col.pf").to_string(),
-                    MonitorSortColumn::ProfitFactor,
-                    Some(PROFIT_FACTOR_COLUMN_WIDTH),
-                    true,
-                ))
+            header.child(sortable(
+                "profit-monitor-heading-win-rate",
+                t!("profit_monitor.column.win_rate").to_string(),
+                MonitorSortColumn::WinRate,
+                Some(win_rate_width(cx)),
+                true,
+            ))
+        })
+        .when(layout.profit_factor, |header| {
+            header.child(sortable(
+                "profit-monitor-heading-profit-factor",
+                t!("analytics.col.pf").to_string(),
+                MonitorSortColumn::ProfitFactor,
+                Some(PROFIT_FACTOR_COLUMN_WIDTH),
+                true,
+            ))
         })
         .when(layout.average_order, |header| {
             header.child(sortable(

@@ -41,6 +41,10 @@ pub(super) struct MonitorPrefs {
     pub(super) compact_badge: bool,
     /// Whether the profit cell appends the newest closed trade in parentheses.
     pub(super) last_trade: bool,
+    /// Whether the table includes win rate at widths that support it.
+    pub(super) win_rate: bool,
+    /// Whether the table includes profit factor at widths that support it.
+    pub(super) profit_factor: bool,
     /// Whether a row lights up and fades when its core closes a new trade.
     pub(super) flash: bool,
     /// Whether the by-core table splits into the saved core groups, with a subtotal each.
@@ -74,22 +78,18 @@ pub(super) struct MonitorPrefs {
 impl Default for MonitorPrefs {
     /// Return the defaults applied to a profile that has never opened this popup.
     ///
-    /// Everything that changes how the EXISTING rows read is ON: those are the reason the window
-    /// was extended, and a feature nobody can see until they find a settings popup is a feature
-    /// nobody finds. The core filter is reversible by the same click that applied it, so an
-    /// unexpected first one costs one gesture. Grouping belongs there too: with no saved group it
-    /// changes nothing at all, and with one it splits rows that were already on screen.
-    ///
-    /// [`Self::idle_cores`] is the one exception, and it is OFF. It is the only preference that
-    /// ADDS rows rather than decorating the ones a query produced: a configuration with two hundred
-    /// active cores and ten trading ones would turn a ten-row table into a two-hundred-row one on
-    /// the first launch after an update, which is not a default anybody asked for.
+    /// Row decorations, grouping and the reversible core filter are on. Win rate and profit
+    /// factor are opt-in to leave space for profit and names, including on upgrade. Idle cores
+    /// are off because they can add hundreds of rows. Run controls and their group and header
+    /// placements stay off until explicitly enabled.
     fn default() -> Self {
         Self {
             exchange_icons: true,
             // A decoration of rows already on screen, drawn only for a Compact core.
             compact_badge: true,
             last_trade: true,
+            win_rate: false,
+            profit_factor: false,
             flash: true,
             group_sections: true,
             idle_cores: false,
@@ -224,7 +224,7 @@ const INTERACTION_GROUP: &str = "profit_monitor.settings.interaction";
 const CORE_CONTROL_GROUP: &str = "profit_monitor.settings.core_control";
 
 /// Every preference, in the order the popup shows them.
-const PREF_ROWS: [PrefRow; 12] = [
+const PREF_ROWS: [PrefRow; 14] = [
     PrefRow {
         id: "exchange-icons",
         releases_cores: false,
@@ -254,6 +254,26 @@ const PREF_ROWS: [PrefRow; 12] = [
         set: |prefs, value| prefs.last_trade = value,
         saved: |layout| layout.profit_monitor_last_trade,
         store: |layout, value| layout.profit_monitor_last_trade = Some(value),
+    },
+    PrefRow {
+        id: "win-rate",
+        releases_cores: false,
+        group: DISPLAY_GROUP,
+        label: "profit_monitor.settings.win_rate",
+        read: |prefs| prefs.win_rate,
+        set: |prefs, value| prefs.win_rate = value,
+        saved: |layout| layout.profit_monitor_win_rate,
+        store: |layout, value| layout.profit_monitor_win_rate = Some(value),
+    },
+    PrefRow {
+        id: "profit-factor",
+        releases_cores: false,
+        group: DISPLAY_GROUP,
+        label: "profit_monitor.settings.profit_factor",
+        read: |prefs| prefs.profit_factor,
+        set: |prefs, value| prefs.profit_factor = value,
+        saved: |layout| layout.profit_monitor_profit_factor,
+        store: |layout, value| layout.profit_monitor_profit_factor = Some(value),
     },
     PrefRow {
         id: "flash",
@@ -452,7 +472,7 @@ impl ProfitMonitorView {
 ///     cx: Application context supplying scaled geometry.
 ///
 /// Returns:
-///     Title row, the display group, and the interaction group.
+///     A fixed title above the scrollable preference groups.
 fn settings_content(
     prefs: MonitorPrefs,
     view: Entity<ProfitMonitorView>,
@@ -483,25 +503,39 @@ fn settings_content(
                     }
                 })),
         )
-        .child(pref_group(
-            "profit-monitor-display",
-            DISPLAY_GROUP,
-            prefs,
-            &view,
-        ))
-        .child(pref_group(
-            "profit-monitor-interaction",
-            INTERACTION_GROUP,
-            prefs,
-            &view,
-        ))
-        .child(pref_group(
-            "profit-monitor-core-control",
-            CORE_CONTROL_GROUP,
-            prefs,
-            &view,
-        ))
+        .child(PreferenceGroups { prefs, view })
         .into_any_element()
+}
+
+/// Defer sizing until the popover has a window, so the last group stays reachable.
+#[derive(IntoElement)]
+struct PreferenceGroups {
+    prefs: MonitorPrefs,
+    view: Entity<ProfitMonitorView>,
+}
+
+impl RenderOnce for PreferenceGroups {
+    /// Keep the title, popover padding and window margins outside the scrolling region.
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const AROUND_SECTIONS_H: f32 = 64.0;
+        let room = window.viewport_size().height - design::ui_px(cx, AROUND_SECTIONS_H);
+        v_flex()
+            .id("profit-monitor-settings-groups")
+            .debug_selector(|| "profit-monitor-settings-groups".into())
+            .w_full()
+            .max_h(room.max(px(0.0)))
+            .overflow_y_scroll()
+            .gap(design::ui_px(cx, 8.0))
+            .children(
+                [
+                    ("profit-monitor-display", DISPLAY_GROUP),
+                    ("profit-monitor-interaction", INTERACTION_GROUP),
+                    ("profit-monitor-core-control", CORE_CONTROL_GROUP),
+                ]
+                .into_iter()
+                .map(|(id, caption)| pref_group(id, caption, self.prefs, &self.view)),
+            )
+    }
 }
 
 /// Build one caption's group box from the rows of [`PREF_ROWS`] that name it.

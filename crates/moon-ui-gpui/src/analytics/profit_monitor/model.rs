@@ -9,10 +9,11 @@ use moon_core::session::CoreId;
 use rust_i18n::t;
 
 use super::rows::{LiveContext, MonitorRow};
+use super::settings::MonitorPrefs;
 
 const TRADES_WIDTH: f32 = 390.0;
 const STACKED_CONTROLS_WIDTH: f32 = 460.0;
-const WIN_RATE_WIDTH: f32 = 620.0;
+const RATIO_COLUMNS_WIDTH: f32 = 620.0;
 const STATUS_LABEL_WIDTH: f32 = 700.0;
 const AVERAGE_ORDER_WIDTH: f32 = 760.0;
 
@@ -215,13 +216,22 @@ pub(super) struct MonitorLayout {
     pub(super) status_label: bool,
     /// Whether trade counts remain visible.
     pub(super) trades: bool,
-    /// Whether win rate and the profit factor beside it remain visible.
+    /// Whether the table has room for win rate and the user allows it.
     pub(super) win_rate: bool,
+    /// Whether the table has room for profit factor and the user allows it.
+    pub(super) profit_factor: bool,
     /// Whether average order remains visible.
     pub(super) average_order: bool,
 }
 
 impl MonitorLayout {
+    /// Apply both independent opt-ins before measuring or drawing any part of the table.
+    pub(super) fn with_preferences(mut self, prefs: MonitorPrefs) -> Self {
+        self.win_rate &= prefs.win_rate;
+        self.profit_factor &= prefs.profit_factor;
+        self
+    }
+
     /// Select every responsive decision in deterministic priority order.
     ///
     /// Args:
@@ -231,7 +241,7 @@ impl MonitorLayout {
     /// Returns:
     ///     Name and Profit are always present; Trades appears at the scaled 390-design-pixel
     ///     boundary. Controls stack and the clock drops seconds below scaled 460. Win rate and
-    ///     profit factor appear at scaled 620, the status label at scaled 700, and Average order at
+    ///     profit factor have room at scaled 620, the status label at scaled 700, and Average order at
     ///     scaled 760. The `total(last)` suffix has no tier of its own: `table::profit_column`
     ///     measures whether it fits the room this selection leaves, which is the only question a
     ///     tier approximated.
@@ -241,7 +251,8 @@ impl MonitorLayout {
             clock_seconds: width >= STACKED_CONTROLS_WIDTH * ui_scale,
             status_label: width >= STATUS_LABEL_WIDTH * ui_scale,
             trades: width >= TRADES_WIDTH * ui_scale,
-            win_rate: width >= WIN_RATE_WIDTH * ui_scale,
+            win_rate: width >= RATIO_COLUMNS_WIDTH * ui_scale,
+            profit_factor: width >= RATIO_COLUMNS_WIDTH * ui_scale,
             average_order: width >= AVERAGE_ORDER_WIDTH * ui_scale,
         }
     }
@@ -348,6 +359,15 @@ pub(super) struct MonitorSort {
 }
 
 impl MonitorSort {
+    /// Suspend a saved sort only while its column is switched off. Resizing keeps the order.
+    pub(super) fn enabled(self, prefs: MonitorPrefs) -> bool {
+        match self.column {
+            MonitorSortColumn::WinRate => prefs.win_rate,
+            MonitorSortColumn::ProfitFactor => prefs.profit_factor,
+            _ => true,
+        }
+    }
+
     /// Restore one leniently parsed layout tuple.
     ///
     /// Args:

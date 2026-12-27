@@ -190,6 +190,9 @@ impl ProfitMonitorView {
         // focused; once one is, a hidden core's exclusion shows here same as it does on Assets and
         // Core Status.
         let scope_marker = self.live.scope_marker();
+        let sort = self.sort.filter(|sort| sort.enabled(self.prefs));
+        let scale = design::ui_value(cx, 1.0);
+        let layout = MonitorLayout::for_width(width, scale).with_preferences(self.prefs);
         match &self.data {
             ProfitLoadState::Split(totals) => {
                 let core_label = t!("profit_monitor.core_fallback").to_string();
@@ -206,7 +209,7 @@ impl ProfitMonitorView {
                     &self.currencies,
                     &self.live,
                     self.group,
-                    self.sort,
+                    sort,
                     RowLabels { core: &core_label },
                     &unknown,
                     sections::CurrencyOptions {
@@ -215,8 +218,6 @@ impl ProfitMonitorView {
                         idle_label: &idle_label,
                     },
                 );
-                let scale = design::ui_value(cx, 1.0);
-                let layout = MonitorLayout::for_width(width, scale);
                 let total = MonitorRow {
                     trades: totals.traded_volume.eligible_orders,
                     ..MonitorRow::default()
@@ -229,7 +230,7 @@ impl ProfitMonitorView {
                     Some(totals),
                     column,
                     layout,
-                    self.sort,
+                    sort,
                     self.prefs,
                     &self.flash,
                     self.backend.read(cx).core_filter(),
@@ -280,7 +281,7 @@ impl ProfitMonitorView {
                     sections::sectioned(
                         rows,
                         &self.live,
-                        self.sort,
+                        sort,
                         SectionLabels {
                             ungrouped: &ungrouped,
                             // Keep the user-authored name first: at the minimum width, ellipsis may
@@ -291,12 +292,8 @@ impl ProfitMonitorView {
                         },
                     )
                 } else {
-                    sections::flat(rows, self.sort)
+                    sections::flat(rows, sort)
                 };
-                // Resolved once here because both the responsive tiers and the measured
-                // column are stated against it.
-                let scale = design::ui_value(cx, 1.0);
-                let layout = MonitorLayout::for_width(width, scale);
                 let column = self.profit_column(&entries, &total, unit, layout, width, scale, cx);
                 table::table(
                     entries,
@@ -305,7 +302,7 @@ impl ProfitMonitorView {
                     None,
                     column,
                     layout,
-                    self.sort,
+                    sort,
                     self.prefs,
                     &self.flash,
                     self.backend.read(cx).core_filter(),
