@@ -229,6 +229,24 @@ fn inline_current(
 }
 
 impl AnalyticsView {
+    /// Capture the searched selection once, before a later selection becomes the destination.
+    pub(super) fn pick_source_label(&self) -> String {
+        let targets = self.selected_targets();
+        if targets.is_empty() {
+            return self.scope_label();
+        }
+        self.preview_targets(&targets)
+    }
+
+    pub(super) fn preview_targets(&self, targets: &[SaveTarget]) -> String {
+        target_preview(
+            &targets
+                .iter()
+                .map(|target| self.target_label(target))
+                .collect::<Vec<_>>(),
+        )
+    }
+
     pub(super) fn target_label(&self, target: &SaveTarget) -> String {
         let uid = target.core;
         format!(
@@ -378,6 +396,7 @@ impl AnalyticsView {
                 dlg.olds = old;
             }
         }
+        dlg.warns.extend(self.last_v1_pick());
         self.tuner.save_dialog = Some(Arc::new(dlg));
         cx.notify();
     }

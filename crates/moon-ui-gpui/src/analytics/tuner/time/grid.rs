@@ -76,6 +76,7 @@ impl AnalyticsView {
 
     /// Copy the WHOLE v2 column → v1 (the ← in the header) — all fields. Mirror of `time_copy_all`.
     fn time_copy_all_back(&mut self, cx: &mut Context<Self>) {
+        self.time_tuner.last_pick = None;
         for field in 0..N_FIELD {
             let v = self.time_tuner.bounds[1][field].clone();
             self.set_v1_cell(field, v.0, v.1);
@@ -159,6 +160,7 @@ impl AnalyticsView {
                                     }
                                 }
                             }
+                            this.time_tuner.last_pick = Some(this.pick_source_label());
                             this.rescore_time_draft(cx);
                         }
                     }
@@ -194,6 +196,13 @@ impl AnalyticsView {
                 continue;
             }
             self.clear_field(vi, field);
+        }
+        if vi == 0
+            && self.time_tuner.bounds[0]
+                .iter()
+                .all(|(a, b)| a.is_empty() && b.is_empty())
+        {
+            self.time_tuner.last_pick = None;
         }
         self.rescore_time_draft(cx);
         cx.notify();

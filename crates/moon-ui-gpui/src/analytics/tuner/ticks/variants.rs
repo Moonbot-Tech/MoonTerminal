@@ -469,6 +469,9 @@ impl AnalyticsView {
         self.ticks[axis].sugg_refusal = None;
         self.ticks[axis].tapes.searched = false;
         self.ticks[axis].forget_changes();
+        if self.ticks[axis].variant.is_empty() {
+            self.ticks[axis].last_pick = None;
+        }
         self.ticks[axis].clear_var_score();
         self.ticks[axis].plan.clear();
         self.ticks_reset_variant_inputs(axis);
@@ -1006,6 +1009,7 @@ impl AnalyticsView {
                     this.ticks[axis].variant = laid;
                 }
                 if this.ticks[axis].last_result.is_some() || candidate.is_some() {
+                    this.ticks[axis].last_pick = Some(this.pick_source_label());
                     this.ticks_reset_variant_inputs(axis);
                     this.ticks_variant_moved(axis, cx);
                     if axis == TicksAxis::Backtest {

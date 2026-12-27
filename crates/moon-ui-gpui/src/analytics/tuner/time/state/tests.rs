@@ -232,3 +232,31 @@ fn automatic_missing_schedule_read_preserves_the_save_baseline() {
     assert!(state.ignore_cur);
     assert!(state.ign_filters_cur);
 }
+
+#[test]
+fn changing_strategy_retires_the_current_schedule_but_keeps_the_pick() {
+    let mut state = TimeTunerState::load();
+    state.bounds[0][1] = ("08:00".into(), "14:00".into());
+    state.last_pick = Some("A".into());
+    state.apply_current_read(
+        Some((["1-5".into(), "09:00-12:00".into()], true, true)),
+        false,
+    );
+    state.ignore_staged = Some(false);
+    state.sugg_busy = true;
+    let generation = state.sugg_seq;
+
+    state.change_strategy();
+    state.invalidate();
+    assert!(!state.sugg_busy);
+    assert_ne!(state.sugg_seq, generation);
+    assert_eq!(state.current_raw, ["", ""]);
+    assert!(!state.ignore_cur && !state.ign_filters_cur && state.ignore_staged.is_none());
+    state.apply_current_read(
+        Some((["".into(), "07:00-12:00".into()], false, false)),
+        false,
+    );
+    assert_eq!(state.last_pick.as_deref(), Some("A"));
+    assert_eq!(state.field_value(0, 1), "08:00-14:00");
+    assert!(state.has_schedule_change());
+}

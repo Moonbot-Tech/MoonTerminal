@@ -333,27 +333,28 @@ impl AnalyticsView {
         );
     }
 
+    /// The last successful search may have covered only a subset of the editable fields.
+    fn last_v1_pick(&self) -> Option<String> {
+        let source = match self.strat_mode {
+            StratMode::Filters => self.tuner.last_pick.as_ref(),
+            StratMode::Time => self.time_tuner.last_pick.as_ref(),
+            StratMode::Coins => None,
+            StratMode::Ticks | StratMode::Backtest => {
+                self.ticks[self.strat_mode.ticks_axis()?].last_pick.as_ref()
+            }
+        }?;
+        Some(t!("analytics.tuner.last_pick", name = source).to_string())
+    }
+
     /// Change the selected strategy: detail + tuner scope.
     ///
     /// Args:
     ///     sel: New anchor strategy key and display name, or `None` for all strategies.
     ///     cx: GPUI context used to start replacement axis reads and repaint.
     fn set_sel_strategy(&mut self, sel: Option<(String, String)>, cx: &mut Context<Self>) {
-        self.cancel_axis_reads();
         self.sel_strategy = sel;
-        // The tuner/profile scope changed — the old computations (suggest included) are wrong.
-        self.tuner.invalidate();
-        // The "By time" schedule grid is PER strategy: reset it so the previous strategy's
-        // v1 does not leak onto the new one (otherwise Save would write foreign values).
-        self.time_tuner.reset_grid();
-        self.time_tuner.invalidate();
-        // The coin lists were edited against the PREVIOUS strategy; carried over they would
-        // read as "this strategy's coins". `invalidate` retires them along with the numbers.
-        self.coins.invalidate();
-        self.ticks.invalidate();
-        self.coin_lists.invalidate();
-        self.reload_axis(self.strat_mode, cx);
-        cx.notify();
+        self.time_tuner.change_strategy();
+        self.selection_scope_changed(cx);
     }
 
     /// Capture the entire visible selection. Write authority is checked for every
@@ -437,21 +438,6 @@ impl AnalyticsView {
             .filter(|(key, _)| strategy_selection_visible(key, workspace))
             .map(|(key, _)| key.clone())
             .collect()
-    }
-
-    /// Retire tuner state whose retained selection became hidden by an Auto workspace change.
-    ///
-    /// Returns:
-    ///     Nothing; retained selection fields remain untouched for Classic restoration.
-    pub(in crate::analytics) fn reconcile_workspace_strategy_scope(&mut self) {
-        self.cancel_axis_reads();
-        self.tuner.invalidate();
-        self.time_tuner.reset_grid();
-        self.time_tuner.invalidate();
-        self.coins.invalidate();
-        self.ticks.invalidate();
-        self.coin_lists.invalidate();
-        self.write_error = None;
     }
 
     /// Shared filters over the Strategies period WITHOUT the selected strategy scope.
@@ -566,13 +552,8 @@ impl AnalyticsView {
         (self.visible_target_count(self.read_core_ids()) == 1).then_some(value)
     }
 
-    /// The SET of selected strategies changed while the anchor stayed put. Every number on the
-    /// page — the KPI matrix, histogram, and time profile — is computed over that set by
-    /// `tuner_query`, so Ctrl toggles and Shift range replacements make all of it stale.
-    ///
-    /// Deliberately NOT `set_sel_strategy`: that resets the schedule grid, and multi-select
-    /// exists precisely to tune values once and write them to many strategies. The anchor's
-    /// own coin detail does not change either.
+    /// Invalidate all calculations on a selection change. The editable variants
+    /// survive so a completed search can be tried on another selection.
     ///
     /// Args:
     ///     cx: GPUI context used to start replacement axis reads and repaint.
@@ -830,6 +811,24 @@ impl AnalyticsView {
                     let grid = self.ticks_grid(TicksAxis::Backtest, width, p, window, cx);
                     (self.tapes_kpi(p, cx), grid)
                 }),
+            };
+            let kpi = match self.last_v1_pick() {
+                None => kpi,
+                Some(label) => v_flex()
+                    .w_full()
+                    .flex_none()
+                    .child(kpi)
+                    .child(
+                        div()
+                            .id("tuner-v1-source")
+                            .w_full()
+                            .truncate()
+                            .text_size(design::t_caption(cx))
+                            .text_color(design::moon(p.text_soft))
+                            .tooltip(crate::panels::common::text_tooltip(label.clone()))
+                            .child(label),
+                    )
+                    .into_any_element(),
             };
             if is_big {
                 let gap = layout::gap(cx);

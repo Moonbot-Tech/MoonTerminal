@@ -262,6 +262,7 @@ impl AnalyticsView {
                         this.tuner.inputs.remove(&format!("tv0f{fi}a"));
                         this.tuner.inputs.remove(&format!("tv0f{fi}b"));
                     }
+                    this.tuner.last_pick = Some(this.pick_source_label());
                     this.tuner.sample_snapshot =
                         super::super::freshness::SampleSnapshot::from_count(
                             res.sample_n,
@@ -392,6 +393,7 @@ impl AnalyticsView {
                     Ok(Some(s)) => {
                         this.tuner.sugg = SuggestState::Idle;
                         let (from, to) = suggestion_inputs(&FIELDS[fi], s.from, s.to);
+                        this.tuner.last_pick = Some(this.pick_source_label());
                         this.apply_bounds(0, fi, from, to, cx);
                     }
                     // A genuine "no threshold beats the baseline".
@@ -437,6 +439,9 @@ impl AnalyticsView {
         cx: &mut Context<Self>,
     ) {
         self.tuner.invalidate_suggest();
+        if fi.is_none() {
+            self.tuner.last_pick = None;
+        }
         let range: Vec<usize> = match fi {
             Some(fi) => vec![fi],
             None => (0..FIELDS.len()).collect(),
@@ -467,6 +472,13 @@ impl AnalyticsView {
             self.tuner.bounds[vi][fi] = (String::new(), String::new());
             self.tuner.inputs.remove(&format!("tv{vi}f{fi}a"));
             self.tuner.inputs.remove(&format!("tv{vi}f{fi}b"));
+        }
+        if vi == 0
+            && self.tuner.bounds[0]
+                .iter()
+                .all(|(a, b)| a.is_empty() && b.is_empty())
+        {
+            self.tuner.last_pick = None;
         }
         self.reload_tuner(cx);
         cx.notify();

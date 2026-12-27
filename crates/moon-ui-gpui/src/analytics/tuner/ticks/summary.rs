@@ -1010,7 +1010,11 @@ impl AnalyticsView {
         let (verdict, sentence) = consent_verdict(&self.ticks[axis], &model);
         let holdout_worse = matches!(verdict, Verdict::DontApply(Why::HoldoutWorse(_)));
         let reason = (!matches!(verdict, Verdict::Apply)).then_some(sentence);
-        let warns = self.ticks_write_warns(axis, &targets, &changes, cx);
+        let mut warns = self.ticks_write_warns(axis, &targets, &changes, cx);
+        if targets.len() > 1 {
+            warns.push(self.preview_targets(&targets));
+        }
+        warns.extend(self.last_v1_pick());
         let n = changes.len();
         let write = SaveDialog {
             targets,

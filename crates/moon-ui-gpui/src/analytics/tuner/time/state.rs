@@ -26,6 +26,8 @@ const PROFILE_FRESH_FOR: Duration = Duration::from_secs(60);
 
 /// State of the "By time" tuner inside `AnalyticsView`.
 pub(in crate::analytics) struct TimeTunerState {
+    /// Selection of the last search that populated V1, independent of the write target.
+    pub(in crate::analytics::tuner) last_pick: Option<String>,
     /// `[variant 0..TIME_N_VAR][field 0..N_FIELD] = (from, to)` as strings.
     pub(in crate::analytics::tuner) bounds: Vec<[(String, String); N_FIELD]>,
     /// Row checkboxes — "consider this field in the sweep", as in the filter tuner. All
@@ -87,6 +89,7 @@ impl TimeTunerState {
     /// A fresh tuner: all fields empty.
     pub(in crate::analytics) fn load() -> Self {
         Self {
+            last_pick: None,
             bounds: vec![std::array::from_fn(|_| (String::new(), String::new())); TIME_N_VAR],
             // Everything searched by default: "sweep it all and see what comes out" is the
             // normal way in, and both WorkingTime formats compete for that one field.
@@ -363,14 +366,10 @@ impl TimeTunerState {
         out
     }
 
-    /// Reset the grid when the strategy changes (v1/v2 + inputs + current values + the ignore
-    /// switch), and discard an in-flight auto-suggestion.
-    pub(in crate::analytics::tuner) fn reset_grid(&mut self) {
-        self.bounds = vec![std::array::from_fn(|_| (String::new(), String::new())); TIME_N_VAR];
-        self.current_raw = Default::default();
+    /// Only the current schedule and its ignore switch belong to the old strategy.
+    pub(in crate::analytics) fn change_strategy(&mut self) {
+        self.apply_current_read(None, false);
         self.ignore_staged = None;
-        self.inputs.clear();
-        self.invalidate_suggest();
     }
 
     /// Discard an IN-FLIGHT auto-suggestion when the QUERY changes (period/filter) — just like the

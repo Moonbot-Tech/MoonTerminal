@@ -376,6 +376,8 @@ impl SuggestState {
 
 /// Mutable state of the "By filter" tuner inside `AnalyticsView`.
 pub(in crate::analytics) struct TunerState {
+    /// Selection of the last search that populated V1, independent of the write target.
+    pub(in crate::analytics::tuner) last_pick: Option<String>,
     /// Variant bounds as text: `[variant][field index] = (from, to)`.
     pub(in crate::analytics::tuner) bounds: Vec<Vec<(String, String)>>,
     /// Cache of the bound inputs (created lazily in render).
@@ -470,6 +472,7 @@ impl TunerState {
         let bounds = vec![vec![(String::new(), String::new()); FIELDS.len()]; N_VAR];
         let enabled = restore_enabled(saved_fields.as_deref());
         Self {
+            last_pick: None,
             bounds,
             inputs: HashMap::new(),
             sel_field: 0,

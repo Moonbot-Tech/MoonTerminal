@@ -104,7 +104,10 @@ fn invalidation_paths_reach_the_latest_read_registry() {
     assert!(reload.contains("self.cancel_latest_reads();"));
 
     let tuner = include_str!("../tuner/mod.rs");
-    for function in ["fn set_sel_strategy", "fn selection_scope_changed"] {
+    for (function, call) in [
+        ("fn set_sel_strategy", "self.selection_scope_changed(cx);"),
+        ("fn selection_scope_changed", "self.cancel_axis_reads();"),
+    ] {
         let body = tuner
             .split_once(function)
             .unwrap_or_else(|| panic!("{function} body"))
@@ -112,7 +115,7 @@ fn invalidation_paths_reach_the_latest_read_registry() {
             .split_once("\n    }")
             .expect("function boundary")
             .0;
-        assert!(body.contains("self.cancel_axis_reads();"), "{function}");
+        assert!(body.contains(call), "{function}");
     }
 
     let coins = include_str!("../tuner/coins/load.rs");

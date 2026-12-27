@@ -128,7 +128,8 @@ impl AnalyticsView {
             this.workspace_scope = next_workspace;
             this.display_scope = next_display;
             if this.effective_strategy_selection() != previous_selection {
-                this.reconcile_workspace_strategy_scope();
+                this.time_tuner.change_strategy();
+                this.write_error = None;
             }
             // Retire every pending query identity before rebuilding from the new singleton scope.
             // The retained `sel_cores` and process-lifetime session snapshot are never written.
