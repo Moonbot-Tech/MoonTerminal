@@ -961,3 +961,38 @@ fn compare_reports_mixed_saved_snapshot_coverage() {
     assert_eq!(empty["differing_fields"], json!({}));
     assert_eq!(empty["coverage"]["79"]["status"], "unavailable");
 }
+
+#[test]
+fn balance_page_keeps_the_last_asset_reachable() {
+    let mut core = CoreData::default();
+    core.assets.rows = (0..101)
+        .map(|i| moon_core::feed::AssetRow {
+            market: String::new(),
+            coin: format!("COIN{i}"),
+            quote: "USD".into(),
+            listed: 1,
+            qty: 1.0,
+            qty_full: 1.0,
+            price: 0.0,
+            value_usdt: 0.0,
+            min_lot_usd: 0.0,
+            is_quote_asset: false,
+            pos_size: 0.0,
+            hedge: None,
+            leverage: 1,
+            pnl_usdt: 0.0,
+            pnl_live: false,
+        })
+        .collect();
+    let page = balance_page(&core, 79, 0);
+    assert_eq!(page["rows"].as_array().unwrap().len(), 100);
+    assert_eq!(page["has_more"], true);
+    assert_eq!(
+        page["next_page"],
+        json!({"tool":"core_state","arguments":{"core":"79","section":"balances","offset":100}})
+    );
+    let last = balance_page(&core, 79, 100);
+    assert_eq!(last["rows"][0]["coin"], "COIN100");
+    assert_eq!(last["has_more"], false);
+    assert!(last.get("next_page").is_none());
+}
