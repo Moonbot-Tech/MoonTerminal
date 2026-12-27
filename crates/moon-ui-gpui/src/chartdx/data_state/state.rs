@@ -184,72 +184,50 @@ impl ChartDataState {
             sig = sig
                 .wrapping_mul(31)
                 .wrapping_add(std::hash::Hasher::finish(&pane_sig));
-            if let Some(core_st) = session.store().core(core) {
-                // A frozen viewer draws its archived store, so THAT revision is what wakes it; the
-                // live store's changes are exactly what such a viewer must not react to.
-                let order_lines_rev = match self.draws_live_market() {
-                    true => core_st.order_lines_rev,
-                    false => self.frozen_orders.as_ref().map_or(0, |store| store.rev),
-                };
-                sig = sig.wrapping_mul(31).wrapping_add(order_lines_rev);
-                if !self.draws_live_market() {
-                    sig = sig.wrapping_mul(31).wrapping_add(self.frozen_overlay_rev);
-                }
-                // The strategy list and schema paint the order lines in BOTH modes: a frozen
-                // viewer's archived lines take their strategy's current colours too (#1597), so a
-                // colour edit, or the list arriving after the window opened, must wake it.
-                sig = sig.wrapping_mul(31).wrapping_add(core_st.strategies_rev);
-                sig = sig.wrapping_mul(31).wrapping_add(core_st.schema_rev);
-                if self.draws_live_market() {
-                    // The closed trades' archived lines ride the same buffer as the live orders.
-                    sig = sig.wrapping_mul(31).wrapping_add(self.archived_lines_rev);
-                    // So do the core's kept order lines: an answer on a quiet chart wakes it.
-                    sig = sig
-                        .wrapping_mul(31)
-                        .wrapping_add(core_st.order_line_snapshots_rev);
-                    // The core's commission the order-line captions subtract: first seen in a batch
-                    // that moved no line, it must still rebuild them.
-                    sig = sig
-                        .wrapping_mul(31)
-                        .wrapping_add(core_st.round_trip_fee_pct.unwrap_or(0.0).to_bits());
-                }
-                // An entry-price notice on THIS pane's core and market, and its fade step: what
-                // wakes the sync on arrival, on every step the panel's timer lands on, and once at
-                // the expiry. Another market's notice on the same core leaves this unchanged.
-                if wants_entry_range {
-                    let range = super::entry_range::pane_entry_range(
-                        &core_st.entry_price_notices,
-                        market,
-                        now,
-                    );
-                    sig = sig
-                        .wrapping_mul(31)
-                        .wrapping_add(super::entry_range::entry_range_sig(range.as_ref()));
-                }
+            let core_st = session.store().core_or_absent(core);
+            // A frozen viewer draws its archived store, so THAT revision is what wakes it; the
+            // live store's changes are exactly what such a viewer must not react to.
+            let order_lines_rev = match self.draws_live_market() {
+                true => core_st.order_lines_rev,
+                false => self.frozen_orders.as_ref().map_or(0, |store| store.rev),
+            };
+            sig = sig.wrapping_mul(31).wrapping_add(order_lines_rev);
+            if !self.draws_live_market() {
+                sig = sig.wrapping_mul(31).wrapping_add(self.frozen_overlay_rev);
             }
-        }
-        if wants_filters {
-            for ix in 0..container.pane_count() {
-                let Some((core, _)) = container.target_ref(ix) else {
-                    continue;
-                };
-                if let Some(core_st) = session.store().core(core) {
-                    sig = sig.wrapping_mul(31).wrapping_add(core_st.chart_text_rev);
-                }
+            // The strategy list and schema paint the order lines in BOTH modes: a frozen
+            // viewer's archived lines take their strategy's current colours too (#1597), so a
+            // colour edit, or the list arriving after the window opened, must wake it.
+            sig = sig.wrapping_mul(31).wrapping_add(core_st.strategies_rev);
+            sig = sig.wrapping_mul(31).wrapping_add(core_st.schema_rev);
+            if self.draws_live_market() {
+                // The closed trades' archived lines ride the same buffer as the live orders.
+                sig = sig.wrapping_mul(31).wrapping_add(self.archived_lines_rev);
+                // So do the core's kept order lines: an answer on a quiet chart wakes it.
+                sig = sig
+                    .wrapping_mul(31)
+                    .wrapping_add(core_st.order_line_snapshots_rev);
+                // The core's commission the order-line captions subtract: first seen in a batch
+                // that moved no line, it must still rebuild them.
+                sig = sig
+                    .wrapping_mul(31)
+                    .wrapping_add(core_st.round_trip_fee_pct.unwrap_or(0.0).to_bits());
             }
-        }
-        // A detect caption is resolved PER PANE, from that pane's own core — so every pane's core
-        // has to be able to wake this sync, not just the first one's. A stack of four coins on four
-        // cores would otherwise refresh only the first pane's detect line, and only when its orders
-        // happened to move.
-        if wants_detect {
-            for ix in 0..container.pane_count() {
-                let Some((core, _)) = container.target_ref(ix) else {
-                    continue;
-                };
-                if let Some(core_st) = session.store().core(core) {
-                    sig = sig.wrapping_mul(31).wrapping_add(core_st.detects_rev);
-                }
+            // An entry-price notice on THIS pane's core and market, and its fade step: what
+            // wakes the sync on arrival, on every step the panel's timer lands on, and once at
+            // the expiry. Another market's notice on the same core leaves this unchanged.
+            if wants_entry_range {
+                let range =
+                    super::entry_range::pane_entry_range(&core_st.entry_price_notices, market, now);
+                sig = sig
+                    .wrapping_mul(31)
+                    .wrapping_add(super::entry_range::entry_range_sig(range.as_ref()));
+            }
+            if wants_filters {
+                sig = sig.wrapping_mul(31).wrapping_add(core_st.chart_text_rev);
+            }
+            if wants_detect {
+                sig = sig.wrapping_mul(31).wrapping_add(core_st.detects_rev);
             }
         }
         // Order-line sizes and position captions bake the number notation into their text, so a

@@ -140,16 +140,6 @@ pub(crate) struct AutoPaneDrawn {
 }
 
 impl AutoPaneDrawn {
-    /// Forget everything drawn: the pane's core went away or it shows another market.
-    pub(crate) fn clear(&mut self) {
-        self.segment = None;
-        self.target = None;
-        self.set = None;
-        self.lines.clear();
-        self.figures.clear();
-        self.caption_sig = 0;
-    }
-
     /// Whether the segment was built for `core` / `market`, so the price pass may redraw it.
     pub(crate) fn redrawable_for(&self, core: Option<CoreId>, market: &str) -> bool {
         self.segment.is_some()

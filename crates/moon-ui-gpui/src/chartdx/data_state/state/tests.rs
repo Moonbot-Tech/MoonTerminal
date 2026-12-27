@@ -86,3 +86,58 @@ fn a_quiet_chart_follows_the_core_name_and_the_language() {
         assert_eq!(switched[1], "UNIT_01");
     });
 }
+
+#[test]
+fn offline_figures_and_archived_lines() {
+    use crate::test_support::fixtures;
+    use moon_core::figures::{Figure, FigureKind, FigureStore, tools::HLine};
+    use moon_core::session::order_lines::{ArchivedOrdersInput, OrderLineStore, ReportExit};
+    use std::rc::Rc;
+
+    fixtures::in_own_data_dir(
+        concat!(module_path!(), "::offline_figures_and_archived_lines"),
+        || {
+            fixtures::on_visual_stack(|| {
+                let _locale = crate::test_locale::force("en");
+                let session = quiet_session(&fixtures::app_config(0));
+                let mut engine = crate::chartdx::ChartEngine::new(0.0, Default::default());
+                let render = engine.data.borrow().render.clone();
+                let market = "XALPHAUSDT";
+                engine.open(7, market);
+                engine.set_scene_visible(true);
+                let mut drawings = FigureStore::default();
+                let line = FigureKind::HLine(HLine { price: 42.0 });
+                drawings.add(7, market, Figure::new(line, Default::default(), 1.0));
+                engine.set_figures_store(Rc::new(drawings.into()));
+                assert!(engine.sync_orders_if_visible(&session, false));
+                assert_eq!(render.borrow().panes[0].ud_scratch.hlines.len(), 1);
+                assert!(session.store().core(7).is_none());
+
+                engine.set_historical(true);
+                engine.set_chart_graphics(moon_core::config::ChartGraphicsCfg {
+                    trade_history_style: moon_core::config::TradeHistoryStyle::MoonbotLines,
+                    ..Default::default()
+                });
+                engine.sync_orders_if_visible(&session, true);
+                assert!(render.borrow().panes[0].ud_scratch.segs.is_empty());
+                let trade = ArchivedOrdersInput {
+                    market,
+                    is_short: false,
+                    quantity: 1.0,
+                    entry_fill_ms: Some(1_000.0),
+                    close_ms: 4_000.0,
+                    exit: Some(ReportExit {
+                        price: 43.0,
+                        set_ms: 2_000.0,
+                    }),
+                    entry: None,
+                    bright: true,
+                    strategy_id: 0,
+                };
+                engine.set_frozen_orders(Some(Rc::new(OrderLineStore::archived(trade, &[]))), None);
+                assert!(engine.sync_orders_if_visible(&session, false));
+                assert!(!render.borrow().panes[0].ud_scratch.segs.is_empty());
+            });
+        },
+    );
+}

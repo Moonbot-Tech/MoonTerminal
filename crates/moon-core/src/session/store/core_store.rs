@@ -12,6 +12,7 @@ impl Default for CoreData {
 #[derive(Default)]
 pub struct CoreStore {
     cores: HashMap<CoreId, CoreData>,
+    absent: std::sync::OnceLock<Box<CoreData>>,
     time_offset_epoch: Arc<AtomicU64>,
     /// Each core's detect counter, kept past [`Self::remove`] on purpose: a core removed and
     /// restored under the same id continues numbering after what the UI cursors already hold; see
@@ -49,6 +50,13 @@ impl CoreStore {
 
     pub fn core(&self, id: CoreId) -> Option<&CoreData> {
         self.cores.get(&id)
+    }
+
+    /// Read-only chart inputs when a removed core has no live data. This
+    /// placeholder never joins the fleet or authorizes a command.
+    pub fn core_or_absent(&self, id: CoreId) -> &CoreData {
+        self.core(id)
+            .unwrap_or_else(|| self.absent.get_or_init(Box::default))
     }
 
     pub fn core_mut(&mut self, id: CoreId) -> Option<&mut CoreData> {
