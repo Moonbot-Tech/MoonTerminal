@@ -167,40 +167,68 @@ fn a_queued_start_reply_cannot_overrule_cancellation_or_restart_the_move() {
                 app.update(moon_ui::init);
                 let backend = app.update(|cx| fixtures::backend_with_cores(1, cx));
                 use super::{Command, Event, FailOutcome, MovePhase};
-                use std::sync::mpsc;
+                use std::{cell::Cell, rc::Rc, sync::mpsc};
                 app.update(|cx| {
                     backend.update(cx, |b, cx| {
                         let uid = b.config.servers[0].uid;
                         let before = b.config.servers[0].endpoint_override.clone();
+                        assert!(b.station.known.is_none());
+                        let address = "192.0.2.45:3355";
+                        // A private data directory does not isolate the OS credential store.
+                        let writes = Rc::new(Cell::new(0));
+                        let attempts = writes.clone();
+                        b.core_moves.save = Some(Box::new(move |candidate| {
+                            candidate.persistence_snapshot()?;
+                            let row = &candidate.servers[0];
+                            assert_eq!(row.endpoint_override, address);
+                            assert!(row.endpoint_to_station);
+                            attempts.set(attempts.get() + 1);
+                            anyhow::ensure!(attempts.get() > 1, "disk full");
+                            Ok(())
+                        }));
+                        let started = || Event::Started {
+                            address: address.to_owned(),
+                            interrupted: "both copies retained".to_owned(),
+                        };
                         let (_worker, events) = mpsc::channel();
                         let (commands, replies) = mpsc::channel();
                         b.core_move_track(uid, MovePhase::Running, Some(commands), events, cx);
                         assert!(b.core_moves.in_progress());
-                        let address = "192.0.2.45:3355".to_string();
                         drop(replies);
                         b.core_move_command(uid, Command::Cancel, cx);
-                        b.core_move_event(
-                            uid,
-                            Event::Started {
-                                address: address.clone(),
-                                interrupted: "both copies retained".to_owned(),
-                            },
-                            cx,
-                        );
+                        b.core_move_event(uid, started(), cx);
                         assert!(matches!(
                             b.core_moves.get(uid).unwrap().phase,
                             MovePhase::Cancelled(_)
                         ));
                         assert!(!b.core_moves.in_progress());
                         assert_eq!(b.config.servers[0].endpoint_override, before);
+                        assert!(!b.config.servers[0].endpoint_to_station);
                         b.retry_move_switch(uid, cx);
                         assert_eq!(b.config.servers[0].endpoint_override, before);
-                        b.core_moves.jobs.get_mut(&uid).unwrap().phase = MovePhase::Failed {
-                            reason: "fixture".to_string(),
-                            outcome: FailOutcome::NotSwitched {
-                                address: address.clone(),
-                            },
+                        assert!(!b.config.servers[0].endpoint_to_station);
+                        assert_eq!(writes.get(), 0);
+                        assert!(b.core_moves.get(uid).unwrap().station.is_none());
+
+                        let (_worker, events) = mpsc::channel();
+                        let (commands, _replies) = mpsc::channel();
+                        b.core_move_track(uid, MovePhase::Running, Some(commands), events, cx);
+                        b.core_move_event(uid, started(), cx);
+                        let job = b.core_moves.get(uid).unwrap();
+                        let MovePhase::Failed {
+                            reason,
+                            outcome: FailOutcome::NotSwitched { address: target },
+                        } = &job.phase
+                        else {
+                            panic!("expected a retryable save failure, got {:?}", job.phase);
                         };
+                        assert_eq!(reason, "disk full");
+                        assert_eq!(target, address);
+                        assert_eq!(writes.get(), 1);
+                        assert_eq!(b.config.servers[0].endpoint_override, before);
+                        assert!(!b.config.servers[0].endpoint_to_station);
+                        assert!(job.station.is_none());
+
                         b.retry_move_switch(uid, cx);
                         let job = b.core_moves.get(uid).unwrap();
                         assert!(
@@ -208,8 +236,13 @@ fn a_queued_start_reply_cannot_overrule_cancellation_or_restart_the_move() {
                             "{:?}",
                             job.phase
                         );
+                        assert_eq!(writes.get(), 2);
                         assert_eq!(b.config.servers[0].endpoint_override, address);
-                        assert!(job.station.is_some());
+                        assert!(b.config.servers[0].endpoint_to_station);
+                        assert_eq!(
+                            job.station.as_deref(),
+                            Some(rust_i18n::t!("core_move.station.none").as_ref())
+                        );
                     })
                 });
             });

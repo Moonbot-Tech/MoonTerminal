@@ -160,6 +160,8 @@ pub(crate) struct MoveJob {
 #[derive(Default)]
 pub(crate) struct CoreMoves {
     jobs: HashMap<u64, MoveJob>,
+    #[cfg(test)]
+    save: Option<Box<dyn FnMut(&mut moon_core::config::AppConfig) -> anyhow::Result<()>>>,
 }
 
 impl CoreMoves {
@@ -656,7 +658,13 @@ impl Backend {
             "the core is no longer in the settings"
         );
         self.finish_pending_persistence();
+        #[cfg(not(test))]
         candidate.save()?;
+        #[cfg(test)]
+        match self.core_moves.save.as_mut() {
+            Some(save) => save(&mut candidate)?,
+            None => candidate.save()?,
+        }
         let before = std::mem::replace(&mut self.config, candidate);
         if let Some(preview) = self.preview.as_mut() {
             point(&mut preview.servers);
