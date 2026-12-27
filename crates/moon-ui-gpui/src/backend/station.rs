@@ -1046,9 +1046,27 @@ impl Backend {
             }
             other => other,
         };
-        let hand_over = hand_over || job.handover_target().is_some();
+        let transfer = job.handover();
+        let hand_over = hand_over || transfer.is_some();
+        let mut retiring = None;
         if hand_over {
-            let pending = job.handover_target().map(recovery::Pending::new);
+            let changed = transfer.is_some_and(|(_, token, pairing)| {
+                let saved = &self.config.telegram;
+                token.expose() != saved.token.expose()
+                    || !pairing.base_holds(&moon_core::station_api::Access::of(saved))
+            });
+            if changed || self.telegram.charts_pending() {
+                let reason = if changed {
+                    "telegram.server.cores_changed"
+                } else {
+                    "station.error.NotifyPending"
+                };
+                self.station.outcome = Some(Err(t!(reason).to_string()));
+                self.station.revision = self.station.revision.wrapping_add(1);
+                cx.notify();
+                return;
+            }
+            let pending = transfer.map(|(target, ..)| recovery::Pending::new(target));
             let saved = if self.station.holds_bot() || pending.is_none() {
                 Err(anyhow::anyhow!("unresolved station hand-over"))
             } else {
@@ -1065,7 +1083,7 @@ impl Backend {
                 return;
             }
             self.station.pending = pending;
-            self.telegram.suspend();
+            retiring = self.telegram.suspend_for_handover();
         }
         let applying = matches!(job, job::Job::Access { edits: true, .. });
         let has_token = self.station.bot.as_ref().is_some_and(|bot| bot.has_token);
@@ -1104,7 +1122,7 @@ impl Backend {
         let rx = if kind == Kind::Groups {
             job::start_groups_sync(job, cores_sync::trace_cores(&self.config))
         } else {
-            job::start(job, cores_sync::trace_cores(&self.config))
+            job::start(job, cores_sync::trace_cores(&self.config), retiring)
         };
         st.task = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -1274,9 +1292,13 @@ impl Backend {
                 }
                 return false;
             }
-            job::Event::Returned { returned, cores } => {
-                self.station.returned = Some(returned);
-                self.station.returned_cores = cores;
+            job::Event::Returned {
+                ready,
+                returned,
+                cores,
+            } => {
+                let saved = self.retain_returned_bot(returned, cores);
+                let _ = ready.send(saved);
                 return false;
             }
             job::Event::Line(line) => {
@@ -1391,9 +1413,11 @@ impl Backend {
             _ => t!("telegram.server.done").to_string(),
         };
         match done {
-            job::Done::BotOff { returned, cores } => {
-                self.station.returned = returned;
-                self.station.returned_cores = cores;
+            job::Done::BotOff { restore } => {
+                if !restore {
+                    self.station.returned = None;
+                    self.station.returned_cores.clear();
+                }
                 self.station_apply_returned();
             }
             job::Done::AddressProbed(change) => {
@@ -1520,6 +1544,35 @@ impl Backend {
         }
     }
 
+    /// The worker must not remove the station bot until the current owner accepts its rules.
+    fn retain_returned_bot(
+        &mut self,
+        returned: moon_remote::station::bot::ReturnedBot,
+        cores: Vec<moon_core::station_api::ListedCore>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            can_restore_bot(
+                &self.config.telegram,
+                self.preview.as_ref().map(|p| &p.telegram)
+            ),
+            "the local bot changed during the return"
+        );
+        let here = cores_sync::trace_cores(&self.config);
+        let mut map = uid_translation::UidTranslation::new(&here, &cores);
+        let rules = returned
+            .notifications
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("missing stopped notification snapshot"))?;
+        save_returned_rules(
+            &moon_core::config::paths::telegram_notifications(),
+            rules,
+            &mut map,
+        )?;
+        self.station.returned = Some(returned);
+        self.station.returned_cores = cores;
+        Ok(())
+    }
+
     /// Save before considering local transport admission; a known station keeps it suspended.
     /// A failed disk save retains the only returned bot in protected memory.
     /// Every retry first checks and removes the current server bot again:
@@ -1642,6 +1695,52 @@ fn returned_to_terminal(
     let mut translated = returned.clone();
     translation.access(&mut translated.access, true);
     (translated, translation.unmapped())
+}
+
+/// Save before removing the station bot. Preserve local receipt numbers and decisions for cores
+/// that stayed here during this activation. Only the incoming chat settings are authoritative.
+fn save_returned_rules(
+    path: &std::path::Path,
+    incoming: &moon_remote::station::bot::ChatRules,
+    map: &mut uid_translation::UidTranslation,
+) -> anyhow::Result<()> {
+    let mut rules = incoming.clone();
+    map.notifications(&mut rules, true)?;
+    let mut file = job::local_notifications(path)?;
+    for (chat, row) in &mut rules {
+        let Some(previous) = file.chats.get(chat) else {
+            continue;
+        };
+        let old = &previous.ledger;
+        let ledger = &mut row.ledger;
+        for (before, active, history, seen) in [
+            (
+                old.trades_enabled_utc,
+                ledger.trades_enabled_utc,
+                &old.seen,
+                &mut ledger.seen,
+            ),
+            (
+                old.charts.enabled_utc,
+                ledger.charts.enabled_utc,
+                &old.charts.seen,
+                &mut ledger.charts.seen,
+            ),
+        ] {
+            if active.is_some() && before == active {
+                for (&id, records) in history {
+                    if !map.matches_local(id) {
+                        seen.insert(id, records.clone());
+                    }
+                }
+            }
+        }
+    }
+    if file.chats != rules {
+        file.chats = rules;
+        file.save(path)?;
+    }
+    Ok(())
 }
 
 /// A Telegram configuration without its bot: no token, no paired chat, no access.

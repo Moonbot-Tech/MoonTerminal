@@ -412,6 +412,7 @@ impl SettingsView {
         let change = self.server_bot_change(Some(self.server_mini_choice(cx)), cx);
         Some(BotPlan::Transfer {
             token: saved.token.clone(),
+            notifications: Default::default(),
             // The bot's menu goes with its chats, and its zone is the header clock's.
             // The bot moves with this terminal's core groups, as it moves with its menu; a
             // terminal with none sends none.

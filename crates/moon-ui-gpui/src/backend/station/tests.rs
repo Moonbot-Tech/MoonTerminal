@@ -588,6 +588,7 @@ fn issue_891_return_save_retry_keeps_raw_grants_and_updates_saved_and_draft_conf
     access.pair_chat(202);
     access.chat_profile_mut(202).core_uids = vec![11, 1, 99];
     let raw = ReturnedBot {
+        notifications: Some(std::sync::Arc::default()),
         token: Secret::new("synthetic-returned"),
         access: Access::of(&access),
     };
@@ -808,6 +809,7 @@ fn local_saved_or_draft_bots_block_restoration() {
 #[test]
 fn restored_configs_keep_mini_app_and_all_access() {
     let returned = ReturnedBot {
+        notifications: None,
         token: Secret::new("station-synthetic-bot"),
         access: Access {
             authorized_chat_ids: vec![42, 73],
@@ -846,6 +848,7 @@ fn failed_save_leaves_saved_and_draft_bot_fields_unchanged() {
     let mut draft = Some(saved.clone());
     draft.as_mut().unwrap().telegram.mini_app_enabled = true;
     let returned = ReturnedBot {
+        notifications: None,
         token: Secret::new("synthetic-restored"),
         access: Access::default(),
     };
@@ -866,6 +869,7 @@ fn committed_return_updates_both_configs_after_save() {
     let mut draft = Some(saved.clone());
     draft.as_mut().unwrap().telegram.mini_app_enabled = true;
     let returned = ReturnedBot {
+        notifications: None,
         token: Secret::new("synthetic-restored"),
         access: Access {
             authorized_chat_ids: vec![42],
@@ -899,6 +903,7 @@ fn local_bot_created_during_ssh_is_never_saved_over() {
     let mut draft = Some(saved.clone());
     draft.as_mut().unwrap().telegram.token = Secret::new("new-local-bot");
     let returned = ReturnedBot {
+        notifications: None,
         token: Secret::new("synthetic-station"),
         access: Access::default(),
     };
@@ -1085,6 +1090,7 @@ fn pending_or_unreadable_handover_blocks_access_changes() {
 fn returned_bot_blocks_access_changes_until_recovered() {
     let mut jobs = StationJobs {
         returned: Some(ReturnedBot {
+            notifications: None,
             token: Secret::new("synthetic-retained"),
             access: Access::default(),
         }),
@@ -1443,4 +1449,54 @@ fn a_failed_host_read_never_releases_the_bot_or_forgets_the_station() {
     assert!(!jobs.allows_terminal_bot());
     jobs.apply_target(Ok(None));
     assert!(jobs.allows_terminal_bot());
+}
+
+#[test]
+fn returning_rules_keeps_the_local_cursor_and_rejects_a_pending_message() {
+    use moon_core::telegram::notify::{NotifyFile, Pending};
+    use moon_remote::station::bot::ChatRules;
+
+    let dir = std::env::temp_dir().join(format!(
+        "station-return-{}-{}",
+        std::process::id(),
+        moon_core::util::time::now_unix_ms_i64()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("notifications.json");
+    let mut local = NotifyFile {
+        ack_sequence: 42,
+        ..Default::default()
+    };
+    local.chats.insert(8, Default::default());
+    let previous = local.chats.entry(7).or_default();
+    previous.ledger.trades_enabled_utc = Some(80);
+    previous.ledger.charts.enabled_utc = Some(90);
+    previous.ledger.seen.insert(4, [(1, 100)].into());
+    previous.ledger.charts.seen.insert(4, [(2, 110)].into());
+    local.save(&path).unwrap();
+    let mut rows = ChatRules::from([(7, Default::default())]);
+    let current = rows.get_mut(&7).unwrap();
+    current.ledger.trades_enabled_utc = Some(80);
+    current.ledger.charts.enabled_utc = Some(90);
+    let mut map = super::uid_translation::UidTranslation::new(&[], &[]);
+    super::save_returned_rules(&path, &rows, &mut map).unwrap();
+    let saved = NotifyFile::load(&path).unwrap();
+    assert_eq!(saved.chats.len(), 1);
+    assert_eq!(saved.chats[&7].ledger, local.chats[&7].ledger);
+    rows.get_mut(&7).unwrap().ledger.trades_enabled_utc = Some(130);
+    rows.get_mut(&7).unwrap().ledger.charts.enabled_utc = None;
+    super::save_returned_rules(&path, &rows, &mut map).unwrap();
+    let mut saved = NotifyFile::load(&path).unwrap();
+    assert_eq!(saved.chats, rows);
+    assert_eq!(saved.ack_sequence, 42);
+    saved.outbox.push(Pending {
+        id: 1,
+        chat: 7,
+        ..Default::default()
+    });
+    saved.save(&path).unwrap();
+    assert!(super::save_returned_rules(&path, &ChatRules::new(), &mut map).is_err());
+    assert_eq!(NotifyFile::load(&path).unwrap(), saved);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }

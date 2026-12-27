@@ -169,3 +169,74 @@ fn issue_891_unproven_grants_never_widen_viewer_access() {
         }
     }
 }
+
+#[test]
+fn delivery_follows_the_core_on_a_round_trip() {
+    use moon_core::telegram::notify::trades::{ClosedTrade, decide};
+    use moon_core::telegram::notify::{ChatNotify, CoreScope};
+    use moon_remote::station::bot::ChatRules;
+    let (here, listing) = crossed();
+    let mut map = UidTranslation::new(&here, &listing);
+    let mut rows = ChatRules::from([(7, ChatNotify::default())]);
+    let row = rows.get_mut(&7).unwrap();
+    row.settings.trades.on = true;
+    row.settings.trades.cores = CoreScope::Only(vec![1]);
+    row.ledger.trades_enabled_utc = Some(80);
+    row.ledger.down_announced.insert(2);
+    let close = |core, id| ClosedTrade {
+        core,
+        rec_id: id,
+        close_utc: 80 + id,
+        ..Default::default()
+    };
+    assert_eq!(
+        decide(
+            &row.settings.trades,
+            &mut row.ledger,
+            &[1],
+            &[close(1, 1)],
+            81
+        )
+        .len(),
+        1
+    );
+
+    map.notifications(&mut rows, false).unwrap();
+    let row = rows.get_mut(&7).unwrap();
+    assert_eq!(row.settings.trades.cores, CoreScope::Only(vec![11]));
+    assert!(row.ledger.down_announced.contains(&1));
+    let during = decide(
+        &row.settings.trades,
+        &mut row.ledger,
+        &[1, 11],
+        &[close(11, 1), close(11, 2), close(1, 3)],
+        83,
+    );
+    assert_eq!(during.len(), 1);
+    assert_eq!(during[0].trade.rec_id, 2);
+
+    row.settings.down.after_minutes = 9;
+    map.notifications(&mut rows, true).unwrap();
+    let row = rows.get_mut(&7).unwrap();
+    assert_eq!(row.settings.down.after_minutes, 9);
+    assert_eq!(row.ledger.trades_enabled_utc, Some(80));
+    let after = decide(
+        &row.settings.trades,
+        &mut row.ledger,
+        &[1],
+        &[close(1, 2), close(1, 4)],
+        84,
+    );
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].trade.rec_id, 4);
+
+    let mut bad = ChatNotify::default();
+    bad.settings.trades.cores = CoreScope::Only(vec![1, 99]);
+    rows.insert(8, bad);
+    let before = rows.clone();
+    assert_eq!(
+        map.notifications(&mut rows, false),
+        Err(moon_remote::error::StationError::NotifyScope(8))
+    );
+    assert_eq!(rows, before);
+}

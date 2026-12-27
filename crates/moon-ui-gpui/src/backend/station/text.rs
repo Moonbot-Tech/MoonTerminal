@@ -101,6 +101,8 @@ fn station_error(kind: &StationError) -> String {
         StationError::ConfigMissing => t!("station.error.ConfigMissing").to_string(),
         StationError::BotAlreadyPresent => t!("station.error.BotAlreadyPresent").to_string(),
         StationError::BotStopped => t!("station.error.BotStopped").to_string(),
+        StationError::NotifyPending => t!("station.error.NotifyPending").to_string(),
+        StationError::NotifyScope(chat) => t!("station.error.NotifyScope", chat = chat).to_string(),
         StationError::BotNotReady => t!("station.error.BotNotReady").to_string(),
         StationError::HostKeyUnconfirmed => t!("station.error.HostKeyUnconfirmed").to_string(),
         StationError::NoAptGet => t!("station.error.NoAptGet").to_string(),

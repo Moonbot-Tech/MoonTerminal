@@ -25,6 +25,7 @@ fn issue_891_stopped_return_retry_preserves_only_the_same_bots_proven_namespace(
     config.pair_chat(202);
     config.chat_profile_mut(202).core_uids = vec![11];
     let returned = ReturnedBot {
+        notifications: None,
         token: token.clone(),
         access: Access::of(&config),
     };
@@ -122,10 +123,12 @@ fn issue_1038_retry_refuses_a_replacement_bot_without_a_listing() {
 
     let retained = Secret::new("synthetic-bot-A");
     let same = ReturnedBot {
+        notifications: None,
         token: retained.clone(),
         access: Access::default(),
     };
     let replacement = ReturnedBot {
+        notifications: None,
         token: Secret::new("synthetic-bot-B"),
         access: Access::default(),
     };
@@ -163,6 +166,22 @@ fn install_selection_sends_enabled_keys_and_retains_skipped_names() {
     .unwrap();
     assert_eq!(keys.iter().map(|key| key.uid).collect::<Vec<_>>(), [3]);
     assert_eq!(skipped, ["Needs key"]);
+
+    use moon_core::telegram::notify::CoreScope;
+    let mut here = [3, 5, 7, 9].map(|uid| {
+        let mut core = cores_sync::local_core(uid, "Demo", &keys[0].key, "");
+        core.address = Some(format!("core{uid}.invalid:1000"));
+        core
+    });
+    for uid in [3, 5, 7, 9, 99] {
+        let check =
+            super::super::uid_translation::check_rules([(11, &CoreScope::Only(vec![uid]))], |id| {
+                super::install_rule_target(id, &keys, &here)
+            });
+        assert_eq!(check.is_ok(), uid == 3);
+    }
+    here[2].address = here[0].address.clone();
+    assert!(!super::install_rule_target(3, &keys, &here));
 }
 
 /// An all-keyless install must refuse before setup with the missing core's typed name.

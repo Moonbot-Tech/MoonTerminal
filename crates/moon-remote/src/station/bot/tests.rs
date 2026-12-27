@@ -241,6 +241,7 @@ fn returning_reads_before_removal_and_waits_for_it() {
         || {
             steps.borrow_mut().push("read");
             Ok(ReturnedBot {
+                notifications: None,
                 token: Secret::new("synthetic-token"),
                 access: Access::default(),
             })
@@ -313,6 +314,7 @@ fn removal_failure_retains_recovered_credentials_without_a_success() {
         true,
         || {
             Ok(ReturnedBot {
+                notifications: None,
                 token: Secret::new("synthetic-retained"),
                 access: Access::default(),
             })
@@ -331,6 +333,7 @@ fn removal_failure_retains_recovered_credentials_without_a_success() {
 #[test]
 fn a_retry_returns_the_current_bot_instead_of_a_superseded_snapshot() {
     let old = ReturnedBot {
+        notifications: None,
         token: Secret::new("synthetic-bot-A"),
         access: Access {
             authorized_chat_ids: vec![42],
@@ -345,6 +348,7 @@ fn a_retry_returns_the_current_bot_instead_of_a_superseded_snapshot() {
         || {
             current_or_recovered(old, true, || {
                 Ok(ReturnedBot {
+                    notifications: None,
                     token: Secret::new("synthetic-bot-B"),
                     access: Access {
                         authorized_chat_ids: vec![73],
@@ -379,6 +383,7 @@ fn issue_1038_a_refused_returned_bot_is_never_removed() {
         true,
         || {
             Ok(ReturnedBot {
+                notifications: None,
                 token: Secret::new("synthetic-bot-B"),
                 access: Access::default(),
             })
@@ -396,12 +401,16 @@ fn issue_1038_a_refused_returned_bot_is_never_removed() {
 /// Requiring an already-deleted credential after partial removal would strand the only copy.
 #[test]
 fn a_partial_removal_retry_uses_the_retained_bot_when_credential_is_gone() {
-    let old = ReturnedBot {
+    let mut old = ReturnedBot {
+        notifications: None,
         token: Secret::new("synthetic-retained"),
         access: Access::default(),
     };
+    assert!(current_or_recovered(old.clone(), false, || unreachable!()).is_err());
+    old.notifications = Some(Arc::new(ChatRules::from([(7, ChatNotify::default())])));
     let returned = current_or_recovered(old, false, || panic!("credential is gone")).unwrap();
     assert_eq!(returned.token.expose(), "synthetic-retained");
+    assert!(returned.notifications.unwrap().contains_key(&7));
 }
 
 fn running(status: TelegramStatus, code: Option<&str>) -> BotState {

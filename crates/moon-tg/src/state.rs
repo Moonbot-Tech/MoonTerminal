@@ -395,6 +395,17 @@ impl TelegramState {
         self.restart();
     }
 
+    /// A drawn card, unlike a pending report read, can still enqueue a photo in the old store.
+    pub fn charts_pending(&self) -> bool {
+        self.charts_busy || !self.chart_queue.is_empty()
+    }
+
+    /// Give the handover worker the join, so it reads the snapshot only after the sender stops.
+    pub fn suspend_for_handover(&mut self) -> Option<JoinHandle<()>> {
+        self.suspend();
+        self.retiring.take()
+    }
+
     /// End [`Self::suspend`]: start `saved` now, or on the owner tick once the retired transport
     /// has joined. A `saved` without a token starts nothing.
     pub fn resume(&mut self, saved: &TelegramConfig) {

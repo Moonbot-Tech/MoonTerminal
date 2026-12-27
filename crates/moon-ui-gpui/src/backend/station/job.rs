@@ -51,6 +51,7 @@ pub(crate) enum BotPlan {
         token: Secret,
         /// Boxed: the bot's settings make it the largest part of a plan.
         pairing: Box<Access>,
+        notifications: bot::ChatRules,
         change: BotChange,
     },
 }
@@ -228,19 +229,16 @@ impl Job {
         )
     }
 
-    /// The destination of an actual hand-over; a caller flag alone cannot create ownership.
-    pub(super) fn handover_target(&self) -> Option<&Target> {
-        match self {
-            Self::Install {
-                setup,
-                bot: BotPlan::Transfer { .. },
-                ..
-            } => Some(&setup.target),
-            Self::Bot {
-                target,
-                bot: BotPlan::Transfer { .. },
-            } => Some(target),
-            _ => None,
+    /// Check the job again after any wait behind another station read.
+    pub(super) fn handover(&self) -> Option<(&Target, &Secret, &Access)> {
+        let (target, plan) = match self {
+            Self::Install { setup, bot, .. } => (&setup.target, bot),
+            Self::Bot { target, bot } => (target, bot),
+            _ => return None,
+        };
+        match plan {
+            BotPlan::Transfer { token, pairing, .. } => Some((target, token, pairing)),
+            BotPlan::Keep => None,
         }
     }
 }
@@ -343,11 +341,7 @@ pub(crate) enum Done {
         skipped: Vec<String>,
     },
     /// The station stopped polling and removed its bot; recovered data may be saved locally.
-    BotOff {
-        returned: Option<bot::ReturnedBot>,
-        /// The source namespace observed before removing the bot, retained for local save retries.
-        cores: Vec<moon_core::station_api::ListedCore>,
-    },
+    BotOff { restore: bool },
     /// The destination fingerprint awaits an explicit confirmation in the Station tab.
     AddressProbed(station::access::AddressChange),
     /// A new server's host key awaits an explicit confirmation before the install.
@@ -383,6 +377,7 @@ pub(crate) enum Event {
     AccessSaved(Access),
     /// Quarantined before removal; never starts a local poller until the successful end.
     Returned {
+        ready: mpsc::Sender<anyhow::Result<()>>,
         returned: bot::ReturnedBot,
         cores: Vec<moon_core::station_api::ListedCore>,
     },
@@ -395,8 +390,12 @@ pub(crate) enum Event {
 }
 
 /// Start explicit or existing background work with its original payload policy.
-pub(crate) fn start(job: Job, here: Vec<cores_sync::LocalCore>) -> mpsc::Receiver<Event> {
-    start_with_group_policy(job, here, false)
+pub(crate) fn start(
+    job: Job,
+    here: Vec<cores_sync::LocalCore>,
+    retiring: Option<std::thread::JoinHandle<()>>,
+) -> mpsc::Receiver<Event> {
+    start_with_group_policy(job, here, false, retiring)
 }
 
 /// Start automatic groups, requiring complete translation again on the fresh station listing.
@@ -404,7 +403,7 @@ pub(super) fn start_groups_sync(
     job: Job,
     here: Vec<cores_sync::LocalCore>,
 ) -> mpsc::Receiver<Event> {
-    start_with_group_policy(job, here, true)
+    start_with_group_policy(job, here, true, None)
 }
 
 /// Run one station thread with an explicit policy for automatic group payloads.
@@ -412,11 +411,21 @@ fn start_with_group_policy(
     job: Job,
     here: Vec<cores_sync::LocalCore>,
     automatic_groups: bool,
+    retiring: Option<std::thread::JoinHandle<()>>,
 ) -> mpsc::Receiver<Event> {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("station-setup".into())
         .spawn(move || {
+            if let Some(sender) = retiring
+                && sender.join().is_err()
+            {
+                let _ = tx.send(Event::Done(Done::Failed {
+                    station_may_poll: false,
+                    reason: t!("station.error.NotifyPending").to_string(),
+                }));
+                return;
+            }
             let status_requested = matches!(job, Job::Status { .. });
             let cores_job = matches!(job, Job::Cores { .. } | Job::CoresRemove { .. });
             let lines = tx.clone();
@@ -474,7 +483,7 @@ fn start_with_group_policy(
 
 /// Execute one queued station job, rechecking automatic group safety before the remote write.
 fn run(
-    job: Job,
+    mut job: Job,
     here: &[cores_sync::LocalCore],
     automatic_groups: bool,
     publish: &mut dyn FnMut(Event),
@@ -482,6 +491,18 @@ fn run(
     mcp: &mut dyn FnMut(moon_core::station_api::mcp::AdminState),
     say: &mut dyn FnMut(Progress),
 ) -> anyhow::Result<Done> {
+    // Check before installation, while a failed handover can still resume the original bot.
+    if let Job::Install { bot, .. } | Job::Bot { bot, .. } = &mut job
+        && let BotPlan::Transfer {
+            pairing,
+            notifications,
+            ..
+        } = bot
+    {
+        *notifications =
+            local_notifications(&moon_core::config::paths::telegram_notifications())?.chats;
+        notifications.retain(|id, _| pairing.authorized_chat_ids.contains(id));
+    }
     match job {
         Job::McpSetup { target } => {
             mcp(station::mcp::setup(&target)?);
@@ -570,6 +591,14 @@ fn run(
             // Read before the server changes: a terminal without a core key has nothing to
             // install a station for.
             let (keys, skipped) = core_keys(&cores)?;
+            if let BotPlan::Transfer { notifications, .. } = &bot {
+                super::uid_translation::check_rules(
+                    notifications
+                        .iter()
+                        .map(|(&chat, row)| (chat, &row.settings.trades.cores)),
+                    |uid| install_rule_target(uid, &keys, here),
+                )?;
+            }
             setup::run(&setup, say)?;
             finish_install(&target, keys, skipped, bot, here, unmapped, say)
         }
@@ -787,38 +816,48 @@ fn run(
             restore,
             recovered,
         } => {
+            if restore {
+                local_notifications(&moon_core::config::paths::telegram_notifications())?;
+            }
             let (recovered, retained_cores) = recovered
                 .map(|(returned, cores)| (Some(returned), cores))
                 .unwrap_or_default();
             let retained_token = recovered.as_ref().map(|returned| returned.token.clone());
             // A removal retry can find the service already stopped. Keep the original proven
             // namespace for that same bot instead of replacing its grants with empty lists.
-            let fresh = if restore {
-                bot::bot_state(&target)
-                    .ok()
-                    .and_then(|state| state.station)
-                    .and_then(|status| status.cores)
+            let fresh = if restore && let Ok(state) = bot::bot_state(&target) {
+                let cores = state.station.and_then(|status| status.cores);
+                if let Some(cores) = &cores
+                    && let Some(rows) = state.access.and_then(|access| access.notify)
+                {
+                    super::uid_translation::UidTranslation::new(here, cores).check_return(&rows)?;
+                }
+                cores
             } else {
                 None
             };
             return_listing_proven(restore, fresh.as_deref(), retained_token.as_ref())?;
-            let mut cores = Vec::new();
             let mut retain = |returned: bot::ReturnedBot| -> anyhow::Result<()> {
                 returned_listing_proven(&returned, fresh.as_deref(), retained_token.as_ref())?;
-                cores = return_core_listing(
-                    &returned,
-                    fresh.as_deref(),
-                    retained_token.as_ref(),
-                    &retained_cores,
-                );
-                publish(Event::Returned {
-                    returned,
-                    cores: cores.clone(),
-                });
+                if returned.notifications.is_some() {
+                    let cores = return_core_listing(
+                        &returned,
+                        fresh.as_deref(),
+                        retained_token.as_ref(),
+                        &retained_cores,
+                    );
+                    let (ready, answer) = mpsc::channel();
+                    publish(Event::Returned {
+                        ready,
+                        returned,
+                        cores,
+                    });
+                    answer.recv()??;
+                }
                 Ok(())
             };
-            let returned = bot::return_bot(&target, restore, recovered, &mut retain, say)?;
-            Ok(Done::BotOff { returned, cores })
+            bot::return_bot(&target, restore, recovered, &mut retain, say)?;
+            Ok(Done::BotOff { restore })
         }
         Job::ServerToken {
             target,
@@ -1042,6 +1081,15 @@ fn run(
     }
 }
 
+/// Receipts can still belong to the last local snapshot. Replay them before checking its queue.
+pub(super) fn local_notifications(
+    path: &std::path::Path,
+) -> anyhow::Result<moon_core::telegram::notify::NotifyFile> {
+    let file = moon_core::telegram::notify::NotifyFile::load(path)?;
+    anyhow::ensure!(file.outbox.is_empty(), StationError::NotifyPending);
+    Ok(file)
+}
+
 /// Only the station's own listing translates grants and memberships to its uids. Without one (an
 /// unread station, or one older than the listing) a payload that had uids to translate is refused
 /// the way a core push refuses it, instead of being sent with every list emptied.
@@ -1193,6 +1241,7 @@ fn set_bot(
         BotPlan::Transfer {
             token,
             mut pairing,
+            mut notifications,
             change,
         } => {
             // A just-installed or updated station may still be starting after its core push.
@@ -1208,9 +1257,11 @@ fn set_bot(
                 translation.groups_to_station(groups);
             }
             translation.access(&mut pairing, false);
+            let omitted = translation.unmapped();
+            translation.notifications(&mut notifications, false)?;
             translation_proven(listing, translation.unmapped())?;
-            unmapped(translation.unmapped());
-            let state = bot::transfer_bot(target, &token, &pairing, &change, say)?;
+            unmapped(omitted);
+            let state = bot::transfer_bot(target, &token, &pairing, &notifications, &change, say)?;
             Ok((true, Some(state)))
         }
     }
@@ -1258,6 +1309,18 @@ fn core_keys(picked: &[u64]) -> anyhow::Result<(Vec<CoreKey>, Vec<String>)> {
     anyhow::ensure!(!picked.is_empty(), StationError::NoCorePicked);
     let all = moon_core::config::read_core_keys()?;
     install_core_keys(all, picked)
+}
+
+/// Include disabled local rows in the same uniqueness check as the eventual live translation.
+fn install_rule_target(uid: u64, keys: &[CoreKey], here: &[cores_sync::LocalCore]) -> bool {
+    let Some(local) = here.iter().find(|core| core.uid == uid) else {
+        return false;
+    };
+    keys.iter().any(|key| key.uid == uid)
+        && local.address.is_some()
+        && !here
+            .iter()
+            .any(|other| other.uid != uid && other.address == local.address)
 }
 
 /// Refuse stale picks and all-keyless selections before setup, while allowing partial installs.
