@@ -434,7 +434,7 @@ impl ConnectWizardView {
             let backend = self.backend.read(cx);
             let core = backend.session.store().core(uid);
             (
-                backend.session.status_map().get(&uid).cloned(),
+                core.map(|data| data.status.clone()),
                 core.and_then(|core| {
                     moon_core::feed::diagnose(&core.status, core.fault.as_ref(), &core.startup)
                 }),

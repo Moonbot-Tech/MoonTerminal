@@ -485,7 +485,7 @@ impl Backend {
         if self.local_core(uid).is_none() {
             return false;
         }
-        let connected = matches!(self.session.status_map().get(&uid), Some(ConnStatus::Ready));
+        let connected = self.core_can_command(uid);
         !(cfg!(windows) && connected)
     }
 

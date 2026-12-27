@@ -42,8 +42,8 @@ impl ConnectWizardView {
             .find(|s| s.uid == uid)
             .map(|s| s.name.clone())
             .unwrap_or_default();
-        let ready = matches!(b.session.status_map().get(&uid), Some(ConnStatus::Ready));
         let core = b.session.store().core(uid);
+        let ready = core.is_some_and(|data| data.status == ConnStatus::Ready);
         let license = core.and_then(|c| c.license);
         let emu = core
             .and_then(|c| c.client_settings.as_ref())
