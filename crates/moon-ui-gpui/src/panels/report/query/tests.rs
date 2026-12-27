@@ -409,3 +409,31 @@ fn russian_layout_keeps_the_exact_ticker_space() {
         &crate::controls::coin_search::normalize_layout("шщ")
     ));
 }
+
+/// Sorting must spend no extra slots or drop positions when the reserved block fills the page.
+/// The 501-row fixture is the smallest that crosses the actual 500-row database reservation.
+#[test]
+fn database_reservation_survives_display_sort_at_the_page_limit() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE orders_rep (
+            core_uid INTEGER, newrecid INTEGER, core_name TEXT, buydate INTEGER,
+            closedate INTEGER, profitbtc REAL, PRIMARY KEY(core_uid, newrecid)
+         );
+         WITH RECURSIVE rows(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM rows WHERE n<501)
+         INSERT INTO orders_rep SELECT 1, n, 'CORE_A', n, 0, n FROM rows;
+         INSERT INTO orders_rep VALUES (1, 502, 'CORE_A', 0, 600, -1000);",
+    )
+    .unwrap();
+    let rows = |key, desc| {
+        db::query_reports(&conn, &ReportFilter::default(), key, desc, MAX_REPORT_ROWS)
+            .unwrap()
+            .rec_ids
+    };
+    let ascending = (2..=501).collect::<Vec<_>>();
+    let descending = (2..=501).rev().collect::<Vec<_>>();
+    assert_eq!(rows("buydate", false), ascending);
+    assert_eq!(rows("buydate", true), descending);
+    assert_eq!(rows("profitbtc", false), ascending);
+    assert_eq!(rows("profitbtc", true), descending);
+}

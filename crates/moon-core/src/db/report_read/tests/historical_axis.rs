@@ -133,6 +133,23 @@ fn report_date_sort_orders_and_cuts_by_each_cores_corrected_instant() {
             );
         }
     }
+    conn.execute("UPDATE orders_rep SET closedate = 0", [])
+        .unwrap();
+    let open = ReportFilter {
+        rows: RowScope::Open,
+        ..all_cores
+    };
+    // Position 1 is the newest after conversion. Reserve 1 and 2 before applying the arrow.
+    for (key, desc, expected) in [
+        ("buydate", false, [2, 1]),
+        ("sellsetdate", false, [2, 1]),
+        ("buydate", true, [1, 2]),
+        ("closedate", false, [1, 2]),
+    ] {
+        let rows = query_reports(&conn, &open, key, desc, 2).unwrap();
+        assert_eq!(rows.rec_ids, expected, "{key} DESC={desc}");
+        assert_eq!(rows.core_uids, expected.map(|id| id as u64));
+    }
 }
 
 /// Splitting a date sort by offset segment must still return the rows whose sort column is NULL.

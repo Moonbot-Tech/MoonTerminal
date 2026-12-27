@@ -3054,25 +3054,9 @@ fn chart_history_carries_the_strategy_id_and_tolerates_an_old_table() {
     );
 }
 
-/// `report_read/passes.rs:run_row_pass` — the open block carries its OWN leading order, newest opening
-/// first, independent of whatever column the table itself is sorted by, and independent of which
-/// physical source each open row lives in.
-///
-/// Two physical sources (`orders_rep` and the legacy `closed_sell_reports`) each contribute open
-/// rows, so the in-Rust merge — not just each source's own `ORDER BY` — has to interleave them
-/// correctly. `OPEN-LEGACY-MID` lands strictly between the two typed open rows by buydate: a
-/// single-source fixture would stay green even with the merge comparator's direction reversed,
-/// since each source's own SQL order would already be right on its own.
-///
-/// Breakage: dropping the `open_order` override so the open block falls back to the caller's own
-/// sort, or reverting any ONE of its three consumers (the SQL `dir`, the per-source `order`
-/// expression, or the merge comparator's `if desc { o.reverse() } else { o }`) back to the
-/// caller's original `pass.desc`/`pass.sort_col`. Either turns the block that exists to answer
-/// "what is running right now" into one led by the position opened weeks ago, while the closed
-/// rows below it must keep following the caller's own ascending order — proving the open block
-/// has its own rule rather than the whole query having been reversed.
+/// The leading positions and the closed rows follow the same arrow independently.
 #[test]
-fn open_block_stays_newest_first_across_both_sources_under_an_ascending_sort() {
+fn open_and_closed_blocks_follow_the_header_across_sources() {
     let conn = Connection::open_in_memory().expect("open row-order fixture");
     conn.execute_batch(
         "CREATE TABLE orders_rep (
@@ -3099,26 +3083,34 @@ fn open_block_stays_newest_first_across_both_sources_under_an_ascending_sort() {
     .expect("seed multi-source row-order fixture");
     super::super::test_support::rep_init(&conn);
 
-    let table = query_reports(&conn, &ReportFilter::default(), "buydate", false, 100)
-        .expect("query reports sorted ascending by buydate");
-
-    let coins: Vec<Option<String>> = (0..table.rows.len())
-        .map(|row| text(&table, row, "coin"))
-        .collect();
-
-    assert_eq!(
-        coins,
-        vec![
-            Some("OPEN-TYPED-NEW".to_string()),
-            Some("OPEN-LEGACY-MID".to_string()),
-            Some("OPEN-TYPED-OLD".to_string()),
-            Some("CLOSED-TYPED".to_string()),
-            Some("CLOSED-LEGACY".to_string()),
-        ],
-        "the open block, interleaved across both physical sources newest-opening-first, must \
-         lead, followed by the closed rows still in the caller's own ascending buydate order — \
-         proving the closed rows were never reversed, only the open block"
-    );
+    for (key, expected) in [
+        (
+            "buydate",
+            [
+                "OPEN-TYPED-OLD",
+                "OPEN-LEGACY-MID",
+                "OPEN-TYPED-NEW",
+                "CLOSED-TYPED",
+                "CLOSED-LEGACY",
+            ],
+        ),
+        (
+            "closedate",
+            [
+                "OPEN-TYPED-NEW",
+                "OPEN-LEGACY-MID",
+                "OPEN-TYPED-OLD",
+                "CLOSED-LEGACY",
+                "CLOSED-TYPED",
+            ],
+        ),
+    ] {
+        let table = query_reports(&conn, &ReportFilter::default(), key, false, 100).unwrap();
+        let coins: Vec<String> = (0..table.rows.len())
+            .map(|row| text(&table, row, "coin").unwrap())
+            .collect();
+        assert_eq!(coins, expected);
+    }
 }
 
 /// `db/report_read/passes.rs:run_row_pass` must retain an ASC `NULLS LAST` equivalent while optimizing

@@ -332,22 +332,10 @@ pub(in crate::strategies) struct TradeRows {
 /// comparator calling a number "equal" to a text while ordering numbers among themselves is not
 /// transitive — which the standard sort is allowed to answer with a panic.
 pub(super) fn cmp_values(a: &Value, b: &Value) -> std::cmp::Ordering {
-    let rank = |v: &Value| match v {
-        Value::Null => 0,
-        Value::Integer(_) | Value::Real(_) => 1,
-        Value::Text(_) => 2,
-        Value::Blob(_) => 3,
-    };
-    let num = |v: &Value| match v {
-        Value::Integer(i) => *i as f64,
-        Value::Real(r) => *r,
-        _ => 0.0,
-    };
-    rank(a).cmp(&rank(b)).then_with(|| match (a, b) {
+    match (a, b) {
         (Value::Text(x), Value::Text(y)) => caseless(x, y),
-        (Value::Blob(x), Value::Blob(y)) => x.cmp(y),
-        _ => num(a).total_cmp(&num(b)),
-    })
+        _ => moon_core::db::sqlite_order::compare(a, b),
+    }
 }
 
 /// Compare two texts without regard to case, the way every text column of the table sorts.

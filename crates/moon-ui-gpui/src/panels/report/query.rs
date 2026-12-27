@@ -3,8 +3,6 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-mod ordering;
-
 /// Maximum number of report rows loaded for the current filter and sort order.
 ///
 /// Period totals come from a separate [`db::query_totals`] aggregate over the complete filtered
@@ -339,8 +337,7 @@ fn run_report_query(
     let strategy_metadata = strategy_scope
         .map(|scope| db::distinct_strategies(&snap, &scope).map(|strategies| (scope, strategies)))
         .transpose()?;
-    let mut table = db::query_reports(&snap, &filter, &sort_key, sort_desc, MAX_REPORT_ROWS)?;
-    ordering::sort_open_prefix(&mut table, filter.rows, &sort_key, sort_desc);
+    let table = db::query_reports(&snap, &filter, &sort_key, sort_desc, MAX_REPORT_ROWS)?;
     let totals = db::query_totals(&snap, &filter)?;
     // Same snapshot as the rows, so the hint describes exactly the trades on screen.
     let enabled_filter_bypassed = db::enabled_filter_bypassed(&snap, &filter)?;

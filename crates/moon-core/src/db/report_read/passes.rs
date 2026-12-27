@@ -225,13 +225,7 @@ fn run_row_pass(
     rows: RowScope,
     limit: usize,
 ) -> rusqlite::Result<Vec<(u64, i64, Vec<Value>)>> {
-    // The open block carries its OWN order, newest opening first, and does not follow the column
-    // the table is sorted by. It is not part of that ordering to begin with — it is a separate
-    // leading block of present state — and the question it answers is "what is running right
-    // now", whose natural reading is most-recent-first. Following an ascending sort would put the
-    // position opened weeks ago at the top of the panel, which is the least interesting row in
-    // the block. Falls back to the caller's own sort on a source too early in its schema to have
-    // `buydate`.
+    // Reserve the most recent positions first, even when the display order is ascending.
     let open_order = matches!(rows, RowScope::Open | RowScope::OpenIfCurrent)
         && pass.cols.iter().any(|col| col == "buydate");
     let (sort_col, desc) = if open_order {
@@ -440,24 +434,30 @@ fn run_row_pass(
             (None, _) => std::borrow::Cow::Owned(Value::Null),
         }
     }
-    let axis = date_sort.then_some(&scoped.axis);
-    merged.sort_by(|a, b| {
-        let (va, vb): (&Value, &Value) = (&key(a, sort_ix, axis), &key(b, sort_ix, axis));
-        match (matches!(va, Value::Null), matches!(vb, Value::Null)) {
-            (true, true) => std::cmp::Ordering::Equal,
-            (true, false) => std::cmp::Ordering::Greater,
-            (false, true) => std::cmp::Ordering::Less,
-            _ => {
-                let o = cmp_values(va, vb);
-                // `desc`, not `pass.desc`: this merge decides the ORDER THE USER SEES, so it must
-                // follow the same direction the pass just selected its rows by. Reading the
-                // caller's direction here would let SQL fetch the newest open positions and the
-                // merge then hand them back oldest-first.
-                if desc { o.reverse() } else { o }
+    let sort = |rows: &mut [(u64, i64, Vec<Value>)], sort_ix, desc, axis| {
+        rows.sort_by(|a, b| {
+            let (va, vb): (&Value, &Value) = (&key(a, sort_ix, axis), &key(b, sort_ix, axis));
+            match (matches!(va, Value::Null), matches!(vb, Value::Null)) {
+                (true, true) => std::cmp::Ordering::Equal,
+                (true, false) => std::cmp::Ordering::Greater,
+                (false, true) => std::cmp::Ordering::Less,
+                _ => {
+                    let o = cmp_values(va, vb);
+                    if desc { o.reverse() } else { o }
+                }
             }
-        }
-    });
+        });
+    };
+    let axis = date_sort.then_some(&scoped.axis);
+    sort(&mut merged, sort_ix, desc, axis);
     merged.truncate(limit);
+    // Missing close times cannot order open positions. For other headers, keep the
+    // reservation intact and preserve the newest-first tie break.
+    if open_order && pass.sort_col != "closedate" && !(pass.sort_col == "buydate" && pass.desc) {
+        let ix = pass.cols.iter().position(|col| col == pass.sort_col);
+        let axis = axis.filter(|_| matches!(pass.sort_col, "buydate" | "sellsetdate"));
+        sort(&mut merged, ix, pass.desc, axis);
+    }
     Ok(merged)
 }
 
