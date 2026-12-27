@@ -103,13 +103,13 @@ fn controls_heading(
 
 /// Keep expansion local to this popup. A wrapping heading needs its natural height
 /// and a single keyboard target spanning the disclosure, label and count.
-fn controls_section(
+fn controls_section<T: 'static>(
     name: String,
     cfg: &moon_core::config::LiteCfg,
     p: MoonPalette,
     window: &mut Window,
-    cx: &mut App,
-    sections: impl IntoIterator<Item = impl IntoElement>,
+    cx: &mut Context<T>,
+    sections: impl FnOnce(Div, &mut Context<T>) -> Div,
 ) -> Div {
     let state = window.use_keyed_state("preset-controls-open", cx, |_, _| false);
     let expanded = *state.read(cx);
@@ -143,7 +143,7 @@ fn controls_section(
         .w_full()
         .gap(design::ui_px(cx, 6.))
         .child(heading)
-        .when(expanded, |body| body.children(sections))
+        .when(expanded, |body| sections(body, cx))
 }
 
 /// Vertical padding of a row around its tallest cell, UI-scaled units.
@@ -165,47 +165,49 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let available = picker::content_limit(window.viewport_size().width.into(), cx);
-        let stack = stack_preview(
-            available
-                - f32::from(design::font_w_px(
-                    cx,
-                    crate::panels::common::POPUP_GROUP_INSET,
-                )),
-            cx,
-        );
         let (picker, name) = self.preset_picker(p, window, cx);
         let cfg = editable(self.backend.read(cx).lite_cfg(&self.group));
-        let (max_order, quote) = self.lite_max_order(cx);
-        let ctx = LitePreviewCtx {
-            group: &self.group,
-            backend: &self.backend,
-            shell: cx.entity(),
-            search_input: &self.lite_search_preview,
-            max_order,
-            quote: &quote,
-            p,
+        let sections = |body: Div, cx: &mut Context<Self>| {
+            let stack = stack_preview(
+                available
+                    - f32::from(design::font_w_px(
+                        cx,
+                        crate::panels::common::POPUP_GROUP_INSET,
+                    )),
+                cx,
+            );
+            let (max_order, quote) = self.lite_max_order(cx);
+            let ctx = LitePreviewCtx {
+                group: &self.group,
+                backend: &self.backend,
+                shell: cx.entity(),
+                search_input: &self.lite_search_preview,
+                max_order,
+                quote: &quote,
+                p,
+            };
+            body.children(LiteSection::ALL.map(|section| {
+                let controls: Vec<_> = LiteControl::ALL
+                    .into_iter()
+                    .filter(|c| c.section() == section)
+                    .collect();
+                let rows = controls.len();
+                let table = controls.into_iter().enumerate().map(|(index, control)| {
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .when(index + 1 < rows, |row| {
+                            row.border_b_1().border_color(rgb(p.border))
+                        })
+                        .child(self.lite_row(control, &cfg, &ctx, p, stack, cx))
+                });
+                popup_group(
+                    SharedString::from(format!("lite-section-{section:?}")),
+                    t!(section.title_key()).to_string(),
+                )
+                .child(v_flex().w_full().children(table))
+            }))
         };
-        let sections = LiteSection::ALL.map(|section| {
-            let controls: Vec<_> = LiteControl::ALL
-                .into_iter()
-                .filter(|c| c.section() == section)
-                .collect();
-            let rows = controls.len();
-            let table = controls.into_iter().enumerate().map(|(index, control)| {
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .when(index + 1 < rows, |row| {
-                        row.border_b_1().border_color(rgb(p.border))
-                    })
-                    .child(self.lite_row(control, &cfg, &ctx, p, stack, cx))
-            });
-            popup_group(
-                SharedString::from(format!("lite-section-{section:?}")),
-                t!(section.title_key()).to_string(),
-            )
-            .child(v_flex().w_full().children(table))
-        });
         let mut title = t!("presets.title").to_string();
         if self.applied_workspace_mode == moon_core::config::WorkspaceMode::AutoTrading {
             title.push_str(&format!(" · {}", t!("presets.auto_scope")));
