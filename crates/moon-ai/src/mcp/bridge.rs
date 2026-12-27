@@ -1,6 +1,7 @@
 //! Station-owner tool state: previews, receipts, diagnostic leases and a bounded event journal.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::hash::{BuildHasher, RandomState};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -743,6 +744,12 @@ impl Owner {
         receipt_incarnation: Option<u64>,
         mut data: Value,
     ) {
+        // Separate runs even after a clock rollback. Leave 52 bits of headroom
+        // before JavaScript can no longer represent consecutive integers.
+        if self.sequence == 0 {
+            const BASE: u64 = 1 << 51;
+            self.sequence = BASE + RandomState::new().hash_one(()) % BASE;
+        }
         self.sequence = self.sequence.saturating_add(1);
         data["at_ms"] = json!(auth::now());
         self.events.push_back(Event {
@@ -764,11 +771,14 @@ impl Owner {
         can_read: impl Fn(u64) -> bool,
         store: &CoreStore,
     ) -> (Value, Vec<u64>) {
+        let ahead = after > self.sequence;
         let visible: Vec<_> = self
             .events
             .iter()
             .filter(|e| {
-                e.seq > after && can_read(e.core) && e.actor.as_ref().is_none_or(|id| id == actor)
+                (ahead || e.seq > after)
+                    && can_read(e.core)
+                    && e.actor.as_ref().is_none_or(|id| id == actor)
             })
             .take(100)
             .collect();
@@ -779,7 +789,7 @@ impl Owner {
             .map(|event| event.view(store.core(event.core)))
             .collect();
         (
-            json!({"events":events,"next_cursor":cursor,"gap":after > self.sequence || self.events.front().is_some_and(|first| after>0 && after.saturating_add(1)<first.seq),
+            json!({"events":events,"next_cursor":cursor,"gap":ahead || self.events.front().is_some_and(|first| after>0 && after.saturating_add(1)<first.seq),
             "delivery":"poll while connected; the AI host must schedule observation and notifications"}),
             cores.into_iter().collect(),
         )
