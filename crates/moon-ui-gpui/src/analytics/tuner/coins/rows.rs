@@ -120,8 +120,7 @@ pub(in crate::analytics::tuner) fn rows_for<'a>(
             || c.scoped.as_ptr() != Arc::as_ptr(scoped)
             || c.key != key
     }) {
-        let (rows, counts, total) = build(state, &base.coins, scoped, &key.search);
-        let black_idle = black_idle(state, scoped);
+        let (rows, counts, total, black_idle) = build(state, &base.coins, scoped, &key.search);
         state.rows = Some(RowsCache {
             key,
             base: Arc::downgrade(base),
@@ -144,7 +143,7 @@ fn build(
     base: &[GroupStat],
     scoped: &[GroupStat],
     needle: &str,
-) -> (Vec<CoinRow>, CoinCounts, usize) {
+) -> (Vec<CoinRow>, CoinCounts, usize, Vec<String>) {
     let by_key: HashMap<&str, &GroupStat> = scoped.iter().map(|g| (g.key.as_str(), g)).collect();
     let suggested = state.suggested();
     // With no lists and no suggestion in play nothing can be a member, so the per-row token —
@@ -281,17 +280,20 @@ fn build(
         }
     }
     counts.black = black_tok.len();
-    if !black_tok.is_empty() {
+    let idle = if state.work.black.is_empty() {
+        Vec::new()
+    } else {
         let traded = traded_tokens(scoped);
         counts.black_traded = black_tok.iter().filter(|t| traded.contains(*t)).count();
-    }
+        black_idle(state, &traded)
+    };
     counts.white = white_tok.len();
     counts.changed = changed_tok.len();
     counts.suggested = sug_tok.len();
     sort_rows(state, &mut rows);
     let total = rows.len();
     rows.truncate(MAX_ROWS);
-    (rows, counts, total)
+    (rows, counts, total, idle)
 }
 
 /// Tokens of every coin the scoped read shows with at least one trade.
@@ -304,18 +306,7 @@ fn traded_tokens(scoped: &[GroupStat]) -> HashSet<String> {
 }
 
 /// The working blacklist entries the selected strategies never traded in the period.
-///
-/// Args:
-///     state: Coin state holding the working lists.
-///     scoped: Per-coin aggregates of the selected strategies.
-///
-/// Returns:
-///     Those tokens, sorted; empty when every listed coin was traded.
-fn black_idle(state: &CoinsState, scoped: &[GroupStat]) -> Vec<String> {
-    if state.work.black.is_empty() {
-        return Vec::new();
-    }
-    let traded = traded_tokens(scoped);
+fn black_idle(state: &CoinsState, traded: &HashSet<String>) -> Vec<String> {
     let mut idle: Vec<String> = state
         .work
         .black
