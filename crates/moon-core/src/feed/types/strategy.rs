@@ -158,6 +158,21 @@ pub struct EngineActionResult {
 }
 
 impl EngineActionResult {
+    /// A missing reply cannot tell us whether the command ran.
+    pub fn reply_missing(&self) -> bool {
+        !self.success
+            && self.error_code == 0
+            && match self.kind {
+                EngineActionKind::DexSwitch { .. } => self.error_msg == "timed out",
+                _ => matches!(
+                    self.error_msg.as_str(),
+                    "pending Engine API action timed out"
+                        | "pending Engine API action receiver closed before response"
+                        | "State request expired or core session changed"
+                ),
+            }
+    }
+
     /// A failure for an action that never reached the core, so its toast still reports it.
     ///
     /// Args:

@@ -154,15 +154,6 @@ impl Shell {
                     // endings are its success as often as not. A deployer switch has no answer
                     // either; the store gives up on it with the same "timed out" when neither a
                     // refusal nor the session reset came.
-                    let no_answer = !r.success
-                        && r.error_code == 0
-                        && matches!(
-                            r.error_msg.as_str(),
-                            "timed out"
-                                | "pending Engine API action timed out"
-                                | "pending Engine API action receiver closed before response"
-                                | "State request expired or core session changed"
-                        );
                     let note = if matches!(
                         r.kind,
                         moon_core::feed::EngineActionKind::MoveStopLoss { unknown: true, .. }
@@ -173,7 +164,7 @@ impl Shell {
                         )
                         .title(format!("{core}: {action}"))
                         .autohide(false)
-                    } else if no_answer {
+                    } else if r.reply_missing() {
                         use moon_core::feed::EngineActionKind as K;
                         let key = match r.kind {
                             K::ExtremeMemoryMode { .. } => {
