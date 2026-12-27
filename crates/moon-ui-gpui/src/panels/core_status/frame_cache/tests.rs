@@ -197,25 +197,21 @@ fn a_strip_with_only_old_alarms_never_expires() {
 /// offerable core for "update all", and only the lagging ones for "update behind".
 #[test]
 fn plan_counts_count_every_candidate_and_the_behind_ones() {
-    let lane = IpAddr::from([10, 0, 0, 1]);
-    let candidates = [
-        UpdateCandidate {
-            core: 1,
-            lane,
-            behind: true,
-        },
-        UpdateCandidate {
-            core: 2,
-            lane,
-            behind: false,
-        },
-        UpdateCandidate {
-            core: 3,
-            lane,
-            behind: true,
-        },
+    let core = |id, availability| TestCore {
+        id,
+        availability,
+        version: None,
+        suffix: None,
+        discovery: None,
+    };
+    let cores = [
+        core(1, TestAvailability::Available),
+        core(2, TestAvailability::Available),
+        core(3, TestAvailability::Available),
+        core(4, TestAvailability::Updating),
+        core(5, TestAvailability::Offline),
     ];
-    assert_eq!(plan_counts(&candidates), (3, 2));
+    assert_eq!(plan_counts(&cores, &HashSet::from([1, 3, 4, 5])), (3, 2));
 }
 
 /// Only the first record of each core in a newest-first history may offer a retry.

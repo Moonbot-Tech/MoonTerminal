@@ -194,16 +194,6 @@ pub(super) struct ProblemsModel {
     pub(super) zone: jiff::tz::TimeZone,
 }
 
-/// One visible core a footer bulk update could enqueue.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct UpdateCandidate {
-    pub(super) core: CoreId,
-    /// Server lane the update would run on.
-    pub(super) lane: IpAddr,
-    /// Whether the core offers a newer release of its own (`SessionManager::cores_behind`).
-    pub(super) behind: bool,
-}
-
 /// Snapshot inputs of the optional Updates header.
 pub(super) struct LatestModel {
     /// Highest release any core in the fleet offers of its own (`core_release_offer`).
@@ -233,24 +223,17 @@ pub(super) struct UpdatesModel {
     pub(super) zone: jiff::tz::TimeZone,
 }
 
-/// Plan counts for the footer: how many cores either bulk button would enqueue.
-///
-/// Mirrors `fleet_update_plan` over [`UpdateCandidate`]s with nothing selected: the whole visible
-/// list counts.
-///
-/// Args:
-///     candidates: Offerable visible cores from the snapshot.
-///
-/// Returns:
-///     `(all, behind)`: how many cores "update all" and "update behind" would enqueue.
-pub(super) fn plan_counts(candidates: &[UpdateCandidate]) -> (usize, usize) {
+/// The footer counts only the visible cores accepted by the same gate as the fleet plan.
+fn plan_counts(cores: &[TestCore<'_>], behind: &HashSet<CoreId>) -> (usize, usize) {
     let mut all = 0;
-    let mut behind = 0;
-    for candidate in candidates {
-        all += 1;
-        behind += usize::from(candidate.behind);
+    let mut lagging = 0;
+    for core in cores {
+        if core.availability == TestAvailability::Available {
+            all += 1;
+            lagging += usize::from(behind.contains(&core.id));
+        }
     }
-    (all, behind)
+    (all, lagging)
 }
 
 /// Whether each history record is the newest one of its core; history is newest-first.
@@ -694,23 +677,7 @@ impl CoreStatusView {
     fn build_updates(&self, b: &Backend) -> UpdatesModel {
         let rows = &self.cached_rows;
         let groups = &self.cached_groups;
-        // Updates draws every scoped row, so its on-screen order is the snapshot's own
-        // (`interactions::updates_scope_ids`).
-        let visible: Vec<CoreId> = rows.iter().map(|row| row.id).collect();
         let behind: HashSet<CoreId> = b.session.cores_behind().into_iter().collect();
-        let candidates: Vec<UpdateCandidate> = visible
-            .iter()
-            .filter_map(|&core| {
-                interactions::update_lane(b, core).map(|lane| UpdateCandidate {
-                    core,
-                    lane,
-                    behind: behind.contains(&core),
-                })
-            })
-            .collect();
-        let counts = plan_counts(&candidates);
-        let offerable: HashSet<CoreId> =
-            candidates.iter().map(|candidate| candidate.core).collect();
         let store = b.session.store();
         let release = latest_facts::release_line(
             store
@@ -721,14 +688,9 @@ impl CoreStatusView {
             .iter()
             .map(|row| {
                 let data = store.core(row.id);
-                let availability = if offerable.contains(&row.id) {
+                let availability = if interactions::update_lane(b, row.id).is_some() {
                     TestAvailability::Available
-                } else if matches!(
-                    row.update,
-                    Some(CoreUpdatePhase::Queued { .. })
-                        | Some(CoreUpdatePhase::Sent { .. })
-                        | Some(CoreUpdatePhase::Waiting { .. })
-                ) {
+                } else if row.update.as_ref().is_some_and(CoreUpdatePhase::is_live) {
                     TestAvailability::Updating
                 } else {
                     TestAvailability::Offline
@@ -742,6 +704,7 @@ impl CoreStatusView {
                 }
             })
             .collect();
+        let counts = plan_counts(&test_cores, &behind);
         let latest = LatestModel {
             release,
             builds: latest_facts::fold_test_builds(&test_cores),
@@ -758,14 +721,7 @@ impl CoreStatusView {
         // record, and a core the queue has never touched has nothing to show.
         let live_rows: Vec<CoreStatusRow> = rows
             .iter()
-            .filter(|row| {
-                matches!(
-                    row.update,
-                    Some(CoreUpdatePhase::Queued { .. })
-                        | Some(CoreUpdatePhase::Sent { .. })
-                        | Some(CoreUpdatePhase::Waiting { .. })
-                )
-            })
+            .filter(|row| row.update.as_ref().is_some_and(CoreUpdatePhase::is_live))
             .cloned()
             .collect();
         // Admit a record when EITHER its core is still configured and in `core_ids` -- so a

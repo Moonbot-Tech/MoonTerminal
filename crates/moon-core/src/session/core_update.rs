@@ -522,14 +522,11 @@ impl SessionManager {
         Some(endpoint.address)
     }
 
-    /// Whether `core` has a live (non-`Done`) update attempt tracked. The single definition of
-    /// "this core has a live update attempt", shared by every caller that must not double-track
-    /// a core.
     fn is_in_flight(&self, core: CoreId) -> bool {
-        matches!(
-            self.core_updates.phases.get(&core),
-            Some(phase) if !matches!(phase, CoreUpdatePhase::Done(_))
-        )
+        self.core_updates
+            .phases
+            .get(&core)
+            .is_some_and(CoreUpdatePhase::is_live)
     }
 
     /// Whether `phase` carries an attempt genuinely in flight, and if so, the baseline build it
