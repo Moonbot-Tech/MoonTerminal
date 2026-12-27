@@ -63,10 +63,9 @@ pub(crate) fn tick(backend: &mut Backend, cx: &mut Context<Backend>) {
     match std::mem::take(&mut st.phase) {
         Phase::Unstarted => st.phase = Phase::Waiting(Instant::now() + DELAY, 1),
         Phase::Waiting(due, n) if Instant::now() < due => st.phase = Phase::Waiting(due, n),
-        Phase::Waiting(_, n) => {
-            // Read when due: a server set up meanwhile counts.
-            let Some(target) = backend.station.known.clone() else {
-                st.phase = Phase::Done;
+        Phase::Waiting(due, n) => {
+            let Some(target) = backend.station.pull_target() else {
+                st.phase = Phase::Waiting(due, n);
                 return;
             };
             let here = super::cores_sync::trace_cores(&backend.config);

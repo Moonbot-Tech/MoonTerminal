@@ -537,6 +537,14 @@ impl StationJobs {
             .is_some_and(|bot| !bot.install_gap.is_complete())
     }
 
+    /// A missing or unfinished installation leaves the first history pull due.
+    fn pull_target(&self) -> Option<moon_remote::ssh::Target> {
+        self.known
+            .as_ref()
+            .filter(|_| !self.install_unfinished())
+            .cloned()
+    }
+
     /// Whether the known server's station is the bot's host: a known server, unless the last read
     /// found its install unfinished with no bot token there — such a server never took the bot,
     /// which stays the terminal's.

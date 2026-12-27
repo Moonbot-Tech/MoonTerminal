@@ -53,7 +53,7 @@ fn a_pass_starts_when_due_and_only_then() {
     let t0 = Instant::now();
     let due = Phase::Waiting(t0 + Duration::from_secs(10), 2);
     assert_eq!(next(due, t0, |_| unreachable!()), due);
-    let running = next(due, t0 + Duration::from_secs(10), |n| n == 2);
+    let running = next(due, t0 + Duration::from_secs(10), |n| Some(n == 2));
     assert_eq!(running, Phase::Running(2));
     assert_eq!(next(running, t0, |_| unreachable!()), running);
 }
@@ -62,8 +62,14 @@ fn a_pass_starts_when_due_and_only_then() {
 #[test]
 fn no_station_looks_again_later() {
     let t0 = Instant::now();
+    let due = Phase::Waiting(t0, 1);
+    assert_eq!(next(due, t0, |_| None), due);
     assert_eq!(
-        next(Phase::Waiting(t0, 1), t0, |_| false),
+        next(due, t0 + Duration::from_secs(300), |_| Some(true)),
+        Phase::Running(1)
+    );
+    assert_eq!(
+        next(due, t0, |_| Some(false)),
         Phase::Waiting(t0 + PERIOD, 1)
     );
 }

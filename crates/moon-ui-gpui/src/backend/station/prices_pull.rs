@@ -66,36 +66,31 @@ fn lock() -> std::sync::MutexGuard<'static, Phase> {
 ///
 /// Returns:
 ///     Whether an attempt filed prices since the last call — the caller wakes [`PriceImports`].
-pub(crate) fn tick() -> bool {
+pub(crate) fn tick(backend: &crate::Backend) -> bool {
     let mut phase = lock();
-    *phase = next(*phase, Instant::now(), spawn);
+    *phase = next(*phase, Instant::now(), |n| spawn(backend, n));
     FILED.swap(false, Ordering::Relaxed)
 }
 
-/// The phase after `phase` at `now`; `start(n)` launches attempt `n` and says whether it did.
-fn next(phase: Phase, now: Instant, start: impl FnOnce(u32) -> bool) -> Phase {
+/// `None` means there is no station yet. Keep the deadline and attempt number.
+fn next(phase: Phase, now: Instant, start: impl FnOnce(u32) -> Option<bool>) -> Phase {
     match phase {
         Phase::Unstarted => Phase::Waiting(now + DELAY, 1),
         Phase::Waiting(due, n) if now < due => Phase::Waiting(due, n),
-        Phase::Waiting(_, n) => {
-            if start(n) {
-                Phase::Running(n)
-            } else {
-                Phase::Done
-            }
-        }
+        Phase::Waiting(_, n) => match start(n) {
+            None => phase,
+            Some(true) => Phase::Running(n),
+            Some(false) => Phase::Done,
+        },
         Phase::Ended(n, done) if !done && n < ATTEMPTS => Phase::Waiting(now + RETRY, n + 1),
         Phase::Ended(..) => Phase::Done,
         other => other,
     }
 }
 
-/// Launch attempt `n`: `false` when there is no station, or no thread to run on.
-fn spawn(n: u32) -> bool {
-    // Read when due: a server set up meanwhile counts.
-    let Some(target) = super::known_target() else {
-        return false;
-    };
+/// Start a due attempt once its destination is available.
+fn spawn(backend: &crate::Backend, n: u32) -> Option<bool> {
+    let target = backend.station.pull_target()?;
     let spawned = std::thread::Builder::new()
         .name("station-prices".into())
         .spawn(move || {
@@ -105,13 +100,13 @@ fn spawn(n: u32) -> bool {
             }
             *lock() = Phase::Ended(n, outcome.is_ok());
         });
-    match spawned {
+    Some(match spawned {
         Ok(_) => true,
         Err(e) => {
             log::warn!(target: LOG, "station: price pull thread did not start: {e}");
             false
         }
-    }
+    })
 }
 
 /// One pull: the station's listing, what this file lacks of it, the station's answer filed.
