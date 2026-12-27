@@ -34,8 +34,8 @@ pub fn reconcile(state: &mut TelegramState, saved: &TelegramConfig, before: &Tel
     } else if let Some(service) = state.service.as_ref() {
         // Every earlier chat keeps its grant and chats may be added: the live transport takes them
         // in place, and the Mini App keeps its tunnel address.
-        state.configuration_pending |= !service.configure(saved);
-        state.configuration_pending |= !service.set_labels(telegram_labels(state.kind()));
+        service.configure(saved);
+        service.set_labels(telegram_labels(state.kind()));
         // The bot republishes its status only after its current long poll; show the new count now.
         if matches!(
             state.status,
@@ -111,16 +111,6 @@ pub fn drain_work(host: &mut dyn TgHost) {
     if host.state().service.is_none() {
         return;
     }
-    if host.state().configuration_pending {
-        let saved = host.config().telegram.clone();
-        let state = host.state_mut();
-        let kind = state.kind();
-        if let Some(service) = state.service.as_ref() {
-            let configured = service.configure(&saved);
-            let localized = service.set_labels(telegram_labels(kind));
-            state.configuration_pending = !configured || !localized;
-        }
-    }
     let mut changed = false;
     for _ in 0..64 {
         let work = host
@@ -189,12 +179,10 @@ fn pair(host: &mut dyn TgHost, chat_id: i64, reply: SyncSender<Response>) {
                 );
             }
         }
-        let telegram = host.config().telegram.clone();
-        let state = host.state_mut();
-        if let Some(service) = state.service.as_ref() {
-            state.configuration_pending |= !service.configure(&telegram);
+        if let Some(service) = host.state().service.as_ref() {
+            service.configure(&host.config().telegram);
         }
-        state.pairing = None;
+        host.state_mut().pairing = None;
     }
     let text = if saved {
         t!("telegram.pair_success")
