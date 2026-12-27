@@ -431,18 +431,21 @@ pub fn open_scoped(
         })
     });
     drop(open_span);
-    if let Ok(handle) = opened {
-        if singleton {
-            backend.update(cx, |backend, _| {
-                backend.report_window = Some(handle);
-            });
-        } else {
-            cx.default_global::<MultiCoinWindows>()
-                .0
-                .push(handle.into());
+    match opened {
+        Ok(handle) => {
+            if singleton {
+                backend.update(cx, |backend, _| {
+                    backend.report_window = Some(handle);
+                });
+            } else {
+                cx.default_global::<MultiCoinWindows>()
+                    .0
+                    .push(handle.into());
+            }
+            crate::window::titles::track(handle.into(), owner.is_some(), title, cx);
+            crate::window::windowing::activate_new_window(handle.into(), cx);
         }
-        crate::window::titles::track(handle.into(), owner.is_some(), title, cx);
-        crate::window::windowing::activate_new_window(handle.into(), cx);
+        Err(error) => log::warn!("report window could not be opened: {error:#}"),
     }
 }
 

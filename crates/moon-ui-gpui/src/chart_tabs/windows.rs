@@ -286,22 +286,25 @@ impl ChartTabs {
             })
         });
         drop(open_span);
-        if let Ok(handle) = opened {
-            // Independent, not owned: `detached_chart_window_options`.
-            crate::window::titles::track(handle.into(), false, title, cx);
-            let group = self.group.clone();
-            self.backend.update(cx, |b, _| {
-                b.detached_chart_windows.push((group, handle));
-            });
-            Some((geom, handle))
-        } else {
-            log::warn!(
-                "failed to open detached chart window for group={} n={} bucket={:?}",
-                self.group,
-                n,
-                bucket
-            );
-            None
+        match opened {
+            Ok(handle) => {
+                // Independent, not owned: `detached_chart_window_options`.
+                crate::window::titles::track(handle.into(), false, title, cx);
+                let group = self.group.clone();
+                self.backend.update(cx, |b, _| {
+                    b.detached_chart_windows.push((group, handle));
+                });
+                Some((geom, handle))
+            }
+            Err(error) => {
+                log::warn!(
+                    "failed to open detached chart window for group={} n={} bucket={:?}: {error:#}",
+                    self.group,
+                    n,
+                    bucket
+                );
+                None
+            }
         }
     }
 

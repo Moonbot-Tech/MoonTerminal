@@ -1576,7 +1576,8 @@ fn show(
             crate::window::titles::track(handle.into(), owner.is_some(), title, cx);
             crate::window::windowing::activate_new_window(handle.into(), cx);
         }
-        Err(_) => {
+        Err(error) => {
+            log::warn!("settings window could not be opened: {error:#}");
             backend.update(cx, |b, cx| {
                 b.preview = None;
                 b.settings_window = None;

@@ -519,10 +519,13 @@ pub fn open(
         })
     });
     drop(open_span);
-    if let Ok(handle) = opened {
-        backend.update(cx, |bk, _| bk.analytics_window = Some(handle));
-        crate::window::titles::track(handle.into(), owner.is_some(), title, cx);
-        crate::window::windowing::activate_new_window(handle.into(), cx);
+    match opened {
+        Ok(handle) => {
+            backend.update(cx, |bk, _| bk.analytics_window = Some(handle));
+            crate::window::titles::track(handle.into(), owner.is_some(), title, cx);
+            crate::window::windowing::activate_new_window(handle.into(), cx);
+        }
+        Err(error) => log::warn!("analytics window could not be opened: {error:#}"),
     }
 }
 
