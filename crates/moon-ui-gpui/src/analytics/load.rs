@@ -110,9 +110,6 @@ impl AnalyticsView {
         // tab, or defer until entry.
         self.cal_seq = self.cal_seq.wrapping_add(1);
         self.cal_dirty = true;
-        if self.tab == Tab::Calendar {
-            // Start the visible Calendar only after its old shared-scope state is retired below.
-        }
         self.data_dirty = true;
         self.strategy_dirty = true;
         // Shared filter changes retire every displayed scope, including hidden pages. They may
@@ -128,6 +125,7 @@ impl AnalyticsView {
         match self.tab {
             Tab::Summary => self.reload_summary(false, true, cx),
             Tab::Strategies => self.reload_strategy_base(false, true, true, cx),
+            // Start the visible Calendar only after retiring its old shared scope.
             Tab::Calendar => self.reload_calendar(cx),
         }
     }
