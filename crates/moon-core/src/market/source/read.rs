@@ -1111,7 +1111,7 @@ impl MarketDataSource {
     ///     market: Data-key market name on that core.
     ///
     /// Returns:
-    ///     The quotes. An empty vector means nothing is known about this coin — no core has
+    ///     `None` if the quote conversion rate is unavailable. Empty if no core has
     ///     arbitrage configured, none of them trades it, or every quote for it has gone stale.
     pub fn market_arb(&self, core: CoreId, market: &str) -> Option<Vec<ArbQuote>> {
         self.arb_quotes(core, market)

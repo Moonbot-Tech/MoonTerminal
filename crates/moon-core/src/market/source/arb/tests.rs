@@ -15,30 +15,28 @@ fn raw(code: u8, dex: &str, price: f64, at_ms: i64, donor: CoreId) -> ArbRaw {
     }
 }
 
-/// A donor's market may only price the coin the way the chart does.
-///
-/// Breakage: accepting `ENABTC` for a USDT chart divides a BTC-denominated price by a dollar one
-/// and prints −99.99 % on every venue — which reads as a crash, not as a mismatch.
 #[test]
-fn only_a_comparable_quote_currency_may_answer() {
-    assert!(quotes_comparable("USDT", "USDT"));
-    assert!(quotes_comparable("USDT", "usdt"));
-    // A COIN-M chart is quoted in USD and has to be able to borrow from a USDT donor.
-    assert!(quotes_comparable("USD", "USDT"));
-    assert!(quotes_comparable("USDC", "USDT"));
-    assert!(!quotes_comparable("USDT", "BTC"));
-    assert!(!quotes_comparable("BTC", "USDT"));
-    assert!(!quotes_comparable("BTC", "ETH"));
+fn shared_dollars_are_converted_once_to_the_chart_quote() {
+    let mut row = raw(9, "", 3_030.0, 1_000, 7);
+    row.my_price = 3_000.0;
+    let usd = row.clone().into_quote(1.0, Some(3_005.0), true).unwrap();
+    let btc = row.clone().into_quote(60_000.0, Some(0.05), false).unwrap();
+    assert_eq!(usd.my_price, 3_000.0);
+    assert_eq!(usd.spread_pct, 1.0);
+    assert_eq!(btc.price, 0.0505);
+    assert!((btc.spread_pct - usd.spread_pct).abs() < 1e-10);
+    row.my_price = 0.05;
+    let stamped = row.into_quote(60_000.0, None, true).unwrap();
+    assert_eq!(stamped.spread_pct, btc.spread_pct);
 }
 
-/// An unlabelled market must not empty the column.
-///
-/// The catalog leaves the quote empty for a market it does not hold, and the chart still shows a
-/// price for it.
 #[test]
-fn an_unknown_quote_currency_is_accepted() {
-    assert!(quotes_comparable("", "USDT"));
-    assert!(quotes_comparable("USDT", ""));
+fn a_missing_btc_rate_hides_the_column_but_stables_need_no_feed() {
+    let source = MarketDataSource::new(crate::market::MarketStore::shared(0.0));
+    assert!(source.market_arb(7, "ETHBTC").is_none());
+    for quote in ["USDT", "USDE", "USDH", "USDD"] {
+        assert_eq!(source.currency_usd_rate(7, quote), Some(1.0));
+    }
 }
 
 #[test]
@@ -171,14 +169,14 @@ fn forgetting_a_core_drops_its_picks_and_the_donor_roster() {
         },
     );
     book.markets.insert(
-        ("ENA".to_string(), "USDT".to_string(), 4),
+        ("ENA".to_string(), 4),
         MarketPick {
             at_ms: 1,
             market: Some("ENAUSDT".to_string()),
         },
     );
     book.markets.insert(
-        ("ENA".to_string(), "USDT".to_string(), 5),
+        ("ENA".to_string(), 5),
         MarketPick {
             at_ms: 1,
             market: None,
@@ -190,14 +188,7 @@ fn forgetting_a_core_drops_its_picks_and_the_donor_roster() {
 
     // The quotes name their donor, so every coin's entry is rebuilt rather than filtered.
     assert!(book.coins.is_empty());
-    assert!(
-        !book
-            .markets
-            .contains_key(&("ENA".to_string(), "USDT".to_string(), 4))
-    );
-    assert!(
-        book.markets
-            .contains_key(&("ENA".to_string(), "USDT".to_string(), 5))
-    );
+    assert!(!book.markets.contains_key(&("ENA".to_string(), 4)));
+    assert!(book.markets.contains_key(&("ENA".to_string(), 5)));
     assert!(book.donors.is_none());
 }
