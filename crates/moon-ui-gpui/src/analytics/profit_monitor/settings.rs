@@ -517,7 +517,8 @@ struct PreferenceGroups {
 impl RenderOnce for PreferenceGroups {
     /// Keep the title, popover padding and window margins outside the scrolling region.
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let room = window.viewport_size().height - design::ui_px(cx, 64.0);
+        const AROUND_SECTIONS_H: f32 = 64.0;
+        let room = window.viewport_size().height - design::ui_px(cx, AROUND_SECTIONS_H);
         v_flex()
             .id("profit-monitor-settings-groups")
             .debug_selector(|| "profit-monitor-settings-groups".into())

@@ -191,7 +191,7 @@ fn check_optional_columns() {
         moon_ui::Root::new(monitor, window, cx)
     });
     let monitor = built.unwrap();
-    let mut visual = VisualTestContext::from_window(window.into(), &mut app);
+    let mut visual = VisualTestContext::from_window(window.into(), &app);
     let win = "profit-monitor-pref-win-rate:label";
     let pf = "profit-monitor-pref-profit-factor:label";
     for language in Language::ALL {
@@ -664,6 +664,8 @@ fn responsive_layout_degrades_at_the_documented_boundaries() {
     assert!(MonitorLayout::for_width(487.5, 1.25).trades);
     assert!(!MonitorLayout::for_width(774.9, 1.25).win_rate);
     assert!(MonitorLayout::for_width(775.0, 1.25).win_rate);
+    assert!(!MonitorLayout::for_width(774.9, 1.25).profit_factor);
+    assert!(MonitorLayout::for_width(775.0, 1.25).profit_factor);
     assert!(!MonitorLayout::for_width(874.9, 1.25).status_label);
     assert!(MonitorLayout::for_width(875.0, 1.25).status_label);
     assert!(!MonitorLayout::for_width(949.9, 1.25).average_order);
