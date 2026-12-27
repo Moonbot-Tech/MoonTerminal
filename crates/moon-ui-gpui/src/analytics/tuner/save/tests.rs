@@ -269,7 +269,7 @@ fn check_every_address_against_its_own_core_before_any_dispatch() {
     assert_eq!(plan(&b, None), Err("strat.tree_empty_loading"));
     b.apply(FeedMsg::Strategies(a.strategies.clone()));
     assert_eq!(plan(&b, None), Err("strat.no_schema"));
-    b.schema.clone_from(&a.schema);
+    b.apply(FeedMsg::StrategySchema(a.schema.clone().unwrap()));
     assert_eq!(
         plan(&b, Some(&[11])),
         Err("analytics.purge.gate_out_of_workspace")
@@ -277,6 +277,47 @@ fn check_every_address_against_its_own_core_before_any_dispatch() {
     assert_eq!(plan(&b, Some(&[11, 22])), Ok(vec![11, 22]));
     b.apply(FeedMsg::Strategies(vec![]));
     assert_eq!(plan(&b, None), Err("analytics.write_missing"));
+}
+
+#[test]
+fn a_new_client_must_publish_its_own_lists_even_after_ready() {
+    let mut data = live_core(vec![("CoinsBlackList".into(), "ETH".into())]);
+    let target = target(101, 11);
+    let list = |data: &CoreData| {
+        write_source(Some(data), &target, None)
+            .ok()
+            .and_then(|(_, source)| source.text("CoinsBlackList").map(str::to_owned))
+    };
+    data.strategy_edits.push(StrategyEditRow {
+        id: 101,
+        phase: StrategyEditPhase::Pending,
+        submitted_at_ms: 0,
+        fields: vec![("CoinsBlackList".into(), "ETH,XRP".into())],
+    });
+    data.apply(FeedMsg::Status(ConnStatus::Stage("reconnecting".into())));
+    data.apply(FeedMsg::Status(ConnStatus::Ready));
+    assert_eq!(list(&data).as_deref(), Some("ETH,XRP"));
+
+    data.apply(FeedMsg::Status(ConnStatus::Connecting));
+    data.apply(FeedMsg::Status(ConnStatus::Ready));
+    assert_eq!(list(&data), None);
+    assert_eq!(data.strategies.len(), 1);
+    assert!(data.strategy_edits.is_empty());
+    let fresh = live_core(vec![("CoinsBlackList".into(), "ETH,SOL".into())]);
+    data.apply(FeedMsg::Strategies(fresh.strategies.clone()));
+    assert_eq!(list(&data), None, "retained schema");
+    data.apply(FeedMsg::StrategySchema(fresh.schema.unwrap()));
+    assert_eq!(list(&data).as_deref(), Some("ETH,SOL"));
+
+    data.apply(FeedMsg::CoreProcessRestarted);
+    assert_eq!(list(&data), None);
+    let mut retained = fresh.strategies.clone();
+    retained[0].name = "partial".into();
+    data.apply(FeedMsg::StrategiesRetained(retained));
+    assert_eq!(data.strategies[0].name, "partial");
+    assert_eq!(list(&data), None);
+    data.apply(FeedMsg::Strategies(fresh.strategies));
+    assert_eq!(list(&data).as_deref(), Some("ETH,SOL"));
 }
 
 #[test]

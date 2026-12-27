@@ -444,6 +444,7 @@ pub(super) fn run(
     // changes because strategy fields are expensive and need not be sent every second.
     let mut last_schema_rev: u64 = u64::MAX;
     let mut last_strat_sig: u64 = u64::MAX;
+    let mut waiting_for_strategy_rows = false;
     // The checked strategies' whitelist coins this client last saw confirmed; a Compact core is
     // asked to load new ones when the set gains a coin (`compact_expand`).
     let mut whitelist_watch = compact_expand::WhitelistWatch::default();
@@ -1007,6 +1008,7 @@ pub(super) fn run(
                     // retained settings and strategy state across the event — it clears only news
                     // and session profits — so everything known about the run state belongs to the
                     // process that just went away, and the republish below must not resurrect it.
+                    waiting_for_strategy_rows = true;
                     let _ = tx.send(FeedMsg::CoreProcessRestarted);
                     run_state_seen = RunStateSeen::default();
                     // Queued settings describe the process that went away. This event does not
@@ -1431,6 +1433,9 @@ pub(super) fn run(
             publish_automation_proofs(changed, &automation_proofs, &client_slot, tx);
         }
         let full = !unproven_pass && strategy_packets.full_snapshot;
+        // After a restart the SDK retains the old rows and its serializer schema.
+        // Republish the first complete set even if its IDs and revisions are identical.
+        let first_after_restart = full && std::mem::take(&mut waiting_for_strategy_rows);
         let saved =
             saved_snapshot_pull.full_observed(full, |ticket: &moonproto::EngineActionTicket| {
                 events.iter().any(
@@ -3390,12 +3395,11 @@ pub(super) fn run(
             }
         }
 
-        // Core strategies for the Strategies window: check on domain events at no more than about
-        // 1 Hz and publish only changes.
-        if (had_domain_event || pending_strat_db_delivery.is_some() || strat_db_retry_due)
-            && server.feed.strategies
-            && last_strats.elapsed() >= Duration::from_secs(1)
-        {
+        // Check at 1 Hz except when a full set first replaces retained rows.
+        let check_strategies =
+            (had_domain_event || pending_strat_db_delivery.is_some() || strat_db_retry_due)
+                && last_strats.elapsed() >= Duration::from_secs(1);
+        if server.feed.strategies && (first_after_restart || check_strategies) {
             last_strats = Instant::now();
             if let Some(snap) = client.snapshot() {
                 let strats = snap.strats();
@@ -3440,7 +3444,7 @@ pub(super) fn run(
                         &mut strat_db_initial,
                     );
                 }
-                let strategies_changed = sig != last_strat_sig;
+                let strategies_changed = first_after_restart || sig != last_strat_sig;
                 if strategies_changed {
                     last_strat_sig = sig;
                     // The archive writer can lag behind a deletion. Retain the IDs observed on
@@ -3532,7 +3536,12 @@ pub(super) fn run(
                             }
                         })
                         .collect();
-                    if tx.send(FeedMsg::Strategies(strategies)).is_err() {
+                    let rows = if waiting_for_strategy_rows {
+                        FeedMsg::StrategiesRetained(strategies)
+                    } else {
+                        FeedMsg::Strategies(strategies)
+                    };
+                    if tx.send(rows).is_err() {
                         break;
                     }
                 }

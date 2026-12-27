@@ -945,7 +945,10 @@ impl AnalyticsView {
     fn live_fields<'a>(&self, cx: &'a App) -> Option<moon_core::feed::StrategySource<'a>> {
         let (sid, core, _) = self.visible_targets(self.read_core_ids()).next()?;
         let data = self.backend.read(cx).session.store().core(core?)?;
-        if data.status != moon_core::feed::ConnStatus::Ready {
+        if data.status != moon_core::feed::ConnStatus::Ready
+            || !data.strategy_rows_current
+            || !data.strategy_schema_current
+        {
             return None;
         }
         let row = data.strategies.iter().find(|row| row.id == sid as u64)?;

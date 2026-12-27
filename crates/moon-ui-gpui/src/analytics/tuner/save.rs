@@ -160,8 +160,11 @@ pub(super) fn write_source<'a>(
     let data = data
         .filter(|data| data.status == moon_core::feed::ConnStatus::Ready)
         .ok_or("analytics.purge.gate_offline")?;
-    if data.strategies_rev == 0 {
+    if !data.strategy_rows_current {
         return Err("strat.tree_empty_loading");
+    }
+    if !data.strategy_schema_current {
+        return Err("strat.no_schema");
     }
     let row = data
         .strategies

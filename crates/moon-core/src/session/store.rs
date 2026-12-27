@@ -117,6 +117,10 @@ pub struct CoreData {
     pub tg_opened: VecDeque<i64>,
     /// Latest core strategy snapshot for the Strategies window.
     pub strategies: Vec<StrategyRow>,
+    /// Retained rows stay visible during a client replacement, even if the new feed
+    /// has strategy delivery disabled. A tuner write needs this client's own publications.
+    pub strategy_rows_current: bool,
+    pub strategy_schema_current: bool,
     /// Open (pending or timed-out) strategy edits, FULL REPLACE on every `FeedMsg::StrategyEdits`.
     pub strategy_edits: Vec<StrategyEditRow>,
     /// Advances on every `FeedMsg::StrategyEdits`, gating a surface that renders open edits.
@@ -843,6 +847,8 @@ impl CoreData {
             tg_events_seq: 0,
             tg_opened: VecDeque::new(),
             strategies: Vec::new(),
+            strategy_rows_current: false,
+            strategy_schema_current: false,
             strategy_edits: Vec::new(),
             strategy_edit_rev: 0,
             strategy_edit_notes: VecDeque::new(),
@@ -1235,6 +1241,13 @@ impl CoreData {
             .filter(|edit| edit.phase == StrategyEditPhase::Pending)
     }
 
+    fn publish_strategies(&mut self, rows: Vec<StrategyRow>, current: bool) {
+        self.strategy_rows_current = current;
+        self.strategies = rows;
+        self.refresh_strategy_activity();
+        self.strategies_rev = self.strategies_rev.wrapping_add(1);
+    }
+
     /// Pair a live strategy with the matching schema, never with one from another core.
     pub fn strategy_fields<'a>(
         &'a self,
@@ -1506,6 +1519,16 @@ impl CoreData {
                 }
             }
             FeedMsg::Status(s) => {
+                // Only a new SDK client starts with Connecting, including a retry after
+                // a failed run. An in-place reconnect uses Stage and keeps its open edits.
+                if s == ConnStatus::Connecting {
+                    self.strategy_rows_current = false;
+                    self.strategy_schema_current = false;
+                    if !self.strategy_edits.is_empty() {
+                        self.strategy_edits.clear();
+                        self.strategy_edit_rev = self.strategy_edit_rev.wrapping_add(1);
+                    }
+                }
                 // Any non-Ready status marks the retained snapshot stale, so a reconnect cannot
                 // promote pre-outage figures on the strength of the status alone. What clears the
                 // marker is documented on `assets_stale` — including what it does NOT prove. The
@@ -1666,11 +1689,8 @@ impl CoreData {
                     self.detects_rev = self.detects_rev.wrapping_add(1);
                 }
             }
-            FeedMsg::Strategies(strategies) => {
-                self.strategies = strategies;
-                self.refresh_strategy_activity();
-                self.strategies_rev = self.strategies_rev.wrapping_add(1);
-            }
+            FeedMsg::Strategies(rows) => self.publish_strategies(rows, true),
+            FeedMsg::StrategiesRetained(rows) => self.publish_strategies(rows, false),
             FeedMsg::ReportRowsOutcome { ticket, confirmed } => {
                 // A purge waits on a handful of tickets at most; 64 keeps every live one.
                 if self.report_rows_outcomes.len() >= 64 {
@@ -1729,6 +1749,7 @@ impl CoreData {
                 }
             }
             FeedMsg::StrategySchema(schema) => {
+                self.strategy_schema_current = true;
                 self.schema = Some(schema);
                 self.schema_rev = self.schema_rev.wrapping_add(1);
             }
@@ -1913,6 +1934,7 @@ impl CoreData {
                 }
             }
             FeedMsg::RunStateForgotten | FeedMsg::CoreProcessRestarted => {
+                self.strategy_rows_current = false;
                 if matches!(msg, FeedMsg::CoreProcessRestarted) {
                     self.operation_incarnation = NEXT_INCARNATION.fetch_add(1, Ordering::Relaxed);
                 }

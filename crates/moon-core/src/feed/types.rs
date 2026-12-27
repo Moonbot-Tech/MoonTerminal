@@ -235,6 +235,8 @@ pub enum FeedMsg {
     ServerLog(Vec<CoreLogLine>),
     /// Core strategy snapshot sent when its signature changes.
     Strategies(Vec<StrategyRow>),
+    /// Display updates from a kept SDK client awaiting its first full set after a core restart.
+    StrategiesRetained(Vec<StrategyRow>),
     /// The core acknowledged a checkbox delta this terminal sent (`TStratCheckedEcho` /
     /// `TStratCheckedSync`).
     ///
