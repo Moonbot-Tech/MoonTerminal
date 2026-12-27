@@ -1,0 +1,141 @@
+//! A missing clean mark is insufficient evidence of an incident.
+
+use super::*;
+use crate::problem_report::runs::OpenFreeze;
+
+/// An event whose time is the only evidence available.
+fn event(at: i64) -> Incident {
+    Incident {
+        at,
+        ..Default::default()
+    }
+}
+
+/// Every row of the startup decision table, with both UI and watchdog times.
+#[test]
+fn decision_table() {
+    use Verdict::*;
+    let frozen = Frozen {
+        since: 30,
+        last_alive: 50,
+        operation: Some("paint".into()),
+    };
+    for (native, panic, clean, alive, open, expected, survived) in [
+        (true, true, true, true, true, Crash { at: 40 }, 1),
+        (false, true, false, false, true, Crash { at: 20 }, 0),
+        (false, true, true, false, true, None, 1),
+        (false, true, false, true, false, None, 1),
+        (false, true, false, true, true, frozen.clone(), 1),
+        (false, false, false, true, true, frozen, 0),
+        (false, false, true, true, true, None, 0),
+        (false, false, false, true, false, None, 0),
+        (false, false, true, true, false, None, 0),
+    ] {
+        let mut run = RunRecord::new(1, "test");
+        run.state = if clean { State::Clean } else { State::Running };
+        run.ui = Some(if alive { 30 } else { 10 });
+        run.last_alive = 50;
+        run.freeze = open.then(|| OpenFreeze {
+            since: 30,
+            operation: Some("paint".into()),
+        });
+        let crash = CrashRecord {
+            native: native.then(|| event(40)),
+            panics: panic.then(|| event(20)).into_iter().collect(),
+            ..Default::default()
+        };
+        let result = verdict(Some(&run), Some(&crash));
+        assert_eq!(result.verdict, expected);
+        assert_eq!(result.survived.len(), survived);
+    }
+}
+
+/// A heartbeat between panics cannot clear the second, even while quitting.
+#[test]
+fn only_the_last_panic_can_end_the_run() {
+    let mut run = RunRecord::new(1, "test");
+    run.state = State::Running;
+    run.ui = Some(15);
+    let crash = CrashRecord {
+        panics: vec![event(10), event(20)],
+        ..Default::default()
+    };
+    let result = verdict(Some(&run), Some(&crash));
+    assert_eq!(result.verdict, Verdict::Crash { at: 20 });
+    assert_eq!(result.survived, [event(10)]);
+    run.state = State::Quitting;
+    run.quitting_at = Some(18);
+    run.ui = Some(21);
+    assert_eq!(
+        verdict(Some(&run), Some(&crash)).verdict,
+        Verdict::Crash { at: 20 }
+    );
+    run.freeze = Some(OpenFreeze {
+        since: 10,
+        operation: None,
+    });
+    assert_eq!(verdict(Some(&run), None).verdict, Verdict::None);
+    run.state = State::Starting;
+    assert_eq!(verdict(Some(&run), None).verdict, Verdict::None);
+}
+
+/// Crashing inside the report cannot cause an automatic restart loop.
+#[test]
+fn skip_seen_opening_and_expired_runs_but_keep_orphan_crashes() {
+    let now = DAY * 2;
+    let runs = [now - 4, now - 1, now - 2, now - DAY, now + 1]
+        .into_iter()
+        .enumerate()
+        .map(|(i, at)| {
+            let mut run = RunRecord::new(at - 1, "test");
+            run.seen = i == 1;
+            run.opening_report = i == 2;
+            PreviousRun {
+                id: run.id.clone(),
+                run: (i != 0).then_some(run),
+                crash: Some(CrashRecord {
+                    native: Some(event(at)),
+                    ..Default::default()
+                }),
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        newest_unseen(&runs, now).unwrap().1.verdict,
+        Verdict::Crash { at: now - 4 }
+    );
+    assert!(newest_unseen(&runs[1..], now).is_none());
+    assert!(verdict(runs[2].run.as_ref(), runs[2].crash.as_ref()).opening_report);
+}
+
+/// Thirty later launches must not erase a 23-hour-old crash or any run in the last hour.
+#[test]
+fn retention_reserves_recent_crashes_and_busy_hours() {
+    let now = DAY * 2;
+    let mut runs = (0..31)
+        .map(|i| {
+            let at = if i == 0 {
+                now - 23 * HOUR
+            } else {
+                now - 2 * HOUR + i
+            };
+            let run = RunRecord::new(at, "test");
+            PreviousRun {
+                id: run.id.clone(),
+                run: Some(run),
+                crash: (i == 0).then(|| CrashRecord {
+                    native: Some(event(at)),
+                    ..Default::default()
+                }),
+            }
+        })
+        .collect::<Vec<_>>();
+    let removed = expired(&runs, now);
+    assert_eq!(removed.len(), 10);
+    assert!(!removed.contains(&runs[0].id.as_str()));
+    assert_eq!(expired(&runs, now + HOUR).len(), 11);
+    for pair in runs.iter_mut().skip(1) {
+        pair.run.as_mut().unwrap().last_alive = now - 1;
+    }
+    assert!(expired(&runs, now).is_empty());
+}

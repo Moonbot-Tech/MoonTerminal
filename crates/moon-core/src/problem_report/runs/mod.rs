@@ -2,6 +2,8 @@
 
 mod crash;
 mod record;
+mod verdict;
+pub use verdict::{Assessment, Verdict, newest_unseen, verdict};
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -72,6 +74,23 @@ pub fn previous_runs(dir: &Path) -> io::Result<Vec<PreviousRun>> {
             (run.is_some() || crash.is_some()).then_some(PreviousRun { id, run, crash })
         })
         .collect())
+}
+
+/// Read under the instance lock. Judge before pruning so a run lost to retention still counts today.
+pub fn review_previous(now: i64) -> io::Result<Vec<PreviousRun>> {
+    let dir = paths::runs_dir();
+    let runs = previous_runs(&dir)?;
+    for id in verdict::expired(&runs, now) {
+        for extension in ["run", "crash"] {
+            let path = dir.join(id).with_extension(extension);
+            if let Err(error) = fs::remove_file(path) {
+                if error.kind() != io::ErrorKind::NotFound {
+                    log::warn!("run cleanup failed: {}", error.kind());
+                }
+            }
+        }
+    }
+    Ok(runs)
 }
 
 /// One owner moves from startup to the watchdog. No file lock is shared with the UI.
