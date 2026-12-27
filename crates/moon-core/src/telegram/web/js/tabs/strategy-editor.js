@@ -17,13 +17,11 @@ import { api, cancelPending, commandUnresolved } from "../core/api.js";
 import { clear, el } from "../core/dom.js";
 import { haptic, hapticImpact, hapticSelection } from "../core/haptics.js";
 import { pluralForm, tr, trf } from "../core/i18n.js";
-import { prefJson, prefRead, prefWrite } from "../core/storage.js";
+import { storedSet } from "../core/storage.js";
 import { askConfirm } from "../core/telegram.js";
 import { disable, searchBox } from "./settings-controls.js";
 import { button } from "../ui/button.js";
 import { closeSheet, onSheetReset, resetSheet, sheet, sheetToken, showSheet } from "../ui/sheet.js";
-
-const FOLDED_KEY = "mt_strategy_editor_folded";
 
 // While a sent edit is unconfirmed the editor reads again at this pace.
 const PENDING_REREAD_MS = 2000;
@@ -44,25 +42,9 @@ let ed = null;
 // another strategy opened in the pane) does not cost what was typed.
 const keptDrafts = {};
 
-let folded = readFolded();
-
-function readFolded() {
-    // Before the key took Telegram's characters it was "mini.strategy_editor.folded", kept only
-    // locally (the cloud refused the dot).
-    var list = prefJson(prefRead(FOLDED_KEY) || prefRead("mini.strategy_editor.folded"));
-    var out = {};
-    var i;
-    if (Array.isArray(list)) {
-        for (i = 0; i < list.length; i++) if (typeof list[i] === "string") out[list[i]] = true;
-    }
-    return out;
-}
-
-function toggleFolded(title) {
-    if (folded[title]) delete folded[title];
-    else folded[title] = true;
-    prefWrite(FOLDED_KEY, JSON.stringify(Object.keys(folded)));
-}
+const folded = storedSet("mt_strategy_editor_folded", () => {
+    if (ed?.read && !ed.form.contains(document.activeElement)) paintForm();
+});
 
 /** A list reorder must not orphan the draft of the same selection. */
 function draftKey(core, ids) {
@@ -358,7 +340,7 @@ function paintForm() {
         if (!hits.length) continue;
         shown += hits.length;
         // A search opens every section it found something in.
-        var shut = !q && !!folded[section.title];
+        var shut = !q && folded.has(section.title);
         // The section is a thin band across the table, as in the terminal's editor.
         var band = el("tr", "strategy-sec");
         var bandCell = el("td", "");
@@ -372,7 +354,7 @@ function paintForm() {
         var note = head.appendChild(el("span", "strategy-sec-note", sectionNote(section)));
         if (!q) head.addEventListener("click", function () {
             hapticSelection();
-            toggleFolded(section.title);
+            folded.toggle(section.title);
             paintForm();
         });
         bandCell.appendChild(head);
