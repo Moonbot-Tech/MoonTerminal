@@ -9,7 +9,7 @@ use moonproto::{
 use crate::account::AccountIdentity;
 
 /// Only identity fields from BaseCheck; ServerInfo itself can contain an exchange key.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct MarketIdentity {
     bot: Option<i64>,
     exchange: ExchangeCode,

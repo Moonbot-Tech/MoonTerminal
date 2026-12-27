@@ -215,22 +215,13 @@ impl SessionManager {
         query: MarketCatalogueQuery,
     ) -> Result<Value> {
         let client = self.automation_client(core)?;
-        let snapshot = client.snapshot().context("snapshot unavailable")?;
-        let markets = snapshot.markets();
         let origin = self.automation_origin(core, &client);
+        let snapshot = client.snapshot().context("snapshot unavailable")?;
         require_market_snapshot(&snapshot, origin.as_ref())?;
-        let data = self.store().core(core).context("core unavailable")?;
-        let mut page = catalogue(
-            markets.iter(),
-            &query,
-            (
-                super::detect_generation()?,
-                core,
-                data.incarnation,
-                data.conn_epoch,
-                markets.markets_version(),
-            ),
-        )?;
+        let markets = snapshot.markets();
+        // A reconnect alone does not change the ordered rows at this venue.
+        let venue = crate::automation::origin::MarketIdentity::from_info(snapshot.server_info());
+        let mut page = catalogue(markets.iter(), &query, (core, venue))?;
         ensure!(
             origin.is_none_or(|origin| origin.current(&client)),
             "core connection changed during the catalogue read"

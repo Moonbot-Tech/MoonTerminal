@@ -41,11 +41,16 @@ fn agent_market_catalogue_paginates_ties_zero_unknown_and_native_identity() {
     query.offset = 2;
     assert!(page(fixture(), &query, "volume_24h", "", 2, json!({}), scope).is_err());
     query.page_revision = first["page_revision"].as_str().map(str::to_owned);
-    let next = page(fixture(), &query, "volume_24h", "", 2, json!({}), scope).unwrap();
+    let mut reread = fixture();
+    reread[0].stats.as_mut().unwrap().volume_1m = 42.0;
+    let next = page(reread, &query, "volume_24h", "", 2, json!({}), scope).unwrap();
     assert_eq!(next["rows"][0]["stats"]["volume_24h"], 0.0);
     assert!(next["rows"][1]["stats"]["volume_24h"].is_null());
     assert!(next["next_offset"].is_null());
     assert!(page(fixture(), &query, "volume_24h", "", 2, json!({}), (8, 1, 5)).is_err());
+    let mut changed = fixture();
+    changed[0].name = "OTHER".into();
+    assert!(page(changed, &query, "volume_24h", "", 2, json!({}), scope).is_err());
     let mut moved = fixture();
     moved[0].rank = Some(8.0);
     assert!(page(moved, &query, "volume_24h", "", 2, json!({}), scope).is_err());
