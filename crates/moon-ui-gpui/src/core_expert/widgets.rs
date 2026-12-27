@@ -81,7 +81,6 @@ pub(super) fn flag_described(
                 this.description(description)
             })
             .checked(checked && !mixed)
-            .tone(design::mixed_tone(mixed))
             .disabled(!enabled)
             .on_change(move |ch: &bool, _w, app| {
                 let on = *ch;
@@ -471,7 +470,6 @@ pub(super) fn radio_live(
         MoonRadio::new(id)
             .label(label)
             .checked(selected && !mixed)
-            .tone(design::mixed_tone(mixed))
             .on_change(move |_, _w, app| {
                 // Re-picking the option already picked stages nothing — unless the group is
                 // mixed, where picking the drawn core's own option is the decision "this one,
@@ -508,7 +506,7 @@ pub(super) fn stepper_live(
         .value(value as f32)
         .step(1.0)
         .precision(0)
-        .tone(design::mixed_tone(mixed))
+        .when(mixed, |stepper| stepper.tone(MoonTone::Warning))
         .on_change(move |v, _w, app| {
             // `as i32` saturates rather than wrapping.
             let next = (v.round() as i32).max(floor);

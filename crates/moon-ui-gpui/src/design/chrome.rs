@@ -139,17 +139,7 @@ pub fn readout_color(p: MoonPalette, present: bool) -> u32 {
 /// window's own, and the expert core-settings window's, so one glyph means one thing.
 pub const MIXED_MARK: &str = "≠";
 
-/// Tone of a control whose value differs across the selection it edits, or the plain one.
-pub fn mixed_tone(mixed: bool) -> MoonTone {
-    if mixed {
-        MoonTone::Warning
-    } else {
-        MoonTone::Default
-    }
-}
-
-/// Trigger variant of a dropdown whose value differs across the selection it edits. Separate from
-/// [`mixed_tone`] because `MoonDropdown` has a variant and no tone.
+/// Trigger variant of a dropdown whose value differs across the selection it edits.
 pub fn mixed_trigger_variant(mixed: bool) -> MoonButtonVariant {
     if mixed {
         MoonButtonVariant::Amber
