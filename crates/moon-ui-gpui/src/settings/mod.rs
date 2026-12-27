@@ -437,8 +437,6 @@ pub struct SettingsView {
     saved_page_sigs: SavedPageSigs,
     /// Keys of the `hint_row`s whose long help is unfolded. Not persisted.
     more_open: HashSet<&'static str>,
-    /// The user chose to close without saving; the next close request goes through.
-    close_confirmed: bool,
     // Per-page UI state for the pages rebuilt in phases 3-5. Each page's branch adds fields
     // inside its own struct; these lines stay as they are.
     appearance_ui: interface::AppearanceUi,
@@ -1006,7 +1004,6 @@ impl SettingsView {
             dirty_pages: initial_pages,
             saved_page_sigs: initial_saved,
             more_open: HashSet::new(),
-            close_confirmed: false,
             appearance_ui,
             lines_ui,
             badges_ui: Default::default(),

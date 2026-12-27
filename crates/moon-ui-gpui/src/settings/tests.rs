@@ -370,3 +370,59 @@ fn cancelling_a_parent_close_keeps_the_settings_draft() {
         },
     );
 }
+
+#[test]
+fn a_station_reply_closes_only_the_saved_draft() {
+    use crate::test_support::fixtures;
+    use std::{cell::Cell, rc::Rc};
+
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::a_station_reply_closes_only_the_saved_draft"
+        ),
+        1,
+        |backend, cx| {
+            super::open(backend.clone(), None, None, cx);
+            let settings = backend.read(cx).settings_window.unwrap();
+            let closed = Rc::new(Cell::new(false));
+            for (reply, changed) in [
+                (None, false),
+                (Some(Err("refused".into())), false),
+                (Some(Ok("saved".into())), true),
+                (Some(Ok("saved".into())), false),
+            ] {
+                let expected = matches!(reply, Some(Ok(_))) && !changed;
+                settings
+                    .update(cx, |root, window, cx| {
+                        let view = root
+                            .view()
+                            .clone()
+                            .downcast::<super::SettingsView>()
+                            .ok()
+                            .unwrap();
+                        view.update(cx, |view, cx| {
+                            let closed = closed.clone();
+                            view.close_after_station = Some(Rc::new(move |_, _| {
+                                assert!(expected);
+                                assert!(!closed.replace(true));
+                            }));
+                            backend.update(cx, |b, _| b.station.applying = true);
+                            view.close_after_station_sync(window, cx);
+                            assert!(view.close_after_station.is_some());
+                            backend.update(cx, |b, _| {
+                                b.station.applying = false;
+                                b.station.applied = reply;
+                                b.preview.as_mut().unwrap().confirm_quit =
+                                    b.config.confirm_quit ^ changed;
+                            });
+                            view.close_after_station_sync(window, cx);
+                            assert!(view.close_after_station.is_none());
+                        });
+                    })
+                    .unwrap();
+            }
+            cx.defer(move |_| assert!(closed.get()));
+        },
+    );
+}

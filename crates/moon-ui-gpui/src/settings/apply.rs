@@ -706,94 +706,6 @@ impl SettingsView {
 #[cfg(test)]
 mod tests;
 
-/// What a close request does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CloseDecision {
-    /// Close at once.
-    Allow,
-    /// Keep the window and ask what to do with the unsaved work.
-    Ask,
-}
-
-/// Decide a close request.
-///
-/// Args:
-///     dirty: Something a Save would still write exists.
-///     confirmed: The user already chose to close without saving.
-///
-/// Returns:
-///     [`CloseDecision::Ask`] only for unsaved work the user has not chosen to drop.
-pub(super) fn close_decision(dirty: bool, confirmed: bool) -> CloseDecision {
-    if dirty && !confirmed {
-        CloseDecision::Ask
-    } else {
-        CloseDecision::Allow
-    }
-}
-
-/// What "Save and close" does once the config Save has run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SaveClose {
-    /// Everything is stored: close now.
-    Close,
-    /// The station draft was sent: close when the station answers.
-    WaitStation,
-    /// Something did not go through: keep the window and its error in view.
-    Stay,
-    /// The config is saved but the station draft could not be sent (no station known, or a job
-    /// already running): stay and say so.
-    StationNotStarted,
-}
-
-/// Decide "Save and close" after the config Save.
-///
-/// Args:
-///     saved: The settings write and any password edit succeeded.
-///     station_pending: The station draft still waits to be applied.
-///     station_started: The station apply job was started for it.
-///
-/// Returns:
-///     What the window does next.
-pub(super) fn save_close(saved: bool, station_pending: bool, station_started: bool) -> SaveClose {
-    match (saved, station_pending, station_started) {
-        (false, _, _) => SaveClose::Stay,
-        (true, false, _) => SaveClose::Close,
-        (true, true, true) => SaveClose::WaitStation,
-        (true, true, false) => SaveClose::StationNotStarted,
-    }
-}
-
-/// Where a window waiting to close on the station's answer stands.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum StationClose {
-    /// The station is still applying.
-    Wait,
-    /// The station applied the draft: close.
-    Close,
-    /// The station refused, or nothing is running: stay, with the reason when there is one.
-    Stay(Option<String>),
-}
-
-/// Map the station's apply state to the waiting window's next step.
-///
-/// Args:
-///     applying: The station's apply job is running.
-///     applied: How the last apply came out.
-///
-/// Returns:
-///     The step.
-pub(super) fn station_close(
-    applying: bool,
-    applied: Option<&Result<String, String>>,
-) -> StationClose {
-    match (applying, applied) {
-        (true, _) => StationClose::Wait,
-        (false, Some(Ok(_))) => StationClose::Close,
-        (false, Some(Err(reason))) => StationClose::Stay(Some(reason.clone())),
-        (false, None) => StationClose::Stay(None),
-    }
-}
-
 /// The close dialog's body.
 ///
 /// Args:
@@ -840,16 +752,14 @@ impl SettingsView {
     ) -> bool {
         self.close_after_station = None;
         self.draft_dirty = super::backend_dirty(self.backend.read(cx));
-        match close_decision(self.has_unsaved(cx), self.close_confirmed) {
-            CloseDecision::Allow => true,
-            CloseDecision::Ask => {
-                let pages = self.dirty_page_set(cx).iter().collect::<Vec<_>>();
-                let body = close_body(&pages, self.draft_dirty, self.station_draft_pending());
-                window.activate_window();
-                self.ask_close(body, window, cx, finish);
-                false
-            }
+        if !self.has_unsaved(cx) {
+            return true;
         }
+        let pages = self.dirty_page_set(cx).iter().collect::<Vec<_>>();
+        let body = close_body(&pages, self.draft_dirty, self.station_draft_pending());
+        window.activate_window();
+        self.ask_close(body, window, cx, finish);
+        false
     }
 
     /// Close the window once the station has applied the draft "Save and close" sent; stay with
@@ -859,18 +769,26 @@ impl SettingsView {
             return;
         };
         let station = &self.backend.read(cx).station;
-        match station_close(station.applying, station.applied.as_ref()) {
-            StationClose::Wait => self.close_after_station = Some(finish),
-            StationClose::Close => {
-                self.close_confirmed = true;
-                cx.defer_in(window, move |_, window, cx| finish(window, cx));
+        if station.applying_access() {
+            if !self.draft_dirty && !self.security.has_unsaved(cx) {
+                self.close_after_station = Some(finish);
             }
-            StationClose::Stay(reason) => {
-                let reason = reason.unwrap_or_else(|| {
-                    rust_i18n::t!("settings.close.station_no_answer").to_string()
-                });
-                self.close_error(reason, window, cx);
+            return;
+        }
+        match &station.applied {
+            // A successful write can precede the next read of the bot. A new station edit
+            // cancels the continuation at the edit site, independently of that read.
+            Some(Ok(_)) => {
+                if !super::backend_dirty(self.backend.read(cx)) && !self.security.has_unsaved(cx) {
+                    cx.defer_in(window, move |_, window, cx| finish(window, cx));
+                }
             }
+            Some(Err(reason)) => self.close_error(reason.clone(), window, cx),
+            None => self.close_error(
+                rust_i18n::t!("settings.close.station_no_answer").to_string(),
+                window,
+                cx,
+            ),
         }
     }
 
@@ -894,8 +812,6 @@ impl SettingsView {
         finish: super::common::Action,
     ) {
         use super::common::{Confirm, ConfirmBtn, ConfirmKind, confirm};
-        let discard = cx.entity().downgrade();
-        let after_discard = finish.clone();
         let save = cx.entity().downgrade();
         confirm(
             window,
@@ -912,47 +828,27 @@ impl SettingsView {
                     ConfirmBtn {
                         label: rust_i18n::t!("settings.close.discard").to_string(),
                         kind: ConfirmKind::Danger,
-                        on: std::rc::Rc::new(move |window, app| {
-                            let _ = discard.update(app, |this, _| {
-                                this.close_confirmed = true;
-                            });
-                            after_discard(window, app);
-                        }),
+                        on: finish.clone(),
                     },
                     ConfirmBtn {
                         label: rust_i18n::t!("settings.close.save_close").to_string(),
                         kind: ConfirmKind::Primary,
                         on: std::rc::Rc::new(move |window, app| {
-                            let step = save.update(app, |this, cx| {
-                                let outcome = this.save(window, cx);
-                                let saved = outcome.is_ok();
-                                let pending = this.station_draft_pending();
-                                let started = saved && pending && this.apply_station_access(cx);
-                                let step = save_close(saved, pending, started);
-                                this.close_confirmed |= step == SaveClose::Close;
-                                this.close_after_station =
-                                    (step == SaveClose::WaitStation).then(|| finish.clone());
-                                match outcome {
-                                    Err(reason) => {
-                                        this.close_error(reason, window, cx);
-                                    }
-                                    Ok(()) if step == SaveClose::StationNotStarted => {
-                                        this.close_error(
-                                            rust_i18n::t!("settings.close.station_busy")
-                                                .to_string(),
-                                            window,
-                                            cx,
-                                        );
-                                    }
-                                    Ok(()) => {}
+                            let _ = save.update(app, |this, cx| {
+                                if let Err(reason) = this.save(window, cx) {
+                                    this.close_error(reason, window, cx);
+                                } else if !this.station_draft_pending() {
+                                    finish(window, cx);
+                                } else if this.apply_station_access(cx) {
+                                    this.close_after_station = Some(finish.clone());
+                                } else {
+                                    this.close_error(
+                                        rust_i18n::t!("settings.close.station_busy").to_string(),
+                                        window,
+                                        cx,
+                                    );
                                 }
-                                step
                             });
-                            // Anything short of everything stored keeps the window and its error
-                            // in view; a sent station draft closes it from its answer.
-                            if matches!(step, Ok(SaveClose::Close)) {
-                                finish(window, app);
-                            }
                         }),
                     },
                 ],

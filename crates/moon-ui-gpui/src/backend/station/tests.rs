@@ -20,6 +20,21 @@ fn window_target() -> Target {
     }
 }
 
+#[test]
+fn only_a_queued_access_edit_keeps_save_and_close_waiting() {
+    let mut station = StationJobs::default();
+    for edits in [true, false] {
+        let job = job::Job::Access {
+            target: window_target(),
+            base: Access::default(),
+            access: Access::default(),
+            edits,
+        };
+        station.waiting = Some((job, false));
+        assert_eq!(station.applying_access(), edits);
+    }
+}
+
 /// Build the real tape job used by the production admission helper.
 fn window_job(tape: TapeWindow) -> job::Job {
     job::Job::Tape {
