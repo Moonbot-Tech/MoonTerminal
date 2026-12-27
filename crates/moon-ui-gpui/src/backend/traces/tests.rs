@@ -4,7 +4,6 @@ use std::sync::Arc;
 use moon_core::db::order_traces::TraceEntry;
 use moon_core::feed::{ArchivedLineKind, ArchivedOrderTrace, FeedMsg, ReportTracesOutcome};
 use moon_core::session::CoreStore;
-use moon_core::session::store::CoreData;
 
 // Named imports, not `super::*`: the parent glob-imports gpui, whose `test` attribute would
 // shadow the built-in one under a glob and recurse.
@@ -43,7 +42,7 @@ fn archive_hits_settle_and_misses_are_asked_up_to_the_cap() {
     );
     read.insert(3, TraceEntry::Empty { checked_at_ms: 0 });
     let stale_now = 1_000 + 10 * 24 * 60 * 60 * 1000;
-    let ask = r.apply_read(7, &read, &to_read, 1, stale_now, (5, 1));
+    let ask = r.apply_read(7, &read, &to_read, 1, stale_now, 5);
     // 2's empty answer is stale too at this clock, so the misses are 2, 3, 4 — one gets asked.
     assert_eq!(ask, vec![2]);
     assert!(matches!(r.state(7, 1), TraceState::Lines(_)));
@@ -52,7 +51,7 @@ fn archive_hits_settle_and_misses_are_asked_up_to_the_cap() {
     assert_eq!(r.state(7, 4), TraceState::Unasked);
     // A later call reaching the unasked rows asks without another read.
     assert!(r.begin_read(7, &[3, 4]).is_empty());
-    assert_eq!(r.begin_unasked(7, &[4, 3], 1, (5, 1)), vec![4]);
+    assert_eq!(r.begin_unasked(7, &[4, 3], 1, 5), vec![4]);
     assert_eq!(r.state(7, 4), TraceState::Pending);
     assert_eq!(r.state(7, 3), TraceState::Unasked);
 }
@@ -68,59 +67,66 @@ fn a_fresh_empty_answer_from_the_archive_is_final_for_the_session() {
             checked_at_ms: 1_000,
         },
     );
-    assert!(
-        r.apply_read(1, &read, &to_read, 10, 2_000, (0, 0))
-            .is_empty()
-    );
+    assert!(r.apply_read(1, &read, &to_read, 10, 2_000, 0).is_empty());
     assert_eq!(r.state(1, 9), TraceState::Empty);
 }
 
 #[test]
-fn adopt_takes_only_answers_filed_after_the_ask_and_fails_on_a_new_epoch() {
+fn a_new_ask_cannot_revive_a_pending_row_from_a_previous_source() {
     let mut r = TraceResolver::default();
-    let mut core = CoreData::new();
-    // An answer filed BEFORE the ask: rev 1.
-    core.apply(FeedMsg::ReportTraces {
-        report_uid: 5,
-        outcome: ReportTracesOutcome::Ready(lines()),
-    });
-    let marks = (core.report_traces_rev, core.report_traces_epoch);
-    r.begin_retry(3, 5, marks);
-    r.begin_retry(3, 6, marks);
     let mut store = CoreStore::default();
     store.ensure(3);
-    *store.core_mut(3).unwrap() = core;
-    assert!(
-        !r.adopt_all(&store),
-        "the stale entry is not this ask's answer"
-    );
+    let first = store.core(3).unwrap().trace_source;
+    assert!(!r.adopt_all(&store, vec![(3, 5, ReportTracesOutcome::Ready(lines()))]));
+    r.begin_retry(3, 5, first);
+    r.begin_retry(3, 6, first);
+    assert!(!r.adopt_all(&store, Vec::new()));
     assert_eq!(r.state(3, 5), TraceState::Pending);
-    store.core_mut(3).unwrap().apply(FeedMsg::ReportTraces {
-        report_uid: 5,
-        outcome: ReportTracesOutcome::Ready(Arc::from(Vec::new())),
-    });
-    assert!(r.adopt_all(&store));
+    assert!(r.adopt_all(
+        &store,
+        vec![(3, 5, ReportTracesOutcome::Ready(Arc::from([])))]
+    ));
     assert_eq!(r.state(3, 5), TraceState::Empty);
     assert_eq!(r.state(3, 6), TraceState::Pending);
-    // The core process is replaced: the store clears and bumps its epoch.
+
     store.core_mut(3).unwrap().apply(FeedMsg::RunStateForgotten);
-    assert!(r.adopt_all(&store));
+    r.begin_retry(3, 7, store.core(3).unwrap().trace_source);
+    assert!(r.adopt_all(&store, vec![(3, 6, ReportTracesOutcome::Ready(lines()))]));
     assert_eq!(r.state(3, 6), TraceState::Failed);
+    assert_eq!(r.state(3, 7), TraceState::Pending);
+    assert!(r.adopt_all(&store, vec![(3, 7, ReportTracesOutcome::Ready(lines()))]));
+    assert_eq!(r.state(3, 7), TraceState::Lines(lines()));
+}
+
+#[test]
+fn one_drain_can_fail_the_whole_ui_queue() {
+    let mut r = TraceResolver::default();
+    let mut store = CoreStore::default();
+    store.ensure(3);
+    let source = store.core(3).unwrap().trace_source;
+    let replies = (1..=1024)
+        .map(|uid| {
+            r.begin_retry(3, uid, source);
+            (3, uid, ReportTracesOutcome::Failed("offline".into()))
+        })
+        .collect();
+    assert!(r.adopt_all(&store, replies));
+    assert!((1..=1024).all(|uid| r.state(3, uid) == TraceState::Failed));
 }
 
 #[test]
 fn a_core_gone_from_the_store_fails_its_pending_rows() {
     let mut r = TraceResolver::default();
-    r.begin_retry(4, 1, (0, 0));
+    r.begin_retry(4, 1, 0);
     let store = CoreStore::default();
-    assert!(r.adopt_all(&store));
+    assert!(r.adopt_all(&store, Vec::new()));
     assert_eq!(r.state(4, 1), TraceState::Failed);
 }
 
 #[test]
 fn eviction_keeps_what_is_in_flight() {
     let mut r = TraceResolver::default();
-    r.begin_retry(1, -1, (0, 0));
+    r.begin_retry(1, -1, 0);
     for uid in 1..=(SLOT_CAP as i64 + 10) {
         r.set(1, uid, TraceState::Empty, 0);
     }
@@ -148,7 +154,7 @@ fn pulled_lines_land_on_rows_settled_without_them() {
             checked_at_ms: 1_000,
         },
     );
-    r.apply_read(7, &read, &to_read, 1, 1_000, (5, 1));
+    r.apply_read(7, &read, &to_read, 1, 1_000, 5);
     assert_eq!(r.state(7, 2), TraceState::Empty);
     assert_eq!(r.state(7, 3), TraceState::Pending);
     assert_eq!(r.state(7, 4), TraceState::Unasked);
@@ -170,13 +176,10 @@ fn pulled_lines_land_on_rows_settled_without_them() {
             checked_at_ms: 1_000,
         },
     )]);
-    assert!(
-        r.apply_read(7, &empty, &reading, 1, 1_000, (5, 1))
-            .is_empty()
-    );
+    assert!(r.apply_read(7, &empty, &reading, 1, 1_000, 5).is_empty());
     assert!(matches!(r.state(7, 10), TraceState::Lines(_)));
     // The core's later empty answer for 3 is no longer awaited: the pending set lost it.
-    assert!(!r.adopt_all(&CoreStore::default()));
+    assert!(!r.adopt_all(&CoreStore::default(), Vec::new()));
 }
 
 /// Time the chart's trace-wake walk: every durable row is stamped and every answered trace cloned.
@@ -197,7 +200,7 @@ fn bench_goal_e_trace_walk() {
         .iter()
         .map(|uid| (*uid, TraceEntry::Lines(lines())))
         .collect();
-    resolver.apply_read(1, &read, &requested, 0, 0, (1, 1));
+    resolver.apply_read(1, &read, &requested, 0, 0, 1);
     let start = Instant::now();
     for _ in 0..50 {
         let mut sig = 0u64;

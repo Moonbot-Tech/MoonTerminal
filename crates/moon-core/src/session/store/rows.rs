@@ -34,23 +34,6 @@ pub(crate) const MAX_SERVER_LOG_RAW: usize = 512;
 /// Maximum number of undelivered Engine action toasts queued while no window is active.
 /// The active window's shell consumes the queue.
 pub(super) const MAX_ENGINE_ACTIONS: usize = 64;
-/// One filed answer about a report row's archived traces; see `CoreData::report_traces`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ReportTracesEntry {
-    /// `CoreData::report_traces_rev` at the moment this answer was filed.
-    pub rev: u64,
-    pub outcome: crate::feed::ReportTracesOutcome,
-}
-
-/// Cap on retained archived-trace answers per core.
-///
-/// The map is a mailbox: the UI's trace resolver takes what it is waiting for on every feed drain,
-/// and the feed sends at most eight requests unanswered at once (`live::trace_backfill`), so far
-/// fewer than this can land between two drains — an answer can only be evicted long after it was
-/// read. The cap exists so a long session's backfill answers, which nothing in the UI is waiting
-/// for, cannot grow this map without bound; an entry is a few dozen bytes plus the lines, which a
-/// drawing surface keeps alive by its own `Arc` regardless.
-pub(super) const MAX_REPORT_TRACES: usize = 256;
 
 pub use moon_market_record::ids::CoreId;
 

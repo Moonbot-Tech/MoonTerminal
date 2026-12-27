@@ -141,9 +141,7 @@ impl ChartTabs {
         if self.active == tab {
             self.active = Tab::Main;
             self.sync_seen_for_active(cx);
-            self.sync_active_scale(cx);
             self.sync_inactive_chart_visibility(cx);
-            self.persist_scales(cx);
             self.sync_main_chart_target(cx);
         }
         // Mark the tab detached in `charts.json` so it restores as a window next launch.
@@ -361,28 +359,28 @@ impl ChartTabs {
             out
         });
         for (n, bucket) in reqs {
-            // `custom_coins` alone classifies the tab as Custom; retrieve its optional label afterward.
-            let (is_custom, custom_label) = {
-                let specs = &self.backend.read(cx).chart_specs;
-                let spec = specs.iter().find(|s| s.matches(&self.group, n, &bucket));
-                (
-                    spec.is_some_and(|s| s.custom_coins.is_some()),
-                    spec.and_then(|s| s.custom_label.clone()),
-                )
-            };
+            let is_custom = self
+                .backend
+                .read(cx)
+                .chart_specs
+                .iter()
+                .any(|s| s.matches(&self.group, n, &bucket) && s.custom_coins.is_some());
             if let Some(p) = self
                 .detached
                 .iter()
                 .position(|(num, c, _)| *num == n && *c == bucket)
             {
                 let (num, c, pnl) = self.detached.remove(p);
-                // Back in the strip: it follows the strip's default again.
-                pnl.update(cx, |s, c| s.set_detached(false, c));
+                // New markets inherit the strip's scale. Keep the current view
+                // and the detached window's saved override for its next opening.
+                let layout = &self.backend.read(cx).layout;
+                let ppm = layout.chart_x_ppm_by_group.get(&self.group).copied();
+                pnl.update(cx, |s, c| {
+                    s.set_detached(false, c);
+                    s.set_x_ppm(ppm, false, c);
+                });
                 if is_custom {
                     self.custom.push((num, c, pnl));
-                    if let Some(label) = custom_label {
-                        self.custom_labels.entry(n).or_insert(label);
-                    }
                 } else {
                     self.add.push((num, c, pnl));
                     self.add.sort_by_key(|(num, c, _)| (*num, c.clone()));
@@ -397,25 +395,6 @@ impl ChartTabs {
                 self.refresh_orderbook_gates(cx);
             }
             cx.notify();
-        }
-    }
-
-    /// Persist changed scales for every chart host to `charts.json`, including attached Custom tabs.
-    pub(super) fn persist_scales(&self, cx: &mut Context<Self>) {
-        let mut items: Vec<(u32, ChartBucket, Option<f32>)> =
-            vec![(0, ChartBucket::Shared, self.main.read(cx).scale())];
-        for (n, c, p) in self.add.iter().chain(&self.custom).chain(&self.detached) {
-            items.push((*n, c.clone(), p.read(cx).scale()));
-        }
-        for (num, bucket, scale) in items {
-            let (cur, exists) = {
-                let specs = &self.backend.read(cx).chart_specs;
-                let found = specs.iter().find(|s| s.matches(&self.group, num, &bucket));
-                (found.and_then(|s| s.scale), found.is_some())
-            };
-            if cur != scale && (scale.is_some() || exists) {
-                self.upsert_spec(cx, num, &bucket, move |s| s.scale = scale);
-            }
         }
     }
 
@@ -469,7 +448,6 @@ impl ChartTabs {
                     #[allow(clippy::type_complexity)]
                     let custom: Option<(
                         Vec<(CoreId, String)>,
-                        Option<String>,
                         (Option<StackLayoutMode>, Option<u16>, Option<u16>),
                         Option<StackOrientation>,
                         Option<bool>,
@@ -493,7 +471,6 @@ impl ChartTabs {
                                 s.custom_coins.clone().map(|coins| {
                                     (
                                         coins,
-                                        s.custom_label.clone(),
                                         (
                                             s.layout_mode,
                                             s.layout_height_fit,
@@ -522,7 +499,6 @@ impl ChartTabs {
                     };
                     if let Some((
                         coins,
-                        label,
                         layout,
                         orientation,
                         ob,
@@ -590,9 +566,6 @@ impl ChartTabs {
                         });
                         if anchor.is_some() || broom {
                             panel.update(cx, |s, c| s.restore_compare(anchor.clone(), broom, c));
-                        }
-                        if let Some(label) = label {
-                            this.custom_labels.insert(n, label);
                         }
                         this.next_custom_num = this.next_custom_num.max(n + 1);
                         // This membership subscription is ineffective while the stack is detached;

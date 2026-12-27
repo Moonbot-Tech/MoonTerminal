@@ -42,6 +42,34 @@ fn bytes(hx: &str) -> Vec<u8> {
 }
 
 #[test]
+fn alert_points_follow_the_core_clock_but_the_creation_date_does_not() {
+    for (sample, points) in [
+        (BTC_SEGMENT, &[48, 64][..]),
+        (TRIANGLE, &[48, 64, 80]),
+        (MB_FIB_STRAT, &[64]),
+    ] {
+        let original = bytes(sample);
+        let mut blob = original.clone();
+        assert!(!shift_points(&mut blob, None));
+        assert_eq!(blob, original);
+        assert!(shift_points(&mut blob, Some(180)));
+        assert_eq!(&blob[..PAYLOAD_OFF], &original[..PAYLOAD_OFF]);
+        let at = |b: &[u8], i: usize| f64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+        for &i in points {
+            assert_eq!(at(&blob, i) - at(&original, i), 3.0 / 24.0);
+        }
+        assert!(shift_points(&mut blob, Some(-180)));
+        assert_eq!(blob, original);
+    }
+    for sample in [CHANNEL, HLINE_STRAT] {
+        let mut blob = bytes(sample);
+        assert!(shift_points(&mut blob, None));
+        assert!(shift_points(&mut blob, Some(180)));
+        assert_eq!(blob, bytes(sample));
+    }
+}
+
+#[test]
 fn decode_kinds() {
     assert!(matches!(
         decode(&bytes(MINA_HLINE)).unwrap().kind,
@@ -360,7 +388,7 @@ fn the_terminals_own_round_trip_moves_only_the_creation_instant_and_only_by_roun
     for hx in [MB_FIB_A, MB_FIB_B, MB_FIB_STRAT] {
         let orig = bytes(hx);
         let d = decode(&orig).expect("a fibo decodes");
-        // Exactly what `sync_remote_alerts` stores and `figure_blob` sends back.
+        // Exactly what `FigureStore::apply_alert` stores and `send_figure_alert` sends back.
         let stored_ms = d.created_ms.round() as i64;
         let enc = encode(
             &d.kind,

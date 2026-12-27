@@ -172,14 +172,15 @@ fn sample_liquidations() -> LiqSpanReadout {
 }
 
 fn sample_inputs() -> LabelInputs {
+    let last_price = 51_234.5;
+    let spent = 0.35 * last_price + 4.11;
     let stats = BasisStats {
         open_orders: 2,
         pos_size: 0.35,
-        spent: 100.0,
-        pnl_quote: -4.11,
-        exposure: 495.96,
-        has_exposure: true,
-        has_position: true,
+        priced_qty: 0.35,
+        spent,
+        signed_spent: spent,
+        exposure_qty: 0.35,
         // Twelve minutes and three seconds before the sample clock, which stands at the epoch: the
         // preview prints the figure in its common `12м 03с` shape rather than a bare second.
         position_since_ms: Some(-723_000),
@@ -205,7 +206,7 @@ fn sample_inputs() -> LabelInputs {
             detect: "Hook Short Depth: 2.5% R: 120% VolK: 19.5".to_string(),
             sell_reason: "Auto Price Down".to_string(),
         })),
-        last_price: Some(51234.5),
+        last_price: Some(last_price as f32),
         scale_badge: Some(12),
         time_scale_ms: Some(6_720_000),
         compare_pct: Some(1.2),

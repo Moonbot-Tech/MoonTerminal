@@ -77,12 +77,7 @@ impl ChartDataState {
         // captions per pane per order revision is real work for an answer that never differs.
         let wants_venue_cfg =
             shot || history_wide || labels_cfg.any_drawn(|f| f == ChartLabelField::Venue);
-        // `!frozen` for the same reason the order lines below are emptied: these captions read the
-        // core's CURRENT open position and the strategy behind it. Printed over a trade that closed
-        // hours ago they are not stale, they are about a different thing entirely — and a caption
-        // is read as describing the picture under it.
-        let wants_position_cfg = !frozen
-            && labels_cfg.any_drawn(|f| f.uses_pnl_basis() || f == ChartLabelField::OrderStrategy);
+        let wants_position_cfg = !frozen && self.wants_position_labels();
         // Which venues have a core behind them, for the column's dimming. Read ONCE for the sync,
         // like the caption gates beside it: it is a property of the connected cores, not of a pane,
         // and a walk per pane would repeat it for every chart in a stack.
@@ -167,24 +162,19 @@ impl ChartDataState {
                 .flatten()
                 .unwrap_or_default();
             pr.venue = venue;
-            let (basis, strategy) = wants_position_cfg
-                .then(|| {
-                    session.store().core(pane.core).map(|core_st| {
-                        crate::chartdx::text::collect_open_stats(&core_st.orders, &pane.market)
-                    })
-                })
-                .flatten()
-                .unwrap_or_default();
-            // Deliberately NOT `pixels_changed`: these move with every mark tick, while the caption
-            // they feed is printed to two decimals. `refresh_pane_labels` below compares the
-            // FORMATTED result and is the one that decides whether anything has to repaint.
+            let core_st = session.store().core_or_absent(pane.core);
+            let (basis, strategy) = if wants_position_cfg {
+                crate::chartdx::text::collect_open_stats(&core_st.orders, &pane.market)
+            } else {
+                Default::default()
+            };
+            // Only the formatted labels decide whether a change needs a repaint.
             pr.label_basis = basis;
             pr.label_strategy = strategy;
             // The newest detect THIS core fired on THIS market, straight off the store's index —
             // the ring itself is two thousand rows and this runs per pane on every order revision.
             let (detect_strategy, detect_msg) = wants_detect_cfg
                 .then(|| {
-                    let core_st = session.store().core(pane.core)?;
                     let det = core_st.latest_detect.get(&pane.market)?;
                     Some((det.strat_name.clone(), det.msg.clone()))
                 })
@@ -196,10 +186,10 @@ impl ChartDataState {
             let filter_lines = if !wants_filters_cfg {
                 Vec::new()
             } else {
-                session
-                    .store()
-                    .core(pane.core)
-                    .and_then(|core_st| core_st.chart_text.get(&pane.market).cloned())
+                core_st
+                    .chart_text
+                    .get(&pane.market)
+                    .cloned()
                     .unwrap_or_default()
             };
             if pr.filter_lines != filter_lines {
@@ -288,10 +278,7 @@ impl ChartDataState {
             // band directly, without waiting for a session-order refresh to fit the deal.
             let order_price = match frozen {
                 true => None,
-                false => session
-                    .store()
-                    .core(pane.core)
-                    .and_then(|core_st| core_st.order_lines.auto_fit_range(&pane.market)),
+                false => core_st.order_lines.auto_fit_range(&pane.market),
             };
             if pr.cached_order_price != order_price {
                 pr.cached_order_price = order_price;
@@ -302,7 +289,7 @@ impl ChartDataState {
             let news_sig = self.news_sig();
             let warn_sig = self.warn_sig();
             let trade_history_sig = self.trade_history_sig(&pane.view);
-            if let Some(core_st) = session.store().core(pane.core) {
+            {
                 // The ONE order source both consumers below read. Emptied on a frozen engine, so
                 // neither the geometry nor the labels can reach a live order.
                 let order_lines = match frozen {
@@ -700,71 +687,6 @@ impl ChartDataState {
                     ) {
                         self.view_dirty = true;
                     }
-                    pixels_changed = true;
-                }
-            } else {
-                // The pane's own core carries no data (removed or not yet connected). Orders and
-                // figures go away with it, but news marks come from OTHER cores and stay, so this
-                // branch still rebuilds them instead of clearing the layer outright.
-                if force
-                    || pr.last_order_lines_rev != u64::MAX
-                    || pr.last_news_sig != news_sig
-                    || pr.last_trade_history_sig != trade_history_sig
-                    || pr.last_warn_sig != warn_sig
-                {
-                    if pr.last_order_zone_sig != 0 {
-                        pr.last_order_zone_sig = 0;
-                        base_changed = true;
-                    }
-                    // Trade history outlives its core: the replica is durable, so a pane whose core
-                    // was removed still draws its closed trades — and their connectors, which is why
-                    // this branch carries a real segment buffer rather than an empty slice.
-                    let mut scratch = std::mem::take(&mut pr.ud_scratch);
-                    scratch.clear_live();
-                    let crate::chartdx::UdScratch { segs, markers, .. } = &mut scratch;
-                    self.append_news_geometry(pane.view.epoch_ms, markers);
-                    pr.trade_geometry = self.append_trade_history_geometry(
-                        *idx,
-                        pane.core,
-                        &pane.view,
-                        markers,
-                        segs,
-                        // No core, no order pass: nothing draws lines here, so the arrows stay.
-                        None,
-                        &mut pr.trade_source,
-                    );
-                    self.append_warn_geometry(pane.view.epoch_ms, markers);
-                    crate::chartdx::trade_history_sync::set(
-                        &mut pr.layers,
-                        &[],
-                        &[],
-                        segs,
-                        markers,
-                    );
-                    pr.ud_scratch = scratch;
-                    pr.order_labels.clear();
-                    pr.order_age_now_ms = None;
-                    pr.order_age_fills.clear();
-                    pr.order_age_table_rev = u64::MAX;
-                    pr.order_label_order.clear();
-                    pr.orderbook_labels.clear();
-                    // Figure readouts live beside the order labels and must go with them: the
-                    // text pass would otherwise keep drawing a label whose line is no longer there.
-                    pr.figure_labels.clear();
-                    // So do the auto lines, their captions and their hit records.
-                    pr.auto.clear();
-                    pr.last_order_lines_rev = u64::MAX;
-                    pr.last_figures_sig = u64::MAX;
-                    pr.last_order_lines_sync_ms = now;
-                    pr.pending_order_gpu_rev = Some(u64::MAX);
-                    pr.last_order_highlight_uid = None;
-                    pr.last_order_drag_preview = None;
-                    pr.last_news_sig = news_sig;
-                    pr.last_trade_history_sig = trade_history_sig;
-                    pr.last_warn_sig = warn_sig;
-                    // The notice went with the zones and lines this branch emptied.
-                    pr.last_entry_range_sig = 0;
-                    pr.gpu_prepare_dirty = true;
                     pixels_changed = true;
                 }
             }

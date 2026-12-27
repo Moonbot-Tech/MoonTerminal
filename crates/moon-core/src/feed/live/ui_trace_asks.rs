@@ -1,28 +1,64 @@
-//! Tracks window requests without delivering background trace backfill to the UI.
+//! Keep window requests separate from background work on the same paced queue.
 
 use std::collections::HashSet;
 
-/// Bounded request filter that bypasses filtering for this connection after overflow.
-#[derive(Default)]
-pub(super) struct UiTraceAsks {
-    set: HashSet<i64>,
-    overflow: bool,
+use super::trace_backfill::TracePacer;
+use crate::feed::{FeedMsg, FeedTx, ReportTracesOutcome};
+
+pub(super) struct UiTraceAsks<'a> {
+    pub(super) pacer: TracePacer,
+    pending: HashSet<i64>,
+    tx: &'a FeedTx,
 }
 
-impl UiTraceAsks {
-    /// Records an ask, falling back to unfiltered delivery rather than evicting an awaited UID.
-    pub(super) fn ask(&mut self, uid: i64) {
-        if self.set.len() < 1024 {
-            self.set.insert(uid);
-        } else {
-            self.overflow = true;
+impl<'a> UiTraceAsks<'a> {
+    pub(super) fn new(tx: &'a FeedTx) -> Self {
+        Self {
+            pacer: TracePacer::default(),
+            pending: HashSet::new(),
+            tx,
         }
     }
 
-    /// Consumes a tracked ask, retaining bypass for late replies outside the bounded set.
-    pub(super) fn deliver(&mut self, uid: i64) -> bool {
-        let asked = self.set.remove(&uid);
-        if self.overflow { true } else { asked }
+    pub(super) fn ask(&mut self, uid: i64) {
+        self.pending.insert(uid);
+        if let Some(dropped) = self.pacer.push_front(uid) {
+            self.reject(dropped);
+        }
+    }
+
+    pub(super) fn answered(&mut self, uid: i64, outcome: ReportTracesOutcome) {
+        let ok = matches!(outcome, ReportTracesOutcome::Ready(_));
+        for dropped in self.pacer.answered(uid, ok) {
+            self.reject(dropped);
+        }
+        if self.pending.remove(&uid) {
+            let _ = self.tx.send(FeedMsg::ReportTraces {
+                report_uid: uid,
+                outcome,
+            });
+        }
+    }
+
+    fn reject(&mut self, uid: i64) {
+        if self.pending.remove(&uid) {
+            self.failed(uid);
+        }
+    }
+
+    fn failed(&self, report_uid: i64) {
+        let _ = self.tx.send(FeedMsg::ReportTraces {
+            report_uid,
+            outcome: ReportTracesOutcome::Failed("trace request interrupted".into()),
+        });
+    }
+}
+
+impl Drop for UiTraceAsks<'_> {
+    fn drop(&mut self) {
+        for uid in std::mem::take(&mut self.pending) {
+            self.failed(uid);
+        }
     }
 }
 

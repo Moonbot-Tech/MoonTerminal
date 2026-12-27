@@ -30,6 +30,7 @@ fn row(
         // shared figure.
         from_server: false,
         armed,
+        alert_state: Default::default(),
         can_arm: alertable,
         shared: false,
         core_online: true,

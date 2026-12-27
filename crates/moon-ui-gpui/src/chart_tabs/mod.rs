@@ -39,7 +39,7 @@ mod sig;
 mod stack;
 mod strip;
 mod strip_fit;
-pub(crate) use strip::TabStep;
+pub(crate) use strip::{ScaleStep, TabStep};
 #[cfg(test)]
 mod tests;
 mod windows;
@@ -63,9 +63,7 @@ use crate::chart_tabs::labels_popup::LabelsPopupHost as _;
 use crate::persistence::chart_persist::StackLayoutMode;
 
 use gpui::*;
-use moon_ui::{
-    MoonBackgroundPolicy, MoonInputEvent, MoonInputState, Panel, PanelEvent, PanelState,
-};
+use moon_ui::{MoonBackgroundPolicy, MoonInputState, Panel, PanelEvent, PanelState};
 use rust_i18n::t;
 
 use crate::Backend;
@@ -292,20 +290,13 @@ pub struct ChartTabs {
     /// AddToChart tabs as `(number, bucket, chart stack)`, sorted by `(number, bucket)`.
     add: Vec<(u32, ChartBucket, Entity<AddChartStack>)>,
     /// Custom tabs from multi-market selection, using the same tuple shape.
-    /// Specs persist them while detect ingest does not populate them; `custom_labels` stores labels.
+    /// Specs persist them while detect ingest does not populate them.
     custom: Vec<(u32, ChartBucket, Entity<AddChartStack>)>,
-    /// Custom-tab labels by tab number for display in the strip.
-    custom_labels: HashMap<u32, String>,
     /// Next custom-tab number.
     next_custom_num: u32,
     /// Markets checked in the search dropdown for Open in New Tab, each once, in the order they
     /// were checked: the new tab places its charts in that order and saves it.
     coin_selected: Vec<(CoreId, String)>,
-    /// Coin rows of the search dropdown whose core list the user has flipped open or shut.
-    ///
-    /// Holds what was TOGGLED away from the default, not what is open, so a freshly opened list
-    /// needs no seeding; see `controls::coin_search::group_is_open`.
-    coin_expanded: std::collections::HashSet<crate::controls::coin_search::CoinGroupKey>,
     /// Order-book gate generation by custom-tab number, invalidating stale five-second suspend
     /// timers so only the latest leave/return/leave cycle applies.
     custom_gate_gen: HashMap<u32, u64>,
@@ -342,9 +333,6 @@ pub struct ChartTabs {
     /// to the selected core. A mismatched or absent Main remains pending for catalog resolution.
     /// Classic and Overview are both `None`; later concrete selection changes are explicit.
     auto_workspace_chart_state: AutoWorkspaceChartState,
-    /// Last observed toolbar `price_scale_rev`; a larger revision applies the selected scale only
-    /// to the active panel, while unchanged revisions mirror the active tab's displayed scale.
-    last_scale_rev: u64,
     /// Last observed time-axis hotkey revision, including requests for other groups.
     last_super_zoom_rev: u64,
     /// Last observed `switch_charts_rev`; only a larger revision addressed to this group advances
@@ -390,16 +378,7 @@ pub struct ChartTabs {
     book_width_input: Entity<MoonInputState>,
     /// Custom-tab name field, shown only for `Custom` in the layout popup.
     custom_name_input: Entity<MoonInputState>,
-    /// Per-window market-search input in the tab strip; available markets depend on the active
-    /// tab's cores.
-    coin_input: Entity<MoonInputState>,
-    /// Current market-input text mirrored from `coin_input` on `Change`.
-    coin_query: String,
-    /// Which list the coin dropdown shows while the field is empty.
-    ///
-    /// Reset on OPEN rather than on every way the popup can close, for the reason
-    /// `open_coin_popup` states about the expanded rows: opening is the one funnel.
-    coin_tab: crate::controls::coin_search::CoinTab,
+    coin_search: common::CoinSearch,
     /// Lite repaint bookkeeping for the strip's right cluster (`chrome::lite::LiteHost`).
     lite: crate::chrome::lite::LiteHost,
     /// The drawing state the strip was last asked to show (`fig_tools::follow_fig_state`).
@@ -452,9 +431,9 @@ impl ChartTabs {
         // republish that into the application-wide Live flag, clearing a Pause set before it opened.
         let initial_center_chart_rev = backend.read(cx).center_chart_rev;
         let initial_market_switch_seq = backend.read(cx).market_switch_seq();
-        // Nor a scale pick addressed to a group of the same name: the consumer now FORCES the
-        // scale, so a replay would drop the manual Y view of every fresh panel on creation.
-        let initial_scale_rev = backend.read(cx).price_scale_rev;
+        let initial_switch_rev = backend.read(cx).switch_charts_rev;
+        let initial_close_all_rev = backend.read(cx).close_all_charts_rev;
+        let initial_close_active_rev = backend.read(cx).close_active_chart_rev;
         #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
         {
             if let Some(main_handle) = main.read(cx).debug_data_handle(cx) {
@@ -598,16 +577,6 @@ impl ChartTabs {
         if main_cursor_labels.is_some() {
             main.update(cx, |p, pcx| p.set_cursor_labels(main_cursor_labels, pcx));
         }
-        // Seed new charts with the group's persisted window X scale from Shift+middle-click sync.
-        let group_x_ppm = backend
-            .read(cx)
-            .layout
-            .chart_x_ppm_by_group
-            .get(&group)
-            .copied();
-        if group_x_ppm.is_some() {
-            main.update(cx, |s, c| s.set_x_ppm(group_x_ppm, false, c));
-        }
         // Lite: the strip's right cluster follows the group's Lite choice and flashes a
         // control «Show» points at in this window. Repaints only when what the strip draws
         // changed, never on a header-only tick in the popup.
@@ -645,6 +614,13 @@ impl ChartTabs {
             this.sync_auto_workspace_chart(cx);
             #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
             this.sync_debug_main_chart(cx);
+        })
+        .detach();
+        cx.subscribe(&backend, |this, _, step: &ScaleStep, cx| {
+            if step.window == this.window_handle {
+                let scale = crate::controls::step_scale(this.active_scale_value(cx), step.up);
+                this.pick_active_scale(scale, cx);
+            }
         })
         .detach();
         cx.subscribe_in(&backend, window, |this, _, step: &TabStep, window, cx| {
@@ -686,7 +662,6 @@ impl ChartTabs {
             this.handle_open_compare_request(cx);
             this.ingest(cx);
             this.drain_chart_repin(cx);
-            this.sync_active_scale(cx);
             this.sync_super_zoom(cx);
             this.sync_switch_charts(cx);
             this.sync_close_all_charts(cx);
@@ -694,7 +669,6 @@ impl ChartTabs {
             this.sync_close_active_chart(cx);
             this.sync_main_chart_target(cx);
             this.sync_seen_for_active(cx);
-            this.persist_scales(cx);
             this.sync_inactive_chart_visibility(cx);
             this.last_sig = chart_tabs_sig(backend.read(cx), &this.group);
             cx.notify();
@@ -713,59 +687,7 @@ impl ChartTabs {
             this.sync_auto_workspace_chart(cx);
         })
         .detach();
-        let coin_input = cx.new(|cx| MoonInputState::new(window, cx));
-        // Mirror market-input changes into `coin_query` and reopen the match list. Cyrillic input
-        // indicates an accidentally active Russian keyboard layout because tickers are Latin-only;
-        // convert it in place, and the resulting change event will deliver the Latin text.
-        cx.subscribe_in(
-            &coin_input,
-            window,
-            |this, input, ev: &MoonInputEvent, window, cx| {
-                // Focusing the field opens the list without typing: an empty field then shows
-                // recents and the day's movers, which is what makes it browsable rather than a
-                // box you must already know the answer to fill in.
-                if matches!(ev, MoonInputEvent::Focus) {
-                    this.open_coin_popup(cx);
-                    return;
-                }
-                // Enter opens the first match on the active core -- the fast path beside the
-                // multi-select one. See `common::coin_enter_handler`.
-                if matches!(ev, MoonInputEvent::PressEnter { .. }) {
-                    common::coin_enter_handler(this, input.clone(), window, cx);
-                    return;
-                }
-                if matches!(ev, MoonInputEvent::Change) {
-                    let value = input.read(cx).value().to_string();
-                    if let std::borrow::Cow::Owned(en) =
-                        crate::controls::coin_search::normalize_layout(&value)
-                    {
-                        input.update(cx, |st, c| st.set_value(en, window, c));
-                        return;
-                    }
-                    if this.coin_query != value {
-                        // Typing is a SEARCH, whatever tab is open, so the strip follows the text
-                        // back to All rather than highlighting a tab whose list is not on screen.
-                        // Deleting the text does not move the strip again — it is already on All,
-                        // and pressing a tab is how the reader asks for another list.
-                        if !value.trim().is_empty() {
-                            this.coin_tab = crate::controls::coin_search::CoinTab::default();
-                        }
-                        // Clearing the text does not close the list; it falls back to suggestions.
-                        this.coin_query = value;
-                        // This branch REOPENS a closed list without passing `open_coin_popup`, so
-                        // it owes that funnel's reset: an Auto rail move closes the popup from
-                        // `sync_auto_workspace_chart`, and the next keystroke would otherwise bring
-                        // it back carrying the previous scope's expanded rows.
-                        if !this.popup_shows(ChartPopup::Coin) {
-                            this.coin_expanded.clear();
-                            this.coin_tab = crate::controls::coin_search::CoinTab::default();
-                        }
-                        this.open_chart_popup(ChartPopup::Coin, cx);
-                    }
-                }
-            },
-        )
-        .detach();
+        let coin_search = common::CoinSearch::new(window, cx);
         let layout_fit_input = cx.new(|cx| MoonInputState::new(window, cx));
         let layout_scroll_input = cx.new(|cx| MoonInputState::new(window, cx));
         let layout_max_charts_input = cx.new(|cx| MoonInputState::new(window, cx));
@@ -795,10 +717,8 @@ impl ChartTabs {
             main,
             add: Vec::new(),
             custom: Vec::new(),
-            custom_labels: HashMap::new(),
             next_custom_num: CUSTOM_NUM_BASE,
             coin_selected: Vec::new(),
-            coin_expanded: std::collections::HashSet::new(),
             custom_gate_gen: HashMap::new(),
             detached: Vec::new(),
             active: Tab::Main,
@@ -813,13 +733,12 @@ impl ChartTabs {
                 initial_auto_workspace_core,
                 initial_main_target,
             ),
-            last_scale_rev: initial_scale_rev,
             last_super_zoom_rev: initial_super_zoom_rev,
-            last_switch_charts_rev: 0,
-            last_close_all_charts_rev: 0,
+            last_switch_charts_rev: initial_switch_rev,
+            last_close_all_charts_rev: initial_close_all_rev,
             last_market_switch_seq: initial_market_switch_seq,
             last_center_chart_rev: initial_center_chart_rev,
-            last_close_active_chart_rev: 0,
+            last_close_active_chart_rev: initial_close_active_rev,
             last_x_sync_rev: initial_x_sync_rev,
             restore_pending,
             window_handle: window.window_handle(),
@@ -832,9 +751,7 @@ impl ChartTabs {
             layout_min_slot_input,
             book_width_input,
             custom_name_input,
-            coin_input,
-            coin_query: String::new(),
-            coin_tab: crate::controls::coin_search::CoinTab::default(),
+            coin_search,
             lite: crate::chrome::lite::LiteHost::default(),
             fig_seen,
             strip_room: strip_fit::StripRoom::default(),
@@ -853,10 +770,8 @@ impl ChartTabs {
         // A request can predate this group window. Consume it after the observers and child stacks
         // exist, but leave startup window/tab presentation to Shell's seeded revision cursor.
         this.handle_open_request(false, cx);
-        this.sync_active_scale(cx);
         this.initialize_main_chart_target(cx);
         this.sync_super_zoom(cx);
-        this.persist_scales(cx);
         this
     }
 
@@ -923,10 +838,8 @@ impl ChartTabs {
         self.active = Tab::Main;
         self.sync_inactive_chart_visibility(cx);
         self.sync_seen_for_active(cx);
-        self.sync_active_scale(cx);
         self.sync_super_zoom(cx);
         self.sync_main_chart_target(cx);
-        self.persist_scales(cx);
         cx.notify();
     }
 
@@ -1002,10 +915,8 @@ impl ChartTabs {
             }
             self.sync_inactive_chart_visibility(cx);
             self.sync_seen_for_active(cx);
-            self.sync_active_scale(cx);
             self.sync_super_zoom(cx);
             self.sync_main_chart_target(cx);
-            self.persist_scales(cx);
             let group = self.group.clone();
             self.backend.update(cx, |backend, backend_cx| {
                 backend.request_chart_tabs_after_main_open(&group);
@@ -1080,16 +991,6 @@ impl ChartTabs {
         }
     }
 
-    fn active_scale(&self, cx: &App) -> Option<f32> {
-        match &self.active {
-            Tab::Main => self.main.read(cx).scale(),
-            Tab::Add(n, bucket) | Tab::Custom(n, bucket) => self
-                .add_stack(*n, bucket)
-                .map(|p| p.read(cx).scale())
-                .unwrap_or_else(|| self.main.read(cx).scale()),
-        }
-    }
-
     /// Observe an ordinary AddToChart stack as a possible visible trading-target source.
     ///
     /// The observer is installed when either a live detect or startup restoration creates the
@@ -1107,22 +1008,18 @@ impl ChartTabs {
         stack: &Entity<AddChartStack>,
         cx: &mut Context<Self>,
     ) {
-        cx.observe(stack, |this, stack, cx| {
-            let is_active = this
-                .active_stack()
-                .is_some_and(|active| active.entity_id() == stack.entity_id());
-            // Only the ACTIVE tab's edit is taken, and only it is persisted here. A DETACHED
-            // stack carries this observer too and is never active — its edits belong to the
-            // window's own host, which relays them itself, so taking one here would swallow it.
-            if is_active && let Some(cfg) = stack.update(cx, |stack, _| stack.take_pending_labels())
-            {
-                this.apply_labels(cfg, cx);
-            }
-            if is_active {
-                this.sync_main_chart_target(cx);
-            }
-        })
-        .detach();
+        cx.observe(stack, Self::sync_active_stack).detach();
+    }
+
+    fn sync_active_stack(&mut self, stack: Entity<AddChartStack>, cx: &mut Context<Self>) {
+        // A detached stack keeps this observer. Its own host takes its edits.
+        if self.active_stack().as_ref() != Some(&stack) {
+            return;
+        }
+        if let Some(cfg) = stack.update(cx, |stack, _| stack.take_pending_labels()) {
+            self.apply_labels(cfg, cx);
+        }
+        self.sync_main_chart_target(cx);
     }
 
     /// Seed Backend with the restored target without replacing a durable header selection.
@@ -1179,28 +1076,9 @@ impl ChartTabs {
         }
     }
 
-    /// Apply a scale COMMAND — the dropdown pick or a Scale hotkey step — to the active tab.
-    ///
-    /// Forced rather than set: both callers are the user asking for this scale now, and a value
-    /// equal to the stored one is not "nothing to do" — it is the one way out of the manual Y view a
-    /// vertical drag leaves behind (`stack::force_panels_scale`). Restores use `set_scale`.
-    fn set_active_scale(&self, pct: Option<f32>, cx: &mut Context<Self>) {
-        match &self.active {
-            Tab::Main => self.main.update(cx, |p, pcx| p.force_scale(pct, pcx)),
-            Tab::Add(n, bucket) | Tab::Custom(n, bucket) => {
-                if let Some(stack) = self.add_stack(*n, bucket) {
-                    stack.update(cx, |p, pcx| p.force_scale(pct, pcx));
-                }
-            }
-        }
-    }
-
-    /// Apply a tab-strip scale-dropdown selection only to this window's active tab.
-    /// Save the active tab's scale without changing the global `price_scale_rev`.
+    /// Reapplying the current value also resets a manually dragged Y view.
     pub(crate) fn pick_active_scale(&mut self, pct: Option<f32>, cx: &mut Context<Self>) {
-        self.set_active_scale(pct, cx);
-        self.persist_scales(cx);
-        cx.notify();
+        self.apply_tab_setting(common::StackSetting::Scale(pct), cx);
     }
 
     // Market-input matching lives in `custom.rs`; tab-label construction follows below.
@@ -1272,33 +1150,6 @@ impl ChartTabs {
                 }
             }
         }
-    }
-
-    fn sync_active_scale(&mut self, cx: &mut Context<Self>) {
-        let (rev, want, ours) = {
-            let b = self.backend.read(cx);
-            (
-                b.price_scale_rev,
-                b.price_scale,
-                b.price_scale_group.as_deref() == Some(&self.group),
-            )
-        };
-        // Apply a scale command only on a larger revision addressed to this group. Advance the
-        // observed revision even for another group's bump so it cannot catch up here later.
-        if rev != self.last_scale_rev {
-            self.last_scale_rev = rev;
-            if ours {
-                self.set_active_scale(want, cx);
-                return;
-            }
-        }
-        // Otherwise mirror the active tab's scale into the backend for the toolbar label.
-        let cur = self.active_scale(cx);
-        self.backend.update(cx, |b, _| {
-            if b.price_scale != cur {
-                b.price_scale = cur;
-            }
-        });
     }
 
     /// Advance the Main stack's active chart for a larger `switch_charts_rev` addressed to this group.

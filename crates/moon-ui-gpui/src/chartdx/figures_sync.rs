@@ -43,12 +43,6 @@ impl ChartDataState {
         }
         self.figure_visual = visual;
         self.figure_visual_rev = self.figure_visual_rev.wrapping_add(1);
-        let mut st = self.render.borrow_mut();
-        for pr in &mut st.panes {
-            pr.last_figures_sig = u64::MAX;
-            pr.gpu_prepare_dirty = true;
-        }
-        st.needs_present = true;
         true
     }
 

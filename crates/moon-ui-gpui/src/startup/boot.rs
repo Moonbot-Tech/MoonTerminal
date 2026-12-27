@@ -441,7 +441,6 @@ pub(crate) fn new_backend(
         // Persist first-run workspace geometry even when the user makes no edits.
         layout_dirty,
         layout_save_failed: false,
-        coin_suggest: HashMap::new(),
         ui_session: UiSessionState::default(),
         detects_view,
         presets,
@@ -468,9 +467,6 @@ pub(crate) fn new_backend(
         auto_dock_topology: auto_dock_startup.topology,
         auto_dock_automatic_persistence_allowed: auto_dock_startup.automatic_persistence_allowed,
         auto_dock_dirty: false,
-        price_scale: None,
-        price_scale_group: None,
-        price_scale_rev: 0,
         super_zoom_group: None,
         super_zoom_in: true,
         super_zoom_rev: 0,
@@ -560,7 +556,6 @@ pub(crate) fn new_backend(
         fig_styles: std::collections::HashMap::new(),
         fig_tool_settings: std::collections::HashMap::new(),
         fig_selected: None,
-        last_chart_alerts_activity: 0,
         trade_playback: Default::default(),
         trade_sound_toast: None,
         last_detect_seq: std::collections::HashMap::new(),
@@ -908,13 +903,11 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     if !drain.any {
                         return;
                     }
-                    // The server-side chart-alert set changed, so decode remote figures again
-                    // (alerts created in the core/Moonbot). Gate on activity to avoid decoding
-                    // blobs on every ui_state tick.
-                    let alerts_activity = b.session.store().chart_alerts_activity();
-                    if alerts_activity != b.last_chart_alerts_activity {
-                        b.last_chart_alerts_activity = alerts_activity;
-                        b.sync_remote_alerts();
+                    if !drain.chart_alerts.is_empty() {
+                        let mut figures = b.figures.borrow_mut();
+                        for (core, update) in drain.chart_alerts {
+                            figures.apply_alert(core, update);
+                        }
                     }
                     // Scans walk every core. Run them only when this drain carried something
                     // they read, including the status that seeds a core the first time.
@@ -942,8 +935,8 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     if drain.market_catalog {
                         b.market_catalog_revision.update(cx, |_, cx| cx.notify());
                     }
-                    if drain.report_traces {
-                        b.adopt_traces(cx);
+                    if !drain.report_traces.is_empty() {
+                        b.adopt_traces(drain.report_traces, cx);
                     }
                     if drain.ui_state {
                         // A market switch arrives as an identity-stale message, which is UI state.
@@ -1065,7 +1058,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     // A core removed from the session cannot answer what was asked of it; the
                     // drain edge does not fire for a removal, so the slow tick settles those.
                     // Nothing to walk while no ask is out.
-                    b.adopt_traces(cx);
+                    b.adopt_traces(Vec::new(), cx);
                     b.maybe_diag_open_first_market(cx);
                     b.refresh_header_ticker_default(false);
                     b.sync_open_markets_if_due(cx);

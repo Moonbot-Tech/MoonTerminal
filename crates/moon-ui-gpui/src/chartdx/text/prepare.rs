@@ -46,7 +46,6 @@ impl RenderState {
         // The caption foreground is independent of each module's backing plate.
         let caption_fg = color(self.caption_label);
         let mut firetest_text_drawn = false;
-        let mut readout_metrics_changed = false;
         let mut price_axis_width = 0.0_f32;
         // A shot is in flight. Read ONCE, outside the pane loop, so every pane in a multi-pane
         // chart makes the same choice within one frame.
@@ -98,10 +97,7 @@ impl RenderState {
             let volume_stats = self.panes[idx].volume_stats;
             let volume_scale_right = self.panes[idx].volume_scale_right;
             let labels_over_volume = self.panes[idx].labels_over_volume;
-            // Label layout for this frame, used by badges in sync_readout_params. Retain the old
-            // layout for comparison: zoom changes Y, so backdrops must move with their text.
-            let previous_placed = std::mem::take(&mut self.panes[idx].label_placed);
-            let mut placed = std::mem::take(&mut self.panes[idx].label_placed_spare);
+            let mut placed = std::mem::take(&mut self.panes[idx].label_placed);
             placed.clear();
             let pane_left = pane_bounds[0] / sf;
             let pane_right = (pane_bounds[0] + pane_bounds[2]) / sf;
@@ -269,8 +265,7 @@ impl RenderState {
                     0.0
                 },
             };
-            readout_metrics_changed |=
-                self.draw_pane_captions(ctx, idx, caption_input, caption_fg)?;
+            self.draw_pane_captions(ctx, idx, caption_input, caption_fg)?;
             // Plates are published inside the caption pass. Plan cluster numbers after it so a
             // plate that appeared this frame hides the number on this frame, not the next one.
             self.draw_cluster_labels(ctx, idx, sf)?;
@@ -292,17 +287,7 @@ impl RenderState {
                 // draws the line.
                 self.draw_ghost_cursor_labels(ctx, idx, sf, &mut placed)?;
                 self.layout_ladder_text(ctx, idx, sf, ladder::LadderPass::Draw(&placed))?;
-                // Keep whichever layout is current and park the other as next frame's buffer.
-                // Without the `else` the collapsed pane was left with no layout at all, so the
-                // next frame compared against an empty one and flagged a change every frame.
-                if previous_placed != placed {
-                    self.panes[idx].label_placed = placed;
-                    self.panes[idx].label_placed_spare = previous_placed;
-                    readout_metrics_changed = true;
-                } else {
-                    self.panes[idx].label_placed = previous_placed;
-                    self.panes[idx].label_placed_spare = placed;
-                }
+                self.panes[idx].label_placed = placed;
                 continue;
             }
 
@@ -788,13 +773,12 @@ impl RenderState {
                 .map_or(0.0, |d| d.as_millis() as f64);
             let right_unix = left_unix + window_ms;
             // The axis step is fitted before the crosshair readout: a sub-second step puts the
-            // readout on milliseconds too, and the backdrop pass reads the same flag. Nothing to
-            // fit when neither the axis nor the readout will be drawn.
+            // readout on milliseconds too. Skip fitting if neither will be drawn.
             let time_step_ms = (time_axis_visible || cursor.is_some()).then(|| {
                 self.fitted_time_step_ms(ctx, left_unix, right_unix, window_ms, plot_w, now_ms)
             });
             let millis_clock = time_step_ms.is_some_and(|step| step < 1000.0);
-            self.panes[idx].readout_time_millis = millis_clock;
+            let mut axes = [None, None];
 
             if let Some(cursor) = cursor {
                 self.draw_tick_volume_readout(ctx, idx, cursor, sf, &mut placed)?;
@@ -812,14 +796,7 @@ impl RenderState {
                     let metrics = self.measure_label_text(ctx, &label);
                     let width = metrics.width.as_f32();
                     let line_h = metrics.line_height.as_f32();
-                    if (self.panes[idx].readout_time_width - width).abs() > 0.25
-                        || (self.panes[idx].readout_time_line_h - line_h).abs() > 0.25
-                    {
-                        self.panes[idx].readout_time_width = width;
-                        self.panes[idx].readout_time_line_h = line_h;
-                        readout_metrics_changed = true;
-                    }
-                    let half_w = metrics.width.as_f32() * 0.5;
+                    let half_w = width * 0.5;
                     let x = clamp_anchor(
                         cx_log,
                         plot_left + half_w + READOUT_PAD_X + READOUT_INSET,
@@ -828,6 +805,15 @@ impl RenderState {
                     let y = pane_bottom - 1.0;
                     let dst = readout_rect_dst(x, y, metrics, 0.5, 1.0, sf);
                     self.draw_label_text(ctx, &label, x, y, 0.5, 1.0, readout)?;
+                    axes[0] = Some(PlacedLabel {
+                        x,
+                        y,
+                        ax: 0.5,
+                        ay: 1.0,
+                        w: width,
+                        h: line_h,
+                        solid: true,
+                    });
                     skip_time_label_x = Some(rect_x_range_log(dst, sf));
                 }
 
@@ -837,23 +823,19 @@ impl RenderState {
                     let metrics = self.measure_label_text(ctx, &label);
                     let width = metrics.width.as_f32();
                     let line_h = metrics.line_height.as_f32();
-                    if (self.panes[idx].readout_price_width - width).abs() > 0.25
-                        || (self.panes[idx].readout_price_line_h - line_h).abs() > 0.25
-                    {
-                        self.panes[idx].readout_price_width = width;
-                        self.panes[idx].readout_price_line_h = line_h;
-                        readout_metrics_changed = true;
-                    }
                     // Right places the badge at the panel's right edge beyond the book; Left uses the left gutter.
-                    let x = axis_readout_x(
-                        axis_on_right,
-                        pane_left,
-                        pane_right,
-                        plot_left,
-                        metrics.width.as_f32(),
-                    );
+                    let x = axis_readout_x(axis_on_right, pane_left, pane_right, plot_left, width);
                     let dst = readout_rect_dst(x, cy_log, metrics, 1.0, 0.5, sf);
                     self.draw_label_text(ctx, &label, x, cy_log, 1.0, 0.5, readout)?;
+                    axes[1] = Some(PlacedLabel {
+                        x,
+                        y: cy_log,
+                        ax: 1.0,
+                        ay: 0.5,
+                        w: width,
+                        h: line_h,
+                        solid: true,
+                    });
                     skip_price_label_y = Some(rect_y_range_log(dst, sf));
                 }
 
@@ -980,17 +962,9 @@ impl RenderState {
             // All book readouts now have their final rectangles, even without a cursor.
             self.layout_ladder_text(ctx, idx, sf, ladder::LadderPass::Draw(&placed))?;
 
-            // sync_readout_params builds backdrop badges from the frame's completed label layout.
-            // Compare layouts because zoom changes Y even when text and width stay unchanged;
-            // otherwise backdrops remain at the old price and appear to float away from labels.
-            if previous_placed != placed {
-                self.panes[idx].label_placed = placed;
-                self.panes[idx].label_placed_spare = previous_placed;
-                readout_metrics_changed = true;
-            } else {
-                self.panes[idx].label_placed = previous_placed;
-                self.panes[idx].label_placed_spare = placed;
-            }
+            // Axis labels must not suppress nearby order-book rows.
+            placed.extend(axes.into_iter().flatten());
+            self.panes[idx].label_placed = placed;
 
             // Price labels use fixed height fractions matching the STATIC horizontal grid lines
             // (Moonbot model: the grid stays fixed while labels move). Display the exact non-round
@@ -1096,11 +1070,8 @@ impl RenderState {
             self.note_shot_caption_drawn(device_gen);
         }
 
-        if readout_metrics_changed {
-            // The GPU pass consumes these rectangles later in this same frame. Axis-width
-            // changes separately request layout through ChartDataState, not an extra readout frame.
-            self.sync_readout_params();
-        }
+        // Keep the previous plates if shaping failed and the canvas retains its previous text.
+        self.sync_readout_params();
 
         if self.text_run_cursor < self.text_runs.len() {
             for run in &mut self.text_runs[self.text_run_cursor..] {

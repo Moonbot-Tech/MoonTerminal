@@ -122,7 +122,7 @@ pub(crate) struct AddChartStack {
     /// Kept here because it decides which of the three DEFAULTS its charts follow, and the panels
     /// cannot see it: the same stack type serves a strip tab and a window, and only the tab
     /// bookkeeping knows which one this is.
-    detached: bool,
+    pub(super) detached: bool,
     /// Comparison anchor `(core, market)`: the price-leading chart, locked and positioned left.
     /// `None` disables comparison. Active only in horizontal orientation.
     compare_anchor: Option<(CoreId, String)>,

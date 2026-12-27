@@ -652,7 +652,7 @@ pub(super) fn drain_commands(
     core_config_events: &mut Vec<CoreConfigEditEvent>,
     chart_text: &mut ChartTextWanted,
     market_probes: &mut super::market_probes::MarketProbes,
-    trace_asks: &mut Vec<i64>,
+    trace_asks: &mut super::ui_trace_asks::UiTraceAsks<'_>,
     report_tickets: &mut ReportRowTickets,
     stop_moves: &mut trade::StopMoves,
     ready_since: Option<std::time::Instant>,
@@ -1087,7 +1087,7 @@ pub(super) fn drain_commands(
                 // Not sent here: the loop's pacer sends it, ahead of the backfill, at the rate
                 // the core is asked at for everything else. The answer is matched by `report_uid`
                 // when `TraceReady`/`TraceFailed` arrives.
-                trace_asks.push(report_uid);
+                trace_asks.ask(report_uid);
             }
             Ok(CoreCmd::RequestOrderLines { market }) => {
                 // The answer comes back as `Event::OrderLines` with this ticket's market; nothing

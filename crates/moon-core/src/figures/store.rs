@@ -1,13 +1,20 @@
 //! The figure store and its `figures.json` persistence.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
 
 use serde::{Deserialize, Serialize};
 
 use crate::config::{paths, write_file_atomic};
+use crate::feed::ChartAlertUpdate;
 use crate::session::CoreId;
 
-use super::Figure;
+use super::{AlertState, DEFAULT_FILL_ALPHA, Figure};
+
+/// Separate independent terminals even if both draw their fifth line at the same instant.
+pub(super) fn new_alert_uid() -> u64 {
+    RandomState::new().hash_one(()).max(1)
+}
 
 /// Figure-set key identifying the chart for a specific core and market. A figure always belongs
 /// to the core it was drawn on; [`Figure::shared`] only widens who SEES it.
@@ -122,25 +129,117 @@ impl FigureStore {
             .find_map(|(_, v)| v.iter_mut().find(|f| f.id == id && f.shared))
     }
 
-    /// Reconciles server alert figures created in the core or Moonbot into the shared set.
-    /// `server` is a fresh complete set of `from_server` figures decoded from blobs. Local
-    /// figures (`from_server=false`) are preserved, and an armed local figure is not duplicated
-    /// when a server figure has the same ID. This is called only when the server set changes,
-    /// as gated by its activity counter, so `rev` is incremented unconditionally.
-    pub fn set_server_figures(&mut self, server: HashMap<FigureKey, Vec<Figure>>) {
-        for figs in self.by_key.values_mut() {
-            figs.retain(|f| !f.from_server);
-        }
-        for (key, figs) in server {
-            let entry = self.by_key.entry(key).or_default();
-            for f in figs {
-                if entry.iter().any(|e| e.id == f.id && !e.from_server) {
-                    continue;
+    /// The protocol has no snapshot terminator. Only an explicit removal can
+    /// disarm a local alert. Never infer absence from an unrelated upsert.
+    pub fn apply_alert(&mut self, core: CoreId, update: ChartAlertUpdate) {
+        match update {
+            ChartAlertUpdate::Reset => {
+                self.by_key.retain(|(owner, _), list| {
+                    if *owner == core {
+                        list.retain(|f| !f.from_server);
+                        for f in list.iter_mut() {
+                            f.alert_state = AlertState::Unconfirmed;
+                        }
+                    }
+                    !list.is_empty()
+                });
+            }
+            ChartAlertUpdate::Deleted { market, obj_uid } => {
+                let key = (core, market);
+                let Some(list) = self.by_key.get_mut(&key) else {
+                    return;
+                };
+                let Some(index) = list.iter().position(|f| f.obj_uid() == obj_uid) else {
+                    return;
+                };
+                if list[index].from_server {
+                    list.remove(index);
+                    if list.is_empty() {
+                        self.by_key.remove(&key);
+                    }
+                } else {
+                    let f = &mut list[index];
+                    self.dirty |= f.alert;
+                    f.alert = false;
+                    f.alert_state = AlertState::Unconfirmed;
                 }
-                entry.push(f);
+            }
+            ChartAlertUpdate::Upserted(row) => {
+                let Some(alert) = crate::alert_blob::decode(&row.blob) else {
+                    return;
+                };
+                let list = self.by_key.entry((core, row.market)).or_default();
+                let mut remote = Figure {
+                    id: 0,
+                    alert_uid: Some(row.obj_uid),
+                    alert_state: AlertState::Confirmed,
+                    fill: if alert.kind.tool().def().fills {
+                        [
+                            alert.color[0],
+                            alert.color[1],
+                            alert.color[2],
+                            DEFAULT_FILL_ALPHA,
+                        ]
+                    } else {
+                        [0; 4]
+                    },
+                    kind: alert.kind,
+                    color: alert.color,
+                    thickness: alert.thickness,
+                    line_kind: alert.line_kind,
+                    created_ms: alert.created_ms,
+                    alert: true,
+                    strategy_id: alert.strategy_id,
+                    shared: false,
+                    from_server: true,
+                };
+                if let Some(i) = list.iter().position(|f| f.obj_uid() == row.obj_uid) {
+                    let f = &mut list[i];
+                    if !f.shared
+                        && f.tool() == remote.tool()
+                        && (f.created_ms - remote.created_ms).abs() < 1.0
+                    {
+                        // A previous assignment can echo after a new one was sent,
+                        // including an explicit switch to no strategy.
+                        if f.alert_state == AlertState::Sent && f.strategy_id != remote.strategy_id
+                        {
+                            return;
+                        }
+                        if f.from_server {
+                            remote.id = f.id;
+                            *f = remote;
+                        } else {
+                            // An unchecked, unconfirmed drawing can have lost its tick
+                            // in a partial snapshot saved by an earlier terminal.
+                            let armed = f.alert || f.alert_state == AlertState::Unconfirmed;
+                            self.dirty |= f.alert != armed || f.strategy_id != remote.strategy_id;
+                            f.alert = armed;
+                            f.strategy_id = remote.strategy_id;
+                            f.alert_state = if f.same_geometry(&remote) {
+                                AlertState::Confirmed
+                            } else {
+                                AlertState::DifferentGeometry
+                            };
+                        }
+                        self.rev = self.rev.wrapping_add(1);
+                        return;
+                    }
+                    // A legacy serial number belongs to a different object on the core.
+                    // Keep the local handle so an open menu cannot target the stranger.
+                    if f.from_server {
+                        list.remove(i);
+                    } else {
+                        f.alert_uid = Some(new_alert_uid());
+                        f.alert = false;
+                        f.alert_state = AlertState::Unconfirmed;
+                        self.dirty = true;
+                    }
+                }
+                self.next_id += 1;
+                remote.id = self.next_id;
+                list.push(remote);
             }
         }
-        self.by_key.retain(|_, v| !v.is_empty());
         self.rev = self.rev.wrapping_add(1);
     }
 
@@ -167,60 +266,6 @@ impl FigureStore {
     /// The figure as seen from this chart: its own set first, then a figure another core shares
     /// onto the same market. Spelled out rather than `visible(..).find(..)` because that iterator
     /// ties the market string's lifetime to the store's.
-    /// Grace given to an upsert before the core's silence is taken as an answer, in milliseconds.
-    ///
-    /// Between our upsert and the core's echo the core legitimately does not hold the figure yet,
-    /// and a reconcile triggered by ANY core in that window would read that absence as "Moonbot
-    /// dropped it". Measured round trip on a live core is ~1.3 s; this is roughly four times it.
-    const ALERT_ECHO_GRACE_MS: f64 = 5_000.0;
-
-    /// Brings LOCAL figures' `alert` flags back in line with what the cores actually hold.
-    ///
-    /// Moonbot removes an object when its alert fires — measured on a live core against
-    /// `chart alert` log events, including the case where the terminal merely DRAGS the figure and
-    /// the core answers by dropping it — and nothing else ever told the terminal. A figure DRAWN in
-    /// Moonbot disappears with it, because the server set is rebuilt
-    /// from scratch on every reconcile; a figure drawn HERE kept a ticked box over an alert that no
-    /// longer existed anywhere. That box is what the panel and the chart badge read, so it was a
-    /// lie with nothing to notice it by.
-    ///
-    /// `held` is every `(core, obj_uid)` the cores currently hold. `authoritative` names the cores
-    /// whose answer may be trusted: connected, and having reported their chart-alert set at least
-    /// once this session — the core is asked for a full snapshot on connect, so anything absent
-    /// after that is genuinely absent. A core that has said nothing yet cannot disarm anything.
-    ///
-    /// Returns whether any flag changed.
-    pub fn reconcile_local_alerts(
-        &mut self,
-        held: &std::collections::HashSet<(CoreId, u64)>,
-        authoritative: &std::collections::HashSet<CoreId>,
-        now_ms: f64,
-    ) -> bool {
-        let mut changed = false;
-        for ((core, _), figs) in self.by_key.iter_mut() {
-            if !authoritative.contains(core) {
-                continue;
-            }
-            for f in figs.iter_mut().filter(|f| f.alert && !f.from_server) {
-                if held.contains(&(*core, f.id)) {
-                    // Seen on the core: the round trip is over, and a later absence will be real.
-                    f.alert_sent_ms = 0.0;
-                    continue;
-                }
-                if f.alert_sent_ms > 0.0 && now_ms - f.alert_sent_ms < Self::ALERT_ECHO_GRACE_MS {
-                    continue;
-                }
-                f.alert = false;
-                f.alert_sent_ms = 0.0;
-                changed = true;
-            }
-        }
-        if changed {
-            self.bump();
-        }
-        changed
-    }
-
     pub fn get(&self, core: CoreId, market: &str, id: u64) -> Option<&Figure> {
         self.figures(core, market)
             .iter()
@@ -235,10 +280,7 @@ impl FigureStore {
 
     /// The newest figure this chart DREW, or `None` when it drew none.
     ///
-    /// "Newest" is the highest id rather than the last slot of the vector: [`Self::add`] hands ids
-    /// out in ascending order, but [`Self::set_server_figures`] rewrites the same vectors wholesale
-    /// on every reconcile, so a position stops meaning age as soon as a core's alerts land.
-    ///
+    /// Local handles are allocated in drawing order, independently of the alert UID.
     /// Server-owned figures are excluded outright — an alert drawn in Moonbot is not something
     /// this terminal drew — and a figure another core merely SHARES onto this market is excluded
     /// by construction, because this reads the chart's own set and not [`Self::visible`].
@@ -254,6 +296,7 @@ impl FigureStore {
     pub fn add(&mut self, core: CoreId, market: &str, mut fig: Figure) -> u64 {
         self.next_id += 1;
         fig.id = self.next_id;
+        fig.alert_uid = fig.tool().def().alertable.then(new_alert_uid);
         fig.from_server = false;
         let id = fig.id;
         self.by_key

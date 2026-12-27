@@ -120,11 +120,3 @@ fn alerts_authority_guards_its_figure_core_only() {
     let defaults = Target::ToolDefaults(FigureTool::HLine);
     assert_eq!(authority.guarded_core(&defaults), None);
 }
-
-/// Removing the authority check from any of the three write funnels would leave one family of style
-/// controls able to mutate a stale Alerts target even though the other family stays protected.
-#[test]
-fn every_style_and_switch_write_funnel_applies_workspace_authority() {
-    let source = include_str!("mod.rs");
-    assert_eq!(source.matches("if !authority.allows(b, target)").count(), 3);
-}

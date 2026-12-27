@@ -168,21 +168,14 @@ pub(in crate::chartdx) struct BasisStats {
     pub open_orders: u32,
     /// Open position in the base coin, negative while short.
     pub pos_size: f64,
+    /// Signed quantity of just the legs included in the entry cost.
+    pub priced_qty: f64,
     /// Quote money the open positions are carrying, at their entry prices.
     pub spent: f64,
-    /// Unrealized result in the market's quote money.
-    pub pnl_quote: f64,
-    /// Current notional of what is open: position size times mark, in the quote currency.
-    ///
-    /// Counted over a WIDER set than [`Self::pnl_quote`], deliberately: a row whose entry price has
-    /// not arrived still has a size and a mark, and withholding it would understate what is at
-    /// risk. This is the rule the chart overlay used before these captions replaced it.
-    pub exposure: f64,
-    /// Whether anything contributed to [`Self::exposure`].
-    pub has_exposure: bool,
-    /// Whether any order contributed a result at all. Distinguishes "flat" from "nothing open",
-    /// which a bare zero cannot.
-    pub has_position: bool,
+    /// Entry cost with short legs subtracted. A flat hedge can still have open PnL.
+    pub signed_spent: f64,
+    /// Gross size, including holders whose entry price has not arrived yet.
+    pub exposure_qty: f64,
     /// Entry fill of the OLDEST order holding a position, Unix ms, or `None` while no holder states
     /// a fill.
     ///
@@ -194,12 +187,9 @@ pub(in crate::chartdx) struct BasisStats {
 }
 
 impl BasisStats {
-    /// Unrealized result as a percentage of what the open positions spent.
-    ///
-    /// `None` when nothing is open, which is NOT the same as zero: a chart with no position must
-    /// print no percentage rather than a confident `0.00%`.
-    pub(super) fn pnl_pct(&self) -> Option<f64> {
-        (self.spent > 0.0).then(|| self.pnl_quote / self.spent * 100.0)
+    /// Sum of (mark - entry) * signed quantity over the orders with an entry.
+    pub(super) fn pnl_quote(&self, mark: f64) -> Option<f64> {
+        (self.spent > 0.0).then_some(self.priced_qty * mark - self.signed_spent)
     }
 }
 

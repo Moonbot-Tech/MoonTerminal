@@ -84,7 +84,6 @@ use moonproto::{
     ReportSyncCheckpoint, ReportSyncComplete, TransportMode,
 };
 
-use self::trace_backfill::TracePacer;
 use super::assets::{
     WalletArrivals, balance_identity, build_assets, build_transfer_assets, cached_market_names,
 };
@@ -512,8 +511,7 @@ pub(super) fn run(
     // local trace store is the one that says what is still unknown, answering through
     // `trace_ask_rx`. Locals of this attempt like `pending_alive`: a reconnect starts the queue
     // empty, and MoonProto fails what was in flight on its own.
-    let mut trace_pacer = TracePacer::default();
-    let mut ui_trace_asks = ui_trace_asks::UiTraceAsks::default();
+    let mut trace_asks = ui_trace_asks::UiTraceAsks::new(tx);
     let trace_sink = crate::db::order_traces::sink();
     let (trace_ask_sink, trace_ask_rx) = AskSink::new(wake_tx.clone());
     // Field indices of `ReportUID` and `CloseDate`, resolved once per schema revision as the
@@ -554,6 +552,7 @@ pub(super) fn run(
     let log_delivery_off = !server.feed.log_delivery && station.is_none();
     let mut log_delivery_ignored = false;
     let mut ping_clock = ping_clock::PingClock::new(Instant::now());
+    let mut alerts_after_ping = false;
     // The offset in force, read once per connection: one indexed row from the replica the writer
     // keeps. Without a report sink nothing is stored for this core and nothing would be adopted
     // into the axis anyway (the adoption below is gated on the same sink). A read that fails
@@ -618,7 +617,6 @@ pub(super) fn run(
         let mut problems_relist = false;
         let mut core_config_events = Vec::new();
         // Trace asks from windows: queued ahead of the backfill and sent below at the pacer's rate.
-        let mut trace_asks = Vec::new();
         let command_drain = drain_commands(
             cmd_rx,
             tx,
@@ -650,18 +648,14 @@ pub(super) fn run(
         if command_drain == CommandDrain::Disconnected {
             return Ok(());
         }
-        for uid in trace_asks {
-            ui_trace_asks.ask(uid);
-            trace_pacer.push_front(uid);
-        }
         while let Ok(uids) = trace_ask_rx.try_recv() {
-            trace_pacer.push_back(uids);
+            trace_asks.pacer.push_back(uids);
         }
         // A request that never left this process is reported through the same message the core's
         // own answer takes, so a window waiting on it sees a failure rather than silence — and it
         // frees its slot like an answered one.
         let trace_now = Instant::now();
-        while let Some(report_uid) = trace_pacer.take_due(trace_now) {
+        while let Some(report_uid) = trace_asks.pacer.take_due(trace_now) {
             let Err(error) = client.reports().request_traces(report_uid) else {
                 continue;
             };
@@ -669,17 +663,10 @@ pub(super) fn run(
                 "core {} request_traces({report_uid}) failed: {error}",
                 crate::feed::core_label(server.id)
             );
-            trace_pacer.answered(report_uid, false);
-            if ui_trace_asks.deliver(report_uid)
-                && tx
-                    .send(FeedMsg::ReportTraces {
-                        report_uid,
-                        outcome: crate::feed::ReportTracesOutcome::Failed(error.to_string()),
-                    })
-                    .is_err()
-            {
-                return Ok(());
-            }
+            trace_asks.answered(
+                report_uid,
+                crate::feed::ReportTracesOutcome::Failed(error.to_string()),
+            );
         }
         // The edit events the drain produced are NOT sent here: they go out below, after this
         // iteration's configuration snapshot, together with the ones the drive there produces —
@@ -853,6 +840,7 @@ pub(super) fn run(
         // feed, but its packets prove nothing.
         let mut mixed_init_pass = false;
         let mut requalifying = false;
+        let mut request_alerts = false;
         for ev in lifecycle_events.drain(..) {
             if matches!(
                 &ev,
@@ -1304,16 +1292,24 @@ pub(super) fn run(
                     );
                 }
                 account_reconciliation.mark_balance_attempt(Instant::now());
-                // Chart alerts are authoritative on the core. Request a full snapshot after
-                // initialization/reconnect so the local set cannot lag behind the server.
-                if server.feed.alerts {
-                    if let Err(error) = client.chart_alerts().request_snapshot() {
-                        log::warn!(
-                            "core {} request chart alerts snapshot failed: {error}",
-                            crate::feed::core_label(server.id)
-                        );
-                    }
-                }
+                // A reconnect starts a new series even when there are no live alerts.
+                let _ = tx.send(FeedMsg::ChartAlerts(vec![
+                    crate::feed::ChartAlertUpdate::Reset,
+                ]));
+                request_alerts = server.feed.alerts;
+            }
+        }
+        // Prices alone need no clock. Ask again only if a timed object arrived before
+        // the first Ping, without retaining a second set of objects.
+        if is_ready
+            && (request_alerts || alerts_after_ping && client.server_utc_offset_minutes().is_some())
+        {
+            alerts_after_ping = false;
+            if let Err(error) = client.chart_alerts().request_snapshot() {
+                log::warn!(
+                    "core {} request chart alerts snapshot failed: {error}",
+                    crate::feed::core_label(server.id)
+                );
             }
         }
         if requalifying {
@@ -1782,11 +1778,17 @@ pub(super) fn run(
                                 obj.blob.len(),
                                 hex_dump(&obj.blob)
                             );
+                            let offset = client.server_utc_offset_minutes().map(|minutes| -minutes);
+                            let mut blob = obj.blob.clone();
+                            if !crate::alert_blob::shift_points(&mut blob, offset) {
+                                alerts_after_ping |= offset.is_none();
+                                continue;
+                            }
                             chart_alerts.push(crate::feed::ChartAlertUpdate::Upserted(
                                 crate::feed::ChartAlertRow {
                                     market: obj.market_name.clone(),
                                     obj_uid: obj.obj_uid,
-                                    blob: obj.blob.clone(),
+                                    blob,
                                 },
                             ));
                         }
@@ -2765,25 +2767,15 @@ pub(super) fn run(
                 dex_switch::forward_rejection(&l.msg, tx);
             }
         }
-        // Alert fires (`DETECT_KIND_ALERT`) arrive as Event::Detect. Also enter this path when
-        // feed.alerts is enabled so alerts work without the general detect stream.
-        let want_detects = server.feed.detects || server.feed.alerts;
-        // A detect may be one its strategy reports to Telegram whatever this feed's flags say —
-        // on a station, where `detects` is off, too.
-        let has_detect = events.iter().any(|ev| matches!(ev, Event::Detect(_)));
-        if want_detects
-            || has_detect
-            || (server.feed.reports && reports.is_some())
-            || exit_fills.is_some()
-            || want_log
-        {
+        // Requested traces and order-line replies are independent of the feed subscriptions.
+        if !events.is_empty() {
+            // A strategy may notify Telegram even when the detects panel is disabled.
+            let has_detect = events.iter().any(|ev| matches!(ev, Event::Detect(_)));
             let mut detects: Vec<DetectRow> = Vec::new();
             let mut logs: Vec<CoreLogLine> = Vec::new();
             let mut tg_events: Vec<CoreTgEvent> = Vec::new();
             // Snapshot for fields of the strategy that produced the detect (SoundAlert/KeepAlert/sound).
-            let detect_snap = (want_detects || has_detect)
-                .then(|| client.snapshot())
-                .flatten();
+            let detect_snap = has_detect.then(|| client.snapshot()).flatten();
             // Strategy schema for fallback to default_value: the server omits fields equal to the
             // schema default, including sound/SoundAlert.
             let detect_schema = detect_snap
@@ -2878,7 +2870,6 @@ pub(super) fn run(
                             ticket.report_uid,
                             traces.len()
                         );
-                        trace_pacer.answered(ticket.report_uid, true);
                         let lines: Arc<[crate::feed::ArchivedOrderTrace]> = Arc::from(
                             crate::feed::report_traces::archived_traces_from_proto(traces),
                         );
@@ -2891,12 +2882,10 @@ pub(super) fn run(
                                 lines: lines.clone(),
                             });
                         }
-                        if ui_trace_asks.deliver(ticket.report_uid) {
-                            let _ = tx.send(FeedMsg::ReportTraces {
-                                report_uid: ticket.report_uid,
-                                outcome: crate::feed::ReportTracesOutcome::Ready(lines),
-                            });
-                        }
+                        trace_asks.answered(
+                            ticket.report_uid,
+                            crate::feed::ReportTracesOutcome::Ready(lines),
+                        );
                     }
                     // The order lines the core's chart still keeps on one market, asked for by a
                     // chart that opened it. Only answers to a one-market request are this
@@ -2938,13 +2927,10 @@ pub(super) fn run(
                             crate::feed::core_label(server.id),
                             ticket.report_uid
                         );
-                        trace_pacer.answered(ticket.report_uid, false);
-                        if ui_trace_asks.deliver(ticket.report_uid) {
-                            let _ = tx.send(FeedMsg::ReportTraces {
-                                report_uid: ticket.report_uid,
-                                outcome: crate::feed::ReportTracesOutcome::Failed(error.clone()),
-                            });
-                        }
+                        trace_asks.answered(
+                            ticket.report_uid,
+                            crate::feed::ReportTracesOutcome::Failed(error.clone()),
+                        );
                     }
                     // Typed report-database replica: send schema, rows, catch-up state, and
                     // reconciliation results to the SQLite writer, the sole write-connection owner.
@@ -3803,7 +3789,7 @@ pub(super) fn run(
         let startup_settled = startup_poll_settled(is_ready, startup_sent);
         let startup_wait =
             (!startup_settled).then(|| STARTUP_POLL.saturating_sub(last_startup.elapsed()));
-        let trace_wait = trace_pacer.next_due(wait_now);
+        let trace_wait = trace_asks.pacer.next_due(wait_now);
         let wake_wait = [
             order_wait,
             order_lines_wait,

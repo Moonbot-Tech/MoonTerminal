@@ -12,6 +12,7 @@ fn armed(core: CoreId, kind: FigureKind) -> AlertLine {
     let mut figure = Figure::new(kind, DrawStyle::default(), 0.0);
     figure.id = 7;
     figure.alert = true;
+    figure.alert_state = moon_core::figures::AlertState::Confirmed;
     AlertLine { core, figure }
 }
 

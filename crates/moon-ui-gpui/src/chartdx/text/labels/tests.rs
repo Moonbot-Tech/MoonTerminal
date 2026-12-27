@@ -812,12 +812,9 @@ fn a_long_in_profit_reports_the_gain_across_every_basis() {
     let (basis, _) = collect_open_stats(&[order(100.0, 110.0)], "BTCUSDT");
     let all = basis[basis_index(PnlBasis::All)];
     assert_eq!(all.open_orders, 1);
-    assert!(
-        (all.pnl_quote - 10.0).abs() < 1e-9,
-        "10 quote on a 1-unit move"
-    );
+    assert_eq!(all.pnl_quote(110.0), Some(10.0));
     assert!((all.spent - 100.0).abs() < 1e-9);
-    assert!(all.has_position);
+    assert_eq!(all.pnl_quote(120.0), Some(20.0));
     assert_eq!(
         basis[basis_index(PnlBasis::Emulator)].open_orders,
         0,
@@ -832,7 +829,7 @@ fn a_short_earns_when_the_price_falls() {
     row.is_short = true;
     let (basis, _) = collect_open_stats(&[row], "BTCUSDT");
     let all = basis[basis_index(PnlBasis::All)];
-    assert!(all.pnl_quote > 0.0, "a short profits from a decline");
+    assert_eq!(all.pnl_quote(90.0), Some(10.0));
     assert!(all.pos_size < 0.0, "a short position is signed negative");
 }
 
@@ -846,11 +843,14 @@ fn the_basis_separates_live_orders_from_emulated_ones() {
     assert_eq!(basis[basis_index(PnlBasis::All)].open_orders, 2);
     assert_eq!(basis[basis_index(PnlBasis::Real)].open_orders, 1);
     assert_eq!(basis[basis_index(PnlBasis::Emulator)].open_orders, 1);
-    assert!(
-        (basis[basis_index(PnlBasis::Real)].pnl_quote - 10.0).abs() < 1e-9,
-        "the real basis must not carry the emulated order's result"
+    assert_eq!(
+        basis[basis_index(PnlBasis::Real)].pnl_quote(110.0),
+        Some(10.0)
     );
-    assert!((basis[basis_index(PnlBasis::Emulator)].pnl_quote - 20.0).abs() < 1e-9);
+    assert_eq!(
+        basis[basis_index(PnlBasis::Emulator)].pnl_quote(120.0),
+        Some(20.0)
+    );
 }
 
 /// A working entry is an open ORDER but holds no position: counting it as one would print a
@@ -863,7 +863,7 @@ fn a_working_entry_counts_as_an_order_but_not_as_a_position() {
     let (basis, _) = collect_open_stats(&[row], "BTCUSDT");
     let all = basis[basis_index(PnlBasis::All)];
     assert_eq!(all.open_orders, 1);
-    assert!(!all.has_position);
+    assert_eq!(all.pnl_quote(110.0), None);
     assert_eq!(all.spent, 0.0);
 }
 
@@ -1068,17 +1068,42 @@ fn no_position_prints_no_pnl() {
     assert!(one_field(ChartLabelField::OpenOrders, inputs_with(&[])).is_none());
 }
 
+#[test]
+fn a_hedge_keeps_profit_while_unpriced_entries_add_size_and_exposure() {
+    let _locale = crate::test_locale::force("en");
+    let mut short = order(110.0, 90.0);
+    short.is_short = true;
+    let mut inputs = inputs_with(&[order(100.0, 120.0), short, order(0.0, 90.0)]);
+    let all = inputs.basis[basis_index(PnlBasis::All)];
+    assert_eq!(
+        (all.pos_size, all.spent, all.exposure_qty),
+        (1.0, 210.0, 3.0)
+    );
+    assert!(one_field(ChartLabelField::PosSize, inputs.clone()).is_some());
+    assert_eq!(all.pnl_quote(120.0), Some(10.0));
+    assert!(one_field(ChartLabelField::OpenPnlMoney, inputs.clone()).is_none());
+    inputs.last_price = Some(120.0);
+    assert_eq!(
+        one_field(ChartLabelField::OpenPnlPct, inputs.clone()).as_deref(),
+        Some("Open: +4.76%")
+    );
+    assert!(
+        one_field(ChartLabelField::Exposure, inputs)
+            .unwrap()
+            .contains("360")
+    );
+}
+
 /// Averaging order percentages without their spent amounts would misstate the position's return.
 #[test]
 fn the_pnl_percentage_is_weighted_by_what_each_order_spent() {
     let _locale = crate::test_locale::force("en");
-    // 1 unit at 100 gaining 10, plus 1 unit at 300 gaining 30: 40 on 400 spent is exactly 10%.
+    // At 220: a gain of 120 and a loss of 80 on 400 spent is exactly 10%.
     let mut second = order(300.0, 330.0);
     second.uid = 2;
-    let text = one_field(
-        ChartLabelField::OpenPnlPct,
-        inputs_with(&[order(100.0, 110.0), second]),
-    );
+    let mut inputs = inputs_with(&[order(100.0, 110.0), second]);
+    inputs.last_price = Some(220.0);
+    let text = one_field(ChartLabelField::OpenPnlPct, inputs);
     assert_eq!(
         text.as_deref(),
         Some("Open: +10.00%"),
@@ -1090,11 +1115,12 @@ fn the_pnl_percentage_is_weighted_by_what_each_order_spent() {
 #[test]
 fn two_captions_can_read_different_bases() {
     let _locale = crate::test_locale::force("en");
-    let live = order(100.0, 110.0);
-    let mut emu = order(100.0, 130.0);
+    let live = order(130.0, 110.0);
+    let mut emu = order(110.0, 130.0);
     emu.emulator = true;
     emu.uid = 2;
-    let inputs = inputs_with(&[live, emu]);
+    let mut inputs = inputs_with(&[live, emu]);
+    inputs.last_price = Some(143.0);
     let mut cfg = cfg_of(&[ChartLabelField::OpenPnlPct, ChartLabelField::OpenPnlPct]);
     cfg.rows[0].parts[0].pnl_basis = PnlBasis::Real;
     cfg.rows[0].parts[1].pnl_basis = PnlBasis::Emulator;

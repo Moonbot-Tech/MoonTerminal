@@ -195,23 +195,20 @@ impl Shell {
             // window. Coalesce the bridge through the stored handle after this observer returns.
             this.defer_workspace_window_sync(cx);
             let now = Instant::now();
-            // User-triggered Follow/Live and scale changes, plus any order-size revision, bypass
+            // User-triggered Follow/Live changes, plus any order-size revision, bypass
             // the 250ms throttle. Autonomous book/CPU/FPS updates remain throttled to 4 Hz.
-            let (follow, price_scale, order_size_rev) = {
+            let (follow, order_size_rev) = {
                 let b = backend.read(cx);
-                (b.follow, b.price_scale, b.order_size_rev)
+                (b.follow, b.order_size_rev)
             };
             let follow_changed = follow != this.last_follow;
-            let scale_changed = price_scale != this.last_price_scale;
             let size_changed = order_size_rev != this.last_order_size_rev;
             if size_changed {
                 this.picker.invalidate();
             }
             this.last_follow = follow;
-            this.last_price_scale = price_scale;
             this.last_order_size_rev = order_size_rev;
             let due = follow_changed
-                || scale_changed
                 || size_changed
                 || this
                     .last_notify
@@ -613,7 +610,6 @@ impl Shell {
             fps: 0.0,
             last_notify: None,
             last_follow: true,
-            last_price_scale: None,
             last_order_size_rev: 0,
             dock_control_tooltips_locale,
             window_handle,

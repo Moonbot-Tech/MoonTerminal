@@ -372,14 +372,17 @@ impl MarketDataSource {
             } else if read.combo_reset {
                 read.path_update = super::PriceLineUpdate::Replace;
             }
-            if let Some(t) = out.ticks.last() {
-                cursor.last_price = Some(t.price);
-            } else if cursor.last_price.is_none() {
+            // A full read ends at the viewport, and a bounded delta may still be catching up.
+            // Neither last visible tick is necessarily the current mark.
+            if read.combo_reset
+                || !read.caught_up
+                || (out.ticks.is_empty() && cursor.last_price.is_none())
+            {
                 cursor.trade_rows.clear();
                 reader.copy_last(1, &mut cursor.trade_rows);
-                if let Some(row) = cursor.trade_rows.last() {
-                    cursor.last_price = Some(row.price);
-                }
+                cursor.last_price = cursor.trade_rows.last().map(|row| row.price);
+            } else if let Some(t) = out.ticks.last() {
+                cursor.last_price = Some(t.price);
             }
             if let Some((price_from, price_to)) = price_window {
                 let from = moon_time_from_rel_ms(epoch_ms, price_from.max(trades_from_rel));

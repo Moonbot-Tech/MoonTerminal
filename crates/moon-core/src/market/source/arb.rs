@@ -86,7 +86,7 @@ const SEARCH_LIMIT: usize = 32;
 pub(super) struct ArbRaw {
     pub venue: ArbVenue,
     pub dex_name: String,
-    /// The venue's price, exactly as it arrived.
+    /// Venue price in USD, shared by all panes of the coin.
     pub price: f64,
     /// The DONOR's own market price at the same instant, or `0.0` when its market had no price yet.
     ///
@@ -111,6 +111,26 @@ pub(super) struct ArbRaw {
 }
 
 impl ArbRaw {
+    /// Only the exact donor market has a matching own price stamped at arrival.
+    /// Both that price and a different pane's live price are already in chart units.
+    fn into_quote(self, rate: f64, own_price: Option<f64>, same_market: bool) -> Option<ArbQuote> {
+        let my_price = if same_market {
+            positive(self.my_price).or(own_price)
+        } else {
+            own_price
+        }?;
+        let price = self.price / rate;
+        Some(ArbQuote {
+            venue: self.venue,
+            dex_name: self.dex_name,
+            price,
+            my_price,
+            spread_pct: (price - my_price) / my_price * 100.0,
+            deposit_blocked: self.deposit_blocked,
+            withdraw_blocked: self.withdraw_blocked,
+        })
+    }
+
     /// The key two quotes are the same row under.
     ///
     /// The same rule the chart's click and its dimming already use: an ordinary exchange is its
@@ -141,7 +161,7 @@ struct MarketPick {
 #[derive(Default)]
 pub(super) struct ArbBook {
     coins: HashMap<String, CoinEntry>,
-    markets: HashMap<(String, String, CoreId), MarketPick>,
+    markets: HashMap<(String, CoreId), MarketPick>,
     /// Cores with arbitrage configured, ascending, and when the roster was built.
     donors: Option<(i64, Vec<CoreId>)>,
     /// Bumped whenever a core is forgotten.
@@ -175,7 +195,7 @@ impl ArbBook {
     /// market picks are answers about a universe that is gone.
     pub(super) fn forget_core(&mut self, core: CoreId) {
         self.coins.clear();
-        self.markets.retain(|(_, _, donor), _| *donor != core);
+        self.markets.retain(|(_, donor), _| *donor != core);
         self.donors = None;
         self.generation = self.generation.wrapping_add(1);
     }
@@ -190,32 +210,6 @@ fn last_or_ask(handle: &moonproto::state::MarketHandle) -> Option<f64> {
     handle.with(|m| positive(m.price.p_last).or_else(|| positive(m.price.ask)))
 }
 
-/// Whether two markets' quote currencies price a coin the same way.
-///
-/// Identical currencies obviously do; so do two USD stablecoins, whose rates differ by a fraction
-/// of the spreads this column exists to show — and a COIN-M chart quoted in `USD` has to be able to
-/// borrow from a USDT donor, which is the case that makes this more than an equality test.
-///
-/// Everything else is refused rather than converted: a `BTC`-quoted market's price is a different
-/// number about a different thing, and no rate is at hand here to make it one.
-///
-/// An unknown quote on either side is treated as comparable. The catalog leaves it empty for a
-/// market it does not hold, and refusing those would empty the column for a coin the terminal is
-/// showing.
-///
-/// Args:
-///     chart: Quote currency of the charted market, uppercase.
-///     donor: Quote currency of the candidate market on the donor, uppercase.
-///
-/// Returns:
-///     `true` when a price from the donor's market can be compared with the chart's.
-fn quotes_comparable(chart: &str, donor: &str) -> bool {
-    if chart.is_empty() || donor.is_empty() || chart.eq_ignore_ascii_case(donor) {
-        return true;
-    }
-    crate::symbol::is_usd_stable(chart) && crate::symbol::is_usd_stable(donor)
-}
-
 impl MarketDataSource {
     /// Every arbitrage price known for the coin on `market`, restated against that market's price.
     ///
@@ -223,6 +217,13 @@ impl MarketDataSource {
     /// whole body.
     pub(super) fn arb_quotes(&self, core: CoreId, market: &str) -> Option<Vec<ArbQuote>> {
         let label = self.market_label(core, market);
+        // The catalog knows the quote even for an indexed market. Bare
+        // perpetuals without a quote in either the catalog or name use USD.
+        let rate = if label.quote.is_empty() {
+            1.0
+        } else {
+            self.currency_usd_rate(core, &label.quote)?
+        };
         // The CORE's own identity for the coin, not its spelling: a Bybit chart on `1kBONK` and a
         // Binance donor holding `1000BONK` are the same book entry, and only the catalog can say
         // so — see `MarketLabel::canonic`.
@@ -232,7 +233,7 @@ impl MarketDataSource {
         // the one answer available, and it is the answer this used to give.
         let rows = match coin_key.is_empty() {
             true => self.scan_donor(core, market),
-            false => self.arb_rows(&coin_key, &label, core, market),
+            false => self.arb_rows(&coin_key, core, market),
         };
         // The chart's own price, which every borrowed row states its spread against.
         let own_price = self.arb_own_price(core, market);
@@ -249,27 +250,10 @@ impl MarketDataSource {
             {
                 continue;
             }
-            // The donor's own pair of prices where it exists — both stamped at one instant, which
-            // is what makes a percentage a spread rather than a subtraction of two moments. Only
-            // for the SAME market: one core can hold `ENAUSDT` and `ENAUSDC`, and the quote a pane
-            // borrows from the other one carries the other one's price. A cross-quote pane must
-            // use its routed price even when its own core supplied an arbitrage row.
-            let base = match row.donor == core && row.market == market && own_quote_group {
-                true => positive(row.my_price).or(own_price),
-                false => own_price,
-            };
-            let Some(my_price) = base else {
-                continue;
-            };
-            out.push(ArbQuote {
-                venue: row.venue,
-                dex_name: row.dex_name,
-                price: row.price,
-                my_price,
-                spread_pct: (row.price - my_price) / my_price * 100.0,
-                deposit_blocked: row.deposit_blocked,
-                withdraw_blocked: row.withdraw_blocked,
-            });
+            let same_market = row.donor == core && row.market == market && own_quote_group;
+            if let Some(quote) = row.into_quote(rate, own_price, same_market) {
+                out.push(quote);
+            }
         }
         Some(out)
     }
@@ -332,17 +316,9 @@ impl MarketDataSource {
     ///
     /// Args:
     ///     coin_key: The coin's cross-exchange identity, the book's key.
-    ///     label: How the CHARTED market is named, for the coin to search donors by and the quote
-    ///         currency their markets have to agree with.
     ///     core: The pane's core, read directly when no core has arbitrage configured.
     ///     market: The pane's market, for that same fallback.
-    fn arb_rows(
-        &self,
-        coin_key: &str,
-        label: &super::MarketLabel,
-        core: CoreId,
-        market: &str,
-    ) -> Vec<ArbRaw> {
+    fn arb_rows(&self, coin_key: &str, core: CoreId, market: &str) -> Vec<ArbRaw> {
         let now = now_unix_ms_i64();
         let book = self.arb_book();
         let generation = {
@@ -364,7 +340,7 @@ impl MarketDataSource {
         }
         let mut rows = Vec::new();
         for donor in donors {
-            let Some(donor_market) = self.arb_donor_market(coin_key, label, donor, now) else {
+            let Some(donor_market) = self.arb_donor_market(coin_key, donor, now) else {
                 continue;
             };
             rows.extend(self.scan_donor(donor, &donor_market));
@@ -430,31 +406,10 @@ impl MarketDataSource {
     /// index or a contract tail resolves here the way it does everywhere else rather than by a
     /// reading of the market's name.
     ///
-    /// Two things it will not do. It searches by the coin WITHOUT its contract tail — a COIN-M
-    /// chart's `BTC_RP` matches nothing on a USD-M donor, and the miss would be cached for half a
-    /// minute — and it accepts only a market whose QUOTE currency is comparable with the chart's.
-    /// Without that a spot donor's `ENABTC` would be divided by a USDT price and print −99.99 % on
-    /// every venue, which reads as a market-wide collapse rather than as a mismatched pair.
-    ///
-    /// Which of several matching markets it takes is [`super::pick_market_for_identity`]'s rule:
-    /// the perpetual over an expiry, the chart's own quote currency first. A donor read from a
-    /// dated contract would state every spread against that contract's basis.
-    fn arb_donor_market(
-        &self,
-        coin_key: &str,
-        label: &super::MarketLabel,
-        donor: CoreId,
-        now: i64,
-    ) -> Option<String> {
-        // Keyed by the QUOTE as well as the coin: the answer depends on it twice — a candidate
-        // whose currency is not comparable is refused outright, and the pick prefers the chart's
-        // own. Without it a USDC chart's answer would be served to a USDT one, and a `None` cached
-        // by either would blank the other's column for half a minute.
-        let cache_key = (
-            coin_key.to_string(),
-            label.quote.to_ascii_uppercase(),
-            donor,
-        );
+    /// Slots belong to the market in the donor's account currency. The
+    /// chart's quote affects only conversion after the shared book read.
+    fn arb_donor_market(&self, coin_key: &str, donor: CoreId, now: i64) -> Option<String> {
+        let cache_key = (coin_key.to_string(), donor);
         let book = self.arb_book();
         if let Some(pick) = book
             .lock()
@@ -471,13 +426,10 @@ impl MarketDataSource {
         // — and `1kBONK` appears in none of a Binance market's, so searching the chart's token
         // found nothing and cached the miss. The identity is `canonic`, which every core's catalog
         // does carry and which its search ranks among those fields.
-        let labelled: Vec<(String, super::MarketLabel)> = self
-            .labelled_search(donor, coin_key, SEARCH_LIMIT)
-            .into_iter()
-            .filter(|(_, found)| quotes_comparable(&label.quote, &found.quote))
-            .collect();
+        let labelled = self.labelled_search(donor, coin_key, SEARCH_LIMIT);
+        let quote = self.traded_quote(donor).unwrap_or_default();
         let market =
-            super::pick_market_for_identity(&labelled, coin_key, &label.quote).map(str::to_string);
+            super::pick_market_for_identity(&labelled, coin_key, &quote).map(str::to_string);
         book.lock().expect("arb book poisoned").markets.insert(
             cache_key,
             MarketPick {

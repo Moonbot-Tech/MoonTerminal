@@ -208,7 +208,6 @@ impl ChartTabs {
             }
         }
         self.sync_seen_for_active(cx);
-        self.persist_scales(cx);
     }
 
     /// A generic preset may reopen a local Add stack without fabricating a detect or market.

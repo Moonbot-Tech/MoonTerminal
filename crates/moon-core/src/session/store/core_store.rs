@@ -12,6 +12,7 @@ impl Default for CoreData {
 #[derive(Default)]
 pub struct CoreStore {
     cores: HashMap<CoreId, CoreData>,
+    absent: std::sync::OnceLock<Box<CoreData>>,
     time_offset_epoch: Arc<AtomicU64>,
     /// Each core's detect counter, kept past [`Self::remove`] on purpose: a core removed and
     /// restored under the same id continues numbering after what the UI cursors already hold; see
@@ -51,6 +52,13 @@ impl CoreStore {
         self.cores.get(&id)
     }
 
+    /// Read-only chart inputs when a removed core has no live data. This
+    /// placeholder never joins the fleet or authorizes a command.
+    pub fn core_or_absent(&self, id: CoreId) -> &CoreData {
+        self.core(id)
+            .unwrap_or_else(|| self.absent.get_or_init(Box::default))
+    }
+
     pub fn core_mut(&mut self, id: CoreId) -> Option<&mut CoreData> {
         self.cores.get_mut(&id)
     }
@@ -63,15 +71,5 @@ impl CoreStore {
     /// Iterate over core ids and data for chart-alert reconciliation and similar consumers.
     pub fn cores(&self) -> impl Iterator<Item = (CoreId, &CoreData)> + '_ {
         self.cores.iter().map(|(id, d)| (*id, d))
-    }
-
-    /// Return the combined chart-alert revision across all cores.
-    ///
-    /// This cheaply detects whether any server-owned alert set changed and gates remote-figure
-    /// reconciliation.
-    pub fn chart_alerts_activity(&self) -> u64 {
-        self.cores
-            .values()
-            .fold(0u64, |a, c| a.wrapping_add(c.chart_alerts_rev))
     }
 }

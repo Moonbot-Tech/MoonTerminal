@@ -226,10 +226,8 @@ pub(in crate::chartdx) struct RenderState {
     pub(in crate::chartdx) base_cache: base::BaseCache,
 }
 
-const READOUT_FALLBACK_FONT_W: f32 = 8.5;
 const READOUT_PAD_X: f32 = 5.0;
 const READOUT_PAD_Y: f32 = 2.5;
-const READOUT_INSET: f32 = 2.0;
 
 fn bounds_clip(bounds: [f32; 4], res: [f32; 2]) -> [f32; 4] {
     // IMPORTANT: `clamp(min, max)` panics when min exceeds max. With degenerate panel bounds such as
@@ -245,10 +243,6 @@ fn bounds_clip(bounds: [f32; 4], res: [f32; 2]) -> [f32; 4] {
         .ceil()
         .clamp(t + 1.0, res[1].max(t + 1.0));
     [l, t, r, b]
-}
-
-fn readout_text_width(label: &str, measured: f32) -> f32 {
-    measured.max(label.chars().count() as f32 * READOUT_FALLBACK_FONT_W)
 }
 
 /// Padded readout bounds for the GPU at device scale, or for text exclusion at unit scale.
@@ -269,14 +263,6 @@ pub(in crate::chartdx) fn readout_rect_dst(
         (text_w + READOUT_PAD_X * 2.0) * scale,
         (line_h + READOUT_PAD_Y * 2.0) * scale,
     ]
-}
-
-fn clamp_anchor(value: f32, min: f32, max: f32) -> f32 {
-    if min <= max {
-        value.clamp(min, max)
-    } else {
-        (min + max) * 0.5
-    }
 }
 
 /// How long a newly arrived chart pulses before its border ends or, with the hold, settles.
@@ -457,7 +443,6 @@ impl RenderState {
             self.readout_order_bg = order_bg;
             self.readout_border = border;
             self.readout_border_px = border_px;
-            self.sync_readout_params();
             self.needs_present = true;
         }
     }
@@ -618,14 +603,12 @@ impl RenderState {
         if self.arrival_pulse == at {
             let visible = restyled && at.is_some();
             if visible {
-                self.sync_readout_params();
                 self.needs_present = true;
             }
             return visible;
         }
         self.arrival_pulse = at;
         self.last_arrival_present_at = None;
-        self.sync_readout_params();
         // Arming already schedules an overlay-only present through `arrival_present_due`.
         // Only clearing needs a generic present; preserve any independent dirty reason on arm.
         if at.is_none() {
@@ -748,7 +731,6 @@ impl RenderState {
                 self.needs_present = true;
             }
         }
-        self.sync_readout_params();
     }
 
     /// Rebuilds the GPU readout rectangles from geometry published by text preparation.
@@ -761,8 +743,6 @@ impl RenderState {
         let border = self.readout_border;
         let border_px = self.readout_border_px;
         let m = [border_px, 1.0, 1.0, 0.0];
-        let cursor = self.cursor;
-        let slot_origin = self.slot_origin;
         // Sample once for every pane: three pulses, then a steady stroke when the hold is on.
         let arrival_alpha =
             arrival_alpha(self.arrival_pulse.map(|at| at.elapsed()), self.arrival_hold);
@@ -817,25 +797,7 @@ impl RenderState {
                 });
             }
 
-            let pane_left = pr.pane_bounds[0] / sf;
-            let pane_right = (pr.pane_bounds[0] + pr.pane_bounds[2]) / sf;
-            let pane_bottom = (pr.pane_bounds[1] + pr.pane_bounds[3]) / sf;
-            let plot_left = pr.view.bounds[0] / sf;
-            let plot_top = pr.view.bounds[1] / sf;
-            let plot_w = pr.view.bounds[2] / sf;
-            let plot_h = pr.view.bounds[3] / sf;
-            let plot_right = plot_left + plot_w;
-            // Price-axis side: Hide omits the cursor-price plate because no axis or gutter exists;
-            // Right places it at the panel's right edge beyond the order book. Keep this synchronized
-            // with `text/prepare.rs::prepare_text`.
-            use crate::persistence::chart_persist::PriceAxisPos;
-            let axis_hidden = matches!(pr.price_axis_pos, PriceAxisPos::Hide);
-            let axis_on_right = matches!(pr.price_axis_pos, PriceAxisPos::Right);
-
-            // The rectangle is NOT recomputed here: `text/prepare.rs::prepare_text` owns the
-            // caption's geometry and publishes the finished plate, so the plate can no longer drift
-            // away from the text. Pushed BEFORE the `plot_w<60` gate so order-book-only broom
-            // followers keep a plate under their label while the chart is collapsed.
+            // Collapsed comparison panes still need the plates for their labels.
             for (dst, opaque) in pr.caption_plates.into_iter().zip(pr.opaque_plates) {
                 if dst[3] > 0.0 {
                     let mut fill = self.readout_soft_bg;
@@ -887,13 +849,7 @@ impl RenderState {
                 });
             }
 
-            // Backing plates for order and cursor labels laid out by `prepare_text`. Order labels use
-            // a light alpha-0.2 plate like the market corner label; priority foreground cursor labels
-            // use a dense alpha-0.96 plate. Build them BEFORE the cursor gate because order labels are
-            // visible without a cursor, and BEFORE the collapsed-chart gate because a broom follower's
-            // comparison ghost places volume and percentage here and needs a backing plate.
-            let placed = std::mem::take(&mut pr.label_placed);
-            for pl in &placed {
+            for pl in &pr.label_placed {
                 let dst = readout_rect_dst(pl.x, pl.y, pl.w, pl.h, pl.ax, pl.ay, sf);
                 // `solid` selects a dense cursor plate; otherwise use a semitransparent order plate
                 // that lets a lower-priority label slide beneath a higher one during overlap.
@@ -904,60 +860,6 @@ impl RenderState {
                     border,
                     m,
                 });
-            }
-            pr.label_placed = placed;
-
-            // Remaining cursor plates and axes apply only to a normal, non-collapsed chart.
-            if plot_w < 60.0 || plot_h < 60.0 || pr.view.price_to_px <= 0.0 {
-                continue;
-            }
-
-            let plot_bottom = plot_top + plot_h;
-
-            let Some(cursor) = cursor.filter(|c| c.pane == idx) else {
-                continue;
-            };
-            let cx_log = (slot_origin[0] + cursor.local[0]) / sf;
-            let cy_log = (slot_origin[1] + cursor.local[1]) / sf;
-
-            let time_to_px = (pr.view.time_to_px / sf).max(moon_chart::view::MIN_PX_PER_MS);
-            if cx_log >= plot_left && cx_log <= plot_right {
-                let left_unix = pr.epoch_ms + pr.view.view_time0 as f64;
-                let unix = left_unix + (cx_log - plot_left) as f64 / time_to_px as f64;
-                let now_ms = moon_core::util::time::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0.0, |d| d.as_millis() as f64);
-                // A date other than today uses day-month plus time for large time frames or windows.
-                let label =
-                    crate::chartdx::axes::format_cursor_clock(unix, pr.readout_time_millis, now_ms);
-                let text_w = readout_text_width(&label, pr.readout_time_width);
-                let line_h = pr.readout_time_line_h.max(1.0);
-                let half_w = text_w * 0.5;
-                let x = clamp_anchor(
-                    cx_log,
-                    plot_left + half_w + READOUT_PAD_X + READOUT_INSET,
-                    plot_right - half_w - READOUT_PAD_X - READOUT_INSET,
-                );
-                let dst = readout_rect_dst(x, pane_bottom - 1.0, text_w, line_h, 0.5, 1.0, sf);
-                pr.readout_rects.push(ReadoutRect { dst, bg, border, m });
-            }
-
-            if !axis_hidden && cy_log >= plot_top && cy_log <= plot_bottom {
-                let price_to_px = pr.view.price_to_px / sf;
-                let y_min = pr.view.view_price0;
-                let price = y_min + (plot_bottom - cy_log) / price_to_px.max(1e-6);
-                let label = moon_chart::axes::format_price(price, pr.price_tick.tick());
-                let text_w = readout_text_width(&label, pr.readout_price_width);
-                let line_h = pr.readout_price_line_h.max(1.0);
-                let x = super::text::axis_readout_x(
-                    axis_on_right,
-                    pane_left,
-                    pane_right,
-                    plot_left,
-                    text_w,
-                );
-                let dst = readout_rect_dst(x, cy_log, text_w, line_h, 1.0, 0.5, sf);
-                pr.readout_rects.push(ReadoutRect { dst, bg, border, m });
             }
         }
     }
@@ -1010,13 +912,11 @@ impl RenderState {
                 // keep answering `arrival_present_due` with one settling frame per reveal.
                 self.arrival_pulse = None;
                 self.last_arrival_present_at = None;
-                self.sync_readout_params();
                 arrival_present = true;
                 wants_present = true;
             } else if arrival_present_due(at, self.last_arrival_present_at, now) {
                 // Keep the colour armed, but stop requesting frames after the final steady stroke.
                 self.last_arrival_present_at = Some(now);
-                self.sync_readout_params();
                 crate::diag::bump(&crate::diag::CHART_ARRIVAL_PULSE);
                 arrival_present = true;
                 wants_present = true;

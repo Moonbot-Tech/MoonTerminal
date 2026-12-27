@@ -9,6 +9,16 @@ pub use exchange::Exchange;
 pub fn is_usd_stable(currency: &str) -> bool {
     matches!(
         currency.to_ascii_uppercase().as_str(),
-        "USDT" | "USDC" | "BUSD" | "USD" | "FDUSD" | "TUSD" | "DAI" | "USDP"
+        "USDT"
+            | "USDC"
+            | "BUSD"
+            | "USD"
+            | "FDUSD"
+            | "TUSD"
+            | "DAI"
+            | "USDP"
+            | "USDE"
+            | "USDH"
+            | "USDD"
     )
 }

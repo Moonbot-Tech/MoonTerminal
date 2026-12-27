@@ -170,3 +170,26 @@ fn a_failing_market_is_not_asked_for_again() {
     }
     assert_eq!(service.asked()[4..], ["E"]);
 }
+
+#[test]
+fn a_full_host_does_not_hold_up_another_and_dexes_share_one_host() {
+    let service = Fake::default();
+    let mut pool = PoolTopUp::default();
+    pool.want(lacks(&["A", "B", "C", "D"]));
+    for minute in 0..4 {
+        pool.pulse(&service, minute * ATTEMPT_MS);
+    }
+    let mut wanted = lacks(&["E", "DEX1", "DEX2"]);
+    wanted[1].exchange = "13:00000001".into();
+    wanted[2].exchange = "13:00000002".into();
+    pool.want(wanted);
+    pool.pulse(&service, 5 * ATTEMPT_MS);
+    assert_eq!(service.asked(), ["A", "B", "C", "D", "DEX1"]);
+
+    service.settle("A", true, true);
+    service.settle("DEX1", true, true);
+    pool.want(Vec::new());
+    pool.pulse(&service, 6 * ATTEMPT_MS);
+    assert!(pool.take_landed() && !pool.take_landed());
+    assert_eq!(service.asked().len(), 5);
+}

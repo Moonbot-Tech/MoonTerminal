@@ -1,8 +1,8 @@
 //! What one cell shows, read off the UI thread: its bars, its lines, the price a day ago — and the
 //! two ways the grid asks for the history it lacks: a cell for the bars it draws, at once, and
-//! [`PoolTopUp`] for the coins it chooses from, one after another.
+//! [`PoolTopUp`] for the coins it chooses from, one at a time per host.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use moon_chart::auto_figures::scan::{MarketLine, ScanResult};
@@ -10,7 +10,7 @@ use moon_core::config::auto_figures::LEVEL_TAB_LOOKBACK;
 use moon_core::market::kline_cache::{KIND_5M_MS, KlineCache};
 use moon_core::market::kline_fill::{self, FillWindow, Priority};
 use moon_core::market::mini_bars::{
-    MiniBars, Need, is_answered, pause_after, price_at, price_of, request_missing,
+    MiniBars, Need, background_route, is_answered, pause_after, price_at, price_of, request_missing,
 };
 use moon_core::market::{ChartCandle, MarketDataSource};
 use moon_core::session::CoreId;
@@ -154,7 +154,7 @@ pub(super) fn load(job: &Job) -> Option<Loaded> {
 /// [`MAX_OUT`] is what the pool puts into it.
 const ATTEMPT_MS: i64 = 60_000;
 
-/// Requests of the pool that may be out at once, all but the newest waiting for another attempt.
+/// Requests per host that may be out at once, all but the newest waiting for another attempt.
 const MAX_OUT: usize = 4;
 
 /// The history one market lacks for the levels looked for in it.
@@ -195,23 +195,37 @@ struct Sent {
 /// of a hundred would never end.
 #[derive(Default)]
 pub(super) struct PoolTopUp {
+    hosts: HashMap<&'static str, HostQueue>,
+    landed: bool,
+}
+
+#[derive(Default)]
+struct HostQueue {
     /// Best coins first.
     wanted: VecDeque<Lack>,
     out: Vec<Sent>,
     next_ms: i64,
     given_up: HashSet<(u64, u32)>,
-    /// Bars have come since [`Self::take_landed`].
-    landed: bool,
 }
 
 impl PoolTopUp {
-    /// Bring `lacks`, in this order, instead of what is still waiting.
+    /// Replace waiting requests without resetting each host's pace or in-flight work.
     pub(super) fn want(&mut self, lacks: Vec<Lack>) {
-        self.wanted = lacks.into();
-        self.wanted.retain(|lack| {
+        for queue in self.hosts.values_mut() {
+            queue.wanted.clear();
+        }
+        for lack in lacks {
+            let Some(route) = background_route(&lack.exchange) else {
+                continue;
+            };
+            let queue = self.hosts.entry(route.host()).or_default();
             let key = lack.key();
-            !self.given_up.contains(&key) && !self.out.iter().any(|sent| sent.lack.key() == key)
-        });
+            if !queue.given_up.contains(&key)
+                && !queue.out.iter().any(|sent| sent.lack.key() == key)
+            {
+                queue.wanted.push_back(lack);
+            }
+        }
     }
 
     /// Whether any market got bars since the last call.
@@ -221,13 +235,21 @@ impl PoolTopUp {
 
     /// One second passed: see what has come, and send the next request when its time is.
     pub(super) fn pulse(&mut self, service: &dyn Service, now_ms: i64) {
+        for queue in self.hosts.values_mut() {
+            queue.pulse(service, now_ms, &mut self.landed);
+        }
+    }
+}
+
+impl HostQueue {
+    fn pulse(&mut self, service: &dyn Service, now_ms: i64, any_landed: &mut bool) {
         for at in (0..self.out.len()).rev() {
             if service.in_flight(&self.out[at].lack) {
                 continue;
             }
             let Sent { lack, landed, .. } = self.out.swap_remove(at);
             let brought = service.landed(&lack) != landed;
-            self.landed |= brought;
+            *any_landed |= brought;
             if !brought || !service.answered(&lack) {
                 self.given_up.insert(lack.key());
             }

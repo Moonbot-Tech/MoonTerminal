@@ -192,9 +192,6 @@ pub struct ChartInput {
     rmb_start_center: f32,
     /// `ChartView::price_zoom` at the press: the window above was drawn at this multiplier.
     rmb_start_zoom: f32,
-    /// Time and position of the previous left-button press for double-click detection.
-    last_lmb_ms: f64,
-    last_lmb_pos: (f32, f32),
 }
 
 impl ChartInput {
@@ -414,7 +411,7 @@ impl ChartInput {
     /// state to clear outside that zone. A right-button drag zooms price; a short right click does
     /// not toggle anything in this layer because one `ChartEngine` no longer owns tiled mode. The
     /// caller may still use [`rmb_moved`](Self::rmb_moved) to gate a parent stack toggle.
-    /// `allow_dbl_to_main` permits an eligible left double-click to fill `pending_to_main`.
+    /// `open_on_main` reports a double click accepted by this panel for navigation.
     /// The return value reports a view change; the caller handles the pending market separately.
     /// No transition changes a view today — the live pull-back that the left release used to run
     /// now runs on every drag step — but callers keep honouring the result.
@@ -423,7 +420,7 @@ impl ChartInput {
         button: Btn,
         pressed: bool,
         gate_ok: bool,
-        allow_dbl_to_main: bool,
+        open_on_main: bool,
         container: &mut Container,
         ppp: f32,
         fallback_w: f32,
@@ -435,15 +432,7 @@ impl ChartInput {
                     if !gate_ok {
                         return false; // Do not start chart dragging from surrounding UI controls.
                     }
-                    // The plain clock: time between two presses has to pass whatever the chart shows.
-                    let now = moon_chart::paint::now_unix_ms();
-                    let (px, py) = self.last_ptr;
-                    let dbl = now - self.last_lmb_ms < 400.0
-                        && (px - self.last_lmb_pos.0).abs() < 28.0
-                        && (py - self.last_lmb_pos.1).abs() < 28.0;
-                    self.last_lmb_ms = now;
-                    self.last_lmb_pos = (px, py);
-                    if dbl && allow_dbl_to_main {
+                    if open_on_main {
                         self.try_dblclick_to_main(container, ppp);
                     }
                     self.lmb_down = true;

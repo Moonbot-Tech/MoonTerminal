@@ -1936,7 +1936,9 @@ impl ChartDataState {
                     if let Some((book, book_rev)) = data {
                         // Retain live book boundaries for the zone's ask/spread/bid three-color background.
                         pr.book_best = book.best_bid_ask();
-                        let half = pane.view.render_range.max(1e-9) * 0.5;
+                        let min_range =
+                            moon_chart::view::ChartView::min_range(pane.view.render_center);
+                        let half = pane.view.render_range.max(min_range) * 0.5;
                         let (lo, hi) = (
                             pane.view.render_center - half,
                             pane.view.render_center + half,

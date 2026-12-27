@@ -37,14 +37,58 @@ const RETRY_BUTTON_PX: f32 = 72.0;
 const HISTORY_STATUS_MIN_SLOT_W: u32 =
     ((OVERLAY_LEFT_PX + OVERLAY_RIGHT_MARGIN_PX + RETRY_BUTTON_PX) * 2.0) as u32;
 
+impl ChartPanel {
+    /// Prefer the side with room. Above the pointer the bottom edge is the anchor,
+    /// so a card can grow upwards without measuring the number of rows first.
+    pub(super) fn card_at_cursor(
+        &self,
+        cursor: (f32, f32),
+        sf: f32,
+        width: f32,
+        card: impl IntoElement,
+        cx: &App,
+    ) -> AnyElement {
+        use super::line_card::{CARD_EDGE_INSET, CARD_GAP};
+        use crate::design::ui_value;
+
+        let sf = sf.max(0.1);
+        let slot = self.chart.slot_dev_size();
+        let (w, h) = (slot.0 as f32 / sf, slot.1 as f32 / sf);
+        let (x, y) = (cursor.0 / sf, cursor.1 / sf);
+        let gap = ui_value(cx, CARD_GAP);
+        let inset = ui_value(cx, CARD_EDGE_INSET).min(w.min(h) * 0.25);
+        let width = ui_value(cx, width).min((w - inset * 2.0).max(1.0));
+        let left = if x + gap + width + inset <= w {
+            x + gap
+        } else {
+            x - gap - width
+        }
+        .clamp(inset, (w - width - inset).max(inset));
+        let above = y > h * 0.5;
+        let offset = if above { h - y } else { y } + gap;
+        let offset = offset.clamp(inset, (h - inset - 44.0).max(inset));
+        let container = div()
+            .absolute()
+            .left(px(left))
+            .w(px(width))
+            .max_h(px((h - inset - offset).max(1.0)))
+            .overflow_hidden()
+            .shadow_md();
+        let container = if above {
+            container.bottom(px(offset))
+        } else {
+            container.top(px(offset))
+        };
+        container.child(card).into_any_element()
+    }
+}
+
 impl Render for ChartPanel {
     /// Render the live chart surface and its explicitly unscoped in-chart figure settings.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::diag::bump(&crate::diag::CHART_RENDER);
         let _render_us = crate::diag::scope(&crate::diag::CHART_RENDER_US);
-        let became_visible = !self.scene_visible;
-        self.scene_visible = true;
-        self.chart.set_scene_visible(true);
+        self.set_scene_visible(true, cx);
         self.chart
             .set_market_source(Some(self.backend.read(cx).session.market_source()));
         // The chart keeps the monitor's density under UI zoom: its sizes go through the platform
@@ -142,8 +186,6 @@ impl Render for ChartPanel {
         // The cursor's mode badge is published by `sync_fig_visual` off the backend observer, which
         // runs on every backend notification: it appears on the keypress rather than on the next
         // repaint, and it costs no userdata rebuild — so nothing about it belongs here.
-        // Scale is PER TAB: use self.scale, updated through set_scale by the active-tab toolbar or
-        // detached-window header, rather than the global backend.price_scale.
         let mut settings_changed = self
             .chart
             .set_order_book_width(self.settings_sig.chart_graphics.book_width_px)
@@ -185,8 +227,7 @@ impl Render for ChartPanel {
 
         // Render path only publishes layout/settings dirtiness. Market data is pulled
         // by gpu_canvas.frame(); account/order overlays have their own narrow sync.
-        let view_changed = self.view_dirty;
-        if became_visible || view_changed {
+        if self.view_dirty {
             self.view_dirty = false;
             self.camera_dirty = false;
             self.sync_orders_if_visible(cx, true);

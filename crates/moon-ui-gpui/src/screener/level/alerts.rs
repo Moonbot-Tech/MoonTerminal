@@ -102,10 +102,13 @@ impl Alerts {
             }
             figure.color = stroke.color.map(|c| (c * 255.0).round() as u8);
             figure.thickness = stroke.thickness;
+            let mark = if figure.alert_at_drawing() { "" } else { "? " };
             let caption: SharedString = match &figure.kind {
-                FigureKind::HLine(at) => format!("{caption} {}", format_price(at.price, tick)),
+                FigureKind::HLine(at) => {
+                    format!("{mark}{caption} {}", format_price(at.price, tick))
+                }
                 // A sloped line has no one price.
-                _ => caption.to_string(),
+                _ => format!("{mark}{caption}"),
             }
             .into();
             let hot = self.hot == Hot::Cross(line.core, line.figure.id);

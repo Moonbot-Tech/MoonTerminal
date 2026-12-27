@@ -23,8 +23,7 @@ const WINDOW: usize = 8;
 /// Least time between two sends, so a full window drains at no more than five a second.
 const MIN_INTERVAL: Duration = Duration::from_millis(200);
 
-/// Bound on the queue. A backfill hands over a few hundred at most; past this the oldest asks —
-/// the back of the queue — are dropped.
+/// Bound on waiting requests. Background work cannot displace a window request.
 const QUEUE_CAP: usize = 1024;
 
 /// Consecutive failures after which the queue is abandoned.
@@ -34,58 +33,50 @@ const FAIL_STREAK_LIMIT: u32 = 3;
 #[derive(Default)]
 pub(super) struct TracePacer {
     queue: VecDeque<i64>,
-    queued: HashSet<i64>,
     in_flight: HashSet<i64>,
     last_sent: Option<Instant>,
     failed_streak: u32,
 }
 
 impl TracePacer {
-    /// Queue a uid a window asked for, ahead of everything else.
-    pub(super) fn push_front(&mut self, uid: i64) {
+    /// Put a window request first. Return the displaced tail, if any.
+    pub(super) fn push_front(&mut self, uid: i64) -> Option<i64> {
         if uid == 0 || self.in_flight.contains(&uid) {
-            return;
+            return None;
         }
-        if self.queued.insert(uid) {
-            self.queue.push_front(uid);
-        } else if let Some(pos) = self.queue.iter().position(|q| *q == uid) {
-            // Already queued behind others: move it up, the user is waiting on it.
+        if let Some(pos) = self.queue.iter().position(|q| *q == uid) {
             self.queue.remove(pos);
-            self.queue.push_front(uid);
         }
-        self.trim();
+        self.queue.push_front(uid);
+        if self.queue.len() > QUEUE_CAP {
+            self.queue.pop_back()
+        } else {
+            None
+        }
     }
 
-    /// Queue uids the writer named — a closed row or a backfill — behind whatever is waiting.
+    /// Background requests may fill free slots but cannot displace a waiting window.
     pub(super) fn push_back(&mut self, uids: impl IntoIterator<Item = i64>) {
         for uid in uids {
-            if uid == 0 || self.in_flight.contains(&uid) || !self.queued.insert(uid) {
-                continue;
+            if self.queue.len() == QUEUE_CAP {
+                break;
             }
-            self.queue.push_back(uid);
-        }
-        self.trim();
-    }
-
-    /// Drop the back of the queue past [`QUEUE_CAP`].
-    fn trim(&mut self) {
-        while self.queue.len() > QUEUE_CAP {
-            if let Some(uid) = self.queue.pop_back() {
-                self.queued.remove(&uid);
+            if uid != 0 && !self.in_flight.contains(&uid) && !self.queue.contains(&uid) {
+                self.queue.push_back(uid);
             }
         }
     }
 
-    /// The core answered, one way or the other: free the slot.
+    /// Free the slot and return any queued requests abandoned after a failure.
     ///
     /// Args:
     ///     uid: The answered row.
     ///     ok: `false` for a failed request. Three in a row abandon the queue.
-    pub(super) fn answered(&mut self, uid: i64, ok: bool) {
+    pub(super) fn answered(&mut self, uid: i64, ok: bool) -> VecDeque<i64> {
         self.in_flight.remove(&uid);
         if ok {
             self.failed_streak = 0;
-            return;
+            return VecDeque::new();
         }
         self.failed_streak += 1;
         if self.failed_streak >= FAIL_STREAK_LIMIT && !self.queue.is_empty() {
@@ -95,9 +86,9 @@ impl TracePacer {
                 self.failed_streak,
                 self.queue.len()
             );
-            self.queue.clear();
-            self.queued.clear();
+            return std::mem::take(&mut self.queue);
         }
+        VecDeque::new()
     }
 
     /// Whether the next queued uid may be sent now.
@@ -117,7 +108,6 @@ impl TracePacer {
             return None;
         }
         let uid = self.queue.pop_front()?;
-        self.queued.remove(&uid);
         self.in_flight.insert(uid);
         self.last_sent = Some(now);
         Some(uid)

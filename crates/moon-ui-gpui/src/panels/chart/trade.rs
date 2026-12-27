@@ -1176,7 +1176,7 @@ impl ChartPanel {
                             .order_lines
                             .current_line_price(pending.uid, pending.kind)
                         {
-                            let eps = pending.price.abs() * 1e-5 + 1e-8;
+                            let eps = pending.price.abs() * 1e-5;
                             settled = (price - pending.price).abs() <= eps;
                         }
                     }

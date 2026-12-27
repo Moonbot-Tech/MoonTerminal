@@ -256,9 +256,11 @@ pub struct DrainStats {
     pub order_lines_data: bool,
     /// Slow GPUI chrome/account state changed and the Backend entity should be notified.
     pub ui_state: bool,
-    /// A core filed an archived-trace answer (`FeedMsg::ReportTraces`). The UI's one trace
-    /// resolver adopts it on this edge; nothing else reads `CoreData::report_traces`.
-    pub report_traces: bool,
+    /// Ordered updates for the drawing store. An upsert and a removal can share one drain.
+    pub chart_alerts: Vec<(CoreId, crate::feed::ChartAlertUpdate)>,
+    /// Deliver every window outcome directly. A single queue failure can end
+    /// more than a thousand requests before the UI wakes.
+    pub report_traces: Vec<(CoreId, i64, crate::feed::ReportTracesOutcome)>,
     /// A core named its exchange (`FeedMsg::Identity`). A headless host re-maps its providers
     /// on this edge ([`SessionManager::map_cores_to_themselves`]).
     pub identity: bool,

@@ -465,10 +465,16 @@ fn an_order_dated_only_by_its_exit_survives_a_window_before_its_creation() {
 
 #[test]
 fn moonshot_zone_keeps_moonbot_fixed_opacity() {
+    check_moonshot_zone(59_000.0, 61_000.0);
+    check_moonshot_zone(1e-7, 1.001e-7);
+    check_moonshot_zone(1e-7, 1e-7);
+}
+
+fn check_moonshot_zone(down: f32, up: f32) {
     let mut row = test_order_with_buy_trace();
     row.is_moon_shot = true;
-    row.corridor_price_down = 59_000.0;
-    row.corridor_price_up = 61_000.0;
+    row.corridor_price_down = down;
+    row.corridor_price_up = up;
     row.fill_pct = 0.0;
 
     let mut store = OrderLineStore::default();
@@ -500,9 +506,12 @@ fn moonshot_zone_keeps_moonbot_fixed_opacity() {
         &mut markers,
     );
 
+    if down == up {
+        assert!(zones.is_empty());
+        return;
+    }
     assert_eq!(zones.len(), 1);
-    assert!(near(zones[0].price0, 59_000.0));
-    assert!(near(zones[0].price1, 61_000.0));
+    assert_eq!((zones[0].price0, zones[0].price1), (down, up));
     assert!(
         near(zones[0].color[3], MB_MOONSHOT_ZONE_ALPHA),
         "MoonShot area opacity must not inherit pending order line alpha"

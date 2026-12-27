@@ -1,29 +1,49 @@
 use super::*;
 
-/// Background replies must stay off the UI channel and window replies must be consumed once.
 #[test]
 fn delivers_only_asked_uids_once() {
-    let mut asks = UiTraceAsks::default();
-    assert!(!asks.deliver(2));
+    let (tx, handle) = crate::feed::trade_sound_test_feed();
+    let mut asks = UiTraceAsks::new(&tx);
+    let ready = ReportTracesOutcome::Ready(Vec::new().into());
     asks.ask(1);
-    assert!(!asks.deliver(2));
-    assert!(asks.deliver(1));
-    assert!(!asks.deliver(1));
+    asks.answered(2, ready.clone());
+    asks.answered(1, ready.clone());
+    asks.answered(1, ready);
+    assert!(matches!(
+        handle.rx.try_recv(),
+        Ok(FeedMsg::ReportTraces {
+            report_uid: 1,
+            outcome: ReportTracesOutcome::Ready(_),
+        })
+    ));
+    assert!(handle.rx.try_recv().is_err());
 }
 
-/// Resetting bypass when tracked asks drain would drop late overflow replies awaited by the UI.
 #[test]
-fn overflow_delivers_late_untracked_answers_after_drain() {
-    let mut asks = UiTraceAsks::default();
-    for uid in 0..1024 {
+fn overflow_and_disconnect_settle_every_window_row_without_background_replies() {
+    let (tx, handle) = crate::feed::trade_sound_test_feed();
+    let mut asks = UiTraceAsks::new(&tx);
+    for uid in 1..=1025 {
         asks.ask(uid);
     }
-    assert!(!asks.deliver(-1));
-    asks.ask(1024);
-    assert!(asks.deliver(-1));
-    for uid in 0..1024 {
-        assert!(asks.deliver(uid));
+    asks.answered(-1, ReportTracesOutcome::Ready(Vec::new().into()));
+    assert!(matches!(
+        handle.rx.try_recv(),
+        Ok(FeedMsg::ReportTraces {
+            report_uid: 1,
+            outcome: ReportTracesOutcome::Failed(_),
+        })
+    ));
+    assert!(handle.rx.try_recv().is_err());
+    drop(asks);
+    let mut expected: HashSet<_> = (2..=1025).collect();
+    while let Ok(FeedMsg::ReportTraces {
+        report_uid,
+        outcome,
+    }) = handle.rx.try_recv()
+    {
+        assert!(matches!(outcome, ReportTracesOutcome::Failed(_)));
+        assert!(expected.remove(&report_uid));
     }
-    assert!(asks.deliver(1024));
-    assert!(asks.deliver(-1));
+    assert!(expected.is_empty());
 }

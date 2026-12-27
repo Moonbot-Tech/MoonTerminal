@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui::*;
-use moon_ui::MoonInputState;
 use rust_i18n::t;
 
 use super::common::{CoinPopupHost, LayoutPopupHost};
@@ -19,70 +18,43 @@ use moon_core::config::auto_figures::TfId;
 use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
 
+/// A delayed stack notification can update the composition of an existing tab only.
+/// The name belongs to the saved spec, including while the tab is detached.
+pub(super) fn save_custom_charts(
+    backend: &Entity<Backend>,
+    group: &str,
+    num: u32,
+    bucket: &ChartBucket,
+    stack: &Entity<AddChartStack>,
+    cx: &mut App,
+) {
+    let Some(spec) = backend
+        .read(cx)
+        .chart_specs
+        .iter()
+        .find(|s| s.matches(group, num, bucket) && s.custom_coins.is_some())
+    else {
+        return;
+    };
+    let panel = stack.read(cx);
+    let (coins, anchor, broom) = (
+        panel.coins(cx),
+        panel.compare_anchor(),
+        panel.compare_orderbook_only(),
+    );
+    if spec.custom_coins.as_deref() != Some(coins.as_slice())
+        || spec.compare_anchor != anchor
+        || spec.compare_orderbook_only != broom
+    {
+        super::common::upsert_spec(backend, group, num, bucket, cx, |s| {
+            s.custom_coins = Some(coins);
+            s.compare_anchor = anchor;
+            s.compare_orderbook_only = broom;
+        });
+    }
+}
+
 impl ChartTabs {
-    /// The cores this tab's coin field searches. Add tabs search within their bucket; Main and
-    /// custom tabs search the whole group in Classic, because a custom tab can collect coins from
-    /// different cores, and narrow to the selected core under Auto.
-    ///
-    /// Args:
-    ///     b: Shared backend holding the persisted mode and validated Auto selection.
-    ///
-    /// Returns:
-    ///     The bucket handed to the shared coin-search widget, which is also its cache key.
-    fn coin_bucket(&self, b: &Backend) -> Option<ChartBucket> {
-        super::coin_search_bucket(
-            &self.active,
-            super::auto_workspace_chart_core(b, &self.group),
-        )
-    }
-
-    /// Return matches for the typed query, or the open tab's list for an empty coin field.
-    ///
-    /// Typing always searches — that is what the field is — so the tab decides only what an EMPTY
-    /// field shows. The suggestion branch reads only cached suggestions; the scan that fills that
-    /// cache runs when the popup opens, never here. Every branch uses the active tab's
-    /// workspace-aware bucket, so no list can offer a core the chart would not open.
-    ///
-    /// Args:
-    ///     cx: Application context used to read Backend and the suggestion cache.
-    ///
-    /// Returns:
-    ///     Query matches, or the open tab's list, within the active tab's search scope.
-    pub(super) fn coin_results(&self, cx: &App) -> crate::controls::coin_search::CoinResults {
-        use crate::controls::coin_search::{CoinResults, CoinTab, banned, favorites, suggestions};
-
-        let b = self.backend.read(cx);
-        let bucket = self.coin_bucket(b);
-        if !self.coin_query.trim().is_empty() {
-            return CoinResults::Query(coin_search::search(
-                b,
-                &self.group,
-                bucket.as_ref(),
-                &self.coin_query,
-            ));
-        }
-        match self.coin_tab {
-            CoinTab::All => {
-                let (recent, volatile) = suggestions(
-                    b,
-                    &self.group,
-                    bucket.as_ref(),
-                    b.coin_suggest_markets(&self.group, bucket.as_ref()),
-                );
-                CoinResults::Suggest { recent, volatile }
-            }
-            // The CORES' own marked markets, not a list of this terminal's: the star on the chart
-            // writes the same `trading.fav_markets` MoonBot's own does.
-            CoinTab::Favorites => {
-                CoinResults::Favorites(favorites(b, &self.group, bucket.as_ref()))
-            }
-            // Read from the cores on every build rather than captured when the tab was opened: a
-            // ban can be placed or lifted from MoonBot itself while this list is on screen, and the
-            // countdown each row prints comes off a DEADLINE, so nothing here decays with the clock.
-            CoinTab::Banned => CoinResults::Banned(banned(b, &self.group, bucket.as_ref())),
-        }
-    }
-
     /// Switch the coin dropdown to another tab, emptying the field it belongs to.
     ///
     /// The field is cleared because a typed query outranks the tab — a tab pressed under standing
@@ -103,15 +75,15 @@ impl ChartTabs {
         // the same question as "does this press do anything".
         // Trimmed, exactly as `coin_results` decides: a field holding only spaces is already
         // showing the open tab's list, so pressing that tab has nothing to undo.
-        if !tab.press_acts(self.coin_tab, self.coin_query.trim().is_empty()) {
+        let field = &mut self.coin_search;
+        let query = field.input.read(cx).value();
+        if !tab.press_acts(field.tab, query.trim().is_empty()) {
             return;
         }
-        self.coin_tab = tab;
-        if !self.coin_query.is_empty() {
-            // Both halves by hand: `MoonInputState::set_value` suppresses its own `Change` event,
-            // so nothing else would clear the mirror this list is actually read from.
-            self.coin_query.clear();
-            self.coin_input
+        field.tab = tab;
+        if !query.is_empty() {
+            field
+                .input
                 .update(cx, |input, c| input.set_value("", window, c));
         }
         cx.notify();
@@ -189,39 +161,6 @@ impl ChartTabs {
         cx.notify();
     }
 
-    /// Open the coin dropdown, refreshing the suggestion cache the empty-field list reads.
-    ///
-    /// Both entry points route here — gaining focus, and clicking a field that already has it —
-    /// so the expensive rebuild has exactly one home and cannot leak into a render pass.
-    ///
-    /// Args:
-    ///     cx: ChartTabs context used to read the field, refresh suggestions, and repaint.
-    ///
-    /// Returns:
-    ///     Nothing; the popup opens after the active scope's suggestion cache is refreshed.
-    pub(super) fn open_coin_popup(&mut self, cx: &mut Context<Self>) {
-        // Re-read the field before deciding what to show. Close paths clear the query MIRROR
-        // without rewriting the input, so reopening on focus must resync both values or suggestions
-        // can appear under text the user can still see in the field.
-        self.coin_query = self.coin_input.read(cx).value().to_string();
-        // Reset the open rows HERE rather than on each way the list can close. Six paths close it
-        // without passing `clear_coin_search` — a displaced popup through `settle_closed_popup`,
-        // an Auto scope change, the toolbar press layer — so chasing them all is how one gets
-        // missed. Opening is the ONE funnel, and defaults on open is the behaviour anyway.
-        self.coin_expanded.clear();
-        // And the tab, for the same reason and through the same funnel: opening the field is a
-        // search, not a return to whatever list was last read.
-        self.coin_tab = crate::controls::coin_search::CoinTab::default();
-        // Resolve through the same helper the render path uses: the bucket is the suggestion
-        // cache key, so a mismatch here would refresh one entry and read another, leaving the
-        // Top 24h section permanently empty.
-        let bucket = self.coin_bucket(self.backend.read(cx));
-        let group = self.group.clone();
-        self.backend
-            .update(cx, |b, _| b.refresh_coin_suggest(&group, bucket.as_ref()));
-        self.open_chart_popup(ChartPopup::Coin, cx);
-    }
-
     /// Open the selected coin on the ACTIVE tab: Main → fullscreen chart; Add/Custom → its stack.
     pub(super) fn open_coin_on_active(
         &mut self,
@@ -241,23 +180,7 @@ impl ChartTabs {
                 }
             }
         }
-        // Re-persist tickers after changing a custom tab's composition.
-        if self.active_is_custom() {
-            self.persist_custom_active(cx);
-        }
         self.sync_main_chart_target(cx);
-        cx.notify();
-    }
-
-    /// Records an explicit expansion override so the shared size-based defaults need no seeding.
-    pub(super) fn toggle_coin_expanded(
-        &mut self,
-        key: crate::controls::coin_search::CoinGroupKey,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.coin_expanded.remove(&key) {
-            self.coin_expanded.insert(key);
-        }
         cx.notify();
     }
 
@@ -329,16 +252,12 @@ impl ChartTabs {
         // Pin charts immediately to protect them from TTL closure.
         stack.update(cx, |s, c| s.pin_all(c));
         self.custom.push((num, bucket.clone(), stack.clone()));
-        self.custom_labels.insert(num, label.clone());
         self.active = Tab::Custom(num, bucket.clone());
-        self.persist_custom(cx, num, &bucket, &coins, &label);
+        self.persist_custom(cx, num, &bucket, coins, label);
         // Watch composition and re-persist whenever a chart is closed or added.
         self.watch_custom_stack(num, &bucket, &stack, cx);
         // Clear the field and popup; the selection went into the tab.
-        self.coin_query.clear();
-        self.coin_expanded.clear();
         self.close_chart_popup(ChartPopup::Coin, cx);
-        self.sync_active_scale(cx);
         self.sync_inactive_chart_visibility(cx);
         self.refresh_orderbook_gates(cx);
         self.sync_main_chart_target(cx);
@@ -556,7 +475,12 @@ impl ChartTabs {
     ) -> Option<(u32, ChartBucket, Entity<AddChartStack>)> {
         let ms = self.backend.read(cx).session.market_source();
         let wanted = ms.market_label(clicked.0, &clicked.1).identity();
-        self.tabs_named(label)
+        let key = moon_core::symbol::coin_match_key(label);
+        self.custom
+            .iter()
+            .filter(|(n, bucket, _)| {
+                moon_core::symbol::coin_match_key(&self.add_label(*n, bucket, cx)) == key
+            })
             .filter_map(|tab| {
                 let held = tab.2.read(cx).coins(cx);
                 held.iter()
@@ -567,22 +491,9 @@ impl ChartTabs {
             .map(|(_, tab)| tab.clone())
     }
 
-    /// The strip's custom tabs that bear this coin's name, through the shared match key so a tab
-    /// saved under an older spelling still counts.
-    fn tabs_named(
-        &self,
-        label: &str,
-    ) -> impl Iterator<Item = &(u32, ChartBucket, Entity<AddChartStack>)> {
-        let key = moon_core::symbol::coin_match_key(label);
-        self.custom.iter().filter(move |(n, _, _)| {
-            moon_core::symbol::coin_match_key(&self.custom_label(*n)) == key
-        })
-    }
-
     /// Make a custom tab the active one and bring everything that follows the active tab along.
     fn show_custom_tab(&mut self, num: u32, bucket: ChartBucket, cx: &mut Context<Self>) {
         self.active = Tab::Custom(num, bucket);
-        self.sync_active_scale(cx);
         self.sync_inactive_chart_visibility(cx);
         self.refresh_orderbook_gates(cx);
         self.sync_main_chart_target(cx);
@@ -692,22 +603,13 @@ impl ChartTabs {
             s.restore_compare(Some(anchor.clone()), broom, c);
         });
         self.custom.push((num, bucket.clone(), stack.clone()));
-        self.custom_labels.insert(num, label.clone());
-        self.persist_custom(cx, num, &bucket, &coins, &label);
+        self.persist_custom(cx, num, &bucket, coins, label);
         self.upsert_spec(cx, num, &bucket, move |s| {
             s.compare_anchor = Some(anchor);
             s.compare_orderbook_only = broom;
         });
         self.watch_custom_stack(num, &bucket, &stack, cx);
         self.show_custom_tab(num, bucket, cx);
-    }
-
-    /// Custom-tab label: the user-supplied name or the localized default set label.
-    pub(super) fn custom_label(&self, n: u32) -> String {
-        self.custom_labels
-            .get(&n)
-            .cloned()
-            .unwrap_or_else(|| t!("chart.tab.custom", n = n - CUSTOM_NUM_BASE + 1).to_string())
     }
 
     /// Rename the active custom tab from the ⚙ popup's name field and persist the change.
@@ -717,23 +619,20 @@ impl ChartTabs {
             return;
         }
         if let Tab::Custom(n, b) = self.active.clone() {
-            self.custom_labels.insert(n, name.clone());
             self.upsert_spec(cx, n, &b, move |s| s.custom_label = Some(name));
             cx.notify();
         }
     }
 
     /// Write a custom-tab spec (tickers, name, and horizontal orientation) to `charts.json`.
-    pub(super) fn persist_custom(
+    fn persist_custom(
         &self,
         cx: &mut Context<Self>,
         num: u32,
         bucket: &ChartBucket,
-        coins: &[(CoreId, String)],
-        label: &str,
+        coins: Vec<(CoreId, String)>,
+        label: String,
     ) {
-        let coins = coins.to_vec();
-        let label = label.to_string();
         self.upsert_spec(cx, num, bucket, move |s| {
             s.custom_coins = Some(coins);
             s.custom_label = Some(label);
@@ -758,7 +657,7 @@ impl ChartTabs {
 
     /// Observe custom-stack changes and re-persist tickers when its composition changes, updating
     /// `custom_coins` after a chart is closed or added on a saved tab. While the stack is detached
-    /// into `self.detached`, `sync_custom_coins` writes nothing because the window host owns it;
+    /// into `self.detached`, the window host owns the changes;
     /// after repinning into the strip, this subscription becomes relevant again.
     pub(super) fn watch_custom_stack(
         &self,
@@ -768,56 +667,13 @@ impl ChartTabs {
         cx: &mut Context<Self>,
     ) {
         let bk = bucket.clone();
-        cx.observe(stack, move |this, _stack, cx| {
-            this.sync_custom_coins(num, &bk, cx);
-            // A lock click may have changed the comparison anchor, so update the group's trading
-            // target. Hotkeys and `cancel_buy` address the locked anchor like fullscreen Main.
-            this.sync_main_chart_target(cx);
+        cx.observe(stack, move |this, stack, cx| {
+            if this.add_stack(num, &bk).as_ref() == Some(&stack) {
+                save_custom_charts(&this.backend, &this.group, num, &bk, &stack, cx);
+            }
+            this.sync_active_stack(stack, cx);
         })
         .detach();
-    }
-
-    /// Compare the custom tab's current composition (tickers, comparison anchor, and broom mode)
-    /// with saved state, rewriting the spec ONLY after a change. Otherwise the observer callback
-    /// would perform a redundant write on every data tick.
-    fn sync_custom_coins(&mut self, num: u32, bucket: &ChartBucket, cx: &mut Context<Self>) {
-        let Some(stack) = self.add_stack(num, bucket) else {
-            return;
-        };
-        let (coins, anchor, broom) = {
-            let s = stack.read(cx);
-            (s.coins(cx), s.compare_anchor(), s.compare_orderbook_only())
-        };
-        let changed = {
-            let specs = &self.backend.read(cx).chart_specs;
-            specs
-                .iter()
-                .find(|s| s.matches(&self.group, num, bucket))
-                .is_none_or(|s| {
-                    s.custom_coins.as_deref() != Some(coins.as_slice())
-                        || s.compare_anchor != anchor
-                        || s.compare_orderbook_only != broom
-                })
-        };
-        if changed {
-            let label = self.custom_label(num);
-            self.persist_custom(cx, num, bucket, &coins, &label);
-            self.upsert_spec(cx, num, bucket, move |s| {
-                s.compare_anchor = anchor;
-                s.compare_orderbook_only = broom;
-            });
-        }
-    }
-
-    /// Re-persist the active custom tab's tickers after its composition changes.
-    pub(super) fn persist_custom_active(&mut self, cx: &mut Context<Self>) {
-        if let Tab::Custom(n, b) = self.active.clone()
-            && let Some(stack) = self.add_stack(n, &b)
-        {
-            let coins = stack.read(cx).coins(cx);
-            let label = self.custom_label(n);
-            self.persist_custom(cx, n, &b, &coins, &label);
-        }
     }
 
     /// Restore custom tabs from `charts.json` specs containing `custom_coins`: create each stack,
@@ -838,7 +694,6 @@ impl ChartTabs {
             u32,
             ChartBucket,
             Vec<(CoreId, String)>,
-            Option<String>,
             Option<f32>,
             (Option<StackLayoutMode>, Option<u16>, Option<u16>),
             Option<StackOrientation>,
@@ -873,7 +728,6 @@ impl ChartTabs {
                             s.num,
                             s.bucket(),
                             coins,
-                            s.custom_label.clone(),
                             s.scale,
                             (s.layout_mode, s.layout_height_fit, s.layout_height_scroll),
                             s.layout_orientation,
@@ -901,7 +755,6 @@ impl ChartTabs {
             num,
             bucket,
             coins,
-            label,
             scale,
             layout,
             orientation,
@@ -990,9 +843,6 @@ impl ChartTabs {
             }
             self.watch_custom_stack(num, &bucket, &stack, cx);
             self.custom.push((num, bucket, stack));
-            if let Some(label) = label {
-                self.custom_labels.insert(num, label);
-            }
             self.next_custom_num = self.next_custom_num.max(num.saturating_add(1));
         }
         if !self.custom.is_empty() {
@@ -1066,24 +916,21 @@ pub(super) fn open_picked_coin(
 /// Coin search in the tab strip. The selected coin opens on the ACTIVE tab (Main → fullscreen
 /// chart; Add/Custom → its stack). Popup plumbing lives in [`super::common`].
 impl CoinPopupHost for ChartTabs {
-    /// Return the shared backend that supplies search state and persisted recents.
-    fn coin_backend(&self) -> Entity<crate::Backend> {
-        self.backend.clone()
+    fn coin_search(&self) -> &super::common::CoinSearch {
+        &self.coin_search
     }
 
-    /// The strip's own market field, shared by every tab kind.
-    fn coin_field(&self) -> &Entity<MoonInputState> {
-        &self.coin_input
+    fn coin_search_mut(&mut self) -> &mut super::common::CoinSearch {
+        &mut self.coin_search
     }
 
-    /// Clear the coin field and close the list after selection or an outside click.
-    fn clear_coin_search(&mut self, cx: &mut Context<Self>) {
-        self.coin_query.clear();
-        // The next open starts from the defaults, like the query does.
-        self.coin_expanded.clear();
-        self.close_chart_popup(ChartPopup::Coin, cx);
-        cx.notify();
+    fn coin_bucket(&self, b: &Backend) -> Option<ChartBucket> {
+        super::coin_search_bucket(
+            &self.active,
+            super::auto_workspace_chart_core(b, &self.group),
+        )
     }
+
     /// A single pick on the plus shortcut routes through normal scope checks and persistence.
     fn open_picked_coin(&mut self, core: CoreId, market: String, cx: &mut Context<Self>) {
         if let Some((core, market)) =
@@ -1093,15 +940,6 @@ impl CoinPopupHost for ChartTabs {
         } else {
             self.open_selected_in_new_tab(cx);
         }
-    }
-
-    fn coin_popup_results(&self, cx: &App) -> crate::controls::coin_search::CoinResults {
-        self.coin_results(cx)
-    }
-
-    /// Reuses the trading controls' core resolution so a row opens in the currently addressed core.
-    fn coin_active_core(&self, cx: &App) -> Option<CoreId> {
-        self.backend.read(cx).active_trade_core(&self.group)
     }
 }
 

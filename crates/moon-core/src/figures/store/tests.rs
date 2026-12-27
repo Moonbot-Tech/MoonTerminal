@@ -206,7 +206,7 @@ fn an_entry_whose_figures_are_all_unreadable_still_pins_the_core_uid_floor() {
     assert_eq!(store.max_core_uid(), Some(9));
     // A server sync drops entries left empty by the skipped figures; the floor must survive it,
     // or a deleted core's uid could be reissued while its drawing is still in the file.
-    store.set_server_figures(std::collections::HashMap::new());
+    store.apply_alert(9, ChartAlertUpdate::Reset);
     assert_eq!(
         store.max_core_uid(),
         Some(9),
@@ -354,112 +354,155 @@ fn a_store_change_bumps_the_revision_that_gates_redraws() {
     assert_eq!(store.rev(), rev1, "a no-op edit must not force a rebuild");
 }
 
-/// Builds the two sets `reconcile_local_alerts` is judged against.
-fn sets(
-    held: &[(CoreId, u64)],
-    authoritative: &[CoreId],
-) -> (
-    std::collections::HashSet<(CoreId, u64)>,
-    std::collections::HashSet<CoreId>,
-) {
-    (
-        held.iter().copied().collect(),
-        authoritative.iter().copied().collect(),
+fn upsert(market: &str, uid: u64, f: &Figure) -> ChartAlertUpdate {
+    let blob = crate::alert_blob::encode(
+        &f.kind,
+        f.color,
+        f.thickness,
+        f.line_kind,
+        f.created_ms,
+        f.strategy_id,
+        uid,
     )
+    .unwrap();
+    ChartAlertUpdate::Upserted(crate::feed::ChartAlertRow {
+        market: market.into(),
+        obj_uid: uid,
+        blob,
+    })
 }
 
-/// A local figure must not keep claiming an alert the core no longer holds.
-///
-/// Moonbot removes an object when its alert fires, and it tells nobody: the terminal only sees the
-/// object stop being in the core's set. Before this, the box stayed ticked over an alert that
-/// existed nowhere — and that box is what both the panel and the chart badge read.
-#[test]
-fn a_local_alert_the_core_no_longer_holds_is_disarmed() {
-    let mut store = FigureStore::default();
-    let id = store.add(1, "BTCUSDT", hline(100.0));
-    store.edit(1, "BTCUSDT", id, |f| {
-        f.alert = true;
-        true
-    });
-    let rev = store.rev();
-
-    let (held, authoritative) = sets(&[], &[1]);
-    assert!(store.reconcile_local_alerts(&held, &authoritative, 60_000.0));
-    assert!(
-        !store.figures(1, "BTCUSDT")[0].alert,
-        "the core does not hold it and has said so; the flag must go"
-    );
-    assert_ne!(store.rev(), rev, "a disarm must invalidate the drawn set");
+fn deleted(market: &str, obj_uid: u64) -> ChartAlertUpdate {
+    ChartAlertUpdate::Deleted {
+        market: market.into(),
+        obj_uid,
+    }
 }
 
-/// The core's silence during a round trip is not an answer.
-///
-/// A reconcile can be triggered by ANY core between our upsert and this core's echo — measured at
-/// ~1.3 s on a live core — and reading that gap as "Moonbot dropped it" would untick the box the
-/// user just ticked.
 #[test]
-fn an_upsert_still_in_flight_keeps_its_flag() {
-    let mut store = FigureStore::default();
-    let id = store.add(1, "BTCUSDT", hline(100.0));
-    store.edit(1, "BTCUSDT", id, |f| {
-        f.alert = true;
-        f.alert_sent_ms = 10_000.0;
-        true
-    });
-
-    let (held, authoritative) = sets(&[], &[1]);
-    assert!(!store.reconcile_local_alerts(&held, &authoritative, 11_000.0));
-    assert!(store.figures(1, "BTCUSDT")[0].alert);
-
-    // Once the grace has passed, the same silence IS the answer.
-    assert!(store.reconcile_local_alerts(&held, &authoritative, 30_000.0));
-    assert!(!store.figures(1, "BTCUSDT")[0].alert);
+fn an_empty_snapshot_or_just_the_first_part_never_disarms_the_rest() {
+    let mut store = FigureStore::from_json(V1_FILE);
+    let market = "BTCUSDT";
+    let mut lines = store.figures(1, market)[..3].to_vec();
+    for line in &lines {
+        store.edit(1, market, line.id, |f| {
+            f.alert = true;
+            true
+        });
+    }
+    store.apply_alert(1, ChartAlertUpdate::Reset);
+    assert!(store.figures(1, market)[..3].iter().all(|f| f.alert));
+    assert!(!store.figures(1, market)[0].can_move_alert());
+    lines[0].created_ms += 0.125;
+    for (i, line) in lines.iter().enumerate() {
+        store.apply_alert(1, upsert(market, line.id, line));
+        for (j, f) in store.figures(1, market)[..3].iter().enumerate() {
+            assert!(f.alert);
+            assert_eq!(f.alert_state == AlertState::Confirmed, j <= i);
+        }
+    }
+    store.apply_alert(1, deleted("ETHUSDT", 4));
+    store.apply_alert(2, deleted(market, 4));
+    assert!(store.get(1, market, 4).unwrap().alert);
+    store.apply_alert(1, deleted(market, 4));
+    assert!(!store.get(1, market, 4).unwrap().has_alert());
+    assert!(store.dirty);
 }
 
-/// Seeing the figure on the core ends the round trip: a LATER absence is then real at once, with
-/// no second grace period to wait out.
 #[test]
-fn being_seen_on_the_core_closes_the_round_trip() {
-    let mut store = FigureStore::default();
-    let id = store.add(1, "BTCUSDT", hline(100.0));
-    store.edit(1, "BTCUSDT", id, |f| {
-        f.alert = true;
-        f.alert_sent_ms = 10_000.0;
-        true
-    });
+fn a_same_id_from_another_terminal_never_takes_an_open_menus_handle() {
+    let market = "BTCUSDT";
+    let mut store = FigureStore::from_json(V1_FILE);
+    let mut other = store.get(1, market, 4).unwrap().clone();
+    other.created_ms += 500.0;
+    other.strategy_id = 99;
+    store.apply_alert(1, upsert(market, 4, &other));
+    let local = store.get(1, market, 4).unwrap();
+    assert!(!local.has_alert() && !local.from_server);
+    assert_ne!(local.obj_uid(), 4);
+    assert_eq!(local.strategy_id, 7);
+    let saved =
+        FigureStore::from_json(&serde_json::to_string(&store.snapshot().to_persist()).unwrap());
+    assert_eq!(saved.get(1, market, 4).unwrap().obj_uid(), local.obj_uid());
+    assert_eq!(store.last_local(1, market), Some(6));
+    assert!(!store.remove(1, market, 4).unwrap().has_alert());
+    let foreign = store.figures(1, market).last().unwrap();
+    assert!(foreign.from_server && foreign.alert);
+    assert_eq!((foreign.obj_uid(), foreign.strategy_id), (4, 99));
+    let remote_id = foreign.id;
+    store.apply_alert(1, upsert(market, 4, &other));
+    assert!(store.get(1, market, remote_id).unwrap().from_server);
+    store.apply_alert(1, deleted(market, 4));
+    assert!(store.get(1, market, remote_id).is_none());
 
-    let (held, authoritative) = sets(&[(1, id)], &[1]);
-    assert!(!store.reconcile_local_alerts(&held, &authoritative, 10_100.0));
-    assert!(store.figures(1, "BTCUSDT")[0].alert);
-
-    let (gone, authoritative) = sets(&[], &[1]);
-    assert!(store.reconcile_local_alerts(&gone, &authoritative, 10_200.0));
-    assert!(!store.figures(1, "BTCUSDT")[0].alert);
+    let mut another = hline(200.0);
+    another.created_ms = store.get(1, market, 5).unwrap().created_ms;
+    store.apply_alert(1, upsert(market, 5, &another));
+    assert_ne!(store.get(1, market, 5).unwrap().obj_uid(), 5);
 }
 
-/// A core that has not reported its set — offline, or connected but silent so far — cannot disarm
-/// anything. Its empty set means "has not said", and taking it for "holds nothing" would wipe every
-/// alert of every core that happened to be reconnecting.
 #[test]
-fn a_core_that_has_not_reported_disarms_nothing() {
-    let mut store = FigureStore::default();
-    let id = store.add(1, "BTCUSDT", hline(100.0));
-    store.edit(1, "BTCUSDT", id, |f| {
-        f.alert = true;
+fn a_late_strategy_echo_cannot_reverse_an_explicit_unlink() {
+    let market = "BTCUSDT";
+    let mut store = FigureStore::from_json(V1_FILE);
+    let mut echo = store.get(1, market, 4).unwrap().clone();
+    echo.strategy_id = 42;
+    for uid in [4, 200] {
+        store.apply_alert(1, upsert(market, uid, &echo));
+        let id = store
+            .figures(1, market)
+            .iter()
+            .find(|f| f.obj_uid() == uid)
+            .unwrap()
+            .id;
+        store.edit(1, market, id, |f| {
+            f.alert_state = AlertState::Sent;
+            f.strategy_id = 0;
+            true
+        });
+        store.apply_alert(1, upsert(market, uid, &echo));
+        let f = store.get(1, market, id).unwrap();
+        assert_eq!((f.strategy_id, f.alert_state), (0, AlertState::Sent));
+        let unlinked = upsert(market, uid, f);
+        store.apply_alert(1, unlinked);
+        assert_eq!(
+            store.get(1, market, id).unwrap().alert_state,
+            AlertState::Confirmed
+        );
+        store.apply_alert(1, upsert(market, uid, &echo));
+        assert_eq!(store.get(1, market, id).unwrap().strategy_id, 42);
+    }
+}
+
+#[test]
+fn a_local_off_request_beats_an_old_echo_but_a_lost_check_is_recovered() {
+    let market = "BTCUSDT";
+    let mut store = FigureStore::from_json(V1_FILE);
+    let mut echo = store.get(1, market, 3).unwrap().clone();
+    assert_ne!(echo.arm_uid(), 3);
+    echo.strategy_id = 42;
+    echo.kind = hline(102.0).kind;
+    store.apply_alert(1, upsert(market, 3, &echo));
+    let local = store.get(1, market, 3).unwrap();
+    assert!(local.can_move_alert());
+    assert_eq!(local.alert_state, AlertState::DifferentGeometry);
+    assert_eq!(local.strategy_id, 42);
+    assert_eq!(local.kind.anchor_price(), 100.5);
+    store.edit(1, market, 3, |f| {
+        f.alert = false;
         true
     });
-
-    let (held, none) = sets(&[], &[]);
-    assert!(!store.reconcile_local_alerts(&held, &none, 60_000.0));
-    assert!(store.figures(1, "BTCUSDT")[0].alert);
+    store.apply_alert(1, upsert(market, 3, &echo));
+    let local = store.get(1, market, 3).unwrap();
+    assert!(!local.alert && local.has_alert());
+    store.apply_alert(1, deleted(market, 3));
+    assert!(!store.get(1, market, 3).unwrap().has_alert());
 }
 
 /// The last figure DRAWN is the highest local id, which is not the same as the last slot of the
 /// vector once a core's own alerts have landed in it.
 ///
-/// Plausible breakage: reading `.last()` deletes a Moonbot alert instead of the user's own figure
-/// — `set_server_figures` appends the server set AFTER the locals it retains — and that deletion
-/// travels to the core.
+/// Reading `.last()` would delete a server alert drawn after the local ones.
 #[test]
 fn the_last_local_figure_is_the_newest_one_this_chart_drew() {
     let mut store = FigureStore::default();
@@ -475,10 +518,7 @@ fn the_last_local_figure_is_the_newest_one_this_chart_drew() {
     assert_eq!(store.last_local(1, "BTCUSDT"), Some(second));
 
     // A core's own alert lands in the same vector, after the locals and with a higher id.
-    let mut remote = hline(300.0);
-    remote.id = 9_000;
-    remote.from_server = true;
-    store.set_server_figures(HashMap::from([((1, "BTCUSDT".to_string()), vec![remote])]));
+    store.apply_alert(1, upsert("BTCUSDT", 9_000, &hline(300.0)));
     assert_eq!(
         store.last_local(1, "BTCUSDT"),
         Some(second),
@@ -500,21 +540,15 @@ fn the_last_local_figure_is_the_newest_one_this_chart_drew() {
     );
 }
 
-/// Server-owned figures are NOT this function's business. They are rebuilt wholesale by
-/// `set_server_figures`, so one Moonbot dropped is already gone by the time this runs; touching
-/// their flag here would fight that.
 #[test]
-fn a_server_figure_is_left_alone() {
+fn only_the_reconnecting_cores_imports_are_removed() {
     let mut store = FigureStore::default();
-    let mut fig = hline(100.0);
-    fig.id = 42;
-    fig.alert = true;
-    fig.from_server = true;
-    store.set_server_figures(HashMap::from([((1, "BTCUSDT".to_string()), vec![fig])]));
-
-    let (held, authoritative) = sets(&[], &[1]);
-    assert!(!store.reconcile_local_alerts(&held, &authoritative, 60_000.0));
+    for core in [1, 2] {
+        store.apply_alert(core, upsert("BTCUSDT", 42, &hline(100.0)));
+    }
+    store.apply_alert(2, ChartAlertUpdate::Reset);
     assert!(store.figures(1, "BTCUSDT")[0].alert);
+    assert!(store.figures(2, "BTCUSDT").is_empty());
 }
 
 /// `owns` answers "this chart's list", which a Moonbot object is also in. Deleting one destroys the
@@ -523,17 +557,14 @@ fn a_server_figure_is_left_alone() {
 fn a_server_figure_is_owned_but_not_local() {
     let mut store = FigureStore::default();
     let drawn = store.add(1, "BTCUSDT", hline(10.0));
-    let mut remote = hline(5.0);
-    remote.id = 4242;
-    remote.from_server = true;
-    store.set_server_figures(HashMap::from([((1, "BTCUSDT".to_string()), vec![remote])]));
-
+    store.apply_alert(1, upsert("BTCUSDT", 4242, &hline(5.0)));
+    let id = store.figures(1, "BTCUSDT").last().unwrap().id;
     assert!(
-        store.owns(1, "BTCUSDT", 4242),
+        store.owns(1, "BTCUSDT", id),
         "a core's own server alert is in its list"
     );
     assert!(
-        !store.is_local(1, "BTCUSDT", 4242),
+        !store.is_local(1, "BTCUSDT", id),
         "a Moonbot chart object is not this chart's drawing"
     );
     assert!(store.is_local(1, "BTCUSDT", drawn));

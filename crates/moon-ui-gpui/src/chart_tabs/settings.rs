@@ -240,7 +240,7 @@ impl ChartTabs {
 
     /// Apply X scale to every stack in THIS window and persist it per group.
     pub(super) fn apply_x_ppm_to_window(&mut self, ppm: f32, cx: &mut Context<Self>) {
-        self.main.update(cx, |s, c| s.set_x_ppm(Some(ppm), true, c));
+        self.main.update(cx, |s, c| s.apply_x_ppm(ppm, c));
         let stacks: Vec<Entity<AddChartStack>> = self
             .add
             .iter()
@@ -460,8 +460,8 @@ impl LayoutPopupHost for ChartTabs {
     }
     /// Return the custom tab name for the popup's rename field, available only for Custom tabs.
     fn seed_rename_input(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Tab::Custom(n, _) = &self.active {
-            let name = self.custom_label(*n);
+        if let Tab::Custom(n, bucket) = &self.active {
+            let name = self.add_label(*n, bucket, cx);
             self.custom_name_input
                 .update(cx, |input, c| input.set_value(name, window, c));
         }

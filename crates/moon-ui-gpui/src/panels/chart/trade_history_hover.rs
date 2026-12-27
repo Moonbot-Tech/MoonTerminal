@@ -46,12 +46,6 @@ use crate::design;
 /// Card width in logical pixels, before the UI-scale slider. Narrower than the news card: a trade
 /// row is figures rather than prose, so it needs no room for a wrapped headline.
 const CARD_W: f32 = 268.0;
-/// Gap between the cursor and the card's nearest edge, on both axes.
-const CARD_GAP: f32 = 12.0;
-/// Gap kept between the card and the slot edge it is pushed against.
-const CARD_EDGE_INSET: f32 = 6.0;
-/// Floor for the card's height, below which clipping it further shows nothing useful.
-const CARD_MIN_H: f32 = 44.0;
 /// How many trades the card spells out before collapsing the rest into a counter. A dense cluster
 /// can hold hundreds; the card exists to identify what is under the cursor, not to be a report.
 const CARD_MAX_ITEMS: usize = 6;
@@ -327,20 +321,7 @@ impl ChartPanel {
         cx: &App,
     ) -> Option<AnyElement> {
         let hover = self.trade_hover.hover.as_ref()?;
-        let (cursor_x, cursor_y) = self.input.cursor?;
-        let sf = sf.max(0.1);
-        let slot = self.chart.slot_dev_size();
-        let slot_w = slot.0 as f32 / sf;
-        let slot_h = slot.1 as f32 / sf;
-        let gap = f32::from(design::ui_px(cx, CARD_GAP));
-        // Insets have to fit before they can be honoured: on a pane narrower than two insets, a
-        // fixed inset would leave a negative width. The slot always wins over the preferred size.
-        let inset = f32::from(design::ui_px(cx, CARD_EDGE_INSET)).min(slot_w * 0.25);
-        // The card is a PREFERRED width, never a demanded one. A chart pane can be dragged
-        // arbitrarily narrow, and a fixed 268 px card would then hang outside its own slot and over
-        // whatever is beside it.
-        let card_w = f32::from(design::ui_px(cx, CARD_W)).min((slot_w - inset * 2.0).max(1.0));
-
+        let cursor = self.input.cursor?;
         let now_ms = now_unix_ms_i64();
         // The admitted set, not the records currently on screen: a caption that followed the
         // visible rows would appear and disappear between reads.
@@ -417,36 +398,13 @@ impl ChartPanel {
             return None;
         }
 
-        // Device pixels → the slot's logical pixels the overlay is laid out in. Prefer the side of
-        // the cursor with room, so the card never covers the arrow the user is pointing at.
-        let cursor_x = cursor_x / sf;
-        let cursor_y = cursor_y / sf;
-        let left = if cursor_x + gap + card_w + inset <= slot_w {
-            cursor_x + gap
-        } else {
-            cursor_x - gap - card_w
-        }
-        // Whichever side was chosen, the card still has to end up inside the slot: on a pane too
-        // narrow for either, both branches are out of bounds and only this decides.
-        .clamp(inset, (slot_w - card_w - inset).max(inset));
-        // The height floor is a PREFERENCE too. `max(CARD_MIN_H)` on its own re-grew the card past
-        // a short pane, which is the same mistake as the fixed width: it turns "at least readable"
-        // into "at least this tall, slot or no slot".
-        let room = (slot_h - inset * 2.0).max(1.0);
-        let top = (cursor_y + gap).clamp(inset, (slot_h - inset - CARD_MIN_H.min(room)).max(inset));
-        let max_h = (slot_h - top - inset).max(CARD_MIN_H.min(room));
-        Some(
-            div()
-                .absolute()
-                .left(px(left))
-                .top(px(top))
-                .w(px(card_w))
-                .max_h(px(max_h))
-                .overflow_hidden()
-                .shadow_md()
-                .child(card_surface(rows, hidden, palette, cx))
-                .into_any_element(),
-        )
+        Some(self.card_at_cursor(
+            cursor,
+            sf,
+            CARD_W,
+            card_surface(rows, hidden, palette, cx),
+            cx,
+        ))
     }
 }
 

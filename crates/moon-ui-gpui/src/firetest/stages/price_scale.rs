@@ -30,7 +30,7 @@ pub(in crate::firetest) fn request_50(
         return StageStep::Fail("scale hotkey requires the normal group window".into());
     };
     // Start at Auto; the real Shell action must publish the 50% step to ChartTabs itself.
-    backend.price_scale = None;
+    runtime.request_price_scale(backend, None, cx);
     cx.defer(move |cx| {
         let _ = handle.update(cx, |root, window, cx| {
             if let Ok(shell) = root.view().clone().downcast::<crate::shell::Shell>() {
@@ -106,14 +106,20 @@ impl Runtime {
         scale: Option<f32>,
         cx: &mut Context<Backend>,
     ) {
-        backend.price_scale = scale;
-        backend.price_scale_group = self.opened_group.clone();
-        backend.price_scale_rev = backend.price_scale_rev.wrapping_add(1);
+        let tabs = self
+            .opened_group
+            .as_ref()
+            .and_then(|group| backend.preset_charts.get(group))
+            .cloned();
+        cx.defer(move |cx| {
+            if let Some(tabs) = tabs {
+                let _ = tabs.update(cx, |tabs, cx| tabs.pick_active_scale(scale, cx));
+            }
+        });
         firetest_info(&format!(
             "[firetest] price_scale_request value={}",
             scale_label(scale)
         ));
-        cx.notify();
     }
 
     /// Require that the main shared chart of the opened group now carries `expected`.

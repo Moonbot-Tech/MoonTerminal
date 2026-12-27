@@ -129,9 +129,6 @@ pub(crate) struct Shell {
     /// Last observed Follow state. User-driven Live/Pause changes bypass the 250 ms throttle so
     /// the toolbar button updates immediately.
     last_follow: bool,
-    /// Last observed price scale. This is also user-driven, so its toolbar label updates
-    /// immediately despite the Shell observer throttle.
-    last_price_scale: Option<f32>,
     /// Last observed broad toolbar and order-controls revision.
     ///
     /// It advances for hotkey or direct size selection, size edits and wheel changes, fixed-sell

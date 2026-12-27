@@ -1,14 +1,25 @@
 //! Selection safety and the production module dialog's localized layout.
 
-use super::clamped;
+use super::{body::period_choices, clamped};
 
 use gpui::{AppContext as _, Context, IntoElement, Render, Window, px};
 use moon_core::config::{
-    ChartLabelField, ChartLabelRow, LabelColor, LabelFlow, LabelSpan, Language, PnlBasis,
-    SpanAnchor, UiThemeMode, VolumeUnits,
+    ChartLabelField, ChartLabelRow, LabelColor, LabelFlow, LabelSpan, LabelWindow, Language,
+    PnlBasis, SpanAnchor, UiThemeMode, VolumeUnits,
 };
 use moon_ui::MoonTheme;
 use rust_i18n::t;
+
+#[test]
+fn period_selection_keeps_the_previous_window_only_as_a_return_target() {
+    let window = LabelWindow::M5;
+    let mut periods = period_choices(ChartLabelField::WindowVolume, window);
+    assert!(periods.any(|v| v == (LabelSpan::Seconds(10), window)));
+    assert!(periods.any(|v| v == (LabelSpan::Trades(500), window)));
+    assert!(
+        period_choices(ChartLabelField::WindowDelta, window).all(|(s, _)| s == LabelSpan::Window)
+    );
+}
 
 /// Inert host for the real Root-owned dialog, with no backend or persistent state.
 struct Host;

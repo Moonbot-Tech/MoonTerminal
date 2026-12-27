@@ -6,7 +6,7 @@
 //! `Backend::hovered_chart` (`panels/chart/render_input.rs:982`), so a `FigUndo` would delete the
 //! user's last figure on the LIVE market, locally, with nothing to bring it back, and would
 //! additionally send the removal to the core when that figure carries a chart alert
-//! (`backend/figures.rs:345-361`: `chart_alert_delete` fires only under `if fig.alert`).
+//! (see `Backend::remove_figure`).
 //!
 //! This window contains no text input of any kind, so the `typing` flag both handlers compute is
 //! always `false` here today. It is passed anyway because the resolver's signature asks for the

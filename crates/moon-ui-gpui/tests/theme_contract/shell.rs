@@ -42,7 +42,7 @@ fn active_trade_core_selection_is_layout_backed_and_sticky() {
     );
     assert!(
         chart_tabs.contains(
-            "this.sync_active_scale(cx);\n        this.initialize_main_chart_target(cx);"
+            "this.handle_open_request(false, cx);\n        this.initialize_main_chart_target(cx);"
         ),
         "restored Main state must initialize its runtime target without replacing the saved core"
     );

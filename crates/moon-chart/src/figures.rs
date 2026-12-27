@@ -151,7 +151,7 @@ fn rgba(c: [u8; 4], alpha_mul: f32) -> [f32; 4] {
 /// Invert an armed stroke's RGB without changing its stored colour, alpha, or fill.
 fn stroke_color(fig: &Figure, alpha_mul: f32) -> [f32; 4] {
     let [r, g, b, a] = fig.color;
-    let color = if fig.alert {
+    let color = if fig.alert_at_drawing() {
         [255 - r, 255 - g, 255 - b, a]
     } else {
         fig.color
@@ -483,7 +483,7 @@ fn fig_ctx(fig: &Figure, is_hovered: bool, is_selected: bool) -> BuildCtx {
             thickness: fig.thickness * FIG_ACTIVE_THICKNESS,
             kind: fig.line_kind,
         }
-    } else if fig.alert {
+    } else if fig.alert_at_drawing() {
         Stroke {
             color: stroke_color(fig, 1.0),
             thickness: fig.thickness * FIG_ARMED_THICKNESS,

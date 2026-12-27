@@ -1012,12 +1012,16 @@ fn a_split_figure_keeps_the_long_window_it_was_given() {
     row.parts[0].window = LabelWindow::H24;
     row.push_part(ChartLabelField::WindowDelta);
     row.parts[1].window = LabelWindow::H24;
+    row.parts[0].span = LabelSpan::Seconds(10);
+    row.parts[1].span = LabelSpan::Seconds(10);
     cfg.rows[0] = row;
 
     cfg.sanitize();
 
     assert_eq!(cfg.rows[0].parts[0].window, LabelWindow::H24);
     assert_eq!(cfg.rows[0].parts[1].window, LabelWindow::H24);
+    assert_eq!(cfg.rows[0].parts[0].span, LabelSpan::Seconds(10));
+    assert_eq!(cfg.rows[0].parts[1].span, LabelSpan::Window);
 }
 
 /// A custom span is repaired into what the history can be asked for, and dropped from a caption

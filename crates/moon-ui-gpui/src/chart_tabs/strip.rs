@@ -15,7 +15,7 @@ use rust_i18n::t;
 use super::auto_figures_popup;
 use super::candle_popup;
 use super::common;
-use super::common::LayoutPopupHost as _;
+use super::common::{CoinPopupHost as _, LayoutPopupHost as _};
 use super::fig_tools;
 use super::graphics_popup::{self, GraphicsPopupHost as _};
 use super::history_popup;
@@ -41,6 +41,13 @@ pub(crate) struct TabStep {
 }
 
 impl EventEmitter<TabStep> for crate::Backend {}
+
+pub(crate) struct ScaleStep {
+    pub(crate) window: AnyWindowHandle,
+    pub(crate) up: bool,
+}
+
+impl EventEmitter<ScaleStep> for crate::Backend {}
 
 impl TabStep {
     /// A hidden strip cannot change the active trading target behind another dock panel.
@@ -206,11 +213,9 @@ impl ChartTabs {
     /// Keep the visible stack and the trading target together after selection or close.
     fn sync_strip_selection(&mut self, cx: &mut Context<Self>) {
         self.sync_seen_for_active(cx);
-        self.sync_active_scale(cx);
         self.sync_inactive_chart_visibility(cx);
         self.refresh_orderbook_gates(cx);
         self.sync_main_chart_target(cx);
-        self.persist_scales(cx);
         cx.notify();
     }
 }
@@ -245,8 +250,7 @@ impl Render for ChartTabs {
             .map(|(tab, panel)| {
                 let label = match &tab {
                     Tab::Main => "Main".to_string(),
-                    Tab::Add(n, bucket) => self.add_label(*n, bucket, cx),
-                    Tab::Custom(n, _) => self.custom_label(*n),
+                    Tab::Add(n, bucket) | Tab::Custom(n, bucket) => self.add_label(*n, bucket, cx),
                 };
                 let badge = match (&tab, panel) {
                     (Tab::Add(n, bucket), Some(panel)) => {
@@ -295,7 +299,7 @@ impl Render for ChartTabs {
                         view.update(app, |this, cx| {
                             this.open_coin_popup(cx);
                             this.popup_slot_mut().pick_for_new_tab();
-                            window.focus(&this.coin_input.read(cx).focus_handle(cx), cx);
+                            window.focus(&this.coin_field().read(cx).focus_handle(cx), cx);
                         });
                         return;
                     };
@@ -328,7 +332,6 @@ impl Render for ChartTabs {
                         drop_tab(&mut this.add, &mut this.custom, &mut this.active, &tab_id);
                         // Fully close a custom tab: its label and persisted spec go with its stack.
                         if let Tab::Custom(n, _) = tab_id {
-                            this.custom_labels.remove(&n);
                             this.remove_custom_spec(n, cx);
                         }
                         this.sync_strip_selection(cx);
@@ -533,19 +536,19 @@ impl Render for ChartTabs {
             };
             let results = self.coin_results(cx);
             // The core a COIN row opens on, resolved by the same rule the trading controls use.
-            let active_core = common::CoinPopupHost::coin_active_core(self, cx);
+            let active_core = self.coin_active_core(cx);
             let view_toggle = cx.entity();
             let view_expand = cx.entity();
             let view_open = cx.entity();
             let view_tab = cx.entity();
             let view_unban = cx.entity();
             let view_unfav = cx.entity();
-            let input_open = self.coin_input.clone();
+            let input_open = self.coin_field().clone();
             // The tab strip lives on THIS field only. A detached window is one bucket's chart, the
             // header ticker picks a rate and the Report field filters a column — none of them are
             // the place to read what a whole group's cores are holding out of trading.
             let tabs = Some(crate::controls::coin_search::CoinTabsCfg {
-                active: self.coin_tab,
+                active: self.coin_search.tab,
                 on_select: std::rc::Rc::new(move |tab, window, app| {
                     view_tab.update(app, |this, cx| this.select_coin_tab(tab, window, cx));
                 }),
@@ -561,14 +564,14 @@ impl Render for ChartTabs {
                 "tabs-coin",
                 results,
                 &ticked,
-                &self.coin_expanded,
+                &self.coin_search.expanded,
                 true,
                 active_core,
                 server_context,
                 tabs,
                 p_strip,
                 cx,
-                common::coin_pick_handler(cx, self.coin_input.clone()),
+                common::coin_pick_handler(cx, self.coin_field().clone()),
                 move |core, market, app| {
                     view_toggle.update(app, |this, cx| this.toggle_coin_selected(core, market, cx));
                 },
@@ -602,7 +605,7 @@ impl Render for ChartTabs {
                 )
                 .child(
                     MoonInput::new("tabs-coin-search")
-                        .state(&self.coin_input)
+                        .state(self.coin_field())
                         .placeholder(rust_i18n::t!("chart.coin.search").to_string())
                         .cleanable(true)
                         .size(design::INPUT_SIZE),
@@ -641,7 +644,11 @@ impl Render for ChartTabs {
         // the two states and the next press — opening the list notifies, and taking the focus
         // refreshes past the view cache — so nothing a user can do slips through the gate.
         let coin_search_live = self.popup_shows(ChartPopup::Coin)
-            || self.coin_input.read(cx).focus_handle(cx).is_focused(window);
+            || self
+                .coin_field()
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window);
         let ends_search = coin_search_live.then(|| common::coin_toolbar_press_handler(cx));
         let view_group = super::lite::section(view_items, cx).map(|s| {
             s.when_some(ends_search.clone(), |this, end| {

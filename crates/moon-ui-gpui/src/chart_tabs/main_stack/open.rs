@@ -40,7 +40,6 @@ impl MainChartStack {
             chart_graphics: None,
             chart_labels: None,
             pending_labels: None,
-            x_ppm: None,
             show_zone: None,
             auto_pin: None,
             layout_orientation: None,
@@ -152,10 +151,6 @@ impl MainChartStack {
         if self.chart_labels.is_some() {
             let cl = self.chart_labels.clone();
             panel.update(cx, |panel, pcx| panel.set_chart_labels(cl, pcx));
-        }
-        if self.x_ppm.is_some() {
-            let ppm = self.x_ppm;
-            panel.update(cx, |panel, _| panel.set_default_x_ppm(ppm));
         }
         if let Some(sz) = self.show_zone {
             panel.update(cx, |panel, pcx| panel.set_show_zone(sz, pcx));

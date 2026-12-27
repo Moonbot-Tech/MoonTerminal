@@ -54,6 +54,28 @@ fn a_double_click_this_panel_saw_whole_counts_as_two() {
     );
 }
 
+#[test]
+fn only_a_pair_delivered_to_navigation_opens_main() {
+    let mut series = ClickSeries::default();
+    let mut closed = CloseMarks::default();
+    let mut click = |native, ms, x, reached_plot| {
+        let previous = series.main_press();
+        let clicks = series.count(MouseButton::Left, native, ms, (x, SPOT.1), &mut closed);
+        reached_plot && clicks.is_some() && series.opens_main(previous)
+    };
+    assert!(!click(1, 0., SPOT.0, true));
+    assert!(click(2, SOON_MS, SPOT.0, true));
+    assert!(!click(1, 600., SPOT.0, false));
+    assert!(!click(2, 600. + SOON_MS, SPOT.0, true));
+    assert!(!click(1, 1200., SPOT.0, true));
+    assert!(!click(2, 1200. + SOON_MS, SPOT.0 + 18., true));
+    assert!(!click(1, 1800., SPOT.0, true));
+    assert!(!click(1, 2200., SPOT.0, true));
+    assert!(click(1, 2500., SPOT.0, true));
+    series.reset();
+    assert!(series.main_press().is_none());
+}
+
 /// The reported bug: closing charts one after another on the same × delivers press two to the
 /// chart the reflow moved under the cursor, with the window's count already at two.
 #[test]
@@ -328,6 +350,7 @@ fn a_refused_press_still_marks_the_next_closed_chart() {
     marks.chart_closed(0.0, SPOT);
     let count = series.count(MouseButton::Left, 2, SOON_MS, SPOT, &mut marks);
     assert_eq!(count, None);
+    assert!(series.main_press().is_none());
     assert_eq!(series.fresh_press_pos(SOON_MS), Some(SPOT));
 }
 

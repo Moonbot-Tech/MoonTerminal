@@ -27,63 +27,30 @@ pub(crate) fn single_server_context(
         .map(|session| session.name.clone())
 }
 
-/// Maps a Russian-layout character to the Latin character on the same physical QWERTY key. Market
-/// tickers use Latin characters, so Russian-layout input usually indicates an unchanged keyboard
-/// layout. Converting it lets a physically typed `BTC` query find `BTC`. Case is preserved, and an
-/// unknown character is returned unchanged.
-fn ru_key_to_en(ch: char) -> char {
+pub(super) const CYRILLIC: &str = "йцукенгшщзхъфывапролджэячсмитьбюёіїє";
+pub(super) const QWERTY: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`s]'";
+
+/// Russian and Ukrainian letters on the same physical keys as an English ticker.
+fn latin_key(ch: char) -> char {
+    if ch.is_ascii() {
+        return ch;
+    }
     let lower = ch.to_lowercase().next().unwrap_or(ch);
-    let mapped = match lower {
-        'й' => 'q',
-        'ц' => 'w',
-        'у' => 'e',
-        'к' => 'r',
-        'е' => 't',
-        'н' => 'y',
-        'г' => 'u',
-        'ш' => 'i',
-        'щ' => 'o',
-        'з' => 'p',
-        'х' => '[',
-        'ъ' => ']',
-        'ф' => 'a',
-        'ы' => 's',
-        'в' => 'd',
-        'а' => 'f',
-        'п' => 'g',
-        'р' => 'h',
-        'о' => 'j',
-        'л' => 'k',
-        'д' => 'l',
-        'ж' => ';',
-        'э' => '\'',
-        'я' => 'z',
-        'ч' => 'x',
-        'с' => 'c',
-        'м' => 'v',
-        'и' => 'b',
-        'т' => 'n',
-        'ь' => 'm',
-        'б' => ',',
-        'ю' => '.',
-        'ё' => '`',
-        _ => return ch,
+    let Some(i) = CYRILLIC.chars().position(|key| key == lower) else {
+        return ch;
     };
+    let key = QWERTY.as_bytes()[i] as char;
     if ch.is_uppercase() {
-        mapped.to_ascii_uppercase()
+        key.to_ascii_uppercase()
     } else {
-        mapped
+        key
     }
 }
 
-/// Converts Russian-layout input to the corresponding English QWERTY keys when the query contains
-/// Russian letters; otherwise borrows the original string to avoid allocating for Latin input.
+/// The field rewrites itself only for an actual layout correction.
 pub(crate) fn normalize_layout(query: &str) -> std::borrow::Cow<'_, str> {
-    if query
-        .chars()
-        .any(|c| ('а'..='я').contains(&c) || ('А'..='Я').contains(&c) || c == 'ё' || c == 'Ё')
-    {
-        std::borrow::Cow::Owned(query.chars().map(ru_key_to_en).collect())
+    if query.chars().any(|c| latin_key(c) != c) {
+        std::borrow::Cow::Owned(query.chars().map(latin_key).collect())
     } else {
         std::borrow::Cow::Borrowed(query)
     }

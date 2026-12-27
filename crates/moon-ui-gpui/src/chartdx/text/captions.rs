@@ -61,15 +61,13 @@ use zone::{elastic_band, filter_header_right, zone_anchor, zone_bounds, zone_sta
 
 impl RenderState {
     /// Draw every configured caption for one pane and publish its backing plates.
-    ///
-    /// Returns whether the readout batch needs new geometry or a different plate opacity.
     pub(in crate::chartdx) fn draw_pane_captions(
         &mut self,
         ctx: &mut gpui::GpuCanvasTextContext<'_>,
         idx: usize,
         geom: CaptionGeomInput,
         caption_fg: Hsla,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<()> {
         let cfg = self.chart_labels.clone();
         let mut plates = [[0.0f32; 4]; CAPTION_PLATES];
         // The corner the order book shares. `None` means the pane is too small to caption at all,
@@ -231,7 +229,7 @@ impl RenderState {
             })
         }));
         self.panes[idx].volume_boxes = vol_hits;
-        Ok(changed)
+        Ok(())
     }
 
     /// Lay out the top captions before spending the remaining height on the venue list.

@@ -45,12 +45,27 @@ pub use tools::{
 
 use serde::{Deserialize, Serialize};
 
+/// The core reports alerts one at a time, with no end-of-list marker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AlertState {
+    #[default]
+    Unconfirmed,
+    /// Explicitly enabled on this connection. A strategy may follow before the echo.
+    Sent,
+    Confirmed,
+    DifferentGeometry,
+    /// A local off request must win over an earlier upsert still on its way back.
+    Disarming,
+}
+
 /// A single chart figure.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Figure {
-    /// Local ID, monotonically increasing within the store. For alerts, the same ID becomes
-    /// `obj_uid` when upserted to the core.
+    /// Stable local handle for selection, open menus and drawing order.
     pub id: u64,
+    /// The core's object ID. Older drawings used the local handle itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_uid: Option<u64>,
     pub kind: FigureKind,
     /// Line color in RGBA format.
     pub color: [u8; 4],
@@ -88,15 +103,8 @@ pub struct Figure {
     /// specific core, and there is no core to upsert to when the figure belongs to all of them.
     #[serde(default)]
     pub shared: bool,
-    /// When this session last sent an upsert for this figure, in Unix milliseconds; zero when it
-    /// sent none.
-    ///
-    /// Not persisted, and not a fact about the figure — a fact about a round trip in flight. The
-    /// reconcile below clears an `alert` the core turns out not to hold, and between our upsert and
-    /// the core's echo the core legitimately does not hold it yet. Measured on a live core, that
-    /// window is ~1.3 s.
-    #[serde(default, skip)]
-    pub alert_sent_ms: f64,
+    #[serde(skip)]
+    pub alert_state: AlertState,
     /// Whether the figure CAME FROM THE CORE (an alert drawn in Moonbot) and was decoded from
     /// a server blob rather than drawn locally. Such figures are NOT persisted because the
     /// server owns them, and they disappear when the server removes them. They can still be
@@ -120,9 +128,54 @@ impl Figure {
             alert: false,
             strategy_id: 0,
             shared: false,
-            alert_sent_ms: 0.0,
+            alert_uid: None,
+            alert_state: AlertState::Unconfirmed,
             from_server: false,
         }
+    }
+
+    /// An unchecked legacy drawing might still share its old serial with a different
+    /// terminal. Do not overwrite a stranger before the first snapshot arrives.
+    pub fn arm_uid(&self) -> u64 {
+        if self.alert_uid.is_none() && !self.has_alert() {
+            store::new_alert_uid()
+        } else {
+            self.obj_uid()
+        }
+    }
+
+    pub fn obj_uid(&self) -> u64 {
+        self.alert_uid.unwrap_or(self.id)
+    }
+
+    /// Delete checked drawings even during a partial snapshot. A matching report
+    /// from the core is enough also when the user has already unticked the box.
+    pub fn has_alert(&self) -> bool {
+        self.alert
+            || matches!(
+                self.alert_state,
+                AlertState::Confirmed | AlertState::DifferentGeometry
+            )
+    }
+
+    /// Only show active styling at this price if it was just requested or confirmed.
+    pub fn alert_at_drawing(&self) -> bool {
+        self.alert && matches!(self.alert_state, AlertState::Confirmed | AlertState::Sent)
+    }
+
+    /// A local line remembered from an older connection has no verified core target yet.
+    pub fn can_move_alert(&self) -> bool {
+        self.alert && self.alert_state != AlertState::Unconfirmed
+    }
+
+    /// Delphi dates can change the last fraction of a millisecond on a round trip.
+    fn same_geometry(&self, other: &Self) -> bool {
+        let (a, b) = (self.kind.shape(), other.kind.shape());
+        (0..a.handle_count()).all(|i| match (a.handle(i), b.handle(i)) {
+            (Some(x), Some(y)) => x.price == y.price && (x.time_ms - y.time_ms).abs() < 1.0,
+            (None, None) => true,
+            _ => false,
+        })
     }
 
     /// The tool that draws this figure.
@@ -167,7 +220,7 @@ impl Figure {
     /// Whether this figure can be shared across cores: an armed alert belongs to its core, and a
     /// server-owned figure is not ours to widen.
     pub fn can_share(&self) -> bool {
-        !self.alert && !self.from_server
+        !self.has_alert() && !self.from_server
     }
 }
 

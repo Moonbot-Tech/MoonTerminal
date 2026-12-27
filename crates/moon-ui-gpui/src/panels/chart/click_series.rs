@@ -187,6 +187,7 @@ struct Seen {
     button: MouseButton,
     native: usize,
     own: usize,
+    navigation: bool,
     at_ms: f64,
     pos: (f32, f32),
 }
@@ -265,10 +266,27 @@ impl ClickSeries {
             button,
             native,
             own,
+            navigation: false,
             at_ms,
             pos,
         });
         own
+    }
+
+    /// The previous left press, only if it reached chart navigation.
+    pub(super) fn main_press(&self) -> Option<(f64, (f32, f32))> {
+        self.last.filter(|p| p.navigation).map(|p| (p.at_ms, p.pos))
+    }
+
+    /// Navigation has a fixed 400 ms interval, independent of the trading click count.
+    pub(super) fn opens_main(&mut self, first: Option<(f64, (f32, f32))>) -> bool {
+        let Some(last) = &mut self.last else {
+            return false;
+        };
+        last.navigation = true;
+        first.is_some_and(|(at, pos)| {
+            (0.0..400.0).contains(&(last.at_ms - at)) && same_spot(pos, last.pos)
+        })
     }
 
     /// Where the last press landed, if it is recent enough to be the one being handled now.
@@ -298,8 +316,7 @@ impl ClickSeries {
     /// A vacated stack slot keeps its panel and takes the next coin, so without this the press that
     /// landed on the previous market could chain into a double click that trades the new one.
     pub(in crate::panels) fn reset(&mut self) {
-        self.last = None;
-        self.claimed = false;
+        *self = Self::default();
     }
 
     /// Claim the series in progress: every remaining press of it belongs to the same gesture.

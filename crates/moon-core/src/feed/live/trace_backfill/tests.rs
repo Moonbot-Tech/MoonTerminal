@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn window_asks_go_first_and_nothing_is_queued_twice() {
     let mut pacer = TracePacer::default();
-    pacer.push_back([10, 20, 30]);
+    pacer.push_back([10, 20, 20, 30]);
     pacer.push_front(20);
     pacer.push_front(99);
     pacer.push_back([10]);
@@ -59,7 +59,7 @@ fn three_failures_in_a_row_abandon_the_queue() {
     now += MIN_INTERVAL;
     let e = pacer.take_due(now).unwrap();
     pacer.answered(d, false);
-    pacer.answered(e, false);
+    assert_eq!(pacer.answered(e, false), VecDeque::from([6, 7, 8, 9, 10]));
     assert_eq!(pacer.queued(), 0);
     // A later ask starts over.
     pacer.push_front(77);
@@ -72,5 +72,7 @@ fn the_queue_is_capped_at_the_back() {
     let mut pacer = TracePacer::default();
     pacer.push_back(1..=(QUEUE_CAP as i64 + 5));
     assert_eq!(pacer.queued(), QUEUE_CAP);
-    assert_eq!(pacer.take_due(Instant::now()), Some(1));
+    assert_eq!(pacer.push_front(-1), Some(QUEUE_CAP as i64));
+    assert_eq!(pacer.take_due(Instant::now()), Some(-1));
+    assert_eq!(pacer.take_due(Instant::now() + MIN_INTERVAL), Some(1));
 }

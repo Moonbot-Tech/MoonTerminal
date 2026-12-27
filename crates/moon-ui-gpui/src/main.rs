@@ -291,15 +291,6 @@ struct Backend {
     layout_dirty: bool,
     /// Last layout write failed. Independent acknowledgements cannot clear the retry notice.
     layout_save_failed: bool,
-    /// Cached empty-field coin suggestions, one entry per search field's core scope.
-    ///
-    /// Building a suggestion list walks every market of every provider, so it runs when a popup
-    /// OPENS and never at render. One entry per key, not a single slot: the tab strip and a
-    /// detached window can hold popups open at the same time and would otherwise blank each other.
-    coin_suggest: HashMap<
-        (String, Option<moon_core::config::ChartBucket>),
-        crate::controls::coin_search::CoinSuggestEntry,
-    >,
     /// Process-lifetime window state that survives view replacement but is never serialized.
     ui_session: UiSessionState,
     /// Per-group detect-strip presentation: dimensions, chart, rail, and size slots.
@@ -367,15 +358,6 @@ struct Backend {
     auto_dock_automatic_persistence_allowed: bool,
     /// Whether the Auto topology authority changed since the last debounced atomic save.
     auto_dock_dirty: bool,
-    /// Y-axis price scale of the window's active chart; `None` means automatic scaling.
-    /// Scale is stored per tab, so this field mirrors the active tab for the toolbar. A toolbar
-    /// selection increments `price_scale_rev`, causing `ChartTabs` to update the active panel.
-    price_scale: Option<f32>,
-    /// Window group addressed by the most recent scale request.
-    price_scale_group: Option<String>,
-    /// Addressable scale-request revision, incremented by dropdown changes, scale hotkeys, and FireTest.
-    /// `ChartTabs` applies `price_scale` to the active panel when this grows, not on every frame.
-    price_scale_rev: u64,
     /// Group owning the latest time-axis super-zoom hotkey step.
     super_zoom_group: Option<String>,
     /// Direction of the latest time-axis step.
@@ -703,9 +685,6 @@ struct Backend {
     /// and the app-wide keystroke interceptor already reach this entity. Keyed on
     /// `AnyWindowHandle` so the hold knows which window armed it.
     cancel_hold: crate::hotkeys::cancel_hold::CancelHold<gpui::AnyWindowHandle>,
-    /// Last observed aggregate revision of server-side chart alerts, gating remote-figure
-    /// reconciliation in the feed-drain path.
-    last_chart_alerts_activity: u64,
     /// Trade edges waiting for their serialized playback turn.
     trade_playback: backend::trade_sound::TradePlayback,
     /// Latest out-of-view trade sound started while an Auto group window was active.

@@ -147,8 +147,7 @@ fn scale_dropdown(
 /// Builds the main window's chart-tab-strip scale dropdown beside the layout-settings button.
 ///
 /// Applies the selection ONLY to the active Main, AddToChart, or Custom tab without changing other
-/// tabs or windows. Persistence covers Main and AddToChart; the current `persist_scales` path omits
-/// Custom tabs.
+/// tabs or windows.
 pub(crate) fn scale_dropdown_for_tabs(
     cx: &App,
     scale: Option<f32>,
@@ -237,7 +236,7 @@ pub(crate) fn scale_dropdown_for_trade_window(
 pub(crate) fn scale_dropdown_for_add_stack(
     cx: &App,
     scale: Option<f32>,
-    stack: Entity<crate::chart_tabs::AddChartStack>,
+    host: Entity<crate::chart_tabs::DetachedChartHost>,
     p: MoonPalette,
 ) -> AnyElement {
     scale_dropdown(
@@ -250,9 +249,7 @@ pub(crate) fn scale_dropdown_for_add_stack(
         MoonSize::Xs.into(),
         p,
         move |pct, cx| {
-            // A pick is a command: it must reach the panels even when it names the step already
-            // shown, which is how a vertical drag is undone (`stack::force_panels_scale`).
-            stack.update(cx, |st, scx| st.force_scale(pct, scx));
+            host.update(cx, |window, cx| window.pick_scale(pct, cx));
         },
     )
     .into_any_element()
