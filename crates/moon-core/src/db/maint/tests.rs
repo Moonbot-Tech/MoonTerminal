@@ -16,24 +16,16 @@ fn timed_out_trades_compaction_finishes_the_daily_slot() {
     let marker = fixture.0.join("marker");
     let (reply, rx) = std::sync::mpsc::channel();
     let result = rx.recv_timeout(Duration::ZERO);
-    compact_due_into(
-        &marker,
-        &dbs[2..3],
-        NOON_MS,
-        |_| true,
-        |_| compact_daily_trades_result(result),
-    )
+    compact_due_into(&marker, &dbs[2..3], NOON_MS, |_| {
+        compact_daily_trades_result(result)
+    })
     .unwrap();
     assert!(reply.send(Ok(())).is_ok());
     assert_eq!(rx.recv().unwrap(), Ok(()));
     assert!(matches!(
-        compact_due_into(
-            &marker,
-            &dbs[2..3],
-            NOON_MS + 1,
-            |_| true,
-            |_| panic!("long VACUUM retried")
-        ),
+        compact_due_into(&marker, &dbs[2..3], NOON_MS + 1, |_| panic!(
+            "long VACUUM retried"
+        )),
         Ok(DueOutcome::Current(_))
     ));
     assert!(
@@ -93,25 +85,19 @@ fn refused_reports_access_skips_only_reports_and_advances_slot() {
     let marker = fixture.0.join("marker");
     let maintenance = std::sync::Mutex::new(());
     let calls = RefCell::new(Vec::new());
-    compact_due_into(
-        &marker,
-        &dbs,
-        NOON_MS,
-        |_| true,
-        |db| {
-            compact_daily_db(
-                db,
-                &dbs[0],
-                &dbs[1],
-                &maintenance,
-                || anyhow::bail!("injected lease refusal"),
-                |path| {
-                    calls.borrow_mut().push(path.to_path_buf());
-                    Ok(())
-                },
-            )
-        },
-    )
+    compact_due_into(&marker, &dbs, NOON_MS, |db| {
+        compact_daily_db(
+            db,
+            &dbs[0],
+            &dbs[1],
+            &maintenance,
+            || anyhow::bail!("injected lease refusal"),
+            |path| {
+                calls.borrow_mut().push(path.to_path_buf());
+                Ok(())
+            },
+        )
+    })
     .unwrap();
     assert_eq!(*calls.borrow(), vec![dbs[1].clone(), dbs[2].clone()]);
     assert_eq!(
@@ -171,25 +157,21 @@ fn runs_once_per_noon_slot_and_skips_missing_sources() {
         Ok(())
     };
     assert!(matches!(
-        compact_due_into(&marker, &dbs, noon - 1, |_| true, compact).unwrap(),
+        compact_due_into(&marker, &dbs, noon - 1, compact).unwrap(),
         DueOutcome::Created(_)
     ));
     assert_eq!(*calls.borrow(), dbs[..3]);
-    compact_due_into(&marker, &dbs, noon, |_| true, compact).unwrap();
+    compact_due_into(&marker, &dbs, noon, compact).unwrap();
     assert_eq!(calls.borrow().len(), 6);
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), noon.to_string());
     assert!(matches!(
-        compact_due_into(
-            &marker,
-            &dbs,
-            noon + 1,
-            |_| true,
-            |_| panic!("current slot compacted twice")
-        )
+        compact_due_into(&marker, &dbs, noon + 1, |_| panic!(
+            "current slot compacted twice"
+        ))
         .unwrap(),
         DueOutcome::Current(_)
     ));
-    compact_due_into(&marker, &dbs, noon + DAY_MS, |_| true, compact).unwrap();
+    compact_due_into(&marker, &dbs, noon + DAY_MS, compact).unwrap();
     assert_eq!(calls.borrow().len(), 9);
 }
 
@@ -200,31 +182,19 @@ fn busy_strategies_retry_without_repeating_finished_peers() {
     let dbs = fixture.databases();
     let marker = fixture.0.join("marker");
     let calls = RefCell::new(Vec::new());
-    let result = compact_due_into(
-        &marker,
-        &dbs,
-        NOON_MS,
-        |_| true,
-        |path| {
-            anyhow::ensure!(path != dbs[1], "injected failure");
-            calls.borrow_mut().push(path.to_path_buf());
-            Ok(())
-        },
-    );
+    let result = compact_due_into(&marker, &dbs, NOON_MS, |path| {
+        anyhow::ensure!(path != dbs[1], "injected failure");
+        calls.borrow_mut().push(path.to_path_buf());
+        Ok(())
+    });
     assert!(result.is_err());
     assert_eq!(*calls.borrow(), vec![dbs[0].clone(), dbs[2].clone()]);
     assert!(std::fs::read_to_string(&marker).unwrap().contains(':'));
     calls.borrow_mut().clear();
-    compact_due_into(
-        &marker,
-        &dbs,
-        NOON_MS,
-        |_| true,
-        |path| {
-            calls.borrow_mut().push(path.to_path_buf());
-            Ok(())
-        },
-    )
+    compact_due_into(&marker, &dbs, NOON_MS, |path| {
+        calls.borrow_mut().push(path.to_path_buf());
+        Ok(())
+    })
     .unwrap();
     assert_eq!(*calls.borrow(), vec![dbs[1].clone()]);
     assert_eq!(
@@ -239,21 +209,34 @@ fn insufficient_room_skips_database_but_advances_marker() {
     let fixture = Fixture::new();
     let dbs = fixture.databases();
     let marker = fixture.0.join("marker");
-    let calls = RefCell::new(Vec::new());
-    compact_due_into(
-        &marker,
-        &dbs,
-        NOON_MS,
-        |path| path != dbs[1],
-        |path| {
-            calls.borrow_mut().push(path.to_path_buf());
-            Ok(())
-        },
-    )
+    for db in &dbs[..3] {
+        Connection::open(db).unwrap().execute_batch("CREATE TABLE payload(data); INSERT INTO payload VALUES(zeroblob(32768)); DELETE FROM payload").unwrap();
+    }
+    compact_due_into(&marker, &dbs, NOON_MS, |path| {
+        compact_db(path, |p| p != dbs[1])
+    })
     .unwrap();
-    assert_eq!(*calls.borrow(), vec![dbs[0].clone(), dbs[2].clone()]);
+    for db in &dbs[..3] {
+        assert_eq!(
+            needs_vacuum(&Connection::open(db).unwrap()).unwrap(),
+            db == &dbs[1]
+        );
+    }
     assert_eq!(
         std::fs::read_to_string(marker).unwrap(),
         NOON_MS.to_string()
     );
+}
+
+/// Compare a growing database with the same file after removing its payload.
+#[test]
+fn daily_rewrite_requires_reclaimable_pages() {
+    let fixture = Fixture::new();
+    let path = fixture.0.join("replica");
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("CREATE TABLE trades(data); INSERT INTO trades VALUES(zeroblob(131072));")
+        .unwrap();
+    assert!(!needs_vacuum(&conn).unwrap());
+    conn.execute("DELETE FROM trades", []).unwrap();
+    assert!(needs_vacuum(&conn).unwrap());
 }

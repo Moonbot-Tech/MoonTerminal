@@ -634,21 +634,6 @@ pub fn spawn_writer(permit: report_recovery::ReportWritePermit) -> Option<Report
                     }
                 }
                 drop(_ack_guard);
-                // If this batch dropped the legacy table, run a one-off VACUUM outside the
-                // transaction to reclaim its hundreds of MB. Only the writer is blocked.
-                if rep_state.vacuum_pending {
-                    let t = std::time::Instant::now();
-                    match wal::vacuum(&conn) {
-                        Ok(_) => {
-                            rep_state.vacuum_pending = false;
-                            log::info!(
-                                "reports: post-legacy VACUUM completed in {}s",
-                                t.elapsed().as_secs()
-                            );
-                        }
-                        Err(e) => log::warn!("отчёты: VACUUM не удался: {e}"),
-                    }
-                }
                 // A passive checkpoint never waits for an Analytics reader. Inspect its
                 // returned progress instead of mistaking a busy result row for success.
                 if last_ckpt.elapsed() >= Duration::from_secs(60) {

@@ -712,7 +712,6 @@ fn probe_startup_replica_maintenance_100k() {
         starts,
         legacy_exists: true,
         synced: (1..=10).collect(),
-        vacuum_pending: false,
         indexes_done: true,
         awaiting_resync: HashMap::new(),
     };

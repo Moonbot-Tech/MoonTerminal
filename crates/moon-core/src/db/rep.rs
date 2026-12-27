@@ -270,10 +270,6 @@ pub(super) struct RepState {
     /// Initialization uses this set to purge legacy rows left by terminal versions
     /// that still wrote close-SQL reports; protocol v4 has no such write path.
     pub(super) synced: HashSet<u64>,
-    /// The legacy table was dropped, so the writer must VACUUM after committing
-    /// the batch; VACUUM is forbidden inside the transaction, and without it the
-    /// database retains the dropped table's allocated space.
-    pub(super) vacuum_pending: bool,
     /// Whether every replica index is guaranteed to exist, avoiding CREATE calls
     /// for every core schema.
     indexes_done: bool,
@@ -528,7 +524,6 @@ pub(super) fn init(
         starts,
         legacy_exists,
         synced,
-        vacuum_pending: false,
         indexes_done,
         awaiting_resync: HashMap::new(),
     };
@@ -576,7 +571,6 @@ fn drop_legacy_if_empty(conn: &Connection, st: &mut RepState) -> rusqlite::Resul
     if left == 0 {
         conn.execute("DROP TABLE closed_sell_reports", [])?;
         st.legacy_exists = false;
-        st.vacuum_pending = true;
         meta_set_i64(conn, "legacy_dropped", 1)?;
         log::info!(
             "отчёты(rep): легаси-таблица closed_sell_reports снесена — все ядра на typed-реплике"
