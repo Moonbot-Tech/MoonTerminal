@@ -292,13 +292,9 @@ fn spawn_writer() -> Option<StratSink> {
                         ) {
                             Ok(n) if n > 0 => {
                                 gen_writer.fetch_add(1, Ordering::Relaxed);
-                                crate::backups::notify_strategy_commit(core_uid);
                                 true
                             }
-                            Ok(_) => {
-                                crate::backups::notify_strategy_commit(core_uid);
-                                true
-                            }
+                            Ok(_) => true,
                             Err(e) => {
                                 log::error!(
                                     "стратегии(db): набор ядра {core_uid} не записался: {e:#}"

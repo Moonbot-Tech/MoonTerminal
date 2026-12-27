@@ -1531,15 +1531,13 @@ config as a whole. Besides the process-lock, the snapshot re-reads both sources 
 this detects a replacement from a second terminal instance and leaves the slot for a retry instead of a mixed copy.
 
 `strat_db::backup` stores consistent SQLite copies in
-`<data_dir>/backups/strategies/<UTC timestamp>/strategies.sqlite`. If the existing database contains
-at least one strategy row, startup catch-up is allowed immediately. On a clean database a scheduled snapshot waits
-until the writer has successfully applied one full set from each active core with the strategies feed
-enabled; an empty set also counts as delivered. The feed advances its delivery-cursor only on
+`<data_dir>/backups/strategies/<UTC timestamp>/strategies.sqlite`. At startup and at each UTC noon,
+the daily job checks for a committed strategy row. A missing or empty database skips that slot.
+A single core's data is enough, even when another core is offline. Each full set remains atomic.
+The feed advances its delivery cursor only on
 confirmation of a successful SQLite commit from the writer: an overflowed queue or a write error leaves
-the same set for a one-second retry even without a new MoonProto event. A change of core membership through
-Settings updates the barrier, and the final rename runs under a short topology claim, so a new
-core cannot appear between the generation check and the publish. After a temporary error of a ready
-source the backup-job retries the overdue slot in five minutes. The manual button on the
+the same set for a one-second retry even without a new MoonProto event. After a temporary read or copy
+error the backup job retries in five minutes. The manual button on the
 Storage tab uses the same atomic mechanism, but always creates a separate snapshot and does not replace
 the mandatory noon one.
 

@@ -255,7 +255,7 @@ pub(super) fn backup_before_schema_migration() {
             )
         }
         Ok(DueOutcome::Current(_)) | Ok(DueOutcome::SourceMissing) => {}
-        Ok(DueOutcome::Pending) => unreachable!("settings backups have no readiness predicate"),
+        Ok(DueOutcome::Empty) => unreachable!("settings always require both files"),
         Err(error) => log::warn!("settings backup before schema migration failed: {error:#}"),
     }
 }

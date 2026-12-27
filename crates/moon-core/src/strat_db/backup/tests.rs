@@ -50,7 +50,7 @@ fn create_database(path: &Path) {
 
 /// Treating a schema-only database as inherited data would recreate the observed empty snapshot.
 #[test]
-fn inherited_readiness_requires_a_durable_strategy_row() {
+fn the_first_noon_with_a_strategy_row_needs_no_live_cores() {
     let root = temp_root("row-probe");
     let source = root.join("strategies.sqlite");
     let connection = Connection::open(&source).unwrap();
@@ -58,14 +58,23 @@ fn inherited_readiness_requires_a_durable_strategy_row() {
         .execute("CREATE TABLE strategies (name TEXT NOT NULL)", [])
         .unwrap();
     drop(connection);
-    assert!(!source_has_strategy_rows_at(&source));
+    let backups = root.join("backups");
+    let noon = 20_000 * DAY_MS + NOON_MS;
+    assert_eq!(
+        backup_due_into(&source, &backups, noon - 1).unwrap(),
+        DueOutcome::Empty
+    );
+    assert!(!backups.exists());
 
     let connection = Connection::open(&source).unwrap();
     connection
         .execute("INSERT INTO strategies VALUES ('alpha')", [])
         .unwrap();
     drop(connection);
-    assert!(source_has_strategy_rows_at(&source));
+    assert_eq!(
+        backup_due_into(&source, &backups, noon).unwrap(),
+        DueOutcome::Created(backups.join(utc_stamp_compact(noon)))
+    );
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -75,28 +84,6 @@ fn create_snapshot_dir(backups: &Path, name: &str) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(DATABASE_NAME), b"SQLite format 3\0").unwrap();
     std::fs::write(dir.join(COMPLETION_NAME), COMPLETION_CONTENT).unwrap();
-}
-
-/// Publish a test snapshot without production-global topology state.
-fn publish_current(
-    _generation: u64,
-    store: &SnapshotStore<'_>,
-    staging: &Path,
-    stamp: &str,
-) -> anyhow::Result<Option<ExactPublication>> {
-    store
-        .publish_exact(staging, stamp, is_completed_snapshot)
-        .map(Some)
-}
-
-/// Reject a test snapshot as belonging to a stale topology.
-fn publish_stale(
-    _generation: u64,
-    _store: &SnapshotStore<'_>,
-    _staging: &Path,
-    _stamp: &str,
-) -> anyhow::Result<Option<ExactPublication>> {
-    Ok(None)
 }
 
 /// Replacing the due slot with `now_ms` would publish catch-up under the launch time and fail to
@@ -110,8 +97,8 @@ fn a_late_start_publishes_the_missing_noon_slot_once() {
     let day = 20_000 * DAY_MS;
     let now = day + NOON_MS + 3 * 60 * 60 * 1_000;
 
-    let first = backup_due_into(&src, &backups, now, 1, publish_current).unwrap();
-    let second = backup_due_into(&src, &backups, now + 1_000, 1, publish_current).unwrap();
+    let first = backup_due_into(&src, &backups, now).unwrap();
+    let second = backup_due_into(&src, &backups, now + 1_000).unwrap();
 
     assert!(matches!(first, DueOutcome::Created(_)));
     assert_eq!(
@@ -132,44 +119,20 @@ fn a_late_start_publishes_the_missing_noon_slot_once() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// Treating a missing lazy database as success would sleep until tomorrow and permanently miss
-/// today's backup when the first strategy snapshot creates the database minutes later.
+/// Never create a lazy database in order to decide whether it needs a copy.
 #[test]
-fn an_absent_lazy_database_keeps_the_due_slot_pending() {
+fn missing_and_empty_strategy_files_skip_the_slot() {
     let root = temp_root("missing");
     let backups = root.join("backups");
-
-    let outcome = backup_due_into(
-        &root.join("strategies.sqlite"),
-        &backups,
-        20_000 * DAY_MS,
-        1,
-        publish_current,
-    )
-    .unwrap();
-
-    assert_eq!(outcome, DueOutcome::SourceMissing);
-    assert!(!backups.exists());
-    let _ = std::fs::remove_dir_all(root);
-}
-
-/// Publishing after topology changed could omit a newly enabled core from the canonical day.
-#[test]
-fn a_stale_topology_discards_its_assembled_snapshot() {
-    let root = temp_root("stale-topology");
     let source = root.join("strategies.sqlite");
-    let backups = root.join("backups");
-    create_database(&source);
-
-    let outcome = backup_due_into(&source, &backups, 0, 7, publish_stale).unwrap();
-
-    assert_eq!(outcome, DueOutcome::Pending);
-    assert!(
-        std::fs::read_dir(&backups)
-            .map(|entries| entries.count() == 0)
-            .unwrap_or(true),
-        "a stale assembly must publish neither a slot nor staging debris"
-    );
+    let due = || backup_due_into(&source, &backups, 20_000 * DAY_MS);
+    assert_eq!(due().unwrap(), DueOutcome::Empty);
+    assert!(!source.exists());
+    std::fs::write(&source, []).unwrap();
+    assert_eq!(due().unwrap(), DueOutcome::Empty);
+    std::fs::write(&source, b"not a database").unwrap();
+    assert!(due().is_err());
+    assert!(!backups.exists());
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -239,7 +202,7 @@ fn a_foreign_lookalike_cannot_satisfy_the_scheduled_slot() {
     std::fs::write(occupied.join(DATABASE_NAME), b"not sqlite at all").unwrap();
     std::fs::write(occupied.join(COMPLETION_NAME), COMPLETION_CONTENT).unwrap();
 
-    let error = backup_due_into(&src, &backups, noon, 1, publish_current).unwrap_err();
+    let error = backup_due_into(&src, &backups, noon).unwrap_err();
 
     assert!(
         error

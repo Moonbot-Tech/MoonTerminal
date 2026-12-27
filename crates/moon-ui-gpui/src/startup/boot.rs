@@ -69,10 +69,9 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         instance,
     } = input;
 
-    // FireTest drives production surfaces but must not create durable backups. Normal startup
-    // starts the shared UTC-noon scheduler before sessions can initialize a fresh strategy database.
+    // FireTest drives production surfaces but must not create durable backups.
     if firetest_config.is_none() {
-        moon_core::backups::start_daily(&cfg);
+        moon_core::backups::start_daily();
     }
     // Apply the configured UI language to the global rust-i18n locale used by t! here and in MoonUI.
     rust_i18n::set_locale(cfg.language.code());

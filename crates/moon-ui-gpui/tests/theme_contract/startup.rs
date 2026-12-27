@@ -297,12 +297,11 @@ fn firetest_does_not_start_the_daily_backup_scheduler() {
         .expect("the FireTest exclusion must have a bounded body");
 
     assert!(
-        gate.contains("moon_core::backups::start_daily(&cfg);"),
+        gate.contains("moon_core::backups::start_daily();"),
         "the daily backup scheduler must start only inside the FireTest exclusion"
     );
     assert_eq!(
-        boot.matches("moon_core::backups::start_daily(&cfg);")
-            .count(),
+        boot.matches("moon_core::backups::start_daily();").count(),
         1,
         "an unguarded second scheduler start would let FireTest create backups"
     );

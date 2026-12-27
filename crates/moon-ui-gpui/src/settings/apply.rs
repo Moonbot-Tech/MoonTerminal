@@ -298,7 +298,6 @@ impl SettingsView {
             // write succeeds. Applying the keep here, not in the draft callback, is what
             // lets Cancel leave retained history alone.
             moon_core::session::order_lines::apply_orders_config(&after.orders);
-            moon_core::backups::update_daily_sources(after);
             use moon_core::config::{is_sealed, paths};
             let skipped = [
                 paths::theme_path(),
