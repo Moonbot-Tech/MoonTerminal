@@ -132,9 +132,9 @@ report.selection.restore_queued: "Đã xếp hàng khôi phục: %{n}. Lựa ch�
 # Toast caption of a deal delete/restore the core rejected (MoonBot 7.74 F6+).
 report.selection.rows_change: "Xóa hoặc khôi phục giao dịch"
 # A strategy purge stopped: the core's report database changed after the deals were read.
-report.selection.changed: "Báo cáo trên lõi đã thay đổi. Hãy làm mới báo cáo và chọn lại các giao dịch."
+report.selection.changed: "Báo cáo trên core đã thay đổi. Hãy làm mới báo cáo và chọn lại các giao dịch."
 # The core rejected a Report delete/restore (its report database changed); the terminal already deselected that core's deals and re-read the report.
-report.selection.rejected: "Báo cáo trên lõi đã thay đổi nên không giao dịch nào bị ẩn hay khôi phục. Đã bỏ chọn các giao dịch của lõi này và đọc lại báo cáo — hãy chọn lại."
+report.selection.rejected: "Báo cáo trên core đã thay đổi nên không giao dịch nào bị ẩn hay khôi phục. Đã bỏ chọn các giao dịch của core này và đọc lại báo cáo — hãy chọn lại."
 # Delete/restore refused before sending: the report replica has no checkpoint yet (epoch 0).
 report.selection.syncing: "Báo cáo vẫn đang đồng bộ. Hãy thử lại sau ít phút."
 # The trigger draws a MoonUI icon asset, added in code; the dictionary contains text only.
@@ -202,9 +202,9 @@ report.avg_order_pct_current_tip: "Lãi so với lệnh trung bình theo tỷ gi
 # Explicit selection of two or more cores. %{cores} is report.avg_order_cores_* with that
 # selection's length. The short text above does not change. Partial still wins over the
 # current-rate sentence.
-report.avg_order_cores_one: "trên %{n} lõi"
-report.avg_order_cores_few: "trên %{n} lõi"
-report.avg_order_cores_many: "trên %{n} lõi"
+report.avg_order_cores_one: "trên %{n} core"
+report.avg_order_cores_few: "trên %{n} core"
+report.avg_order_cores_many: "trên %{n} core"
 report.avg_order_pct_cores_tip: "Lãi so với lệnh trung bình: %{pct}. Lệnh trung bình: %{avg}, lệnh đã tính: %{n}, %{cores}"
 report.avg_order_pct_partial_cores_tip: "Lãi so với lệnh trung bình: %{pct}. Lệnh trung bình: %{avg}, lệnh đã tính: %{n}, %{cores}; chưa tính: %{excluded}"
 report.avg_order_pct_current_cores_tip: "Lãi so với lệnh trung bình theo tỷ giá hiện tại: %{pct}. Lệnh trung bình: %{avg}, lệnh đã tính: %{n}, %{cores}"

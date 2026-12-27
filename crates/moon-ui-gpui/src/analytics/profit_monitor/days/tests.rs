@@ -152,7 +152,7 @@ fn core_captions_use_real_count_grammar_instead_of_empty_templates() {
         ("es", vec![(1, "núcleo"), (21, "núcleos")]),
         ("pt", vec![(1, "núcleo"), (21, "núcleos")]),
         ("tr", vec![(1, "çekirdek"), (21, "çekirdek")]),
-        ("vi", vec![(1, "lõi"), (21, "lõi")]),
+        ("vi", vec![(1, "core"), (21, "core")]),
         ("zh", vec![(1, "个内核"), (21, "个内核")]),
     ] {
         let _locale = crate::test_locale::force(locale);

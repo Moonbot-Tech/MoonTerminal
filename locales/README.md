@@ -121,6 +121,8 @@ vocabulary. Every new or rewritten value follows them:
   «puedes». Third-person «su» about a core, an order or a strategy stays. An exchange is
   «el exchange», plural «los exchanges», never «bolsa». The core is «núcleo».
 - **zh** — the core is «内核», never «核心»; an exchange is «交易所».
+- **pt** — an exchange is «a corretora», so the exchange filter offers «Todas».
+- **vi** — call the Moonbot core «core», as in the Core Status panel, throughout the terminal and Telegram.
 
 Labels quoted from Moonbot Classic itself (its Moon Proto window, its expert settings) stay exactly
 as it writes them, whatever this list says.
