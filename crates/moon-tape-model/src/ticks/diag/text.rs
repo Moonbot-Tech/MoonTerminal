@@ -230,6 +230,14 @@ fn segments(out: &mut String, report: &Report) {
     }
 }
 
+/// Keep the supplied order and omit counters that have nothing to report.
+fn counts(rows: impl IntoIterator<Item = (&'static str, usize)>) -> Vec<String> {
+    rows.into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(label, n)| format!("{label} {n}"))
+        .collect()
+}
+
 /// One segment's block.
 fn segment(out: &mut String, seg: &Segment) {
     let k = &seg.key;
@@ -264,16 +272,11 @@ fn segment(out: &mut String, seg: &Segment) {
     let x = &seg.exit;
     let unjudged: usize = x.unjudged.values().sum();
     let _ = writeln!(out, "  exit ✓{} ✗{} ·{}", x.hits, x.misses, unjudged);
-    let mut misses = Vec::new();
-    if x.stop_not_fired > 0 {
-        misses.push(format!("stop not fired {}", x.stop_not_fired));
-    }
-    if x.custom_ema_not_fired > 0 {
-        misses.push(format!("custom EMA not fired {}", x.custom_ema_not_fired));
-    }
-    if x.no_level > 0 {
-        misses.push(format!("no level at close {}", x.no_level));
-    }
+    let mut misses = counts([
+        ("stop not fired", x.stop_not_fired),
+        ("custom EMA not fired", x.custom_ema_not_fired),
+        ("no level at close", x.no_level),
+    ]);
     let level_n = x.level.len() + x.level_no_dev;
     let level_abs: Vec<f64> = x.level.iter().map(|d| d.abs()).collect();
     if level_n > 0 {
@@ -305,29 +308,19 @@ fn segment(out: &mut String, seg: &Segment) {
     }
     stop_lines(out, seg);
     if unjudged > 0 {
-        let why: Vec<String> = x
-            .unjudged
-            .iter()
-            .map(|(label, n)| format!("{label} {n}"))
-            .collect();
+        let why = counts(x.unjudged.iter().map(|(&label, &n)| (label, n)));
         let _ = writeln!(out, "    · {}", why.join(" · "));
     }
-    let rules: Vec<String> = RuleFlags::default()
+    let names = RuleFlags::default()
         .named()
-        .iter()
-        .zip(seg.rules)
-        .filter(|(_, n)| *n > 0)
-        .map(|((name, _), n)| format!("{name} {n}"))
-        .collect();
+        .into_iter()
+        .map(|(name, _)| name);
+    let rules = counts(names.zip(seg.rules));
     if !rules.is_empty() {
         let _ = writeln!(out, "  rules on: {}", rules.join(" · "));
     }
     if !seg.outside.is_empty() {
-        let fields: Vec<String> = seg
-            .outside
-            .iter()
-            .map(|(field, n)| format!("{field} {n}"))
-            .collect();
+        let fields = counts(seg.outside.iter().map(|(&field, &n)| (field, n)));
         let _ = writeln!(out, "  fields outside the model: {}", fields.join(" · "));
     }
 }
@@ -346,11 +339,11 @@ fn quantile_f(values: &[f64], q: f64) -> Option<f64> {
 fn stop_lines(out: &mut String, seg: &Segment) {
     let x = &seg.exit;
     if !x.triggers.is_empty() {
-        let by: Vec<String> = x
-            .triggers
-            .iter()
-            .map(|(trigger, n)| format!("{} {n}", trigger_label(*trigger)))
-            .collect();
+        let by = counts(
+            x.triggers
+                .iter()
+                .map(|(&trigger, &n)| (trigger_label(trigger), n)),
+        );
         let mut line = format!("  model stop fired by: {}", by.join(" · "));
         if !x.late_by.is_empty() {
             let missed: Vec<String> = x
@@ -375,20 +368,19 @@ fn stop_lines(out: &mut String, seg: &Segment) {
     }
     if !x.quotes.is_empty() {
         let (own, other) = if seg.key.short {
-            ("ASK", "BID")
+            ("only ASK", "only BID")
         } else {
-            ("BID", "ASK")
+            ("only BID", "only ASK")
         };
-        let parts: Vec<String> = x
-            .quotes
-            .iter()
-            .map(|(quote, n)| match quote {
-                QuoteSide::Both => format!("both {n}"),
-                QuoteSide::StopSideOnly => format!("only {own} {n}"),
-                QuoteSide::OtherSideOnly => format!("only {other} {n}"),
-                QuoteSide::Neither => format!("neither {n}"),
-            })
-            .collect();
+        let parts = counts(x.quotes.iter().map(|(quote, &n)| {
+            let label = match quote {
+                QuoteSide::Both => "both",
+                QuoteSide::StopSideOnly => own,
+                QuoteSide::OtherSideOnly => other,
+                QuoteSide::Neither => "neither",
+            };
+            (label, n)
+        }));
         let _ = writeln!(
             out,
             "  core's quote past the stop level: {}",
