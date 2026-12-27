@@ -188,7 +188,7 @@ pub(super) fn alert_params(s: &StrategySnapshot, schema: Option<&StrategySchema>
     }
 }
 
-/// Formats a strategy field value for read-only display in badges.
+/// Editable rows, schema defaults and copies share this text, so numbers must round-trip.
 pub(crate) fn fmt_field(v: &FieldValue) -> String {
     match v {
         FieldValue::Bool(b) => if *b { "Yes" } else { "No" }.to_string(),
@@ -198,8 +198,8 @@ pub(crate) fn fmt_field(v: &FieldValue) -> String {
         FieldValue::UInt64(n) => n.to_string(),
         FieldValue::Byte(n) => n.to_string(),
         FieldValue::Word(n) => n.to_string(),
-        FieldValue::Double(d) => crate::util::fmt::compact(*d, 6),
-        FieldValue::Single(f) => crate::util::fmt::compact(*f as f64, 6),
+        FieldValue::Double(d) => d.to_string(),
+        FieldValue::Single(f) => f.to_string(),
         FieldValue::String(s) => s.clone(),
     }
 }

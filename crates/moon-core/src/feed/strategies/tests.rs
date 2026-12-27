@@ -1,6 +1,21 @@
 use super::*;
 use moonproto::{StrategyFieldType, StrategyFields, StrategyKind};
 
+#[test]
+fn editable_floats_round_trip_through_the_copy_text() {
+    for value in [
+        FieldValue::Double(0.00012345),
+        FieldValue::Single(0.00012345),
+    ] {
+        let text = fmt_field(&value);
+        assert_eq!(text, "0.00012345");
+        assert_eq!(
+            moon_strategy_ops::fields::fv_from_str(Some(&value), None, &text),
+            Some(value)
+        );
+    }
+}
+
 /// `0` in KeepInChart/AddToChart is a MEANING, so garbage has to yield `None` — and with it the
 /// caller's default — rather than quietly folding to zero and reading as one of those meanings.
 #[test]
