@@ -206,36 +206,38 @@ impl TimeTunerState {
         ))
     }
 
-    /// WorkingTime window of variant `vi`: from the "Day" row (field 1 → `Day`) OR the
-    /// "In hour" row (field 2 → `Hour`). Only one of them ever holds a value — every write
-    /// path clears the sibling — so this reads the live one. Both filled (shouldn't
-    /// happen) → "Day" wins.
+    /// Decode the exclusive text endpoint once, for both slider handles and scoring.
+    pub(super) fn minute_range(&self, vi: usize, field: usize) -> (u16, u16) {
+        let (from, to) = &self.bounds[vi][field];
+        let (f, t, period) = if field == 1 {
+            (parse_time(from), parse_time(to), 1440)
+        } else {
+            (parse_moh(from), parse_moh(to), 60)
+        };
+        (f.unwrap_or(0), (t.unwrap_or(0) + period - 1) % period)
+    }
+
+    /// The day and hour rows are mutually exclusive views of WorkingTime.
     pub(in crate::analytics::tuner) fn tod(&self, vi: usize) -> Option<TimeWindow> {
-        let (df, dt) = &self.bounds[vi][1];
-        if !df.trim().is_empty() || !dt.trim().is_empty() {
-            let w = (parse_time(df).unwrap_or(0), parse_time(dt).unwrap_or(1439));
-            // A full day (00:00–23:59) = no restriction (symmetric with a full week).
-            return (w != (0, 1439)).then_some(TimeWindow::Day(w.0, w.1));
+        let field = self.active_wt(vi)?;
+        let (f, t) = self.minute_range(vi, field);
+        if field == 1 {
+            ((f, t) != (0, 1439)).then_some(TimeWindow::Day(f, t))
+        } else {
+            ((f, t) != (0, 59)).then_some(TimeWindow::Hour(f as u8, t as u8))
         }
-        let (hf, ht) = &self.bounds[vi][2];
-        if !hf.trim().is_empty() || !ht.trim().is_empty() {
-            let w = (parse_moh(hf).unwrap_or(0), parse_moh(ht).unwrap_or(59));
-            // The whole hour (0–59) = no restriction.
-            return (w != (0, 59)).then_some(TimeWindow::Hour(w.0, w.1));
-        }
-        None
     }
 
     /// Which of the Day/In-hour pair currently HOLDS the WorkingTime value (dims the unused
     /// row + its slider): `Some(1)`=Day, `Some(2)`=In hour, `None`=both empty. This follows
     /// the value, not the checkbox — the checkboxes only decide what the sweep may try, and
     /// both of them can be ticked at once.
-    pub(in crate::analytics::tuner) fn active_wt(&self) -> Option<usize> {
-        let d = &self.bounds[0][1];
+    pub(in crate::analytics::tuner) fn active_wt(&self, vi: usize) -> Option<usize> {
+        let d = &self.bounds[vi][1];
         if !d.0.trim().is_empty() || !d.1.trim().is_empty() {
             return Some(1);
         }
-        let h = &self.bounds[0][2];
+        let h = &self.bounds[vi][2];
         if !h.0.trim().is_empty() || !h.1.trim().is_empty() {
             return Some(2);
         }
@@ -381,11 +383,6 @@ impl TimeTunerState {
     }
 }
 
-/// Minutes of the day → "hh:mm".
-pub(in crate::analytics::tuner) fn fmt_min(m: u16) -> String {
-    moon_core::util::time::format_hhmm(m)
-}
-
 /// One edge of a week span `(from, to)` as the input string "day.hh:mm" (or just "day" on a
 /// day boundary): the start of the week/day for "from" and the end for "to" — short, no time.
 pub(in crate::analytics::tuner) fn fmt_week_ep(wm: u16, is_to: bool) -> String {
@@ -402,22 +399,27 @@ fn parse_week_ep(s: &str, is_to: bool) -> Option<u16> {
     }
     let (day_s, tod) = match s.split_once('.') {
         Some((d, t)) => (d, parse_time(t)?),
-        None => (s, if is_to { 1439 } else { 0 }),
+        None => (s, if is_to { 1440 } else { 0 }),
     };
     let day: u16 = day_s.trim().parse().ok()?;
     if !(1..=7).contains(&day) {
         return None;
     }
-    Some((day - 1) * 1440 + tod)
+    let minute = (day - 1) * 1440 + tod;
+    Some(if is_to {
+        (minute + WEEK_MIN - 1) % WEEK_MIN
+    } else {
+        minute
+    })
 }
 
 /// Minute of the hour 0..59 from the field. Empty/garbage → None; above 59 is clamped to 59.
-pub(in crate::analytics::tuner) fn parse_moh(s: &str) -> Option<u8> {
-    s.trim().parse::<u8>().ok().map(|v| v.min(59))
+fn parse_moh(s: &str) -> Option<u16> {
+    s.trim().parse::<u8>().ok().map(|v| v.min(59).into())
 }
 
 /// Time of day from the field: "hh:mm" or minutes of the day; empty/garbage = None.
-pub(in crate::analytics::tuner) fn parse_time(s: &str) -> Option<u16> {
+fn parse_time(s: &str) -> Option<u16> {
     let s = s.trim();
     if s.is_empty() {
         return None;

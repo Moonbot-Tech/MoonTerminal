@@ -1,7 +1,8 @@
 //! Generation tests for By-time scope and report invalidation.
 
 use super::TimeTunerState;
-use super::{fmt_min, fmt_week_ep};
+use super::fmt_week_ep;
+use moon_core::util::time::format_hhmm as fmt_min;
 
 /// A settled profile fixture uses the same complete source identity as the production loader.
 fn ready_profile() -> (
@@ -137,6 +138,34 @@ fn rapid_draft_rescores_keep_profiles_and_cancel_superseded_kpis() {
     assert_eq!(state.profile_basis.as_ref().unwrap().1, at);
 }
 
+#[test]
+fn schedule_text_excludes_the_first_minute_outside_the_scored_window() {
+    use moon_core::db::tuner::TimeWindow;
+    let mut state = TimeTunerState::load();
+    for (field, from, to, expected) in [
+        (2, "0", "1", Some(TimeWindow::Hour(0, 0))),
+        (2, "59", "0", Some(TimeWindow::Hour(59, 59))),
+        (2, "0", "0", None),
+        (1, "23:59", "00:00", Some(TimeWindow::Day(1439, 1439))),
+        (1, "10:00", "12:30", Some(TimeWindow::Day(600, 749))),
+    ] {
+        state.bounds[0][field] = (from.into(), to.into());
+        assert_eq!(state.tod(0), expected);
+        if expected.is_some() {
+            assert_eq!(state.field_value(0, 1), format!("{from}-{to}"));
+        }
+    }
+    for (from, to, last) in [
+        ("1", "5", 7199),
+        ("7.23:58", "7.23:59", 10078),
+        ("7.23:59", "1.00:00", 10079),
+    ] {
+        state.bounds[0][0] = (from.into(), to.into());
+        assert_eq!(state.week_span(0).unwrap().1, last);
+    }
+    assert_eq!(state.field_value(0, 0), "7.23:59-7");
+}
+
 /// A day wrap or symmetric endpoint shortening changes the strategy schedule input text.
 #[test]
 fn time_inputs_keep_unwrapped_hours_and_asymmetric_week_boundaries() {
@@ -153,7 +182,8 @@ fn time_inputs_keep_unwrapped_hours_and_asymmetric_week_boundaries() {
         (1439, true, "1"),
         (1424, false, "1.23:44"),
         (10079, true, "7"),
-        (1440, true, "2.00:00"),
+        (1440, true, "2.00:01"),
+        (10078, true, "7.23:59"),
     ] {
         assert_eq!(fmt_week_ep(minute, is_end), expected);
     }

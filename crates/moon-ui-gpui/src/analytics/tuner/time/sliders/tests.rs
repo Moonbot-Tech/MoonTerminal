@@ -18,15 +18,15 @@ fn circular_handles_preserve_wraps_on_all_axes() {
     }
     assert_eq!(
         slider_bound_values(0, 10074, 5),
-        Some(("7.23:54".into(), "1.00:05".into()))
+        Some(("7.23:54".into(), "1.00:06".into()))
     );
     assert_eq!(
         slider_bound_values(1, 1380, 1045),
-        Some(("23:00".into(), "17:25".into()))
+        Some(("23:00".into(), "17:26".into()))
     );
     assert_eq!(
         slider_bound_values(2, 55, 5),
-        Some(("55".into(), "5".into()))
+        Some(("55".into(), "6".into()))
     );
     for (field, max) in [(0, 10079), (1, 1439), (2, 59)] {
         assert_eq!(slider_bound_values(field, 0, max), None);

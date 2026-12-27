@@ -20,10 +20,10 @@ use rust_i18n::t;
 use super::super::super::AnalyticsView;
 use super::super::super::calendar::split_i18n;
 use super::super::bounds::time_name_width;
-use super::state::{WEEK_MIN, fmt_min, fmt_week_ep, parse_moh, parse_time};
+use super::state::{WEEK_MIN, fmt_week_ep};
 use crate::design;
 use crate::design::{moon, moon_alpha};
-use moon_core::db::tuner::SliderProfiles;
+use moon_core::db::tuner::{SliderProfiles, TimeWindow};
 
 /// Split an inclusive circular selection into the visible linear pieces of its track.
 fn selected_bands(from: u16, to: u16, max: u16) -> Vec<(u16, u16)> {
@@ -73,8 +73,8 @@ fn slider_bound_values(field: usize, from: u16, to: u16) -> Option<(String, Stri
     }
     Some(match field {
         0 => (fmt_week_ep(from, false), fmt_week_ep(to, true)),
-        1 => (fmt_min(from), fmt_min(to)),
-        _ => (from.to_string(), to.to_string()),
+        1 => TimeWindow::Day(from, to).field_bounds(),
+        _ => TimeWindow::Hour(from as u8, to as u8).field_bounds(),
     })
 }
 
@@ -197,17 +197,7 @@ impl AnalyticsView {
     fn slider_range(&self, field: usize) -> (u16, u16) {
         match field {
             0 => self.time_tuner.week_span(0).unwrap_or((0, WEEK_MIN - 1)),
-            1 => {
-                let (f, t) = &self.time_tuner.bounds[0][1];
-                (parse_time(f).unwrap_or(0), parse_time(t).unwrap_or(1439))
-            }
-            _ => {
-                let (f, t) = &self.time_tuner.bounds[0][2];
-                (
-                    parse_moh(f).unwrap_or(0) as u16,
-                    parse_moh(t).unwrap_or(59) as u16,
-                )
-            }
+            _ => self.time_tuner.minute_range(0, field),
         }
     }
 
@@ -361,7 +351,7 @@ impl AnalyticsView {
         // restricts nothing) or it is the unused half of the Day/Hour pair, which shares
         // one WorkingTime field.
         let no_window = self.slider_no_window(field);
-        let active = self.time_tuner.active_wt();
+        let active = self.time_tuner.active_wt(0);
         let dim = no_window || matches!((field, active), (1, Some(2)) | (2, Some(1)));
         // Tiling cascade: the mask of the active FINER field is projected onto THIS track —
         // 'In hour' → onto 'Day' AND 'Weekly' (within every hour); 'Day' → onto 'Weekly'

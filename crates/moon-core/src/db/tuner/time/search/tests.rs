@@ -11,7 +11,7 @@ fn brute(rows: &[(usize, f64)], period: usize, min_n: usize, round: bool) -> f64
             continue;
         }
         for &to in &coords {
-            if round && !to.is_multiple_of(5) && to != period - 1 {
+            if round && !(to + 1).is_multiple_of(5) {
                 continue;
             }
             let kept: Vec<_> = rows
@@ -110,7 +110,7 @@ fn rounded_search_scores_saved_bounds() {
     for period in [60, 1440, 10080] {
         let rows = [(0, 7.0), (period - 3, 9.0), (period - 6, -30.0), (5, -20.0)];
         let span = best_span(rows.into_iter(), period, 2, true).unwrap();
-        assert_eq!(span, ((period - 5) as u16, 0));
+        assert_eq!(span, ((period - 5) as u16, 4));
         let edge = [(period - 3, 9.0), (0, -10.0)];
         assert_eq!(
             best_span(edge.into_iter(), period, 1, true),

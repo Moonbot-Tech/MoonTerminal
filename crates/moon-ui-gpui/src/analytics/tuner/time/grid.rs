@@ -23,7 +23,7 @@ use rust_i18n::t;
 
 use super::super::super::AnalyticsView;
 use super::super::shared::{TunerKind, glyph_btn};
-use super::state::{N_FIELD, fmt_min, fmt_week_ep};
+use super::state::{N_FIELD, fmt_week_ep};
 use crate::design;
 use crate::design::{moon, moon_alpha};
 use moon_core::db::tuner::TimeWindow;
@@ -142,13 +142,14 @@ impl AnalyticsView {
                             // of the same field. Both unticked → the field is left alone.
                             if axes.day || axes.hour {
                                 match s.tod {
-                                    Some(TimeWindow::Day(f, t)) => {
-                                        this.set_v1_cell(1, fmt_min(f), fmt_min(t));
-                                        this.clear_field(0, 2);
-                                    }
-                                    Some(TimeWindow::Hour(f, t)) => {
-                                        this.set_v1_cell(2, f.to_string(), t.to_string());
-                                        this.clear_field(0, 1);
+                                    Some(window) => {
+                                        let (row, other) = match window {
+                                            TimeWindow::Day(..) => (1, 2),
+                                            TimeWindow::Hour(..) => (2, 1),
+                                        };
+                                        let (f, t) = window.field_bounds();
+                                        this.set_v1_cell(row, f, t);
+                                        this.clear_field(0, other);
                                     }
                                     // The sweep owns WorkingTime whenever either format is enabled.
                                     // Clear both views so the saved predicate matches validation.
@@ -527,7 +528,7 @@ impl AnalyticsView {
         };
         // Dim whichever of the Day/Hour pair is unused (they are one WorkingTime field).
         let dim = matches!(
-            (field, self.time_tuner.active_wt()),
+            (field, self.time_tuner.active_wt(0)),
             (1, Some(2)) | (2, Some(1))
         );
 

@@ -1,5 +1,5 @@
 use super::evaluate;
-use crate::db::tuner::{TimeAxes, TimeWindow};
+use crate::db::tuner::{TimeAxes, TimeWindow, format_working_time};
 
 /// Holdout losses cannot change the trained bounds; positive profit can still trail Fact.
 #[test]
@@ -58,10 +58,12 @@ fn rounded_kpi_matches_final_bounds() {
         (0, 1, 20.0, 1),
         (0, 4, -30.0, 2),
         (0, 12, 10.0, 3),
-        (0, 16, -50.0, 4),
+        (0, 15, -50.0, 4),
     ];
     let result = evaluate(rows, Some(1), true, axes, 1.0);
-    assert_eq!(result.suggestion.tod, Some(TimeWindow::Day(10, 15)));
+    let window = result.suggestion.tod.unwrap();
+    assert_eq!(window, TimeWindow::Day(10, 14));
+    assert_eq!(format_working_time(window), "00:10-00:15");
     assert_eq!(result.train.as_ref().unwrap().profit, 10.0);
     assert_eq!(result.train.as_ref().unwrap().n, 1);
 }

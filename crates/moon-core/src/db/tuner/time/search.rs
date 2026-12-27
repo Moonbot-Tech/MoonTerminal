@@ -49,7 +49,7 @@ pub(super) fn best_span(
         }
         let minute = end % period;
         let allowed_end = if round {
-            minute.is_multiple_of(5) || minute == period - 1
+            (minute + 1).is_multiple_of(5)
         } else {
             count[minute] > 0
         };

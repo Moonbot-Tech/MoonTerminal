@@ -34,17 +34,20 @@ pub fn format_week_span((f, t): (u16, u16)) -> String {
     )
 }
 
-/// Convert `TimeWindow` into a `WorkingTime` field string. `Day` becomes "hh:mm-hh:mm";
-/// `Hour` becomes "N-M" (MoonBot identifies minutes within each hour by the absence of ":").
-pub fn format_working_time(tw: TimeWindow) -> String {
-    match tw {
-        TimeWindow::Day(f, t) => format!(
-            "{}-{}",
-            crate::util::time::format_hhmm(f),
-            crate::util::time::format_hhmm(t)
-        ),
-        TimeWindow::Hour(f, t) => format!("{f}-{t}"),
+impl TimeWindow {
+    /// The model includes the last minute. The core stops at the start of the next one.
+    pub fn field_bounds(self) -> (String, String) {
+        use crate::util::time::format_hhmm;
+        match self {
+            Self::Day(f, t) => (format_hhmm(f), format_hhmm((t + 1) % 1440)),
+            Self::Hour(f, t) => (f.to_string(), ((t + 1) % 60).to_string()),
+        }
     }
+}
+
+pub fn format_working_time(tw: TimeWindow) -> String {
+    let (from, to) = tw.field_bounds();
+    format!("{from}-{to}")
 }
 
 /// Automatic-suggestion result for the "By time" axis: two jointly chosen strategy fields.
