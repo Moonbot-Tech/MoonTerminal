@@ -127,10 +127,11 @@ fn selected_display_zone_reaches_every_cached_time_surface() {
     );
 
     let charts = code_only(&read_src("panels/chart/construct.rs"));
-    assert_eq!(
-        charts.matches("cx.observe(&display_time_revision").count(),
-        2,
-        "both chart constructors must invalidate cached time labels"
+    let shared = braced_body(&charts, "fn from_chart(");
+    let observer = braced_body(shared, "cx.observe(&display_time_revision");
+    assert!(
+        observer.contains("this.chart.invalidate_display_time()"),
+        "a zone change must invalidate cached time labels in the shared chart constructor"
     );
 
     let trade_log = code_only(&read_src("panels/report/trade_log.rs"));

@@ -63,7 +63,7 @@ impl Render for ChartPanel {
         // so macOS/Linux do not depend on this fallback staying exact forever.
         let monitor_rate_hz = chart_bootstrap_present_rate_hz();
         let fast_divisor = (monitor_rate_hz / 60.0).round().max(1.0) as u32;
-        let effective_present_rate_hz = if self.fast {
+        let effective_present_rate_hz = if self.num.is_none() {
             monitor_rate_hz / fast_divisor as f32
         } else {
             60.0

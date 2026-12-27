@@ -408,7 +408,6 @@ pub(crate) fn new_backend(
         // subscribe_all_trades (retaining all exchange trades as before so coins open instantly).
         desired: Vec::new(),
         chart_market_refs: HashMap::new(),
-        chart_market_refs_epoch: 0,
         chart_text_refs: HashMap::new(),
         chart_text_last: HashMap::new(),
         chart_text_sent: HashMap::new(),

@@ -70,13 +70,8 @@ pub(super) enum ReportTradesStatus {
     Idle,
     /// The SQLite snapshot is being read in the background.
     Loading,
-    /// At least one exact-scope closed trade is rendered.
-    ///
-    /// Carries no count: the marks themselves are what state the history, and a settled read is not
-    /// stated in the overlay row at all, so a tally here would be data assembled for no reader.
+    /// Settled for this scope, including when no arrows are to be drawn.
     Ready,
-    /// The exact query completed successfully with no closed trades.
-    Empty,
     /// The report replica or selected core catalog is not ready.
     NotReady,
     /// The durable read failed without disabling the live chart.
@@ -89,15 +84,15 @@ pub(super) enum ReportTradesStatus {
 impl ReportTradesStatus {
     /// Overlay copy for states the user can act on.
     ///
-    /// A settled read is already visible as the arrows themselves, so Ready/Empty
-    /// stay silent. Failed uses the shared reports-replica guidance, not a single
+    /// A settled read is already visible as the arrows themselves, so Ready
+    /// stays silent. Failed uses the shared reports-replica guidance, not a single
     /// collapsed sentence.
     ///
     /// Returns:
     ///     Localized badge text, or `None` when the row should not be stated.
     pub(super) fn overlay_label(self) -> Option<String> {
         match self {
-            Self::Idle | Self::Ready | Self::Empty => None,
+            Self::Idle | Self::Ready => None,
             Self::Loading => Some(t!("chart.trade_history.loading").to_string()),
             Self::NotReady => Some(t!("chart.trade_history.not_ready").to_string()),
             Self::Failed(kind) => Some(db_read_failed_hint(kind)),
@@ -112,7 +107,7 @@ impl ReportTradesStatus {
         match self {
             Self::NotReady => true,
             Self::Failed(kind) => db_read_failed_retryable(kind),
-            Self::Idle | Self::Loading | Self::Ready | Self::Empty => false,
+            Self::Idle | Self::Loading | Self::Ready => false,
         }
     }
 
@@ -654,7 +649,7 @@ impl ChartPanel {
             // Both checkboxes are clear, so nothing would be drawn from this set: skip the round
             // trip entirely. The visible set is cleared whatever `replace_visible` says — the user
             // asked for no trades, and leaving the previous ones drawn would answer the opposite.
-            self.report_trades.status = ReportTradesStatus::Empty;
+            self.report_trades.status = ReportTradesStatus::Ready;
             self.publish_trade_history(Rc::new(Vec::new()), Arc::default(), cx);
             cx.notify();
             return;
@@ -736,11 +731,6 @@ impl ChartPanel {
                         return;
                     }
                     match result {
-                        Ok((history, _)) if history.records.is_empty() => {
-                            this.report_trades.exits = Arc::default();
-                            this.report_trades.status = ReportTradesStatus::Empty;
-                            this.publish_trade_history(Rc::new(Vec::new()), Arc::default(), cx);
-                        }
                         Ok((history, exits)) => {
                             // NO VIEWPORT CHANGE HERE, and that is the decision rather
                             // than an omission. Clicking a coin in the Report opens that COIN's
@@ -759,21 +749,16 @@ impl ChartPanel {
                             this.report_trades.exits = exits.clone();
                             this.publish_trade_history(Rc::new(history.records), exits, cx);
                         }
-                        Err(ReadFail::NotReady) => {
-                            // Re-stamped at the FAILURE, not at the request: a read slower than the
-                            // interval would otherwise leave the retry guard already expired.
-                            this.report_trades.last_refresh_start = Some(Instant::now());
-                            this.report_trades.status = ReportTradesStatus::NotReady;
-                            if replace_visible {
-                                this.publish_trade_history(Rc::new(Vec::new()), Arc::default(), cx);
-                            }
-                        }
                         Err(error) => {
-                            log::warn!("chart trade history read failed: {error}");
+                            // Stamp at failure so a slow read still observes the retry interval.
                             this.report_trades.last_refresh_start = Some(Instant::now());
-                            this.report_trades.status = ReportTradesStatus::Failed(
-                                error.kind().unwrap_or(FailKind::Other),
-                            );
+                            this.report_trades.status = match error {
+                                ReadFail::NotReady => ReportTradesStatus::NotReady,
+                                error => {
+                                    log::warn!("chart trade history read failed: {error}");
+                                    ReportTradesStatus::Failed(error.kind().unwrap_or(FailKind::Other))
+                                }
+                            };
                             if replace_visible {
                                 this.publish_trade_history(Rc::new(Vec::new()), Arc::default(), cx);
                             }
@@ -847,7 +832,7 @@ impl ChartPanel {
     /// already stored, in that order, so a wider or narrower admission is not the same request.
     /// Alias spelling is a separate wake ([`Self::requery_trade_history_on_core_scope`]).
     ///
-    /// `Loading | Ready | Empty` are settled: the answer is either in hand or on its way. The two
+    /// `Loading | Ready` are settled: the answer is either in hand or on its way. The two
     /// FAILURE states are not settled — they must be retried — but not on demand: an unavailable
     /// replica would otherwise turn a busy detect feed, which re-adds the same market to extend its
     /// TTL, into one `open_reader` per detection. They are rate-limited by [`HISTORY_RETRY_BACKOFF`],
@@ -868,9 +853,7 @@ impl ChartPanel {
             return false;
         }
         match self.report_trades.status {
-            ReportTradesStatus::Loading | ReportTradesStatus::Ready | ReportTradesStatus::Empty => {
-                true
-            }
+            ReportTradesStatus::Loading | ReportTradesStatus::Ready => true,
             ReportTradesStatus::NotReady | ReportTradesStatus::Failed(_) => self
                 .report_trades
                 .last_refresh_start
@@ -909,7 +892,7 @@ impl ChartPanel {
         ) {
             return;
         }
-        let interval = generation_refresh_interval(self.report_trades.status, self.fast);
+        let interval = generation_refresh_interval(self.report_trades.status, self.num.is_none());
         let elapsed = self
             .report_trades
             .last_refresh_start

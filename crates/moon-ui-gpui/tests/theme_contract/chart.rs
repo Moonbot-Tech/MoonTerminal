@@ -1484,15 +1484,16 @@ fn a_trade_kind_change_re_runs_the_durable_history_query() {
     );
     let construct = code_only(&read_src("panels/chart/construct.rs"));
     for constructor in ["fn new_with_kind(", "fn new_addto("] {
-        let body = braced_body(&construct, constructor);
-        let observer = braced_body(body, "cx.observe(&backend, |this, backend, cx|");
-        assert!(
-            !observer.contains("this.scene_visible.then(||")
-                && observer.contains("chart_settings_sig(")
-                && observer.contains("this.apply_settings_signature(settings_sig, cx)"),
-            "{constructor}: its observer must always build and apply settings signatures"
-        );
+        assert!(braced_body(&construct, constructor).contains("Self::from_chart("));
     }
+    let body = braced_body(&construct, "fn from_chart(");
+    let observer = braced_body(body, "cx.observe(&backend, |this, backend, cx|");
+    assert!(
+        !observer.contains("this.scene_visible.then(||")
+            && observer.contains("chart_settings_sig(")
+            && observer.contains("this.apply_settings_signature(settings_sig, cx)"),
+        "the shared observer must always build and apply settings signatures"
+    );
     let settings = code_only(&read_src("panels/chart/settings_sig.rs"));
     let apply = braced_body(&settings, "fn apply_settings_signature(");
     assert!(

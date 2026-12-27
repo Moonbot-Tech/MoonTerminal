@@ -172,18 +172,11 @@ pub struct ChartPanel {
     /// Markets for which this panel retains an order-book reference: equal to `registered_markets`
     /// while the book is enabled and empty otherwise. Backend derives `desired_orderbook` from them.
     registered_orderbook: HashSet<(CoreId, String)>,
-    /// Backend market-reference epoch captured when this panel was constructed. If it ever changes,
-    /// `sync_market_ref_epoch` clears this panel's local ownership sets. The current runtime
-    /// initializes the epoch once and neither advances it nor clears the registry after startup.
-    market_ref_epoch: u64,
     /// UI settings applied during rendering. Cached dock panels are no longer awakened by every
     /// top-down Shell render, so a changed signature must notify this panel directly.
     settings_sig: ChartSettingsSig,
     /// Axis revision last delivered to the chart engine.
     applied_report_axis_rev: Option<u64>,
-    /// Whether to present smoothly at vsync as a focused chart instead of adapting to observed data.
-    /// Main starts true; numbered AddToChart and Custom panels start false.
-    fast: bool,
     /// Whether the panel is present in this window's GPUI scene. Hidden tabs skip CPU data prepare
     /// because their `gpu_canvas` will not be queried or drawn.
     scene_visible: bool,
