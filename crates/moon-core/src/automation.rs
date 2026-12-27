@@ -828,7 +828,70 @@ pub(crate) fn missing_market(compact: bool, otherwise: &str) -> String {
     }
 }
 
-/// Validate action arguments and return the before/after facts that must still hold at apply time.
+/// Reject a changing order both at preview and when obtaining the final SDK guard.
+fn require_actionable_order(action: &Action, order: &moonproto::state::Order) -> Result<()> {
+    ensure!(
+        !order.job_is_done
+            && !order.pending_cancel
+            && !order.bulk_replace_buy
+            && !order.bulk_replace_sell,
+        "order is finished or changing; read its next state first"
+    );
+    if let Action::PanicSell { enabled, .. } = action {
+        ensure!(
+            order.status == moonproto::OrderWorkerStatus::SellSet,
+            "Panic Sell requires a SELL phase order"
+        );
+        ensure!(
+            order.panic_sell != *enabled,
+            "Panic Sell already has the requested value; no command needed"
+        );
+    }
+    Ok(())
+}
+
+/// Only a move is priced against the complete reviewed order.
+fn same_order(action: &Action, before: &Value, now: &Value) -> bool {
+    match action {
+        Action::OrderCancel { .. } | Action::PanicSell { .. } => {
+            ["uid", "local_incarnation", "status"]
+                .iter()
+                .all(|&key| before[key] == now[key])
+        }
+        _ => before == now,
+    }
+}
+
+/// Compare the facts the command depends on, keeping the full preview for the caller.
+pub(crate) fn preview_matches(action: &Action, expected: &Value, current: &Value) -> bool {
+    if current["action"] != expected["action"] {
+        return false;
+    }
+    let (before, now) = (&expected["before"], &current["before"]);
+    match action {
+        Action::Trading { running: false } => true,
+        Action::Trading { running: true }
+            if expected["start_membership"]["checked_ids"].is_array() =>
+        {
+            before["strategies_running"] == now["strategies_running"]
+                && expected["start_membership"]["checked_ids"]
+                    == current["start_membership"]["checked_ids"]
+        }
+        Action::OrderCancel { .. } | Action::PanicSell { .. } => same_order(action, before, now),
+        Action::PositionClose { .. } => {
+            let (a, b) = (&before["position"], &now["position"]);
+            before["core_emulator"] == now["core_emulator"]
+                && before["hedge_mode"] == now["hedge_mode"]
+                && a["direction"] == b["direction"]
+                && a["size"] == b["size"]
+                && a["long"]["size"] == b["long"]["size"]
+                && a["short"]["size"] == b["short"]["size"]
+        }
+        _ => current == expected,
+    }
+}
+
+/// Validate action arguments and return the before/after facts for the user's review.
 pub(crate) fn preview(
     client: &moonproto::MoonClient,
     action: &Action,
@@ -978,13 +1041,7 @@ pub(crate) fn preview(
                 .orders()
                 .get(*uid)
                 .context("order does not exist")?;
-            ensure!(
-                !order.job_is_done
-                    && !order.pending_cancel
-                    && !order.bulk_replace_buy
-                    && !order.bulk_replace_sell,
-                "order is finished or changing; read its next state first"
-            );
+            require_actionable_order(action, order)?;
             let limits = if let Action::OrderMove { price, .. } = action {
                 let market = snapshot
                     .markets()
@@ -996,16 +1053,6 @@ pub(crate) fn preview(
             } else {
                 Value::Null
             };
-            if let Action::PanicSell { enabled, .. } = action {
-                ensure!(
-                    order.status == moonproto::OrderWorkerStatus::SellSet,
-                    "Panic Sell requires a SELL phase order"
-                );
-                ensure!(
-                    order.panic_sell != *enabled,
-                    "Panic Sell already has the requested value; no command needed"
-                );
-            }
             Ok(
                 json!({"action":action,"before":read::order(order),"market_limits":limits,
                 "concurrency":"The current order phase is rechecked before queueing. MoonProto does not provide a server-side compare-and-swap.",
@@ -1163,8 +1210,9 @@ pub(crate) fn execute(
                 .orders()
                 .get(*uid)
                 .context("order no longer exists")?;
+            require_actionable_order(action, order)?;
             ensure!(
-                read::order(order) == expected["before"],
+                same_order(action, &expected["before"], &read::order(order)),
                 "order changed since preview"
             );
             let guard = order.guard();
@@ -1213,3 +1261,6 @@ pub(crate) fn submit_trading(wire: &impl StrategyWire, running: bool) -> Result<
 }
 
 pub(crate) use strategies::{apply as apply_strategy, require_deletable};
+
+#[cfg(test)]
+mod tests;

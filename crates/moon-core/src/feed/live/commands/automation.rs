@@ -119,9 +119,9 @@ pub(super) fn execute(
             })
         }
         _ => {
+            let current = crate::automation::preview(client, &request.action, strategy_proof)?;
             ensure!(
-                crate::automation::preview(client, &request.action, strategy_proof)?
-                    == request.expected,
+                crate::automation::preview_matches(&request.action, &request.expected, &current),
                 "state changed since preview"
             );
             request.admitted(client)?;
