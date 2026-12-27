@@ -1742,12 +1742,15 @@ fn enter_subscriptions_defer_the_common_coin_opening_funnel() {
     for path in ["chart_tabs/mod.rs", "chart_tabs/detached_host/mod.rs"] {
         let source = code_only(&read_src(path));
         assert!(
-            source.contains("MoonInputEvent::PressEnter") && source.contains("coin_enter_handler("),
-            "{path} must route PressEnter through coin_enter_handler"
+            source.contains("CoinSearch::new(window, cx)"),
+            "{path} must use the shared coin field"
         );
     }
 
     let common = code_only(&read_src("chart_tabs/common.rs"));
+    assert!(
+        common.contains("MoonInputEvent::PressEnter") && common.contains("coin_enter_handler(")
+    );
     let handler = braced_body(
         &common,
         "pub(super) fn coin_enter_handler<T: CoinPopupHost>(",

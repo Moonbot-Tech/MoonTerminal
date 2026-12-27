@@ -443,7 +443,6 @@ pub(crate) fn new_backend(
         // Persist first-run workspace geometry even when the user makes no edits.
         layout_dirty,
         layout_save_failed: false,
-        coin_suggest: HashMap::new(),
         ui_session: UiSessionState::default(),
         detects_view,
         presets,

@@ -21,57 +21,6 @@ pub(crate) const COIN_SUGGEST_LIMIT: usize = 12;
 /// them pushes the movers — the part the user cannot reconstruct from memory — off the screen.
 pub(crate) const COIN_RECENT_LIMIT: usize = 3;
 
-/// How long a built suggestion list stays usable before it is rebuilt on the next popup open.
-///
-/// Movement rankings drift slowly and the scan is expensive, so half a minute of staleness in a
-/// list of SUGGESTIONS costs nothing — the user is picking a market, not reading a quote.
-const COIN_SUGGEST_TTL: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// One cached suggestion list, with everything needed to decide whether it is still valid.
-pub(crate) struct CoinSuggestEntry {
-    /// When the list was built.
-    pub(crate) at: std::time::Instant,
-    /// The market universe it was built from; a change invalidates it regardless of age.
-    pub(crate) sig: CoinUniverseSig,
-    /// Bare `(core, market)` pairs. Deliberately NOT resolved rows: labels and server names are
-    /// live state, so they are rebuilt at read time rather than frozen into the cache.
-    pub(crate) markets: Vec<(CoreId, String)>,
-}
-
-impl CoinSuggestEntry {
-    /// Whether this entry is young enough to serve. The cheap half of the freshness test, for the
-    /// render path.
-    pub(crate) fn is_recent(&self) -> bool {
-        self.at.elapsed() < COIN_SUGGEST_TTL
-    }
-
-    /// Whether this entry may still be served for `sig` — age AND the universe it was built from.
-    /// The full test, for the open path, which can afford to rebuild the signature.
-    pub(crate) fn is_fresh(&self, sig: &CoinUniverseSig) -> bool {
-        self.is_recent() && &self.sig == sig
-    }
-}
-
-/// Identity of the market universe a suggestion list was built from.
-///
-/// A cached list outlives the state it was derived from — a core can disconnect, a provider can
-/// change — so the cache is keyed by this rather than by a timestamp alone: a stale entry must be
-/// discarded because the WORLD changed, not only because time passed.
-pub(crate) type CoinUniverseSig = Vec<(CoreId, Option<CoreId>)>;
-
-/// The `(core, provider)` pairs currently feeding this field, in canonical core order.
-pub(crate) fn universe_sig(
-    b: &Backend,
-    group: &str,
-    bucket: Option<&ChartBucket>,
-) -> CoinUniverseSig {
-    let ms = b.session.market_source();
-    cores_for(b, group, bucket)
-        .into_iter()
-        .map(|core| (core, ms.provider_of(core)))
-        .collect()
-}
-
 /// Resolves both empty-field sections for one coin field in a single pass over its core scope.
 ///
 /// The persisted recents list is application-wide, but a coin field is not: an Add tab scoped to
@@ -88,8 +37,7 @@ pub(crate) fn universe_sig(
 ///     b: Backend holding the session, configuration and persisted history.
 ///     group: Window group whose cores feed this field.
 ///     bucket: Chart bucket narrowing those cores, or `None` for the whole group.
-///     volatile: Cached top-movers markets, already ranked; see `Backend::coin_suggest_markets`.
-///     limit: Maximum number of recent rows to return.
+///     volatile: Markets ranked at the time this field opened.
 ///
 /// Returns:
 ///     `(recent, volatile)` hits, recents newest first.
@@ -97,15 +45,18 @@ pub(crate) fn suggestions(
     b: &Backend,
     group: &str,
     bucket: Option<&ChartBucket>,
-    volatile: Vec<(CoreId, String)>,
+    volatile: &[(CoreId, String)],
 ) -> (Vec<CoinHit>, Vec<CoinHit>) {
     let scope = cores_for(b, group, bucket);
-    let recent: Vec<(CoreId, String)> = b
+    let recent = b
         .recent_coins()
         .into_iter()
         .filter(|(core, _)| scope.contains(core))
-        .take(COIN_RECENT_LIMIT)
-        .collect();
+        .take(COIN_RECENT_LIMIT);
+    let volatile = volatile
+        .iter()
+        .filter(|(core, _)| scope.contains(core))
+        .cloned();
     (hits_for(b, recent), hits_for(b, volatile))
 }
 
@@ -127,8 +78,7 @@ pub(crate) fn suggestions(
 /// provider: a provider is a market-data dedup key, not necessarily a core a chart may be opened
 /// on. Each core therefore offers its own row for a shared market, exactly as a typed search does.
 ///
-/// This walks every market of every provider — it is expensive and must never run at render; see
-/// the suggestion cache in `Backend`.
+/// Scan on popup open only. Resolve labels and names at display time.
 ///
 /// Args:
 ///     b: Backend holding the session and market source.
@@ -137,16 +87,15 @@ pub(crate) fn suggestions(
 ///     limit: Maximum number of rows to return.
 ///
 /// Returns:
-///     Hits ordered by turnover-weighted 24-hour movement, descending, each carrying its resolved
-///     label.
+///     Markets ordered by turnover-weighted 24-hour movement, descending.
 pub(crate) fn suggest_volatile(
     b: &Backend,
     group: &str,
     bucket: Option<&ChartBucket>,
-    limit: usize,
-) -> Vec<CoinHit> {
+) -> Vec<(CoreId, String)> {
+    let limit = COIN_SUGGEST_LIMIT;
     let cores = cores_for(b, group, bucket);
-    if cores.is_empty() || limit == 0 {
+    if cores.is_empty() {
         return Vec::new();
     }
     let ms = b.session.market_source();
@@ -238,7 +187,7 @@ pub(crate) fn suggest_volatile(
     // was built by walking `cores_for`, which is already canonical order, so its head is the core
     // the user reads first everywhere else. A Compact core that did not load the market cannot
     // open it, so the offer goes to the first consumer that holds it, or nowhere.
-    let mut out: Vec<(CoreId, String)> = heads
+    heads
         .into_iter()
         .filter_map(|mover| {
             let core = *consumers[mover.slot].1.iter().find(|&&core| {
@@ -247,9 +196,8 @@ pub(crate) fn suggest_volatile(
             })?;
             Some((core, mover.market))
         })
-        .collect();
-    out.truncate(SUGGEST_ROW_CAP);
-    hits_for(b, out)
+        .take(SUGGEST_ROW_CAP)
+        .collect()
 }
 
 /// Resolves `(core, market)` pairs into labelled hits, batching label lookups per core.

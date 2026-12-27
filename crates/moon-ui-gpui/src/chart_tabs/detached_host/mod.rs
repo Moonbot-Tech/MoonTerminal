@@ -6,14 +6,13 @@
 //! [`super::common`] provide shared ⚙ popup and market-search logic, implemented below.
 
 use gpui::*;
-use moon_ui::{MoonInputEvent, MoonInputState};
+use moon_ui::MoonInputState;
 
 use super::add_stack::detect_cap::resolved_max_charts_evict;
 use super::apply_all::{self, ApplyAll, ApplyAllRequest};
 use super::common::{
     CoinPopupHost, LayoutPopupHost, LayoutPopupSnapshot, StackSetting, set_stack_setting,
 };
-use super::popup_slot::ChartPopup;
 use super::screen_target::stack_target;
 use super::{AddChartStack, chart_pane_label, coin_search};
 use crate::Backend;
@@ -71,15 +70,7 @@ pub(crate) struct DetachedChartHost {
     book_width_input: Entity<MoonInputState>,
     /// Custom-tab name input in the ⚙ popup, only when this window holds a detached Custom tab.
     custom_name_input: Entity<MoonInputState>,
-    /// Window-header market-search input; its universe depends on this window bucket's cores.
-    coin_input: Entity<MoonInputState>,
-    /// Current market-search text mirroring `coin_input`.
-    coin_query: String,
-    /// Coin rows of the search dropdown whose core list the user has flipped open or shut.
-    ///
-    /// Holds what was TOGGLED away from the default, not what is open, so a freshly opened list
-    /// needs no seeding; see `controls::coin_search::group_is_open`.
-    coin_expanded: std::collections::HashSet<crate::controls::coin_search::CoinGroupKey>,
+    coin_search: super::common::CoinSearch,
     /// Window-root focus handle for receiving `on_key_down` hotkeys when nothing else is focused.
     ///
     /// The root receives focus on creation. Clicking market input moves focus there, but key events
@@ -351,45 +342,7 @@ impl DetachedChartHost {
         // Custom-tab name input commits renaming on Blur or Enter.
         let custom_name_input = cx.new(|cx| MoonInputState::new(window, cx));
         super::common::subscribe_rename_commit(&custom_name_input, cx);
-        let coin_input = cx.new(|cx| MoonInputState::new(window, cx));
-        // Transliterate Russian keyboard layout to Latin directly in the field, matching `chart_tabs::new`.
-        cx.subscribe_in(
-            &coin_input,
-            window,
-            |this, input, ev: &MoonInputEvent, window, cx| {
-                // Focus opens the list without typing; see `ChartTabs::new` for why.
-                if matches!(ev, MoonInputEvent::Focus) {
-                    this.open_coin_popup(cx);
-                    return;
-                }
-                // Enter opens the first match on the active core -- the fast path beside the
-                // multi-select one. See `common::coin_enter_handler`.
-                if matches!(ev, MoonInputEvent::PressEnter { .. }) {
-                    super::common::coin_enter_handler(this, input.clone(), window, cx);
-                    return;
-                }
-                if matches!(ev, MoonInputEvent::Change) {
-                    let value = input.read(cx).value().to_string();
-                    if let std::borrow::Cow::Owned(en) =
-                        crate::controls::coin_search::normalize_layout(&value)
-                    {
-                        input.update(cx, |st, c| st.set_value(en, window, c));
-                        return;
-                    }
-                    if this.coin_query != value {
-                        // Clearing the text falls back to suggestions rather than closing.
-                        this.coin_query = value;
-                        // Keep this direct reopen path aligned with `open_coin_popup`, which it
-                        // bypasses when the popup was already closed.
-                        if !this.popup_shows(ChartPopup::Coin) {
-                            this.coin_expanded.clear();
-                        }
-                        this.open_chart_popup(ChartPopup::Coin, cx);
-                    }
-                }
-            },
-        )
-        .detach();
+        let coin_search = super::common::CoinSearch::new(window, cx);
         // Lite: the header's strip controls follow the group's Lite choice. Repaints only
         // when what this header draws changed, never on a header-only tick in the popup.
         let lite_window = window.window_handle();
@@ -426,9 +379,7 @@ impl DetachedChartHost {
             layout_min_slot_input,
             book_width_input,
             custom_name_input,
-            coin_input,
-            coin_query: String::new(),
-            coin_expanded: std::collections::HashSet::new(),
+            coin_search,
             focus,
             modifier_watch: moon_ui::MoonHotkeyModifierWatch::default(),
             taskbar_hide,
@@ -684,55 +635,6 @@ impl DetachedChartHost {
             }
         });
         cx.notify();
-    }
-
-    /// What this window's dropdown shows: query matches, or empty-field suggestions.
-    ///
-    /// Mirrors `ChartTabs::coin_results`, scoped to this window's own bucket. The empty-field
-    /// branch reads only the cached suggestions; the scan filling that cache runs on open.
-    fn coin_results(&self, cx: &App) -> crate::controls::coin_search::CoinResults {
-        use crate::controls::coin_search::{CoinResults, suggestions};
-
-        let b = self.backend.read(cx);
-        if !self.coin_query.trim().is_empty() {
-            return CoinResults::Query(coin_search::search(
-                b,
-                &self.group,
-                Some(&self.bucket),
-                &self.coin_query,
-            ));
-        }
-        let (recent, volatile) = suggestions(
-            b,
-            &self.group,
-            Some(&self.bucket),
-            b.coin_suggest_markets(&self.group, Some(&self.bucket)),
-        );
-        CoinResults::Suggest { recent, volatile }
-    }
-
-    /// Records an explicit expansion override so the shared size-based defaults need no seeding.
-    pub(super) fn toggle_coin_expanded(
-        &mut self,
-        key: crate::controls::coin_search::CoinGroupKey,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.coin_expanded.remove(&key) {
-            self.coin_expanded.insert(key);
-        }
-        cx.notify();
-    }
-
-    /// Open this window's coin dropdown, refreshing the suggestions it reads.
-    pub(super) fn open_coin_popup(&mut self, cx: &mut Context<Self>) {
-        // Resync the query mirror with the field; see `ChartTabs::open_coin_popup`.
-        self.coin_query = self.coin_input.read(cx).value().to_string();
-        // Reset the open rows on OPEN, for the reason `ChartTabs::open_coin_popup` states.
-        self.coin_expanded.clear();
-        let (group, bucket) = (self.group.clone(), self.bucket.clone());
-        self.backend
-            .update(cx, |b, _| b.refresh_coin_suggest(&group, Some(&bucket)));
-        self.open_chart_popup(ChartPopup::Coin, cx);
     }
 
     /// Rewrite a Custom tab spec's tickers from the current panel composition only when changed.
@@ -1020,30 +922,16 @@ impl DetachedChartHost {
 ///
 /// For a detached Custom tab, the ticker composition is persisted immediately.
 impl CoinPopupHost for DetachedChartHost {
-    /// Return the shared backend that supplies search state and persisted recents.
-    fn coin_backend(&self) -> Entity<crate::Backend> {
-        self.backend.clone()
+    fn coin_search(&self) -> &super::common::CoinSearch {
+        &self.coin_search
     }
 
-    /// This window header's own market field.
-    fn coin_field(&self) -> &Entity<MoonInputState> {
-        &self.coin_input
+    fn coin_search_mut(&mut self) -> &mut super::common::CoinSearch {
+        &mut self.coin_search
     }
 
-    fn clear_coin_search(&mut self, cx: &mut Context<Self>) {
-        self.coin_query.clear();
-        // The next open starts from the defaults, like the query does.
-        self.coin_expanded.clear();
-        self.close_chart_popup(ChartPopup::Coin, cx);
-        cx.notify();
-    }
-    fn coin_popup_results(&self, cx: &App) -> crate::controls::coin_search::CoinResults {
-        self.coin_results(cx)
-    }
-
-    /// Reuses the strip's core resolution so a row opens in the currently addressed core.
-    fn coin_active_core(&self, cx: &App) -> Option<CoreId> {
-        self.backend.read(cx).active_trade_core(&self.group)
+    fn coin_bucket(&self, _: &Backend) -> Option<ChartBucket> {
+        Some(self.bucket.clone())
     }
 
     fn open_picked_coin(&mut self, core: CoreId, market: String, cx: &mut Context<Self>) {

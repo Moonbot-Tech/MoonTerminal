@@ -63,9 +63,7 @@ use crate::chart_tabs::labels_popup::LabelsPopupHost as _;
 use crate::persistence::chart_persist::StackLayoutMode;
 
 use gpui::*;
-use moon_ui::{
-    MoonBackgroundPolicy, MoonInputEvent, MoonInputState, Panel, PanelEvent, PanelState,
-};
+use moon_ui::{MoonBackgroundPolicy, MoonInputState, Panel, PanelEvent, PanelState};
 use rust_i18n::t;
 
 use crate::Backend;
@@ -311,11 +309,6 @@ pub struct ChartTabs {
     /// Markets checked in the search dropdown for Open in New Tab, each once, in the order they
     /// were checked: the new tab places its charts in that order and saves it.
     coin_selected: Vec<(CoreId, String)>,
-    /// Coin rows of the search dropdown whose core list the user has flipped open or shut.
-    ///
-    /// Holds what was TOGGLED away from the default, not what is open, so a freshly opened list
-    /// needs no seeding; see `controls::coin_search::group_is_open`.
-    coin_expanded: std::collections::HashSet<crate::controls::coin_search::CoinGroupKey>,
     /// Order-book gate generation by custom-tab number, invalidating stale five-second suspend
     /// timers so only the latest leave/return/leave cycle applies.
     custom_gate_gen: HashMap<u32, u64>,
@@ -400,16 +393,7 @@ pub struct ChartTabs {
     book_width_input: Entity<MoonInputState>,
     /// Custom-tab name field, shown only for `Custom` in the layout popup.
     custom_name_input: Entity<MoonInputState>,
-    /// Per-window market-search input in the tab strip; available markets depend on the active
-    /// tab's cores.
-    coin_input: Entity<MoonInputState>,
-    /// Current market-input text mirrored from `coin_input` on `Change`.
-    coin_query: String,
-    /// Which list the coin dropdown shows while the field is empty.
-    ///
-    /// Reset on OPEN rather than on every way the popup can close, for the reason
-    /// `open_coin_popup` states about the expanded rows: opening is the one funnel.
-    coin_tab: crate::controls::coin_search::CoinTab,
+    coin_search: common::CoinSearch,
     /// Lite repaint bookkeeping for the strip's right cluster (`chrome::lite::LiteHost`).
     lite: crate::chrome::lite::LiteHost,
     /// The drawing state the strip was last asked to show (`fig_tools::follow_fig_state`).
@@ -723,59 +707,7 @@ impl ChartTabs {
             this.sync_auto_workspace_chart(cx);
         })
         .detach();
-        let coin_input = cx.new(|cx| MoonInputState::new(window, cx));
-        // Mirror market-input changes into `coin_query` and reopen the match list. Cyrillic input
-        // indicates an accidentally active Russian keyboard layout because tickers are Latin-only;
-        // convert it in place, and the resulting change event will deliver the Latin text.
-        cx.subscribe_in(
-            &coin_input,
-            window,
-            |this, input, ev: &MoonInputEvent, window, cx| {
-                // Focusing the field opens the list without typing: an empty field then shows
-                // recents and the day's movers, which is what makes it browsable rather than a
-                // box you must already know the answer to fill in.
-                if matches!(ev, MoonInputEvent::Focus) {
-                    this.open_coin_popup(cx);
-                    return;
-                }
-                // Enter opens the first match on the active core -- the fast path beside the
-                // multi-select one. See `common::coin_enter_handler`.
-                if matches!(ev, MoonInputEvent::PressEnter { .. }) {
-                    common::coin_enter_handler(this, input.clone(), window, cx);
-                    return;
-                }
-                if matches!(ev, MoonInputEvent::Change) {
-                    let value = input.read(cx).value().to_string();
-                    if let std::borrow::Cow::Owned(en) =
-                        crate::controls::coin_search::normalize_layout(&value)
-                    {
-                        input.update(cx, |st, c| st.set_value(en, window, c));
-                        return;
-                    }
-                    if this.coin_query != value {
-                        // Typing is a SEARCH, whatever tab is open, so the strip follows the text
-                        // back to All rather than highlighting a tab whose list is not on screen.
-                        // Deleting the text does not move the strip again — it is already on All,
-                        // and pressing a tab is how the reader asks for another list.
-                        if !value.trim().is_empty() {
-                            this.coin_tab = crate::controls::coin_search::CoinTab::default();
-                        }
-                        // Clearing the text does not close the list; it falls back to suggestions.
-                        this.coin_query = value;
-                        // This branch REOPENS a closed list without passing `open_coin_popup`, so
-                        // it owes that funnel's reset: an Auto rail move closes the popup from
-                        // `sync_auto_workspace_chart`, and the next keystroke would otherwise bring
-                        // it back carrying the previous scope's expanded rows.
-                        if !this.popup_shows(ChartPopup::Coin) {
-                            this.coin_expanded.clear();
-                            this.coin_tab = crate::controls::coin_search::CoinTab::default();
-                        }
-                        this.open_chart_popup(ChartPopup::Coin, cx);
-                    }
-                }
-            },
-        )
-        .detach();
+        let coin_search = common::CoinSearch::new(window, cx);
         let layout_fit_input = cx.new(|cx| MoonInputState::new(window, cx));
         let layout_scroll_input = cx.new(|cx| MoonInputState::new(window, cx));
         let layout_max_charts_input = cx.new(|cx| MoonInputState::new(window, cx));
@@ -808,7 +740,6 @@ impl ChartTabs {
             custom_labels: HashMap::new(),
             next_custom_num: CUSTOM_NUM_BASE,
             coin_selected: Vec::new(),
-            coin_expanded: std::collections::HashSet::new(),
             custom_gate_gen: HashMap::new(),
             detached: Vec::new(),
             active: Tab::Main,
@@ -842,9 +773,7 @@ impl ChartTabs {
             layout_min_slot_input,
             book_width_input,
             custom_name_input,
-            coin_input,
-            coin_query: String::new(),
-            coin_tab: crate::controls::coin_search::CoinTab::default(),
+            coin_search,
             lite: crate::chrome::lite::LiteHost::default(),
             fig_seen,
             strip_room: strip_fit::StripRoom::default(),

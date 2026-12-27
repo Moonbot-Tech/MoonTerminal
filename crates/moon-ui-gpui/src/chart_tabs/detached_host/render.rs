@@ -15,7 +15,7 @@ use rust_i18n::t;
 use super::super::auto_figures_popup;
 use super::super::candle_popup;
 use super::super::common;
-use super::super::common::LayoutPopupHost as _;
+use super::super::common::{CoinPopupHost as _, LayoutPopupHost as _};
 use super::super::fig_tools;
 use super::super::graphics_popup::{self, GraphicsPopupHost as _};
 use super::super::history_popup;
@@ -118,7 +118,7 @@ impl Render for DetachedChartHost {
                 )
                 .child(
                     MoonInput::new("detached-coin-search")
-                        .state(&self.coin_input)
+                        .state(self.coin_field())
                         .placeholder(rust_i18n::t!("chart.coin.search").to_string())
                         .cleanable(true)
                         .size(design::INPUT_SIZE),
@@ -129,7 +129,11 @@ impl Render for DetachedChartHost {
         // A press on either control group beside the field takes the keyboard off it, and only while
         // there is a search to end; see `common::coin_toolbar_press_handler`.
         let coin_search_live = self.popup_shows(ChartPopup::Coin)
-            || self.coin_input.read(cx).focus_handle(cx).is_focused(window);
+            || self
+                .coin_field()
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window);
         let ends_search = coin_search_live.then(|| common::coin_toolbar_press_handler(cx));
         // Same toggle as the docked strip, and required here: apply-to-all can widen this window
         // while it is the only chart on screen, and without the button the user cannot turn that
@@ -170,13 +174,13 @@ impl Render for DetachedChartHost {
             // The same resolution the strip uses: a coin row opens on the core this window is
             // addressing. Its hits are already bucket-scoped, so a foreign active core simply
             // falls through to the first in-scope member.
-            let active_core = common::CoinPopupHost::coin_active_core(self, cx);
+            let active_core = self.coin_active_core(cx);
             let view_expand = cx.entity();
             let list = coin_search::render_popup(
                 "detached-coin",
                 results,
                 &std::collections::HashSet::new(),
-                &self.coin_expanded,
+                &self.coin_search.expanded,
                 false,
                 active_core,
                 None,
@@ -186,7 +190,7 @@ impl Render for DetachedChartHost {
                 None,
                 p,
                 cx,
-                common::coin_pick_handler(cx, self.coin_input.clone()),
+                common::coin_pick_handler(cx, self.coin_field().clone()),
                 |_core, _market, _app| {},
                 move |key, app| {
                     view_expand.update(app, |this, cx| this.toggle_coin_expanded(key, cx));

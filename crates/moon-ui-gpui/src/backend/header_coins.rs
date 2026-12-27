@@ -1,4 +1,4 @@
-//! Header ticker, recent coins, suggestions, and clock zone.
+//! Header ticker, recent coins, and clock zone.
 
 use crate::Backend;
 use gpui::Context;
@@ -6,21 +6,6 @@ use moon_core::session::CoreId;
 use moon_core::session::core_order::CoreOrder;
 use std::time::Duration;
 use std::time::Instant;
-
-type SuggestCache = std::collections::HashMap<
-    (String, Option<moon_core::config::ChartBucket>),
-    crate::controls::coin_search::CoinSuggestEntry,
->;
-
-/// Drop expired suggestions whenever any search field touches the cache.
-fn prune_expired_suggestions(cache: &mut SuggestCache) {
-    cache.retain(|_, entry| entry.is_recent());
-}
-
-/// Release every cached bucket owned by a group window that just closed.
-pub(super) fn remove_group_suggestions(cache: &mut SuggestCache, group: &str) {
-    cache.retain(|(cached_group, _), _| cached_group != group);
-}
 
 impl Backend {
     /// Refresh the cached fallback ticker from the first canonical live core.
@@ -161,86 +146,6 @@ impl Backend {
             .collect()
     }
 
-    /// Rebuild this field's coin suggestions unless a fresh list is already cached.
-    ///
-    /// Called when a coin-search popup OPENS — never from a render pass. Building the list walks
-    /// every market of every provider feeding the field, which is far too expensive to repeat at
-    /// frame rate; the chart chrome must not do work at present frequency.
-    ///
-    /// Args:
-    ///     group: Window group whose cores feed the search field.
-    ///     bucket: Optional chart bucket narrowing that core scope.
-    pub(crate) fn refresh_coin_suggest(
-        &mut self,
-        group: &str,
-        bucket: Option<&moon_core::config::ChartBucket>,
-    ) {
-        use crate::controls::coin_search;
-
-        prune_expired_suggestions(&mut self.coin_suggest);
-        let key = (group.to_string(), bucket.cloned());
-        let sig = coin_search::universe_sig(self, group, bucket);
-        if self
-            .coin_suggest
-            .get(&key)
-            .is_some_and(|entry| entry.is_fresh(&sig))
-        {
-            return;
-        }
-        let markets = coin_search::suggest_volatile(
-            self,
-            group,
-            bucket,
-            crate::controls::coin_search::COIN_SUGGEST_LIMIT,
-        )
-        .into_iter()
-        .map(|hit| (hit.core, hit.market))
-        .collect::<Vec<_>>();
-        // An empty answer is "not ready yet", not "nothing to suggest": at startup the providers'
-        // market snapshots have not arrived, so caching that emptiness would keep the section blank
-        // — and the popup reading "no connected cores" — for the whole TTL after data does arrive.
-        // Drop the entry instead, and let the next open try again.
-        if markets.is_empty() {
-            self.coin_suggest.remove(&key);
-            return;
-        }
-        self.coin_suggest.insert(
-            key,
-            coin_search::CoinSuggestEntry {
-                at: std::time::Instant::now(),
-                sig,
-                markets,
-            },
-        );
-    }
-
-    /// The cached suggestion markets for this field, or nothing when none is valid right now.
-    ///
-    /// This runs on the popup's RENDER path, so it only checks the entry's age. Validating the core
-    /// and provider set here instead would re-sort the group's cores and take one market-source
-    /// lock per core on every frame the popup is open — precisely the work the chart chrome must
-    /// not do at present frequency. That check belongs to [`Self::refresh_coin_suggest`], which
-    /// runs when the popup opens; between two opens an entry can at worst outlive a core by the
-    /// TTL, and a suggestion for a core that just dropped resolves to nothing downstream anyway.
-    ///
-    /// Args:
-    ///     group: Window group whose cached entry should be read.
-    ///     bucket: Optional chart bucket narrowing that cache key.
-    ///
-    /// Returns:
-    ///     Cached `(core, market)` pairs, or an empty vector when the entry is absent or expired.
-    pub(crate) fn coin_suggest_markets(
-        &self,
-        group: &str,
-        bucket: Option<&moon_core::config::ChartBucket>,
-    ) -> Vec<(CoreId, String)> {
-        self.coin_suggest
-            .get(&(group.to_string(), bucket.cloned()))
-            .filter(|entry| entry.is_recent())
-            .map(|entry| entry.markets.clone())
-            .unwrap_or_default()
-    }
-
     /// The exact IANA zone id used application-wide, or `None` for an untouched profile.
     ///
     /// Returns the raw id rather than a parsed zone: resolution lives in the chrome layer, which
@@ -289,6 +194,3 @@ impl Backend {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

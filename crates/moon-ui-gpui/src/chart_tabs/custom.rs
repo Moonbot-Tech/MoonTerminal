@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui::*;
-use moon_ui::MoonInputState;
 use rust_i18n::t;
 
 use super::common::{CoinPopupHost, LayoutPopupHost};
@@ -20,69 +19,6 @@ use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
 
 impl ChartTabs {
-    /// The cores this tab's coin field searches. Add tabs search within their bucket; Main and
-    /// custom tabs search the whole group in Classic, because a custom tab can collect coins from
-    /// different cores, and narrow to the selected core under Auto.
-    ///
-    /// Args:
-    ///     b: Shared backend holding the persisted mode and validated Auto selection.
-    ///
-    /// Returns:
-    ///     The bucket handed to the shared coin-search widget, which is also its cache key.
-    fn coin_bucket(&self, b: &Backend) -> Option<ChartBucket> {
-        super::coin_search_bucket(
-            &self.active,
-            super::auto_workspace_chart_core(b, &self.group),
-        )
-    }
-
-    /// Return matches for the typed query, or the open tab's list for an empty coin field.
-    ///
-    /// Typing always searches — that is what the field is — so the tab decides only what an EMPTY
-    /// field shows. The suggestion branch reads only cached suggestions; the scan that fills that
-    /// cache runs when the popup opens, never here. Every branch uses the active tab's
-    /// workspace-aware bucket, so no list can offer a core the chart would not open.
-    ///
-    /// Args:
-    ///     cx: Application context used to read Backend and the suggestion cache.
-    ///
-    /// Returns:
-    ///     Query matches, or the open tab's list, within the active tab's search scope.
-    pub(super) fn coin_results(&self, cx: &App) -> crate::controls::coin_search::CoinResults {
-        use crate::controls::coin_search::{CoinResults, CoinTab, banned, favorites, suggestions};
-
-        let b = self.backend.read(cx);
-        let bucket = self.coin_bucket(b);
-        if !self.coin_query.trim().is_empty() {
-            return CoinResults::Query(coin_search::search(
-                b,
-                &self.group,
-                bucket.as_ref(),
-                &self.coin_query,
-            ));
-        }
-        match self.coin_tab {
-            CoinTab::All => {
-                let (recent, volatile) = suggestions(
-                    b,
-                    &self.group,
-                    bucket.as_ref(),
-                    b.coin_suggest_markets(&self.group, bucket.as_ref()),
-                );
-                CoinResults::Suggest { recent, volatile }
-            }
-            // The CORES' own marked markets, not a list of this terminal's: the star on the chart
-            // writes the same `trading.fav_markets` MoonBot's own does.
-            CoinTab::Favorites => {
-                CoinResults::Favorites(favorites(b, &self.group, bucket.as_ref()))
-            }
-            // Read from the cores on every build rather than captured when the tab was opened: a
-            // ban can be placed or lifted from MoonBot itself while this list is on screen, and the
-            // countdown each row prints comes off a DEADLINE, so nothing here decays with the clock.
-            CoinTab::Banned => CoinResults::Banned(banned(b, &self.group, bucket.as_ref())),
-        }
-    }
-
     /// Switch the coin dropdown to another tab, emptying the field it belongs to.
     ///
     /// The field is cleared because a typed query outranks the tab — a tab pressed under standing
@@ -103,15 +39,15 @@ impl ChartTabs {
         // the same question as "does this press do anything".
         // Trimmed, exactly as `coin_results` decides: a field holding only spaces is already
         // showing the open tab's list, so pressing that tab has nothing to undo.
-        if !tab.press_acts(self.coin_tab, self.coin_query.trim().is_empty()) {
+        let field = &mut self.coin_search;
+        let query = field.input.read(cx).value();
+        if !tab.press_acts(field.tab, query.trim().is_empty()) {
             return;
         }
-        self.coin_tab = tab;
-        if !self.coin_query.is_empty() {
-            // Both halves by hand: `MoonInputState::set_value` suppresses its own `Change` event,
-            // so nothing else would clear the mirror this list is actually read from.
-            self.coin_query.clear();
-            self.coin_input
+        field.tab = tab;
+        if !query.is_empty() {
+            field
+                .input
                 .update(cx, |input, c| input.set_value("", window, c));
         }
         cx.notify();
@@ -189,39 +125,6 @@ impl ChartTabs {
         cx.notify();
     }
 
-    /// Open the coin dropdown, refreshing the suggestion cache the empty-field list reads.
-    ///
-    /// Both entry points route here — gaining focus, and clicking a field that already has it —
-    /// so the expensive rebuild has exactly one home and cannot leak into a render pass.
-    ///
-    /// Args:
-    ///     cx: ChartTabs context used to read the field, refresh suggestions, and repaint.
-    ///
-    /// Returns:
-    ///     Nothing; the popup opens after the active scope's suggestion cache is refreshed.
-    pub(super) fn open_coin_popup(&mut self, cx: &mut Context<Self>) {
-        // Re-read the field before deciding what to show. Close paths clear the query MIRROR
-        // without rewriting the input, so reopening on focus must resync both values or suggestions
-        // can appear under text the user can still see in the field.
-        self.coin_query = self.coin_input.read(cx).value().to_string();
-        // Reset the open rows HERE rather than on each way the list can close. Six paths close it
-        // without passing `clear_coin_search` — a displaced popup through `settle_closed_popup`,
-        // an Auto scope change, the toolbar press layer — so chasing them all is how one gets
-        // missed. Opening is the ONE funnel, and defaults on open is the behaviour anyway.
-        self.coin_expanded.clear();
-        // And the tab, for the same reason and through the same funnel: opening the field is a
-        // search, not a return to whatever list was last read.
-        self.coin_tab = crate::controls::coin_search::CoinTab::default();
-        // Resolve through the same helper the render path uses: the bucket is the suggestion
-        // cache key, so a mismatch here would refresh one entry and read another, leaving the
-        // Top 24h section permanently empty.
-        let bucket = self.coin_bucket(self.backend.read(cx));
-        let group = self.group.clone();
-        self.backend
-            .update(cx, |b, _| b.refresh_coin_suggest(&group, bucket.as_ref()));
-        self.open_chart_popup(ChartPopup::Coin, cx);
-    }
-
     /// Open the selected coin on the ACTIVE tab: Main → fullscreen chart; Add/Custom → its stack.
     pub(super) fn open_coin_on_active(
         &mut self,
@@ -246,18 +149,6 @@ impl ChartTabs {
             self.persist_custom_active(cx);
         }
         self.sync_main_chart_target(cx);
-        cx.notify();
-    }
-
-    /// Records an explicit expansion override so the shared size-based defaults need no seeding.
-    pub(super) fn toggle_coin_expanded(
-        &mut self,
-        key: crate::controls::coin_search::CoinGroupKey,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.coin_expanded.remove(&key) {
-            self.coin_expanded.insert(key);
-        }
         cx.notify();
     }
 
@@ -335,8 +226,6 @@ impl ChartTabs {
         // Watch composition and re-persist whenever a chart is closed or added.
         self.watch_custom_stack(num, &bucket, &stack, cx);
         // Clear the field and popup; the selection went into the tab.
-        self.coin_query.clear();
-        self.coin_expanded.clear();
         self.close_chart_popup(ChartPopup::Coin, cx);
         self.sync_active_scale(cx);
         self.sync_inactive_chart_visibility(cx);
@@ -1066,24 +955,21 @@ pub(super) fn open_picked_coin(
 /// Coin search in the tab strip. The selected coin opens on the ACTIVE tab (Main → fullscreen
 /// chart; Add/Custom → its stack). Popup plumbing lives in [`super::common`].
 impl CoinPopupHost for ChartTabs {
-    /// Return the shared backend that supplies search state and persisted recents.
-    fn coin_backend(&self) -> Entity<crate::Backend> {
-        self.backend.clone()
+    fn coin_search(&self) -> &super::common::CoinSearch {
+        &self.coin_search
     }
 
-    /// The strip's own market field, shared by every tab kind.
-    fn coin_field(&self) -> &Entity<MoonInputState> {
-        &self.coin_input
+    fn coin_search_mut(&mut self) -> &mut super::common::CoinSearch {
+        &mut self.coin_search
     }
 
-    /// Clear the coin field and close the list after selection or an outside click.
-    fn clear_coin_search(&mut self, cx: &mut Context<Self>) {
-        self.coin_query.clear();
-        // The next open starts from the defaults, like the query does.
-        self.coin_expanded.clear();
-        self.close_chart_popup(ChartPopup::Coin, cx);
-        cx.notify();
+    fn coin_bucket(&self, b: &Backend) -> Option<ChartBucket> {
+        super::coin_search_bucket(
+            &self.active,
+            super::auto_workspace_chart_core(b, &self.group),
+        )
     }
+
     /// A single pick on the plus shortcut routes through normal scope checks and persistence.
     fn open_picked_coin(&mut self, core: CoreId, market: String, cx: &mut Context<Self>) {
         if let Some((core, market)) =
@@ -1093,15 +979,6 @@ impl CoinPopupHost for ChartTabs {
         } else {
             self.open_selected_in_new_tab(cx);
         }
-    }
-
-    fn coin_popup_results(&self, cx: &App) -> crate::controls::coin_search::CoinResults {
-        self.coin_results(cx)
-    }
-
-    /// Reuses the trading controls' core resolution so a row opens in the currently addressed core.
-    fn coin_active_core(&self, cx: &App) -> Option<CoreId> {
-        self.backend.read(cx).active_trade_core(&self.group)
     }
 }
 
