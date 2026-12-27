@@ -401,6 +401,7 @@ impl StrategiesView {
             let drafts_dropped = this.reconcile_field_edits(b.session.store());
             if strategies_changed || goto {
                 if strategies_changed {
+                    this.release_names(b.session.store());
                     this.reconcile_ui_folders(b.session.store());
                 }
                 this.last_sig = sig;
@@ -632,7 +633,7 @@ impl StrategiesView {
                 .unwrap_or_default(),
             rules: Rules::load(),
             clipboard: None,
-            pending_names: HashSet::new(),
+            pending_names: HashMap::new(),
             folder_sel: session
                 .as_ref()
                 .map(|s| s.folder_sel.clone())

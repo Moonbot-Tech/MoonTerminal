@@ -235,6 +235,60 @@ impl StrategiesView {
         self.cut = None;
     }
 
+    /// An echo hands the name to the live list. A failed creation cannot reserve it forever.
+    pub(in crate::strategies) fn release_names(&mut self, store: &CoreStore) {
+        self.pending_names.retain(|(core, name), at| {
+            at.elapsed() < tree::ui::CUT_ECHO_WINDOW
+                && store
+                    .core(*core)
+                    .is_some_and(|cd| !ops::name_taken(&cd.strategies, 0, name))
+        });
+    }
+
+    /// Clipboard, cut and drag share per-core reservations, including a previous rapid click.
+    fn send_copies(
+        &mut self,
+        core: CoreId,
+        clip: &[ops::ClipItem],
+        target: &[String],
+        cx: &App,
+    ) -> Vec<String> {
+        let session = &self.backend.read(cx).session;
+        let store = session.store();
+        self.release_names(store);
+        let Some(data) = store.core(core) else {
+            return Vec::new();
+        };
+        let mut taken: HashSet<_> = data.strategies.iter().map(|row| row.name.clone()).collect();
+        taken.extend(
+            self.pending_names
+                .keys()
+                .filter(|(id, _)| *id == core)
+                .map(|(_, n)| n.clone()),
+        );
+        let specs = paste_plan(clip, target, &taken);
+        if specs.is_empty() {
+            return Vec::new();
+        }
+        let names: Vec<_> = specs
+            .iter()
+            .filter_map(|s| {
+                s.fields
+                    .iter()
+                    .find(|(key, _)| key == STRATEGY_NAME_FIELD)
+                    .map(|(_, name)| name.clone())
+            })
+            .collect();
+        if let Err(error) = session.create_strategies(core, specs) {
+            log::warn!("copy strategies failed: {error}");
+            return Vec::new();
+        }
+        let sent = std::time::Instant::now();
+        self.pending_names
+            .extend(names.iter().map(|n| ((core, n.clone()), sent)));
+        names
+    }
+
     /// Paste into a target only while its captured core remains workspace-visible.
     ///
     /// Args:
@@ -265,49 +319,13 @@ impl StrategiesView {
         let Some(clip) = clip else {
             return 0;
         };
-        let specs = {
-            let store = self.backend.read(cx).session.store();
-            let existing: std::collections::HashSet<String> = store
-                .core(core)
-                .map(|cd| cd.strategies.iter().map(|r| r.name.clone()).collect())
-                .unwrap_or_default();
-            // Remove reserved names already echoed by earlier pastes and treat the remaining names
-            // as occupied. Otherwise rapid Ctrl+V operations would read the same store snapshot
-            // and create duplicate names.
-            self.pending_names
-                .retain(|(c, n)| *c != core || !existing.contains(n));
-            let mut taken = existing;
-            taken.extend(
-                self.pending_names
-                    .iter()
-                    .filter(|(c, _)| *c == core)
-                    .map(|(_, n)| n.clone()),
-            );
-            paste_plan(&clip, &strategy_path::split_path(&target), &taken)
-        };
-        let new_names: Vec<String> = specs
-            .iter()
-            .filter_map(|s| {
-                s.fields
-                    .iter()
-                    .find(|(n, _)| n == STRATEGY_NAME_FIELD)
-                    .map(|(_, v)| v.clone())
-            })
-            .collect();
-        // Select the first pasted name after the core echoes it back.
-        let first_name = new_names.first().cloned();
-        let landed = specs.len();
-        if let Err(error) = self.backend.read(cx).session.create_strategies(core, specs) {
-            log::warn!("paste strategies failed: {error}");
+        let names = self.send_copies(core, &clip, &strategy_path::split_path(&target), cx);
+        let landed = names.len();
+        let Some(name) = names.into_iter().next() else {
             return 0;
-        }
-        self.pending_names
-            .extend(new_names.into_iter().map(|n| (core, n)));
-        // New and pasted strategies are disabled. Expand the target core so the result is visible.
+        };
         self.expanded_cores.insert(core);
-        if let Some(name) = first_name {
-            self.queue_pending_name(core, name, cx);
-        }
+        self.queue_pending_name(core, name, cx);
         self.persist_session(cx);
         cx.notify();
         landed
@@ -370,39 +388,11 @@ impl StrategiesView {
             if !action_cores_visible(self.workspace_cores.as_deref(), [carry.src, core]) {
                 continue;
             }
-            let specs = {
-                let store = self.backend.read(cx).session.store();
-                let existing: std::collections::HashSet<String> = store
-                    .core(core)
-                    .map(|cd| cd.strategies.iter().map(|r| r.name.clone()).collect())
-                    .unwrap_or_default();
-                self.pending_names
-                    .retain(|(c, n)| *c != core || !existing.contains(n));
-                let mut taken = existing;
-                taken.extend(
-                    self.pending_names
-                        .iter()
-                        .filter(|(c, _)| *c == core)
-                        .map(|(_, n)| n.clone()),
-                );
-                paste_plan(&carry.clip, &segments, &taken)
-            };
-            let names: Vec<String> = specs
-                .iter()
-                .filter_map(|spec| {
-                    spec.fields
-                        .iter()
-                        .find(|(n, _)| n == STRATEGY_NAME_FIELD)
-                        .map(|(_, v)| v.clone())
-                })
-                .collect();
-            carried += specs.len();
-            if let Err(error) = self.backend.read(cx).session.create_strategies(core, specs) {
-                log::warn!("cut copy failed: {error}");
+            let names = self.send_copies(core, &carry.clip, &segments, cx);
+            if names.is_empty() {
                 continue;
             }
-            self.pending_names
-                .extend(names.iter().map(|n| (core, n.clone())));
+            carried += names.len();
             // The source is NOT touched here. It waits for these exact names to come back.
             self.cut_followups.push(tree::ui::CutFollowUp {
                 dst: core,
@@ -623,7 +613,7 @@ impl StrategiesView {
                 return;
             }
         } else {
-            let specs = {
+            let clip = {
                 let store = self.backend.read(cx).session.store();
                 let rows: Vec<(CoreId, &StrategyRow)> = store
                     .core(drag.core)
@@ -635,24 +625,9 @@ impl StrategiesView {
                             .collect()
                     })
                     .unwrap_or_default();
-                let clip = copy_rows(&rows);
-                let taken: std::collections::HashSet<String> = store
-                    .core(target_core)
-                    .map(|c| c.strategies.iter().map(|r| r.name.clone()).collect())
-                    .unwrap_or_default();
-                // This branch is the CROSS-core drop; the anchors it carries name the SOURCE
-                // core, so the feed's drain discards them and the copies append.
-                paste_plan(&clip, &target, &taken)
+                copy_rows(&rows)
             };
-            if let Err(error) = self
-                .backend
-                .read(cx)
-                .session
-                .create_strategies(target_core, specs)
-            {
-                log::warn!("copy strategies failed: {error}");
-                return;
-            }
+            self.send_copies(target_core, &clip, &target, cx);
         }
         self.expanded_cores.insert(target_core);
         self.persist_session(cx);
@@ -703,27 +678,15 @@ impl StrategiesView {
                 return;
             }
         } else {
-            let specs = {
-                let store = self.backend.read(cx).session.store();
-                let clip = store
-                    .core(drag.core)
-                    .map(|c| copy_folder(&c.strategies, &path))
-                    .unwrap_or_default();
-                let taken: std::collections::HashSet<String> = store
-                    .core(target_core)
-                    .map(|c| c.strategies.iter().map(|r| r.name.clone()).collect())
-                    .unwrap_or_default();
-                paste_plan(&clip, &target, &taken)
-            };
-            if let Err(error) = self
+            let clip = self
                 .backend
                 .read(cx)
                 .session
-                .create_strategies(target_core, specs)
-            {
-                log::warn!("copy strategy folder failed: {error}");
-                return;
-            }
+                .store()
+                .core(drag.core)
+                .map(|c| copy_folder(&c.strategies, &path))
+                .unwrap_or_default();
+            self.send_copies(target_core, &clip, &target, cx);
         }
         self.expanded_cores.insert(target_core);
         self.persist_session(cx);

@@ -1544,21 +1544,29 @@ impl StrategiesView {
         ) {
             return Ok(());
         }
-        let spec = {
-            let store = self.backend.read(cx).session.store();
-            let Some(kind) = store
-                .core(core)
-                .and_then(|cd| cd.schema.as_ref())
-                .and_then(|s| s.kinds.iter().find(|k| k.ordinal == kind_ord).cloned())
-            else {
-                return Ok(());
-            };
-            ops::new_strategy(&kind, &name, &target)
+        let name = name.trim().to_owned();
+        let session = &self.backend.read(cx).session;
+        let store = session.store();
+        self.release_names(store);
+        let Some(data) = store.core(core) else {
+            return Ok(());
         };
-        self.backend
-            .read(cx)
-            .session
-            .create_strategies(core, vec![spec])?;
+        let key = (core, name.clone());
+        if ops::name_taken(&data.strategies, 0, &name) || self.pending_names.contains_key(&key) {
+            return Err(anyhow::anyhow!(
+                t!("strat.rename_taken", name = name).to_string()
+            ));
+        }
+        let Some(kind) = data
+            .schema
+            .as_ref()
+            .and_then(|s| s.kinds.iter().find(|k| k.ordinal == kind_ord))
+        else {
+            return Ok(());
+        };
+        let spec = ops::new_strategy(kind, &name, &target);
+        session.create_strategies(core, vec![spec])?;
+        self.pending_names.insert(key, std::time::Instant::now());
         // Expand the core so the created row is visible when it echoes back.
         self.expanded_cores.insert(core);
         // Select it after the core echoes it back.

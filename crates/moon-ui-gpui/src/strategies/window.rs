@@ -48,9 +48,7 @@ pub(super) fn strategies_header(p: MoonPalette, cx: &App) -> impl IntoElement {
 
 /// Which strategy a `Backend::strategies_goto` request points at.
 ///
-/// Two forms because the two kinds of caller know different things: a chart order line or an
-/// Orders row already holds the id, while a just-created copy does not; its id is assigned by
-/// the core and only arrives with the echo, so it can be named but not numbered.
+/// A chart order already has the ID. A copy requested elsewhere may only know its name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RevealTarget {
     /// A strategy the caller already knows the id of.
@@ -369,9 +367,8 @@ fn focus_reveal_scope(backend: &Entity<Backend>, destination: Option<&str>, cx: 
 
 /// Ask an ALREADY-OPEN Strategies window to reveal a strategy by name.
 ///
-/// By name because the caller cannot know the id: a created strategy's id is assigned core-side
-/// and only arrives with the snapshot echo. Render clears any hiding tree filter, persisting
-/// active-only as disabled when required, before selecting the echoed row.
+/// The feed allocates a new ID later, when it builds the batch. Render clears any
+/// hiding tree filter before selecting the echoed row.
 ///
 /// Deliberately does NOT open the window. A dialog in another window that spawns a second window
 /// is a surprise, and a request parked on `Backend` for a window that is never opened would fire
@@ -383,7 +380,7 @@ fn focus_reveal_scope(backend: &Entity<Backend>, destination: Option<&str>, cx: 
 /// Args:
 ///     backend: Shared state and existing Strategies window handle.
 ///     core: Core that should own the echoed strategy.
-///     name: Strategy name assigned by the core.
+///     name: Requested strategy name.
 ///     cx: Application context used to validate and queue the reveal.
 ///
 /// Returns:

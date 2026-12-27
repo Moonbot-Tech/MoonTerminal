@@ -200,8 +200,8 @@ pub struct StrategiesView {
     clipboard: Option<tree::ops::Clipboard>,
     /// Names submitted for creation but not yet echoed by the core, keyed by core and name.
     /// Reserving them prevents rapid pastes from reading one store snapshot and generating the same
-    /// name repeatedly. A reservation is cleared once the name appears in the store.
-    pending_names: HashSet<(CoreId, String)>,
+    /// name repeatedly. An echo or the end of the confirmation window frees a reservation.
+    pending_names: HashMap<(CoreId, String), std::time::Instant>,
     /// Click-selected folders and core roots, for highlighting and every set action: copy, cut,
     /// delete, move-to-folder, and paste-into-each. An empty path identifies a core root.
     ///
@@ -346,7 +346,7 @@ impl Render for StrategiesView {
         }
         // Drain navigation from an order-line context menu or Orders Strat click before building
         // the tree so filter, expansion, and selection changes appear in this frame.
-        // A reveal by name may precede the core echo that assigns its id. Both immediate and
+        // A reveal may precede the echo that publishes the new row. Both immediate and
         // echo-resolved targets feed the same scroll path so selection and visibility stay coupled.
         let direct = self.drain_goto(window, cx);
         // Take the queued target even when a direct request wins; otherwise a later repaint could
