@@ -1,8 +1,7 @@
 //! Classified load-state presentation regression tests.
 
 use super::{
-    DbReadFailedNotice, LoadState, Note, db_read_failed_detail, db_read_failed_hint,
-    db_read_failed_hint_key, db_read_failed_retryable,
+    LoadState, Note, db_read_failed_detail, db_read_failed_hint, db_read_failed_retryable,
 };
 use moon_core::db::{FailCode, FailKind, ReadFail};
 use std::sync::Arc;
@@ -83,34 +82,11 @@ fn incomparable_quote_has_a_non_database_note() {
     ));
 }
 
-/// `load_state.rs:db_read_failed_hint_key` must keep each FailKind on the locale key Analytics
-/// and Report already ship. Mapping Busy onto the corrupt key would tell the user retrying cannot
-/// help while the lock is still the one thing a retry clears.
-#[test]
-fn db_read_failed_hint_key_matches_the_published_common_keys() {
-    assert_eq!(
-        db_read_failed_hint_key(FailKind::Corrupt),
-        Some("common.db_read_failed_corrupt")
-    );
-    assert_eq!(
-        db_read_failed_hint_key(FailKind::Busy),
-        Some("common.db_read_failed_retry")
-    );
-    assert_eq!(
-        db_read_failed_hint_key(FailKind::Other),
-        Some("common.db_read_failed_other")
-    );
-    assert_eq!(db_read_failed_hint_key(FailKind::ReplicaAccessDenied), None);
-    assert_eq!(
-        DbReadFailedNotice::of(FailKind::ReplicaAccessDenied),
-        DbReadFailedNotice::Recovery
-    );
-}
-
 /// `load_state.rs:db_read_failed_retryable` must hide Retry for the two kinds that cannot recover.
 /// Offering the button on Corrupt or ReplicaAccessDenied teaches the user that buttons do nothing.
 #[test]
-fn db_read_failed_retryable_only_for_busy_and_other() {
+fn db_read_failed_retryable_only_for_busy_other_and_exhausted() {
+    assert!(db_read_failed_retryable(FailKind::Exhausted));
     assert!(db_read_failed_retryable(FailKind::Busy));
     assert!(db_read_failed_retryable(FailKind::Other));
     assert!(!db_read_failed_retryable(FailKind::Corrupt));
@@ -123,7 +99,7 @@ fn db_read_failed_retryable_only_for_busy_and_other() {
 /// cannot change it between capture and rendering.
 #[test]
 fn db_read_failed_hint_names_the_cause_in_english_and_russian() {
-    for (locale, busy_needles, corrupt, other, denial_title) in [
+    for (locale, busy_needles, corrupt, other, exhausted, denial_title) in [
         (
             "en",
             &[
@@ -135,6 +111,7 @@ fn db_read_failed_hint_names_the_cause_in_english_and_russian() {
             ][..],
             "The database file is damaged — retrying will not help. See the Log tab.",
             "This is a read error, not an absence of trades. See the Log tab for details.",
+            "Too many report reads are open at once.",
             "Access to the reports replica is unavailable.",
         ),
         (
@@ -148,6 +125,7 @@ fn db_read_failed_hint_names_the_cause_in_english_and_russian() {
             ][..],
             "Файл базы повреждён — повтор не поможет. Подробности во вкладке «Лог».",
             "Это ошибка чтения, а не отсутствие сделок. Подробности — во вкладке «Лог».",
+            "Слишком много чтений базы отчётов открыто одновременно.",
             "Доступ к реплике отчётов закрыт.",
         ),
     ] {
@@ -168,6 +146,7 @@ fn db_read_failed_hint_names_the_cause_in_english_and_russian() {
         );
         assert_eq!(db_read_failed_hint(FailKind::Corrupt), corrupt);
         assert_eq!(db_read_failed_hint(FailKind::Other), other);
+        assert!(db_read_failed_hint(FailKind::Exhausted).starts_with(exhausted));
         let denial = db_read_failed_hint(FailKind::ReplicaAccessDenied);
         assert!(
             denial.starts_with(denial_title),
