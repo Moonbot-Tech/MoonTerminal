@@ -73,7 +73,7 @@ fn a_stamp_stays_live_exactly_as_long_as_it_can_be_drawn() {
 /// `retain_live` must drop what the owner no longer shows, not only what expired.
 ///
 /// Breakage: pruning by age alone leaves stamps for items that scrolled out of a rotating feed, so
-/// the map grows with everything that ever arrived and `snapshot` copies it on every render.
+/// the map grows with everything that ever arrived.
 #[test]
 fn retain_live_forgets_items_that_left_the_surface() {
     let mut arrivals = Arrivals::default();
@@ -90,30 +90,14 @@ fn retain_live_forgets_items_that_left_the_surface() {
     assert!(!arrivals.live(), "clear must end the fade immediately");
 }
 
-/// `snapshot` must hand out what is recorded, and `mark` must re-stamp an item that arrives again.
-///
-/// Breakage: a `snapshot` returning an empty map compiles, passes every other test here, and
-/// silently kills the News arrival tint — the panel reads its stamps only through this copy. A
-/// `mark` that inserts instead of overwriting keeps the FIRST arrival's age, so an item that
-/// arrives, fades, and arrives again never lights up a second time.
 #[test]
-fn snapshot_carries_the_stamps_and_mark_restamps_a_repeat_arrival() {
+fn mark_restamps_a_repeat_arrival() {
     let mut arrivals = aged("repeat", FLASH + Duration::from_millis(50));
-    assert_eq!(
-        arrivals.snapshot().len(),
-        1,
-        "the copy must carry what is recorded, not an empty map"
-    );
+    let key = "repeat".to_string();
+    let expired = arrivals.get(&key).unwrap();
     assert!(!arrivals.live(), "the fixture starts expired");
 
-    arrivals.mark(["repeat".to_string()]);
-    assert!(
-        arrivals.live(),
-        "an item arriving again must light up again, not keep its first stamp"
-    );
-    assert_eq!(
-        arrivals.snapshot().get("repeat").copied(),
-        arrivals.get(&"repeat".to_string()),
-        "the copy must agree with the live lookup the other surface uses"
-    );
+    arrivals.mark([key.clone()]);
+    assert!(arrivals.get(&key).unwrap() > expired);
+    assert!(arrivals.live(), "a repeat arrival must light up again");
 }

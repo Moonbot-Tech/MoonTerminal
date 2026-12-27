@@ -172,21 +172,6 @@ impl<K: Eq + Hash> Arrivals<K> {
             .retain(|key, at| at.elapsed() < FLASH && keep(key));
     }
 
-    /// Copy the stamps out for a render that cannot borrow their owner.
-    ///
-    /// A view building its children while `cx` is borrowed mutably cannot also hold `&self`. The
-    /// copy is as big as the map, which is as big as the owner's pruning lets it be — see the type
-    /// doc: nothing here expires a stamp on its own.
-    ///
-    /// Returns:
-    ///     An owned snapshot of the current stamps.
-    pub fn snapshot(&self) -> HashMap<K, Instant>
-    where
-        K: Clone,
-    {
-        self.stamps.clone()
-    }
-
     /// Forget every stamp, ending the fade immediately.
     ///
     /// Used where the highlight stops being meaningful rather than finishing: the feature switched

@@ -1235,17 +1235,12 @@ impl Render for NewsView {
         let now = crate::chartdx::now_unix_ms() as i64;
         let translate = self.translate;
         let settings = self.backend.read(cx).news_tag_settings.clone();
-        let expanded = self.expanded.clone();
-        // Small by construction (at most FLASH_BATCH_MAX live entries), so this snapshot keeps the
-        // card loop free of borrowing self while `cx` is used mutably.
-        let flash = self.flash.snapshot();
         let q = self.query.read(cx).value().trim().to_lowercase();
         // Apply the coin / tag / search filters (small N, cheap to materialize).
-        let visible: Vec<NewsItem> = self
+        let visible: Vec<&NewsItem> = self
             .cached
             .iter()
             .filter(|it| self.passes(it, &q, &settings))
-            .cloned()
             .collect();
 
         let controls = h_flex()
@@ -1304,16 +1299,14 @@ impl Render for NewsView {
                 .w_full()
                 .min_h(px(0.0))
                 .overflow_y_scroll()
-                .children(visible.iter().map(|it| {
-                    let exp = expanded.contains(&it.id);
-                    let arrived = flash.get(&it.id).copied();
+                .children(visible.into_iter().map(|it| {
                     render::news_card(
                         it,
                         translate,
                         &settings,
                         now,
-                        exp,
-                        arrived,
+                        self.expanded.contains(&it.id),
+                        self.flash.get(&it.id),
                         &self.display_zone,
                         p,
                         cx,
