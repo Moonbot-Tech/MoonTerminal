@@ -20,8 +20,7 @@ use moon_chart::news_marks::NewsMark;
 use super::ChartDataState;
 
 impl ChartDataState {
-    /// Sets this panel's news marks and the mark under the cursor, invalidating panel userdata on a
-    /// real change.
+    /// Return whether the caller needs to rebuild the overlay.
     pub(super) fn set_news_marks(
         &mut self,
         marks: Rc<Vec<NewsMark>>,
@@ -35,19 +34,13 @@ impl ChartDataState {
         }
         self.news_marks = marks;
         self.news_hovered = hovered;
-        let mut st = self.render.borrow_mut();
-        for pr in &mut st.panes {
-            pr.last_news_sig = u64::MAX;
-            pr.gpu_prepare_dirty = true;
-        }
-        st.needs_present = true;
         true
     }
 
     /// Userdata gate for the news layer. Never returns `u64::MAX`, which panes reserve as the
     /// forced-dirty sentinel.
     ///
-    /// A mark or hover change already stamps every pane dirty in [`Self::set_news_marks`], so this
+    /// The panel forces a sync on a mark or hover change, so this
     /// signature exists for the inputs that reach the instances WITHOUT going through that setter:
     /// the device pixel ratio (sizes are baked in physical pixels) and the theme's neutral colour
     /// (baked into every uncoloured gem). Without them a DPI change or a colour edit would leave the

@@ -42,9 +42,7 @@ impl Render for ChartPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::diag::bump(&crate::diag::CHART_RENDER);
         let _render_us = crate::diag::scope(&crate::diag::CHART_RENDER_US);
-        let became_visible = !self.scene_visible;
-        self.scene_visible = true;
-        self.chart.set_scene_visible(true);
+        self.set_scene_visible(true, cx);
         self.chart
             .set_market_source(Some(self.backend.read(cx).session.market_source()));
         // The chart keeps the monitor's density under UI zoom: its sizes go through the platform
@@ -185,8 +183,7 @@ impl Render for ChartPanel {
 
         // Render path only publishes layout/settings dirtiness. Market data is pulled
         // by gpu_canvas.frame(); account/order overlays have their own narrow sync.
-        let view_changed = self.view_dirty;
-        if became_visible || view_changed {
+        if self.view_dirty {
             self.view_dirty = false;
             self.camera_dirty = false;
             self.sync_orders_if_visible(cx, true);

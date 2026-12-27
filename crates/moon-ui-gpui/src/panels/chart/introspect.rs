@@ -249,6 +249,10 @@ impl ChartPanel {
     pub fn set_scene_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.scene_visible && !visible {
             render_input::hide(self, cx);
+        } else if !self.scene_visible && visible {
+            // The stack can reveal a chart before render observes it. Catch up
+            // on marks and overlays whose forced sync was skipped while hidden.
+            self.view_dirty = true;
         }
         self.scene_visible = visible;
         self.chart.set_scene_visible(visible);

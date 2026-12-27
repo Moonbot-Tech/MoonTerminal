@@ -15,8 +15,7 @@ use moon_chart::news_marks::NewsMark;
 use super::ChartDataState;
 
 impl ChartDataState {
-    /// Sets this panel's warning badges and the one under the cursor, invalidating userdata on a real
-    /// change. Mirror of [`Self::set_news_marks`].
+    /// Return whether the caller needs to rebuild the overlay.
     pub(super) fn set_warn_marks(
         &mut self,
         marks: Rc<Vec<NewsMark>>,
@@ -28,19 +27,12 @@ impl ChartDataState {
         }
         self.warn_marks = marks;
         self.warn_hovered = hovered;
-        let mut st = self.render.borrow_mut();
-        for pr in &mut st.panes {
-            pr.last_warn_sig = u64::MAX;
-            pr.gpu_prepare_dirty = true;
-        }
-        st.needs_present = true;
         true
     }
 
     /// Userdata gate for the warning layer. Badge colour is a baked amber constant (not the theme
     /// neutral news falls back to), so only the device pixel ratio — sizes are baked in physical
-    /// pixels — needs folding here. A mark or hover change already stamps panes dirty in
-    /// [`Self::set_warn_marks`]. Never returns `u64::MAX` (the forced-dirty sentinel).
+    /// pixels — needs folding here. The panel forces a sync on a mark or hover change.
     pub(super) fn warn_sig(&self) -> u64 {
         // Distinct multiplier from `news_sig` so the two layers cannot alias to the same value.
         let sig = (self.last_ppp.to_bits() as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93);

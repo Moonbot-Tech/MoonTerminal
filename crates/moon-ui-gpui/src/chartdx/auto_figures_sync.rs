@@ -329,12 +329,6 @@ impl ChartDataState {
             (None, Some(set)) => self.auto_figures.push(((core, market.to_owned()), set)),
         }
         self.auto_figures_rev = self.auto_figures_rev.wrapping_add(1);
-        let mut st = self.render.borrow_mut();
-        for pr in &mut st.panes {
-            pr.last_figures_sig = u64::MAX;
-            pr.gpu_prepare_dirty = true;
-        }
-        st.needs_present = true;
         true
     }
 
