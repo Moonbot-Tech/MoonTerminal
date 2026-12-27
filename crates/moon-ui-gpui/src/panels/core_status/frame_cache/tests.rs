@@ -126,7 +126,7 @@ fn a_second_render_with_unchanged_revisions_recomputes_nothing() {
             .servers
             .get_or_build((generation, String::new(), false), || {
                 builds.set(builds.get() + 1);
-                servers_view::card_order(&groups)
+                servers_view::card_order(&groups, "", false)
                     .into_iter()
                     .cloned()
                     .collect()
@@ -271,8 +271,7 @@ fn bench_body() {
         std::hint::black_box(ordering::flat_lines(&rows, &venues));
     });
     time("servers: search filter + card sort (before)", &mut || {
-        let shown = servers_view::shown_server_groups(&groups, "", false);
-        std::hint::black_box(servers_view::card_order(&shown).len());
+        std::hint::black_box(servers_view::card_order(&groups, "", false).len());
     });
     time("updates: versions + history filter (before)", &mut || {
         std::hint::black_box(updates_list::version_distribution(&rows));

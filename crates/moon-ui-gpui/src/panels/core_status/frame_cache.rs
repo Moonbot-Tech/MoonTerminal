@@ -409,13 +409,9 @@ impl CoreStatusView {
 
     /// Server cards the grid draws for the current search, already in card order.
     pub(super) fn frame_server_cards(&self) -> Rc<Vec<ServerStatusGroup>> {
-        let groups = self.cached_groups.clone();
-        let query = self.search_query.clone();
-        let ip_masked = self.ip_masked;
-        let key = (self.rows_generation, query.clone(), ip_masked);
+        let key = (self.rows_generation, self.search_query.clone(), self.ip_masked);
         self.frame.borrow_mut().servers.get_or_build(key, || {
-            let shown = servers_view::shown_server_groups(&groups, &query, ip_masked);
-            servers_view::card_order(&shown)
+            servers_view::card_order(&self.cached_groups, &self.search_query, self.ip_masked)
                 .into_iter()
                 .cloned()
                 .collect()

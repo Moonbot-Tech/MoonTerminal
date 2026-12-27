@@ -628,11 +628,7 @@ impl CoreStatusView {
                 ordering::flat_order(&lines, &rows)
             }
             CoreStatusMode::Servers => {
-                super::servers_view::card_core_order(&super::servers_view::shown_server_groups(
-                    &self.cached_groups,
-                    &self.search_query,
-                    self.ip_masked,
-                ))
+                super::servers_view::card_core_order(self.frame_server_cards().iter())
             }
             CoreStatusMode::Problems | CoreStatusMode::Warnings | CoreStatusMode::Updates => {
                 Vec::new()
@@ -748,11 +744,6 @@ impl CoreStatusView {
     }
 
     /// The selectable cores the current presentation is drawing, without the heading rows.
-    ///
-    /// Resolved ONCE per frame by the caller and threaded on, because `visible_order` re-sorts
-    /// the flat rows and re-groups them into exchange sections on every call. The footer alone
-    /// used to ask for it twice, on top of the one `render` already makes for the table, so a
-    /// panel repainting at telemetry rate paid three full sorts of the whole fleet per frame.
     ///
     /// Args:
     ///     cx: Application context used to read the sort, the venues and the tree expansion.

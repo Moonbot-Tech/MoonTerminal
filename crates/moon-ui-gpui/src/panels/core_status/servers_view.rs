@@ -38,11 +38,20 @@ const CARD_MIN_W: f32 = 260.0;
 ///
 /// Args:
 ///     groups: Server snapshots. Address order from the cache is not the card order.
+///     query: Search text. An empty query keeps every card.
+///     ip_masked: Whether addresses are hidden from search.
 ///
 /// Returns:
-///     The same groups, borrowed, in the order the grid paints.
-pub(super) fn card_order(groups: &[ServerStatusGroup]) -> Vec<&ServerStatusGroup> {
-    let mut ordered: Vec<&ServerStatusGroup> = groups.iter().collect();
+///     Matching groups, borrowed, in the order the grid paints.
+pub(super) fn card_order<'a>(
+    groups: &'a [ServerStatusGroup],
+    query: &str,
+    ip_masked: bool,
+) -> Vec<&'a ServerStatusGroup> {
+    let mut ordered: Vec<_> = groups
+        .iter()
+        .filter(|group| super::cache::card_matches_query(group, query, ip_masked))
+        .collect();
     ordered.sort_by(|a, b| {
         b.has_warn()
             .cmp(&a.has_warn())
@@ -57,38 +66,16 @@ pub(super) fn card_order(groups: &[ServerStatusGroup]) -> Vec<&ServerStatusGroup
 /// is a core.
 ///
 /// Args:
-///     groups: Server snapshots, in any order. This function sorts them.
+///     groups: Matching snapshots already in card order.
 ///
 /// Returns:
 ///     Core ids in the order the cards paint their chips.
-pub(super) fn card_core_order(groups: &[ServerStatusGroup]) -> Vec<Option<CoreId>> {
-    card_order(groups)
+pub(super) fn card_core_order<'a>(
+    groups: impl IntoIterator<Item = &'a ServerStatusGroup>,
+) -> Vec<Option<CoreId>> {
+    groups
         .into_iter()
         .flat_map(|group| group.cores.iter().map(|core| Some(core.id)))
-        .collect()
-}
-
-/// Server cards the grid draws for this search.
-///
-/// Selection and both chip handlers read this same filter, so a hidden card cannot stay
-/// selected or sit in the bulk range.
-///
-/// Args:
-///     groups: Cached server snapshots.
-///     query: Toolbar search, already stored by the panel. Empty keeps every card.
-///     ip_masked: Whether addresses are hidden from search.
-///
-/// Returns:
-///     The groups [`servers_view`] paints, in the cached order.
-pub(super) fn shown_server_groups(
-    groups: &[ServerStatusGroup],
-    query: &str,
-    ip_masked: bool,
-) -> Vec<ServerStatusGroup> {
-    groups
-        .iter()
-        .filter(|group| super::cache::card_matches_query(group, query, ip_masked))
-        .cloned()
         .collect()
 }
 
@@ -608,14 +595,11 @@ fn core_chips(
                     return;
                 };
                 let (backend, rows, order_cores) = view.update(app, |this, _cx| {
-                    let order_cores: Vec<CoreId> = card_core_order(&shown_server_groups(
-                        &this.cached_groups,
-                        &this.search_query,
-                        this.ip_masked,
-                    ))
-                    .into_iter()
-                    .flatten()
-                    .collect();
+                    let order_cores: Vec<CoreId> =
+                        card_core_order(this.frame_server_cards().iter())
+                            .into_iter()
+                            .flatten()
+                            .collect();
                     (this.backend.clone(), this.cached_rows.clone(), order_cores)
                 });
                 let cores = core_update::resolve_menu_scope(id, &order_cores, &menu_selection);
@@ -639,11 +623,7 @@ fn core_chips(
                     return;
                 };
                 view.update(app, |this, cx| {
-                    let order = card_core_order(&shown_server_groups(
-                        &this.cached_groups,
-                        &this.search_query,
-                        this.ip_masked,
-                    ));
+                    let order = card_core_order(this.frame_server_cards().iter());
                     this.select_core_row(Some(id), &order, modifiers, cx);
                 });
             })
