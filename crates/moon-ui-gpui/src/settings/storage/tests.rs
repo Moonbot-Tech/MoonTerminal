@@ -325,7 +325,9 @@ fn page(
             } else {
                 info
             },
-            cfg: moon_core::config::storage::StorageCfg::default(),
+            margin_s: moon_core::config::storage::StorageCfg::default()
+                .trade_replay
+                .margin_s,
             long_min: long_min.clone(),
             station: variant != Variant::NoStation,
             fill: (variant == Variant::Filling).then_some((214, Some(180))),
