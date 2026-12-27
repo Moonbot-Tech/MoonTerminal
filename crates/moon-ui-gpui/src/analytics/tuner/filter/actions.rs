@@ -526,40 +526,45 @@ impl AnalyticsView {
     fn filter_dialog(&mut self, copy: bool, cx: &mut Context<Self>) -> Option<SaveDialog> {
         let targets = self.selected_targets();
         let bulk = targets.len() > 1;
-        let card = moon_core::db::tuner::StratFilters::from_live(self.live_fields(cx)?);
-        let (mut changes, mut warns) =
-            self.tuner
-                .build_strategy_changes(&card, bulk, self.scope_is_drops_only());
-        if !copy && changes.is_empty() {
-            return None;
-        }
-        if !bulk {
-            changes.push(self.analyzer_comment(&card.comment));
-        }
+        let drops_only = self.scope_is_drops_only();
+        let mut tailored = Vec::with_capacity(targets.len());
+        let mut warns = Vec::new();
         let store = self.backend.read(cx).session.store();
-        let mut kinds = Vec::new();
-        let mut shown = Vec::new();
         for target in &targets {
-            let data = store.core(target.core);
-            let row = data.and_then(|data| {
-                data.strategies
-                    .iter()
-                    .find(|row| row.id == target.sid as u64)
-            });
-            kinds.push(row.map(|row| row.kind.as_str()));
-            shown.push(super::schema_fit::shown_fields([(
-                data.and_then(|d| d.schema.as_ref()),
-                row,
-            )]));
+            let (_, source) = match super::super::save::write_source(
+                store.core(target.core),
+                target,
+                self.action_core_ids(),
+            ) {
+                Ok(pair) => pair,
+                Err(key) => {
+                    self.set_write_error(format!("{}: {}", self.target_label(target), t!(key)), cx);
+                    return None;
+                }
+            };
+            let card = moon_core::db::tuner::StratFilters::from_live(source);
+            let (changes, slot_warnings) =
+                self.tuner
+                    .build_strategy_changes(&card, bulk, drops_only, &source.row.kind);
+            for warning in slot_warnings {
+                warns.push(format!("{}: {warning}", self.target_label(target)));
+            }
+            let mut changes = super::schema_fit::fit_to_schema(
+                changes,
+                |key| source.field(key).is_some(),
+                &self.tuner.staged_ignore,
+            );
+            for warning in super::wake::warnings(&card, &changes, bulk) {
+                if !warns.contains(&warning) {
+                    warns.push(warning);
+                }
+            }
+            if !bulk && (copy || !changes.is_empty()) {
+                changes.push(self.analyzer_comment(&card.comment));
+            }
+            tailored.push(changes);
         }
-        let (changes, per_target) =
-            super::changes_by_target(&changes, &kinds, &shown, &self.tuner.staged_ignore);
-        if !copy && !super::changes_remain(&changes, per_target.as_deref()) {
-            self.set_write_error(t!("analytics.save_not_storable").to_string(), cx);
-            return None;
-        }
-        let anchor = per_target.as_ref().map_or(&changes, |all| &all[0]);
-        warns.extend(super::wake::warnings(&card, anchor, bulk));
+        let (changes, per_target) = super::changes_by_target(tailored);
         Some(SaveDialog {
             targets,
             changes,
@@ -657,12 +662,14 @@ impl super::state::TunerState {
     /// touched class unconditionally, not only when the anchor currently ignores it — so
     /// the thresholds take effect on targets whose current flags differ from the anchor's.
     /// Retained Detect bounds are inert while the read scope is not exclusively Drops.
-    fn build_strategy_changes(
+    pub(super) fn build_strategy_changes(
         &self,
         card: &moon_core::db::tuner::StratFilters,
         force_enable: bool,
         drops_only: bool,
+        kind: &str,
     ) -> (Vec<(String, String)>, Vec<String>) {
+        let drops_only = drops_only && super::is_drops_kind(kind);
         let mut changes: Vec<(String, String)> = Vec::new();
         let mut warns: Vec<String> = Vec::new();
         let (mut delta_touched, mut volume_touched, mut bvsv_touched, mut ping_touched) =

@@ -389,7 +389,7 @@ impl<'a> StrategySource<'a> {
             .sections
             .iter()
             .flat_map(|section| &section.fields)
-            .find(|f| f.name == name)
+            .find(|f| f.name.eq_ignore_ascii_case(name))
     }
 
     /// A pending edit wins over the stored text. The server omits fields at their defaults.

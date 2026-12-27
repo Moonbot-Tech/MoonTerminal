@@ -143,7 +143,7 @@ pub(super) struct CheckedTarget<'a> {
     changes: Vec<(String, String)>,
 }
 
-fn write_source<'a>(
+pub(super) fn write_source<'a>(
     data: Option<&'a moon_core::session::store::CoreData>,
     target: &SaveTarget,
     allowed: Option<&[u64]>,
@@ -214,7 +214,7 @@ fn inline_current(
 }
 
 impl AnalyticsView {
-    fn target_label(&self, target: &SaveTarget) -> String {
+    pub(super) fn target_label(&self, target: &SaveTarget) -> String {
         let uid = target.core;
         format!(
             "{} / {}",

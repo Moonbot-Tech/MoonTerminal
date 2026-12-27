@@ -3,9 +3,7 @@
 //! The grid itself is a GPUI tree this binary crate cannot click. These tests drive the
 //! decisions the grid, the master checkbox, and Save call.
 
-use super::{
-    changes_by_target, changes_for_kind, changes_remain, drops_only_scope, master_bit, offer_field,
-};
+use super::{changes_by_target, drops_only_scope, master_bit, offer_field};
 use std::collections::HashMap;
 
 use moon_core::db::analytics::GroupStat;
@@ -86,75 +84,70 @@ fn a_scope_is_drops_only_only_when_every_strategy_is_drops() {
     assert!(!drops_only_scope(&moon, &[]));
 }
 
-/// Save must not emit a Detect parameter for a strategy that is not Drops.
-///
-/// The oracle is the input list with `DropsPriceDelta` removed by hand for the non-Drops
-/// kinds, and left in place for both Drops spellings. Other parameters stay on every kind.
-///
-/// Breakage this pins: `changes_for_kind` matching the parameter name as a literal that
-/// drifts from `FIELDS`, or treating only `DropsDetection` as Drops so a schema-kind row
-/// loses a Min the user set on a Drops strategy.
+/// The report still says Drops when the target was just changed to MoonShot.
 #[test]
 fn save_keeps_a_detect_parameter_only_for_a_drops_strategy() {
-    let changes = vec![
-        ("DropsPriceDelta".to_string(), "3".to_string()),
-        ("MinLeverage".to_string(), "2".to_string()),
-        ("Comment".to_string(), "note".to_string()),
-    ];
-    let kept = vec![
-        ("MinLeverage".to_string(), "2".to_string()),
-        ("Comment".to_string(), "note".to_string()),
-    ];
-    assert_eq!(changes_for_kind(&changes, Some("MoonShot")), kept);
-    assert_eq!(changes_for_kind(&changes, Some("PumpDetection")), kept);
-    assert_eq!(changes_for_kind(&changes, Some("")), kept);
-    assert_eq!(changes_for_kind(&changes, None), kept);
-    assert_eq!(changes_for_kind(&changes, Some("DropsDetection")), changes);
-    assert_eq!(changes_for_kind(&changes, Some("Drops")), changes);
-    assert_eq!(changes_for_kind(&changes, Some(" drops ")), changes);
+    let mut state = super::state::TunerState::load(None, None, None, None, None, false);
+    let index = |col| {
+        moon_core::db::tuner::FIELDS
+            .iter()
+            .position(|f| f.col == col)
+            .unwrap()
+    };
+    state.bounds[0][index("xpricedelta")].0 = "3".into();
+    let build = |kind| {
+        state
+            .build_strategy_changes(&state.strat, false, true, kind)
+            .0
+    };
+    for kind in ["MoonShot", "PumpDetection", ""] {
+        assert!(build(kind).is_empty(), "nothing to stamp on {kind}");
+    }
+    let detect = vec![("DropsPriceDelta".to_string(), "3".to_string())];
+    for kind in ["DropsDetection", "Drops", " drops "] {
+        assert_eq!(build(kind), detect);
+    }
 
-    let (preview, per_target) = changes_by_target(
-        &changes,
-        &[Some("DropsDetection"), Some("MoonShot")],
-        &[],
-        &HashMap::new(),
-    );
-    assert!(
-        preview.is_empty(),
-        "a mixed selection has no shared list: the dialog would show it on every target"
-    );
-    let per_target = per_target.expect("a mixed selection writes one list per target");
-    assert_eq!(per_target[0], changes);
-    assert_eq!(per_target[1], kept);
-    assert!(changes_remain(&preview, Some(&per_target)));
+    state.bounds[0][index("lev")].0 = "2".into();
+    let build = |kind| {
+        state
+            .build_strategy_changes(&state.strat, false, true, kind)
+            .0
+    };
+    let (preview, per_target) = changes_by_target(vec![build("Drops"), build("MoonShot")]);
+    assert!(preview.is_empty(), "mixed targets cannot share a preview");
+    let tailored = per_target.unwrap();
+    assert!(tailored[0].contains(&detect[0]));
+    assert_eq!(tailored[1], vec![("MinLeverage".into(), "2".into())]);
+    let (shared, mixed) = changes_by_target(vec![build("Drops"), build("DropsDetection")]);
+    assert!(mixed.is_none());
+    assert_eq!(shared, tailored[0]);
+}
 
-    let (preview, per_target) = changes_by_target(
-        &changes,
-        &[Some("Drops"), Some("DropsDetection")],
-        &[],
-        &HashMap::new(),
-    );
-    assert!(
-        per_target.is_none(),
-        "identical lists stay on the shared payload"
-    );
-    assert_eq!(preview, changes);
-
-    let (preview, per_target) =
-        changes_by_target(&changes, &[Some("MoonShot")], &[], &HashMap::new());
-    assert!(per_target.is_none());
-    assert_eq!(preview, kept);
-
-    let only_detect = vec![("DropsPriceDelta".to_string(), "3".to_string())];
-    let (preview, per_target) = changes_by_target(
-        &only_detect,
-        &[Some("MoonShot"), Some("PumpDetection")],
-        &[],
-        &HashMap::new(),
-    );
-    assert!(per_target.is_none());
-    assert!(preview.is_empty());
-    assert!(!changes_remain(&preview, per_target.as_deref()));
+/// Two strategies fitted together can have different slots available for the same period.
+#[test]
+fn each_target_keeps_its_own_delta_period() {
+    let mut state = super::state::TunerState::load(None, None, None, None, None, false);
+    let hour = moon_core::db::tuner::FIELDS
+        .iter()
+        .position(|f| f.col == "d1h")
+        .unwrap();
+    state.bounds[0][hour].0 = "1.5".into();
+    let mut a = moon_core::db::tuner::StratFilters::default();
+    a.slots.push((2, "d1h", Some(1.0), None));
+    let mut b = moon_core::db::tuner::StratFilters::default();
+    b.foreign_slots.push((2, "2h".into()));
+    b.slots.push((3, "d1h", Some(2.0), None));
+    for (card, own, other) in [(a, 2, 3), (b, 3, 2)] {
+        let (changes, warns) = state.build_strategy_changes(&card, true, false, "MoonShot");
+        assert!(warns.is_empty());
+        assert!(changes.contains(&(format!("Delta{own}_Min"), "1.5".into())));
+        assert!(
+            !changes
+                .iter()
+                .any(|(k, _)| k.starts_with(&format!("Delta{other}_")))
+        );
+    }
 }
 
 /// The Detect group is the only one the scope can hide.
@@ -231,23 +224,14 @@ fn a_mixed_venue_save_tailors_each_target_to_its_schema() {
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .collect();
-    let schema = |names: &[&str]| -> Option<std::collections::HashSet<String>> {
-        Some(names.iter().map(|n| n.to_ascii_lowercase()).collect())
+    let fit = |futures| {
+        super::schema_fit::fit_to_schema(
+            changes.clone(),
+            |key| futures || key != "MaxLeverage",
+            &HashMap::new(),
+        )
     };
-    let flags = [
-        "IgnoreBase",
-        "IgnorePing",
-        "IgnoreFilters",
-        "BinancePriceBug",
-    ];
-    let futures = schema(&[&flags[..], &["MaxLeverage"]].concat());
-    let spot = schema(&flags);
-    let (preview, per_target) = changes_by_target(
-        &changes,
-        &[Some("MoonShot"), Some("MoonShot")],
-        &[futures, spot],
-        &HashMap::new(),
-    );
+    let (preview, per_target) = changes_by_target(vec![fit(true), fit(false)]);
     assert!(preview.is_empty());
     let per_target = per_target.expect("the two venues differ");
     assert_eq!(per_target[0], changes);

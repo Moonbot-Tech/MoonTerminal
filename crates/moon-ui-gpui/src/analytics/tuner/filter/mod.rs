@@ -1451,91 +1451,14 @@ fn master_bit(currently: bool, on: bool, mapped: bool, offered: bool) -> bool {
     }
 }
 
-/// Whether `key` is a strategy parameter of a Detect field.
-///
-/// Matched through `FIELDS`, so a second Detect parameter is covered without a hard-coded name.
-fn is_detect_param(key: &str) -> bool {
-    FIELDS.iter().any(|spec| {
-        spec.class == FieldClass::Detect && (spec.p_min == Some(key) || spec.p_max == Some(key))
-    })
-}
-
-/// Change list to write onto a strategy of `kind`.
-///
-/// A Drops strategy keeps every parameter. Any other kind, including an unknown one, loses
-/// Detect parameters. The caller already excludes retained Detect bounds on a mixed read scope;
-/// this target check also protects stale or unknown write targets. The rest is unchanged.
-///
-/// Args:
-///     changes: Shared parameter edits, including a Comment stamp when one was added.
-///     kind: The target's `SignalType`, or `None` when the loaded list has no row for it.
-///
-/// Returns:
-///     The edits that may be written onto that target.
-fn changes_for_kind(changes: &[(String, String)], kind: Option<&str>) -> Vec<(String, String)> {
-    if kind.is_some_and(is_drops_kind) {
-        return changes.to_vec();
-    }
-    changes
-        .iter()
-        .filter(|(key, _)| !is_detect_param(key))
-        .cloned()
-        .collect()
-}
-
-/// Per-target change lists, with Detect parameters removed from every non-Drops target and the
-/// thresholds a target's core cannot store removed from that target ([`schema_fit`]).
-///
-/// When every target receives the same list, that list is the shared payload and the second
-/// value is `None`. A mixed selection has no shared list: the confirmation dialog draws the
-/// shared list as written to every target, and draws one group per target whenever individual
-/// payloads are present. Returning the anchor's list there would show `DropsPriceDelta` on a MoonShot
-/// target the write does not touch.
-///
-/// Args:
-///     changes: Shared edits before the kind filter.
-///     kinds: One kind per target, aligned with the target list. `None` is not Drops.
-///     shown: The fields each target's schema shows ([`schema_fit::shown_fields`]), aligned with
-///         the target list; a missing or `None` entry keeps every field.
-///     staged: The subheader toggles the user staged, which a removed threshold never takes back.
-///
-/// Returns:
-///     The shared payload (empty when the targets differ), and per-target lists when they differ.
+/// Share the preview only when each recipient's own kind, schema and slots led to identical edits.
 fn changes_by_target(
-    changes: &[(String, String)],
-    kinds: &[Option<&str>],
-    shown: &[Option<std::collections::HashSet<String>>],
-    staged: &HashMap<&'static str, bool>,
+    mut tailored: Vec<Vec<(String, String)>>,
 ) -> (Vec<(String, String)>, Option<Vec<Vec<(String, String)>>>) {
-    let tailored: Vec<Vec<(String, String)>> = kinds
-        .iter()
-        .enumerate()
-        .map(|(i, kind)| {
-            let shown = shown.get(i).and_then(Option::as_ref);
-            schema_fit::fit_to_schema(&changes_for_kind(changes, *kind), shown, staged)
-        })
-        .collect();
-    let uniform = tailored.windows(2).all(|pair| pair[0] == pair[1]);
-    if uniform {
-        let preview = tailored.first().cloned().unwrap_or_default();
-        (preview, None)
+    if tailored.windows(2).all(|pair| pair[0] == pair[1]) {
+        (tailored.pop().unwrap_or_default(), None)
     } else {
         (Vec::new(), Some(tailored))
-    }
-}
-
-/// Whether a tailored save still has a parameter to write.
-///
-/// A mixed selection can leave the anchor's preview empty while another target still has
-/// edits. That is a real write. An empty shared list, or a per-target set whose every list
-/// is empty, is not.
-fn changes_remain(
-    preview: &[(String, String)],
-    per_target: Option<&[Vec<(String, String)>]>,
-) -> bool {
-    match per_target {
-        Some(all) => all.iter().any(|row| !row.is_empty()),
-        None => !preview.is_empty(),
     }
 }
 
