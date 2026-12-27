@@ -176,7 +176,7 @@ impl Render for SettingsView {
             _ => None,
         };
         let on_save = click(cx, |this, window, cx| {
-            this.save(window, cx);
+            let _ = this.save(window, cx);
         });
         let on_revert = click(cx, |this, window, cx| this.revert_draft(window, cx));
         let save_bar = frame::save_bar(bar, status, on_save, on_revert, cx);

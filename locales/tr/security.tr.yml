@@ -36,7 +36,6 @@ security.machines_forgotten: "Diğer makinelerin erişimi kaldırıldı"
 
 # --- Apply results ---
 security.applied: "Parolalar kaydedildi"
-security.pending_write: "Parolalar kabul edildi; kaydediliyor…"
 security.err.not_saved: "Parola kabul edildi ama yapılandırma kaydedilmedi; yukarıdaki hatayı düzeltip yeniden kaydedin"
 security.err.empty: "Bir parola girin"
 security.err.mismatch: "Parolalar uyuşmuyor"

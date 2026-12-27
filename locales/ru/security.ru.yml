@@ -36,7 +36,6 @@ security.machines_forgotten: "Доступ остальных машин ото�
 
 # --- Apply results ---
 security.applied: "Пароли сохранены"
-security.pending_write: "Пароли приняты — сохраняем…"
 security.err.not_saved: "Пароль принят, но конфиг не сохранён — исправьте ошибку выше и сохраните снова"
 security.err.empty: "Введите пароль"
 security.err.mismatch: "Пароли не совпадают"

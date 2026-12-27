@@ -36,7 +36,6 @@ security.machines_forgotten: "已撤销其他设备的访问权限"
 
 # --- Apply results ---
 security.applied: "密码已保存"
-security.pending_write: "密码已接受，正在保存…"
 security.err.not_saved: "密码已接受，但配置未保存——请修复上方的错误后重新保存"
 security.err.empty: "请输入密码"
 security.err.mismatch: "两次输入的密码不一致"

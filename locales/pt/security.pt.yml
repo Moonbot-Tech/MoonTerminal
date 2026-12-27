@@ -36,7 +36,6 @@ security.machines_forgotten: "Acesso revogado nas outras máquinas"
 
 # --- Apply results ---
 security.applied: "Senhas salvas"
-security.pending_write: "Senhas aceitas; salvando…"
 security.err.not_saved: "A senha foi aceita, mas a configuração não foi salva; corrija o erro acima e salve de novo"
 security.err.empty: "Digite uma senha"
 security.err.mismatch: "As senhas não coincidem"

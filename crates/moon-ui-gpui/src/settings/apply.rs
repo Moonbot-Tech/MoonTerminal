@@ -178,40 +178,6 @@ fn cores_of(config: &AppConfig) -> Vec<CoreEntry> {
         .collect()
 }
 
-/// What one Save achieved.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum SaveOutcome {
-    /// The config is on disk and any password change was accepted.
-    Saved,
-    /// The config may be on disk, but a password change was refused; the reason is localized.
-    Rejected(String),
-    /// A write failed or was skipped. The message identifies any partial save.
-    WriteFailed(String),
-}
-
-/// Combine the password step and the config write into one outcome.
-///
-/// A partial write keeps the window open even when the password reached disk.
-///
-/// Args:
-///     security: What the password step did.
-///     write: The config write's result, its error already rendered.
-///
-/// Returns:
-///     The outcome `save` reports.
-pub(super) fn save_outcome(
-    security: &super::security::SecurityApply,
-    write: Result<(), String>,
-) -> SaveOutcome {
-    match (write, security) {
-        (Err(error), _) => SaveOutcome::WriteFailed(error),
-        (Ok(()), super::security::SecurityApply::Rejected(key)) => {
-            SaveOutcome::Rejected(rust_i18n::t!(*key).to_string())
-        }
-        (Ok(()), _) => SaveOutcome::Saved,
-    }
-}
-
 /// The draft a Settings window holds right after it opens on `config`, or after a revert.
 ///
 /// The group list is synchronized from the servers exactly as on open, so a revert lands on the
@@ -243,7 +209,6 @@ impl SettingsView {
             bcx.notify();
         });
         self.security.clear_fields(window, cx);
-        self.discard_security_slots();
         self.security.revert_toggles();
         // Row keys are reissued by the rebuild, so anything naming a row goes first.
         self.picking = None;
@@ -276,12 +241,12 @@ impl SettingsView {
 
     /// Validate and save the draft, then apply it without closing the Settings window.
     ///
-    /// A failed save changes neither the active config nor the draft.
-    ///
-    /// Returns:
-    ///     [`SaveOutcome::Saved`] only when the config reached disk and any password change was
-    ///     accepted; the window must stay open on anything else.
-    pub(super) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SaveOutcome {
+    /// A partial write or a refused password must keep the window open.
+    pub(super) fn save(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let _stall =
             crate::diag::stall::span(crate::diag::stall::StallKind::Input, "settings:save")
                 .with_window(|| window.window_handle().window_id().as_u64());
@@ -292,11 +257,8 @@ impl SettingsView {
         // the passwords for a write that already happened, and quitting there would lose them with
         // no error anywhere. Whether they actually reached disk is reported after that write.
         let security = self.apply_security(cx);
-        // Compare the saved candidate with this snapshot to select live updates and required
-        // rebuilds.
-        let before = self.backend.read(cx).config.clone();
         use moon_core::config::PartialSave;
-        let (res, partial) = self.backend.update(cx, |b, _| {
+        let (res, partial, before) = self.backend.update(cx, |b, _| {
             // Commit the candidate only after validation and I/O succeed. Otherwise the config
             // would change without corresponding session and window reconciliation.
             let mut candidate = b.preview.as_ref().unwrap_or(&b.config).clone();
@@ -310,15 +272,17 @@ impl SettingsView {
                 .err()
                 .and_then(|e| e.downcast_ref::<PartialSave>())
                 .copied();
-            if res.is_ok() || partial == Some(PartialSave::MarkerPending) {
+            let before = if res.is_ok() || partial == Some(PartialSave::MarkerPending) {
                 // Propagate uid normalization from the save back into the draft so the next save
                 // cannot roll back `next_uid` and reuse an id from reports.sqlite history.
                 if let Some(p) = b.preview.as_mut() {
                     *p = candidate.clone();
                 }
-                b.config = candidate;
-            }
-            (res, partial)
+                Some(std::mem::replace(&mut b.config, candidate))
+            } else {
+                None
+            };
+            (res, partial, before)
         });
         let access_saved = res.is_ok() || partial.is_some();
         let mut write = res.as_ref().map(|_| ()).map_err(|e| match partial {
@@ -328,13 +292,13 @@ impl SettingsView {
             }
             None => e.to_string(),
         });
-        if res.is_ok() || partial == Some(PartialSave::MarkerPending) {
-            let after = self.backend.read(cx).config.clone();
+        if let Some(before) = before {
+            let after = &self.backend.read(cx).config;
             // Draft keystrokes and a pasted Orders set stay in the preview until this
             // write succeeds. Applying the keep here, not in the draft callback, is what
             // lets Cancel leave retained history alone.
             moon_core::session::order_lines::apply_orders_config(&after.orders);
-            moon_core::backups::update_daily_sources(&after);
+            moon_core::backups::update_daily_sources(after);
             use moon_core::config::{is_sealed, paths};
             let skipped = [
                 paths::theme_path(),
@@ -361,11 +325,13 @@ impl SettingsView {
         if let Err(error) = &write {
             self.status = Some((super::StatusMsg::Text(error.clone()), true));
         }
-        // The key slots ride along in `servers.enc`, so they reached disk exactly when this write
-        // did — and a password that did not is worth saying out loud.
-        self.report_security_saved(access_saved, window, cx);
+        let security = security.map(|before| {
+            if let Some(before) = before {
+                self.report_security_saved(before, access_saved, window, cx);
+            }
+        });
         cx.notify();
-        save_outcome(&security, write)
+        write.and(security)
     }
 
     /// Caption the localized dropdowns again when the interface language moved since last time.
@@ -782,7 +748,7 @@ pub(super) enum SaveClose {
 /// Decide "Save and close" after the config Save.
 ///
 /// Args:
-///     saved: The config Save came out [`SaveOutcome::Saved`].
+///     saved: The settings write and any password edit succeeded.
 ///     station_pending: The station draft still waits to be applied.
 ///     station_started: The station apply job was started for it.
 ///
@@ -949,8 +915,6 @@ impl SettingsView {
                         on: std::rc::Rc::new(move |window, app| {
                             let _ = discard.update(app, |this, _| {
                                 this.close_confirmed = true;
-                                // Key material must not keep a password nobody saved.
-                                this.discard_security_slots();
                             });
                             after_discard(window, app);
                         }),
@@ -961,7 +925,7 @@ impl SettingsView {
                         on: std::rc::Rc::new(move |window, app| {
                             let step = save.update(app, |this, cx| {
                                 let outcome = this.save(window, cx);
-                                let saved = outcome == SaveOutcome::Saved;
+                                let saved = outcome.is_ok();
                                 let pending = this.station_draft_pending();
                                 let started = saved && pending && this.apply_station_access(cx);
                                 let step = save_close(saved, pending, started);
@@ -969,11 +933,10 @@ impl SettingsView {
                                 this.close_after_station =
                                     (step == SaveClose::WaitStation).then(|| finish.clone());
                                 match outcome {
-                                    SaveOutcome::WriteFailed(reason)
-                                    | SaveOutcome::Rejected(reason) => {
+                                    Err(reason) => {
                                         this.close_error(reason, window, cx);
                                     }
-                                    SaveOutcome::Saved if step == SaveClose::StationNotStarted => {
+                                    Ok(()) if step == SaveClose::StationNotStarted => {
                                         this.close_error(
                                             rust_i18n::t!("settings.close.station_busy")
                                                 .to_string(),
@@ -981,7 +944,7 @@ impl SettingsView {
                                             cx,
                                         );
                                     }
-                                    SaveOutcome::Saved => {}
+                                    Ok(()) => {}
                                 }
                                 step
                             });

@@ -36,7 +36,6 @@ security.machines_forgotten: "Acceso revocado para las demás máquinas"
 
 # --- Apply results ---
 security.applied: "Contraseñas guardadas"
-security.pending_write: "Contraseñas aceptadas; guardando…"
 security.err.not_saved: "La contraseña se aceptó pero la configuración no se guardó; corrige el error y guarda de nuevo"
 security.err.empty: "Introduce una contraseña"
 security.err.mismatch: "Las contraseñas no coinciden"

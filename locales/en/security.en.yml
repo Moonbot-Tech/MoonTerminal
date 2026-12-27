@@ -36,7 +36,6 @@ security.machines_forgotten: "Access revoked for the other machines"
 
 # --- Apply results ---
 security.applied: "Passwords saved"
-security.pending_write: "Passwords accepted; saving…"
 security.err.not_saved: "The password was accepted but the config was not saved; fix the error above and save again"
 security.err.empty: "Enter a password"
 security.err.mismatch: "Passwords do not match"

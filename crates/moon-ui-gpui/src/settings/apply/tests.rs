@@ -377,50 +377,6 @@ fn close_asks_only_for_unconfirmed_unsaved_work() {
     assert_eq!(close_decision(true, true), CloseDecision::Allow);
 }
 
-/// Catches Save reporting success over a refused password or a failed write: "Сохранить и
-/// закрыть" closes only on Saved, so either would close a window with work lost.
-#[test]
-fn save_outcome_is_saved_only_when_everything_persisted() {
-    use super::{SaveOutcome, save_outcome};
-    use crate::settings::security::SecurityApply;
-    let _locale = crate::test_locale::force("en");
-
-    assert_eq!(
-        save_outcome(&SecurityApply::Nothing, Ok(())),
-        SaveOutcome::Saved
-    );
-    assert_eq!(
-        save_outcome(&SecurityApply::Accepted, Ok(())),
-        SaveOutcome::Saved
-    );
-    assert!(matches!(
-        save_outcome(&SecurityApply::Rejected("security.err.mismatch"), Ok(())),
-        SaveOutcome::Rejected(_)
-    ));
-    for security in [
-        SecurityApply::Nothing,
-        SecurityApply::Accepted,
-        SecurityApply::Rejected("security.err.mismatch"),
-    ] {
-        assert_eq!(
-            save_outcome(&security, Err("disk full".into())),
-            SaveOutcome::WriteFailed("disk full".into())
-        );
-    }
-}
-
-/// Catches key material keeping a password no write stored (C2): a failed write rolls the slots
-/// back (the typed passwords stay for the retry), a successful one commits them, and a write with
-/// nothing accepted before it touches nothing.
-#[test]
-fn a_failed_write_rolls_accepted_key_slots_back() {
-    use crate::settings::security::{Settle, settle};
-    assert_eq!(settle(true, false), Settle::Rollback);
-    assert_eq!(settle(true, true), Settle::Commit);
-    assert_eq!(settle(false, false), Settle::Nothing);
-    assert_eq!(settle(false, true), Settle::Nothing);
-}
-
 /// Catches a revert that clears the typed passwords but leaves a checkbox flipped (C1): with the
 /// checkboxes back on what the file carries and the fields empty, neither block asks for anything,
 /// while the flipped state before the revert did.

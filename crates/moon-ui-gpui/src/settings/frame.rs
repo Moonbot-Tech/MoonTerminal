@@ -486,8 +486,7 @@ impl SettingsView {
         }
     }
 
-    /// Pages with unsaved edits: the config memo plus Security while a password change is
-    /// typed (Save applies it before writing the config) or accepted but not yet written.
+    /// Pages with unsaved edits, including any typed password change.
     pub(super) fn dirty_page_set(&self, cx: &App) -> super::TabSet {
         let mut pages = self.dirty_pages;
         if self.security.has_unsaved(cx) {

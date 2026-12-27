@@ -367,11 +367,7 @@ fn every_unlock_failure_reaches_its_own_prompt() {
 #[test]
 fn settings_save_does_not_create_a_backup() {
     let source = read_src("settings/apply.rs");
-    let save = code_only(fn_body(
-        &source,
-        "pub(super) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SaveOutcome {",
-    ));
-
+    let save = code_only(braced_body(&source, "pub(super) fn save("));
     for forbidden in ["backup_due", "backup_now", "snapshot", "save_with_snapshot"] {
         assert!(
             !save.contains(forbidden),

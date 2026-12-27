@@ -36,7 +36,6 @@ security.machines_forgotten: "Đã thu hồi quyền của các máy khác"
 
 # --- Apply results ---
 security.applied: "Đã lưu mật khẩu"
-security.pending_write: "Đã nhận mật khẩu; đang lưu…"
 security.err.not_saved: "Mật khẩu được nhận nhưng cấu hình chưa lưu; sửa lỗi phía trên rồi lưu lại"
 security.err.empty: "Nhập mật khẩu"
 security.err.mismatch: "Mật khẩu không khớp"
