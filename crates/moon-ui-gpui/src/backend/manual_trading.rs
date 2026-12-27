@@ -58,22 +58,10 @@ impl Backend {
         price: f64,
         short: bool,
         size_base_override: Option<f64>,
-    ) -> Result<Option<ManualOrderTerms>, String> {
+    ) -> Result<ManualOrderTerms, String> {
         self.manual()
             .manual_order_terms(core, market, price, short, size_base_override)
-            .map_err(|refusal| manual_order_refusal_text(&refusal))
-    }
-
-    /// See [`ManualView::manual_order_size_base_for_usd`].
-    pub(crate) fn manual_order_size_base_for_usd(
-        &self,
-        core: CoreId,
-        market: &str,
-        price: f64,
-        usd: f64,
-    ) -> Option<(f64, f64)> {
-        self.manual()
-            .manual_order_size_base_for_usd(core, market, price, usd)
+            .map_err(|refusal| manual_order_refusal_text(&refusal, market))
     }
 
     /// See [`ManualEdit::set_order_size_value`]; the write goes to the group's active trading
@@ -308,23 +296,22 @@ impl Backend {
         price: f64,
         short: bool,
         exit: GroupExitSettings,
-    ) -> bool {
+    ) -> Option<moon_core::feed::StopArm> {
         self.manual_mut()
             .queue_visible_stop(core, market, price, short, exit)
     }
 
     /// See [`ManualEdit::queue_position_stop_carry`].
-    pub(crate) fn queue_position_stop_carry(&mut self, core: CoreId, market: &str) -> usize {
+    pub(crate) fn queue_position_stop_carry(
+        &mut self,
+        core: CoreId,
+        market: &str,
+    ) -> Vec<moon_core::feed::StopArm> {
         self.manual_mut().queue_position_stop_carry(core, market)
     }
 
-    /// See [`ManualEdit::cancel_pending_stop`].
-    pub(crate) fn cancel_pending_stop(&mut self, core: CoreId, market: &str) {
-        self.manual_mut().cancel_pending_stop(core, market);
-    }
-
     /// See [`ManualEdit::tick_pending_stops`].
-    pub(crate) fn tick_pending_stops(&mut self) -> bool {
+    pub(crate) fn tick_pending_stops(&mut self) -> (bool, Vec<(CoreId, String)>) {
         self.manual_mut().tick_pending_stops()
     }
 
@@ -365,11 +352,23 @@ impl Backend {
 }
 
 /// Put a manual-order refusal into the words the trader reads, in the locale in force now.
-///
-/// The same keys and arguments the refusal was worded with before it became a value, so the
-/// notification reads exactly as it did.
-fn manual_order_refusal_text(refusal: &ManualOrderRefusal) -> String {
+fn manual_order_refusal_text(refusal: &ManualOrderRefusal, market: &str) -> String {
+    use rust_i18n::t;
     match refusal {
+        ManualOrderRefusal::MissingCore => t!("errors.order_core", market = market).to_string(),
+        ManualOrderRefusal::MissingSize => t!("errors.order_size", market = market).to_string(),
+        ManualOrderRefusal::MarketUnknown => t!("errors.order_rules", market = market).to_string(),
+        ManualOrderRefusal::NoRate => t!("errors.order_rate", market = market).to_string(),
+        ManualOrderRefusal::BelowMinimum { usd, minimum } => t!(
+            "errors.order_minimum",
+            market = market,
+            usd = usd,
+            minimum = minimum
+        )
+        .to_string(),
+        ManualOrderRefusal::MissingStrategy(name) => {
+            t!("errors.order_strategy", market = market, name = name).to_string()
+        }
         ManualOrderRefusal::CompactMissing { core, market } => rust_i18n::t!(
             "errors.manual_order_compact_missing",
             core = moon_core::feed::core_label(*core),

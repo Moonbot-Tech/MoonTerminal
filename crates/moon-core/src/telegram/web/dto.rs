@@ -1047,8 +1047,12 @@ pub enum ChartTradeDto {
     },
     /// Cancel this market's buy orders.
     CancelBuys { core: u64, market: String },
-    /// Join this market's sell orders.
-    Join { core: u64, market: String },
+    /// Join this market's sell orders on the side shown by the page.
+    Join {
+        core: u64,
+        market: String,
+        short: bool,
+    },
     /// Split this market's one sell order.
     Split { core: u64, market: String },
     /// Set this market's leverage.

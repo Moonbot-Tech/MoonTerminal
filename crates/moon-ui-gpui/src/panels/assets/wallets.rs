@@ -8,7 +8,7 @@
 
 use super::*;
 use anyhow::Result;
-use moon_core::util::fmt::transfer_amount;
+use moon_core::util::fmt::{DecimalPolicy, parse_decimal, transfer_amount};
 use moon_ui::{MoonNotification, MoonWindowExt as _};
 use rust_i18n::t;
 
@@ -17,38 +17,14 @@ mod tests;
 
 /// Drag-and-drop payload for moving an asset between wallets.
 #[derive(Clone)]
-pub(super) struct AssetDrag {
-    pub(super) core: CoreId,
-    pub(super) asset: String,
-    pub(super) from: WalletKind,
-    /// Raw available quantity, seeded into the dialog input through [`transfer_amount`].
-    pub(super) free: f64,
-}
-
-/// Transfer awaiting confirmation while its amount dialog is open.
-#[derive(Clone)]
-pub(super) struct PendingTransfer {
+struct AssetDrag {
     core: CoreId,
+    revision: u64,
+    incarnation: u64,
     asset: String,
     from: WalletKind,
-    to: WalletKind,
-    /// Raw available quantity, shown and seeded into the input through [`transfer_amount`].
+    /// Raw available quantity, seeded into the dialog input through [`transfer_amount`].
     free: f64,
-}
-
-/// Return whether a pending transfer still targets the currently effective wallet core.
-///
-/// Args:
-///     pending: Transfer captured when the amount dialog opened.
-///     effective_wallet_core: Current Auto or Classic wallet target at validation time.
-///
-/// Returns:
-///     `true` only when the pending core remains the exact effective wallet core.
-fn pending_transfer_matches_wallet_core(
-    pending: &PendingTransfer,
-    effective_wallet_core: Option<CoreId>,
-) -> bool {
-    effective_wallet_core == Some(pending.core)
 }
 
 /// Format a wallet heading count, exposing a dust-filtered subset without obscuring its total.
@@ -69,7 +45,7 @@ pub(super) fn wallet_count_label(shown_count: usize, total_count: usize) -> Stri
 
 /// Identity of the wallet-column cache: effective wallet core, its brand, its transfer revision,
 /// and the dust-threshold bit pattern.
-pub(super) type WalletCacheKey = (Option<CoreId>, Option<Brand>, u64, u64);
+pub(super) type WalletCacheKey = (Option<CoreId>, Option<Brand>, u64, u64, u64);
 
 /// Whether a wallet coin worth `value_usdt` clears the panel's dust threshold `thr`.
 ///
@@ -220,6 +196,8 @@ impl AssetsView {
         }
         for a in &snapshot.rows {
             let drag = AssetDrag {
+                revision: self.wallet_revision,
+                incarnation: self.cached_wallet_key.map_or(0, |key| key.4),
                 core,
                 asset: a.currency.clone(),
                 from: kind,
@@ -377,21 +355,16 @@ impl AssetsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.effective_wallet_core(self.backend.read(cx)) != Some(drag.core) {
+        if self.wallet_revision != drag.revision
+            || self.effective_wallet_core(self.backend.read(cx)) != Some(drag.core)
+        {
             return;
         }
         let brand = core_brand(self.backend.read(cx), drag.core);
         let default_qty = transfer_amount(drag.free);
         let input = cx.new(|cx| MoonInputState::new(window, cx).default_value(&default_qty));
-        let pending = PendingTransfer {
-            core: drag.core,
-            asset: drag.asset.clone(),
-            from: drag.from,
-            to,
-            free: drag.free,
-        };
-        self.pending_transfer = Some(pending.clone());
-        self.transfer_input = Some(input);
+        let pending = drag.clone();
+        let name = moon_core::feed::core_label(pending.core).to_string();
         let view = cx.entity();
         window.open_unique_moon_dialog("assets-transfer-dialog", cx, move |dialog, _window, cx| {
             let p = MoonPalette::active(cx);
@@ -399,15 +372,15 @@ impl AssetsView {
                 "assets.transfer_title",
                 coin = pending.asset,
                 from = wallet_kind_label(pending.from, brand),
-                to = wallet_kind_label(pending.to, brand)
+                to = wallet_kind_label(to, brand)
             )
             .to_string();
-            let content_view = view.clone();
-            let cancel_view = view.clone();
-            let close_view = view.clone();
-            let footer_cancel_view = view.clone();
+            let title = format!("{name} · {title}");
+            let field = input.clone();
+            let input = input.clone();
+            let pt = pending.clone();
             let footer_confirm_view = view.clone();
-
+            let stale = view.read(cx).wallet_revision != pending.revision;
             dialog
                 .w(px(320.0))
                 .close_button(true)
@@ -419,16 +392,11 @@ impl AssetsView {
                 })
                 .rounded(design::r_container(cx))
                 .text_color(rgb(p.text))
-                .on_cancel(move |_, _, cx| {
-                    cancel_view.update(cx, |this, cx| this.close_transfer_dialog(cx));
-                    true
-                })
-                .on_close(move |_, _, cx| {
-                    close_view.update(cx, |this, cx| this.close_transfer_dialog(cx));
-                })
                 .content(move |content, _window, cx| {
-                    let input = content_view.read(cx).transfer_input.clone();
-                    let mut body = v_flex()
+                    if stale {
+                        return content.child(t!("assets.transfer_changed").to_string());
+                    }
+                    let body = v_flex()
                         .gap(design::ui_px(cx, 10.0))
                         .font_family(design::ui_font())
                         .child(
@@ -452,15 +420,13 @@ impl AssetsView {
                                     t!("assets.free", n = transfer_amount(pending.free))
                                         .to_string(),
                                 ),
-                        );
-                    if let Some(input) = input {
-                        body = body.child(
+                        )
+                        .child(
                             MoonInput::new("transfer-amount")
-                                .state(&input)
+                                .state(&field)
                                 .size(design::INPUT_SIZE)
                                 .mono(true),
                         );
-                    }
                     content.child(body)
                 })
                 .footer(
@@ -473,107 +439,66 @@ impl AssetsView {
                                 .outline()
                                 .label(format!("  {}  ", t!("dialogs.cancel")))
                                 .on_click(move |_, window, cx| {
-                                    footer_cancel_view
-                                        .update(cx, |this, cx| this.close_transfer_dialog(cx));
                                     window.close_dialog(cx);
                                 })
                                 .render(),
                         )
-                        .child(
-                            MoonButton::new("transfer-confirm")
-                                .primary()
-                                .label(format!("  {}  ", t!("assets.transfer_btn")))
-                                .on_click(move |_, window, cx| {
-                                    match footer_confirm_view
-                                        .update(cx, |this, cx| this.confirm_transfer(cx))
-                                    {
-                                        Ok(()) => window.close_dialog(cx),
-                                        Err(error) => {
-                                            log::warn!("asset transfer failed: {error}");
-                                            window.push_notification(
-                                                MoonNotification::error(error.to_string()),
-                                                cx,
-                                            );
+                        .when(!stale, |footer| {
+                            footer.child(
+                                MoonButton::new("transfer-confirm")
+                                    .primary()
+                                    .label(format!("  {}  ", t!("assets.transfer_btn")))
+                                    .on_click(move |_, window, cx| {
+                                        match footer_confirm_view.read(cx).confirm_transfer(
+                                            &pt,
+                                            to,
+                                            &input.read(cx).value(),
+                                            cx,
+                                        ) {
+                                            Ok(()) => window.close_dialog(cx),
+                                            Err(error) => {
+                                                window.push_notification(
+                                                    MoonNotification::error(error.to_string()),
+                                                    cx,
+                                                );
+                                            }
                                         }
-                                    }
-                                })
-                                .render(),
-                        ),
+                                    })
+                                    .render(),
+                            )
+                        }),
                 )
         });
-        cx.notify();
     }
 
-    /// Parses and confirms the pending transfer amount.
-    ///
-    /// The pending core is revalidated against the effective wallet target immediately before
-    /// dispatch. A stale core, invalid input, zero, or negative amount sends nothing. Success or a
-    /// stale target clears dialog state, while a command error keeps it open for notification.
-    ///
-    /// Args:
-    ///     cx: Panel context used to resolve effective scope, read input, and clear dialog state.
-    ///
-    /// Returns:
-    ///     Success for a dispatched or intentionally refused transfer, or the session command error.
-    fn confirm_transfer(&mut self, cx: &mut Context<Self>) -> Result<()> {
-        let Some(pt) = self.pending_transfer.clone() else {
-            return Ok(());
-        };
-        let effective_wallet_core = self.effective_wallet_core(self.backend.read(cx));
-        if !pending_transfer_matches_wallet_core(&pt, effective_wallet_core) {
-            self.close_transfer_dialog(cx);
-            return Ok(());
+    /// Validate the captured dialog against the live wallet before sending any amount.
+    fn confirm_transfer(
+        &self,
+        pt: &AssetDrag,
+        to: WalletKind,
+        amount: &str,
+        cx: &App,
+    ) -> Result<()> {
+        let b = self.backend.read(cx);
+        if self.wallet_revision != pt.revision
+            || self.effective_wallet_core(b) != Some(pt.core)
+            || b.session
+                .store()
+                .core(pt.core)
+                .is_none_or(|data| data.operation_incarnation() != pt.incarnation)
+        {
+            anyhow::bail!(t!("assets.transfer_changed").to_string());
         }
-        let qty = self
-            .transfer_input
-            .as_ref()
-            .map(|i| i.read(cx).value().to_string())
-            .and_then(|s| s.trim().replace(',', ".").parse::<f64>().ok())
-            .unwrap_or(0.0);
-        if qty > 0.0 {
-            self.backend.read(cx).session.transfer_asset(
-                pt.core,
-                pt.asset.clone(),
-                qty,
-                pt.from,
-                pt.to,
-            )?;
-        }
-        self.close_transfer_dialog(cx);
-        Ok(())
-    }
-
-    /// Clear a pending transfer whose captured core no longer owns the wallet detail surface.
-    ///
-    /// Args:
-    ///     effective_wallet_core: Current Auto or Classic wallet target after scope reconciliation.
-    ///
-    /// Returns:
-    ///     `true` when stale dialog state was invalidated.
-    pub(super) fn invalidate_pending_transfer_for_wallet_core(
-        &mut self,
-        effective_wallet_core: Option<CoreId>,
-    ) -> bool {
-        let stale = self.pending_transfer.as_ref().is_some_and(|pending| {
-            !pending_transfer_matches_wallet_core(pending, effective_wallet_core)
-        });
-        if stale {
-            self.pending_transfer = None;
-            self.transfer_input = None;
-        }
-        stale
-    }
-
-    /// Clear all transfer-dialog state and notify the panel.
-    ///
-    /// Args:
-    ///     cx: Panel context used to repaint dialog-dependent state.
-    ///
-    /// Returns:
-    ///     Nothing.
-    fn close_transfer_dialog(&mut self, cx: &mut Context<Self>) {
-        self.pending_transfer = None;
-        self.transfer_input = None;
-        cx.notify();
+        let qty = parse_decimal(amount, DecimalPolicy::FinitePositive)
+            .ok_or_else(|| anyhow::anyhow!(t!("assets.order_dialog.bad_size").to_string()))?;
+        b.session
+            .transfer_asset(pt.core, pt.asset.clone(), qty, pt.from, to)
+            .map_err(|error| {
+                log::warn!(
+                    "wallet transfer to core {} failed: {error:#}",
+                    moon_core::feed::core_label(pt.core)
+                );
+                anyhow::anyhow!(t!("core_expert.svc_not_sent").to_string())
+            })
     }
 }

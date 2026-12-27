@@ -1,6 +1,6 @@
 //! Synthetic collateral sizing regressions shared by manual orders and FireTest quote overrides.
 
-use super::ManualTrading;
+use super::{ManualOrderRefusal, ManualTrading};
 use moon_core::market::{MarketQuantityUnit, OrderSizeRules};
 
 /// Dividing a linear quote amount by the token price oversizes the core's money amount.
@@ -14,14 +14,14 @@ fn linear_quote_size_stays_in_account_collateral() {
         ManualTrading::manual_order_collateral_size(1, "XALPHA_UNIT", 12.0, 0.08, rules, || Some(
             1.0
         )),
-        Some(12.0)
+        Ok(12.0)
     );
     // A non-dollar account still buys the requested USD equivalent, as manual presets did.
     assert_eq!(
         ManualTrading::manual_order_collateral_size(1, "XALPHA_UNIT", 12.0, 0.08, rules, || Some(
             2.0
         )),
-        Some(6.0)
+        Ok(6.0)
     );
 }
 
@@ -36,7 +36,7 @@ fn inverse_quote_size_uses_coin_collateral_without_contract_multiplier() {
         ManualTrading::manual_order_collateral_size(1, "XALPHA_UNIT", 12.0, 80.0, rules, || {
             panic!("inverse collateral must not query the account USD rate")
         }),
-        Some(0.15)
+        Ok(0.15)
     );
 }
 
@@ -55,7 +55,10 @@ fn quote_size_refuses_below_minimum_in_both_collateral_units() {
             ManualTrading::manual_order_collateral_size(1, "XALPHA_UNIT", 3.0, 80.0, rules, || {
                 Some(1.0)
             }),
-            None
+            Err(ManualOrderRefusal::BelowMinimum {
+                usd: 3.0,
+                minimum: 4.0
+            })
         );
         let expected = match unit {
             MarketQuantityUnit::Coins => 4.0,
@@ -65,7 +68,7 @@ fn quote_size_refuses_below_minimum_in_both_collateral_units() {
             ManualTrading::manual_order_collateral_size(1, "XALPHA_UNIT", 4.0, 80.0, rules, || {
                 Some(1.0)
             }),
-            Some(expected)
+            Ok(expected)
         );
     }
 }
@@ -91,7 +94,7 @@ fn quote_size_requires_valid_amount_and_collateral_rate() {
                     rules,
                     || Some(1.0)
                 ),
-                None
+                Err(ManualOrderRefusal::MissingSize)
             );
         }
         let (price, rate) = match unit {
@@ -107,7 +110,7 @@ fn quote_size_requires_valid_amount_and_collateral_rate() {
                 rules,
                 || rate
             ),
-            None
+            Err(ManualOrderRefusal::NoRate)
         );
     }
 }

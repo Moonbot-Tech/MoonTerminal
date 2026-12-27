@@ -570,20 +570,6 @@ fn build_order_row(
         size
     };
     let fin = |v: f64| (v.is_finite() && v > 0.0).then_some(v);
-    // Trailing-stop calculation: a fixed value is an absolute level; otherwise, when entry is
-    // valid, the percentage is the same stop the core would arm. Disabled or missing-entry
-    // cases return `None`.
-    let stop = |enabled: bool, fixed: bool, level: f64| {
-        if !enabled {
-            None
-        } else if fixed {
-            fin(level)
-        } else if valid_entry {
-            percentage_stop_price(entry, level, o.is_short)
-        } else {
-            None
-        }
-    };
     let stop_loss = o
         .stops
         .stop_loss_enabled()
@@ -627,11 +613,6 @@ fn build_order_row(
             })
         })
         .flatten();
-    let trailing = stop(
-        o.stops.trailing_enabled(),
-        o.stops.trailing_fixed(),
-        o.stops.trailing_level(),
-    );
     let take_profit = o
         .stops
         .take_profit_enabled()
@@ -766,7 +747,7 @@ fn build_order_row(
         ),
         vstop_on: stop_eff(crate::feed::OrderStopKind::VStop, o.vstop_on, vstop_strat),
         sl_fixed: o.stops.stop_loss_fixed(),
-        ts_fixed: o.stops.trailing_fixed(),
+        ts_fixed_pct: o.stops.trailing_fixed().then(|| o.stops.trailing_level()),
         vstop_fixed: o.vstop_fixed,
         vstop_level: o.vstop_level,
         vstop_vol: o.vstop_vol,
@@ -795,7 +776,8 @@ fn build_order_row(
         pending,
         filled,
         stop_loss,
-        trailing,
+        // Neither the entry nor the current quote gives the peak used for trailing.
+        trailing: None,
         take_profit,
         vstop,
         pending_cond,

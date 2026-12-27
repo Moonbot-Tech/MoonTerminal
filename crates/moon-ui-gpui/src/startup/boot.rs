@@ -1094,8 +1094,15 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     // The second reconciliation on this same unconditional tick: a visible stop
                     // waiting for the manual order it belongs to. Kept as its own statement so the
                     // panic contract above stays a single, greppable condition.
-                    if b.tick_pending_stops() {
+                    let (changed, check_stops) = b.tick_pending_stops();
+                    if changed {
                         b.mark_backend_dirty(cx);
+                    }
+                    for (core, market) in check_stops {
+                        crate::hotkeys::warn_in_active_window(
+                            cx,
+                            rust_i18n::t!("errors.check_stops", market = market, core = moon_core::feed::core_label(core)).to_string(),
+                        );
                     }
                     // Adopting a core's own manual-strategy mode the first time it reports one, so
                     // an upgrade keeps the strategy the trader was working with. It needs a live

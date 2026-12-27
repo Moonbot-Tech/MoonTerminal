@@ -174,8 +174,13 @@ impl ManualView<'_> {
         requests
     }
 
-    /// Return the market position side for `join_sells`, where `true` means short.
-    ///
+    /// Select one side with a visible pair for a market-level Join.
+    pub fn join_side(self, core: CoreId, market: &str) -> Option<bool> {
+        let data = self.session.store().core(core)?;
+        super::selectors::join_side(&data.orders, market)
+    }
+
+    /// Keep the chart's existing tie-breaker for bulk price moves and entry gestures.
     /// The first matching order in the retained snapshot determines the side; absent a match, the
     /// position defaults to long.
     pub fn market_position_short(self, core: CoreId, market: &str) -> bool {

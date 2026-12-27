@@ -61,7 +61,7 @@ fn an_on_screen_line_outranks_a_pinned_one_by_distance() {
 }
 
 /// `trade/pick.rs:OrderHitMode::kinds` must keep `EntryCancel` on Buy alone; changing it to the
-/// five-line drag list would let a held cancel remove a live sell-side exit.
+/// drag list would let a held cancel remove a live sell-side exit.
 #[test]
 fn entry_cancel_mode_targets_buy_lines_only() {
     assert_eq!(OrderHitMode::EntryCancel.kinds(), &[LineKind::Buy]);
@@ -90,7 +90,8 @@ fn a_hidden_take_profit_line_cannot_be_grabbed() {
     let drag = OrderHitMode::Drag { cross_only: false };
     assert!(drag.admits(LineKind::TakeProfit, 100.0, true));
     assert!(!drag.admits(LineKind::TakeProfit, 100.0, false));
-    for kind in [LineKind::Sell, LineKind::Stop, LineKind::Trailing] {
+    assert!(!drag.admits(LineKind::Trailing, 100.0, true));
+    for kind in [LineKind::Sell, LineKind::Stop] {
         assert!(drag.admits(kind, 100.0, false), "{kind:?} stays grabbable");
     }
 }

@@ -76,6 +76,42 @@ impl TotalModeIndex {
     }
 }
 
+/// A missing market balance cannot be replaced by an older transferable-wallet snapshot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum SpotAmount {
+    Market(f64),
+    Wallet(f64),
+}
+
+impl SpotAmount {
+    pub(super) fn qty(self) -> f64 {
+        match self {
+            Self::Market(qty) | Self::Wallet(qty) => qty,
+        }
+    }
+
+    /// A market balance supersedes the wallet, never the other way around.
+    pub(super) fn available(
+        self,
+        data: &moon_core::session::store::CoreData,
+        market: &str,
+        coin: &str,
+    ) -> f64 {
+        if let Some(row) = data.assets.rows.iter().find(|row| row.market == market) {
+            return if row.pos_size == 0.0 { row.qty } else { 0.0 };
+        }
+        match self {
+            Self::Market(_) => 0.0,
+            Self::Wallet(_) => data
+                .transfer_assets
+                .wallet(WalletKind::Spot)
+                .iter()
+                .find(|wallet| wallet.currency.eq_ignore_ascii_case(coin))
+                .map_or(0.0, |wallet| wallet.amount),
+        }
+    }
+}
+
 /// Asset-table row associated with its core and computed USDT values.
 #[derive(Clone)]
 pub(super) struct AssetEntry {
@@ -101,7 +137,7 @@ pub(super) struct AssetEntry {
     /// a balance — its margin is shown in the wallets section.
     ///
     /// Beside the Qty column's FULL held amount, the gap between the two is what open orders lock.
-    pub(super) free: Option<f64>,
+    pub(super) free: Option<SpotAmount>,
     /// Whether `row.market` exists in the core's market catalog, gating the Market Sell button.
     /// A synthetic wallet row's `<coin><quote>` fallback may not exist, for example `USDTUSDC`.
     pub(super) market_exists: bool,
@@ -163,14 +199,7 @@ fn resolve_market(
 /// is either a catalog name or a concatenated display fallback; the caller separately hides Sell
 /// when the fallback is not real. Price is derived from the wallet's total value and quantity.
 /// The row is a pure spot balance with no position or PnL.
-fn wallet_asset_row(
-    w: &TransferAssetRow,
-    quote: &str,
-    is_quote: bool,
-    market: String,
-    free_value: f64,
-    qty_free: f64,
-) -> AssetRow {
+fn wallet_asset_row(w: &TransferAssetRow, quote: &str, is_quote: bool, market: String) -> AssetRow {
     let price = if w.total.abs() > 0.0 {
         w.value_usdt / w.total
     } else {
@@ -181,19 +210,14 @@ fn wallet_asset_row(
         coin: w.currency.clone(),
         quote: quote.to_string(),
         listed: 1, // Spot.
-        // Display the quantity supplied by the collector, currently the complete held balance so
-        // quantities locked in sell orders remain visible.
-        qty: qty_free,
+        qty: w.amount,
         qty_full: w.total,
         price,
-        // Use the corresponding collector-supplied value, currently the complete held value.
-        value_usdt: free_value,
+        value_usdt: w.value_usdt,
         min_lot_usd: 0.0,
         is_quote_asset: is_quote,
-        mark_price: 0.0,
         pos_size: 0.0,
-        pos_price: 0.0,
-        liq_price: 0.0,
+        hedge: None,
         leverage: 0,
         pnl_usdt: 0.0,
         // A wallet row is a pure spot balance: it has no position, so no unrealized PnL exists.
@@ -314,7 +338,7 @@ impl AssetsView {
                 // Also expose spot-wallet pricing: a zero value for an indexed asset indicates that
                 // the exact-indexed and canonical-token pricing cascade both failed, causing dust
                 // filtering.
-                for w in &cd.transfer_assets.spot {
+                for w in cd.transfer_assets.wallet(WalletKind::Spot) {
                     log::error!(
                         "[assets_diag]   wallet-spot currency={} total={} amount={} value={:.2}",
                         w.currency,
@@ -340,7 +364,7 @@ impl AssetsView {
                 } else {
                     value
                 };
-                let free = (row.pos_size == 0.0).then_some(row.qty);
+                let free = (row.pos_size == 0.0).then_some(SpotAmount::Market(row.qty));
                 out.push(AssetEntry {
                     core: id,
                     core_name: name.clone(),
@@ -372,7 +396,7 @@ impl AssetsView {
                 let quote_up = quote.to_ascii_uppercase();
                 // Hoisted: the family is a property of the core, not of the row.
                 let exchange = b.session.market_source().exchange_of(id);
-                for w in &cd.transfer_assets.spot {
+                for w in cd.transfer_assets.wallet(WalletKind::Spot) {
                     let coin_up = w.currency.to_ascii_uppercase();
                     if seen_coin.contains(&coin_up) {
                         continue;
@@ -382,7 +406,6 @@ impl AssetsView {
                     // free amount and quantities locked in orders, while `amount` is only free.
                     // Do not subtract listed sell quantities, or a fully listed spot holding would
                     // disappear under the dust filter. Wallet `value_usdt` already uses `total`.
-                    let held_qty = w.total;
                     let held_value = w.value_usdt;
                     let keep = thr <= 0.0 || (!is_quote && held_value >= thr);
                     if !keep {
@@ -405,7 +428,7 @@ impl AssetsView {
                             .next()
                             .unwrap_or_else(|| w.currency.clone())
                     });
-                    let row = wallet_asset_row(w, &quote, is_quote, market, held_value, held_qty);
+                    let row = wallet_asset_row(w, &quote, is_quote, market);
                     out.push(AssetEntry {
                         core: id,
                         core_name: name.clone(),
@@ -414,7 +437,7 @@ impl AssetsView {
                         value: held_value,
                         // Wallet rows carry no position, so the cell shows the held value too.
                         display_value: held_value,
-                        free: Some(w.amount),
+                        free: Some(SpotAmount::Wallet(w.amount)),
                     });
                 }
             }

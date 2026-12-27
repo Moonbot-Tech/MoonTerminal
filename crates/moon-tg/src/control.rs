@@ -218,7 +218,7 @@ pub(crate) fn cancel_order(
     uid: u64,
     phase: &str,
 ) -> Result<(), Refusal> {
-    owner(host, chat)?;
+    trading_core(host, chat, core)?;
     let Some(order) = shown_leg(host.session().store(), core, uid, phase) else {
         return Err(Refusal::NotFound);
     };
@@ -239,7 +239,7 @@ pub(crate) fn panic_market(
     market: &str,
     on: bool,
 ) -> Result<bool, Refusal> {
-    owner(host, chat)?;
+    trading_core(host, chat, core)?;
     let Some(data) = host.session().store().core(core) else {
         return Err(Refusal::NotFound);
     };
@@ -708,30 +708,19 @@ pub(crate) fn chart_order(
         return Err(TradeError::Rule(TradeRefusalDto::ShortOnSpot));
     }
     let view = manual_view(host);
-    view.manual_order_refusal(core, market).map_err(|refusal| {
-        TradeError::Rule(match refusal {
-            ManualOrderRefusal::CompactMissing { .. } => TradeRefusalDto::CompactMissing,
-            ManualOrderRefusal::QuoteMismatch { .. } => TradeRefusalDto::QuoteMismatch,
-        })
-    })?;
-    let Some((size, usd)) =
-        view.manual_order_size_base_for_usd(core, market, order.price, order.usd)
-    else {
-        // Named after the fact, from the rules the conversion read: the refusal itself is the
-        // terminal's, and its own log line above says which floor it met.
-        let rules = host
-            .session()
-            .market_source()
-            .order_size_rules(core, market);
-        let reason = match rules {
-            None => TradeRefusalDto::MarketUnknown,
-            Some(rules) if rules.min_order_usd.is_some_and(|floor| order.usd < floor) => {
-                TradeRefusalDto::BelowMinimum
-            }
-            Some(_) => TradeRefusalDto::NoRate,
-        };
-        return Err(TradeError::Rule(reason));
-    };
+    let (size, usd) = view
+        .manual_order_refusal(core, market)
+        .and_then(|()| view.manual_order_size_base_for_usd(core, market, order.price, order.usd))
+        .map_err(|refusal| {
+            TradeError::Rule(match refusal {
+                ManualOrderRefusal::CompactMissing { .. } => TradeRefusalDto::CompactMissing,
+                ManualOrderRefusal::QuoteMismatch { .. } => TradeRefusalDto::QuoteMismatch,
+                ManualOrderRefusal::MarketUnknown => TradeRefusalDto::MarketUnknown,
+                ManualOrderRefusal::BelowMinimum { .. } => TradeRefusalDto::BelowMinimum,
+                ManualOrderRefusal::NoRate => TradeRefusalDto::NoRate,
+                _ => TradeRefusalDto::NotReady,
+            })
+        })?;
     let Some(exit) = host
         .session()
         .store()
@@ -746,11 +735,11 @@ pub(crate) fn chart_order(
     let placed = compose_order(order, futures, size, usd, exit, entry).map_err(TradeError::Rule)?;
     let (exit, planned_sell) = (placed.exit, placed.planned_sell);
     // Queued before the send, as the terminal does, so the order cannot appear before its stop is
-    // looking for it; taken back below when nothing went out. On the host's own desk — the
+    // looking for it. A dropped command never releases the stop. On the host's own desk — the
     // terminal's, where it hosts the bot — so one desk binds every bare order of this core.
-    let queued = host
-        .stop_desk()
-        .queue_bare_stop(core, market, order.short, exit);
+    let queued =
+        host.stop_desk()
+            .queue_bare_stop(core, market, order.price, entry, order.short, exit);
     let sent = host.session().place_order(
         core,
         market.to_string(),
@@ -761,10 +750,8 @@ pub(crate) fn chart_order(
         exit,
         planned_sell.unwrap_or(0.0),
         true,
+        queued,
     );
-    if sent.is_err() && queued {
-        host.stop_desk().cancel_pending_stop(core, market);
-    }
     sent.map_err(|_| TradeError::Command(Refusal::Unavailable))?;
     log::info!(
         "mini app chart order: core={} market={market} side={} price={} size={size} usd={usd} \
@@ -975,15 +962,18 @@ pub(crate) fn chart_cancel_buys(
     Ok(())
 }
 
-/// The terminal's Join on one market: its sells joined, on the side the terminal reads for it.
+/// Never redirect a tap to the other leg if the displayed position has since closed.
 pub(crate) fn chart_join(
     host: &mut dyn TgHost,
     chat: i64,
     core: CoreId,
     market: &str,
+    short: bool,
 ) -> Result<(), TradeError> {
     trading_core(host, chat, core)?;
-    let short = position_short(host, core, market);
+    if manual_view(host).join_side(core, market) != Some(short) {
+        return Err(TradeError::Rule(TradeRefusalDto::NoSuchLine));
+    }
     host.session()
         .join_sells(core, market.to_string(), short)
         .map_err(|_| Refusal::Unavailable)?;

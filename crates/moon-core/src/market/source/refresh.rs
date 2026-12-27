@@ -94,7 +94,6 @@ impl MarketDataSource {
                 market_provider_overrides: HashMap::new(),
                 market_owners: HashMap::new(),
                 recorder_rescan: Default::default(),
-                provider_orderbook_kind: HashMap::new(),
                 cursors: HashMap::new(),
                 market_revisions: HashMap::new(),
                 provider_generations: HashMap::new(),
@@ -445,7 +444,6 @@ impl MarketDataSource {
         inner.clients.remove(&core);
         inner.cursors.retain(|(provider, _), _| *provider != core);
         inner.market_revisions.remove(&core);
-        inner.provider_orderbook_kind.remove(&core);
         inner.core_provider.remove(&core);
         inner.market_provider_overrides.remove(&core);
         for overrides in inner.market_provider_overrides.values_mut() {
@@ -491,9 +489,6 @@ impl MarketDataSource {
         inner
             .market_revisions
             .retain(|provider, _| active_providers.contains(provider));
-        inner
-            .provider_orderbook_kind
-            .retain(|provider, _| active_providers.contains(provider));
         // Replays also read archives from connected cores that are not the elected live source.
         // Keep the once-per-client gate until disconnect, not merely until a provider election.
         let connected_cores = inner.clients.keys().copied().collect();
@@ -537,11 +532,6 @@ impl MarketDataSource {
         }
         inner.market_owners = owners.clone();
         true
-    }
-
-    pub fn set_orderbook_kind(&self, core: CoreId, kind: OrderBookKind) {
-        let mut inner = self.inner.write().expect("market source poisoned");
-        inner.provider_orderbook_kind.insert(core, kind);
     }
 
     /// Invalidate shared state for `reset_market` and `drop_market`.
@@ -650,7 +640,6 @@ impl MarketDataSource {
             let mut inner = self.inner.write().expect("market source poisoned");
             inner.cursors.retain(|(p, _), _| *p != provider);
             bump_generation(&mut inner.provider_generations, provider);
-            inner.provider_orderbook_kind.remove(&provider);
             inner.market_revisions.remove(&provider);
             inner.archive.forget_provider(provider);
             inner.native_backfill.forget_provider(provider);
@@ -672,7 +661,6 @@ impl MarketDataSource {
             inner.cursors.clear();
             inner.market_revisions.clear();
             inner.provider_generations.clear();
-            inner.provider_orderbook_kind.clear();
             inner.archive.clear();
             inner.native_backfill.clear();
             inner
@@ -761,7 +749,7 @@ impl MarketDataSource {
 
     /// Pull this market's book from its routed tape, refusing an ownership change mid-read.
     pub fn refresh_market(&self, core: CoreId, market: &str) -> bool {
-        let (provider, client, store, elapsed_ms, orderbook_kind) = {
+        let (provider, client, store, elapsed_ms) = {
             let inner = self.inner.read().expect("market source poisoned");
             let Some(provider) = inner.market_provider(core, market) else {
                 if market_diag_enabled()
@@ -794,11 +782,6 @@ impl MarketDataSource {
                 client,
                 inner.store.clone(),
                 inner.started_at.elapsed().as_millis() as u64,
-                inner
-                    .provider_orderbook_kind
-                    .get(&provider)
-                    .copied()
-                    .unwrap_or(OrderBookKind::Futures),
             )
         };
 
@@ -830,7 +813,7 @@ impl MarketDataSource {
                 let price_known = snapshot.markets().price(market).is_some();
                 market_diag(format!(
                     "refresh core={} provider={} market={market}: no store view \
-                     kind={orderbook_kind:?} price_known={price_known} (cursor not advanced)",
+                     price_known={price_known} (cursor not advanced)",
                     crate::feed::core_label(core),
                     crate::feed::core_label(provider),
                 ));
@@ -841,10 +824,6 @@ impl MarketDataSource {
         let key = (provider, market.to_string());
         let mut book_update: Option<OrderBook> = None;
         let mut has_book_snapshot = false;
-        // Record which kind actually supplied the snapshot for diagnosing Hyperliquid/HIP-3 and
-        // spot/futures mismatches between the core and engine. None means neither kind had a
-        // snapshot, pointing to name resolution rather than kind selection.
-        let mut book_kind_used: Option<OrderBookKind> = None;
         let book_dirty_revision: u64;
         let book_due: bool;
 
@@ -869,30 +848,10 @@ impl MarketDataSource {
             book_due =
                 book_dirty || book_slot.is_some_and(|slot| cursor.last_book_slot != Some(slot));
             if book_due {
-                // Apply a compatibility fallback by kind. The engine tags the wire order book with
-                // book_kind, where 0 is Futures and 1 is Spot, but the terminal's core classification
-                // does not always match. The gs/bgs spot cores send their books as Futures, and
-                // Hyperliquid HIP-3 perpetuals with prefixes such as `xyz:` or deployer codes may
-                // also differ from the expected kind. Lookup uses `(market_index, kind)`, while one
-                // market normally populates exactly one kind, so try the expected kind and then its
-                // opposite. Correctly classified cores stop after the first successful lookup. If
-                // both return None, name resolution rather than kind selection is the issue; see the
-                // diagnostics below.
-                let other_kind = match orderbook_kind {
-                    OrderBookKind::Spot => OrderBookKind::Futures,
-                    _ => OrderBookKind::Spot,
-                };
-                let book = snapshot
-                    .order_book(market, orderbook_kind)
-                    .map(|b| (orderbook_kind, b))
-                    .or_else(|| {
-                        snapshot
-                            .order_book(market, other_kind)
-                            .map(|b| (other_kind, b))
-                    });
-                if let Some((used_kind, book)) = book {
+                // The primary book uses the same wire kind on spot and derivatives.
+                // The other book may quote this coin in a different currency.
+                if let Some(book) = snapshot.order_book(market, OrderBookKind::Futures) {
                     has_book_snapshot = true;
-                    book_kind_used = Some(used_kind);
                     let revision = book.revision();
                     if cursor.last_book_revision != Some(revision) {
                         cursor.last_book_revision = Some(revision);
@@ -929,7 +888,6 @@ impl MarketDataSource {
                 let price_known = snapshot.markets().price(market).is_some();
                 market_diag(format!(
                     "refresh core={} provider={} market={market}: no store view \
-                     kind={orderbook_kind:?} used_kind={book_kind_used:?} \
                      price_known={price_known} book_dirty_rev={book_dirty_revision} \
                      book_due={book_due} snapshot_book={has_book_snapshot} pulled_book={:?}",
                     crate::feed::core_label(core),
@@ -956,7 +914,7 @@ impl MarketDataSource {
             let price_known = snapshot.markets().price(market).is_some();
             market_diag(format!(
                 "refresh core={} provider={} market={market}: changed={changed} \
-                 kind={orderbook_kind:?} used_kind={book_kind_used:?} price_known={price_known} \
+                 price_known={price_known} \
                  book_dirty_rev={book_dirty_revision} book_due={book_due} \
                  snapshot_book={has_book_snapshot} pulled_book={pulled_book_shape:?} \
                  view_book_len={book_len}",

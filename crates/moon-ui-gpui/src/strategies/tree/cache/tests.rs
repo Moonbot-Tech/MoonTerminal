@@ -52,7 +52,7 @@ fn order(strat_id: u64, job_is_done: bool, price: f32) -> OrderRow {
         ts_on: false,
         vstop_on: false,
         sl_fixed: false,
-        ts_fixed: false,
+        ts_fixed_pct: None,
         vstop_fixed: false,
         vstop_level: 0.0,
         vstop_vol: 0.0,

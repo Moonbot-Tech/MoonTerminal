@@ -189,7 +189,7 @@ fn order_rows_equal(left: &OrderRow, right: &OrderRow) -> bool {
         && left.ts_on == right.ts_on
         && left.vstop_on == right.vstop_on
         && left.sl_fixed == right.sl_fixed
-        && left.ts_fixed == right.ts_fixed
+        && left.ts_fixed_pct == right.ts_fixed_pct
         && left.vstop_fixed == right.vstop_fixed
         && left.vstop_level == right.vstop_level
         && left.vstop_vol == right.vstop_vol

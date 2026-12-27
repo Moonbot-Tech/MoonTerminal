@@ -2,9 +2,9 @@
 //! This resembles [`trade::set_order_stop`] (toggling one stop from the table), but applies the
 //! TARGET state of several groups at once: SL/TS/TP are assembled into ONE `update_stops`
 //! call (untouched `None` groups come from EFFECTIVE parameters so a strategy stop is not
-//! overwritten with zeroes), while VStop uses a separate `update_vstop`. Level resolution uses
-//! the same precedence as `set_order_stop`: explicit form edit → wire → disable memory → strategy
-//! → ClientSettings default. The first-OFF primer for a default stop is also the same: when the
+//! overwritten with zeroes), while VStop uses a separate `update_vstop`. Fixed SL is a price,
+//! fixed TS is a percentage, and a global TS needs no level. The first-OFF primer for a default
+//! stop is the same as in `set_order_stop`: when the
 //! wire is empty, send-if-changed suppresses `disable`, so the effective stop is materialized first.
 
 use moonproto::{MoonClient, VStopParams};
@@ -14,7 +14,7 @@ use super::{OrderStopKind, OrderStopsForm, StopGroupEdit};
 
 /// Resolves target `(enabled, fixed, level, spread)` parameters for a stop-group form edit.
 /// `edit=None` (the group was unchanged) preserves its effective state, like the neighboring
-/// group in `set_order_stop`. A `None` result means no level was resolved, so the wire group stays.
+/// group in `set_order_stop`. A missing SL level or invalid fixed TS preserves the wire group.
 #[allow(clippy::too_many_arguments)]
 fn target_group(
     server_id: u64,
@@ -28,8 +28,6 @@ fn target_group(
     strat_on: bool,
     strat_level: Option<f64>,
     cs_default: f64,
-    // TS can be enabled with level=0 (the core supplies its own default); SL rejects level=0.
-    allow_zero_level: bool,
 ) -> Option<(bool, bool, f64, f64)> {
     let resolve = |forced: Option<bool>| {
         trade::resolve_stop_group(
@@ -52,9 +50,26 @@ fn target_group(
     if !edit.on {
         return Some((false, false, 0.0, 0.0));
     }
+    if kind == OrderStopKind::Trailing {
+        // Restore the whole group like the table toggle, then apply only the
+        // changed fields. The editor has no spread control.
+        let group @ (_, fixed, level, spread) = resolve(Some(true))?;
+        if fixed == edit.fixed && (!fixed || edit.level == level) {
+            return Some(group);
+        }
+        if !edit.fixed {
+            return Some((true, false, 0.0, spread));
+        }
+        return (edit.level.is_finite() && edit.level != 0.0).then_some((
+            true,
+            true,
+            -edit.level.abs(),
+            spread,
+        ));
+    }
     if edit.fixed {
-        if edit.price > 0.0 && edit.price.is_finite() {
-            return Some((true, true, edit.price, wire_spread));
+        if edit.level > 0.0 && edit.level.is_finite() {
+            return Some((true, true, edit.level, wire_spread));
         }
         // An invalid fixed price falls back to normal enable resolution
         // (wire/memory/strategy/ClientSettings).
@@ -70,17 +85,13 @@ fn target_group(
         if cs_default != 0.0 && cs_default.is_finite() {
             return Some((true, false, cs_default.abs(), 0.0));
         }
-        return if allow_zero_level {
-            Some((true, false, 0.0, 0.0))
-        } else {
-            log::warn!(
-                "core {} order form {uid} {kind:?}: возврат к глобальному без уровня стратегии/дефолта — оставляем fixed",
-                crate::feed::core_label(server_id)
-            );
-            resolve(Some(true))
-        };
+        log::warn!(
+            "core {} order form {uid} {kind:?}: возврат к глобальному без уровня стратегии/дефолта — оставляем fixed",
+            crate::feed::core_label(server_id)
+        );
+        return resolve(Some(true));
     }
-    resolve(Some(true)).or_else(|| allow_zero_level.then_some((true, false, 0.0, 0.0)))
+    resolve(Some(true))
 }
 
 /// Applies stop edits for order `uid` from the Active Order window.
@@ -142,9 +153,6 @@ pub(super) fn update_order_stops_form(
             o.strat_id == 0 && cs_ts != 0.0
         });
         let strat_sl_level = super::strategies::strat_field_double(&snap, strat_id, "StopLoss");
-        let strat_ts_level = super::strategies::strat_field_double(&snap, strat_id, "TrailingStop")
-            .or_else(|| super::strategies::strat_field_double(&snap, strat_id, "Trailing"));
-
         let sl = target_group(
             server_id,
             uid,
@@ -157,7 +165,6 @@ pub(super) fn update_order_stops_form(
             strat_sl_on,
             strat_sl_level,
             cs_sl,
-            false,
         );
         let ts = target_group(
             server_id,
@@ -169,9 +176,8 @@ pub(super) fn update_order_stops_form(
             stops.trailing_level(),
             stops.trailing_spread(),
             strat_ts_on,
-            strat_ts_level,
-            cs_ts,
-            true,
+            None,
+            0.0,
         );
         let apply_sl = |s: moonproto::StopSettings, g: &Option<(bool, bool, f64, f64)>| match g {
             Some((true, true, level, spread)) => s.with_stop_loss_fixed(*level, *spread),
@@ -219,7 +225,7 @@ pub(super) fn update_order_stops_form(
                 Some(StopGroupEdit {
                     on: true,
                     fixed: moving,
-                    price: if moving { stops.stop_loss_level() } else { 0.0 },
+                    level: if moving { stops.stop_loss_level() } else { 0.0 },
                 }),
                 wire_on,
                 if kind == OrderStopKind::StopLoss {
@@ -242,17 +248,8 @@ pub(super) fn update_order_stops_form(
                 } else {
                     strat_ts_on
                 },
-                if kind == OrderStopKind::StopLoss {
-                    strat_sl_level
-                } else {
-                    strat_ts_level
-                },
-                if kind == OrderStopKind::StopLoss {
-                    cs_sl
-                } else {
-                    cs_ts
-                },
-                kind == OrderStopKind::Trailing,
+                strat_sl_level,
+                cs_sl,
             );
             if let Some((true, ..)) = enable {
                 let primer = if kind == OrderStopKind::StopLoss {
@@ -334,3 +331,6 @@ pub(super) fn update_order_stops_form(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

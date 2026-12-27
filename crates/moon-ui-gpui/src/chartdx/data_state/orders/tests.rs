@@ -82,7 +82,7 @@ fn row(uid: u64, closed: bool) -> OrderRow {
         ts_on: false,
         vstop_on: false,
         sl_fixed: false,
-        ts_fixed: false,
+        ts_fixed_pct: None,
         vstop_fixed: false,
         vstop_level: 0.0,
         vstop_vol: 0.0,
@@ -408,4 +408,35 @@ fn an_inverse_take_caption_shows_the_contracts_value() {
             "inverse={inverse} preview={preview:?}"
         );
     }
+}
+
+/// A stop drag and its pinned exit are one interaction even after the pointer leaves.
+#[test]
+fn stop_preview_keeps_both_pinned_exit_captions() {
+    crate::test_locale::warm();
+    let order = row(1, false);
+    let mut store = OrderLineStore::default();
+    store.update(&[order], 0);
+    let (mut labels, mut book) = (Vec::new(), Vec::new());
+    build_order_labels(
+        &mut labels,
+        &mut book,
+        &store,
+        "XALPHAUSDT",
+        &Default::default(),
+        None,
+        false,
+        0.0,
+        Some((1, super::LineKind::Stop, 9.5)),
+        None,
+        &[],
+        1_000,
+    );
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|label| label.pinned && label.interacting)
+            .count(),
+        2
+    );
 }

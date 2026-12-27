@@ -162,7 +162,7 @@ fn ended_row() -> OrderRow {
         ts_on: false,
         vstop_on: false,
         sl_fixed: false,
-        ts_fixed: false,
+        ts_fixed_pct: None,
         vstop_fixed: false,
         vstop_level: 0.0,
         vstop_vol: 0.0,

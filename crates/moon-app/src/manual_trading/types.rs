@@ -199,32 +199,75 @@ pub struct MsExitOverlay {
 /// one order cannot land on an unrelated one placed minutes later.
 pub(crate) const PENDING_STOP_TTL: Duration = Duration::from_secs(15);
 
+/// The placement ticket does not identify a worker. Check the strategy and limit
+/// before applying a click's absolute stop to a newly published order.
+#[derive(Debug)]
+pub(crate) struct StopEntry {
+    pub price: f64,
+    pub tick: f64,
+    pub marketable: bool,
+    pub strategy: u64,
+    pub hook: Option<u64>,
+}
+
+impl StopEntry {
+    pub fn matches(&self, order: &moon_core::session::order_lines::RetainedOrder) -> bool {
+        if order.strat_id != self.strategy && Some(order.strat_id) != self.hook {
+            return false;
+        }
+        let entry = order.first_entry_price;
+        if !(entry > 0.0 && entry.is_finite()) {
+            return false;
+        }
+        // A resting limit can round to its nearest tick. A crossing order can
+        // first appear as an average fill anywhere inside its limit. Keep
+        // all plausible fills so competing stop instructions are detected.
+        (entry - self.price).abs() <= self.tick * 0.5 + self.price * f64::EPSILON * 4.0
+            || (self.marketable
+                && order.fill_pct > 0.0
+                && if order.is_short {
+                    entry > self.price
+                } else {
+                    entry < self.price
+                })
+    }
+}
+
 /// A visible stop waiting for the order it belongs to.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct PendingStop {
+    /// Closed without a timestamp if this click was dropped before submission.
+    pub dispatch: std::sync::mpsc::Receiver<(Instant, Vec<u64>)>,
     /// Orders already on the market when the placement was sent; a uid outside this set is a
     /// candidate for the order this stop belongs to.
     pub before_uids: std::collections::HashSet<u64>,
-    /// Position side of the order this stop was computed for.
-    ///
-    /// A PROPERTY of the order rather than another exclusion flag: the uid diff alone cannot name
-    /// our own order — moonproto's `client_order_id` is outbound and never echoed
-    /// (`docs/trade_actions.md`) — so every new row in the market is a candidate, and the stop is an
-    /// absolute price computed for THIS side. A hedged market worked from two windows, or a pending
-    /// that triggers inside the TTL, both produce a rival row; matching the side rules out the ones
-    /// that were never this stop's order.
+    /// The process the click addressed, including across ordinary reconnects.
+    pub incarnation: Option<u64>,
+    /// Carrying a position stop onto a replacement close has no entry to match.
+    pub entry: Option<StopEntry>,
     pub short: bool,
     /// What to write once the order is found.
     pub intent: StopIntent,
-    /// When the placement was sent, for [`PENDING_STOP_TTL`].
-    pub at: Instant,
+    /// When the placement was submitted, excluding any wait behind settings.
+    pub at: Option<Instant>,
+}
+
+impl PendingStop {
+    /// Wait for this click only. A disconnected sender means it did not leave the queue.
+    pub fn submitted(&mut self) -> Result<Instant, std::sync::mpsc::TryRecvError> {
+        if let Some(at) = self.at {
+            return Ok(at);
+        }
+        let (at, known) = self.dispatch.try_recv()?;
+        self.before_uids.extend(known);
+        self.at = Some(at);
+        Ok(at)
+    }
 }
 
 /// How long a bare order's stop pin waits for its order to appear.
 ///
-/// Longer than [`PENDING_STOP_TTL`]: the order itself waits behind the exit barrier, which may
-/// take several echo timeouts before it releases it. The pin can afford the wait because it only
-/// ever binds to a bare order (`strat_id == 0`) of the same side, so a bot's order cannot take it.
+/// Matching begins at submission. Once matched, pinning waits for the fill without a deadline.
 pub(crate) const PIN_MATCH_TTL: Duration = Duration::from_secs(60);
 
 /// What a queued stop does to the order it belongs to.

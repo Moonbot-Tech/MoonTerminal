@@ -186,7 +186,7 @@ pub(super) fn staleness(
 ///     cmd_rx: The core's command queue.
 ///     ready_since: When the current connection last became operational; `None` while it is not.
 ///     server_id: Core id, for the log.
-///     on_drop: Told about every command dropped whole, so a surface waiting on its answer can be
+///     on_drop: Told about each dropped live action, including a Start/Stop, so a surface waiting on its answer can be
 ///         told it will not come.
 ///
 /// Returns:
@@ -211,14 +211,14 @@ pub(super) fn recv_fresh(
             crate::feed::core_label(server_id),
             reason.text()
         );
-        match cmd {
-            CoreCmd::StrategiesAction { checks, .. } if !checks.is_empty() => {
+        on_drop(&cmd, reason);
+        if let CoreCmd::StrategiesAction { checks, .. } = cmd {
+            if !checks.is_empty() {
                 return Ok(CoreCmd::StrategiesAction {
                     checks,
                     start_stop: None,
                 });
             }
-            other => on_drop(&other, reason),
         }
     }
 }

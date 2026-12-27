@@ -206,18 +206,8 @@ pub(crate) struct OrderLabel {
     pub color: u32,
     /// Caption category and stable ordering for the existing pinned-edge stack.
     pub priority: u8,
-    /// Whether a DRAG label must render on top without overlap suppression. Hover does not set it —
-    /// hovering feeds `order_highlight`, and [`OrderLabel::highlighted`] is that half.
-    pub force: bool,
-    /// On-screen row arbitration preserves every caption of the hovered or dragged order.
+    /// Keep every caption of the hovered or dragged order, including its pinned exits.
     pub interacting: bool,
-    /// Whether this label belongs to the order under the pointer.
-    ///
-    /// The pinned column keeps the caption: several exits pinned to one
-    /// edge are thinned down to the nearest one's captions, and the painter puts the HIGHLIGHTED
-    /// order's line on top of that pile — thinning its caption away would leave the highlighted
-    /// line labelled with a stranger's numbers.
-    pub highlighted: bool,
     /// Whether the label follows a line that is PINNED to the plot's edge when its price leaves the
     /// visible band, and must therefore be clamped the same way instead of dropped off screen.
     ///

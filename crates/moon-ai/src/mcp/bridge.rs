@@ -1902,6 +1902,33 @@ fn scrub(text: &str, cfg: &AppConfig) -> String {
     out
 }
 
+/// One hundred balance rows per page, with the same continuation contract as positions.
+fn balance_page(core: &CoreData, id: u64, offset: usize) -> Value {
+    let assets = &core.assets;
+    let rows: Vec<_> = assets
+        .rows
+        .iter()
+        .skip(offset)
+        .take(100)
+        .map(|r| {
+            json!({"market":r.market,"coin":r.coin,"quote":r.quote,
+                "quantity":r.qty,"quantity_full":r.qty_full,"value_usdt":r.value_usdt,
+                "pnl_usdt":r.pnl_usdt,"pnl_is_live":r.pnl_live})
+        })
+        .collect();
+    let next = offset + rows.len();
+    let has_more = assets.rows.len() > next;
+    let mut answer = json!({"stale":core.assets_stale,"base_currency":assets.base_currency,"futures":assets.futures_account,
+        "rows":rows,"next_offset":next,"has_more":has_more,
+        "free_usdt":assets.global.free_usdt,"total_usdt":assets.global.total_usdt,"usd_valuation_complete":assets.global.usd_rate_known,
+        "native_pnl":assets.global.total_pnl,"native_pnl_currency":assets.base_currency,
+        "positions":"Use core_state section=positions for exact per-market quantities and both hedge legs."});
+    if has_more {
+        answer["next_page"] = json!({"tool":"core_state","arguments":{"core":id.to_string(),"section":"balances","offset":next}});
+    }
+    answer
+}
+
 /// Read account values using their established unit/freshness contract rather than formatting UI text.
 fn state(
     session: &SessionManager,
@@ -1935,26 +1962,7 @@ fn state(
         )),
         "orders" => session.automation_orders_page(id, offset, limit.unwrap_or(100)),
         "positions" => session.automation_positions(id, offset),
-        "balances" => {
-            let assets = &core.assets;
-            let rows: Vec<_> = assets
-                .rows
-                .iter()
-                .skip(offset)
-                .take(100)
-                .map(|r| {
-                    json!({"market":r.market,"coin":r.coin,"quote":r.quote,
-                "quantity":r.qty,"quantity_full":r.qty_full,"value_usdt":r.value_usdt,
-                "pnl_usdt":r.pnl_usdt,"pnl_is_live":r.pnl_live})
-                })
-                .collect();
-            Ok(
-                json!({"stale":core.assets_stale,"base_currency":assets.base_currency,"futures":assets.futures_account,"rows":rows,"next_offset":offset+rows.len(),
-                "free_usdt":assets.global.free_usdt,"total_usdt":assets.global.total_usdt,"usd_valuation_complete":assets.global.usd_rate_known,
-                "native_pnl":assets.global.total_pnl,"native_pnl_currency":assets.base_currency,
-                "positions":"Use core_state section=positions for exact per-market quantities and both hedge legs."}),
-            )
-        }
+        "balances" => Ok(balance_page(core, id, offset)),
         "settings" => Ok(
             json!({"stale":core.client_settings_stale,"manual_trading":core.client_settings.as_ref().map(|s|json!({
                 "take_profit_percent":s.take_profit_pct,"stop_loss_percent":s.stop_loss_pct,"trailing_percent":s.trailing_drop_pct,

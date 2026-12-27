@@ -469,7 +469,22 @@ fn orders_worker_preserves_rows_and_rejects_old_service_completions() {
     let (reply, revoked) = std::sync::mpsc::sync_channel(1);
     super::super::reads::mini_orders(&mut host, 7, reply);
     let finish = host.job.take().unwrap()();
+    // Revoking access rejects the outstanding read, but an accepted limit entry still
+    // has a receiver waiting for its stop at fill even after the bot restarts.
+    let old = host.config.telegram.clone();
+    let exit = moon_core::config::GroupExitSettings {
+        stop_loss_pct: -2.,
+        stop_loss_enabled: true,
+        ..Default::default()
+    };
+    let arm = host
+        .state
+        .stop_desk(&host.session)
+        .queue_bare_stop(1, "XTESTUSDT", 100., 100., false, exit)
+        .unwrap();
     host.config.telegram.authorized_chat_ids.clear();
+    crate::reconcile(&mut host.state, &host.config.telegram, &old);
+    arm.try_send((Instant::now(), Vec::new())).unwrap();
     finish(&mut host);
     assert!(matches!(
         revoked.try_recv().unwrap(),

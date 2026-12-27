@@ -73,7 +73,6 @@ use rust_i18n::t;
 
 use balances::CoreAgg;
 use moon_core::session::BalanceState;
-use wallets::PendingTransfer;
 
 /// Core scope represented by an Assets view.
 #[derive(Clone, PartialEq, Eq)]
@@ -117,10 +116,10 @@ pub struct AssetsView {
     pub(super) wallet_settings_open: bool,
     /// UI-thread edge proving exchange logos were prewarmed off the render path.
     pub(super) exchange_logos_ready: bool,
-    /// Open transfer-quantity dialog and its input. `PendingTransfer` is private to `wallets`, so
-    /// this field remains private while child modules can access it.
-    pending_transfer: Option<PendingTransfer>,
-    transfer_input: Option<Entity<MoonInputState>>,
+    /// Changes only when the wallet host changes, including a round trip through another core.
+    wallet_revision: u64,
+    /// Last connection each core was asked to refresh for this open panel.
+    wallet_requests: std::collections::HashMap<CoreId, (u64, u64)>,
     /// Redraw gate driven by the asset-related signature or a new one-second bucket, with a 250 ms
     /// minimum notification interval.
     gate: RenderGate,
@@ -430,8 +429,8 @@ impl AssetsView {
             wallets_collapsed: false,
             wallet_settings_open: false,
             exchange_logos_ready: false,
-            pending_transfer: None,
-            transfer_input: None,
+            wallet_revision: 0,
+            wallet_requests: Default::default(),
             gate: RenderGate::default(),
             cache_sig: None,
             has_unresolved_market: false,
@@ -470,23 +469,10 @@ impl AssetsView {
             .map(|(id, _)| id)
             .collect();
         this.selected_core = all_cores.first().copied();
-        let query_cores: Vec<CoreId> = this
-            .query_cores(this.backend.read(cx))
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect();
         // Restore the persisted field set before the first cache build so the initial frame already
         // renders the user's columns (already migrated above).
         this.apply_ctx_columns(cx);
         this.apply_ctx_sort(cx);
-        for core in &query_cores {
-            if let Err(error) = this.backend.read(cx).session.refresh_transfer_assets(*core) {
-                log::warn!(
-                    "assets initial refresh failed for core {}: {error}",
-                    moon_core::feed::core_label(*core)
-                );
-            }
-        }
         // A group panel created while a filter is on air joins it, so a detached or restored tab is
         // not the one surface still showing every core.
         this.adopt_broadcast_core_filter(cx);

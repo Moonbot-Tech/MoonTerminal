@@ -36,8 +36,7 @@ struct InitVals {
     sl_fixed: bool,
     sl_price: f64,
     ts_on: bool,
-    ts_fixed: bool,
-    ts_price: f64,
+    ts_pct: Option<f64>,
     tp_on: bool,
     tp_price: f64,
     vstop_on: bool,
@@ -217,8 +216,7 @@ pub(crate) fn open_order_edit(
         sl_fixed: row.sl_fixed,
         sl_price: row.stop_loss.unwrap_or(0.0),
         ts_on: row.ts_on,
-        ts_fixed: row.ts_fixed,
-        ts_price: row.trailing.unwrap_or(0.0),
+        ts_pct: row.trailing_edit_pct(core),
         tp_on: row.take_profit.is_some(),
         tp_price: row.take_profit.unwrap_or(0.0),
         vstop_on: row.vstop_on,
@@ -231,7 +229,10 @@ pub(crate) fn open_order_edit(
     };
     let price_input = input(window, cx, init.price);
     let sl_input = input(window, cx, init.sl_price);
-    let ts_input = input(window, cx, init.ts_price);
+    let ts_input = cx.new(|cx| {
+        MoonInputState::new(window, cx)
+            .default_value(init.ts_pct.map(|pct| pct.to_string()).unwrap_or_default())
+    });
     let tp_input = input(window, cx, init.tp_price);
     let vstop_input = input(window, cx, init.vstop_level);
     let vstop_vol_input = input(window, cx, init.vstop_vol);
@@ -249,7 +250,7 @@ pub(crate) fn open_order_edit(
         sl_on: init.sl_on,
         sl_fixed: init.sl_fixed,
         ts_on: init.ts_on,
-        ts_fixed: init.ts_fixed,
+        ts_fixed: init.ts_pct.is_some(),
         tp_on: init.tp_on,
         vstop_on: init.vstop_on,
         vstop_fixed: init.vstop_fixed,

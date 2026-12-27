@@ -90,20 +90,39 @@ pub(super) fn closed_row_uid(
     }
 }
 
+/// A boundary batch can still contain events of the previous process. Only a
+/// later full balance replaces every retained market, including omitted rows.
+pub(super) fn replacement_balance_arrived(events: &[Event], boundary_pass: bool) -> bool {
+    !boundary_pass
+        && events.iter().any(|event| {
+            matches!(
+                event,
+                Event::Balance(moonproto::state::BalanceEvent::SnapshotApplied { .. })
+            )
+        })
+}
+
 /// Returns whether this event batch must publish the retained assets snapshot.
 ///
 /// Balance events bypass the ordinary market-driven rate limit so the header reflects confirmed
-/// free funds immediately. Other domain events publish only after `assets_every` has elapsed.
+/// free funds immediately. After a process restart a Spot reply also needs its
+/// catalog immediately, even if the market balances have not arrived yet.
 pub(super) fn should_publish_assets(
     events: &[Event],
     assets_elapsed: Duration,
     assets_every: Duration,
+    waiting_for_balance: bool,
 ) -> bool {
     !events.is_empty()
         && (assets_elapsed >= assets_every
-            || events
-                .iter()
-                .any(|event| matches!(event, Event::Balance(_))))
+            || events.iter().any(|event| match event {
+                Event::Balance(_) => true,
+                Event::TransferAssets(moonproto::state::TransferAssetsEvent::Updated {
+                    kind: moonproto::ExchangeKind::Spot,
+                    ..
+                }) => waiting_for_balance,
+                _ => false,
+            }))
 }
 
 /// Returns bytes as a separator-free hex string for dumping chart-alert blobs while reverse

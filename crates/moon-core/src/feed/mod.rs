@@ -451,6 +451,10 @@ pub fn stop_inherited_from_strategy(entry_filled: bool, strat_on: bool) -> bool 
 #[cfg(test)]
 pub(crate) mod tests;
 
+/// Per-click receipt for a follow-up stop. Only a successful submission to the trading
+/// client releases the stop. Dropping an unsent command closes just its own receiver.
+pub type StopArm = std::sync::mpsc::SyncSender<(Instant, Vec<u64>)>;
+
 /// Order stop flag toggled by clicking a cell in the Orders table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OrderStopKind {
@@ -470,8 +474,6 @@ pub enum OrderStopKind {
 pub enum OrderLinePriceKind {
     /// Stop loss (`SL`) at a fixed price.
     StopLoss,
-    /// Trailing stop (`TS`) at a fixed price.
-    Trailing,
     /// Take profit at an absolute price.
     TakeProfit,
 }
@@ -481,11 +483,10 @@ pub enum OrderLinePriceKind {
 pub struct StopGroupEdit {
     /// Target state: whether the stop is enabled.
     pub on: bool,
-    /// `true` uses `price` as a fixed absolute price; `false` uses the global or percentage mode
-    /// with a level from the wire, strategy, or `ClientSettings` default.
+    /// Use a per-order level instead of the general setting.
     pub fixed: bool,
-    /// Absolute fixed-stop price, used when `fixed` is set.
-    pub price: f64,
+    /// Fixed SL is an absolute price, fixed TS a signed drop in percent.
+    pub level: f64,
 }
 
 /// Take-profit edit from the order editor.
@@ -708,6 +709,7 @@ pub enum CoreCmd {
     /// that mode off ahead of the order instead (`live::client_settings`). This becomes moonproto
     /// `new_order`; see `feed::trade`.
     PlaceOrder {
+        arm: Option<StopArm>,
         market: String,
         short: bool,
         price: f64,
@@ -780,10 +782,8 @@ pub enum CoreCmd {
     },
     /// Move an order's stop or take-profit line by dragging it on the chart. A stop-loss of an open
     /// position goes out alone and is confirmed (`orders().set_stop_loss`, MoonBot 7.73 N11+); see
-    /// `feed::trade::stop_move`. Everything else — trailing, take profit, an entry not filled yet,
-    /// an older core — is written from the retained order snapshot: SL/TS become a fixed price or
-    /// take profit an absolute one, the other stops are preserved, and the whole set goes out
-    /// through `orders().update_stops`.
+    /// `feed::trade::stop_move`. Other SL and take-profit moves set an absolute price in the
+    /// retained stop set and go through `orders().update_stops`. Trailing has no price handle.
     MoveOrderStopPrice {
         uid: u64,
         kind: OrderLinePriceKind,
@@ -906,6 +906,7 @@ pub enum CoreCmd {
     /// [`Self::MarketSellPosition`] with the market flag off, and what Moonbot's `Order` button
     /// sends. This performs a live exchange action.
     LimitClosePosition {
+        arms: Vec<StopArm>,
         market: String,
     },
     /// Sell a market's spot token at market from the Market Sell button on an Assets holding row.
@@ -976,13 +977,11 @@ pub enum CoreCmd {
         hedge_short: bool,
     },
     /// Spread a market's sell orders across a price zone — Moonbot's "sells to rectangle".
-    /// The core performs the spreading; this live action carries only the market, the two prices
-    /// already ordered low to high, and the position side whose exits are addressed.
+    /// The core chooses the side from the market and the band's ordered prices.
     SellsToZone {
         market: String,
         min_price: f64,
         max_price: f64,
-        short: bool,
     },
     /// Start or restart the core runtime from the core-settings popup through moonproto
     /// `settings().restart_now()`. It starts the market runtime, leaves passive mode, and starts
@@ -1479,7 +1478,7 @@ pub fn spawn(
             retry::run_with_delay(&server, &tx, &stop_rx, startup_delay, || {
                 // A new connection ends every confirmation path from the previous one. The run
                 // also clears the sequence the moment an established connection stops being ready.
-                client_settings_sequence.drop_lost_connection(server.id);
+                client_settings_sequence.drop_lost_connection(server.id, &tx);
                 shared_config_sequence.prepare_reconnect();
                 live::run(
                     &server,

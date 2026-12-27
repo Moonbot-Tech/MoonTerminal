@@ -65,3 +65,14 @@ fn micro_prices_keep_their_significant_digits() {
         "a value f64 cannot print stays empty, never zero"
     );
 }
+
+/// A zero available amount starts blank. Max must not round a valid quantity upwards.
+#[test]
+fn spot_size_uses_only_the_exact_free_amount() {
+    for free in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert!(super::size_seed(free).is_empty());
+    }
+    for free in [3.0, 3.000000009, 1.0e-12] {
+        assert_eq!(super::parse_positive(&super::size_seed(free)), Some(free));
+    }
+}

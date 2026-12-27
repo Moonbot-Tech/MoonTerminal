@@ -143,7 +143,7 @@ pub struct TelegramState {
     pub(crate) mini_manual: moon_app::manual_trading::ManualTrading,
     /// Answers to the chart's trading writes by `(chat, intent)`: a repeat of an intent gets the
     /// same result and sends nothing again, and `/api/chart/intent` reads an answer the page lost.
-    /// Kept across a service restart for the same reason.
+    /// Kept across a grant change, cleared on token replacement or handoff.
     pub(crate) mini_trade_intents: crate::mini_app::trade::IntentLedger,
     /// Run switches the chat's Control section sent and the core has not reported yet, by
     /// `(core, switch)`: asked state, press time and receipt baseline. Cleared on service restart.
@@ -312,26 +312,26 @@ impl TelegramState {
             return;
         }
         let retired = std::mem::take(&mut self.retired_menu_chats);
-        let report_pending = self.report_pending;
-        let mini_report_pending = self.mini_report_pending;
-        let mini_trades_pending = self.mini_trades_pending;
-        let mini_chart_pending = self.mini_chart_pending;
-        let mini_live_pending = self.mini_live_pending;
-        let notify_busy = self.notify_busy;
-        let auto_busy = self.auto_busy;
-        let notifications_path = self.notifications_path.clone();
-        let work_waker = self.work_waker.clone();
-        *self = Self::new_with_menu_cleanup(config, self.kind, retired, notifications_path);
-        if let Some(waker) = work_waker {
-            self.set_work_waker(waker);
+        let mut next = Self::new_with_menu_cleanup(
+            config,
+            self.kind,
+            retired,
+            self.notifications_path.clone(),
+        );
+        if let Some(waker) = self.work_waker.take() {
+            next.set_work_waker(waker);
         }
-        self.report_pending = report_pending;
-        self.mini_report_pending = mini_report_pending;
-        self.mini_trades_pending = mini_trades_pending;
-        self.mini_chart_pending = mini_chart_pending;
-        self.mini_live_pending = mini_live_pending;
-        self.notify_busy = notify_busy;
-        self.auto_busy = auto_busy;
+        next.report_pending = self.report_pending;
+        next.mini_report_pending = self.mini_report_pending;
+        next.mini_trades_pending = self.mini_trades_pending;
+        next.mini_chart_pending = self.mini_chart_pending;
+        next.mini_live_pending = self.mini_live_pending;
+        next.notify_busy = self.notify_busy;
+        next.auto_busy = self.auto_busy;
+        next.charts_busy = self.charts_busy;
+        next.mini_manual = std::mem::take(&mut self.mini_manual);
+        next.mini_trade_intents = std::mem::take(&mut self.mini_trade_intents);
+        *self = next;
         // `mini_report_last` and `mini_trades_last` stay clear: a restarted service must not
         // replay the previous grant. Down timers and the read gate stay clear on purpose; the
         // ledger on disk stops a restart from replaying announcements.
@@ -345,6 +345,7 @@ impl TelegramState {
     ) {
         if before.token.expose() != saved.token.expose() {
             self.retired_menu_chats.clear();
+            self.mini_trade_intents = Default::default();
         } else {
             for &chat in &before.authorized_chat_ids {
                 if !saved.authorized_chat_ids.contains(&chat)
@@ -390,6 +391,7 @@ impl TelegramState {
     /// the bot's token is being handed to a server, and one token has one poller.
     pub fn suspend(&mut self) {
         self.suspended = true;
+        self.mini_trade_intents = Default::default();
         self.restart();
     }
 

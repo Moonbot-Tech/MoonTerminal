@@ -266,12 +266,14 @@ fn balance_events_bypass_the_background_assets_throttle() {
     assert!(should_publish_assets(
         &[balance],
         Duration::from_secs(1),
-        Duration::from_secs(5)
+        Duration::from_secs(5),
+        false
     ));
     assert!(!should_publish_assets(
         &[presentation_only],
         Duration::from_secs(1),
-        Duration::from_secs(5)
+        Duration::from_secs(5),
+        false
     ));
 }
 
@@ -524,4 +526,56 @@ fn only_an_operational_station_reinitializes_strategy_evidence_on_link_loss() {
     ] {
         assert!(!StrategyReconnect::default().reinitialize(false, &event));
     }
+}
+
+/// A price update, session profits or an incremental balance cannot retire another account's rows.
+#[test]
+fn only_a_new_full_snapshot_confirms_replacement_balances() {
+    use super::loop_helpers::replacement_balance_arrived;
+    let full = Event::Balance(BalanceEvent::SnapshotApplied {
+        count: 0,
+        #[cfg(feature = "moonproto-diagnostics")]
+        epoch: 1,
+    });
+    let unrelated = [
+        Event::Markets(moonproto::state::MarketsEvent::PricesUpdated {
+            count: 1,
+            included_funding: false,
+            included_corr: false,
+        }),
+        Event::Balance(BalanceEvent::SessionProfitsApplied {
+            nonzero_count: 0,
+            #[cfg(feature = "moonproto-diagnostics")]
+            epoch: 1,
+        }),
+        Event::Balance(BalanceEvent::IncrementalApplied {
+            count: 1,
+            #[cfg(feature = "moonproto-diagnostics")]
+            epoch: 1,
+            global_changed: true,
+        }),
+    ];
+    assert!(!replacement_balance_arrived(&unrelated, false));
+    assert!(!replacement_balance_arrived(
+        std::slice::from_ref(&full),
+        true
+    ));
+    assert!(replacement_balance_arrived(&[full], false));
+    let spot = [Event::TransferAssets(
+        moonproto::state::TransferAssetsEvent::Updated {
+            kind: moonproto::ExchangeKind::Spot,
+            #[cfg(feature = "moonproto-diagnostics")]
+            request_uid: 7,
+            count: 1,
+            nonzero_count: 1,
+            revision: 1,
+        },
+    )];
+    assert!(!replacement_balance_arrived(&spot, false));
+    assert!(should_publish_assets(
+        &spot,
+        Duration::ZERO,
+        Duration::from_secs(1),
+        true
+    ));
 }

@@ -249,7 +249,7 @@ impl AssetCol {
             AssetCol::Coin => cmp_coin(a, b),
             AssetCol::Qty => cmp_f64(row_qty(a), row_qty(b)),
             AssetCol::Free => match (a.free, b.free) {
-                (Some(x), Some(y)) => cmp_f64(x, y),
+                (Some(x), Some(y)) => cmp_f64(x.qty(), y.qty()),
                 (Some(_), None) => std::cmp::Ordering::Less,
                 (None, Some(_)) => std::cmp::Ordering::Greater,
                 (None, None) => std::cmp::Ordering::Equal,

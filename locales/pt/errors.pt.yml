@@ -3,3 +3,12 @@
 _version: 1
 errors.manual_order_quote: "%{core} negocia em %{account}; %{market} é cotado em %{quote}. Ordem não enviada."
 errors.manual_order_compact_missing: "%{core} é um núcleo Compact e não carregou %{market}: mantém apenas as moedas das listas brancas das estratégias marcadas. Ordem não enviada."
+errors.order_scope: "Esta janela não pode negociar %{market} no núcleo selecionado."
+errors.order_core: "Ordem de %{market} não enviada. Núcleo indisponível."
+errors.order_size: "Ordem de %{market} não enviada. Defina um valor positivo."
+errors.order_rules: "Ordem de %{market} não enviada. Faltam as regras de tamanho do mercado."
+errors.order_rate: "Ordem de %{market} não enviada. Falta a taxa de conversão para USD."
+errors.order_minimum: "Ordem de %{market} não enviada. %{usd} USD está abaixo do mínimo de %{minimum} USD."
+errors.order_strategy: "Ordem de %{market} não enviada. Estratégia manual %{name} indisponível."
+errors.join_side: "%{market}: para unir, são necessárias duas vendas elegíveis em apenas um lado."
+errors.check_stops: "Verifique os stops em %{core} · %{market}. O terminal não conseguiu identificar a ordem de um stop."

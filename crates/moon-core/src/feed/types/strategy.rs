@@ -8,6 +8,16 @@ pub use moon_tape_model::schema::{SchemaField, SchemaFieldUi, SchemaSection};
 /// This is decoupled from moonproto so the UI formats the toast text itself.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EngineActionKind {
+    /// A local failure for a command without its own engine action. Its target is a market
+    /// or an order id, empty for a core-wide command.
+    Command {
+        key: &'static str,
+        target: String,
+    },
+    /// One or more market entry cancellations dropped together for this core.
+    CancelMarketBuys {
+        markets: String,
+    },
     CancelAllOrders,
     SetLeverage {
         market: String,
@@ -148,6 +158,21 @@ pub struct EngineActionResult {
 }
 
 impl EngineActionResult {
+    /// A missing reply cannot tell us whether the command ran.
+    pub fn reply_missing(&self) -> bool {
+        !self.success
+            && self.error_code == 0
+            && match self.kind {
+                EngineActionKind::DexSwitch { .. } => self.error_msg == "timed out",
+                _ => matches!(
+                    self.error_msg.as_str(),
+                    "pending Engine API action timed out"
+                        | "pending Engine API action receiver closed before response"
+                        | "State request expired or core session changed"
+                ),
+            }
+    }
+
     /// A failure for an action that never reached the core, so its toast still reports it.
     ///
     /// Args:

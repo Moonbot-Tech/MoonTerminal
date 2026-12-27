@@ -700,3 +700,58 @@ fn an_agent_log_capture_cannot_turn_on_a_log_the_user_turned_off() {
     assert!(refused(&session, true));
     assert!(!refused(&session, false));
 }
+
+/// An outage leaves the command channel open. The dialog must know immediately that no sale
+/// was queued, and reconnecting cannot deliver a sale the trader was told did not leave.
+#[test]
+fn disconnected_sell_refuses_before_queueing() {
+    let mut session = fixture(false, "");
+    set_exchange_cancel_state(&mut session, false, false);
+    let sell = |s: &SessionManager| {
+        [
+            s.market_sell_position(CORE, "BTCUSDT".into()),
+            s.market_sell_token(CORE, "BTCUSDT".into(), 1.0, 100.0),
+            s.limit_close_position(CORE, "BTCUSDT".into(), vec![]),
+            s.limit_sell_token(CORE, "BTCUSDT".into(), 1.0, 105.0),
+        ]
+    };
+    assert!(sell(&session).iter().all(Result::is_err));
+    set_exchange_cancel_state(&mut session, true, false);
+    assert!(sell(&session).iter().all(Result::is_ok));
+    let (_, queued, _) = session
+        ._attempts
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap();
+    assert_eq!(queued.len(), 4);
+}
+
+/// An invalid amount neither enters the queue nor reports a successful transfer.
+#[test]
+fn transfer_requires_finite_positive_quantity() {
+    let mut session = fixture(false, "");
+    set_exchange_cancel_state(&mut session, false, false);
+    let send = |session: &SessionManager, qty| {
+        session.transfer_asset(
+            CORE,
+            "USDT".into(),
+            qty,
+            WalletKind::Spot,
+            WalletKind::Futures,
+        )
+    };
+    assert!(send(&session, 1.25).is_err());
+    set_exchange_cancel_state(&mut session, true, false);
+    for amount in [f64::NAN, f64::INFINITY, -5.0, 0.0] {
+        assert!(send(&session, amount).is_err());
+    }
+    send(&session, 1.25).unwrap();
+    let (_, queued, _) = session
+        ._attempts
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap();
+    assert_eq!(queued.len(), 1);
+    assert!(matches!(
+        queued[0].cmd,
+        CoreCmd::TransferAsset { qty: 1.25, .. }
+    ));
+}

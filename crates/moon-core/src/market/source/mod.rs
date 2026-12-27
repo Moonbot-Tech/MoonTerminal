@@ -42,8 +42,8 @@ use std::time::{Duration, Instant};
 
 use moonproto::MoonTime;
 use moonproto::state::{
-    LastPricePoint, MarkPricePoint, OrderBookKind, SeqRingCursor, SeqRingPriceRow, SeqRingReader,
-    SeqRingTimedRow, TradeHistoryRow,
+    LastPricePoint, MarkPricePoint, SeqRingCursor, SeqRingPriceRow, SeqRingReader, SeqRingTimedRow,
+    TradeHistoryRow,
 };
 
 use super::candles::{CandleSeries, ChartCandle};
@@ -115,7 +115,6 @@ pub(super) struct MarketDataSourceInner {
     /// leaves the scope), and a cursor left from an earlier term would merge the ring's leading,
     /// half-traded 5-minute bucket over the complete row another core cached.
     recorder_rescan: std::collections::HashSet<CoreId>,
-    provider_orderbook_kind: HashMap<CoreId, OrderBookKind>,
     cursors: HashMap<(CoreId, String), MarketPullCursor>,
     market_revisions: HashMap<CoreId, HashMap<String, MarketRevisionCounters>>,
     provider_generations: HashMap<CoreId, u64>,

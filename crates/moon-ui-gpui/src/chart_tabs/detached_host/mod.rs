@@ -542,7 +542,12 @@ impl DetachedChartHost {
         let mut target = self.window_target(cx);
         // Only a key for one market follows the pointer: the others read this window's own core.
         if action.addresses_market() {
-            target = crate::hotkeys::aimed_target(&self.backend, &self.group, target, cx);
+            let Some(aim) =
+                crate::hotkeys::aimed_target(&self.backend, &self.group, target, true, &press, cx)
+            else {
+                return true;
+            };
+            target = aim;
         }
         self.dispatch_hotkey_at(action, target, press, window, cx)
     }

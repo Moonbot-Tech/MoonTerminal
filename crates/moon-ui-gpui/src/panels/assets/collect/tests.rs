@@ -64,10 +64,8 @@ fn row(ix: usize) -> AssetRow {
         value_usdt: if ix.is_multiple_of(10) { 5.0 } else { 0.1 },
         min_lot_usd: 0.0,
         is_quote_asset: false,
-        mark_price: 0.0,
         pos_size: 0.0,
-        pos_price: 0.0,
-        liq_price: 0.0,
+        hedge: None,
         leverage: 0,
         pnl_usdt: 0.0,
         pnl_live: false,
@@ -248,4 +246,103 @@ fn bench_assets_per_core_modes_200() {
         "bench_assets_per_core_modes_200: {} ns/iter",
         started.elapsed().as_nanos() / iterations
     );
+}
+
+/// The held quantity and the sale quantity must remain distinct even when all coins are locked.
+#[test]
+fn wallet_totals_do_not_become_the_sale_amount() {
+    let _locale = crate::test_locale::force("en");
+    for free in [3.0, 0.0] {
+        let wallet = moon_core::feed::TransferAssetRow {
+            currency: "COIN".into(),
+            amount: free,
+            total: 10.0,
+            value_usdt: 10.0,
+        };
+        let holding = super::wallet_asset_row(&wallet, "USDT", false, "COINUSDT".into());
+        assert_eq!(holding.qty, free);
+        let entry = super::AssetEntry {
+            core: 1,
+            core_name: "test".into(),
+            row: holding,
+            value: 10.0,
+            display_value: 10.0,
+            free: Some(super::SpotAmount::Wallet(free)),
+            market_exists: true,
+        };
+        assert_eq!(super::super::columns::row_qty(&entry), 10.0);
+        assert_eq!(entry.free.map(super::SpotAmount::qty), Some(free));
+        let mut data = moon_core::session::store::CoreData::new();
+        data.transfer_assets.spot.push(wallet);
+        data.transfer_assets.arrived_ms[0] = 1;
+        assert_eq!(
+            super::SpotAmount::Wallet(free).available(&data, "COINUSDT", "COIN"),
+            free
+        );
+        assert_eq!(
+            super::SpotAmount::Market(free).available(&data, "COINUSDT", "COIN"),
+            0.0
+        );
+    }
+    let mut position = row(1);
+    position.pos_size = 5.0;
+    position.hedge = Some((5.0, 0.0002));
+    for limit in [false, true] {
+        let question = super::super::table::close_question(Some(&position), "COIN", limit);
+        assert!(
+            question.contains("Long 5") && question.contains("Short 0.0002"),
+            "{question}"
+        );
+        assert_eq!(question.contains("at market"), !limit, "{question}");
+    }
+}
+
+/// A wallet draft cannot use yesterday's balance after the market starts reporting its own.
+#[test]
+fn a_wallet_sale_rechecks_the_market_and_the_answering_process() {
+    use moon_core::feed::{FeedMsg, TransferAssetRow, TransferAssetsSnapshot, WalletKind};
+    let mut data = moon_core::session::store::CoreData::new();
+    let mut snapshot = TransferAssetsSnapshot {
+        spot: vec![TransferAssetRow {
+            currency: "COIN1".into(),
+            amount: 10.0,
+            total: 10.0,
+            value_usdt: 10.0,
+        }],
+        arrived_ms: [1, 0, 0],
+        ..Default::default()
+    };
+    let draft = super::SpotAmount::Wallet(10.0);
+    let available =
+        |data: &moon_core::session::store::CoreData| draft.available(data, "COIN1USDT", "COIN1");
+    data.apply(FeedMsg::TransferAssets(snapshot.clone()));
+    assert_eq!(available(&data), 10.0);
+    let mut spot = row(1);
+    spot.qty = 3.0;
+    spot.qty_full = 10.0;
+    data.assets.rows.push(spot);
+    assert_eq!(available(&data), 3.0);
+    data.assets.rows[0].pos_size = 2.0;
+    assert_eq!(available(&data), 0.0);
+    data.apply(FeedMsg::Status(moon_core::feed::ConnStatus::Disconnected));
+    data.apply(FeedMsg::Status(moon_core::feed::ConnStatus::Ready));
+    assert_eq!(data.assets.rows[0].pos_size, 2.0);
+    data.assets.rows[0].pos_size = 0.0;
+    data.assets.rows[0].qty = 10.0;
+    assert_eq!(available(&data), 10.0);
+    data.apply(FeedMsg::CoreProcessRestarted);
+    assert_eq!(available(&data), 0.0);
+    snapshot.arrived_ms = [0, 2, 0];
+    data.apply(FeedMsg::TransferAssets(snapshot.clone()));
+    assert_eq!(available(&data), 0.0);
+    assert!(data.transfer_assets.wallet(WalletKind::Spot).is_empty());
+    snapshot.spot[0].amount = 3.0;
+    snapshot.arrived_ms[0] = 3;
+    data.apply(FeedMsg::TransferAssets(snapshot.clone()));
+    assert_eq!(available(&data), 3.0);
+    snapshot.spot.clear();
+    snapshot.arrived_ms[0] = 4;
+    data.apply(FeedMsg::TransferAssets(snapshot));
+    assert_eq!(data.transfer_assets.arrived_at(WalletKind::Spot), Some(4));
+    assert_eq!(available(&data), 0.0);
 }

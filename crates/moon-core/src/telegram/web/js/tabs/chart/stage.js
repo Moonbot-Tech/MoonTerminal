@@ -190,6 +190,7 @@ export function paintPosition() {
     var key = text + "|" + (pnl == null ? "" : pnl.toFixed(2)) + "|" + min + "|" + chartSizeSel;
     if (box.getAttribute("data-key") === key) return;
     box.setAttribute("data-key", key);
+    box.setAttribute("data-side", pos ? pos.side : "");
     chartMinBox.textContent = min;
     chartMinBox.hidden = !min || chartSizeSel < 0;
     clear(box);
@@ -283,7 +284,17 @@ export function paintSideButtons() {
 function tapButton(kind, label) {
     var b = button("trade-btn", label, function () {
         var t = activeTab();
-        if (t) sendChartWrite("/api/chart/" + kind, { core: t.c, market: t.m });
+        if (!t) return;
+        var target = { core: t.c, market: t.m };
+        if (kind === "join") {
+            // The server may already have received a different position.
+            target.side = chartPositionBox.getAttribute("data-side");
+            if (target.side !== "long" && target.side !== "short") {
+                tradeSay(tr("mini_trade_not_sent"), "neg");
+                return;
+            }
+        }
+        sendChartWrite("/api/chart/" + kind, target);
     });
     b.setAttribute("data-trade", kind);
     return b;

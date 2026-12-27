@@ -384,12 +384,8 @@ impl RenderState {
                         (line_y(label.price), None)
                     };
                     let y = pin.map_or(raw_y, |pin| pin.y);
-                    // The line the user is acting on — dragging (`force`) or merely pointing at
-                    // (`highlighted`) — is never thinned away in favour of a nearer stranger. The
-                    // painter puts that same line on top of the pile, so dropping its caption would
-                    // label it with another order's numbers.
-                    let interacting = label.force || label.highlighted;
-                    if let Some(pin) = pin.filter(|_| !interacting) {
+                    // Preserve the entire interacting order through the drag preview.
+                    if let Some(pin) = pin.filter(|_| !label.interacting) {
                         let side = usize::from(pin.edge == PlotEdge::Top);
                         if pin.overshoot > nearest_pinned[side] {
                             continue;

@@ -255,13 +255,13 @@ pub(crate) fn classify_cancel(
 }
 
 /// Which refusals are reported for this press kind: `NoTarget` only on an explicit fresh press;
-/// the per-order refusals always (they are already deduped per hold by `address`).
+/// missing rows only on a fresh press, without spending the target's cancellation.
+/// The other per-order refusals are already deduped per hold by `address`.
 pub(crate) fn reports(refusal: &CancelRefusal, press: PressKind) -> bool {
     match refusal {
         CancelRefusal::NoTarget => matches!(press, PressKind::Fresh { explicit: true }),
-        CancelRefusal::CoreNotAllowed { .. }
-        | CancelRefusal::NoOrderRow { .. }
-        | CancelRefusal::NotCancellable { .. } => true,
+        CancelRefusal::NoOrderRow { .. } => !matches!(press, PressKind::Repeat),
+        CancelRefusal::CoreNotAllowed { .. } | CancelRefusal::NotCancellable { .. } => true,
     }
 }
 

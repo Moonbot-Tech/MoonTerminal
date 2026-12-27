@@ -87,3 +87,39 @@ fn order_editor_callers_preserve_group_and_chart_authority() {
     ));
     assert!(chart.contains("workspace_group:self.workspace_group.clone()"));
 }
+
+/// A sign or decimal separator must never turn a trailing percentage into a price or clear Fixed.
+#[test]
+fn trailing_percentage_round_trips_and_rejects_invalid_edits() {
+    use super::submit::trailing_edit;
+    crate::test_locale::warm();
+    for input in ["-3.25", "3,25%", " 3.25 % "] {
+        let edit = trailing_edit(false, None, true, true, input)
+            .unwrap()
+            .unwrap();
+        assert!(edit.on && edit.fixed);
+        assert_eq!(edit.level, -3.25);
+        assert_eq!(
+            trailing_edit(true, Some(-3.25), true, true, input).unwrap(),
+            None
+        );
+    }
+    for pct in [95.0_f64, 0.0, -3.123456789] {
+        let restored = trailing_edit(false, Some(pct), true, true, &pct.to_string())
+            .unwrap()
+            .unwrap();
+        assert!(restored.fixed && restored.on);
+        assert_eq!(restored.level, pct);
+        assert_eq!(
+            trailing_edit(true, Some(pct), true, true, &pct.to_string()).unwrap(),
+            None
+        );
+    }
+    for input in ["", "0", "nan", "inf", "-inf", "bad"] {
+        assert!(trailing_edit(false, None, true, true, input).is_err());
+        let global = trailing_edit(true, Some(-3.0), true, false, input)
+            .unwrap()
+            .unwrap();
+        assert!(global.on && !global.fixed);
+    }
+}

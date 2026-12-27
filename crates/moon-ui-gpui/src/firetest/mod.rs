@@ -52,7 +52,6 @@ use logging::{firetest_error, firetest_info};
 use plan::{DONE_STAGE_NAME, StageDef, StageStep, plan_for};
 use sample::Sample;
 use stages::arrival_flash::FlashRun;
-use stages::order_cancel::OrderCancelRun;
 use storm::MouseStorm;
 
 /// The live state of one FireTest run.
@@ -83,6 +82,7 @@ pub(crate) struct Runtime {
     /// because the bench shape was captured before it and charts arrive mid-run.
     flash_charts: Option<usize>,
     opened_group: Option<String>,
+    opened_incarnation: Option<u64>,
     tool_window_ids: Option<(String, String, String)>,
     /// Real retained status panel and its row generation before the existing quiet tail.
     core_status_probe: Option<(gpui::Entity<crate::panels::CoreStatusView>, u64)>,
@@ -94,7 +94,8 @@ pub(crate) struct Runtime {
     /// Two independent chart consumers of the generated history, when that fixture is selected.
     dense: Option<dense::DenseRun>,
     locale_switch: Option<(Language, Language)>,
-    order_cancel: Option<OrderCancelRun>,
+    /// Once sent, a cancellation must not be repeated on a later frame.
+    order_cancel_submitted_ms: Option<i64>,
     text_overlay_enabled: bool,
     present_pressure_enabled: bool,
     last_wait_log: Instant,
@@ -117,7 +118,7 @@ impl Runtime {
             // Recorded per run because it is the A/B variable: a log line that does not say which
             // side of the comparison it is cannot be pooled with nine others.
             crate::chartdx::arrival_flash_enabled(),
-            config.order_cancel_lag
+            config.is_order_cancel_script()
         ));
         firetest_info(&format!(
             "[firetest] stage={}",
@@ -136,6 +137,7 @@ impl Runtime {
             flash: None,
             flash_charts: None,
             opened_group: None,
+            opened_incarnation: None,
             tool_window_ids: None,
             core_status_probe: None,
             application_probe: None,
@@ -143,7 +145,7 @@ impl Runtime {
             f1_probe: None,
             dense: None,
             locale_switch: None,
-            order_cancel: None,
+            order_cancel_submitted_ms: None,
             text_overlay_enabled: false,
             present_pressure_enabled: false,
             last_wait_log: now,
@@ -170,6 +172,12 @@ impl Runtime {
         }
         if self.current_stage().is_some_and(|stage| stage.wants_probe)
             && chart.is_scene_visible()
+            && match self.config.script {
+                config::Script::ChartSmoke => true,
+                config::Script::OrderCancelLag { core, uid } => chart
+                    .order_render_probe(core, self.config.market.trim(), uid)
+                    .is_some(),
+            }
             && self.probe.as_ref().is_none_or(|(_, owner)| owner == &chart)
         {
             self.probe = Some((probe, chart));

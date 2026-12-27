@@ -1596,7 +1596,7 @@ const CHART_WRITES: [(&str, &str); 7] = [
     ),
     (
         "/api/chart/join",
-        r#"{"core":3,"market":"BTCUSDT","intent":"tap-0005"}"#,
+        r#"{"core":3,"market":"BTCUSDT","side":"short","intent":"tap-0005"}"#,
     ),
     (
         "/api/chart/split",
@@ -1647,6 +1647,7 @@ fn chart_trade_routes_build_the_command_they_name() {
         C::Join {
             core: 3,
             market: market(),
+            short: true,
         },
         C::Split {
             core: 3,
@@ -1801,7 +1802,15 @@ fn chart_trade_routes_refuse_a_malformed_body_before_dispatch() {
         ),
         (
             "/api/chart/join",
-            r#"{"core":3,"market":"BTCUSDT"}"#.to_string(),
+            r#"{"core":3,"market":"BTCUSDT","side":"long"}"#.to_string(),
+        ),
+        (
+            "/api/chart/join",
+            r#"{"core":3,"market":"BTCUSDT","intent":"tap-0005"}"#.to_string(),
+        ),
+        (
+            "/api/chart/join",
+            r#"{"core":3,"market":"BTCUSDT","side":"buy","intent":"tap-0005"}"#.to_string(),
         ),
         (
             "/api/chart/leverage",

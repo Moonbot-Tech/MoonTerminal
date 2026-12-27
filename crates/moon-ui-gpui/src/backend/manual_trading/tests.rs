@@ -79,9 +79,8 @@ fn manual_quote_guard_covers_every_order_opening_route() {
     assert!(absorbed.contains("| A::NewShort"));
     assert!(absorbed.contains("=> None"));
     let firetest = include_str!("../../firetest/stages/order_cancel.rs");
-    assert!(
-        firetest.find(".manual_order_terms(").unwrap() < firetest.find(".place_order(").unwrap()
-    );
+    assert!(!firetest.contains(".place_order("));
+    assert!(!firetest.contains(".place_pending_order("));
 }
 
 /// Regression target: running the panic reconciliation anywhere but the unconditional coordination

@@ -48,25 +48,28 @@ impl ManualView<'_> {
         core: CoreId,
         market: &str,
         price: f64,
-    ) -> Option<(f64, f64)> {
+    ) -> Result<(f64, f64), ManualOrderRefusal> {
         let server = self
             .config
             .servers
             .iter()
-            .find(|server| server.id == core)?;
-        let usd = self.effective_order_size_usd_for_order(&server.group, core)?;
+            .find(|server| server.id == core)
+            .ok_or(ManualOrderRefusal::MissingCore)?;
+        let usd = self
+            .effective_order_size_usd_for_order(&server.group, core)
+            .ok_or(ManualOrderRefusal::MissingSize)?;
         self.manual_order_size_base_for_usd(core, market, price, usd)
     }
 
     /// Resolve an explicit USD equivalent through the manual-order collateral and minimum rules.
-    /// Returns `None` for missing sizing data, invalid amounts, or a below-minimum order.
+    /// Names the missing input or the minimum from this exact market snapshot.
     pub fn manual_order_size_base_for_usd(
         self,
         core: CoreId,
         market: &str,
         price: f64,
         usd: f64,
-    ) -> Option<(f64, f64)> {
+    ) -> Result<(f64, f64), ManualOrderRefusal> {
         // On a Contracts market `price` is the divisor below, so a caller that cannot name the FILL
         // price gets a size for the price it did name. The pending-order path is the one such
         // caller: its price is a TRIGGER, and the core moves the real entry off it by its own
@@ -77,12 +80,14 @@ impl ManualView<'_> {
         let source = self.session.market_source();
         // REFUSES on an unknown unit rather than picking one: guessing here is what sends a whole
         // account's worth of coin as a quantity.
-        let rules = source.order_size_rules(core, market)?;
+        let rules = source
+            .order_size_rules(core, market)
+            .ok_or(ManualOrderRefusal::MarketUnknown)?;
         let size =
             ManualTrading::manual_order_collateral_size(core, market, usd, price, rules, || {
                 source.currency_usd_rate(core, self.session.core_base(core)?)
             })?;
-        Some((size, usd))
+        Ok((size, usd))
     }
 
     /// Return the visible USD equivalent for the crosshair label.
@@ -176,8 +181,7 @@ impl ManualView<'_> {
     /// resolving terms or queuing any order side effects.
     ///
     /// `Err` names the refusal for the owner to put into words on its notification surface — the
-    /// words are the owner's, so this logic carries no dictionary; `Ok(None)` retains the other
-    /// sizing/strategy refusals. Unknown account or venue identities and
+    /// words are the owner's, so this logic carries no dictionary. Unknown account or venue identities and
     /// derivatives and enabled/unknown margin borrowing fail open for this guard. The account
     /// belongs to the target core, even when
     /// its market catalog comes from another provider.
@@ -188,9 +192,9 @@ impl ManualView<'_> {
         price: f64,
         short: bool,
         size_base_override: Option<f64>,
-    ) -> Result<Option<ManualOrderTerms>, ManualOrderRefusal> {
+    ) -> Result<ManualOrderTerms, ManualOrderRefusal> {
         self.manual_order_refusal(core, market)?;
-        Ok(self.resolve_manual_order_terms(core, market, price, short, size_base_override))
+        self.resolve_manual_order_terms(core, market, price, short, size_base_override)
     }
 
     /// Resolve the effective exit settings and either the visible USD size or a FireTest override.
@@ -205,16 +209,19 @@ impl ManualView<'_> {
         price: f64,
         short: bool,
         size_base_override: Option<f64>,
-    ) -> Option<ManualOrderTerms> {
+    ) -> Result<ManualOrderTerms, ManualOrderRefusal> {
         let server = self
             .config
             .servers
             .iter()
-            .find(|server| server.id == core)?;
-        let exit = self.effective_group_exit_for_order(&server.group, core)?;
+            .find(|server| server.id == core)
+            .ok_or(ManualOrderRefusal::MissingCore)?;
+        let exit = self
+            .effective_group_exit_for_order(&server.group, core)
+            .ok_or(ManualOrderRefusal::MissingCore)?;
         let (size_base, size_usd) = match size_base_override {
             Some(size) if size.is_finite() && size > 0.0 => (size, None),
-            Some(_) => return None,
+            Some(_) => return Err(ManualOrderRefusal::MissingSize),
             None => {
                 let (size, usd) = self.manual_order_size_base(core, market, price)?;
                 (size, Some(usd))
@@ -232,7 +239,7 @@ impl ManualView<'_> {
                  in its retained snapshot; nothing sent",
                 moon_core::feed::core_label(core)
             );
-            return None;
+            return Err(ManualOrderRefusal::MissingStrategy(name.to_string()));
         }
         // The mode with NOTHING selected is not manual trading: there is no strategy to place the
         // order on, so it must behave exactly like the mode being off — the terminal's own exits
@@ -281,7 +288,7 @@ impl ManualView<'_> {
                 planned_sell_price(entry, take_profit_pct, short)
             })
             .flatten();
-        Some(ManualOrderTerms {
+        Ok(ManualOrderTerms {
             size_base,
             size_usd,
             exit,
@@ -426,12 +433,15 @@ impl ManualTrading {
         price: f64,
         rules: OrderSizeRules,
         account_usd_rate: impl FnOnce() -> Option<f64>,
-    ) -> Option<f64> {
+    ) -> Result<f64, ManualOrderRefusal> {
+        if !usd.is_finite() || usd <= 0.0 {
+            return Err(ManualOrderRefusal::MissingSize);
+        }
         let rate = match rules.unit {
             MarketQuantityUnit::Contracts(_) => Some(price),
             MarketQuantityUnit::Coins => account_usd_rate(),
         };
-        let size = usd_to_base_amount(usd, rate)?;
+        let size = usd_to_base_amount(usd, rate).ok_or(ManualOrderRefusal::NoRate)?;
         // Compare in USD for both units: a coin count and a dollar amount are not comparable.
         // A small dollar order can exceed a large minimum coin count after conversion, so testing
         // USD against that raw count would refuse a valid order. An unknown floor never blocks.
@@ -442,8 +452,11 @@ impl ManualTrading {
              market's minimum order value ${floor:.2} ({:?}, wire size {size:.8})",
                 rules.unit
             );
-            return None;
+            return Err(ManualOrderRefusal::BelowMinimum {
+                usd,
+                minimum: floor,
+            });
         }
-        Some(size)
+        Ok(size)
     }
 }

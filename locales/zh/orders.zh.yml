@@ -74,6 +74,7 @@ orders.edit.sell_price: "SELL 价格"
 orders.edit.current: "当前：%{p}"
 orders.edit.stops: "止损"
 orders.edit.fixed: "Fixed"
+orders.edit.invalid_ts: "请输入非零的跟踪止损百分比，例如 -3%。"
 orders.edit.vol_lt: "Vol <"
 
 # Move rows opened on Main to the top (two mutually exclusive checkboxes plus off).

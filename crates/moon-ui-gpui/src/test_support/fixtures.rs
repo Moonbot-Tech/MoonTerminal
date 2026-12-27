@@ -92,7 +92,7 @@ fn strategy_row(index: usize) -> StrategyRow {
 }
 
 /// Create a filled order and link it to a strategy when the core has one.
-fn order_row(index: usize, strategies: &[StrategyRow]) -> OrderRow {
+pub(crate) fn order_row(index: usize, strategies: &[StrategyRow]) -> OrderRow {
     let coin = coin_name(index);
     let market = format!("{coin}USDT");
     let price = 10.0 + (index.wrapping_mul(37) % 251) as f64 / 100.0;
@@ -109,7 +109,7 @@ fn order_row(index: usize, strategies: &[StrategyRow]) -> OrderRow {
         ts_on: false,
         vstop_on: false,
         sl_fixed: false,
-        ts_fixed: false,
+        ts_fixed_pct: None,
         vstop_fixed: false,
         vstop_level: 0.0,
         vstop_vol: 0.0,
@@ -162,10 +162,8 @@ fn asset_row(index: usize) -> AssetRow {
         value_usdt: qty * 10.0,
         min_lot_usd: 5.0,
         is_quote_asset: false,
-        mark_price: 0.0,
         pos_size: 0.0,
-        pos_price: 0.0,
-        liq_price: 0.0,
+        hedge: None,
         leverage: 0,
         pnl_usdt: 0.0,
         pnl_live: false,

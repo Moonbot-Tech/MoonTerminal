@@ -13,11 +13,10 @@ use moon_core::venue::CoreVenue;
 use super::super::access::CoreAccess;
 use super::super::columns::{ChartMarket, CoreFacts, Listing, PanelState, build_columns};
 use super::super::grid;
-use super::super::lifecycle::{OrderStatus, SentOrder};
 use super::super::panel::{book_placement, press_count};
 use super::{
-    BookColumn, BookState, BooksViewModel, Catalog, Change, Feedback, Grid, Instrument, Ledger,
-    OrderTarget, RowBinding, fresh_midpoint, read_levels, select_columns, venue_key, venue_pending,
+    BookColumn, BookState, BooksViewModel, Catalog, Change, Grid, Instrument, Ledger, OrderTarget,
+    RowBinding, fresh_midpoint, read_levels, select_columns, venue_key, venue_pending,
 };
 use crate::panels::chart::TradeMouseButton;
 use crate::panels::chart::click_series::{ClickSeries, CloseMarks};
@@ -1179,95 +1178,20 @@ fn menu_tracks_the_selected_consumer_and_stale_feed() {
 
 /// A lost catalog can keep a dim book on its own venue but must not authorize the next choice.
 #[test]
-fn offline_book_keeps_its_pair_and_pending_order_only_on_the_original_core() {
+fn offline_book_keeps_its_pair_only_on_the_original_core() {
     let active = model(1, "X", None);
     let mut offline = model(1, "X", None);
     let selected = &mut offline.columns[0].selected;
     selected.connected = false;
     selected.listing = Listing::Loading;
-    let mut pending = OrderStatus::Idle;
-    pending.begin(
-        123,
-        SentOrder {
-            price: 1.23,
-            col_tick: 0.01,
-            grid_tick: 0.01,
-            side_short: false,
-            pending: false,
-        },
-        1,
-        [],
-    );
-    let mut status = HashMap::from([(selected.venue.clone(), pending)]);
     offline.retain_offline(&active);
-    offline.reconcile_feedback(&active, &mut status);
     assert_eq!(offline.desired(), HashSet::from([(2, "X-2".to_string())]));
     assert!(!offline.columns[0].needs_pull(None, true));
-    assert!(status.values().any(OrderStatus::is_locked));
     for mut next in [model(1, "X", Some(3)), model(1, "Y", None)] {
-        let mut status = status.clone();
         next.columns[0].selected.connected = false;
         next.columns[0].selected.listing = Listing::Loading;
         next.retain_offline(&offline);
-        next.reconcile_feedback(&offline, &mut status);
         assert!(next.desired().is_empty());
-        assert!(status.is_empty());
-    }
-}
-
-/// A better fill received off screen must still mark the submitted row, even if no sampled
-/// book survived the hidden tick. A different price scale must not reuse that coordinate.
-#[test]
-fn confirmed_row_survives_visible_and_hidden_order_observations() {
-    let mut store = crate::test_support::fixtures::core_store(2, 0, 2, 0, 0);
-    let grid = Grid {
-        tick: 0.05,
-        step: 1,
-        band: None,
-        center: 200,
-        half_rows: 14,
-    };
-    for visible in [true, false] {
-        let mut books = model(1, "XALPHA", None);
-        books.grid = visible.then_some(grid);
-        let mut state = OrderStatus::Idle;
-        state.begin(
-            201,
-            SentOrder {
-                side_short: false,
-                pending: false,
-                price: 10.05,
-                col_tick: 0.01,
-                grid_tick: 0.05,
-            },
-            0,
-            [],
-        );
-        let mut states = HashMap::from([(books.columns[0].selected.venue.clone(), state)]);
-        let order = &mut store.core_mut(2).expect("consumer").orders[0];
-        order.market = "XALPHA-2".into();
-        order.fill_pct = 0.0;
-        books.observe(&store, &mut states, 10);
-        assert_eq!(books.columns[0].feedback, Feedback::Placing(201));
-        store.core_mut(2).expect("consumer").orders[0].fill_pct = 50.0;
-        books.observe(&store, &mut states, 20);
-        assert_eq!(books.columns[0].feedback, Feedback::Placed);
-        assert_eq!(books.columns[0].confirmed_row, Some(201));
-        let mut restored = model(1, "XALPHA", None);
-        restored.grid = Some(grid);
-        restored.observe(&store, &mut states, 30);
-        assert_eq!(restored.columns[0].confirmed_row, Some(201));
-        restored.grid = Some(Grid {
-            tick: 0.1,
-            step: 1,
-            band: None,
-            center: 100,
-            half_rows: 14,
-        });
-        restored.observe(&store, &mut states, 40);
-        assert_eq!(restored.columns[0].confirmed_row, None);
-        restored.observe(&store, &mut states, 30_020);
-        assert_eq!(restored.columns[0].feedback, Feedback::Idle);
     }
 }
 
@@ -1347,11 +1271,14 @@ fn a_books_only_consumer_retries_until_its_provider_installs_depth() {
         assert_eq!(column.needs_pull(column.revision, false), !ready);
     }
     let mut restored = model(1, "X", None);
+    snapshot.columns[0].queued = Some((1, std::time::Instant::now()));
     restored.take_depth(&mut snapshot);
+    assert!(restored.columns[0].queued.is_some());
     assert!(!restored.columns[0].rows.is_empty());
     assert!(restored.columns[0].binding.is_none());
     let mut other = model(1, "X", Some(3));
     other.take_depth(&mut restored);
+    assert!(other.columns[0].queued.is_none());
     assert!(other.columns[0].rows.is_empty());
 }
 

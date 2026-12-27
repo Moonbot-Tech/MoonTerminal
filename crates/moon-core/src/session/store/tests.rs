@@ -600,7 +600,7 @@ fn order_row(uid: u64, create_time_ms: f64) -> OrderRow {
         ts_on: false,
         vstop_on: false,
         sl_fixed: false,
-        ts_fixed: false,
+        ts_fixed_pct: None,
         vstop_fixed: false,
         vstop_level: 0.0,
         vstop_vol: 0.0,
@@ -1940,9 +1940,10 @@ fn raw_server_log_keeps_the_newest_512_of_a_long_batch() {
         cd.server_log_raw.back().map(|line| line.msg.as_str()),
         Some("5999")
     );
-    let snapshot = cd.raw_server_log_snapshot(300);
+    let (snapshot, _, gap) = cd.raw_server_log_since(cd.log_seq - 300);
+    assert!(!gap);
     let expected: Vec<String> = (5_700..6_000).map(|index| index.to_string()).collect();
-    let got: Vec<String> = snapshot.into_iter().map(|line| line.msg).collect();
+    let got: Vec<String> = snapshot.map(|line| line.msg.clone()).collect();
     assert_eq!(got, expected);
 }
 
@@ -2129,6 +2130,8 @@ fn coalesced_turns_preserve_every_line_reprice_for_both_publications() {
             FeedMsg::OrderLines(payload)
         });
         assert_eq!(prices(&core), prices(&sequential));
+        assert_eq!(core.order_lines.rev, sequential.order_lines.rev);
+        assert!(core.order_lines.rev > core.order_lines_rev);
     }
 }
 

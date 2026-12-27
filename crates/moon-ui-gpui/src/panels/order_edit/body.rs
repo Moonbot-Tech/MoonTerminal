@@ -220,7 +220,7 @@ pub(super) fn dialog_body(state: &Entity<OrderEditState>, cx: &mut App) -> AnyEl
         .w_full()
         .gap_2()
         .items_center()
-        .child(toggle("oe-ts-on", "TS".into(), s.ts_on, 78.0, |s, on| {
+        .child(toggle("oe-ts-on", "TS %".into(), s.ts_on, 78.0, |s, on| {
             s.ts_on = on;
         }))
         .child(toggle(
@@ -231,7 +231,7 @@ pub(super) fn dialog_body(state: &Entity<OrderEditState>, cx: &mut App) -> AnyEl
             |s, on| s.ts_fixed = on,
         ))
         .child(num_input(
-            "oe-ts-price",
+            "oe-ts-percent",
             &s.ts_input,
             s.ts_on && s.ts_fixed,
             0.0,

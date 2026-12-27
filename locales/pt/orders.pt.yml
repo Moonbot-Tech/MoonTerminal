@@ -74,6 +74,7 @@ orders.edit.sell_price: "Preço SELL"
 orders.edit.current: "Atual: %{p}"
 orders.edit.stops: "Stops"
 orders.edit.fixed: "Fixed"
+orders.edit.invalid_ts: "Insira uma porcentagem de trailing diferente de zero, por exemplo -3%."
 orders.edit.vol_lt: "Vol <"
 
 # Move rows opened on Main to the top (two mutually exclusive checkboxes plus off).

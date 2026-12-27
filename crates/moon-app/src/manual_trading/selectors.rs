@@ -96,3 +96,24 @@ pub(super) fn position_stops_to_carry(orders: &[OrderRow], market: &str) -> Vec<
         .filter_map(|short| sides[usize::from(short)].map(|price| (short, price)))
         .collect()
 }
+
+/// Join needs two active real sells on one side. Further strategy restrictions are
+/// enforced by the core. A zone, unlike Join, carries its own implicit side on the wire.
+pub(super) fn join_side(orders: &[OrderRow], market: &str) -> Option<bool> {
+    let mut count = [0, 0];
+    for row in orders {
+        if row.market == market
+            && row.status == "SellSet"
+            && !row.job_is_done
+            && !row.immune_for_clicks
+            && !row.emulator
+        {
+            count[usize::from(row.is_short)] += 1;
+        }
+    }
+    match count.map(|n| n >= 2) {
+        [true, false] => Some(false),
+        [false, true] => Some(true),
+        _ => None,
+    }
+}

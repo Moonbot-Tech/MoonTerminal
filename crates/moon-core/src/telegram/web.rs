@@ -900,8 +900,17 @@ struct ChartTakeBody {
     intent: String,
 }
 
-/// Body of `POST /api/chart/cancel_buys`, `/api/chart/join` and `/api/chart/split`. Unknown
-/// fields are rejected.
+/// Join acts on the position the page showed, even if the latest order table changed.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChartJoinBody {
+    core: u64,
+    market: String,
+    side: TradeSideDto,
+    intent: String,
+}
+
+/// Body of `POST /api/chart/cancel_buys` and `/api/chart/split`. Unknown fields are rejected.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChartMarketWriteBody {
@@ -992,7 +1001,21 @@ fn chart_trade_command(path: &str, body: Value) -> Option<(String, ChartTradeDto
                 },
             )
         }
-        "/api/chart/cancel_buys" | "/api/chart/join" | "/api/chart/split" => {
+        "/api/chart/join" => {
+            let b: ChartJoinBody = serde_json::from_value(body).ok()?;
+            if !market_ok(&b.market) || b.side == TradeSideDto::Buy {
+                return None;
+            }
+            (
+                b.intent,
+                ChartTradeDto::Join {
+                    core: b.core,
+                    market: b.market,
+                    short: b.side == TradeSideDto::Short,
+                },
+            )
+        }
+        "/api/chart/cancel_buys" | "/api/chart/split" => {
             let b: ChartMarketWriteBody = serde_json::from_value(body).ok()?;
             if !market_ok(&b.market) {
                 return None;
@@ -1000,7 +1023,6 @@ fn chart_trade_command(path: &str, body: Value) -> Option<(String, ChartTradeDto
             let (core, market) = (b.core, b.market);
             let command = match path {
                 "/api/chart/cancel_buys" => ChartTradeDto::CancelBuys { core, market },
-                "/api/chart/join" => ChartTradeDto::Join { core, market },
                 _ => ChartTradeDto::Split { core, market },
             };
             (b.intent, command)
