@@ -190,6 +190,8 @@ pub enum ComposeSkip {
 /// see the trades being measured.
 #[derive(Clone, Debug)]
 pub struct SearchResult {
+    /// All scoped rows before the split and any threshold restrictions.
+    pub sample_n: i64,
     /// Inclusive field ranges selected by the best completed restart.
     pub fields: Vec<FieldRange>,
     /// What the ranges achieve on the trades they were FITTED on. Flattering by construction —
@@ -350,6 +352,7 @@ pub fn suggest_from_sample(
         })
         .collect();
     Some(SearchResult {
+        sample_n: total as i64,
         fields,
         train: search.tally(&applied, 0..train_n),
         holdout: (train_n < total).then(|| search.tally(&applied, train_n..total)),

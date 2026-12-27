@@ -18,7 +18,7 @@ fn exclusions_toggle_per_list_and_expire_with_the_pick() {
     let mut pick = pick_of(&["XALPHA", "XBETA"]);
     pick.white = pick.black.clone();
     let seq = s.begin_pick();
-    s.land_pick(seq, s.lists_rev, s.report_gen, 30, Ok(pick));
+    s.land_pick(seq, s.lists_rev, s.report_end, 30, Ok(pick));
     s.toggle_exclude(true, "XALPHA".into());
     assert!(s.excluded(true, "XALPHA"));
     assert!(!s.excluded(false, "XALPHA"));
@@ -42,7 +42,7 @@ fn excluding_every_white_coin_preserves_the_working_whitelist() {
     let mut pick = pick_of(&[]);
     pick.white = pick_of(&["XBETA"]).black;
     let seq = s.begin_pick();
-    s.land_pick(seq, s.lists_rev, s.report_gen, 30, Ok(pick));
+    s.land_pick(seq, s.lists_rev, s.report_end, 30, Ok(pick));
     s.toggle_exclude(false, "XBETA".into());
     s.adopt_pick();
     assert_eq!(s.work.white, ["XORIGINAL".to_string()].into());
@@ -54,7 +54,7 @@ fn excluding_every_white_coin_preserves_the_working_whitelist() {
 fn revert_preserves_unadopted_results_but_retires_adopted_results() {
     let mut s = CoinsState::default();
     let seq = s.begin_pick();
-    s.land_pick(seq, s.lists_rev, s.report_gen, 30, Ok(pick_of(&["XBETA"])));
+    s.land_pick(seq, s.lists_rev, s.report_end, 30, Ok(pick_of(&["XBETA"])));
     s.toggle(true, "XMANUAL".into());
     s.revert();
     assert!(matches!(s.pick, PickState::Done { adopted: false, .. }));
@@ -72,7 +72,7 @@ fn no_op_adoption_survives_until_a_real_edit_is_saved() {
     let mut s = CoinsState::default();
     s.adopt(CoinLists::parse("XBETA", ""));
     let seq = s.begin_pick();
-    s.land_pick(seq, s.lists_rev, s.report_gen, 30, Ok(pick_of(&["XBETA"])));
+    s.land_pick(seq, s.lists_rev, s.report_end, 30, Ok(pick_of(&["XBETA"])));
     s.adopt_pick();
     assert!(!s.retire_saved_pick());
     assert!(matches!(s.pick, PickState::Done { adopted: true, .. }));
@@ -641,7 +641,7 @@ fn a_report_refresh_lets_an_in_flight_pick_land_stale() {
     let mut s = CoinsState::default();
     let seq = s.begin_pick();
     let lists_rev = s.lists_rev;
-    let report_gen = s.report_gen;
+    let report_end = s.report_end;
     let seq_before = s.pick_seq;
     s.mark_report_stale();
     assert_eq!(s.pick, PickState::Running { seq });
@@ -649,8 +649,7 @@ fn a_report_refresh_lets_an_in_flight_pick_land_stale() {
         s.pick_seq, seq_before,
         "the reply must still be allowed to land"
     );
-    assert!(s.land_pick(seq, lists_rev, report_gen, 30, Ok(pick_of(&["XAAA"]))));
-    s.sample_snapshot = super::super::super::freshness::SampleSnapshot::from_count(100, 0);
+    assert!(s.land_pick(seq, lists_rev, report_end, 30, Ok(pick_of(&["XAAA"]))));
     s.kpi.apply(Ok(vec![VarStats {
         n: 105,
         ..Default::default()
@@ -837,7 +836,6 @@ fn startup_and_batch_picks_use_a_real_sample_baseline() {
         awaiting_save: false,
         pick: std::sync::Arc::new(pick_of(&[])),
         lists_rev: s.lists_rev,
-        report_gen: 0,
         holdout_pct: 30,
     };
     assert_eq!(
@@ -874,13 +872,13 @@ fn a_stale_pick_reply_is_dropped() {
     let mut s = CoinsState::default();
     let first = s.begin_pick();
     let second = s.begin_pick();
-    assert!(!s.land_pick(first, s.lists_rev, s.report_gen, 30, Ok(pick_of(&["XAAA"]))));
+    assert!(!s.land_pick(first, s.lists_rev, s.report_end, 30, Ok(pick_of(&["XAAA"]))));
     assert_eq!(s.pick, PickState::Running { seq: second });
     assert!(s.suggested().is_none());
     assert!(s.land_pick(
         second,
         s.lists_rev,
-        s.report_gen,
+        s.report_end,
         30,
         Ok(pick_of(&["XAAA"]))
     ));
@@ -898,7 +896,7 @@ fn a_list_edit_during_the_pick_marks_it_stale() {
     let seq = s.begin_pick();
     let launched = s.lists_rev;
     s.add_tokens(true, "XZZZ");
-    assert!(s.land_pick(seq, launched, s.report_gen, 30, Ok(pick_of(&["XAAA"]))));
+    assert!(s.land_pick(seq, launched, s.report_end, 30, Ok(pick_of(&["XAAA"]))));
     match &s.pick {
         PickState::Done { lists_rev, .. } => assert_ne!(*lists_rev, s.lists_rev),
         other => panic!("expected Done, got {other:?}"),
@@ -908,7 +906,7 @@ fn a_list_edit_during_the_pick_marks_it_stale() {
     let mut fresh = CoinsState::default();
     let seq = fresh.begin_pick();
     let rev = fresh.lists_rev;
-    assert!(fresh.land_pick(seq, rev, fresh.report_gen, 30, Ok(pick_of(&["XAAA"]))));
+    assert!(fresh.land_pick(seq, rev, fresh.report_end, 30, Ok(pick_of(&["XAAA"]))));
     assert_eq!(fresh.adopt_suggestion(true), 1);
     assert!(fresh.work.black.contains("XAAA"));
     assert!(
@@ -928,8 +926,7 @@ fn a_report_refresh_keeps_a_finished_pick_and_marks_it_stale() {
     let mut s = CoinsState::default();
     let seq = s.begin_pick();
     let rev = s.lists_rev;
-    assert!(s.land_pick(seq, rev, s.report_gen, 30, Ok(pick_of(&["XAAA"]))));
-    s.sample_snapshot = super::super::super::freshness::SampleSnapshot::from_count(100, 0);
+    assert!(s.land_pick(seq, rev, s.report_end, 30, Ok(pick_of(&["XAAA"]))));
     let pick_rev = s.pick_rev;
     s.filter = CoinFilter::Suggested;
     s.kpi.apply(Ok(vec![
@@ -1002,17 +999,19 @@ fn pick_stale_cause_names_the_input_that_moved() {
     let finished = || {
         let mut s = CoinsState::default();
         let seq = s.begin_pick();
-        assert!(s.land_pick(seq, s.lists_rev, s.report_gen, 30, Ok(pick_of(&["XAAA"]))));
-        s.sample_snapshot = super::super::super::freshness::SampleSnapshot::from_count(100, 0);
-        s.kpi.apply(Ok(vec![VarStats {
+        assert!(s.land_pick(seq, s.lists_rev, s.report_end, 30, Ok(pick_of(&["XAAA"]))));
+        s
+    };
+    let append = |state: &mut CoinsState| {
+        state.mark_report_stale();
+        state.kpi.apply(Ok(vec![VarStats {
             n: 105,
             ..Default::default()
         }]));
-        s
     };
 
     let mut report = finished();
-    report.mark_report_stale();
+    append(&mut report);
     assert_eq!(
         report.pick_stale_cause(),
         Some(PickStaleCause::Report),
@@ -1029,7 +1028,7 @@ fn pick_stale_cause_names_the_input_that_moved() {
 
     let mut both = finished();
     both.add_tokens(true, "XZZZ");
-    both.mark_report_stale();
+    append(&mut both);
     assert_eq!(
         both.pick_stale_cause(),
         Some(PickStaleCause::Lists),
@@ -1051,7 +1050,7 @@ fn adopting_a_suggested_whitelist_replaces_the_working_one() {
         n: 40,
         profit: 120.0,
     }];
-    assert!(s.land_pick(seq, s.lists_rev, s.report_gen, 30, Ok(pick)));
+    assert!(s.land_pick(seq, s.lists_rev, s.report_end, 30, Ok(pick)));
     assert_eq!(s.adopt_suggestion(false), 0, "XAAA was already listed");
     assert_eq!(s.work.white, ["XAAA".to_string()].into_iter().collect());
     assert_eq!(s.adopt_suggestion(true), 1);
@@ -1065,7 +1064,7 @@ fn an_empty_pick_suggests_nothing() {
     let mut s = CoinsState::default();
     let seq = s.begin_pick();
     let rev = s.pick_rev;
-    assert!(s.land_pick(seq, s.lists_rev, s.report_gen, 30, Ok(pick_of(&[]))));
+    assert!(s.land_pick(seq, s.lists_rev, s.report_end, 30, Ok(pick_of(&[]))));
     assert!(matches!(s.pick, PickState::Done { .. }));
     assert!(s.suggested().is_none());
     assert_eq!(s.pick_rev, rev);
@@ -1076,7 +1075,7 @@ fn an_empty_pick_suggests_nothing() {
 fn a_finished_pick_keeps_its_own_holdout() {
     let mut s = CoinsState::default();
     let seq = s.begin_pick();
-    assert!(s.land_pick(seq, s.lists_rev, s.report_gen, 25, Ok(pick_of(&["XAAA"]))));
+    assert!(s.land_pick(seq, s.lists_rev, s.report_end, 25, Ok(pick_of(&["XAAA"]))));
     s.pick_cfg.holdout_pct = 40;
     assert!(matches!(
         s.pick,

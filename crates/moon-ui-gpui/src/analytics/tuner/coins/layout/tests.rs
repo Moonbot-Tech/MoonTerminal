@@ -639,7 +639,7 @@ fn auto_model(face: usize) -> AutoCardModel {
             pick.white.clear();
         }
         let seq = s.begin_pick();
-        s.land_pick(seq, s.lists_rev, s.report_gen, 30, Ok(pick));
+        s.land_pick(seq, s.lists_rev, s.report_end, 30, Ok(pick));
         if face == 6 {
             s.adopt_pick();
         }

@@ -49,10 +49,8 @@ pub(in crate::analytics) struct TimeTunerState {
     pub(in crate::analytics::tuner) min_trades: String,
     /// Persisted train share, independent of the filter mode.
     pub(in crate::analytics) train_pct: usize,
-    /// Validation belongs to the unedited suggestion; later reports mark its snapshot stale.
-    pub(in crate::analytics::tuner) evaluation: Option<moon_core::db::tuner::TimeEvaluation>,
-    /// New reports arrived after this completed validation snapshot.
-    pub(in crate::analytics::tuner) evaluation_stale: bool,
+    /// A completed sweep or the read failure to show in its place.
+    pub(in crate::analytics::tuner) evaluation: LoadState<moon_core::db::tuner::TimeEvaluation>,
     /// Scoped baseline used to suppress insignificant report-append warnings.
     pub(in crate::analytics::tuner) sample_snapshot: super::super::freshness::SampleSnapshot,
     /// Whether suggested bounds are rounded outward.
@@ -100,8 +98,7 @@ impl TimeTunerState {
             inputs: HashMap::new(),
             min_trades: String::new(),
             train_pct: 100,
-            evaluation: None,
-            evaluation_stale: false,
+            evaluation: Default::default(),
             sample_snapshot: Default::default(),
             round_results: true,
             sugg_busy: false,
@@ -167,19 +164,9 @@ impl TimeTunerState {
         self.dirty = true;
     }
 
-    /// Mark profiles and a completed validation snapshot stale, retiring only an in-flight fit.
-    ///
-    /// A report commit does not change the selected strategy or the user's schedule draft. It does
-    /// change the optimizer input, so a pinned request must not publish into saveable v1 fields.
-    /// A completed result remains useful as a historical snapshot beside those retained bounds;
-    /// its explicit stale note distinguishes it from the refreshed KPI and profiles.
-    ///
-    /// The method has no return value.
+    /// Refresh the profiles and Fact without retiring the sweep over its original sample.
     pub(in crate::analytics) fn mark_report_stale(&mut self) {
         self.dirty = true;
-        self.evaluation_stale = self.evaluation.is_some();
-        self.sugg_seq = self.sugg_seq.wrapping_add(1);
-        self.sugg_busy = false;
     }
 
     /// Apply raw strategy schedule fields while distinguishing a failed read from empty values.
@@ -388,8 +375,7 @@ impl TimeTunerState {
     /// filter's `TunerState::invalidate`: bump the generation and clear busy WITHOUT touching
     /// v1. Otherwise a stale result from the old query would land in v1 (and become Saveable).
     pub(in crate::analytics) fn invalidate_suggest(&mut self) {
-        self.evaluation = None;
-        self.evaluation_stale = false;
+        self.evaluation = Default::default();
         self.sugg_seq = self.sugg_seq.wrapping_add(1);
         self.sugg_busy = false;
     }

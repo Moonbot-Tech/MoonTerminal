@@ -173,20 +173,15 @@ fn scope_change_retires_profile_and_suggestion_requests() {
     assert!(state.dirty);
 }
 
-/// `time/state.rs:TimeTunerState::mark_report_stale` retires suggestions but keeps profile state.
-///
-/// Removing the suggestion-generation bump lets an optimizer pinned before a report commit write
-/// a stale schedule into saveable v1 fields after the report inputs have changed.
+/// Incoming trades need fresh KPIs but cannot retire a search for the same strategy.
 #[test]
-fn report_change_retires_suggestion_but_keeps_profile_generation() {
+fn report_change_keeps_profile_and_suggestion_generations() {
     let mut state = TimeTunerState::load();
     let (seq, sugg_seq) = (state.seq, state.sugg_seq);
-
+    state.sugg_busy = true;
     state.mark_report_stale();
-
-    assert_eq!(state.seq, seq);
-    assert_ne!(state.sugg_seq, sugg_seq);
-    assert!(state.dirty);
+    assert_eq!((state.seq, state.sugg_seq), (seq, sugg_seq));
+    assert!(state.sugg_busy && state.dirty);
 }
 
 /// `time/state.rs:TimeTunerState::apply_current_read` must preserve a confirmed Save baseline

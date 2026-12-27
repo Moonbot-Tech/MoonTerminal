@@ -20,7 +20,7 @@ fn coins_write_ready_after_adoption_while_kpi_recomputes() {
     assert!(coins.land_pick(
         seq,
         coins.lists_rev,
-        coins.report_gen,
+        coins.report_end,
         30,
         Ok(CoinPick {
             black: vec![CoinSuggestion {

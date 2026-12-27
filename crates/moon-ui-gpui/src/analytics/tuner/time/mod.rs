@@ -94,7 +94,6 @@ impl AnalyticsView {
                     this.time_tuner.profile_basis = None;
                 }
                 let stats_outcome = CatchUpOutcome::of_read(&stats);
-                this.time_tuner.sample_snapshot.observe(stats.as_ref().ok());
                 this.time_tuner.stats.apply(stats);
                 this.settle_report_refresh_retry(stats_outcome.is_transient(), cx);
                 cx.notify();
@@ -225,7 +224,6 @@ impl AnalyticsView {
                     .profiles
                     .apply_or_keep(profiles, keep_profiles);
                 this.time_tuner.slider.apply_or_keep(slider, keep_slider);
-                this.time_tuner.sample_snapshot.observe(stats.as_ref().ok());
                 this.time_tuner.stats.apply_or_keep(stats, keep_stats);
                 this.time_tuner.apply_current_read(current, after_report);
                 this.time_tuner.profile_basis = complete_basis.then_some((basis, basis_at));

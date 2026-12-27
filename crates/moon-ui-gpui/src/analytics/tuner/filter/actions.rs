@@ -263,7 +263,10 @@ impl AnalyticsView {
                         this.tuner.inputs.remove(&format!("tv0f{fi}b"));
                     }
                     this.tuner.sample_snapshot =
-                        super::super::freshness::SampleSnapshot::after_run(sample_end);
+                        super::super::freshness::SampleSnapshot::from_count(
+                            res.sample_n,
+                            sample_end,
+                        );
                     this.reload_tuner(cx);
                 }
                 cx.notify();

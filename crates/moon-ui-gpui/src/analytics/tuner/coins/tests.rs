@@ -73,7 +73,6 @@ fn the_auto_heading_names_a_finished_empty_verdict() {
             verdict,
         }),
         lists_rev: 0,
-        report_gen: 0,
         holdout_pct: 30,
     };
     assert_eq!(auto_idle_sub(&PickState::Idle), "—");

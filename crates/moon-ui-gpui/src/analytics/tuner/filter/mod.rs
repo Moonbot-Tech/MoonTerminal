@@ -266,7 +266,6 @@ impl AnalyticsView {
                 // under a changed period label must belong to it, but a settled snapshot with a
                 // scheduled correction must not blink through the intermediate result.
                 let keep_stats = this.keep_on_catch_up(after_report, stats_outcome, report_req);
-                this.tuner.sample_snapshot.observe(stats.as_ref().ok());
                 this.tuner.stats.apply_or_keep(stats, keep_stats);
                 // `strategy_filters` is intentionally lossy and reports an unreadable row as
                 // `found=false`. An automatic report refresh must not turn that ambiguity into
@@ -353,7 +352,6 @@ impl AnalyticsView {
                 let stats_outcome = CatchUpOutcome::of_read(&stats);
                 let error = stats.as_ref().err().cloned();
                 let keep_stats = this.keep_on_catch_up(after_report, stats_outcome, report_req);
-                this.tuner.sample_snapshot.observe(stats.as_ref().ok());
                 this.tuner.stats.apply_or_keep(stats, keep_stats);
                 this.tuner.apply_strategy_read(filters, after_report);
                 this.tuner.dirty = super::super::refresh::report_result_is_stale(
