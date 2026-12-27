@@ -5,6 +5,7 @@ pub(crate) mod crash;
 pub(crate) mod debug_window;
 #[cfg(windows)]
 pub(crate) mod msg_ring;
+pub(crate) mod watchdog;
 
 /// Milliseconds since the first call in this process — the crash handler's install, which is the
 /// first thing startup does after the working directory is settled. Only differences are ever

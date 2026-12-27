@@ -998,6 +998,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
             // See `diag::SCHED_LATE_US`.
             let asked_at = Instant::now();
             executor.timer(Duration::from_millis(100)).await;
+            crate::diagnostics::watchdog::stamp();
             let late = asked_at
                 .elapsed()
                 .saturating_sub(Duration::from_millis(100));
