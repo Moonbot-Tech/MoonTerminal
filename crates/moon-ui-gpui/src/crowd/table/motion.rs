@@ -80,8 +80,6 @@ struct Slide {
 pub struct Motion<T> {
     /// Where each key is drawn now.
     places: HashMap<String, usize>,
-    /// The row each key last had, for as long as it might still have to be drawn.
-    last: HashMap<String, T>,
     /// Where each key is sliding from, for the keys that are still sliding.
     slides: HashMap<String, Slide>,
     /// When each key's figures last moved, and which way they went.
@@ -94,7 +92,6 @@ impl<T> Default for Motion<T> {
     fn default() -> Self {
         Self {
             places: HashMap::new(),
-            last: HashMap::new(),
             slides: HashMap::new(),
             glow: HashMap::new(),
             gone: Vec::new(),
@@ -110,58 +107,42 @@ impl<T: Clone> Motion<T> {
     /// together — one row wearing two sets of figures.
     ///
     /// Args:
-    ///     rows: The board, in the order it will be drawn: what names each row, and the row.
+    ///     previous: The board whose first positions are stored in `places`.
+    ///     rows: The board in its new order.
+    ///     key: Stable row identity across boards.
     ///     now: The clock every effect is measured against.
-    pub fn settle(&mut self, rows: &[(String, T)], now: Instant) {
-        // Whoever is no longer on the board is on their way out, from wherever they were standing.
-        let departed: Vec<Gone<T>> = self
-            .places
-            .iter()
-            .filter(|(key, _)| !rows.iter().any(|(live, _)| live == *key))
-            .filter_map(|(key, place)| {
-                Some(Gone {
-                    key: key.clone(),
-                    row: self.last.get(key)?.clone(),
-                    place: *place,
-                    left_at: now,
-                })
-            })
-            .collect();
-        self.gone.extend(departed);
-        self.gone
-            .retain(|gone| now.duration_since(gone.left_at) < FAREWELL);
-        // A row that has come BACK is not also leaving.
-        self.gone
-            .retain(|gone| !rows.iter().any(|(live, _)| *live == gone.key));
+    pub fn settle(&mut self, previous: &[T], rows: &[T], key: impl Fn(&T) -> String, now: Instant) {
         self.glow
             .retain(|_, (at, _)| now.duration_since(*at) < GLOW);
         self.slides
             .retain(|_, slide| now.duration_since(slide.at) < SLIDE);
 
-        let mut places: HashMap<String, usize> = HashMap::with_capacity(rows.len());
-        for (place, (key, _)) in rows.iter().enumerate() {
-            if places.contains_key(key) {
+        let mut places = HashMap::with_capacity(rows.len());
+        for (place, row) in rows.iter().enumerate() {
+            let std::collections::hash_map::Entry::Vacant(entry) = places.entry(key(row)) else {
                 continue;
-            }
-            // It sets off from where it was STANDING, not from where a slide already in flight
-            // began: a row overtaken twice starts again from where the eye last saw it.
-            if let Some(was) = self.places.get(key).copied().filter(|was| *was != place) {
+            };
+            if let Some(&was) = self.places.get(entry.key())
+                && was != place
+            {
                 self.slides
-                    .insert(key.clone(), Slide { from: was, at: now });
+                    .insert(entry.key().clone(), Slide { from: was, at: now });
             }
-            places.insert(key.clone(), place);
+            entry.insert(place);
         }
-        self.places = places;
-        // Only what is on the board or on its way off it: a row nobody has seen for an hour is
-        // not something this has any business remembering.
-        let mut last: HashMap<String, T> = HashMap::with_capacity(rows.len() + self.gone.len());
-        for (key, row) in rows {
-            last.entry(key.clone()).or_insert_with(|| row.clone());
+        self.gone.retain(|gone| {
+            now.duration_since(gone.left_at) < FAREWELL && !places.contains_key(&gone.key)
+        });
+        for (key, place) in std::mem::replace(&mut self.places, places) {
+            if !self.places.contains_key(&key) {
+                self.gone.push(Gone {
+                    key,
+                    row: previous[place].clone(),
+                    place,
+                    left_at: now,
+                });
+            }
         }
-        for gone in &self.gone {
-            last.insert(gone.key.clone(), gone.row.clone());
-        }
-        self.last = last;
     }
 
     /// Say that this row's figures have just moved, so it lights up.
