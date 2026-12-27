@@ -282,3 +282,44 @@ fn recount_timing_40k_trades_400_markets() {
         "recount 40k trades / 400 markets: per-trade reads {old_elapsed:?}, per-market {new_elapsed:?}"
     );
 }
+
+/// A recount may see a live close before the first listing supplies its only reader.
+#[test]
+fn first_core_listing_reopens_a_hyperliquid_tail_after_recount() {
+    let (_lock, _restore, _settings, cache) = fixture();
+    let mut live = row();
+    live.venue = Some(Venue {
+        brand: Brand::Hyperliquid,
+        kind: MarketKind::Futures,
+    });
+    let mut state = after_trim(std::slice::from_ref(&live));
+    settle(&mut state, &cache, NOW);
+    state.sync_switches();
+    let shape = Shape {
+        margin_ms: 30_000,
+        long_ms: DAY,
+        tail_ms: 60_000,
+    };
+    let held = |_: &CatchupTrade| Coverage::one((live.open_ms - 30_000, live.close_ms + 30_000));
+    let first = state.prepare(held, NOW, &shape, true);
+    assert_eq!(first.tail_final_ids, [live.id]);
+
+    let mut listed = live.clone();
+    listed.core = Some(fixture::test_archive(&live.exchange));
+    state.submit(vec![listed]);
+    assert!(!state.tail_final.contains(&live.id));
+    let next = state.prepare(held, NOW, &shape, true);
+    assert_eq!(next.jobs.len(), 1);
+    assert!(matches!(next.jobs[0].source, tape::Source::Core));
+    assert_eq!(
+        next.jobs[0].missing,
+        Coverage::one((live.close_ms + 30_001, live.close_ms + 60_000))
+    );
+
+    state.protect(vec![live.clone()]);
+    assert!(state.known_trade(&live.id).unwrap().core.is_some());
+    let mut other = live;
+    other.market = "OTHER".into();
+    state.protect(vec![other.clone()]);
+    assert!(state.known_trade(&other.id).unwrap().core.is_none());
+}

@@ -253,3 +253,44 @@ fn unavailable_coverage_stays_pending_until_the_store_answers() {
     let empty = state.prepare(|_| Coverage::none(), NOW, &shape, true);
     assert_eq!(empty.permanent_ids, [offline.id]);
 }
+
+/// A revised listing can exclude an in-flight row without a global rule change.
+#[test]
+fn a_failed_pass_keeps_a_superseding_skipped_listing() {
+    let _lock = SWITCH_LOCK.lock().unwrap();
+    let _restore = Restore::new();
+    let _settings = RetentionSettings::new();
+    catchup::set_keep(1825, false);
+    let cache = TradeCache::open_evictable(":memory:".into()).unwrap();
+    let mut state = fixture_state();
+    let mut trade = row();
+    state.submit(vec![trade.clone()]);
+    let shape = Shape {
+        margin_ms: 0,
+        long_ms: DAY,
+        tail_ms: 0,
+    };
+    let job = state
+        .prepare(|_| Coverage::none(), NOW, &shape, true)
+        .jobs
+        .remove(0);
+    state.active = true;
+    trade.emulator = true;
+    state.submit(vec![trade.clone()]);
+    state.finish(
+        &cache,
+        PassResult {
+            finished: vec![executor::FinishedJob {
+                job,
+                failure: Some(Failure::Retry),
+                fault: None,
+                attempted: true,
+                filed: Coverage::none(),
+            }],
+            archive_bytes: 0,
+        },
+        NOW,
+    );
+    assert!(state.skipped.contains_key(&trade.id));
+    assert!(!state.pending.contains_key(&trade.id));
+}

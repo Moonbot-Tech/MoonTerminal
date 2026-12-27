@@ -190,7 +190,14 @@ impl RecorderCatchup {
     /// Merge live closes into the protection set independently of the fetch queue.
     pub fn protect(&mut self, trades: Vec<CatchupTrade>) {
         let busy = self.maintenance_busy();
-        for trade in trades {
+        for mut trade in trades {
+            if trade.core.is_none() {
+                trade.core = self
+                    .known
+                    .get(&trade.id)
+                    .filter(|old| old.exchange == trade.exchange && old.market == trade.market)
+                    .and_then(|old| old.core.clone());
+            }
             if busy {
                 self.retention
                     .recount_stale
@@ -684,6 +691,16 @@ impl RecorderCatchup {
         }
         for trade in trades {
             let id = trade.id;
+            // A live close carries no archive reader. A later listing can supply
+            // the first route to a tail with no public history.
+            if trade.core.is_some()
+                && self.latched.get(&id) == Some(&Latch::Permanent)
+                && self.known.get(&id).is_some_and(|old| old.core.is_none())
+            {
+                self.latched.remove(&id);
+                self.tail_final.remove(&id);
+                self.core_gap_tries.remove(&id);
+            }
             if self.host.control.skipped(&trade) {
                 self.pending.remove(&id);
                 self.skipped.insert(id, None);
@@ -1153,9 +1170,8 @@ impl RecorderCatchup {
                     }
                     self.pending.remove(&job.trade.id);
                     self.latched.insert(job.trade.id, Latch::Permanent);
-                } else {
-                    // The job's own version, as before: the protection set may have changed
-                    // under the pass.
+                } else if !self.skipped.contains_key(&job.trade.id) {
+                    // Keep the job's own version unless a later listing excluded this trade.
                     self.pending
                         .insert(job.trade.id, Some(Box::new(job.trade.clone())));
                     self.latched
