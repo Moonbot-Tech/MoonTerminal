@@ -436,6 +436,10 @@ header.market.spot_predict: ru es uk tr pt vi zh
 station_mcp.path_claude: ru es uk tr pt vi zh
 # The ChatGPT box's title is the product's name.
 station_mcp.tunnel_title: ru es uk tr pt vi zh
+# The Spanish dictionaries use exchange throughout (locales/README.md).
+analytics.backtest.col.exchange: es
+analytics.backtest.exchange_many: es
+telegram.mini_report_col_exchange: es
 # Core commands: protocol/API labels, units, and the native cognates Exchange (es) and Port (tr).
 core_cmds.addr.ip: ru es uk tr pt vi zh
 core_cmds.addr.port: tr

@@ -28,7 +28,7 @@ orders.origin.all: "Todas"
 orders.origin.auto: "Automáticas"
 orders.origin.manual: "Manuales"
 orders.origin.both: "Auto/Manuales"
-orders.origin.tip: "Quién colocó la orden: Automáticas — una estrategia, Manuales — usted, a mano. Una orden dirigida por una estrategia Manual cuenta como manual."
+orders.origin.tip: "Quién colocó la orden: Automáticas — una estrategia, Manuales — tú, a mano. Una orden dirigida por una estrategia Manual cuenta como manual."
 orders.only_current: "Solo órdenes del mercado actual"
 # Bottom footer: total open orders, split into real and emulated. The split is SPELLED rather
 # than parenthesised — `(923/100)` is unreadable without this file open — and the tooltip below

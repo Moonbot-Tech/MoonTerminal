@@ -1,6 +1,6 @@
 _version: 1
 # The chosen coin of the tuner's Backtest page: its chart, the strip of the period, its trades.
-backtest_chart.pick: "Elija una moneda de la lista"
+backtest_chart.pick: "Elige una moneda de la lista"
 backtest_chart.period: "Todo el periodo"
 backtest_chart.period.tip: "Mostrar la moneda en todo el periodo elegido y restablecer la escala de precios"
 backtest_chart.candles: "velas %{tf}"
@@ -9,7 +9,7 @@ backtest_chart.candles_busy: "no se pudieron leer las velas, el almacén está o
 backtest_chart.prints: "operaciones del mercado"
 backtest_chart.prints_thinned: "operaciones del mercado reducidas, acerque para verlas todas"
 backtest_chart.prints_busy: "no se pudieron leer las operaciones del mercado, el almacén está ocupado"
-backtest_chart.not_counted: "Aquí aún no se ha calculado. Marque la fila y pulse «Calcular»."
+backtest_chart.not_counted: "Aquí aún no se ha calculado. Marca la fila y pulsa «Calcular»."
 backtest_chart.no_trades: "La estrategia no entró ni una vez. Cintas calculadas: %{n} de %{m}."
 backtest_chart.refused: "No se pudo ejecutar aquí, la fila de la lista dice por qué."
 backtest_chart.real: "Mis operaciones"
