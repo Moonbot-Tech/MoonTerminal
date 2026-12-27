@@ -443,13 +443,11 @@ fn read_trade(
             dto,
             &trade,
             series.ticks,
-            Some(
-                series
-                    .side_slots
-                    .into_iter()
-                    .map(|slot| (slot.id.saturating_mul(SIDE_BUCKET_MS), slot.buy, slot.sell))
-                    .collect(),
-            ),
+            series
+                .side_slots
+                .into_iter()
+                .map(|slot| (slot.id.saturating_mul(SIDE_BUCKET_MS), slot.buy, slot.sell))
+                .collect(),
             origin,
             exchange,
             series.thinning,
@@ -493,7 +491,7 @@ pub(super) fn stored_trade(
             dto,
             trade,
             ticks,
-            Some(slots),
+            slots,
             stage,
             exchange.to_owned(),
             TickThinning::Raw,
@@ -619,8 +617,7 @@ pub(super) fn quote_slots(ticks: &[Tick]) -> Vec<(i64, f64, f64)> {
 }
 
 /// Aggregate pre-thinning quote turnover; absent slots mean volume is unavailable.
-pub(super) fn volume(slots: Option<&[(i64, f64, f64)]>) -> (i64, Vec<(i64, f64, f64)>) {
-    let values = slots.unwrap_or_default();
+pub(super) fn volume(values: &[(i64, f64, f64)]) -> (i64, Vec<(i64, f64, f64)>) {
     let first = values.iter().map(|(time, _, _)| *time).min().unwrap_or(0);
     let last = values
         .iter()
@@ -684,16 +681,13 @@ pub(super) fn trade_ok(
     mut dto: TradeTicksDto,
     trade: &MiniTrade,
     ticks: Vec<Tick>,
-    slots: Option<Vec<(i64, f64, f64)>>,
+    slots: Vec<(i64, f64, f64)>,
     source: &str,
     exchange: String,
     prior: TickThinning,
 ) -> TradeTicksDto {
     // Unknown quantity terms cannot truthfully reconstruct quote turnover.
-    let raw_volume = slots
-        .as_ref()
-        .filter(|slots| !slots.is_empty())
-        .map(|slots| volume(Some(slots)));
+    let raw_volume = (!slots.is_empty()).then(|| volume(&slots));
     let (ticks, thinning) =
         trade_replay::fit_for_chart(ticks, dto.open_ms, dto.close_ms, MAX_CHART_TICKS);
     let bucket = |mode| match mode {

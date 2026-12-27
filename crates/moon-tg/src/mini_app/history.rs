@@ -82,10 +82,6 @@ fn history_window(now: i64, page: Option<(CoinTfDto, i64)>) -> HistoryWindow {
 /// own for a pair the venue has nothing for either.
 const EMPTY_STEP_MS: i64 = 15 * HISTORY_TF_MS;
 
-/// Disk one stored bar may cost, for the reserve check: the estimate the station's candle tool
-/// uses (`automation::candles`, a 28-byte row doubled for the WAL and the day chunk's rewrite).
-const STORED_BAR_BYTES: u64 = 56;
-
 /// Admit one history read: the grant, the core's visibility and the market's place in the core's
 /// catalog are checked on the owner thread, the read runs on the executor, and the answer is
 /// dropped if the grant changed meanwhile.
@@ -279,7 +275,7 @@ fn compose(
     let after = top_up.is_some_and(|top_up| {
         if !before && let Some(window) = missing_window(&candles, page, floor) {
             let bars = ((window.to_ms - window.from_ms) / step).max(0) as u64;
-            if top_up.room(bars.saturating_mul(STORED_BAR_BYTES)) {
+            if top_up.room(bars.saturating_mul(candles::STORED_BAR_BYTES)) {
                 top_up.ask(window);
             }
         }

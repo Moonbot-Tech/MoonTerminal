@@ -500,12 +500,15 @@ impl Poll {
 /// Fan out one ready typed result, or retire the group if its queue item was dropped.
 fn awaiting<T: Clone>(
     receiver: &Receiver<Result<T, MiniAppApiError>>,
-    replies: &mut [SyncSender<Result<T, MiniAppApiError>>],
+    replies: &[SyncSender<Result<T, MiniAppApiError>>],
 ) -> bool {
     match receiver.try_recv() {
         Ok(result) => {
-            for reply in replies {
-                let _ = reply.try_send(result.clone());
+            if let Some((last, others)) = replies.split_last() {
+                for reply in others {
+                    let _ = reply.try_send(result.clone());
+                }
+                let _ = last.try_send(result);
             }
             false
         }

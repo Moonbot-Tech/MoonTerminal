@@ -1116,8 +1116,8 @@ fn chart_quote_volume_matches_replay_slots() {
     let replay = vec![(1000, 100.0, 180.0)];
     assert_eq!(recorder, replay);
     assert_eq!(
-        super::charts::volume(Some(&recorder)),
-        super::charts::volume(Some(&replay))
+        super::charts::volume(&recorder),
+        super::charts::volume(&replay)
     );
 }
 
@@ -1285,7 +1285,7 @@ fn chart_volume_sums_raw_prints_and_keeps_bucket_bound() {
         })
         .collect();
     let slots = super::charts::quote_slots(&ticks);
-    let (_, buckets) = super::charts::volume(Some(&slots));
+    let (_, buckets) = super::charts::volume(&slots);
     assert!(buckets.len() <= 600);
     assert_eq!(buckets.iter().map(|(_, buy, _)| buy).sum::<f64>(), 100000.0);
     assert_eq!(
@@ -1411,7 +1411,7 @@ fn chart_report_lookup_uses_display_id_and_carries_recorder_identity() {
                 qty: 1.0,
                 side: moon_core::feed::Side::Buy,
             }],
-            Some(slots),
+            slots,
             "exchange",
             "UNIT_01".into(),
             moon_core::market::trade_replay::TickThinning::Whole { bucket_ms: 100 },
