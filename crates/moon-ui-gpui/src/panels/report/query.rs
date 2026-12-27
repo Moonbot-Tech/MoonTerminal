@@ -1,7 +1,7 @@
 //! Background report query: the read, its result types, filter assembly, and requery scheduling.
 
 use super::*;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Maximum number of report rows loaded for the current filter and sort order.
 ///
@@ -13,9 +13,6 @@ pub(super) const MAX_REPORT_ROWS: usize = 500;
 
 /// Minimum spacing between automatic Report queries driven by writer generations.
 const GENERATION_QUERY_INTERVAL: Duration = Duration::from_secs(5);
-
-/// Minimum spacing before a minimized Report may start another automatic query.
-const MINIMIZED_QUERY_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Action selected by the generation refresh gate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,28 +30,11 @@ enum GenerationRefreshPlan {
     },
 }
 
-/// What the selected Report's host can tell the gate about presentation.
-#[derive(Clone, Copy)]
-enum ReportHost {
-    /// The body is no longer selected or its window has closed.
-    Hidden,
-    /// The native window is available to render the body normally.
-    Visible,
-    /// The OS confirmed minimization.
-    Minimized,
-    /// The backend exposes no native minimize state for this window.
-    Unknown,
-}
-
 /// Durable automatic Report-refresh state shared by generation, timer, and render paths.
 #[derive(Default)]
 pub(super) struct GenerationRefreshGate {
-    /// Whether a committed generation is not yet covered by a query start.
-    pending: bool,
-    /// When a visible Report was first given the opportunity to consume the due edge.
-    due_since: Option<Instant>,
-    /// Whether a background read should be followed by a fresh read on restore.
-    refresh_on_render: bool,
+    /// A committed generation awaits a visible render and an idle reader.
+    due: bool,
     /// Whether one timer already owns the remaining throttle wait.
     timer_armed: bool,
     /// Identity of the current timer; query starts invalidate every older wake.
@@ -70,48 +50,14 @@ impl GenerationRefreshGate {
     /// Returns:
     ///     Whether to notify now, arm one timer, or leave an existing wake in charge.
     fn observe(&mut self, since_query_start: Duration) -> GenerationRefreshPlan {
-        self.pending = true;
-        if self.due_since.is_some() {
+        if self.due || self.timer_armed {
             return GenerationRefreshPlan::Idle;
         }
         if since_query_start >= GENERATION_QUERY_INTERVAL {
-            self.due_since = Some(Instant::now());
+            self.due = true;
             return GenerationRefreshPlan::NotifyNow;
         }
-        self.arm_timer(GENERATION_QUERY_INTERVAL - since_query_start)
-    }
-
-    /// Return the remaining background delay, or zero if an eligible query can start now.
-    ///
-    /// A native minimize state is definitive. Otherwise, give a selected Report a full
-    /// visible refresh interval to consume its due edge before treating it as not rendering.
-    fn background_wait(
-        &self,
-        since_query_start: Duration,
-        host: ReportHost,
-        query_inflight: bool,
-        now: Instant,
-    ) -> Option<Duration> {
-        let due_since = self.due_since?;
-        if query_inflight {
-            return None;
-        }
-        let throttle = MINIMIZED_QUERY_INTERVAL.saturating_sub(since_query_start);
-        match host {
-            ReportHost::Hidden | ReportHost::Visible => None,
-            ReportHost::Minimized => Some(throttle),
-            ReportHost::Unknown => {
-                let since_due = now.saturating_duration_since(due_since);
-                Some(throttle.max(GENERATION_QUERY_INTERVAL.saturating_sub(since_due)))
-            }
-        }
-    }
-
-    /// Keep at most one wake outstanding across both throttle intervals.
-    fn arm_timer(&mut self, wait: Duration) -> GenerationRefreshPlan {
-        if self.timer_armed {
-            return GenerationRefreshPlan::Idle;
-        }
+        let wait = GENERATION_QUERY_INTERVAL - since_query_start;
         self.timer_armed = true;
         self.timer_token = self.timer_token.wrapping_add(1);
         GenerationRefreshPlan::NotifyAfter {
@@ -132,43 +78,19 @@ impl GenerationRefreshGate {
             return false;
         }
         self.timer_armed = false;
-        if self.pending {
-            self.due_since.get_or_insert_with(Instant::now);
-        }
-        self.pending
-    }
-
-    /// Give a completion render the chance to consume work held during an in-flight read.
-    fn give_render_first_chance(&mut self, now: Instant) {
-        if let Some(since) = self.due_since.as_mut() {
-            *since = now;
-        }
-    }
-
-    /// Consume one due generation or the catch-up owed after a minimized-window read.
-    ///
-    /// Returns:
-    ///     `true` exactly once for each due generation burst.
-    pub(super) fn take_due(&mut self) -> bool {
-        if self.due_since.is_none() && !self.refresh_on_render {
-            return false;
-        }
-        self.pending = false;
-        self.due_since = None;
-        self.refresh_on_render = false;
+        self.due = true;
         true
     }
 
-    /// Mark the current generations covered and retain a restore refresh for a background read.
-    ///
-    /// Returns:
-    ///     Nothing; pending work and any older timer ownership are invalidated in place.
-    fn query_started(&mut self, background: bool) {
-        self.pending = false;
-        self.due_since = None;
-        self.refresh_on_render = background;
+    /// Consume one due generation burst.
+    pub(super) fn take_due(&mut self) -> bool {
+        std::mem::take(&mut self.due)
+    }
+
+    /// Even an explicit query covers all earlier generation notifications.
+    fn query_started(&mut self) {
+        self.due = false;
         self.timer_armed = false;
-        self.timer_token = self.timer_token.wrapping_add(1);
     }
 }
 
@@ -376,6 +298,11 @@ fn run_report_query(
     })
 }
 
+/// Both bounded presets change their two ends together.
+fn period_changed(period: Period, published: &ReportFilter, now: i64) -> bool {
+    period != Period::All && period.range_at(now, published.axis.zone()).0 != published.date_from
+}
+
 impl ReportPanel {
     /// Assemble the exact database filter represented by the retained controls.
     ///
@@ -439,11 +366,10 @@ impl ReportPanel {
     pub(super) fn request_requery(&mut self, cx: &mut Context<Self>) {
         self.last_workspace_scope = self.report_scope(self.backend.read(cx));
         self.needs_query = true;
-        self.schedule_requery(cx);
         cx.notify();
     }
 
-    /// Record a generation for the usual render wake and a possible minimized-window read.
+    /// Record a generation for the next visible render.
     pub(super) fn requery_on_generation(&mut self, cx: &mut Context<Self>) {
         let since = self
             .last_query_start
@@ -456,48 +382,6 @@ impl ReportPanel {
                 self.arm_generation_timer(wait, timer_token, cx);
             }
         }
-        self.refresh_minimized(cx);
-    }
-
-    /// Recheck the selected host at the wake so a tab switch or restore can cancel background work.
-    fn refresh_minimized(&mut self, cx: &mut Context<Self>) {
-        if self.generation_refresh.due_since.is_none() {
-            return;
-        }
-        let host_state = self
-            .rendered_window
-            .and_then(|host| {
-                host.update(
-                    cx,
-                    |_, window, _| match crate::window::windowing::minimized_state(window) {
-                        Some(true) => ReportHost::Minimized,
-                        Some(false) => ReportHost::Visible,
-                        None => ReportHost::Unknown,
-                    },
-                )
-                .ok()
-            })
-            .unwrap_or(ReportHost::Hidden);
-        let since = self
-            .last_query_start
-            .map(|t| t.elapsed())
-            .unwrap_or(MINIMIZED_QUERY_INTERVAL);
-        let Some(wait) = self.generation_refresh.background_wait(
-            since,
-            host_state,
-            self.query_inflight,
-            Instant::now(),
-        ) else {
-            return;
-        };
-        if wait.is_zero() {
-            self.needs_query = true;
-            self.start_query(true, cx);
-        } else if let GenerationRefreshPlan::NotifyAfter { wait, timer_token } =
-            self.generation_refresh.arm_timer(wait)
-        {
-            self.arm_generation_timer(wait, timer_token, cx);
-        }
     }
 
     /// Wake on the foreground executor even when the OS stops delivering window frames.
@@ -507,12 +391,8 @@ impl ReportPanel {
             executor.timer(wait).await;
             cx.update(|cx| {
                 let _ = this.update(cx, |this, cx| {
-                    let was_due = this.generation_refresh.due_since.is_some();
                     if this.generation_refresh.timer_fired(timer_token) {
-                        if !was_due {
-                            cx.notify();
-                        }
-                        this.refresh_minimized(cx);
+                        cx.notify();
                     }
                 });
             });
@@ -520,34 +400,27 @@ impl ReportPanel {
         .detach();
     }
 
-    /// Start a pending Report query released by a panel render or an explicit request.
-    pub(super) fn schedule_requery(&mut self, cx: &mut Context<Self>) {
-        self.start_query(false, cx);
-    }
-
-    /// Release the read and give a completion render time to catch up before inferring a missed frame.
+    /// A visible render can release the next read once this result is published.
     fn finish_query_wake(&mut self, cx: &mut Context<Self>) {
         self.query_inflight = false;
-        self.generation_refresh
-            .give_render_first_chance(Instant::now());
         cx.notify();
-        self.refresh_minimized(cx);
     }
 
-    /// Start one read and remember whether the first restored render owes a follow-up.
-    ///
-    /// Args:
-    ///     background: Whether a minimized window released this read.
-    ///     cx: Panel context used to spawn and publish the background read.
-    ///
-    /// Returns:
-    ///     Nothing; an in-flight read absorbs the request through `needs_query`.
-    fn start_query(&mut self, background: bool, cx: &mut Context<Self>) {
-        if !self.needs_query || self.query_inflight {
+    /// Start a pending read from a visible body render.
+    pub(super) fn schedule_requery(&mut self, cx: &mut Context<Self>) {
+        if self.query_inflight {
             return;
         }
+        // A quiet night advances calendar presets without a writer generation.
+        if !self.needs_query {
+            let Some(data) = self.data.data() else { return };
+            let now = moon_core::util::time::now_unix_secs() as i64;
+            if !period_changed(self.period, &data.filter, now) {
+                return;
+            }
+        }
         self.needs_query = false;
-        self.generation_refresh.query_started(background);
+        self.generation_refresh.query_started();
         self.query_inflight = true;
         self.query_seq = self.query_seq.wrapping_add(1);
         self.last_query_start = Some(std::time::Instant::now());

@@ -1247,7 +1247,6 @@ impl ReportPanel {
             query_seq: 0,
             last_query_start: None,
             generation_refresh: query::GenerationRefreshGate::default(),
-            rendered_window: None,
             last_metadata_at: None,
             last_strategy_scope: None,
             visible,

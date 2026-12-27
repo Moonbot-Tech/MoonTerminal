@@ -207,20 +207,12 @@ impl Panel for ReportPanel {
     fn dump(&self, _cx: &App) -> PanelState {
         crate::persistence::dock_persist::panel_state_with_group("Report", &self.group)
     }
-    /// Revoke background eligibility when another tab or zoomed panel takes over.
-    fn set_active(&mut self, active: bool, _window: &mut Window, _cx: &mut Context<Self>) {
-        if !active {
-            self.rendered_window = None;
-        }
-    }
-    /// Bind the dock and require a body render before a newly attached panel can read in the background.
     fn on_added_to(
         &mut self,
         dock_area: WeakEntity<DockArea>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) {
-        self.rendered_window = None;
         self.dock = Some(dock_area);
     }
     fn toolbar_buttons(
@@ -259,7 +251,6 @@ impl Render for ReportPanel {
         crate::diag::bump(&crate::diag::REPORT_RENDER);
         let _render_us = crate::diag::scope(&crate::diag::REPORT_RENDER_US);
         crate::hotkeys::restore_root_focus(&self.focus, window, cx);
-        self.rendered_window = Some(window.window_handle());
         self.sync_display_zone_fields(window, cx);
         // Keep the restore refresh due until the host can show it. In-flight reads publish
         // before the follow-up so the restored window can draw the last completed snapshot.
@@ -737,6 +728,17 @@ impl Render for ReportPanel {
             .when(selection_actions.is_some(), |row| {
                 row.bg(rgba_from(p.accent, 0.08))
             })
+            .when(
+                matches!(self.data, LoadState::Loading { stale: Some(_) }),
+                |row| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .text_color(rgb(p.orange))
+                            .child(t!("profit_monitor.refreshing").to_string()),
+                    )
+                },
+            )
             .child(essential)
             .child(clipping)
             .children(shown)

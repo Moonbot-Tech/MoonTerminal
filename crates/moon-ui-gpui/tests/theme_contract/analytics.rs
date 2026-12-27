@@ -1726,7 +1726,7 @@ fn undated_catch_up_gate_runs_before_the_error_is_published() {
 }
 
 /// Visible Report refresh must remain render-driven without requiring OS focus.
-/// The minimized path must recheck the host from the last selected body render before reading.
+/// A timer can wake the panel but cannot issue its query behind a minimized window.
 #[test]
 fn report_refresh_requires_selected_body_and_uses_no_os_focus_gate() {
     let query = read_src("panels/report/query.rs");
@@ -1734,9 +1734,7 @@ fn report_refresh_requires_selected_body_and_uses_no_os_focus_gate() {
     let state = read_src("panels/report/state.rs");
     let generation = braced_body(&query, "pub(super) fn requery_on_generation(");
     let timer = braced_body(&query, "fn arm_generation_timer(");
-    let background = braced_body(&query, "fn refresh_minimized(");
-    let start = braced_body(&query, "fn start_query(");
-    let active = braced_body(&render, "fn set_active(");
+    let start = braced_body(&query, "pub(super) fn schedule_requery(");
     let report_render = code_only(braced_body(&render, "fn render(&mut self, window:"));
     let query_boundary = chain_between(
         &report_render,
@@ -1748,32 +1746,20 @@ fn report_refresh_requires_selected_body_and_uses_no_os_focus_gate() {
 
     assert!(
         generation.contains("self.generation_refresh.observe(since)")
-            && generation.contains("self.refresh_minimized(cx)")
             && timer.contains("this.generation_refresh.timer_fired(timer_token)")
-            && timer.contains("this.refresh_minimized(cx)")
+            && !timer.contains("schedule_requery(cx)")
             && !generation.contains("request_requery(cx)")
             && !generation.contains("schedule_requery(cx)"),
         "generation and timer paths must route through the same bounded refresh gate"
     );
     assert!(
-        active.contains("if !active")
-            && active.contains("self.rendered_window = None")
-            && report_render.contains("self.rendered_window = Some(window.window_handle())")
-            && background.contains(".rendered_window")
-            && background.contains(".unwrap_or(ReportHost::Hidden)")
-            && background.contains("minimized_state(window)")
-            && background.contains(".background_wait("),
-        "a background wake must check that the last rendered host is still eligible"
-    );
-    assert!(
-        !start.contains("this.start_query(")
-            && start.contains("self.generation_refresh.query_started(background);")
+        !query.contains(".schedule_requery(cx)")
+            && start.contains("self.generation_refresh.query_started();")
             && start.contains("if this.needs_query {"),
         "all reads must use the shared query and in-flight publication gate"
     );
     assert!(
-        !constructor.contains("schedule_requery(cx)")
-            && constructor.contains("rendered_window: None"),
+        !constructor.contains("schedule_requery(cx)"),
         "a hidden Report constructor must defer its initial query to panel render"
     );
     assert!(
