@@ -203,7 +203,7 @@ Get-FileHash .\MoonTerminal.exe -Algorithm SHA256
 | [Инструкция для пользователей](https://moonterminal.pro/ru/) | Сайт: скачивание, справочник по интерфейсу, FAQ и история версий на восьми языках |
 | [Тур по интерфейсу](https://moonbot-tech.github.io/MoonTerminal/) | Интерактивный тур: карта главного окна, первое подключение, панели, хоткеи |
 | [Архитектура](docs/ARCHITECTURE.md) | Крейты, платформенный GPU-рендеринг и живой data path |
-| [Карта решений MoonTerminal](docs/DECISIONS.md) | Как торговые действия отражаются в ордерах, на графиках и в отчётах (на английском) |
+| [Карта решений MoonTerminal](docs/DECISIONS.md) | [От вашей правки](docs/DECISIONS.md#start-from-a-change) до её последствий в других частях терминала. Например, как кеш свечей может повлиять на отмену ордеров (на английском) |
 | [Отчёты в Telegram](docs/TELEGRAM_REPORTS.md) | Привязка бота, клавиатура и виды отчётов, уведомления (на английском) |
 | [FireTest](docs/FIRETEST.md) | Встроенный live-зонд `chart-smoke` |
 | [Сборка под macOS и Linux](docs/MAC_LINUX_BUILD.md) | Проверка Metal и настройка Linux |

@@ -5,7 +5,7 @@ Last updated: 2026-12-27.
 This document describes the terminal's current public architecture and deliberately omits old
 experimental migration plans.
 
-For decisions that span several components, see [MoonTerminal decision map](DECISIONS.md).
+Use the [decision map](DECISIONS.md#start-from-a-change) to trace a change across components. For example, a full [report queue](decisions/runtime.md#can-a-history-change-leave-a-live-entry-on-the-exchange) can delay a cancellation on the same connection.
 
 ## Crates
 
