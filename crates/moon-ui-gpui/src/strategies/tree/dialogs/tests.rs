@@ -41,32 +41,39 @@ fn clamp_tree_op_dialog_width_fits_the_client_viewport_without_subtracting_conte
 /// and disabled state; removing any term can delete a folder changed behind its confirmation.
 #[test]
 fn stale_folder_confirmation_refuses_child_or_state_drift() {
-    let captured = vec![(10, false), (20, false)];
-
-    assert!(folder_delete_authorized(
-        Some(7),
-        Some(7),
-        Some(&[11]),
-        11,
-        &captured,
-        &captured,
-    ));
-    assert!(!folder_delete_authorized(
-        Some(7),
-        Some(7),
-        Some(&[11]),
-        11,
-        &captured,
-        &[(10, false), (20, false), (30, false)],
-    ));
-    assert!(!folder_delete_authorized(
-        Some(7),
-        Some(7),
-        Some(&[11]),
-        11,
-        &captured,
-        &[(10, false), (20, true)],
-    ));
+    let _locale = crate::test_locale::force("en");
+    let row = moon_core::feed::StrategyRow {
+        id: 10,
+        name: "a".into(),
+        kind: "Long".into(),
+        kind_ordinal: 1,
+        folder_path: "team".into(),
+        last_edit_ms: 0,
+        active: Some(false),
+        checked: false,
+        is_short: false,
+        fields: Vec::new(),
+    };
+    let mut other = moon_core::feed::StrategyRow {
+        id: 20,
+        ..row.clone()
+    };
+    let added = moon_core::feed::StrategyRow {
+        id: 30,
+        ..row.clone()
+    };
+    let check = |generation, rows: &[&moon_core::feed::StrategyRow]| {
+        folder_delete_authorized(Some(7), Some(generation), Some(&[11]), 11, &[10, 20], rows)
+    };
+    assert!(check(7, &[&other, &row]).is_ok());
+    for err in [check(8, &[&other, &row]), check(7, &[&row, &other, &added])] {
+        assert_eq!(err.unwrap_err().to_string(), super::stale_op().to_string());
+    }
+    other.active = Some(true);
+    assert_eq!(
+        check(7, &[&row, &other]).unwrap_err().to_string(),
+        rust_i18n::t!("strat.note_delete_blocked", enabled = 1, total = 2)
+    );
 }
 
 /// `dialogs.rs:tree_op_authorized` must retain the Auto generation check; removing it lets an old

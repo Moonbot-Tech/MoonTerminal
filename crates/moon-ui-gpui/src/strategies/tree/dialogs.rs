@@ -37,45 +37,46 @@ fn tree_op_authorized(
     captured_generation == current_generation && strategy_core_is_visible(workspace, core)
 }
 
-/// Build the exact sorted strategy identity and enabled-state snapshot below one folder.
-///
-/// Args:
-///     rows: Current live rows under the folder being considered.
-///
-/// Returns:
-///     Stable `(strategy id, enabled)` identities suitable for confirmation revalidation.
-fn folder_targets(rows: &[&StrategyRow]) -> Vec<(u64, bool)> {
-    let mut targets = rows
-        .iter()
-        .map(|row| (row.id, row.blocks_deletion()))
-        .collect::<Vec<_>>();
+fn stale_op() -> anyhow::Error {
+    anyhow::anyhow!(t!("strat.list_stale").to_string())
+}
+
+/// Check the entire selection again before queueing the first deletion.
+fn require_stopped(rows: &[&StrategyRow]) -> Result<()> {
+    if let Some(block) = ops::delete_block(rows) {
+        anyhow::bail!(
+            t!(
+                "strat.note_delete_blocked",
+                enabled = block.enabled,
+                total = block.total
+            )
+            .to_string()
+        );
+    }
+    Ok(())
+}
+
+fn folder_targets(rows: &[&StrategyRow]) -> Vec<u64> {
+    let mut targets = rows.iter().map(|row| row.id).collect::<Vec<_>>();
     targets.sort_unstable();
     targets
 }
 
-/// Return whether a destructive folder confirmation still describes the complete live folder.
-///
-/// Args:
-///     captured_generation: Auto generation captured before confirmation, or Classic.
-///     current_generation: Current Auto generation immediately before dispatch, or Classic.
-///     workspace: Current effective Auto core set, or `None` in Classic.
-///     core: Core that owns the folder.
-///     captured_targets: Exact child identities and enabled states shown for confirmation.
-///     current_targets: Fresh child identities and enabled states from the live store.
-///
-/// Returns:
-///     `true` only for the same visible, entirely disabled folder snapshot.
+/// A confirmation captures only stopped strategies. Recheck both identity and state.
 fn folder_delete_authorized(
     captured_generation: Option<u64>,
     current_generation: Option<u64>,
     workspace: Option<&[CoreId]>,
     core: CoreId,
-    captured_targets: &[(u64, bool)],
-    current_targets: &[(u64, bool)],
-) -> bool {
-    tree_op_authorized(captured_generation, current_generation, workspace, core)
-        && captured_targets == current_targets
-        && current_targets.iter().all(|(_, checked)| !checked)
+    targets: &[u64],
+    rows: &[&StrategyRow],
+) -> Result<()> {
+    if !tree_op_authorized(captured_generation, current_generation, workspace, core)
+        || targets != folder_targets(rows)
+    {
+        return Err(stale_op());
+    }
+    require_stopped(rows)
 }
 
 /// Return whether an operation renders a text input whose state must be created and focused.
@@ -585,9 +586,13 @@ fn op_dialog_body(
                         strategy_path::join_path(&parts)
                     )))
                     .on_click(move |_, window: &mut Window, app: &mut App| {
-                        let target = target.clone();
-                        pick_view.update(app, |this, cx| this.confirm_move_to_folder(&target, cx));
-                        window.close_dialog(app);
+                        match pick_view
+                            .update(app, |this, cx| this.confirm_move_to_folder(&target, cx))
+                        {
+                            Ok(()) => window.close_dialog(app),
+                            Err(error) => window
+                                .push_notification(MoonNotification::error(error.to_string()), app),
+                        }
                     })
                     .child(
                         div()
@@ -815,25 +820,17 @@ impl StrategiesView {
     ///     cx: View context used to revalidate authority and dispatch the planned moves.
     ///
     /// Returns:
-    ///     Nothing; an operation whose workspace authority changed is discarded without dispatch.
-    pub(super) fn confirm_move_to_folder(&mut self, target: &[String], cx: &mut Context<Self>) {
+    ///     An error keeps a stale picker open without moving anything.
+    fn confirm_move_to_folder(&mut self, target: &[String], cx: &mut Context<Self>) -> Result<()> {
         let Some(TreeOp::MoveToFolder {
             core,
             sources,
             workspace_generation,
         }) = self.op.clone()
         else {
-            return;
+            return Err(stale_op());
         };
-        if !tree_op_authorized(
-            workspace_generation,
-            self.action_workspace_generation(cx),
-            self.workspace_cores.as_deref(),
-            core,
-        ) {
-            self.close_op_dialog(cx);
-            return;
-        }
+        self.check_op_target(workspace_generation, core, cx)?;
         if let Some(count) = self.move_to_folder(core, &sources, target, cx) {
             self.expanded_cores.insert(core);
             self.expand_path(core, target);
@@ -842,6 +839,7 @@ impl StrategiesView {
         self.close_op_dialog(cx);
         self.persist_session(cx);
         cx.notify();
+        Ok(())
     }
 
     /// Open a strategy-rename dialog prefilled with the row's current name.
@@ -947,7 +945,7 @@ impl StrategiesView {
     /// Confirm the current tree operation against the workspace-visible target at dispatch time.
     ///
     /// Hidden retained Classic selection and folder state never become fallback targets when Auto
-    /// moves; an operation whose captured core is no longer visible closes without dispatch.
+    /// moves. The dialog reports a stale target and remains open.
     ///
     /// Args:
     ///     window: Native owner used to report the result of confirmed bulk cleanup.
@@ -980,31 +978,23 @@ impl StrategiesView {
                 kind,
                 workspace_generation,
             } => {
-                if let Some(kind) = kind {
-                    self.confirm_create_strategy(
-                        core,
-                        target,
-                        kind,
-                        name,
-                        workspace_generation,
-                        cx,
-                    )?;
-                }
+                self.confirm_create_strategy(
+                    core,
+                    target,
+                    kind.ok_or_else(stale_op)?,
+                    name,
+                    workspace_generation,
+                    cx,
+                )?;
             }
             TreeOp::CreateFolder {
                 core,
                 target,
                 workspace_generation,
             } => {
-                if tree_op_authorized(
-                    workspace_generation,
-                    self.action_workspace_generation(cx),
-                    self.workspace_cores.as_deref(),
-                    core,
-                ) {
-                    self.create_folder(core, &target, &name, cx);
-                    self.persist_session(cx);
-                }
+                self.check_op_target(workspace_generation, core, cx)?;
+                self.create_folder(core, &target, &name, cx);
+                self.persist_session(cx);
             }
             TreeOp::RenameFolder {
                 core,
@@ -1033,14 +1023,14 @@ impl StrategiesView {
                 candidates,
                 workspace_generation,
             } => {
-                self.confirm_delete_empty_folders(&candidates, workspace_generation, window, cx);
+                self.confirm_delete_empty_folders(&candidates, workspace_generation, window, cx)?;
             }
             TreeOp::RenameStrategy {
                 core,
                 id,
                 workspace_generation,
             } => {
-                return self.confirm_rename_strategy(core, id, name, workspace_generation, cx);
+                self.confirm_rename_strategy(core, id, name, workspace_generation, cx)?;
             }
             // Confirmed by clicking a destination in the body, not by an OK button.
             TreeOp::MoveToFolder { .. } => {}
@@ -1274,15 +1264,14 @@ impl StrategiesView {
     ///     cx: View context used to revalidate scope and read the current strategy snapshot.
     ///
     /// Returns:
-    ///     Nothing; stale workspace authority cancels the whole batch, and newly occupied folders
-    ///     are skipped by the fresh plan.
+    ///     A stale workspace rejects the whole batch. The fresh plan skips newly occupied folders.
     fn confirm_delete_empty_folders(
         &mut self,
         candidates: &[(CoreId, String)],
         workspace_generation: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Result<()> {
         let current_generation = self.action_workspace_generation(cx);
         let plan = {
             let backend = self.backend.read(cx);
@@ -1295,9 +1284,9 @@ impl StrategiesView {
                 &snapshots,
             )
         };
-        if let Some(plan) = plan {
-            self.delete_empty_folders(plan, window, cx);
-        }
+        let plan = plan.ok_or_else(stale_op)?;
+        self.delete_empty_folders(plan, window, cx);
+        Ok(())
     }
 
     /// This path only requests empty-folder removal. It never deletes a strategy.
@@ -1444,6 +1433,18 @@ impl StrategiesView {
 
     // ── Confirmed dispatch ────────────────────────────────────────────────────
 
+    fn check_op_target(&self, generation: Option<u64>, core: CoreId, cx: &App) -> Result<()> {
+        if !tree_op_authorized(
+            generation,
+            self.action_workspace_generation(cx),
+            self.workspace_cores.as_deref(),
+            core,
+        ) {
+            return Err(stale_op());
+        }
+        Ok(())
+    }
+
     /// Create a disabled strategy from schema defaults and select it after the core echo.
     ///
     /// Dialog, paste, and drop dispatch share `NewStrategySpec` and its placement metadata.
@@ -1458,7 +1459,7 @@ impl StrategiesView {
     ///     cx: View context used for live authority/schema lookup and dispatch.
     ///
     /// Returns:
-    ///     Success for a dispatched create or stale-scope no-op, otherwise a session error.
+    ///     A stale target or a dispatch failure keeps the dialog open.
     fn confirm_create_strategy(
         &mut self,
         core: CoreId,
@@ -1468,19 +1469,9 @@ impl StrategiesView {
         workspace_generation: Option<u64>,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        if !tree_op_authorized(
-            workspace_generation,
-            self.action_workspace_generation(cx),
-            self.workspace_cores.as_deref(),
-            core,
-        ) {
-            return Ok(());
-        }
+        self.check_op_target(workspace_generation, core, cx)?;
         let backend = self.backend.read(cx);
-        let store = backend.session.store();
-        let Some(data) = store.core(core) else {
-            return Ok(());
-        };
+        let data = backend.session.store().core(core).ok_or_else(stale_op)?;
         if ops::name_taken(&data.strategies, 0, &name)
             || backend.pending_strategy_names(core).contains(&name)
         {
@@ -1488,17 +1479,60 @@ impl StrategiesView {
                 t!("strat.rename_taken", name = name).to_string()
             ));
         }
-        let Some(kind) = data
+        let kind = data
             .schema
             .as_ref()
             .and_then(|s| s.kinds.iter().find(|k| k.ordinal == kind_ord))
-        else {
-            return Ok(());
-        };
+            .ok_or_else(stale_op)?;
         let spec = ops::new_strategy(kind, &name, &target);
         backend.submit_creations(cx.entity_id(), core, vec![spec], true, None, Vec::new())?;
         self.expanded_cores.insert(core);
         self.persist_session(cx);
+        Ok(())
+    }
+
+    /// Send a strategy rename to the core as an edit of its `StrategyName` field.
+    ///
+    /// Never a local rename: the name is the core's own, and it is what every other surface keys
+    /// on. So this goes through `edit_strategies` and takes the existing Pending/TimedOut phase
+    /// like any other field edit.
+    ///
+    /// A name already used on this core is REFUSED here, inside the dialog: names are global per
+    /// core, and the returned error keeps the dialog open with the reason on screen rather than
+    /// letting the core reject it silently a round trip later.
+    ///
+    /// Returns:
+    ///     Success for an unchanged name or queued edit. Errors keep the dialog open.
+    fn confirm_rename_strategy(
+        &mut self,
+        core: CoreId,
+        id: u64,
+        name: String,
+        workspace_generation: Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        self.check_op_target(workspace_generation, core, cx)?;
+        let old = {
+            let store = self.backend.read(cx).session.store();
+            let cd = store.core(core).ok_or_else(stale_op)?;
+            if ops::name_taken(&cd.strategies, id, &name) {
+                return Err(anyhow::anyhow!(
+                    t!("strat.rename_taken", name = name).to_string()
+                ));
+            }
+            row(store, core, id).ok_or_else(stale_op)?.name.clone()
+        };
+        // Nothing to send, and nothing to report: the operator confirmed the name it already had.
+        if old == name {
+            return Ok(());
+        }
+        self.backend.read(cx).session.edit_strategies(
+            core,
+            vec![(id, vec![(STRATEGY_NAME_FIELD.to_string(), name.clone())])],
+        )?;
+        self.pending_notes
+            .push(TreeNote::RenameSent { old, new: name });
+        cx.notify();
         Ok(())
     }
 
@@ -1512,63 +1546,7 @@ impl StrategiesView {
     ///     cx: View context used to revalidate scope and dispatch the move.
     ///
     /// Returns:
-    ///     Success for a dispatched rename or a stale-scope no-op, otherwise a session error.
-    /// Send a strategy rename to the core as an edit of its `StrategyName` field.
-    ///
-    /// Never a local rename: the name is the core's own, and it is what every other surface keys
-    /// on. So this goes through `edit_strategies` and takes the existing Pending/TimedOut phase
-    /// like any other field edit.
-    ///
-    /// A name already used on this core is REFUSED here, inside the dialog: names are global per
-    /// core, and the returned error keeps the dialog open with the reason on screen rather than
-    /// letting the core reject it silently a round trip later.
-    ///
-    /// Returns:
-    ///     `Ok(false)` to keep the dialog open, `Ok(true)` once the edit is away.
-    fn confirm_rename_strategy(
-        &mut self,
-        core: CoreId,
-        id: u64,
-        name: String,
-        workspace_generation: Option<u64>,
-        cx: &mut Context<Self>,
-    ) -> Result<bool> {
-        if !tree_op_authorized(
-            workspace_generation,
-            self.action_workspace_generation(cx),
-            self.workspace_cores.as_deref(),
-            core,
-        ) {
-            return Ok(true);
-        }
-        let old = {
-            let store = self.backend.read(cx).session.store();
-            let Some(cd) = store.core(core) else {
-                return Ok(true);
-            };
-            if ops::name_taken(&cd.strategies, id, &name) {
-                return Err(anyhow::anyhow!(
-                    t!("strat.rename_taken", name = name).to_string()
-                ));
-            }
-            row(store, core, id)
-                .map(|r| r.name.clone())
-                .unwrap_or_default()
-        };
-        // Nothing to send, and nothing to report: the operator confirmed the name it already had.
-        if old == name {
-            return Ok(true);
-        }
-        self.backend.read(cx).session.edit_strategies(
-            core,
-            vec![(id, vec![(STRATEGY_NAME_FIELD.to_string(), name.clone())])],
-        )?;
-        self.pending_notes
-            .push(TreeNote::RenameSent { old, new: name });
-        cx.notify();
-        Ok(true)
-    }
-
+    ///     A stale target or a dispatch failure keeps the dialog open.
     fn confirm_rename_folder(
         &mut self,
         core: CoreId,
@@ -1577,14 +1555,7 @@ impl StrategiesView {
         workspace_generation: Option<u64>,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        if !tree_op_authorized(
-            workspace_generation,
-            self.action_workspace_generation(cx),
-            self.workspace_cores.as_deref(),
-            core,
-        ) {
-            return Ok(());
-        }
+        self.check_op_target(workspace_generation, core, cx)?;
         let mut new_path = old_path.to_vec();
         if let Some(leaf) = new_path.last_mut() {
             *leaf = new_name.to_string();
@@ -1594,9 +1565,7 @@ impl StrategiesView {
         }
         let moves = {
             let store = self.backend.read(cx).session.store();
-            let Some(cd) = store.core(core) else {
-                return Ok(());
-            };
+            let cd = store.core(core).ok_or_else(stale_op)?;
             rename_folder(&cd.strategies, old_path, new_name)
         };
         self.send_move(
@@ -1622,7 +1591,7 @@ impl StrategiesView {
     ///     cx: View context used to revalidate all targets before the first command.
     ///
     /// Returns:
-    ///     Success for a complete authority-approved dispatch or a stale-scope no-op.
+    ///     A stale or running target rejects the entire selection before dispatch.
     fn delete_selection(
         &mut self,
         targets: &[Key],
@@ -1635,32 +1604,19 @@ impl StrategiesView {
             self.workspace_cores.as_deref(),
             targets,
         ) {
-            return Ok(());
+            return Err(stale_op());
         }
-        let rows = {
-            let store = self.backend.read(cx).session.store();
-            let rows: Option<Vec<(CoreId, StrategyRow)>> = targets
-                .iter()
-                .map(|(core, id)| row(store, *core, *id).cloned().map(|row| (*core, row)))
-                .collect();
-            let Some(rows) = rows else {
-                return Ok(());
-            };
-            // Revalidate the destructive precondition atomically too: one restarted strategy
-            // rejects the whole confirmation instead of deleting its disabled siblings.
-            if rows.iter().any(|(_, row)| row.blocks_deletion()) {
-                return Ok(());
-            }
-            rows
-        };
+        let session = &self.backend.read(cx).session;
+        let rows = targets
+            .iter()
+            .map(|(core, id)| row(session.store(), *core, *id))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(stale_op)?;
+        require_stopped(&rows)?;
+        for ((core, _), row) in targets.iter().zip(rows) {
+            session.delete_strategy(*core, row.delete_target(), String::new(), true)?;
+        }
         let deleted: HashSet<Key> = targets.iter().copied().collect();
-        {
-            let b = self.backend.read(cx);
-            for (core, r) in &rows {
-                b.session
-                    .delete_strategy(*core, r.delete_target(), String::new(), true)?;
-            }
-        }
         self.sel.retain(|key| !deleted.contains(key));
         if self.selected.is_some_and(|key| deleted.contains(&key)) {
             self.selected = None;
@@ -1677,36 +1633,31 @@ impl StrategiesView {
     /// Args:
     ///     core: Core captured when the delete confirmation opened.
     ///     path: Canonical folder segments captured by the confirmation.
-    ///     targets: Exact child identities and enabled states shown for confirmation.
+    ///     targets: Exact child identities shown for confirmation.
     ///     workspace_generation: Auto generation captured with the confirmation, or Classic.
     ///     cx: View context used to revalidate scope and dispatch deletion.
     ///
     /// Returns:
-    ///     Success for a dispatched deletion or a stale-scope no-op, otherwise a session error.
+    ///     A stale or running target rejects the entire folder before dispatch.
     fn delete_folder(
         &mut self,
         core: CoreId,
         path: &[String],
-        targets: &[(u64, bool)],
+        targets: &[u64],
         workspace_generation: Option<u64>,
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let session = &self.backend.read(cx).session;
-        let Some(cd) = session.store().core(core) else {
-            return Ok(());
-        };
+        let cd = session.store().core(core).ok_or_else(stale_op)?;
         let rows = rows_under(&cd.strategies, path);
-        let current_targets = folder_targets(&rows);
-        if !folder_delete_authorized(
+        folder_delete_authorized(
             workspace_generation,
             self.action_workspace_generation(cx),
             self.workspace_cores.as_deref(),
             core,
             targets,
-            &current_targets,
-        ) {
-            return Ok(());
-        }
+            &rows,
+        )?;
         let root = strategy_path::join_path(path);
         if rows.is_empty() {
             session.delete_folder(core, root)?;
@@ -1715,7 +1666,7 @@ impl StrategiesView {
                 session.delete_strategy(core, row.delete_target(), root.clone(), true)?;
             }
         }
-        let deleted: HashSet<Key> = current_targets.iter().map(|(id, _)| (core, *id)).collect();
+        let deleted: HashSet<Key> = targets.iter().map(|id| (core, *id)).collect();
         self.sel.retain(|key| !deleted.contains(key));
         if self.selected.is_some_and(|key| deleted.contains(&key)) {
             self.selected = None;

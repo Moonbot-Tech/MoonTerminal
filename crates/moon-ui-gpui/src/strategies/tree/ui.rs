@@ -152,7 +152,7 @@ pub(crate) enum TreeOp {
         core: CoreId,
         path: Vec<String>,
         label: String,
-        targets: Vec<(u64, bool)>,
+        targets: Vec<u64>,
         workspace_generation: Option<u64>,
     },
 }
@@ -193,6 +193,8 @@ pub(super) enum MenuTarget {
 /// whole family exists to remove.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TreeNote {
+    /// A rendered action no longer owns the same targets.
+    ListStale,
     /// A delete was refused because the core still runs some of the targets.
     DeleteBlocked { enabled: usize, total: usize },
     /// A core row cannot be deleted from the tree at all.
@@ -283,6 +285,7 @@ impl TreeNote {
     /// The notification to push, with its wording resolved from the active dictionary.
     pub(crate) fn notification(&self) -> MoonNotification {
         match self {
+            Self::ListStale => MoonNotification::warning(t!("strat.list_stale").to_string()),
             Self::DeleteBlocked { enabled, total } => MoonNotification::warning(
                 t!(
                     "strat.note_delete_blocked",

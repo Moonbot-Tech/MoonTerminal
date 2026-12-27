@@ -354,6 +354,8 @@ impl StrategiesView {
                 &plan.targets,
             )
         {
+            self.pending_notes.push(tree::ui::TreeNote::ListStale);
+            cx.notify();
             return;
         }
         // Rebuild visibility at the click, rather than trusting last frame's navigation. A filter,
@@ -369,6 +371,8 @@ impl StrategiesView {
             self.start_stop_plan(&cores, store, visible.as_ref(), cx)
         };
         if *plan != current {
+            self.pending_notes.push(tree::ui::TreeNote::ListStale);
+            cx.notify();
             return;
         }
         let b = self.backend.read(cx);
@@ -579,6 +583,8 @@ impl StrategiesView {
                 self.workspace_cores.as_deref(),
             )
         {
+            self.pending_notes.push(tree::ui::TreeNote::ListStale);
+            cx.notify();
             return;
         }
         let res = {
@@ -589,6 +595,7 @@ impl StrategiesView {
             log::warn!("field Apply refused: a target left the live strategy list");
             let backend = self.backend.clone();
             self.reconcile_field_edits(backend.read(cx).session.store());
+            self.pending_notes.push(tree::ui::TreeNote::ListStale);
             cx.notify();
             return;
         }
