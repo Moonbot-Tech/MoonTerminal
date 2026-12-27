@@ -2,7 +2,9 @@
 
 use moonproto::MoonClientError;
 
-use crate::{folders, order::regroup_moved, placement::PlacementGuard, wire::StrategyWire};
+use crate::{
+    folders, order::regroup_moved, path::split_path, placement::PlacementGuard, wire::StrategyWire,
+};
 
 use super::{SyncOutcome, rebuild_sync};
 
@@ -94,6 +96,9 @@ pub fn move_strategies(
     // not take would otherwise turn a working rename into a refusal that moves nothing.
     let mut omitted_rebase = None;
     let planned = rebase.and_then(|(old_key, new_key)| {
+        if split_path(&old_key) == split_path(&new_key) {
+            return None;
+        }
         wire.with_view(|strats| {
             let last_modified = strats.folders_last_modified();
             if last_modified == 0 {
@@ -131,20 +136,19 @@ pub fn move_strategies(
         folders,
         false,
         |full, _schema| {
-            let mut changed = 0usize;
             let mut relocated: Vec<(u64, String)> = Vec::new();
             for sc in full.iter_mut() {
                 if let Some((_, new_path)) = moves.iter().find(|(id, _)| *id == sc.strategy_id) {
-                    if sc.path.as_ref() != new_path.as_str() {
-                        relocated.push((sc.strategy_id, new_path.clone()));
+                    if split_path(&sc.path) == split_path(new_path) {
+                        continue;
                     }
+                    relocated.push((sc.strategy_id, new_path.clone()));
                     sc.path = new_path.as_str().into();
                     sc.last_date = now.max(sc.last_date + 1);
-                    changed += 1;
                 }
             }
             regroup_moved(full, &relocated);
-            changed
+            relocated.len()
         },
     );
     // Recorded only once the queue has taken it. A tree noted before the send would

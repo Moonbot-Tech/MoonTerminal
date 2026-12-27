@@ -405,3 +405,26 @@ fn schema_paste() {
     );
     golden("schema_paste", core);
 }
+
+/// Equivalent quoting changes neither the strategy revision nor the server folder tree.
+#[test]
+fn dropping_a_strategy_on_its_folder_submits_nothing() {
+    let core = RecordingCore::new(StrategyState {
+        confirmed: vec![row(10, "A", "dir/a")],
+        folders: vec!["dir/a".into()],
+        folders_last_modified: 11,
+        ..Default::default()
+    });
+    let mut guard = PlacementGuard::new();
+    let same = r#"dir/"a""#;
+    let outcome = folders::move_strategies(
+        &core,
+        &mut guard,
+        NOW,
+        &[(10, same.into())],
+        Some(("dir/a".into(), same.into())),
+    );
+    assert_eq!(outcome.sync.changed, 0);
+    assert!(!guard.edited_after(10, 50));
+    assert!(core.into_calls().is_empty());
+}
