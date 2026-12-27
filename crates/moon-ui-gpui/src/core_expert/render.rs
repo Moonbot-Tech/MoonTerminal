@@ -407,7 +407,7 @@ impl CoreExpertView {
             .draft
             .as_ref()
             .filter(|_| self.state.can_send())
-            .and_then(|draft| pages::page(self.tab, &view, &self.editors, draft, &ctx, p, cx));
+            .map(|draft| pages::page(self.tab, &view, &self.editors, draft, &ctx, p, cx));
         // A page whose rows are all dead still says WHY above itself: the note explains the page a
         // trader is looking at, rather than standing in for one that is missing. Only Login
         // qualifies now — nothing but the public API key will ever arrive for it.
