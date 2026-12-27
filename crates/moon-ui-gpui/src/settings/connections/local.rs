@@ -209,8 +209,7 @@ impl SettingsView {
     /// The row of the selected core, when that core stands on this computer.
     pub(super) fn selected_local(&self, cx: &App) -> Option<u64> {
         let b = self.backend.read(cx);
-        let rows = &b.preview.as_ref().unwrap_or(&b.config).servers;
-        let uid = rows.get(self.conn_selected_index()?)?.uid;
+        let uid = super::draft_server(b, self.conn_selected_index()?)?.uid;
         b.local_core(uid).map(|_| uid)
     }
 

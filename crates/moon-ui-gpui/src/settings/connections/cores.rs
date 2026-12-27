@@ -595,8 +595,6 @@ pub(crate) fn cores_list(
 /// The selected core as its card shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CoreCard {
-    /// Draft index of the core.
-    pub(crate) draft_index: usize,
     /// Saved identity used by the login-retry action.
     pub(crate) uid: u64,
     pub(crate) name: String,

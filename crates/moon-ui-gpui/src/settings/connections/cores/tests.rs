@@ -295,7 +295,6 @@ fn model() -> CoresModel {
 /// The rejected-key core's card, every disclosure unfolded.
 fn card() -> CoreCard {
     CoreCard {
-        draft_index: 3,
         uid: 3,
         name: "VEGA ~ F-BB / SUB 13".into(),
         active: true,

@@ -97,18 +97,14 @@ impl SettingsView {
         match action {
             CoreAction::Select(key) => {
                 self.conn_selected = Some(key);
-                let uid = self
-                    .conn
-                    .iter()
-                    .position(|row| row.row_key == key)
-                    .and_then(|i| {
-                        let b = self.backend.read(cx);
-                        let uid = b.preview.as_ref().unwrap_or(&b.config).servers.get(i)?.uid;
-                        let server = b.config.servers.iter().find(|server| server.uid == uid)?;
-                        let (host, _) = core_host_port(server)?;
-                        (core_menu::eligible(&host) && b.core_cmds_login_for(&host).is_some())
-                            .then_some(uid)
-                    });
+                let uid = self.conn_selected_index().and_then(|i| {
+                    let b = self.backend.read(cx);
+                    let uid = super::draft_server(b, i)?.uid;
+                    let server = b.config.servers.iter().find(|server| server.uid == uid)?;
+                    let (host, _) = core_host_port(server)?;
+                    (core_menu::eligible(&host) && b.core_cmds_login_for(&host).is_some())
+                        .then_some(uid)
+                });
                 if let Some(uid) = uid {
                     self.backend
                         .update(cx, |b, _| b.core_cmds_request_status(uid));
@@ -219,15 +215,7 @@ impl SettingsView {
                 let Some(i) = self.conn_selected_index() else {
                     return;
                 };
-                let id = {
-                    let b = self.backend.read(cx);
-                    b.preview
-                        .as_ref()
-                        .unwrap_or(&b.config)
-                        .servers
-                        .get(i)
-                        .map(|s| s.id)
-                };
+                let id = super::draft_server(self.backend.read(cx), i).map(|s| s.id);
                 if let Some(id) = id {
                     self.backend.update(cx, |b, bcx| {
                         b.reconnect_request.push(id);
@@ -244,16 +232,9 @@ impl SettingsView {
                 let saved = {
                     let b = self.backend.read(cx);
                     // The index is the draft's; the saved row is found by its uid.
-                    let uid = b
-                        .preview
-                        .as_ref()
-                        .unwrap_or(&b.config)
-                        .servers
-                        .get(i)
+                    super::draft_server(b, i)
                         .map(|s| s.uid)
-                        .filter(|uid| *uid != 0);
-                    uid.and_then(|uid| b.config.servers.iter().find(|s| s.uid == uid))
-                        .map(|s| s.uid)
+                        .filter(|&uid| uid != 0 && b.config.servers.iter().any(|s| s.uid == uid))
                 };
                 match saved {
                     Some(uid) => crate::connect_wizard::open_move(
@@ -596,16 +577,9 @@ impl SettingsView {
         let Some(i) = self.conn_selected_index() else {
             return;
         };
-        let name = {
-            let b = self.backend.read(cx);
-            b.preview
-                .as_ref()
-                .unwrap_or(&b.config)
-                .servers
-                .get(i)
-                .map(|s| s.name.clone())
-                .unwrap_or_default()
-        };
+        let name = super::draft_server(self.backend.read(cx), i)
+            .map(|s| s.name.clone())
+            .unwrap_or_default();
         let weak = cx.entity().downgrade();
         confirm(
             window,
@@ -651,7 +625,7 @@ impl SettingsView {
         };
         let (core, name, summary) = {
             let b = self.backend.read(cx);
-            let Some(server) = b.preview.as_ref().unwrap_or(&b.config).servers.get(i) else {
+            let Some(server) = super::draft_server(b, i) else {
                 return;
             };
             // `None` while the core has sent no strategy: an empty list cannot tell "no
@@ -1006,7 +980,6 @@ impl SettingsView {
                 }
             });
             let card = CoreCard {
-                draft_index: i,
                 uid: s.uid,
                 name: s.name.clone(),
                 active: s.active,

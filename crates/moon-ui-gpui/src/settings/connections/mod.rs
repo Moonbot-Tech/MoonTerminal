@@ -66,6 +66,11 @@ pub(super) struct ConnRow {
     color: Entity<MoonColorPickerState>,
 }
 
+/// Row indices refer to the draft. Operations on saved cores resolve its uid separately.
+fn draft_server(b: &Backend, index: usize) -> Option<&ServerConfig> {
+    b.preview.as_ref().unwrap_or(&b.config).servers.get(index)
+}
+
 /// Add missing group rows to a Settings preview without removing intermediate names.
 ///
 /// Returns whether a row was inserted. Orphan removal stays at `AppConfig::save_impl`, so erasing

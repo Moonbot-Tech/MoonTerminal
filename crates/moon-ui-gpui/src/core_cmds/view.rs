@@ -1213,20 +1213,7 @@ fn snapshot(facts: &CoreFacts, cmd: Cmd) -> CoreFacts {
             .filter(|(phase_cmd, _)| {
                 **phase_cmd == cmd || (cmd == Cmd::ApiKeys && **phase_cmd == Cmd::SwitchExchange)
             })
-            .map(|(cmd, phase)| {
-                (
-                    *cmd,
-                    match phase {
-                        CmdPhase::Idle => CmdPhase::Idle,
-                        CmdPhase::Done => CmdPhase::Done,
-                        CmdPhase::Running { since, seen } => CmdPhase::Running {
-                            since: *since,
-                            seen: seen.clone(),
-                        },
-                        CmdPhase::Failed(error) => CmdPhase::Failed(error.clone()),
-                    },
-                )
-            })
+            .map(|(cmd, phase)| (*cmd, phase.clone()))
             .collect(),
         retry_elapsed: facts.retry_elapsed,
         retarget_recovery: facts.retarget_recovery,
