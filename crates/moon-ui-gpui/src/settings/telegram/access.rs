@@ -18,7 +18,7 @@ use moon_core::session::core_order::CoreOrder;
 
 /// Station grants use its own identities, even when a local uid names another address.
 /// Only a confirmed old station uses the local catalog; an unread station exposes no choices.
-fn station_catalog(
+pub(super) fn station_catalog(
     local: Vec<(u64, String)>,
     listing: Option<Option<&[moon_core::station_api::ListedCore]>>,
 ) -> Vec<(u64, String)> {
@@ -33,7 +33,7 @@ fn station_catalog(
 }
 
 /// Retain grants to cores removed from the latest listing as editable archived choices.
-fn retain_granted(
+pub(super) fn retain_granted(
     cores: &mut Vec<(u64, String)>,
     grants: impl IntoIterator<Item = u64>,
     archived: &str,

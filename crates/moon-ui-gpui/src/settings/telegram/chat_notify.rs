@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use moon_core::config::CoreSortMode;
 use moon_core::config::telegram_access::TelegramReportAccess;
 use moon_core::config::telegram_menu::ReportBasis;
 use moon_core::station_api::{Access, ChatNotifyRow};
@@ -31,7 +32,7 @@ use rust_i18n::t;
 use crate::settings::common;
 
 use super::SettingsView;
-use super::access::ChatsOf;
+use super::access::{ChatsOf, retain_granted, station_catalog};
 use super::chat_notify_quotes::{
     QuoteList, QuoteRowEd, QuoteTexts, quote_hint, quote_row_w, quote_texts, refill_rows,
     rows_from, stored_texts,
@@ -836,13 +837,21 @@ impl SettingsView {
                 }))
         };
         // The cores a rule may name: every core for the owner, the granted ones for a viewer.
-        let cores = self.notify_cores(side, chat, cx);
         let all = matches!(draft.trades.cores, CoreScope::All);
         let picked = match &draft.trades.cores {
             CoreScope::Only(ids) => ids.clone(),
             CoreScope::All => Vec::new(),
         };
+        let mut cores = self.notify_cores(side, chat, cx);
         let all_ids: Vec<u64> = cores.iter().map(|(id, _)| *id).collect();
+        // Archived selections may be removed, never added when switching from All.
+        if !picked.is_empty() {
+            retain_granted(
+                &mut cores,
+                picked.iter().copied(),
+                &t!("telegram.access_archived"),
+            );
+        }
         let core_list =
             h_flex()
                 .flex_wrap()
@@ -850,7 +859,7 @@ impl SettingsView {
                 .children(cores.into_iter().map(|(core, name)| {
                     MoonCheckbox::new(id(&format!("core-{core}")))
                         .checked(picked.contains(&core))
-                        .label(name)
+                        .label(format!("#{core} {name}"))
                         .on_change(cx.listener(move |this, v: &bool, _, cx| {
                             let v = *v;
                             this.notify_edit(side, cx, |s| {
@@ -1136,18 +1145,43 @@ impl SettingsView {
                 telegram.report_access(chat)
             }),
         };
-        let granted = match granted {
-            Some(TelegramReportAccess::Viewer(ids)) => Some(ids),
-            _ => None,
+        let listing = match side {
+            ChatsOf::Terminal => Some(None),
+            ChatsOf::Station => b.station.cores_seen.as_ref().map(|v| v.as_deref()),
         };
-        b.config
-            .servers
-            .iter()
-            .filter(|s| s.uid != 0)
-            .filter(|s| granted.as_ref().is_none_or(|ids| ids.contains(&s.uid)))
-            .map(|s| (s.uid, s.name.clone()))
-            .collect()
+        let local = if matches!(listing, Some(None)) {
+            b.config
+                .servers
+                .iter()
+                .filter(|s| s.uid != 0)
+                .map(|s| (s.uid, s.name.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        notify_catalog(local, listing, granted.as_ref(), b.config.core_sort)
     }
+}
+
+/// The station's additions and names, like its grants, belong to its own UID space.
+fn notify_catalog(
+    local: Vec<(u64, String)>,
+    listing: Option<Option<&[moon_core::station_api::ListedCore]>>,
+    granted: Option<&TelegramReportAccess>,
+    sort: CoreSortMode,
+) -> Vec<(u64, String)> {
+    let mut cores = station_catalog(local, listing);
+    match granted {
+        None => return Vec::new(),
+        Some(TelegramReportAccess::Viewer(ids)) => cores.retain(|(uid, _)| ids.contains(uid)),
+        Some(TelegramReportAccess::Owner) => {}
+    }
+    match sort {
+        CoreSortMode::Name => cores.sort_by_cached_key(|(uid, name)| (name.to_lowercase(), *uid)),
+        CoreSortMode::AddedOldest => cores.sort_by_key(|(uid, _)| *uid),
+        CoreSortMode::AddedNewest => cores.sort_by_key(|(uid, _)| std::cmp::Reverse(*uid)),
+    }
+    cores
 }
 
 #[cfg(test)]
