@@ -39,7 +39,7 @@ mod sig;
 mod stack;
 mod strip;
 mod strip_fit;
-pub(crate) use strip::TabStep;
+pub(crate) use strip::{ScaleStep, TabStep};
 #[cfg(test)]
 mod tests;
 mod windows;
@@ -343,9 +343,6 @@ pub struct ChartTabs {
     /// to the selected core. A mismatched or absent Main remains pending for catalog resolution.
     /// Classic and Overview are both `None`; later concrete selection changes are explicit.
     auto_workspace_chart_state: AutoWorkspaceChartState,
-    /// Last observed toolbar `price_scale_rev`; a larger revision applies the selected scale only
-    /// to the active panel, while unchanged revisions mirror the active tab's displayed scale.
-    last_scale_rev: u64,
     /// Last observed time-axis hotkey revision, including requests for other groups.
     last_super_zoom_rev: u64,
     /// Last observed `switch_charts_rev`; only a larger revision addressed to this group advances
@@ -447,9 +444,6 @@ impl ChartTabs {
         let initial_switch_rev = backend.read(cx).switch_charts_rev;
         let initial_close_all_rev = backend.read(cx).close_all_charts_rev;
         let initial_close_active_rev = backend.read(cx).close_active_chart_rev;
-        // Nor a scale pick addressed to a group of the same name: the consumer now FORCES the
-        // scale, so a replay would drop the manual Y view of every fresh panel on creation.
-        let initial_scale_rev = backend.read(cx).price_scale_rev;
         #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
         {
             if let Some(main_handle) = main.read(cx).debug_data_handle(cx) {
@@ -632,6 +626,13 @@ impl ChartTabs {
             this.sync_debug_main_chart(cx);
         })
         .detach();
+        cx.subscribe(&backend, |this, _, step: &ScaleStep, cx| {
+            if step.window == this.window_handle {
+                let scale = crate::controls::step_scale(this.active_scale_value(cx), step.up);
+                this.pick_active_scale(scale, cx);
+            }
+        })
+        .detach();
         cx.subscribe_in(&backend, window, |this, _, step: &TabStep, window, cx| {
             this.step_tab(step, window, cx);
         })
@@ -671,7 +672,6 @@ impl ChartTabs {
             this.handle_open_compare_request(cx);
             this.ingest(cx);
             this.drain_chart_repin(cx);
-            this.sync_active_scale(cx);
             this.sync_super_zoom(cx);
             this.sync_switch_charts(cx);
             this.sync_close_all_charts(cx);
@@ -679,7 +679,6 @@ impl ChartTabs {
             this.sync_close_active_chart(cx);
             this.sync_main_chart_target(cx);
             this.sync_seen_for_active(cx);
-            this.persist_scales(cx);
             this.sync_inactive_chart_visibility(cx);
             this.last_sig = chart_tabs_sig(backend.read(cx), &this.group);
             cx.notify();
@@ -744,7 +743,6 @@ impl ChartTabs {
                 initial_auto_workspace_core,
                 initial_main_target,
             ),
-            last_scale_rev: initial_scale_rev,
             last_super_zoom_rev: initial_super_zoom_rev,
             last_switch_charts_rev: initial_switch_rev,
             last_close_all_charts_rev: initial_close_all_rev,
@@ -782,10 +780,8 @@ impl ChartTabs {
         // A request can predate this group window. Consume it after the observers and child stacks
         // exist, but leave startup window/tab presentation to Shell's seeded revision cursor.
         this.handle_open_request(false, cx);
-        this.sync_active_scale(cx);
         this.initialize_main_chart_target(cx);
         this.sync_super_zoom(cx);
-        this.persist_scales(cx);
         this
     }
 
@@ -856,10 +852,8 @@ impl ChartTabs {
         self.active = Tab::Main;
         self.sync_inactive_chart_visibility(cx);
         self.sync_seen_for_active(cx);
-        self.sync_active_scale(cx);
         self.sync_super_zoom(cx);
         self.sync_main_chart_target(cx);
-        self.persist_scales(cx);
         cx.notify();
     }
 
@@ -935,10 +929,8 @@ impl ChartTabs {
             }
             self.sync_inactive_chart_visibility(cx);
             self.sync_seen_for_active(cx);
-            self.sync_active_scale(cx);
             self.sync_super_zoom(cx);
             self.sync_main_chart_target(cx);
-            self.persist_scales(cx);
             let group = self.group.clone();
             self.backend.update(cx, |backend, backend_cx| {
                 backend.request_chart_tabs_after_main_open(&group);
@@ -1010,16 +1002,6 @@ impl ChartTabs {
                 .add_stack(*n, bucket)
                 .map(|p| p.into_any_element())
                 .unwrap_or_else(|| self.main.clone().into_any_element()),
-        }
-    }
-
-    fn active_scale(&self, cx: &App) -> Option<f32> {
-        match &self.active {
-            Tab::Main => self.main.read(cx).scale(),
-            Tab::Add(n, bucket) | Tab::Custom(n, bucket) => self
-                .add_stack(*n, bucket)
-                .map(|p| p.read(cx).scale())
-                .unwrap_or_else(|| self.main.read(cx).scale()),
         }
     }
 
@@ -1108,28 +1090,9 @@ impl ChartTabs {
         }
     }
 
-    /// Apply a scale COMMAND — the dropdown pick or a Scale hotkey step — to the active tab.
-    ///
-    /// Forced rather than set: both callers are the user asking for this scale now, and a value
-    /// equal to the stored one is not "nothing to do" — it is the one way out of the manual Y view a
-    /// vertical drag leaves behind (`stack::force_panels_scale`). Restores use `set_scale`.
-    fn set_active_scale(&self, pct: Option<f32>, cx: &mut Context<Self>) {
-        match &self.active {
-            Tab::Main => self.main.update(cx, |p, pcx| p.force_scale(pct, pcx)),
-            Tab::Add(n, bucket) | Tab::Custom(n, bucket) => {
-                if let Some(stack) = self.add_stack(*n, bucket) {
-                    stack.update(cx, |p, pcx| p.force_scale(pct, pcx));
-                }
-            }
-        }
-    }
-
-    /// Apply a tab-strip scale-dropdown selection only to this window's active tab.
-    /// Save the active tab's scale without changing the global `price_scale_rev`.
+    /// Reapplying the current value also resets a manually dragged Y view.
     pub(crate) fn pick_active_scale(&mut self, pct: Option<f32>, cx: &mut Context<Self>) {
-        self.set_active_scale(pct, cx);
-        self.persist_scales(cx);
-        cx.notify();
+        self.apply_tab_setting(common::StackSetting::Scale(pct), cx);
     }
 
     // Market-input matching lives in `custom.rs`; tab-label construction follows below.
@@ -1201,33 +1164,6 @@ impl ChartTabs {
                 }
             }
         }
-    }
-
-    fn sync_active_scale(&mut self, cx: &mut Context<Self>) {
-        let (rev, want, ours) = {
-            let b = self.backend.read(cx);
-            (
-                b.price_scale_rev,
-                b.price_scale,
-                b.price_scale_group.as_deref() == Some(&self.group),
-            )
-        };
-        // Apply a scale command only on a larger revision addressed to this group. Advance the
-        // observed revision even for another group's bump so it cannot catch up here later.
-        if rev != self.last_scale_rev {
-            self.last_scale_rev = rev;
-            if ours {
-                self.set_active_scale(want, cx);
-                return;
-            }
-        }
-        // Otherwise mirror the active tab's scale into the backend for the toolbar label.
-        let cur = self.active_scale(cx);
-        self.backend.update(cx, |b, _| {
-            if b.price_scale != cur {
-                b.price_scale = cur;
-            }
-        });
     }
 
     /// Advance the Main stack's active chart for a larger `switch_charts_rev` addressed to this group.

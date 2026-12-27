@@ -545,17 +545,12 @@ impl Shell {
                 });
                 true
             }
-            // Step the active tab's Y scale and address the revision to this group. Its ChartTabs
-            // applies the change to the active panel and consumes only revisions for its group.
             HotkeyAction::ScalePlus | HotkeyAction::ScaleMinus => {
-                // "+" is the scale NUMBER growing, not the zoom: Moonbot's Scale + widens the band.
-                let scale_up = matches!(action, HotkeyAction::ScalePlus);
-                self.backend.update(cx, |b, bcx| {
-                    let next = crate::controls::step_scale(b.price_scale, scale_up);
-                    b.price_scale = next;
-                    b.price_scale_group = Some(group.clone());
-                    b.price_scale_rev = b.price_scale_rev.wrapping_add(1);
-                    bcx.notify();
+                self.backend.update(cx, |_, bcx| {
+                    bcx.emit(crate::chart_tabs::ScaleStep {
+                        window: window.window_handle(),
+                        up: matches!(action, HotkeyAction::ScalePlus),
+                    });
                 });
                 true
             }
@@ -587,8 +582,6 @@ impl Shell {
                 true
             }
             // Advance this group's active fullscreen Main chart through a dedicated group revision.
-            // Keeping it separate from the scale revision prevents switching and zooming from
-            // consuming each other's signals.
             HotkeyAction::SwitchCharts => {
                 self.backend.update(cx, |b, bcx| {
                     b.switch_charts_group = Some(group.clone());

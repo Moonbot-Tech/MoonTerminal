@@ -569,10 +569,7 @@ impl DetachedChartHost {
                 // "+" is the scale NUMBER growing, not the zoom: Moonbot's Scale + widens the band.
                 let scale_up = matches!(action, HotkeyAction::ScalePlus);
                 let next = crate::controls::step_scale(self.panel.read(cx).scale(), scale_up);
-                // Forced: at the end of the list the step returns the value already held, and
-                // that press must still leave the manual Y view (`stack::force_panels_scale`).
-                self.panel.update(cx, |st, scx| st.force_scale(next, scx));
-                cx.notify();
+                self.pick_scale(next, cx);
                 true
             }
             // Application-global, like Shift+Esc: bump the revision every `ChartTabs` consumes.
@@ -619,6 +616,10 @@ impl DetachedChartHost {
             .chart_specs
             .iter()
             .any(|s| s.matches(group, num, bucket) && s.custom_coins.is_some())
+    }
+
+    pub(crate) fn pick_scale(&mut self, pct: Option<f32>, cx: &mut Context<Self>) {
+        self.apply_tab_setting(StackSetting::Scale(pct), cx);
     }
 
     /// Rename this window's Custom tab from the name field in the ⚙ popup.

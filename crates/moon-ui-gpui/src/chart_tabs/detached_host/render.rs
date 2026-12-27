@@ -74,7 +74,6 @@ impl Render for DetachedChartHost {
         self.ground.sync(p.chart_bg, window, cx);
         // Scale belongs to this panel per tab and is edited directly on it.
         let scale = self.panel.read(cx).scale();
-        let panel = self.panel.clone();
 
         let close_all_panel = self.panel.clone();
         let title = chart_pane_label(&self.backend, &self.group, self.num, &self.bucket, cx);
@@ -239,8 +238,7 @@ impl Render for DetachedChartHost {
         // and a group Lite leaves empty is dropped with its rule (`lite::join_sections`).
         let mut view_items: Vec<AnyElement> = Vec::new();
         if lite.shows(LiteControl::ChartScale) {
-            let scale_el =
-                crate::controls::scale_dropdown_for_add_stack(cx, scale, panel.clone(), p);
+            let scale_el = crate::controls::scale_dropdown_for_add_stack(cx, scale, cx.entity(), p);
             view_items.push(lite.mark(LiteControl::ChartScale, scale_el, cx));
         }
         // Each button IS its popover's trigger, so each popup opens under its own button on

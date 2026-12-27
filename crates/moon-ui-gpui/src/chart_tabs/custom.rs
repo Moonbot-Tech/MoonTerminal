@@ -258,7 +258,6 @@ impl ChartTabs {
         self.watch_custom_stack(num, &bucket, &stack, cx);
         // Clear the field and popup; the selection went into the tab.
         self.close_chart_popup(ChartPopup::Coin, cx);
-        self.sync_active_scale(cx);
         self.sync_inactive_chart_visibility(cx);
         self.refresh_orderbook_gates(cx);
         self.sync_main_chart_target(cx);
@@ -495,7 +494,6 @@ impl ChartTabs {
     /// Make a custom tab the active one and bring everything that follows the active tab along.
     fn show_custom_tab(&mut self, num: u32, bucket: ChartBucket, cx: &mut Context<Self>) {
         self.active = Tab::Custom(num, bucket);
-        self.sync_active_scale(cx);
         self.sync_inactive_chart_visibility(cx);
         self.refresh_orderbook_gates(cx);
         self.sync_main_chart_target(cx);

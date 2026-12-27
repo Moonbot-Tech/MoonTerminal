@@ -358,15 +358,6 @@ struct Backend {
     auto_dock_automatic_persistence_allowed: bool,
     /// Whether the Auto topology authority changed since the last debounced atomic save.
     auto_dock_dirty: bool,
-    /// Y-axis price scale of the window's active chart; `None` means automatic scaling.
-    /// Scale is stored per tab, so this field mirrors the active tab for the toolbar. A toolbar
-    /// selection increments `price_scale_rev`, causing `ChartTabs` to update the active panel.
-    price_scale: Option<f32>,
-    /// Window group addressed by the most recent scale request.
-    price_scale_group: Option<String>,
-    /// Addressable scale-request revision, incremented by dropdown changes, scale hotkeys, and FireTest.
-    /// `ChartTabs` applies `price_scale` to the active panel when this grows, not on every frame.
-    price_scale_rev: u64,
     /// Group owning the latest time-axis super-zoom hotkey step.
     super_zoom_group: Option<String>,
     /// Direction of the latest time-axis step.

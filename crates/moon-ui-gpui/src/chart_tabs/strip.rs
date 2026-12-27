@@ -42,6 +42,13 @@ pub(crate) struct TabStep {
 
 impl EventEmitter<TabStep> for crate::Backend {}
 
+pub(crate) struct ScaleStep {
+    pub(crate) window: AnyWindowHandle,
+    pub(crate) up: bool,
+}
+
+impl EventEmitter<ScaleStep> for crate::Backend {}
+
 impl TabStep {
     /// A hidden strip cannot change the active trading target behind another dock panel.
     pub(super) fn target(
@@ -206,11 +213,9 @@ impl ChartTabs {
     /// Keep the visible stack and the trading target together after selection or close.
     fn sync_strip_selection(&mut self, cx: &mut Context<Self>) {
         self.sync_seen_for_active(cx);
-        self.sync_active_scale(cx);
         self.sync_inactive_chart_visibility(cx);
         self.refresh_orderbook_gates(cx);
         self.sync_main_chart_target(cx);
-        self.persist_scales(cx);
         cx.notify();
     }
 }

@@ -140,8 +140,6 @@ impl Render for ChartPanel {
         // The cursor's mode badge is published by `sync_fig_visual` off the backend observer, which
         // runs on every backend notification: it appears on the keypress rather than on the next
         // repaint, and it costs no userdata rebuild — so nothing about it belongs here.
-        // Scale is PER TAB: use self.scale, updated through set_scale by the active-tab toolbar or
-        // detached-window header, rather than the global backend.price_scale.
         let mut settings_changed = self
             .chart
             .set_order_book_width(self.settings_sig.chart_graphics.book_width_px)

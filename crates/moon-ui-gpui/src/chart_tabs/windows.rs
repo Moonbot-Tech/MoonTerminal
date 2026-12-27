@@ -141,9 +141,7 @@ impl ChartTabs {
         if self.active == tab {
             self.active = Tab::Main;
             self.sync_seen_for_active(cx);
-            self.sync_active_scale(cx);
             self.sync_inactive_chart_visibility(cx);
-            self.persist_scales(cx);
             self.sync_main_chart_target(cx);
         }
         // Mark the tab detached in `charts.json` so it restores as a window next launch.
@@ -397,25 +395,6 @@ impl ChartTabs {
                 self.refresh_orderbook_gates(cx);
             }
             cx.notify();
-        }
-    }
-
-    /// Persist changed scales for every chart host to `charts.json`, including attached Custom tabs.
-    pub(super) fn persist_scales(&self, cx: &mut Context<Self>) {
-        let mut items: Vec<(u32, ChartBucket, Option<f32>)> =
-            vec![(0, ChartBucket::Shared, self.main.read(cx).scale())];
-        for (n, c, p) in self.add.iter().chain(&self.custom).chain(&self.detached) {
-            items.push((*n, c.clone(), p.read(cx).scale()));
-        }
-        for (num, bucket, scale) in items {
-            let (cur, exists) = {
-                let specs = &self.backend.read(cx).chart_specs;
-                let found = specs.iter().find(|s| s.matches(&self.group, num, &bucket));
-                (found.and_then(|s| s.scale), found.is_some())
-            };
-            if cur != scale && (scale.is_some() || exists) {
-                self.upsert_spec(cx, num, &bucket, move |s| s.scale = scale);
-            }
         }
     }
 

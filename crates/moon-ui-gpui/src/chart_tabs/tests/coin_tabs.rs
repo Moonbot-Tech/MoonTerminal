@@ -32,6 +32,44 @@ fn custom_charts(tabs: &Entity<ChartTabs>, cx: &App) -> Vec<Vec<(CoreId, String)
         .collect()
 }
 
+#[test]
+fn a_scale_step_starts_at_the_pick_and_updates_only_the_active_tab() {
+    in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::a_scale_step_starts_at_the_pick_and_updates_only_the_active_tab"
+        ),
+        || {
+            with_tabs(
+                vec![saved(100_000, &[]), saved(100_001, &[])],
+                |tabs, visual| {
+                    visual.update(|window, cx| {
+                        tabs.update(cx, |t, c| {
+                            t.active = Tab::Custom(100_001, ChartBucket::Shared);
+                            t.pick_active_scale(Some(0.10), c);
+                            t.backend.update(c, |_, b| {
+                                b.emit(crate::chart_tabs::ScaleStep {
+                                    window: window.window_handle(),
+                                    up: true,
+                                })
+                            });
+                        });
+                    });
+                    visual.run_until_parked();
+                    visual.update(|_, cx| {
+                        let t = tabs.read(cx);
+                        assert_eq!(t.active_scale_value(cx), Some(0.20));
+                        let specs = &t.backend.read(cx).chart_specs;
+                        let scale = |n| specs.iter().find(|s| s.num == n).unwrap().scale;
+                        assert_eq!(scale(100_000), None);
+                        assert_eq!(scale(100_001), Some(0.20));
+                    });
+                },
+            );
+        },
+    );
+}
+
 /// Escape closing Main's chart behind a set, a comparison or another panel must fail: the
 /// reader sees nothing go. On Main itself it still closes the chart in front, and only that one.
 #[test]
