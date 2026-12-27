@@ -7,7 +7,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
     MoonAlert, MoonButton, MoonButtonSize, MoonButtonVariant, MoonDisclosure,
-    MoonDisclosureDirection, MoonPalette, MoonTag, MoonTooltipView, h_flex, rgba_from, v_flex,
+    MoonDisclosureDirection, MoonPalette, MoonTag, h_flex, rgba_from, v_flex,
 };
 use rust_i18n::t;
 
@@ -167,10 +167,11 @@ fn shrinking_line(id: String, text: String, color: Hsla, cx: &App) -> Stateful<D
         .truncate()
         .text_size(design::t_caption(cx))
         .text_color(color)
-        .tooltip(move |_window, cx| {
-            cx.new(|_| MoonTooltipView::new(full.clone()).max_width(380.0))
-                .into()
-        })
+        .tooltip(crate::panels::common::tooltip_face(
+            full,
+            false,
+            Some(380.0),
+        ))
         .child(text)
 }
 
@@ -433,10 +434,11 @@ fn table_row(row: HkRow, columns: Columns, cx: &App) -> AnyElement {
                 .child(mb)
         }))
         .when_some(hint, |el, hint| {
-            el.tooltip(move |_window, cx| {
-                cx.new(|_| MoonTooltipView::new(hint.clone()).max_width(380.0))
-                    .into()
-            })
+            el.tooltip(crate::panels::common::tooltip_face(
+                hint,
+                false,
+                Some(380.0),
+            ))
         });
     let problem_cell = v_flex()
         .debug_selector({

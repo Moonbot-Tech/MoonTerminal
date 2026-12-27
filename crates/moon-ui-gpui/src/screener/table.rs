@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use moon_ui::{MoonDataCell, MoonDataRow, MoonPalette, MoonTheme, MoonTone, MoonTooltipView};
+use moon_ui::{MoonDataCell, MoonDataRow, MoonPalette, MoonTheme, MoonTone};
 use rust_i18n::t;
 
 use moon_core::config::{TableSortPreference, WindowLayout};
@@ -867,10 +867,9 @@ fn core_cell(
                     .h(px(1.0))
                     .bg(checkerboard(color, 1.0)),
             )
-            .tooltip(move |_, cx| {
+            .tooltip(move |window, cx| {
                 let text = core_tooltip(&prepared.entries, &members);
-                cx.new(|_| MoonTooltipView::new(text).max_width(440.0))
-                    .into()
+                crate::panels::common::tooltip_face(text, true, Some(440.0))(window, cx)
             }),
     )
 }

@@ -12,7 +12,6 @@ use rust_i18n::t;
 
 use moon_ui::{
     MoonBadge, MoonBadgeSize, MoonBadgeVariant, MoonPalette, MoonSize, MoonTheme, MoonTone,
-    MoonTooltipView,
 };
 
 /// The badge, with a tooltip that says what Compact means for the trader.
@@ -31,9 +30,10 @@ pub(crate) fn compact_badge(id: impl Into<ElementId>, cx: &App) -> AnyElement {
     div()
         .id(id.into())
         .flex_none()
-        .tooltip(|_window, cx| {
-            cx.new(|_| MoonTooltipView::new(t!("common.compact_badge_tip").to_string()))
-                .into()
+        .tooltip(move |window, cx| {
+            crate::panels::common::text_tooltip(t!("common.compact_badge_tip").to_string())(
+                window, cx,
+            )
         })
         .child(
             MoonBadge::new(t!("common.compact_badge").to_string())

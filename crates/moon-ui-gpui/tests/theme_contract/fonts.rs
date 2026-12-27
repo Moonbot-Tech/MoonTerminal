@@ -5,7 +5,7 @@
 //! figures; changing one to the UI family would make a font sweep silently corrupt that visual
 //! distinction.
 
-use super::support::{braced_body, chain_between, code_only, read_src};
+use super::support::{Path, braced_body, chain_between, code_only, fs, read_src, rust_sources};
 
 /// Return one render-root body without permitting comments to satisfy a source contract.
 fn render_root(source: &str, render_impl: &str) -> String {
@@ -458,26 +458,26 @@ fn prose_tooltips_use_the_ui_family_and_values_stay_mono() {
     );
     let prose = code_only(braced_body(&common, "pub(crate) fn text_tooltip("));
     assert!(
-        prose.contains("tooltip_face(text, false)"),
+        prose.contains("tooltip_face(text, false, None)"),
         "text_tooltip must request the proportional face"
     );
     let value = code_only(braced_body(&common, "pub(crate) fn text_tooltip_value("));
     assert!(
-        value.contains("tooltip_face(text, true)"),
+        value.contains("tooltip_face(text, true, None)"),
         "text_tooltip_value must keep a bare number, coin, or name in the mono face"
     );
-    for path in [
-        "analytics/tuner/shared.rs",
-        "analytics/tuner/shell.rs",
-        "analytics/tuner/coins/fields.rs",
-        "analytics/tuner/time/grid.rs",
-        "analytics/tuner/ticks/mod.rs",
-        "analytics/tuner/ticks/cfg.rs",
-        "analytics/tuner/list/mod.rs",
-    ] {
+    let mut files = Vec::new();
+    rust_sources(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    for path in files {
         assert!(
-            !read_src(path).contains("MoonTooltipView::new"),
-            "{path} must build tuner tooltips through text_tooltip so the face cannot drift"
+            !fs::read_to_string(&path)
+                .unwrap()
+                .contains("MoonTooltipView::new"),
+            "{}: use text_tooltip for prose and text_tooltip_value for values",
+            path.display()
         );
     }
 }

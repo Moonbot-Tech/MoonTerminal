@@ -3,7 +3,7 @@
 use gpui::*;
 use rust_i18n::t;
 
-use moon_ui::{MoonPalette, MoonStatusBar, MoonStatusIndicator, MoonStatusItem, MoonTooltipView};
+use moon_ui::{MoonPalette, MoonStatusBar, MoonStatusIndicator, MoonStatusItem};
 
 use moon_core::config::{AppConfig, TransportVersion};
 use moon_core::feed::{ConnFault, ConnStatus, CoreStartupStatus, ReportSyncProgress};
@@ -559,10 +559,11 @@ impl Shell {
                     .render(),
             );
         if let Some(tooltip_text) = tooltip_text {
-            host = host.tooltip(move |_window, cx| {
-                cx.new(|_| MoonTooltipView::new(tooltip_text.clone()).max_width(420.0))
-                    .into()
-            });
+            host = host.tooltip(crate::panels::common::tooltip_face(
+                tooltip_text,
+                false,
+                Some(420.0),
+            ));
         }
         host
     }

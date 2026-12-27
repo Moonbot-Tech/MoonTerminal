@@ -371,10 +371,7 @@ fn value_cell(
         ))
         .when(clipped, |el| {
             let full = text.clone();
-            el.tooltip(move |_, cx| {
-                cx.new(|_| moon_ui::MoonTooltipView::new(full.clone()))
-                    .into()
-            })
+            el.tooltip(crate::panels::common::text_tooltip_value(full))
         })
         .child(text)
         .into_any_element()
@@ -445,9 +442,10 @@ fn core_item(
         div()
             .id(("cores-feeds-tag", row.row_key))
             .flex_none()
-            .tooltip(|_, cx| {
-                cx.new(|_| moon_ui::MoonTooltipView::new(t!("conn.list.feeds_partial").to_string()))
-                    .into()
+            .tooltip(move |window, cx| {
+                crate::panels::common::text_tooltip(t!("conn.list.feeds_partial").to_string())(
+                    window, cx,
+                )
             })
             .child(
                 MoonTag::warning()

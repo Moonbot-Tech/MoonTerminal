@@ -169,10 +169,7 @@ pub(super) fn folder_el(
                 .truncate()
                 .font_family(design::mono())
                 .text_color(muted)
-                .tooltip(move |_window, cx| {
-                    cx.new(|_| moon_ui::MoonTooltipView::new(full.clone()))
-                        .into()
-                })
+                .tooltip(crate::panels::common::text_tooltip_value(full))
                 .child(dir)
         })
         .child(controls);

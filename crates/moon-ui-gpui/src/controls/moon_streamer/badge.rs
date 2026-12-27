@@ -11,7 +11,6 @@ use rust_i18n::t;
 use moon_core::feed::MoonStreamerReport;
 use moon_ui::{
     MoonBadge, MoonBadgeSize, MoonBadgeVariant, MoonPalette, MoonSize, MoonTheme, MoonTone,
-    MoonTooltipView,
 };
 
 use super::text::{self, Tone};
@@ -58,7 +57,7 @@ pub(crate) fn stream_badge(
         div()
             .id(id.into())
             .flex_none()
-            .tooltip(move |_window, cx| cx.new(|_| MoonTooltipView::new(tip.clone())).into())
+            .tooltip(crate::panels::common::text_tooltip(tip))
             .child(
                 MoonBadge::new(label)
                     .variant(MoonBadgeVariant::Soft)

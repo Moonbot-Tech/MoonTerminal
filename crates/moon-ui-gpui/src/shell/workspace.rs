@@ -14,8 +14,8 @@ use moon_core::session::CoreId;
 use moon_core::venue::CoreVenue;
 use moon_ui::{
     DockTopologyByName, DockTopologyNode, MoonBackgroundPolicy, MoonBadge, MoonBadgeVariant,
-    MoonDisclosure, MoonPalette, MoonScrollbarVisibility, MoonTooltipView, MoonVirtualList,
-    PanelView, h_flex, moon_h_resizable, moon_resizable_panel, v_flex,
+    MoonDisclosure, MoonPalette, MoonScrollbarVisibility, MoonVirtualList, PanelView, h_flex,
+    moon_h_resizable, moon_resizable_panel, v_flex,
 };
 use rust_i18n::t;
 
@@ -1000,9 +1000,7 @@ impl Shell {
                                     .justify_center()
                                     .children(summary_content),
                             )
-                            .tooltip(move |_window, cx| {
-                                cx.new(|_| MoonTooltipView::new(summary.clone())).into()
-                            }),
+                            .tooltip(crate::panels::common::text_tooltip(summary)),
                     )
                     .children(gear),
             )

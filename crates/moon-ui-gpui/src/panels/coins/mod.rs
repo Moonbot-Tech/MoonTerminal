@@ -296,7 +296,7 @@ impl CoinsPanel {
     }
 
     /// The Screener's chooser without its window-specific grouping and selection options.
-    fn columns_menu(&self, cx: &Context<Self>) -> Stateful<Div> {
+    fn columns_menu(&self, cx: &Context<Self>) -> moon_ui::MoonDropdown {
         let view = cx.entity();
         crate::screener::columns_menu(
             "coins-columns",
@@ -503,13 +503,9 @@ impl Render for CoinsPanel {
                                 .text_ellipsis()
                                 .whitespace_nowrap()
                                 .debug_selector(|| "coins-footer-exchange".into())
-                                .tooltip({
-                                    let tip = exchange_text.clone();
-                                    move |_window, cx| {
-                                        cx.new(|_| moon_ui::MoonTooltipView::new(tip.clone()))
-                                            .into()
-                                    }
-                                })
+                                .tooltip(crate::panels::common::text_tooltip_value(
+                                    exchange_text.clone(),
+                                ))
                                 .child(exchange_text),
                         )
                 }),
@@ -561,11 +557,10 @@ fn no_core_message(marker: ScopeMarker, p: MoonPalette, cx: &App) -> impl IntoEl
         .id("coins-no-core")
         .gap_1()
         .when(hidden, |el| {
-            el.tooltip(|_, cx| {
-                cx.new(|_| {
-                    moon_ui::MoonTooltipView::new(t!("workspace.scope.all_hidden_hint").to_string())
-                })
-                .into()
+            el.tooltip(move |window, cx| {
+                crate::panels::common::text_tooltip(
+                    t!("workspace.scope.all_hidden_hint").to_string(),
+                )(window, cx)
             })
         })
         .child(

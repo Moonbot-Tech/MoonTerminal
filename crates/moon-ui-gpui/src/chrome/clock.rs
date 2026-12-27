@@ -20,8 +20,7 @@ use gpui::*;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use moon_ui::{
-    MoonMenuItem, MoonPalette, MoonPopover, MoonPopoverPlacement, MoonPopupMenu, MoonSize,
-    MoonTooltipView, h_flex,
+    MoonMenuItem, MoonPalette, MoonPopover, MoonPopoverPlacement, MoonPopupMenu, MoonSize, h_flex,
 };
 use rust_i18n::t;
 
@@ -409,9 +408,8 @@ fn render_header_clock(
         .font_family(design::mono())
         .text_size(design::t_body(cx))
         .cursor_pointer()
-        .tooltip(|_w, cx| {
-            cx.new(|_| MoonTooltipView::new(t!("header.clock_tip").to_string()))
-                .into()
+        .tooltip(move |window, cx| {
+            crate::panels::common::text_tooltip(t!("header.clock_tip").to_string())(window, cx)
         })
         .child(
             div()

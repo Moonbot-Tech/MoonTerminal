@@ -33,9 +33,7 @@
 //! carrying the surface and the input guards for the two hosts that float over a chart.
 
 use gpui::*;
-use moon_ui::{
-    MoonButton, MoonButtonVariant, MoonCheckbox, MoonPalette, MoonTooltipView, h_flex, v_flex,
-};
+use moon_ui::{MoonButton, MoonButtonVariant, MoonCheckbox, MoonPalette, h_flex, v_flex};
 
 use moon_core::figures::{
     DEFAULT_FILL_ALPHA, DrawStyle, Figure, FigureTool, LineKind, ToolSetting,
@@ -715,9 +713,10 @@ fn fill_row<V: 'static>(
                     rgb(p.border)
                 })
                 .cursor_pointer()
-                .tooltip(|_window, cx| {
-                    cx.new(|_| MoonTooltipView::new(t!("chart.fig.scale_fill").to_string()))
-                        .into()
+                .tooltip(move |window, cx| {
+                    crate::panels::common::text_tooltip(t!("chart.fig.scale_fill").to_string())(
+                        window, cx,
+                    )
                 })
                 .on_click(move |_, _w, app| {
                     backend_on.update(app, |b, bcx| {
@@ -822,9 +821,8 @@ fn hotkey_cycle_row<V: 'static>(
                     edit_hotkey_cycle(&backend, tool, *checked, app);
                 }),
         )
-        .tooltip(|_window, cx| {
-            cx.new(|_| MoonTooltipView::new(t!("chart.fig.hotkey_tip").to_string()))
-                .into()
+        .tooltip(move |window, cx| {
+            crate::panels::common::text_tooltip(t!("chart.fig.hotkey_tip").to_string())(window, cx)
         })
         .into_any_element()
 }

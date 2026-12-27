@@ -2,7 +2,7 @@
 
 use gpui::*;
 use moon_ui::{
-    MoonPalette, MoonScrollAxis, MoonScrollbarVisibility, MoonTooltipView, h_flex,
+    MoonPalette, MoonScrollAxis, MoonScrollbarVisibility, h_flex,
     moon_scrollbar_overlay_with_palette, rgba_from, v_flex,
 };
 
@@ -53,9 +53,7 @@ impl RenderOnce for StationProgress {
                                 design::ui_font()
                             })
                             .text_color(rgba_from(if mono { p.text } else { p.text_muted }, 1.0))
-                            .tooltip(move |_, cx| {
-                                cx.new(|_| MoonTooltipView::new(full.clone())).into()
-                            })
+                            .tooltip(crate::panels::common::tooltip_face(full, mono, None))
                             .child(text)
                     };
                     rows = rows.child(
@@ -116,7 +114,7 @@ impl RenderOnce for StationProgress {
                         .min_w(px(0.0))
                         .flex_shrink_0()
                         .truncate()
-                        .tooltip(move |_, cx| cx.new(|_| MoonTooltipView::new(full.clone())).into())
+                        .tooltip(crate::panels::common::text_tooltip(full))
                         .child(line),
                 );
             }

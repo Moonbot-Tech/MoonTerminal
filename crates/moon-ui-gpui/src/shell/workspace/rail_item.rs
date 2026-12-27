@@ -94,9 +94,7 @@ pub(super) fn render_rail_item(
                         .child(design::status_dot_sized(p.accent, 7.0, cx))
                         .child(div().min_w_0().truncate().child(visible)),
                 )
-                .tooltip(move |_window, cx| {
-                    cx.new(|_| MoonTooltipView::new(tooltip.clone())).into()
-                })
+                .tooltip(crate::panels::common::text_tooltip(tooltip))
                 .on_click(move |_, _, cx| {
                     click_backend.update(cx, |backend, backend_cx| {
                         backend.select_auto_workspace_core(&click_group, None, backend_cx);
@@ -302,10 +300,11 @@ pub(super) fn render_rail_item(
                 cx,
             )
             .child(content)
-            .tooltip(move |_window, cx| {
-                cx.new(|_| MoonTooltipView::new(tooltip.clone()).max_width(440.0))
-                    .into()
-            });
+            .tooltip(crate::panels::common::tooltip_face(
+                tooltip,
+                false,
+                Some(440.0),
+            ));
             if let Some(action) = action {
                 root = root.on_click(move |_, _, cx| {
                     execute_workspace_navigation(&backend, action.clone(), cx);
@@ -527,9 +526,9 @@ fn render_heading(
                 })
                 .children(problem_dot),
         )
-        .tooltip(move |_window, cx| {
+        .tooltip(move |window, cx| {
             let text = heading_tooltip(&tooltip, folded, hidden, problem, selected);
-            cx.new(|_| MoonTooltipView::new(text)).into()
+            crate::panels::common::text_tooltip(text)(window, cx)
         })
         .into_any_element()
 }

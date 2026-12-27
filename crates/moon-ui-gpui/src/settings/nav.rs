@@ -11,7 +11,7 @@ use gpui::*;
 use moon_ui::{
     MoonButton, MoonIcon, MoonInput, MoonInputSize, MoonInputState, MoonPalette, MoonSelect,
     MoonSelectItem, MoonSelectState, MoonSidebar, MoonSidebarGroup, MoonSidebarMenu,
-    MoonSidebarMenuItem, MoonTag, MoonTooltipView, h_flex, rgba_from, v_flex,
+    MoonSidebarMenuItem, MoonTag, h_flex, rgba_from, v_flex,
 };
 use rust_i18n::t;
 
@@ -380,7 +380,7 @@ pub(super) fn tipped(id: SharedString, text: String, el: AnyElement) -> AnyEleme
     div()
         .id(id)
         .flex_none()
-        .tooltip(move |_window, cx| cx.new(|_| MoonTooltipView::new(text.clone())).into())
+        .tooltip(crate::panels::common::text_tooltip(text))
         .child(el)
         .into_any_element()
 }

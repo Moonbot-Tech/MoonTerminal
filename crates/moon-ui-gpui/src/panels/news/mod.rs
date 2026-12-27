@@ -35,8 +35,7 @@ use gpui::*;
 use moon_ui::{
     DockArea, MoonButton, MoonButtonSize, MoonButtonVariant, MoonCheckbox, MoonDropdown, MoonInput,
     MoonInputEvent, MoonInputState, MoonMenuItem, MoonNotification, MoonPalette, MoonPopover,
-    MoonPopoverPlacement, MoonTooltipView, MoonWindowExt as _, Panel, PanelEvent, PanelState,
-    h_flex, v_flex,
+    MoonPopoverPlacement, MoonWindowExt as _, Panel, PanelEvent, PanelState, h_flex, v_flex,
 };
 use rust_i18n::t;
 
@@ -1010,10 +1009,7 @@ impl NewsView {
             .border_1()
             .border_color(design::moon_alpha(color, 0.22))
             .cursor_pointer()
-            .tooltip(move |_w, cx| {
-                cx.new(|_| MoonTooltipView::new(tip.clone()).max_width(320.0))
-                    .into()
-            })
+            .tooltip(crate::panels::common::tooltip_face(tip, false, Some(320.0)))
             .on_click(|_, _w, app: &mut App| {
                 app.open_url("https://moonbot.pro/moonbot-pro/modules/moon-news")
             })

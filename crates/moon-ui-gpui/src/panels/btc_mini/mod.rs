@@ -432,10 +432,7 @@ fn caption_row(
         .items_center()
         .overflow_hidden()
         .text_size(size)
-        .tooltip(move |_window, cx| {
-            cx.new(|_| moon_ui::MoonTooltipView::new(tip.clone()))
-                .into()
-        })
+        .tooltip(crate::panels::common::text_tooltip_value(tip))
         .child(
             div()
                 .debug_selector(|| "btc-pair".into())

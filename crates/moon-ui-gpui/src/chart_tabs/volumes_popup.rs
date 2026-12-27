@@ -30,7 +30,7 @@ use gpui::*;
 use moon_core::config::{ChartGraphicsCfg, HVOL_TF_MAX_S, HvolSide};
 use moon_ui::{
     MoonButtonSize, MoonButtonVariant, MoonCheckbox, MoonDropdown, MoonPalette, MoonPopover,
-    MoonPopoverPlacement, MoonTooltipView, h_flex, v_flex,
+    MoonPopoverPlacement, h_flex, v_flex,
 };
 use rust_i18n::t;
 
@@ -523,7 +523,7 @@ fn render_volumes_popup<T: VolumesPopupHost>(
         div()
             .id(SharedString::from(format!("{id}-hvol-overlay-tip")))
             .w_full()
-            .tooltip(move |_w, cx| cx.new(|_| MoonTooltipView::new(tip.clone())).into())
+            .tooltip(crate::panels::common::text_tooltip(tip))
             .child(
                 MoonCheckbox::new(SharedString::from(format!("{id}-hvol-overlay")))
                     .label(t!("chart.volumes.hvol_overlay").to_string())
