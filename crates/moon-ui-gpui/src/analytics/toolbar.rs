@@ -121,9 +121,8 @@ mod tests;
 /// Returns:
 ///     The day count, or `None` for an empty or non-whole-day range.
 pub(super) fn whole_days(range: (i64, i64)) -> Option<usize> {
-    let secs = range.1 - range.0;
-    let days = (secs + 43_200).div_euclid(86_400);
-    (days > 0 && (secs - days * 86_400).abs() <= 3_600).then_some(days as usize)
+    let days = super::summary::states::period_days(range)?;
+    ((range.1 - range.0 - days * 86_400).abs() <= 3_600).then_some(days as usize)
 }
 
 /// Label of the Summary's compare toggle: "compare with the previous N days", or the generic
@@ -1411,7 +1410,7 @@ impl AnalyticsView {
             + design::ui_value(cx, design::CHROME_GAP) * 2.0;
         // Summary only: the previous-period comparison toggle after the counter. It joins the row
         // when the row still fits with the presets collapsed; otherwise it takes its own line (J3).
-        let compare = (self.tab == Tab::Summary).then(|| {
+        let compare = (self.tab == Tab::Summary && self.data_range.0 >= 0).then(|| {
             let label = compare_label(self.data_range);
             let w = design::ui_caption_text_width(cx, &label, 400.0)
                 + design::ui_value(cx, COMPARE_TOGGLE_TRACK_W)

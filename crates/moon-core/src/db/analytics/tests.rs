@@ -1304,6 +1304,10 @@ fn summary_omits_previous_stats_when_quote_changes() {
         summary.prev.is_none(),
         "USDT previous must not compare with USDC"
     );
+    let mut all = q(-1, day + 86400);
+    all.metric = ProfitMetric::Percent;
+    let summary = summary_on(&conn, &all, false, false).unwrap();
+    assert!(summary.data().unwrap().prev.is_none());
 
     drop(conn);
     remove_db(&path);
