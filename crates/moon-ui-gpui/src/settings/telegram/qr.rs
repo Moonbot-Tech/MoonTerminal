@@ -10,22 +10,9 @@ use gpui::*;
 
 use crate::design;
 
-/// A finished QR module grid: `width` modules per side, `dark[y * width + x]` per module.
-pub(super) struct QrMatrix {
-    pub width: usize,
-    pub dark: Vec<bool>,
-}
-
-/// Encode a `tg://login?token=...` link. `None` when the crate refuses the input.
-pub(super) fn encode(link: &str) -> Option<QrMatrix> {
-    let code = qrcode::QrCode::new(link.as_bytes()).ok()?;
-    let width = code.width();
-    let dark = code
-        .to_colors()
-        .into_iter()
-        .map(|c| c == qrcode::Color::Dark)
-        .collect();
-    Some(QrMatrix { width, dark })
+/// Encode a login link without retaining its text.
+pub(super) fn encode(link: &str) -> Option<qrcode::QrCode> {
+    qrcode::QrCode::new(link.as_bytes()).ok()
 }
 
 /// Edge of one module the element asks the layout for, in unscaled logical pixels.
@@ -90,12 +77,12 @@ fn fit_grid(extent: f32, scale_factor: f32, modules: usize) -> Option<GridFit> {
 /// Returns:
 ///     A square canvas: quiet zone of at least 4 modules on every side, white background, black
 ///     modules.
-pub(super) fn qr_element(matrix: &QrMatrix, cx: &App) -> AnyElement {
-    let modules = matrix.width + 2 * QUIET_MODULES;
+pub(super) fn qr_element(matrix: qrcode::QrCode, cx: &App) -> AnyElement {
+    let width = matrix.width();
+    let colors = matrix.into_colors();
+    let modules = width + 2 * QUIET_MODULES;
     let module = design::ui_px(cx, MODULE_PX).max(px(MODULE_PX));
     let side = px(f32::from(module) * modules as f32);
-    let width = matrix.width;
-    let dark = matrix.dark.clone();
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
@@ -112,9 +99,9 @@ pub(super) fn qr_element(matrix: &QrMatrix, cx: &App) -> AnyElement {
             // neighbours share their edge exactly: no seam to cover and no module wider than the
             // next.
             let edge = |index: usize| px((fit.inset + index as f32 * fit.module) / scale);
-            for y in 0..width {
-                for x in 0..width {
-                    if !dark.get(y * width + x).copied().unwrap_or(false) {
+            for (y, row) in colors.chunks_exact(width).enumerate() {
+                for (x, &color) in row.iter().enumerate() {
+                    if color != qrcode::Color::Dark {
                         continue;
                     }
                     let (col, row) = (x + QUIET_MODULES, y + QUIET_MODULES);
