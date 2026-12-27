@@ -875,6 +875,8 @@ fn serve_cluster(
     );
     let (reply, rx) = mpsc::channel();
     let started = Instant::now();
+    // Time passed in the queue or on the wire is not an unfinished page.
+    let settled = worker::settled_window(window, moon_core::util::now_unix_ms_i64());
     worker::request(TradeReplayRequest {
         address: first.replay_address.clone(),
         market: first.address.market.clone(),
@@ -931,7 +933,7 @@ fn serve_cluster(
     let cluster = rows.len();
     let market = first.address.market.clone();
     let (from_ms, to_ms) = (window.from_ms, window.to_ms);
-    let walk_short = !walk_covered.covers(&window.focus_spans());
+    let walk_short = settled.is_some_and(|window| !walk_covered.covers(&window.focus_spans()));
     let covered_ms = walk_covered.width_ms();
     // Every row on its own off the tiles: the walk's one answer says how the venue behaved,
     // the coverage says which rows it reached.

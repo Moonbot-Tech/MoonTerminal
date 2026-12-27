@@ -3,6 +3,19 @@
 use super::super::archive::{self, ArchiveError};
 use super::*;
 
+/// Clip only the fetch window. An exhaustive empty page blocks later captures over
+/// the same span, so the unset tail must stay outside both the plan and the tiles.
+pub fn settled_window(mut window: ReplayWindow, now_ms: i64) -> Option<ReplayWindow> {
+    // The trade itself is already known. Give only its continuation time to settle.
+    let mut through = now_ms.saturating_sub(CAPTURE_SETTLE_SLACK.as_millis() as i64);
+    if window.close_ms <= now_ms {
+        through = through.max(window.close_ms);
+    }
+    window.to_ms = window.to_ms.min(through);
+    // Clock skew can leave us with pre-entry context alone.
+    (window.to_ms >= window.open_ms).then_some(window)
+}
+
 /// Run one queued tick stage to completion.
 ///
 /// The tile store answers first: the stage's plan is reduced to what no earlier window already
@@ -89,13 +102,15 @@ pub(super) fn serve_ticks_with(
             return Ok((series, false));
         }
     }
+    let now_ms = crate::util::time::now_unix_ms_i64();
+    let window = settled_window(request.window, now_ms).ok_or(Some(TickStatus::Failed))?;
     let key: TileKey = (request.address.exchange_key.clone(), request.market.clone());
     let chart_archive =
         request.intent == ReplayIntent::Chart && stage.route.is_none() && stage.archive.is_some();
     let focus = if chart_archive {
-        archive_chart_focus(request.window)
+        archive_chart_focus(window)
     } else {
-        request.window.focus_spans()
+        window.focus_spans()
     };
     // A requester that reads the tiles gets the ring THROUGH them: what the ring holds inside
     // the focus is filed as `Core` tiles before the stage decides what is left to fetch, so a
@@ -171,7 +186,6 @@ pub(super) fn serve_ticks_with(
     // Re-derived rather than trusted from `tick_stage_for`'s own permissive pass: that check ran
     // BEFORE this stage was even queued, and a clock that could not be read then still cannot
     // prove the window is too old now, so the same `now_ms > 0` guard applies here.
-    let now_ms = crate::util::time::now_unix_ms_i64();
     let earliest_ms = match now_ms > 0 {
         true => stage
             .route
@@ -296,7 +310,7 @@ pub(super) fn serve_ticks_with(
     };
     let deadline = Instant::now() + JOB_DEADLINE;
     let trade_deadline = deadline + (TRADE_DEADLINE - JOB_DEADLINE);
-    let plan = tick_plan(request.window, route, earliest_ms, request.intent);
+    let plan = tick_plan(window, route, earliest_ms, request.intent);
     if plan.slices.is_empty() {
         // The FOCUS itself — the trade, not its optional context — lies entirely before
         // `earliest_ms`: nothing is left for the venue, and the tiles answer alone. With nothing

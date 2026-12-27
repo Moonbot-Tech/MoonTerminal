@@ -799,6 +799,77 @@ fn tile_stage(request: &TradeReplayRequest) -> TickStage {
     }
 }
 
+/// A short first reply cannot claim the minutes the close-time capture has yet to file.
+#[test]
+fn settled_walk_leaves_the_future_tail_open_for_capture() {
+    let (reply, _rx) = mpsc::channel();
+    let mut request = tile_request(reply);
+    request.window.margin_ms = 600_000;
+    let full = request.window.focus_spans();
+    let (from, to) = full.hull().unwrap();
+    let close = request.window.close_ms;
+    assert!(settled_window(request.window, from).is_none());
+    let scalp = ReplayWindow {
+        open_ms: close - 1_000,
+        ..request.window
+    };
+    assert!(settled_window(scalp, close - 1).is_none());
+    assert_eq!(
+        settled_window(scalp, close + 1_000).unwrap().focus().1,
+        close
+    );
+    assert_eq!(
+        settled_window(request.window, close - 1).unwrap().focus().1,
+        close - 5_001
+    );
+    let mut stage = tile_stage(&request);
+    let route = stage.route.take().unwrap();
+    let early = settled_window(request.window, close + 60_000).unwrap();
+    let through = close + 55_000;
+    for intent in [ReplayIntent::Chart, ReplayIntent::Model] {
+        let plan = tick_plan(early, route, None, intent);
+        assert_eq!(
+            Coverage::from_spans(plan.slices),
+            Coverage::one((from, through))
+        );
+    }
+    let tiles = Mutex::new(TickTileStore::default());
+    let key = (request.address.exchange_key.clone(), request.market.clone());
+    lock_tiles(&tiles).insert(
+        key.clone(),
+        from,
+        through,
+        vec![tick(close, 10.0)],
+        TileSource::Venue,
+    );
+    lock_tiles(&tiles).insert(
+        key,
+        close,
+        to,
+        vec![tick(close, 10.0), tick(to, 11.0)],
+        TileSource::Core,
+    );
+    for (after, count) in [(60_000, 1), (660_000, 2)] {
+        let _clock = crate::util::time::freeze_clock(Some(
+            std::time::UNIX_EPOCH + Duration::from_millis((close + after) as u64),
+        ));
+        let (series, _) = serve_ticks_with(
+            &rest::agent(),
+            &ReplayGate::new(),
+            &request,
+            &stage,
+            &tiles,
+            None,
+            |_, _, _, _| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(series.window, request.window);
+        assert_eq!(series.ticks.len(), count);
+        assert_eq!(series.covered.covers(&full), count == 2);
+        assert!(series.partial, "the wider candle context remains unchanged");
+    }
+}
+
 /// Daily archives must serve Bybit and old Binance futures without entering REST paging.
 #[test]
 fn archived_focus_serves_bybit_and_old_binance_without_rest() {
