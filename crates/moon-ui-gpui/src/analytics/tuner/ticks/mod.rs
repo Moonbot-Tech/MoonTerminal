@@ -90,6 +90,25 @@ impl AnalyticsView {
     ) -> AnyElement {
         let mode = super::StratMode::Ticks;
         self.refresh_station_tape(cx);
+        // The batch is the process's (`fetch::job`), not this window's: the caption reads its
+        // progress, and says what it is doing right now, not only how far it is — one walk can
+        // take minutes on a slow venue, and a batch asleep on a venue's backoff has nothing in
+        // flight at all. That pause names how long is left until the soonest host may be asked
+        // again, read here so the next repaint shows less of it. No timer: this window's render
+        // root schedules none (`theme_contract`).
+        let progress = fetch::job::progress();
+        let fetch_active = progress.active || fetch::station_active();
+        // A batch this window did not start — the startup autoload, or one left by a previous
+        // window — is listened to from the first paint that finds it running, so its answers
+        // land in the table. Idempotent: one listener per view while a batch runs.
+        if fetch_active {
+            self.attach_fetch_listener(cx);
+        }
+        // An open settings popover owns retained inputs and their subscriptions.
+        let model_settings = self.ticks_model_settings(p, window, cx);
+        if self.bottom_collapsed(mode) {
+            return self.folded_bottom(mode, t!("analytics.ticks.title").to_string(), p, cx);
+        }
         let scale = design::font_scale(cx);
         let scope = self.scope_label();
         // The order is settled before the data is viewed: both live in `ticks`, and the sort
@@ -188,20 +207,6 @@ impl AnalyticsView {
                 .into_any_element()
             }
         };
-        // The batch is the process's (`fetch::job`), not this window's: the caption reads its
-        // progress, and says what it is doing right now, not only how far it is — one walk can
-        // take minutes on a slow venue, and a batch asleep on a venue's backoff has nothing in
-        // flight at all. That pause names how long is left until the soonest host may be asked
-        // again, read here so the next repaint shows less of it. No timer: this window's render
-        // root schedules none (`theme_contract`).
-        let progress = fetch::job::progress();
-        let fetch_active = progress.active || fetch::station_active();
-        // A batch this window did not start — the startup autoload, or one left by a previous
-        // window — is listened to from the first paint that finds it running, so its answers
-        // land in the table. Idempotent: one listener per view while a batch runs.
-        if fetch_active {
-            self.attach_fetch_listener(cx);
-        }
         // What the batch is doing goes into the caption, and only that: the sample's coverage
         // sits in the status line under the table, so the head says nothing when nothing runs.
         let caption = fetch_caption(
@@ -254,12 +259,7 @@ impl AnalyticsView {
                         }
                     }),
             );
-        let model_settings = self.ticks_model_settings(p, window, cx);
         let report = self.ticks_report_button(cx);
-        // Folding is a display choice: keep refresh/listener attachment on its existing path.
-        if self.bottom_collapsed(mode) {
-            return self.folded_bottom(mode, t!("analytics.ticks.title").to_string(), p, cx);
-        }
         v_flex()
             .w_full()
             .flex_1()
