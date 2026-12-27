@@ -279,7 +279,7 @@ impl Server {
         let value = tokio::time::timeout(SITE_DEADLINE, work)
             .await
             .map_err(|_| anyhow::anyhow!("site lookup timed out; retry later"))???;
-        who.check(&self.0, Scope::Read, &[])?;
+        who.still(&self.0, Scope::Read, &[])?;
         Ok(value)
     }
 
@@ -401,7 +401,7 @@ impl Server {
             super::OwnerReply::ScopedRead { core, result } => (vec![core], result.await?),
         };
         // Revocation while the owner was reading also suppresses the delayed response.
-        if let Err(error) = who.check(&self.0, Scope::Read, &cores) {
+        if let Err(error) = who.still(&self.0, Scope::Read, &cores) {
             if apply {
                 return Err(ApplyOutcomeUnknown.into());
             }
@@ -539,7 +539,7 @@ impl Server {
             read()
         })
         .await?;
-        who.check(&self.0, Scope::Read, &cores)?;
+        who.still(&self.0, Scope::Read, &cores)?;
         let mut value = read_result?;
         if let Ok(knowledge) = self.0.knowledge.read() {
             value["knowledge"] = knowledge.metadata();
@@ -638,7 +638,7 @@ impl Server {
             ))
         })
         .await??;
-        who.check(&self.0, Scope::Read, &[core])?;
+        who.still(&self.0, Scope::Read, &[core])?;
         value["core"] = json!(core.to_string());
         value["interval"] = json!(interval);
         value["columns"] = json!(candles::COLUMNS);

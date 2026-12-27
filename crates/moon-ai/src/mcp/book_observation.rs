@@ -66,7 +66,7 @@ impl Books {
         self.0.retain(|_, entry| {
             if entry
                 .caller
-                .check(shared, Scope::Read, &[entry.core])
+                .still(shared, Scope::Read, &[entry.core])
                 .is_err()
             {
                 entry.end("revoked", false);

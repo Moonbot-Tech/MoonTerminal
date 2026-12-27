@@ -143,11 +143,15 @@ impl Caller {
 
     /// Whether work this caller began may go on: as [`Self::check`], but for the life of its access
     /// token, which ends long before the client's grant does.
-    fn still(&self, shared: &Shared, scope: Scope, cores: &[u64]) -> bool {
+    fn still(&self, shared: &Shared, scope: Scope, cores: &[u64]) -> Result<()> {
         match self {
-            Self::Mcp(who) => (shared.auth.lock())
-                .is_ok_and(|auth| auth.granted(&who.grant_id, scope, cores).is_ok()),
-            Self::Local(binding) => binding.access(scope, cores).is_ok(),
+            Self::Mcp(who) => shared
+                .auth
+                .lock()
+                .map_err(|_| anyhow::anyhow!("authorization unavailable"))?
+                .granted(&who.grant_id, scope, cores)
+                .map(drop),
+            Self::Local(binding) => binding.access(scope, cores).map(drop),
         }
     }
 
