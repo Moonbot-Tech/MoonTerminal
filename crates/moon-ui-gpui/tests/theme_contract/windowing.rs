@@ -353,7 +353,7 @@ fn decorative_animation_goes_through_the_pulse_timer() {
         assert!(
             frame.contains("if arrival_present_due(at, self.last_arrival_present_at, now)")
                 && frame.contains("self.last_arrival_present_at = Some(now)")
-                && frame.contains("self.sync_readout_params()")
+                && code("chartdx/text/prepare.rs").contains("self.sync_readout_params()")
                 && frame.contains(
                     "if !self.arrival_hold && now.saturating_duration_since(at) >= ARRIVAL_HIGHLIGHT"
                 )

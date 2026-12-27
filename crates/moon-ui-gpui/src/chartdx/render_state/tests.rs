@@ -96,30 +96,14 @@ fn frame_info() -> GpuFrameInfo {
     }
 }
 
-/// The GPU cursor plate must reserve the satoshi text's width before shaping has measured it.
+/// Reuse the same headless text callback as a normal-priced chart.
 #[test]
 fn microprice_cursor_plate_fits_the_satoshi_label() {
-    let engine = ChartEngine::new(0.0, ChartTheme::default());
-    let mut state = engine.state.borrow_mut();
-    let mut pane = PaneRender::new();
-    pane.active = true;
-    pane.pane_bounds = [0.0, 0.0, 320.0, 200.0];
-    pane.view.bounds = [50.0, 0.0, 200.0, 200.0];
-    pane.view.price_to_px = 1e20;
-    pane.view.view_price0 = 0.0000001234;
-    pane.price_axis_pos = crate::persistence::chart_persist::PriceAxisPos::Right;
-    pane.price_tick.record(0, Some(1e-10), || None);
-    state.panes.push(pane);
-    // Outside the time plot, inside the price plot: only the price plate is drawn.
-    state.cursor = Some(crate::chartdx::hits::CursorState {
-        pane: 0,
-        local: [10.0, 100.0],
-    });
-    state.sync_readout_params();
-    let rects = &state.panes[0].readout_rects;
-    assert_eq!(rects.len(), 1);
-    // Nine monospace characters in "12.34 sat", plus the existing five-pixel padding per side.
-    assert_eq!(rects[0].dst[2], 9.0 * 8.5 + 10.0);
+    readout::check_price_plate(
+        0.0000001234,
+        1e20,
+        crate::persistence::chart_persist::PriceAxisPos::Left,
+    );
 }
 
 /// Restoring expiry clearing or unbounded pacing loses the stroke or keeps a quiet chart busy.
@@ -137,6 +121,7 @@ fn arrival_frame_retains_color_settles_and_clears() {
         state.frame(frame_info()),
         GpuFrameDecision::RequestPresent
     ));
+    state.sync_readout_params();
     let rect = &state.panes[0].readout_rects[0];
     assert_eq!(rect.border, [0.2, 0.4, 0.8, 0.3]);
     assert_eq!(rect.dst, [0.0, 0.0, 320.0, 200.0]);
@@ -146,6 +131,7 @@ fn arrival_frame_retains_color_settles_and_clears() {
 
     // Recolouring the same settled arrival must rebuild the stroke without restarting the pulse.
     assert!(state.set_arrival_pulse(Some(at), [0.8, 0.2, 0.4, 1.0], true));
+    state.sync_readout_params();
     assert_eq!(state.panes[0].readout_rects[0].border, [0.8, 0.2, 0.4, 0.6]);
     assert!(matches!(
         state.frame(frame_info()),
@@ -154,6 +140,7 @@ fn arrival_frame_retains_color_settles_and_clears() {
     assert!(matches!(state.frame(frame_info()), GpuFrameDecision::Skip));
 
     assert!(state.set_arrival_pulse(None, [0.8, 0.2, 0.4, 1.0], true));
+    state.sync_readout_params();
     assert!(state.panes[0].readout_rects.is_empty());
     assert!(matches!(
         state.frame(frame_info()),
@@ -247,6 +234,7 @@ fn arrival_without_hold_clears_at_the_deadline_and_hold_restyles_in_place() {
         state.frame(frame_info()),
         GpuFrameDecision::RequestPresent
     ));
+    state.sync_readout_params();
     assert_eq!(state.panes[0].readout_rects.len(), 1);
     assert_eq!(state.arrival_pulse, Some(at));
 
@@ -259,6 +247,7 @@ fn arrival_without_hold_clears_at_the_deadline_and_hold_restyles_in_place() {
         state.frame(frame_info()),
         GpuFrameDecision::RequestPresent
     ));
+    state.sync_readout_params();
     assert!(state.panes[0].readout_rects.is_empty());
     assert_eq!(state.arrival_pulse, None);
     assert_eq!(state.last_arrival_present_at, None);
@@ -270,6 +259,7 @@ fn arrival_without_hold_clears_at_the_deadline_and_hold_restyles_in_place() {
         state.frame(frame_info()),
         GpuFrameDecision::RequestPresent
     ));
+    state.sync_readout_params();
     assert_eq!(state.panes[0].readout_rects[0].border, [0.2, 0.4, 0.8, 0.6]);
     assert!(matches!(state.frame(frame_info()), GpuFrameDecision::Skip));
 
@@ -277,6 +267,7 @@ fn arrival_without_hold_clears_at_the_deadline_and_hold_restyles_in_place() {
     // and the frame paints the cleared state once.
     assert!(state.set_arrival_pulse(Some(old), [0.2, 0.4, 0.8, 1.0], false));
     assert_eq!(state.arrival_pulse, None);
+    state.sync_readout_params();
     assert!(state.panes[0].readout_rects.is_empty());
     assert!(matches!(
         state.frame(frame_info()),

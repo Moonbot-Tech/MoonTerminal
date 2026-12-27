@@ -205,14 +205,6 @@ pub(in crate::chartdx) struct PaneRender {
     pub(in crate::chartdx) grid_params: GridParams,
     pub(in crate::chartdx) cursor_params: CursorParams,
     pub(in crate::chartdx) readout_rects: Vec<ReadoutRect>,
-    pub(in crate::chartdx) readout_time_width: f32,
-    pub(in crate::chartdx) readout_time_line_h: f32,
-    /// Whether the crosshair time readout carries milliseconds: the time axis is on a
-    /// sub-second step. Set by the text pass, read by the backdrop pass, so both format the
-    /// readout the same way.
-    pub(in crate::chartdx) readout_time_millis: bool,
-    pub(in crate::chartdx) readout_price_width: f32,
-    pub(in crate::chartdx) readout_price_line_h: f32,
     pub(in crate::chartdx) history_cursor: ChartHistoryCursor,
     pub(in crate::chartdx) history_buffers: ChartHistoryBuffers,
     /// Filtered replay ticks retained while the camera stays over the same source slice.
@@ -527,8 +519,6 @@ pub(in crate::chartdx) struct PaneRender {
     /// Placed order and cursor labels for this frame. `prepare_text` lays them out with overlap
     /// avoidance, and `sync_readout_params` builds their backing plates.
     pub(in crate::chartdx) label_placed: Vec<PlacedLabel>,
-    /// The other of `prepare_text`'s two layout buffers, reused so a frame allocates none.
-    pub(in crate::chartdx) label_placed_spare: Vec<PlacedLabel>,
     /// CPU copy of visible order-book levels for quantity labels under the cursor and on sell lines.
     /// Filled during order-book upload in `prepare`; empty while the order book is disabled.
     pub(in crate::chartdx) orderbook_levels: Vec<moon_core::data::BookDepthPoint>,
@@ -767,11 +757,6 @@ impl PaneRender {
             grid_params: GridParams::default(),
             cursor_params: CursorParams::default(),
             readout_rects: Vec::new(),
-            readout_time_width: 0.0,
-            readout_time_line_h: 0.0,
-            readout_time_millis: false,
-            readout_price_width: 0.0,
-            readout_price_line_h: 0.0,
             history_cursor: ChartHistoryCursor::default(),
             history_buffers: ChartHistoryBuffers::default(),
             replay_ticks: Default::default(),
@@ -887,7 +872,6 @@ impl PaneRender {
             orderbook_labels: Vec::new(),
             prospective_usd: None,
             label_placed: Vec::new(),
-            label_placed_spare: Vec::new(),
             orderbook_levels: Vec::new(),
             book_best: None,
             price_tick: moon_chart::ladder::LadderTick::default(),

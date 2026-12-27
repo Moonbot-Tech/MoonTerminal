@@ -327,8 +327,7 @@ const AXIS_READOUT_INSET: f32 = 3.0;
 /// The right-edge X of a plate printed on the price axis — the crosshair's price and the
 /// current-price level's caption — in logical pixels.
 ///
-/// One answer for every plate on the axis, and for the backdrop drawn under the crosshair's (in
-/// `render_state.rs`), so a plate and its text cannot land at two different places. On the right
+/// One answer for the plate and its measured text. On the right
 /// axis the plate hugs the pane's right edge; on the left one it hugs the plot, pushed right only
 /// as far as a text wider than the gutter needs to stay inside the pane.
 ///
