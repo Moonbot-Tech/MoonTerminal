@@ -297,10 +297,6 @@ impl AnalyticsView {
                     && this.keep_on_catch_up(after_report, data_outcome, report_req);
                 if !preserve_snapshot {
                     this.data.apply(data);
-                    if let Some(d) = this.data.data() {
-                        let present = d.core_days.iter().map(|c| c.uid).collect();
-                        this.summary_ui.retain_picks(&present);
-                    }
                 }
                 this.data_dirty = refresh::report_result_is_stale(
                     report_req,
