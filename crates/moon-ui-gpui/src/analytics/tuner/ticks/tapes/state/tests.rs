@@ -324,22 +324,21 @@ fn the_result_without_the_best_coin_loses_the_whole_of_it() {
         }
     };
     let tasks = [task("ACE", 0), task("ACE", 100_000), task("BTC", 0)];
-    let column = column_of(&tasks, &[made(5.0), made(4.0), made(-1.0)]);
+    let summarize =
+        |answers: &[Answer]| column_of(tasks.iter().zip(answers.iter().map(Arc::as_ref)));
+    let column = summarize(&[made(5.0), made(4.0), made(-1.0)]);
     // What the strip over time is drawn from.
     assert_eq!(*column.closes, [(2, 5.0), (2, 4.0), (2, -1.0)]);
     let mut left = (*made(9.0)).clone().unwrap();
     left.trades[0].exit.kind = ExitKind::OpenAtWindowEnd;
-    let with_open = column_of(&tasks, &[made(5.0), Arc::new(Ok(left)), made(-1.0)]);
+    let with_open = summarize(&[made(5.0), Arc::new(Ok(left)), made(-1.0)]);
     let sum: f64 = with_open.closes.iter().map(|&(_, made)| made).sum();
     assert_eq!((sum, with_open.open), (with_open.stats.profit, 1));
     assert_eq!(
         (column.stats.profit, column.without_best),
         (8.0, Some(-1.0))
     );
-    assert_eq!(
-        column_of(&tasks[..2], &[made(5.0), made(4.0)]).without_best,
-        None
-    );
+    assert_eq!(summarize(&[made(5.0), made(4.0)]).without_best, None);
 }
 
 /// A full store lets some old tape go with every new one. One that is not on the page's list is

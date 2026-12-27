@@ -622,44 +622,43 @@ impl TapesState {
 }
 
 /// The figures of one column over the runs that are done.
-pub(super) fn column_of(tasks: &[TapeTask], answers: &[Answer]) -> Column {
-    use moon_backtest::tuner::tapes::TapeColumn;
-    let owned = answers.iter().map(|answer| (**answer).clone()).collect();
-    let column = TapeColumn::of(tasks, owned);
-    let value = |percent: bool, trade: &moon_backtest::tuner::tapes::TapeTrade| {
-        if percent { trade.percent } else { trade.money }
-    };
-    let closes: Closes = (tasks.iter().zip(&column.answers))
-        .filter_map(|(task, answer)| Some((task.percent, answer.as_ref().ok()?)))
-        .flat_map(|(percent, answer)| answer.trades.iter().map(move |trade| (percent, trade)))
-        .filter(|(_, trade)| !trade.is_open())
-        .map(|(percent, trade)| (trade.exit.t_ms, value(percent, trade)))
-        .collect();
-    let worst = closes.iter().map(|&(_, made)| made).min_by(f64::total_cmp);
-    // The coins, each with what it made: one of them may be the whole result.
+pub(super) fn column_of<'a>(
+    runs: impl Iterator<Item = (&'a TapeTask, &'a Result<TapeAnswer, Refused>)> + Clone,
+) -> Column {
+    let closed = moon_backtest::tuner::tapes::TapeColumn::score(runs.clone(), false);
+    let mut closes = Vec::new();
     let mut coins: HashMap<(&str, &str), f64> = HashMap::new();
-    for (task, answer) in tasks.iter().zip(&column.answers) {
-        let trades = answer.iter().flat_map(|answer| &answer.trades);
-        for trade in trades.filter(|trade| !trade.is_open()) {
+    let mut why = None;
+    for (task, answer) in runs {
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(error) => {
+                why.get_or_insert_with(|| error.clone());
+                continue;
+            }
+        };
+        for trade in answer.trades.iter().filter(|trade| !trade.is_open()) {
+            let value = if task.percent {
+                trade.percent
+            } else {
+                trade.money
+            };
+            closes.push((trade.exit.t_ms, value));
             let coin = (&*task.key.exchange_key, &*task.key.market);
-            *coins.entry(coin).or_default() += value(task.percent, trade);
+            *coins.entry(coin).or_default() += value;
         }
     }
     let best = coins.values().copied().max_by(f64::total_cmp);
-    let closed = &column.closed;
     Column {
-        stats: moon_core::db::tuner::ticks::stats_of(closed.tally.clone(), closed.spent),
-        closes,
-        worst,
         without_best: best
             .filter(|_| coins.len() > 1)
             .map(|best| closed.tally.profit - best),
+        stats: moon_core::db::tuner::ticks::stats_of(closed.tally, closed.spent),
+        worst: closes.iter().map(|&(_, made)| made).min_by(f64::total_cmp),
+        closes: closes.into(),
         open: closed.open,
         open_profit: closed.open_profit,
-        why: column
-            .answers
-            .iter()
-            .find_map(|answer| answer.as_ref().err().cloned()),
+        why,
     }
 }
 

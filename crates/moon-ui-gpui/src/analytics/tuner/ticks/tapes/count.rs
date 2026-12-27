@@ -219,7 +219,7 @@ impl Job {
             for piece in members.rchunks(PIECE) {
                 let tasks: Vec<TapeTask> =
                     piece.iter().map(|&at| placed[at].task.clone()).collect();
-                let Some(columns) = backtest.columns(&tasks, &wanted, &cancelled) else {
+                let Some(columns) = backtest.answer_columns(&tasks, &wanted, &cancelled) else {
                     break 'run;
                 };
                 let kinds = tasks
@@ -228,7 +228,7 @@ impl Job {
                 expected += reference(library, kinds);
                 let mut fresh = Vec::new();
                 for (&side, column) in lacking.iter().zip(columns) {
-                    for (&at, answer) in piece.iter().zip(column.answers) {
+                    for (&at, answer) in piece.iter().zip(column) {
                         let Placed { task, play, tape } = &placed[at];
                         let answer = Arc::new(answer);
                         answers[at][side] = Some(Arc::clone(&answer));
@@ -301,35 +301,34 @@ fn seen(placed: &[Placed], answers: &[[Option<Answer>; 2]], sides: usize) -> See
 
 /// The figures over the runs answered in every column: both columns are of the same tapes.
 fn figures(placed: &[Placed], answers: &[[Option<Answer>; 2]], sides: usize) -> Figures {
-    let done: Vec<usize> = (0..placed.len())
-        .filter(|&at| is_whole(&answers[at], sides))
+    let done: Vec<_> = placed
+        .iter()
+        .zip(answers)
+        .filter(|(_, pair)| is_whole(pair, sides))
         .collect();
-    let tasks: Vec<TapeTask> = done.iter().map(|&at| placed[at].task.clone()).collect();
-    let column = |side: usize| {
-        let of_side: Vec<Answer> = done
-            .iter()
-            .filter_map(|&at| answers[at][side].clone())
-            .collect();
-        (column_of(&tasks, &of_side), of_side)
+    let runs = |side: usize| {
+        done.iter().map(move |(at, pair)| {
+            (
+                &at.task,
+                pair[side].as_deref().expect("answered in every column"),
+            )
+        })
     };
-    let (now, of_now) = column(0);
     // What is to be known of every tape alike is told once.
     let mut told: HashMap<&Remark, usize> = HashMap::new();
-    let ran = || {
-        of_now
-            .iter()
-            .filter_map(|answer| answer.as_ref().as_ref().ok())
-    };
-    for remark in ran().flat_map(|answer| &answer.remarks) {
-        *told.entry(remark).or_default() += 1;
+    let mut ran = 0;
+    for answer in runs(0).filter_map(|(_, answer)| answer.as_ref().ok()) {
+        ran += usize::from(!answer.unlisted);
+        for remark in &answer.remarks {
+            *told.entry(remark).or_default() += 1;
+        }
     }
-    let ran = ran().filter(|answer| !answer.unlisted).count();
     let remarks = (told.into_iter()).filter(|&(_, tapes)| ran > 1 && tapes == ran);
     Figures {
         seen: seen(placed, answers, sides),
         remarks: remarks.map(|(remark, _)| remark.clone()).collect(),
-        v1: (sides == 2).then(|| column(1).0),
-        now,
+        now: column_of(runs(0)),
+        v1: (sides == 2).then(|| column_of(runs(1))),
     }
 }
 
