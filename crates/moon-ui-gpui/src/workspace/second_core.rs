@@ -92,7 +92,7 @@ impl Backend {
         let groups = groups_reaching_second_core(
             &settled(before),
             &settled(&self.config.servers),
-            |group| self.config.group_ref(group).is_none_or(|g| g.active),
+            |group| self.config.group_active(group),
         );
         if groups.is_empty() {
             return;

@@ -359,7 +359,7 @@ impl ConnectWizardView {
         if let Some((uid, _)) = known {
             let config = &self.backend.read(cx).config;
             if let Some(row) = config.servers.iter().find(|row| row.uid == uid)
-                && (!row.active || !config.group(&row.group).active)
+                && (!row.active || !config.group_active(&row.group))
             {
                 self.error = Some(
                     t!(

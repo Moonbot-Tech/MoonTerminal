@@ -1224,6 +1224,11 @@ impl AppConfig {
         self.groups.iter().find(|g| g.name == name)
     }
 
+    /// Unstored groups start active, just like a newly created group row.
+    pub fn group_active(&self, name: &str) -> bool {
+        self.group_ref(name).is_none_or(|g| g.active)
+    }
+
     /// Group properties by name, returning existing values or defaults.
     pub fn group(&self, name: &str) -> GroupConfig {
         self.group_ref(name)

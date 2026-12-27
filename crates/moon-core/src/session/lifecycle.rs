@@ -362,7 +362,7 @@ impl SessionManager {
         let active: Vec<_> = config
             .servers
             .iter()
-            .filter(|s| s.active && config.group(&s.group).active)
+            .filter(|s| s.active && config.group_active(&s.group))
             .collect();
         for (index, s) in active.iter().enumerate() {
             feed::arm_startup_delay(index, active.len());
@@ -493,7 +493,7 @@ impl SessionManager {
         let desired: Vec<ServerConfig> = config
             .servers
             .iter()
-            .filter(|s| s.active && config.group(&s.group).active)
+            .filter(|s| s.active && config.group_active(&s.group))
             .map(|s| key_dial::dialed(s, &self.dial_confirmed))
             .collect();
         let desired_ids: HashSet<CoreId> = desired.iter().map(|s| s.id).collect();
@@ -1635,7 +1635,7 @@ impl SessionManager {
         else {
             return false;
         };
-        if !(server.active && config.group(&server.group).active) {
+        if !(server.active && config.group_active(&server.group)) {
             return false;
         }
         // Refresh ranks because reconnect may insert a missing session without reconciliation.

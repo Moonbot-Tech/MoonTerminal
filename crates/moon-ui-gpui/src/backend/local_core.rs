@@ -358,7 +358,7 @@ impl Backend {
     #[cfg(target_os = "linux")]
     fn local_cores_start(&mut self, cx: &mut Context<Self>) {
         let led = self.local_cores.led(&self.config.servers);
-        let on = |row: &&&ServerConfig| row.active && self.config.group(&row.group).active;
+        let on = |row: &&&ServerConfig| row.active && self.config.group_active(&row.group);
         let starts: Vec<u64> = led
             .iter()
             .filter_map(|(_, rows)| rows.iter().find(on).map(|row| row.uid))
