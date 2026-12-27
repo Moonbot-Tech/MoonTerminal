@@ -8,7 +8,7 @@
 //! including the leading block of still-running positions, which appears only when ALL THREE of
 //! the row-scope authorities admit it: the host is not forcing closed rows, the open-positions
 //! switch is on, and the period reaches the present (`report::row_scope_for`, where the host's
-//! `closed_only` wins outright over the other two). The file and the grid resolve that block from
+//! `scoped` wins outright over the other two). The file and the grid resolve that block from
 //! ONE filter, so
 //! the two cannot disagree about what the filter matched. Those rows carry an empty `closedate`,
 //! and a spreadsheet summing the profit column will therefore mix unrealized money into realized:

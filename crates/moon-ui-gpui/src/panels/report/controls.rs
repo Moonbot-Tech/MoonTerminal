@@ -285,7 +285,7 @@ impl Render for ReportScopeControl {
         // switch cannot affect its query. Render it disabled and UNCHECKED rather than enabled and
         // on: an interactive row whose value the query ignores is a control that lies. This mirrors
         // how the comment row below already degrades when the panel carries no comment column.
-        let lifecycle_forced_closed = panel.closed_only;
+        let lifecycle_forced_closed = panel.scoped;
         let show_open = panel.show_open && !lifecycle_forced_closed;
         let no_comment_column =
             !panel.cols.is_empty() && !panel.cols.iter().any(|column| column == "comment");
@@ -597,9 +597,9 @@ impl ReportPanel {
         ScopeChoices {
             side: self.side,
             kind: self.kind,
-            basis_key: super::period_basis_caption_key(self.closed_only, self.period_basis),
+            basis_key: super::period_basis_caption_key(self.scoped, self.period_basis),
             deleted_only: self.deleted_only,
-            open_rows_hidden: !self.show_open && !self.closed_only,
+            open_rows_hidden: !self.show_open && !self.scoped,
         }
     }
 
@@ -1075,7 +1075,7 @@ impl ReportPanel {
             self.period != Period::All || self.from_query.is_some() || self.to_query.is_some();
         let mut trigger = div().id("rep-period-tip");
         if bounded {
-            let basis = super::period_basis_for(self.closed_only, self.period_basis);
+            let basis = super::period_basis_for(self.scoped, self.period_basis);
             let tip = t!(super::period_basis_tooltip_key(basis));
             trigger = trigger.tooltip(crate::panels::common::text_tooltip(tip.to_string()));
         }
