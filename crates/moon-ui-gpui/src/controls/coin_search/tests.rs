@@ -14,6 +14,24 @@ use std::collections::HashSet;
 
 mod chain;
 
+#[test]
+fn ticker_layout_keeps_latin_input_and_maps_both_alphabets() {
+    assert_eq!(
+        super::search::CYRILLIC.chars().count(),
+        super::search::QWERTY.len()
+    );
+    assert!(matches!(
+        super::normalize_layout("SOL"),
+        std::borrow::Cow::Borrowed(_)
+    ));
+    for name in ["ЫЩД", "ІЩД"] {
+        assert_eq!(super::normalize_layout(name), "SOL");
+        assert_eq!(super::normalize_layout(&name.to_lowercase()), "sol");
+    }
+    assert_eq!(super::normalize_layout("і"), "s");
+    assert_eq!(super::normalize_layout("ЇЄ"), "]'");
+}
+
 /// Build one coin hit with a stable full instrument label for grouped-search assertions.
 fn coin_hit(core: u64, venue: u8, coin: &str) -> CoinHit {
     CoinHit {
