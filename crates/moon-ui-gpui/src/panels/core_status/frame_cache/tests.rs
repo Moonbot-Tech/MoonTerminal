@@ -136,6 +136,7 @@ fn a_second_render_with_unchanged_revisions_recomputes_nothing() {
             hidden: HashSet::new(),
             uniform: Vec::new(),
             measured_w_bits: 1100.0f32.to_bits(),
+            font: 1,
             locale: locale.clone(),
         };
         frame.columns.get_or_build(columns_key, || {

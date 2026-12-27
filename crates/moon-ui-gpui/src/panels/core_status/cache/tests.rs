@@ -197,6 +197,23 @@ fn server_column_sort_matches_reference_order() {
     }
 }
 
+/// Only measurements in the same language and font can keep a changing number stable.
+#[test]
+fn a_shorter_ping_keeps_its_space_until_the_font_or_language_changes() {
+    let mut cache = FlatViewCache::default();
+    let mut measure = |generation, language: &str, font, width| {
+        cache.cached_floors(generation, language, font, || {
+            HashMap::from([("ping".into(), width), ("core".into(), width)])
+        })
+    };
+    assert_eq!(measure(1, "en", 1, 50.)["ping"], 50.);
+    assert_eq!(measure(2, "en", 1, 60.)["ping"], 60.);
+    let shorter = measure(3, "en", 1, 50.);
+    assert_eq!((shorter["ping"], shorter["core"]), (60., 50.));
+    assert_eq!(measure(3, "en", 2, 40.)["ping"], 40.);
+    assert_eq!(measure(3, "es", 2, 35.)["ping"], 35.);
+}
+
 /// Dropping either key component would leave stale row order; rebuilding on hits wastes sorts.
 #[test]
 fn flat_view_builds_once_per_generation_and_sort() {

@@ -216,6 +216,11 @@ const CELL_FONT: f32 = 10.5;
 /// Weight of that default cell face.
 const CELL_WEIGHT: f32 = 400.0;
 
+/// The face and scale used to measure the changing figures.
+pub(super) fn cell_metrics(cx: &App) -> u64 {
+    design::text_metrics_key(cx, CELL_FONT, CELL_WEIGHT, true)
+}
+
 /// Width of the mini CPU bar drawn before the percent in the two CPU cells, design pixels.
 const CPU_BAR_W: f32 = 38.0;
 
@@ -245,7 +250,7 @@ fn badge_space(row: &CoreStatusRow, cx: &App) -> f32 {
 ///
 /// The core entry records a preferred width only. Its minimum stays at [`CORE_MIN`]
 /// so longer names cannot cause the dock to drop more columns. Server names are omitted.
-/// The result is cached by the caller on the row generation and the locale, because the
+/// The result is cached by row generation, locale and font, because the
 /// strings move with the language and with the snapshot, not with the frame.
 ///
 /// Args:
@@ -1077,7 +1082,7 @@ fn is_offline(row: &CoreStatusRow) -> bool {
 }
 
 /// Columns whose text is a number or a metric phrase that goes stale when the core drops.
-fn is_numeric_key(key: &str) -> bool {
+pub(super) fn is_numeric_key(key: &str) -> bool {
     matches!(
         key,
         "ping"
