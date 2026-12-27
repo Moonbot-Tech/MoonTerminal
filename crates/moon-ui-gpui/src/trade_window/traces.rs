@@ -111,14 +111,12 @@ impl TradeWindowView {
                 self.record.record_id
             );
             self.traces = TraceState::NotAskable;
-            cx.notify();
             return;
         };
         let core = self.core;
         self.backend.update(cx, |backend, cx| {
             backend.ensure_traces(core, vec![report_uid], 1, cx);
         });
-        self.sync_traces(true, cx);
     }
 
     /// Ask the core again for the subject, past whatever the archive holds.

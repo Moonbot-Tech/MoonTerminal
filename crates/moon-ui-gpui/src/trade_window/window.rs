@@ -556,15 +556,11 @@ fn new_view(
         this.backend.update(app, |b, bcx| {
             // Unregister exactly this window: another may have taken the same trade key after
             // this one was retired by the cap.
-            let mine = b
-                .trade_windows
-                .iter()
-                .any(|(_, h)| h.window_id() == window_id);
-            if !mine {
-                return;
-            }
+            let before = b.trade_windows.len();
             b.trade_windows.retain(|(_, h)| h.window_id() != window_id);
-            bcx.notify();
+            if b.trade_windows.len() != before {
+                bcx.notify();
+            }
         });
     })
     .detach();
@@ -573,13 +569,9 @@ fn new_view(
         this.spawn_strategy_lookup(buy_utc_ms, vcx);
         this.request_traces(vcx);
         this.request_neighbour_traces(vcx);
+        // Build once from the rows and any lines already available, before the first fetch.
+        this.sync_traces(true, vcx);
     }
-    // Build the store from the rows alone, now that the neighbours are asked for too: the exit
-    // lines the rows give and the fitted frame exist before any archive answers. A row with a
-    // `ReportUID` was built once already inside `request_traces`, before the neighbours; a row
-    // without one is built here for the first time, and again only when a shown neighbour's
-    // answer moves the signature.
-    this.sync_traces(true, vcx);
     this.fetch(vcx);
     this
 }
