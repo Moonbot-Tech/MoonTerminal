@@ -736,10 +736,10 @@ fn fit_verdict() -> moon_core::db::tuner::ticks::Verdict {
 #[test]
 fn each_strategy_is_held_to_its_own_memory_cap() {
     let cap = super::super::ticks::state::MAX_RETAINED_BYTES;
-    // Packed prints are 8 bytes; 5/8 of the cap each.
+    // Each tape uses 5/8 of the cap.
     let tape = PackedTape::Packed {
         base_ms: 0,
-        prints: vec![(0u32, 1.0f32); cap / 8 * 5 / 8].into(),
+        prints: vec![(0, 1.0, 1.0); cap / 12 * 5 / 8].into(),
     };
     assert!(tape.bytes() < cap);
     assert!(2 * tape.bytes() > cap);

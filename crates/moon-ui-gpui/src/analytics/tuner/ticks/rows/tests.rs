@@ -1089,7 +1089,7 @@ fn the_cap_keeps_only_the_fit_rows_tapes_and_counts_them_packed() {
         (budget.rows, budget.fit, budget.replayable, budget.dropped),
         (2, 1, 1, 0)
     );
-    assert_eq!((budget.prints, budget.bytes), (10, 80));
+    assert_eq!((budget.prints, budget.bytes), (10, 120));
 }
 
 /// A fit row the cap left tapeless is what a scope reload must read again; a row that holds

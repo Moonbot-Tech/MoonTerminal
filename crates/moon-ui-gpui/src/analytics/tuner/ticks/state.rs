@@ -36,11 +36,9 @@ pub(in crate::analytics::tuner) const DEFAULT_GATE_PCT: u32 = 80;
 /// out-of-sample check. The By-filter axis keeps its own default (`filter::state::DEFAULT_TRAIN`).
 pub(in crate::analytics::tuner) const TICKS_DEFAULT_TRAIN: usize = 70;
 
-/// Bytes of tape kept in memory across every fit row, for the variants and the search — what
-/// four million prints took before they were packed ([`PackedTape`]), which now holds three times
-/// as many. Past it a row is still "covered" — the model ran on it — but its tape is let go and
-/// the row sits out of the variant columns; the caption says how many.
-pub(in crate::analytics::tuner) const MAX_RETAINED_BYTES: usize = 4_000_000 * 24;
+/// Retain the same twelve million packed prints. Unpackable tapes count at their actual size.
+pub(in crate::analytics::tuner) const MAX_RETAINED_BYTES: usize =
+    12_000_000 * std::mem::size_of::<super::tape::PackedPrint>();
 
 pub(in crate::analytics::tuner) use moon_core::db::tuner::ticks::{DealId, DealKey};
 

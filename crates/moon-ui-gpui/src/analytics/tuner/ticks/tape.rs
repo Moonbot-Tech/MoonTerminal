@@ -1,11 +1,8 @@
 //! A deal's prints as the table keeps them between replays.
 //!
 //! The table holds every fit row's tape so the variant columns and the search can replay it on
-//! demand, and a [`Tick`] is 24 bytes: an `f64` time, the price, the quantity and the side. The
-//! model reads the time, the price and the side, never the quantity — so between replays a
-//! print is kept as 8: its offset from the tape's first print in milliseconds and its price,
-//! the side in the price's sign bit. Measured on this machine's reports (2026-09-23, 265
-//! MoonShot deals): 48.9 MiB of held prints as `Tick`s, 16.3 MiB packed.
+//! demand. The fast stop and volume formulas both need the original quantities. Keep them
+//! beside millisecond offsets and signed prices in 12 bytes per print instead of 24.
 //!
 //! A tape that cannot be packed without loss — a fractional millisecond, a span past what a
 //! `u32` of milliseconds reaches (49 days), a price the sign bit cannot carry — is kept as it
@@ -19,13 +16,15 @@ use moon_core::db::tuner::ticks::Deal;
 use moon_core::db::tuner::ticks::search::PreparedDeal;
 use moon_core::feed::types::{Side, Tick};
 
+/// Millisecond offset, signed price (negative for a sale), quantity.
+pub(in crate::analytics::tuner) type PackedPrint = (u32, f32, f32);
+
 /// One deal's prints, packed where that loses nothing.
 #[derive(Clone, Debug)]
 pub(in crate::analytics::tuner) enum PackedTape {
-    /// Offsets in ms from `base_ms` and prices, a sell stored as the negated price.
     Packed {
         base_ms: i64,
-        prints: Arc<[(u32, f32)]>,
+        prints: Arc<[PackedPrint]>,
     },
     /// The prints as they came, for a tape [`PackedTape::pack`] could not take.
     Plain(Arc<[Tick]>),
@@ -59,18 +58,15 @@ impl PackedTape {
         }
     }
 
-    /// The prints as the model replays them. A packed tape's quantities come back as zero: the
-    /// model never reads one, and a caller that ever needs them must hold the tape [`Plain`].
-    ///
-    /// [`Plain`]: PackedTape::Plain
+    /// Restore the original prints for the replay.
     pub(in crate::analytics::tuner) fn unpack(&self) -> Arc<[Tick]> {
         match self {
             Self::Packed { base_ms, prints } => prints
                 .iter()
-                .map(|&(offset, signed)| Tick {
+                .map(|&(offset, signed, qty)| Tick {
                     time_ms: (base_ms + i64::from(offset)) as f64,
                     price: signed.abs(),
-                    qty: 0.0,
+                    qty,
                     side: if signed.is_sign_negative() {
                         Side::Sell
                     } else {
@@ -115,7 +111,7 @@ pub(in crate::analytics::tuner) fn prepare_sample(pending: Vec<PendingDeal>) -> 
 }
 
 /// `ticks` packed, or `None` when a print would not come back as it went in.
-fn packed(ticks: &[Tick]) -> Option<(i64, Vec<(u32, f32)>)> {
+fn packed(ticks: &[Tick]) -> Option<(i64, Vec<PackedPrint>)> {
     let base = ticks.first()?.time_ms;
     if base.fract() != 0.0 || !base.is_finite() {
         return None;
@@ -134,7 +130,7 @@ fn packed(ticks: &[Tick]) -> Option<(i64, Vec<(u32, f32)>)> {
                         Side::Buy => t.price,
                         Side::Sell => -t.price,
                     };
-                    (offset as u32, signed)
+                    (offset as u32, signed, t.qty)
                 })
         })
         .collect::<Option<Vec<_>>>()
