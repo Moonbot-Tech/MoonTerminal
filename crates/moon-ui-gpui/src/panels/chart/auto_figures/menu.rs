@@ -28,9 +28,8 @@ use moon_core::config::ChartTabKind;
 use moon_core::util::now_unix_ms_i64;
 
 use super::super::ChartPanel;
-use super::card::{CARD_EDGE_INSET, CARD_GAP, CARD_W, CardLine, line_card};
+use super::card::{CARD_W, CardLine, line_card};
 use crate::chartdx::auto_figures_sync::LineKey;
-use crate::design;
 
 /// The auto line under the pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,7 +212,7 @@ impl ChartPanel {
         cx: &App,
     ) -> Option<AnyElement> {
         let hover = self.auto_figures.hover.card(held)?;
-        let (cursor_x, cursor_y) = self.input.cursor?;
+        let cursor = self.input.cursor?;
         let now_ms = now_unix_ms_i64() as f64;
         let card = self.chart.with_auto_line(hover.pane, hover.key, |line| {
             let line = CardLine {
@@ -226,34 +225,7 @@ impl ChartPanel {
             };
             line_card(&line, now_ms, palette, cx)
         })?;
-        let sf = sf.max(0.1);
-        let slot = self.chart.slot_dev_size();
-        let slot_w = slot.0 as f32 / sf;
-        let slot_h = slot.1 as f32 / sf;
-        let gap = f32::from(design::ui_px(cx, CARD_GAP));
-        let inset = f32::from(design::ui_px(cx, CARD_EDGE_INSET)).min(slot_w * 0.25);
-        // A preferred width, never a demanded one: a pane can be dragged narrower than the card.
-        let card_w = f32::from(design::ui_px(cx, CARD_W)).min((slot_w - inset * 2.0).max(1.0));
-        let (cursor_x, cursor_y) = (cursor_x / sf, cursor_y / sf);
-        let left = if cursor_x + gap + card_w + inset <= slot_w {
-            cursor_x + gap
-        } else {
-            cursor_x - gap - card_w
-        }
-        .clamp(inset, (slot_w - card_w - inset).max(inset));
-        let top = (cursor_y + gap).clamp(inset, (slot_h - inset).max(inset));
-        Some(
-            div()
-                .absolute()
-                .left(px(left))
-                .top(px(top))
-                .w(px(card_w))
-                .max_h(px((slot_h - top - inset).max(1.0)))
-                .overflow_hidden()
-                .shadow_md()
-                .child(card)
-                .into_any_element(),
-        )
+        Some(self.card_at_cursor(cursor, sf, CARD_W, card, cx))
     }
 
     /// Open the menu of a right-clicked auto line. Returns `true` when it opened, so the caller
