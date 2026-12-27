@@ -4,8 +4,8 @@
 //! once the old one is down — and a wrong "down" is the costly mistake here, so every doubt reads
 //! as "still running". The library's shutdown request is one-shot and unanswered, and a core
 //! ignores it while it holds an active take/sell order — on a trading core, the usual case. So
-//! "stopped" is observed: the link the request went over is lost, and then the core answers not
-//! even the transport handshake of a fresh connection, several times over about a minute.
+//! observe the service itself where possible. Otherwise require loss of the link the request
+//! went over and several unanswered transport handshakes.
 
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,7 @@ use moonproto::{
 /// How often the waits below look at the client again.
 const POLL: Duration = Duration::from_millis(250);
 /// How long a core may take to go down after the request before it counts as refusing.
-const GRACE: Duration = Duration::from_secs(45);
+pub const GRACE: Duration = Duration::from_secs(45);
 /// How long one probe waits for the core's transport handshake. A running core answers it in
 /// well under a second (measured: 0.8 s); this is the room left for a slow link.
 const PROBE: Duration = Duration::from_secs(30);
@@ -34,17 +34,16 @@ pub enum StopAnswer {
     /// The connection stayed up. Only live sell workers hold shutdown,
     /// including those running in the emulator.
     Refused { open_deals: Option<usize> },
-    /// There was no live connection to deliver the shutdown request.
-    /// Silence alone is not permission to start trading elsewhere.
+    /// No live connection. The caller needs service or owner confirmation.
     NotReached,
 }
 
-/// Ask the core at `cfg` to shut down and see whether it does. `timeout` bounds the connect the
-/// request goes over; a core that cannot be connected to is checked with [`is_silent`]:
-/// [`StopAnswer::NotReached`] when it is silent, an error when it answers.
+/// Ask the core to shut down. A known service can be checked directly
+/// on loss of contact. Only the network-only path needs the silent probes.
 pub fn request_stop(
     cfg: ClientConfig,
     timeout: Duration,
+    service_known: bool,
     cancelled: &dyn Fn() -> bool,
     before_request: &mut dyn FnMut(),
 ) -> anyhow::Result<StopAnswer> {
@@ -53,7 +52,7 @@ pub fn request_stop(
         Ok(client) => client,
         Err(e) => {
             anyhow::ensure!(!cancelled(), "move cancelled");
-            return if is_silent(cfg) {
+            return if service_known || is_silent(cfg) {
                 Ok(StopAnswer::NotReached)
             } else {
                 Err(e.context("the old core answers but could not be connected to"))
@@ -86,7 +85,9 @@ pub fn request_stop(
     let open_deals = open_deals(&client);
     close(client);
     anyhow::ensure!(!cancelled(), "move cancelled");
-    if lost && is_silent(cfg) {
+    if lost && service_known {
+        Ok(StopAnswer::NotReached)
+    } else if lost && is_silent(cfg) {
         Ok(StopAnswer::Stopped)
     } else {
         Ok(StopAnswer::Refused { open_deals })

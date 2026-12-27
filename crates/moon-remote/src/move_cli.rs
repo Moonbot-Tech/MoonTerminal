@@ -270,7 +270,7 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
             // Read again before every request: the old core kept trading meanwhile.
             plan.refresh_strategies(say);
             let open_deals = match plan
-                .stop_old(say, &|| false, &mut || {}, false)
+                .stop_old(say, &|| false, &mut || {}, None)
                 .with_context(pending)?
             {
                 StopAnswer::Stopped => break,

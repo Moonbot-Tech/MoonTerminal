@@ -382,7 +382,7 @@ fn run_move(
             say,
             cancelled,
             &mut || before = report_stamp(true),
-            form.local.is_some(),
+            form.local.as_ref(),
         );
         anyhow::ensure!(!cancelled(), "move cancelled");
         let open_deals = match answer {
@@ -516,11 +516,7 @@ fn run_move(
             // A delayed owner response or failed start invalidates an earlier
             // observation of silence. Recheck before another action.
             if let Some(local) = &form.local {
-                anyhow::ensure!(
-                    local.state()? == moon_core::local_core::State::Stopped,
-                    "{}",
-                    t!("core_move.recheck_source")
-                );
+                local.wait_stopped_for_move(Duration::ZERO)?;
             } else if !plan.source_still_stopped()? && retry {
                 match check(&t!("core_move.recheck_source"), Review::Either) {
                     Command::Confirm => {

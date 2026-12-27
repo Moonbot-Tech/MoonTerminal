@@ -426,6 +426,16 @@ impl LocalCore {
         self.wait_down(STOP_TIMEOUT).map(|_| ())
     }
 
+    /// During a move, wait for the original service and its UDP port without
+    /// issuing a service stop that would bypass a pending sale.
+    pub fn wait_stopped_for_move(&self, timeout: Duration) -> Result<(), Error> {
+        self.wait_down(timeout)?;
+        if sys::port_holder(self.port, None)? != Holder::Free {
+            return Err(Error::PortTaken(self.port));
+        }
+        Ok(())
+    }
+
     /// Restart the core and wait until its MoonProto port is open again. Windows asks the core over
     /// its command channel, which needs no administrator; Linux stops and starts its service, which
     /// the install let this user do.

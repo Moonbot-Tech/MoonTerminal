@@ -1665,15 +1665,25 @@ retire|source-status)
     unit=$2
     validate_port "$3"
     case $unit in -*|*/*) exit 2 ;; *.service) ;; *) exit 2 ;; esac
-    test "$(systemctl show -p WorkingDirectory --value -- "$unit")" = "$dir"
     test -x "$dir/mb" && test -x "$dir/MoonBot" || exit 1
     if test -f "$dir/$marker"; then test "$(head -n 1 "$dir/$marker")" = "$p"; fi
     idle_source() {
-        test "$(systemctl show -p ActiveState --value -- "$unit")" = inactive &&
+        # The network may close before the service has finished saving.
+        left=${1:-0}
+        while :; do
+            case "$(systemctl show -p ActiveState --value -- "$unit")" in
+            inactive) break ;;
+            active|deactivating) test "$left" -gt 0 || return 1 ;;
+            *) return 1 ;;
+            esac
+            left=$((left - 1))
+            sleep 1 || return 1
+        done
+        test "$(systemctl show -p WorkingDirectory --value -- "$unit")" = "$dir" &&
             listeners=$(ss -H -uan "sport = :$p") && test -z "$listeners"
     }
-    idle_source || { echo 'Source service or port is active' >&2; exit 1; }
     if test "$step" = retire; then
+        idle_source 45 || { echo 'Source service or port is active' >&2; exit 1; }
         systemctl disable -- "$unit" >/dev/null
     fi
     state=$(systemctl is-enabled -- "$unit") || true

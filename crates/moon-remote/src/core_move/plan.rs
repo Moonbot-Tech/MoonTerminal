@@ -282,10 +282,10 @@ impl Plan {
         say: &mut dyn FnMut(MoveStep),
         cancelled: &dyn Fn() -> bool,
         before_request: &mut dyn FnMut(),
-        local: bool,
+        local: Option<&moon_core::local_core::LocalCore>,
     ) -> anyhow::Result<StopAnswer> {
         let (packet, host, port) = self.old.as_ref().context("unknown source address")?;
-        if !local && self.service.is_none() {
+        if local.is_none() && self.service.is_none() {
             self.service = SourceService::identify(host, *port, packet);
             if self.service.is_none() {
                 say(MoveStep::Warning(
@@ -294,9 +294,10 @@ impl Plan {
                 ));
             }
         }
-        let answer = old_core::request_stop(
+        let mut answer = old_core::request_stop(
             config(packet, host, *port)?,
             CORE_TIMEOUT,
+            local.is_some() || self.service.is_some(),
             cancelled,
             &mut || {
                 before_request();
@@ -304,20 +305,18 @@ impl Plan {
             },
         )
         .with_context(|| format!("stop the old core at {host}:{port}"))?;
-        let answer = if !matches!(answer, StopAnswer::Refused { .. }) {
-            match &self.service {
-                Some(service) => {
-                    anyhow::ensure!(!cancelled(), "move cancelled");
-                    self.final_report =
-                        service.check_stopped(packet, *port, Some(&self.archive.exchange))?;
-                    say(MoveStep::AutoStartOff);
-                    StopAnswer::Stopped
-                }
-                None => answer,
+        if answer == StopAnswer::NotReached {
+            anyhow::ensure!(!cancelled(), "move cancelled");
+            if let Some(local) = local {
+                local.wait_stopped_for_move(old_core::GRACE)?;
+                answer = StopAnswer::Stopped;
+            } else if let Some(service) = &self.service {
+                self.final_report =
+                    service.check_stopped(packet, *port, Some(&self.archive.exchange))?;
+                say(MoveStep::AutoStartOff);
+                answer = StopAnswer::Stopped;
             }
-        } else {
-            answer
-        };
+        }
         match answer {
             StopAnswer::Refused { open_deals } => say(MoveStep::OldRefused { open_deals }),
             StopAnswer::Stopped => say(MoveStep::OldStopped),

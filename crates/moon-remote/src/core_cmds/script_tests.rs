@@ -1627,6 +1627,18 @@ fn retiring_a_move_source_does_not_stop_or_disable_a_neighbour() {
     assert!(!retire().status.success());
     sandbox.answer("working_directory", &format!("{}\n", sandbox.posix(&dir)));
     sandbox.answer("active_state", "active\n");
+    // Git Bash puts its own sleep before PATH stubs. Only a stopping service goes idle.
+    sandbox.answer(
+        "bash_env",
+        &format!(
+            r#"{BASH_ENV}
+sleep() {{
+    test "$(cat "$MB_TEST_ROOT/active_state")" = deactivating || return 1
+    echo inactive > "$MB_TEST_ROOT/active_state"
+}}
+"#
+        ),
+    );
     assert!(!retire().status.success());
     assert!(
         !sandbox
@@ -1637,6 +1649,7 @@ fn retiring_a_move_source_does_not_stop_or_disable_a_neighbour() {
     sandbox.answer("unit_enabled", "enabled\n");
     assert!(!retire().status.success());
     sandbox.answer("unit_enabled", "disabled\n");
+    sandbox.answer("active_state", "deactivating\n");
     assert_ok(&retire());
     fs::create_dir_all(dir.join("data")).unwrap();
     sandbox.answer_at(&dir.join("data/Demo.db"), "fixture");
