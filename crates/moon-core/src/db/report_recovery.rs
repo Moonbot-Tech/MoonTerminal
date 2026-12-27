@@ -823,6 +823,11 @@ fn startup_read_anchor(path: &Path) -> anyhow::Result<Option<Connection>> {
 /// Returns:
 ///     A private writer permit after the cheap gate, or `None` on a fail-closed decision.
 pub fn prepare() -> Option<ReportWritePermit> {
+    prepare_with_lease(|| {})
+}
+
+/// Run the station's UID history check after exclusion and before any replica replacement.
+pub fn prepare_with_lease(before_recovery: impl FnOnce()) -> Option<ReportWritePermit> {
     let lease = match acquire_lease(&paths::reports_recovery_lease_path()) {
         Ok(lease) => lease,
         Err(error) => {
@@ -841,6 +846,7 @@ pub fn prepare() -> Option<ReportWritePermit> {
         return None;
     }
 
+    before_recovery();
     let files = paths::reports_db_files();
     let recovery_root = paths::damaged_reports_dir();
     let decision = prepare_at(&files, &recovery_root, now_unix_ms_i64());

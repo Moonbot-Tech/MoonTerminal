@@ -203,7 +203,7 @@ fn main() -> anyhow::Result<()> {
     );
     let mut skipped_cores = station.skipped_cores;
     let mut listed = station.listed;
-    let mut core_uid_high_water = station.core_uid_high_water;
+    let mut uid_floor = station.core_uid_high_water;
     let mut cfg = station.config;
     // `load` gave the cores the feed of `station.toml` alone; the menu may ask for more.
     cores::set_feed(&mut cfg, profile, detects);
@@ -218,10 +218,13 @@ fn main() -> anyhow::Result<()> {
     moon_core::market::tape_recorder::catchup::enable();
     // The interprocess lease on the replica: a second station, or a terminal, on the same data
     // root is refused here rather than corrupting the file.
-    let Some(permit) = moon_core::db::report_recovery::prepare() else {
+    let mut core_uid_high_water = u64::MAX;
+    let Some(permit) = moon_core::db::report_recovery::prepare_with_lease(|| {
+        core_uid_high_water = uid_history::raise(&mut uid_floor);
+    }) else {
         anyhow::bail!("the report replica is held by another process on this data root");
     };
-    core_uid_high_water = uid_history::raise(core_uid_high_water)?;
+    let mut retry_history = core_uid_high_water == u64::MAX;
     let reports = moon_core::db::spawn_writer(permit)
         .ok_or_else(|| anyhow::anyhow!("report writer did not start"))?;
     // The USDT valuation of reports whose quote is not USDT, on either profile: the bot's trade
@@ -318,7 +321,9 @@ fn main() -> anyhow::Result<()> {
         if signals.take_reload() {
             match reload(&config_path) {
                 Ok(reloaded) => {
-                    core_uid_high_water = core_uid_high_water.max(reloaded.core_uid_high_water);
+                    uid_floor = uid_floor.max(reloaded.core_uid_high_water);
+                    core_uid_high_water = u64::MAX;
+                    retry_history = true;
                     skipped_cores = reloaded.skipped_cores;
                     listed = reloaded.listed;
                     auto_update.set(reloaded.auto_update);
@@ -383,6 +388,10 @@ fn main() -> anyhow::Result<()> {
         if let Some((_, tools)) = &local_agent {
             tools.tick(&session, &cfg, &mut agent_owner);
         }
+        if retry_history && !moon_core::db::report_recovery::write_access_pending() {
+            retry_history = false;
+            core_uid_high_water = uid_history::raise(&mut uid_floor);
+        }
         let station = StationNow {
             session: &session,
             groups: &groups,
@@ -446,6 +455,7 @@ fn main() -> anyhow::Result<()> {
         }
         if now.duration_since(last_status) >= STATUS_EVERY {
             last_status = now;
+            retry_history |= core_uid_high_water == u64::MAX;
             let summary = cores_summary(&session, &groups, &skipped_cores);
             let quiet = logged_status.as_ref().is_some_and(|(last, at)| {
                 *last == summary && now.duration_since(*at) < STATUS_HEARTBEAT
@@ -617,10 +627,9 @@ fn answer(
     Reply::from(answer)
 }
 
-/// Re-read config and persist its retirement floor before applying tape or admitting new cores.
+/// Re-read the configured cores. The main loop refreshes uid history before answering status.
 fn reload(path: &Path) -> anyhow::Result<cores::Station> {
-    let mut station = cores::load(path)?;
-    station.core_uid_high_water = uid_history::raise(station.core_uid_high_water)?;
+    let station = cores::load(path)?;
     log::info!("reloaded {}", path.display());
     apply_tape(&station.tape);
     log_cores(&station.config);
