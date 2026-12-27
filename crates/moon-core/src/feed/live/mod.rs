@@ -525,6 +525,7 @@ pub(super) fn run(
     // on the FEED THREAD rather than the UI thread because log volume is high and the UI must not
     // wait for disk. Only an in-memory copy reaches the UI for live viewing and search.
     let mut log_writer = crate::applog::DatedWriter::new(&server.name);
+    let _log_interval = crate::problem_report::runs::note_log_file(server.uid, &server.name);
     let mut events = Vec::new();
     let mut lifecycle_events = Vec::new();
     // A fresh client's first market list can report every market as new (a price row or a

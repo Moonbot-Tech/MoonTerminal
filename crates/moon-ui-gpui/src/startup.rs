@@ -11,7 +11,7 @@ use moon_ui::{MoonTheme, MoonThemeConfig, ThemeMode, init as init_moon_ui};
 
 use moon_core::config::{AppConfig, UiThemeMode, WindowLayout};
 
-use crate::diagnostics::crash;
+use crate::diagnostics::{crash, watchdog};
 use crate::persistence::chart_persist;
 use crate::persistence::coordinator::{
     PersistenceAck, PersistenceCoordinator, PersistenceSnapshot,
@@ -577,6 +577,7 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
     } else {
         match instance::acquire()? {
             instance::Acquire::Primary(guard) => {
+                watchdog::start();
                 crate::update::sweep_finished_transactions();
                 Some(guard)
             }
@@ -642,11 +643,15 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
             //
             // Both sinks redact on their own: `panic_log` owns the file, `TeeLogger` the log.
             // A panic message can quote foreign text carrying an endpoint.
+            let sample = crash::record_panic(&loc, payload);
             moon_core::applog::panic_log(&format!("PANIC at {loc}: {payload}"));
             log::error!("PANIC at {loc}: {payload}");
             // Forced rather than left to RUST_BACKTRACE: clamp panics report a location inside
             // core, while we need the CALLING frame in our code.
             let bt = std::backtrace::Backtrace::force_capture();
+            if let Some((log, count)) = sample {
+                crash::panic_details(log, count, &bt);
+            }
             moon_core::applog::panic_log(&format!("--- backtrace ---\n{bt}\n--- end ---"));
             default_hook(info);
         }));
@@ -835,6 +840,9 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
     // (such as the `cleanable` clear icon, CircleX) cannot find their SVGs and render empty.
     let app = gpui_platform::application().with_assets(moon_ui::MoonAssets);
     app.run(move |cx| {
+        if instance.is_some() {
+            register_run_shutdown(cx);
+        }
         // Also registers every font the terminal draws with: MoonUI's static Inter and Geist Mono
         // cuts at Regular, Medium, SemiBold and Bold, the families `design::ui_font` and
         // `design::mono` name. Register no copy of either here: macOS maps a shaped run back to its
@@ -874,6 +882,17 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
         );
     });
     Ok(())
+}
+
+/// GPUI calls all observers synchronously, clears windows, then polls or drops the futures.
+/// Windows exits directly after this sequence, without dropping the coordination task.
+fn register_run_shutdown(app: &App) {
+    app.on_app_quit(|_| {
+        watchdog::shutdown(false);
+        let finish = instance::FinishRun;
+        async move { drop(finish) }
+    })
+    .detach();
 }
 
 mod action_buttons_migration;

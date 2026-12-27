@@ -2,6 +2,33 @@
 
 use super::support::*;
 
+/// A lock-exempt launch must never replace a real run or install a shutdown writer.
+#[test]
+fn primary_run_owns_the_watchdog_before_boot() {
+    let startup = code_only(&read_src("startup.rs"));
+    let primary = braced_body(&startup, "instance::Acquire::Primary(guard) =>");
+    let exempt = braced_body(&startup, "if instance::lock_exempt(");
+    assert!(primary.contains("watchdog::start()"));
+    assert!(!exempt.contains("watchdog") && exempt.contains("None"));
+    assert_eq!(startup.matches("watchdog::start()").count(), 1);
+    assert!(
+        startup.find("watchdog::start()").unwrap()
+            < startup.find("crash::install_native_handler()").unwrap()
+    );
+    let launch = braced_body(&startup, "app.run(move |cx|");
+    assert!(braced_body(launch, "if instance.is_some()").contains("register_run_shutdown(cx)"));
+    assert!(
+        launch.find("register_run_shutdown(cx)").unwrap()
+            < launch.find("init_moon_ui(cx)").unwrap()
+    );
+    let quit = braced_body(&startup, "app.on_app_quit(");
+    assert!(quit.find("watchdog::shutdown(false)").unwrap() < quit.find("async move").unwrap());
+    assert!(quit.contains("instance::FinishRun"));
+    let guard = code_only(&read_src("startup/instance.rs"));
+    let release = braced_body(&guard, "impl Drop for InstanceGuard");
+    assert!(release.find("drop(FinishRun)").unwrap() < release.find("close_handle").unwrap());
+}
+
 /// Moving saved transport construction before station/ownership admission starts a second poller.
 #[test]
 fn station_handover_gates_saved_transport_before_startup() {
