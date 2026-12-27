@@ -611,7 +611,10 @@ fn strategy_tree_shortcuts_require_exact_focus_and_share_copy_dispatch() {
         .expect("Ctrl+C must use the shared folder-first dispatcher");
     assert!(guard < dispatch);
     let copy = code_only(braced_body(&ui, "fn copy_tree_target("));
-    assert!(copy.find("selected_folder(self)") < copy.find("copy_selection(cx)"));
+    assert!(in_order(
+        &copy,
+        &["selected_folders(self)", "copy_selection(cx)"]
+    ));
     let toolbar = code_only(braced_body(&ui, "pub(super) fn selection_toolbar("));
     assert!(toolbar.contains("copy_tree_target(") && toolbar.contains("disabled(!can_copy)"));
     assert!(toolbar.contains("paste_to_targets("));
@@ -1016,7 +1019,7 @@ fn strategy_footer_is_one_atomic_action_row() {
         assert!(action.contains(icon), "missing {icon}");
     }
     assert!(action.matches(".tooltip(").count() >= 2);
-    assert!(action.find("start-checked") < action.find("stop-checked"));
+    assert!(in_order(&action, &["start-checked", "stop-checked"]));
 
     let ui = read_src("strategies/tree/ui.rs");
     let selection = code_only(braced_body(&ui, "pub(super) fn selection_toolbar("));
@@ -1035,8 +1038,10 @@ fn strategy_footer_is_one_atomic_action_row() {
         assert!(selection.contains(icon), "missing {icon}");
     }
     assert!(selection.matches(".tooltip(").count() >= 3);
-    assert!(selection.find("sel-copy") < selection.find("sel-paste"));
-    assert!(selection.find("sel-paste") < selection.find("sel-delete"));
+    assert!(in_order(
+        &selection,
+        &["sel-copy", "sel-paste", "sel-delete"]
+    ));
     assert!(
         action.contains(".padding_x(7.0)") && selection.contains(".padding_x(7.0)"),
         "labeled Action footer buttons must keep text off the border"

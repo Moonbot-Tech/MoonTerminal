@@ -90,13 +90,19 @@ fn report_construction_defers_sqlite_metadata_to_the_background_executor() {
     let constructor = source
         .split("pub(crate) fn new_with_scope")
         .nth(1)
-        .and_then(|tail| tail.split("pub(crate) fn replace_scope").next())
+        .and_then(|tail| {
+            tail.split_once("pub(crate) fn apply_scope(")
+                .map(|(body, _)| body)
+        })
         .expect("Report construction must remain a bounded source block");
     assert!(!constructor.contains("db::open_reader"));
     let loader = source
         .split("fn load_initial_metadata")
         .nth(1)
-        .and_then(|tail| tail.split("/// Create a regular").next())
+        .and_then(|tail| {
+            tail.split_once("/// Create a regular")
+                .map(|(body, _)| body)
+        })
         .expect("Report must retain its deferred metadata loader");
     assert!(loader.contains("background_executor"));
     assert!(loader.contains("ReportInitialMetadata::load"));

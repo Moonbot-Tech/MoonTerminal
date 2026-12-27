@@ -598,3 +598,26 @@ pub fn read_module(rel: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// Compare first occurrences only. A missing marker must fail even in the first position.
+pub fn in_order(source: &str, markers: &[&str]) -> bool {
+    let mut last = None;
+    for &marker in markers {
+        let Some(at) = source.find(marker) else {
+            return false;
+        };
+        if last.is_some_and(|previous| previous >= at) {
+            return false;
+        }
+        last = Some(at);
+    }
+    true
+}
+
+#[test]
+fn source_order_needs_every_marker() {
+    let expected = ["copy", "paste", "delete"];
+    assert!(in_order("copy paste delete", &expected));
+    assert!(!in_order("paste delete", &expected));
+    assert!(!in_order("paste copy delete", &expected));
+}
