@@ -121,7 +121,9 @@ pub fn drain_work(host: &mut dyn TgHost) {
         let Some(work) = work else {
             break;
         };
-        changed = true;
+        // A Mini App read only answers its caller. Changes visible on the host
+        // request their own repaint when accepted.
+        changed |= !matches!(work, Work::MiniApp(_));
         match work {
             Work::Status(status) => host.state_mut().status = status,
             Work::MiniStatus(status) => host.state_mut().mini_status = status,

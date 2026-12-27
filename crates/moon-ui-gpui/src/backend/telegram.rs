@@ -147,7 +147,11 @@ impl TgHost for GuiTgHost<'_, '_> {
     }
 
     fn toggle_panic_sell(&mut self, core: CoreId, market: String) -> bool {
-        self.backend.toggle_panic_sell(core, market)
+        let changed = self.backend.toggle_panic_sell(core, market);
+        if changed {
+            self.cx.notify();
+        }
+        changed
     }
 
     /// The desktop chart's own stop desk: a phone order on a core binds through the same desk as

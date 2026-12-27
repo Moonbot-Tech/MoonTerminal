@@ -10,6 +10,7 @@ struct StationHost {
     /// Whether the last status was asked from the Settings section.
     status_from_settings: Option<bool>,
     update_calls: usize,
+    repaints: usize,
 }
 
 impl StationHost {
@@ -28,6 +29,7 @@ impl StationHost {
             status_calls: 0,
             status_from_settings: None,
             update_calls: 0,
+            repaints: 0,
         }
     }
 
@@ -111,8 +113,9 @@ impl crate::TgHost for StationHost {
     fn spawn(&mut self, _: crate::Job) {
         panic!("no background reads")
     }
-    /// No display exists in this fixture.
-    fn repaint(&mut self) {}
+    fn repaint(&mut self) {
+        self.repaints += 1;
+    }
     /// Count a station status call and return a synthetic answer.
     fn station_status(
         &mut self,
@@ -453,6 +456,7 @@ fn first_settings_routes_share_new_rules_for_both_hosts() {
                 },
             );
             let draft = receive.try_recv().unwrap().unwrap();
+            assert_eq!(host.repaints, 0);
             assert_eq!(draft.settings, expected);
             assert_eq!(draft.revision, revision);
             assert!(
@@ -473,6 +477,7 @@ fn first_settings_routes_share_new_rules_for_both_hosts() {
         );
         let saved = receive.try_recv().unwrap().unwrap();
         assert!(saved.error.is_none());
+        assert_eq!(host.repaints, 1);
         assert_eq!(saved.settings, NotifySettings::new_chat());
         assert_eq!(saved.revision, 1);
         let bot = crate::mini_app::save_chat_notify(&host, 30, |settings| {
