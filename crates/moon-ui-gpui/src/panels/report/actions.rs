@@ -1112,40 +1112,27 @@ impl ReportPanel {
             return Err("report.trade_log.no_task");
         }
         let core_uid = data.core_uids.get(row).copied().unwrap_or(0);
-        let (config_name, workspace) = {
-            let backend = self.backend.read(cx);
-            let config_name = backend
-                .config
-                .servers
-                .iter()
-                .find(|server| server.id == core_uid)
-                .map(|server| server.name.clone());
-            let workspace = if self.standalone {
-                None
-            } else {
-                let revision = backend.workspace_revision();
-                Some(trade_log::TradeLogWorkspaceIdentity::new(
-                    self.group.clone(),
-                    core_uid,
-                    revision.read(cx).generation(),
-                ))
-            };
-            (config_name, workspace)
-        };
+        let config_name = self
+            .backend
+            .read(cx)
+            .config
+            .servers
+            .iter()
+            .find(|server| server.id == core_uid)
+            .map(|server| server.name.as_str());
         // Report dates are unix seconds; the log files are named from milliseconds.
         let secs_to_ms = |v: Option<i64>| v.unwrap_or(0).saturating_mul(1000);
         // With no name for the core there is no file to open at all, and the dialog could only ever
         // report "nothing found" for a reason it does not know — so that is refused below, named.
-        let mut request = trade_log::trade_log_request(
+        let request = trade_log::trade_log_request(
             &column("core_name").map(value_to_string).unwrap_or_default(),
-            config_name.as_deref(),
+            config_name,
             &column("coin").map(value_to_string).unwrap_or_default(),
             task_id,
             secs_to_ms(column("buydate").and_then(as_i64)),
             secs_to_ms(column("closedate").and_then(as_i64)),
             moon_core::util::now_unix_ms_i64(),
         );
-        request.workspace = workspace;
         if request.labels.is_empty() {
             return Err("report.trade_log.no_core");
         }

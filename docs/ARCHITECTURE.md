@@ -395,6 +395,8 @@ between waits and each next command. A refusal does not move the action onto a n
 Market Sell does not send the command, shows a warning and closes the confirmation; a stale wallet
 transfer clears the pending dialog without a command. A stale Report export tells the user why
 it was cancelled and creates no file. A purge stays in the visible failed state.
+The read-only trade log belongs to its original row and dialog. It can finish after a workspace
+change while its displayed timestamps continue to follow the selected clock.
 
 Analytics retains immutable aggregate snapshots across window lifetimes in a process-owned LRU
 (12 entries, an estimated 32 MiB). Keys carry resolved periods, the report time axis, effective

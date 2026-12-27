@@ -1017,13 +1017,11 @@ fn delayed_workspace_actions_revalidate_inside_the_dispatch_path() {
 
     let trade_log = read_src("panels/report/trade_log.rs");
     let open_log = compact(braced_body(&trade_log, "pub(super) fn open_trade_log("));
-    let log_guard = compact(braced_body(&trade_log, "fn trade_log_request_is_current("));
     assert!(
-        open_log.matches("trade_log_request_is_current(").count() >= 2
-            && log_guard.contains("revision.read(cx).generation()")
-            && log_guard
-                .contains("workspace_action_allows_core(Some(&workspace.group),workspace.core)",),
-        "Report trade-log must validate identity before launch and again before publishing"
+        open_log.contains("scan_entity.upgrade()")
+            && open_log.contains("this.state=TradeLogState::Ready")
+            && !open_log.contains("workspace"),
+        "a read-only trade log must finish in its own surviving dialog after a group switch"
     );
 
     let news = read_src("panels/news/mod.rs");
