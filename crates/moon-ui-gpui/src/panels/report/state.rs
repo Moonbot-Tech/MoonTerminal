@@ -834,37 +834,9 @@ impl ReportPanel {
             .unwrap_or_default();
         let scoped_coin = (!coin_query.is_empty()).then(|| coin_query.clone());
         let exact_coins = scope.as_ref().and_then(ReportScope::exact_coins);
-        // Both fields sit on the picker's whole-minute grid: the lower bound as picked, the upper
-        // one floored into the range it came from.
-        let from_query = scope
-            .as_ref()
-            .and_then(|scope| scope.date_from)
-            .map(|secs| secs.div_euclid(date_range::MINUTE) * date_range::MINUTE);
-        let to_query = scope
-            .as_ref()
-            .and_then(|scope| scope.date_to)
-            .map(|secs| secs.div_euclid(date_range::MINUTE) * date_range::MINUTE);
         let coin = cx.new(|cx| MoonInputState::new(window, cx).default_value(coin_query.clone()));
-        // A restored bound is read on the axis it will be COMPARED on, not on the display zone.
-        let bound_axis = moon_core::db::ReportAxis::identity_core_local();
-        let bound_zone = bound_axis.zone();
-        let from = cx.new(|cx| {
-            let mut state = date_range::bound_picker(Bound::From, window, cx);
-            if let Some(value) =
-                from_query.and_then(|secs| date_range::dt_of_secs(secs, bound_zone))
-            {
-                state.set_value(Some(value), window, cx);
-            }
-            state
-        });
-        let to = cx.new(|cx| {
-            let mut state = date_range::bound_picker(Bound::To, window, cx);
-            if let Some(value) = to_query.and_then(|secs| date_range::dt_of_secs(secs, bound_zone))
-            {
-                state.set_value(Some(value), window, cx);
-            }
-            state
-        });
+        let from = cx.new(|cx| date_range::bound_picker(Bound::From, window, cx));
+        let to = cx.new(|cx| date_range::bound_picker(Bound::To, window, cx));
         let selected_strategies = scope
             .as_ref()
             .and_then(ReportScope::strategy)
@@ -1229,11 +1201,10 @@ impl ReportPanel {
             exact_coins,
             coin_expanded: HashSet::new(),
             from,
-            from_query,
+            from_query: None,
             to,
-            to_query,
+            to_query: None,
             bounds_pending: false,
-            bound_write_in_progress: false,
             side: scope
                 .as_ref()
                 .map(|scope| scope.side)
@@ -1294,7 +1265,9 @@ impl ReportPanel {
         // A group Report created while a filter is on air joins it, before its first query rather
         // than after. A scoped one is the strategy- or coin-scoped standalone window in the making —
         // its core and subject are already chosen, and `mark_standalone` has not run yet to say so.
-        if scope.is_none() {
+        if let Some(scope) = scope {
+            this.set_scope_bounds(&scope, window, cx);
+        } else {
             this.adopt_broadcast_core_filter(cx);
         }
         // Before the first render, so the query that render issues is already the restored one.
@@ -1323,6 +1296,7 @@ impl ReportPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.set_scope_bounds(&scope, window, cx);
         let core_uid = scope.core_uid();
         let coin_text = scope.coin_field_text();
         self.sel_cores = scope.selected_cores();
@@ -1351,27 +1325,24 @@ impl ReportPanel {
         self.coin_query = coin_text.clone();
         self.scoped_coin = (!coin_text.is_empty()).then(|| coin_text.clone());
         self.coin_popup_open = false;
-        // The scope's bounds are exact seconds; the fields pick whole minutes, so the lower one is
-        // floored and the upper one keeps the minute its inclusive bound ends in.
-        self.from_query = scope
-            .date_from
-            .map(|secs| secs.div_euclid(date_range::MINUTE) * date_range::MINUTE);
-        self.to_query = scope
-            .date_to
-            .map(|secs| secs.div_euclid(date_range::MINUTE) * date_range::MINUTE);
-        let from_value = self
-            .from_query
-            .and_then(|secs| date_range::dt_of_secs(secs, &self.bound_zone()));
-        let to_value = self
-            .to_query
-            .and_then(|secs| date_range::dt_of_secs(secs, &self.bound_zone()));
-
         self.coin.update(cx, |input, input_cx| {
             input.set_value(coin_text, window, input_cx)
         });
-        self.write_bound(Bound::From, from_value, window, cx);
-        self.write_bound(Bound::To, to_value, window, cx);
         self.request_requery(cx);
+    }
+
+    /// Show both inclusive bounds in the minutes used to query this scope.
+    fn set_scope_bounds(
+        &mut self,
+        scope: &ReportScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let minute = |secs: i64| secs.div_euclid(date_range::MINUTE) * date_range::MINUTE;
+        self.from_query = scope.date_from.map(minute);
+        self.to_query = scope.date_to.map(minute);
+        self.display_zone_fields_dirty = true;
+        self.sync_display_zone_fields(window, cx);
     }
 
     /// Write one bound into its field, restoring that edge's default clock time when cleared.
@@ -1396,14 +1367,12 @@ impl ReportPanel {
             Bound::From => self.from.clone(),
             Bound::To => self.to.clone(),
         };
-        self.bound_write_in_progress = true;
         picker.update(cx, |state, state_cx| {
             state.set_value(value, window, state_cx);
             if value.is_none() {
                 state.set_time(bound.default_time(), state_cx);
             }
         });
-        self.bound_write_in_progress = false;
     }
 
     /// Mirror a bound field's new value into the filter and requery.
@@ -1424,17 +1393,16 @@ impl ReportPanel {
         picker: Entity<MoonDateTimePickerState>,
         cx: &mut Context<Self>,
     ) {
-        if self.bound_write_in_progress {
-            return;
-        }
-        // The picked civil value becomes a bound compared against the raw replicated column, so
-        // it is resolved on the report axis. Reading it back through the display zone instead is
-        // how a typed date filters a window several hours from the one it shows.
-        let secs = value.and_then(|dt| date_range::secs_of_dt(dt, &self.bound_zone(), bound));
+        let zone = self.bound_zone();
         let slot = match bound {
             Bound::From => &mut self.from_query,
             Bound::To => &mut self.to_query,
         };
+        // A queued Change from set_value must keep the same occurrence of a repeated hour.
+        if value.is_some() && slot.and_then(|s| date_range::dt_of_secs(s, &zone)) == value {
+            return;
+        }
+        let secs = value.and_then(|dt| date_range::secs_of_dt(dt, &zone, bound));
         if *slot != secs {
             *slot = secs;
             if secs.is_some() {
@@ -1474,9 +1442,6 @@ impl ReportPanel {
             return;
         }
         self.display_zone_fields_dirty = false;
-        // Re-rendered on the axis, not the display zone: the underlying bounds do not move when
-        // the header clock changes, so neither may the text. Analytics' sibling handler stopped
-        // re-projecting for the same reason.
         let from = self
             .from_query
             .and_then(|secs| date_range::dt_of_secs(secs, &self.bound_zone()));

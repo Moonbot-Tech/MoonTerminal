@@ -251,31 +251,6 @@ impl Period {
     }
 }
 
-/// The period whose bounds the shared "from"/"to" fields must show for one tab.
-///
-/// The window carries a period per tab under its own persisted key, so a reopened window must
-/// seed those fields from the tab it actually opens on — otherwise the tuner filters by a custom
-/// range while the fields sit empty, and the filter reads as absent. Mirrors
-/// `AnalyticsView::active_period`, which every LATER sync already goes through.
-///
-/// Args:
-///     tab: Tab the window opens on.
-///     summary: Period persisted for Summary (and Calendar), if any.
-///     strat: Period persisted for Strategy tuning, if any.
-///
-/// Returns:
-///     That tab's persisted period, or `None` when it was never persisted.
-pub(super) fn seed_period(
-    tab: Tab,
-    summary: Option<Period>,
-    strat: Option<Period>,
-) -> Option<Period> {
-    match tab {
-        Tab::Strategies => strat,
-        _ => summary,
-    }
-}
-
 /// Return the selected-zone civil date for an absolute instant.
 ///
 /// Args:
@@ -349,6 +324,7 @@ pub(super) fn fmt_minute(secs: i64, zone: &TimeZone) -> String {
 ///     from: Lower bound as the picker reports it, or `None` while the field is empty.
 ///     to: Upper bound as the picker reports it, or `None` while the field is empty.
 ///     tomorrow: Midnight after today, used when the upper field is empty.
+///     current: The active period, preserving unchanged instants across a repeated hour.
 ///     zone: Selected IANA display zone used to resolve both civil picker values.
 ///
 /// Returns:
@@ -360,15 +336,22 @@ pub(super) fn custom_bounds(
     from: Option<jiff::civil::DateTime>,
     to: Option<jiff::civil::DateTime>,
     tomorrow: i64,
+    current: Period,
     zone: &TimeZone,
 ) -> (i64, i64) {
-    let lower = from
-        .and_then(|dt| date_range::secs_of_dt(dt, zone, date_range::Bound::From))
-        .unwrap_or(-1);
-    let upper = to
-        .and_then(|dt| date_range::secs_of_dt(dt, zone, date_range::Bound::To))
-        .map(date_range::exclusive_end)
-        .unwrap_or_else(|| tomorrow.max(lower + date_range::MINUTE));
+    let lower = match current {
+        Period::Custom(f, _) if f >= 0 && date_range::dt_of_secs(f, zone) == from => f,
+        _ => from
+            .and_then(|dt| date_range::secs_of_dt(dt, zone, date_range::Bound::From))
+            .unwrap_or(-1),
+    };
+    let upper = match current {
+        Period::Custom(_, t) if date_range::field_of_exclusive(t, zone) == to => t,
+        _ => to
+            .and_then(|dt| date_range::secs_of_dt(dt, zone, date_range::Bound::To))
+            .map(date_range::exclusive_end)
+            .unwrap_or_else(|| tomorrow.max(lower + date_range::MINUTE)),
+    };
     (lower, upper)
 }
 

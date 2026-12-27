@@ -25,10 +25,6 @@ impl Render for AnalyticsView {
             .with_window(|| window.window_handle().window_id().as_u64());
         self.release_undrawn_dialog_focus(window, cx);
         crate::hotkeys::restore_root_focus(&self.focus, window, cx);
-        if self.display_zone_fields_dirty {
-            self.display_zone_fields_dirty = false;
-            self.sync_period_pickers(window, cx);
-        }
         let p = MoonPalette::active(cx);
         // The window's background is its clear colour (see `clear_shell`): re-set only when the
         // palette moved it.

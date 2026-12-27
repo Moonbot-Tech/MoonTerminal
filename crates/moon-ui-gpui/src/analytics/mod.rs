@@ -75,7 +75,7 @@ pub(crate) use tuner::ticks::tapes::library::keep_current as keep_backtest_libra
 
 // Pages reach these through the familiar `super::…`, unaware of the `period` module.
 pub(in crate::analytics) use period::{
-    Period, Tab, custom_bounds, day_of_secs, exact_secs_of_day, fmt_day, secs_of_day, seed_period,
+    Period, Tab, custom_bounds, day_of_secs, exact_secs_of_day, fmt_day, secs_of_day,
 };
 pub(in crate::analytics) use profit_load::ProfitLoadState;
 
@@ -151,8 +151,6 @@ pub struct AnalyticsView {
     axis: ReportAxis,
     /// Backend axis revision last examined; deferred adoptions leave it unchanged.
     last_axis_rev: u64,
-    /// Whether custom-period pickers need redisplay after a zone identity change.
-    display_zone_fields_dirty: bool,
     /// Report-writer generation observed only while this window exists.
     report_generation: Option<Arc<AtomicU64>>,
     /// Historical-cache and current-rate data generation observed beside report commits.

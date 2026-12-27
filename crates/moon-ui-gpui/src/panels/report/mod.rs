@@ -941,8 +941,6 @@ pub struct ReportPanel {
     /// Every clock-drum step emits `Change`; the mirrors follow it immediately, but the read is
     /// issued once, when the popup closes.
     bounds_pending: bool,
-    /// Guards programmatic picker rewrites from being mistaken for user filter edits.
-    bound_write_in_progress: bool,
     /// Direction filter, persisted per host in `layout.report_filters`.
     ///
     /// This and the three fields below are the scope control's FILTER members: they decide which

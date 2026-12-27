@@ -109,9 +109,10 @@ fn selected_display_zone_reaches_every_cached_time_surface() {
         ("panels/core_status/mod.rs", "Core Status"),
         ("panels/log/mod.rs", "Log"),
     ] {
-        let source = code_only(&read_src(path));
+        let source: String = code_only(&read_src(path)).split_whitespace().collect();
         assert!(
-            source.contains("cx.observe(&display_time_revision"),
+            source.contains("cx.observe(&display_time_revision")
+                || source.contains("cx.observe_in(&display_time_revision"),
             "{label} must repaint or reload when the selected display zone changes"
         );
     }

@@ -94,28 +94,30 @@ impl AnalyticsView {
         let display_zone =
             moon_core::util::display_time::zone_or_utc(backend.read(cx).header_clock_zone());
         let display_time_revision = backend.read(cx).display_time_revision.clone();
-        cx.observe(&display_time_revision, |this, _revision, cx| {
-            let zone = moon_core::util::display_time::zone_or_utc(
-                this.backend.read(cx).header_clock_zone(),
-            );
-            if zone == this.display_zone {
-                return;
-            }
-            // The calendar day and the period fields live on the REPORT AXIS, not on the display
-            // zone, so a zone change must leave them exactly where they are: re-projecting them
-            // here is what used to slide the selected day sideways and change which trades the
-            // period held. The re-projection helper this used to call was deleted with the
-            // change: the axis carries the display zone now, so nothing re-projects a day.
-            this.display_zone = zone.clone();
-            // The axis carries the zone beside the offsets, so it is stale even though nothing
-            // new was measured.
-            this.axis = this.backend.read(cx).report_axis(&zone);
-            this.last_axis_rev = this.backend.read(cx).report_axis_rev(&zone);
-            this.coin_lists.invalidate_display_time();
-            this.cal_dirty = true;
-            this.reload(cx);
-            cx.notify();
-        })
+        cx.observe_in(
+            &display_time_revision,
+            window,
+            |this, _revision, window, cx| {
+                let zone = moon_core::util::display_time::zone_or_utc(
+                    this.backend.read(cx).header_clock_zone(),
+                );
+                if zone == this.display_zone {
+                    return;
+                }
+                // Keep an absolute custom range, but keep the calendar on its selected civil date.
+                let date = calendar::date_of(this.cal_day, this.bound_zone());
+                this.cal_day =
+                    calendar::resolve_calendar_date(date, &zone, 1).unwrap_or(this.cal_day);
+                this.axis = this.backend.read(cx).report_axis(&zone);
+                this.last_axis_rev = this.backend.read(cx).report_axis_rev(&zone);
+                this.display_zone = zone;
+                this.sync_period_pickers(window, cx);
+                this.coin_lists.invalidate_display_time();
+                this.cal_dirty = true;
+                this.reload(cx);
+                cx.notify();
+            },
+        )
         .detach();
         let workspace_revision = backend.read(cx).workspace_revision();
         cx.observe(&workspace_revision, |this, _revision, cx| {
@@ -292,27 +294,10 @@ impl AnalyticsView {
         // reachable — that is the picker's own contract, not something the window drives.
         let cal_from = cx.new(|cx| date_range::bound_picker(Bound::From, window, cx));
         let cal_to = cx.new(|cx| date_range::bound_picker(Bound::To, window, cx));
-        // A seeded bound must be read on the axis it will be COMPARED on, not on the display zone;
-        // `self` does not exist yet, so the same answer is resolved from a fresh axis here.
-        let bound_axis = ReportAxis::identity_core_local();
-        let bound_zone = bound_axis.zone();
         // Armed probe → open straight on the surface under observation, so the channel
         // reports the coin table rather than the summary nobody asked about.
         let probe = probe_enabled();
         let tab = if probe { Tab::Strategies } else { session.tab };
-        // Seed the fields from the period of the tab actually being opened, not from Summary's:
-        // each tab keeps its own, so a tuning session reopened on a custom range must SHOW it.
-        if let Some(Period::Custom(f, t)) = seed_period(tab, saved_period, saved_strat_period) {
-            if let Some(d) = (f >= 0)
-                .then(|| date_range::dt_of_secs(f, bound_zone))
-                .flatten()
-            {
-                cal_from.update(cx, |s, cx| s.set_value(Some(d), window, cx));
-            }
-            if let Some(d) = date_range::field_of_exclusive(t, bound_zone) {
-                cal_to.update(cx, |s, cx| s.set_value(Some(d), window, cx));
-            }
-        }
         let mut cal_subs = Vec::new();
         for picker in [&cal_from, &cal_to] {
             cal_subs.push(cx.subscribe_in(
@@ -345,12 +330,11 @@ impl AnalyticsView {
         // times on its first paint, not on the first backend wake after it.
         let seeded_axis = backend.read(cx).report_axis(&display_zone);
         let last_axis_rev = backend.read(cx).report_axis_rev(&display_zone);
+        let bound_zone = seeded_axis.zone();
         let mut this = Self {
             backend,
             display_zone,
-            axis: seeded_axis,
             last_axis_rev,
-            display_zone_fields_dirty: false,
             report_generation,
             valuation_generation,
             valuation_status,
@@ -437,12 +421,8 @@ impl AnalyticsView {
             cal_dirty: true,
             cal_mode: saved_mode,
             cal_ym: calendar::now_ym(bound_zone),
-            cal_day: moon_core::util::display_time::bucket_start(
-                moon_core::util::now_unix_ms_i64() / 1000,
-                86_400,
-                bound_zone,
-            )
-            .unwrap_or(0),
+            cal_day: calendar::today_start(bound_zone),
+            axis: seeded_axis,
             cal_prev: LoadState::default(),
             strat_mode: if probe {
                 tuner::StratMode::Coins
@@ -484,6 +464,7 @@ impl AnalyticsView {
             _cal_subs: cal_subs,
             focus: cx.focus_handle(),
         };
+        this.sync_period_pickers(window, cx);
         this.reload(cx);
         this.schedule_prefetch(cx);
         this.follow_tape_downloads(cx);

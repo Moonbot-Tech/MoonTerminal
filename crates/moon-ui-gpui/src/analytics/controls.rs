@@ -113,26 +113,24 @@ impl AnalyticsView {
     pub(super) fn apply_custom_range(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.restore_default_time(Bound::From, cx);
         self.restore_default_time(Bound::To, cx);
-        let mut f = self.cal_from.read(cx).value();
-        let mut t = self.cal_to.read(cx).value();
-        if let (Some(a), Some(b)) = (f, t)
-            && b < a
-        {
-            (f, t) = (Some(b), Some(a));
-            self.write_bound(Bound::From, f, window, cx);
-            self.write_bound(Bound::To, t, window, cx);
-        }
+        let f = self.cal_from.read(cx).value();
+        let t = self.cal_to.read(cx).value();
         if f.is_none() && t.is_none() {
             return;
         }
         let tomorrow = Period::Today.range(self.bound_zone()).1;
-        let next = {
-            let (from, to) = custom_bounds(f, t, tomorrow, self.bound_zone());
-            Period::Custom(from, to)
-        };
+        let current = self.active_period();
+        // Compare resolved instants: the local clock can move back within the range.
+        let (mut from, mut to) = custom_bounds(f, t, tomorrow, current, self.bound_zone());
+        if from >= to && f.is_some() && t.is_some() {
+            self.write_bound(Bound::From, t, window, cx);
+            self.write_bound(Bound::To, f, window, cx);
+            (from, to) = custom_bounds(t, f, tomorrow, current, self.bound_zone());
+        }
+        let next = Period::Custom(from, to);
         // Programmatic writes (tab switch, preset reset, the swap above) emit `Change` too, so
         // without this the window would re-apply the period it already holds and loop.
-        if self.active_period() == next {
+        if current == next {
             return;
         }
         self.set_period(next, window, cx);
