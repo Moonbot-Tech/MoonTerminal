@@ -6,8 +6,7 @@
 //! not match its folder, a `locales/` folder has no `Language::ALL` variant, or an `ALL`
 //! variant has no folder.
 //!
-//! `SHIPPED` is an explicit list checked against `crates/moon-core/src/config/lang.rs` as text
-//! by the last test, so the two lists cannot diverge quietly.
+//! `SHIPPED` is an independent expectation for the languages exposed by the application.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -258,10 +257,6 @@ fn stem_suffix_matches_folder() {
 }
 
 /// `locales/` folders, the codes of `Language::ALL`, and [`SHIPPED`] are the same set.
-///
-/// A folder with no `ALL` variant fails, and an `ALL` variant with no folder fails. The enum
-/// lives in `crates/moon-core/src/config/lang.rs`; this check reads the `ALL` list and the
-/// `code()` arms as text, matching the source-based approach of this contract suite.
 #[test]
 fn languages_match_language_all() {
     let root = locales_root();
@@ -274,7 +269,14 @@ fn languages_match_language_all() {
         }
     }
     let shipped: BTreeSet<String> = SHIPPED.iter().map(|code| (*code).to_string()).collect();
-    let codes = language_all_codes(&support::read_core_src("config/lang.rs"));
+    let mut codes = BTreeSet::new();
+    for language in moon_core::config::Language::ALL {
+        let code = language.code();
+        assert!(
+            codes.insert(code.to_owned()),
+            "duplicate language code {code}"
+        );
+    }
     assert_eq!(
         dirs, shipped,
         "locales/ folders must match SHIPPED and Language::ALL"
@@ -283,153 +285,4 @@ fn languages_match_language_all() {
         codes, shipped,
         "Language::ALL codes must match SHIPPED and the locales/ folders"
     );
-}
-
-/// A rustfmt wrap of `Language::ALL` must still resolve every shipped code.
-///
-/// Once the array exceeds the width, rustfmt puts `= [` on the declaration line
-/// and each `Language::X` on its own line. A reader that keeps only the
-/// `pub const ALL` line then sees an empty list, so this contract fails on a
-/// formatting edit and hides a real language drift.
-#[test]
-fn language_all_codes_reads_a_wrapped_array() {
-    let wrapped = r#"
-impl Language {
-    pub const ALL: [Language; 7] = [
-        Language::Ru,
-        Language::En,
-        Language::Es,
-        Language::Uk,
-        Language::Tr,
-        Language::Pt,
-        Language::Vi,
-    ];
-
-    pub fn code(self) -> &'static str {
-        match self {
-            Language::Ru => "ru",
-            Language::En => "en",
-            Language::Es => "es",
-            Language::Uk => "uk",
-            Language::Tr => "tr",
-            Language::Pt => "pt",
-            Language::Vi => "vi",
-        }
-    }
-}
-"#;
-    let codes = language_all_codes(wrapped);
-    assert_eq!(
-        codes,
-        BTreeSet::from([
-            "en".to_string(),
-            "es".to_string(),
-            "pt".to_string(),
-            "ru".to_string(),
-            "tr".to_string(),
-            "uk".to_string(),
-            "vi".to_string(),
-        ])
-    );
-}
-
-/// Codes of the variants listed in `Language::ALL`, resolved through `code()`.
-///
-/// The initializer may be one line or a rustfmt wrap. The span runs from
-/// `pub const ALL` through the statement's closing `];`, so a value bracket
-/// that starts on the next line is still part of the list. The bracketed list
-/// after `=` is the value. The `[Language; N]` type before `=` is ignored.
-/// Each `Language::X` is mapped with the `code()` match arm, not with `label()`
-/// or `from_code`.
-///
-/// Args:
-///     lang_rs: Full text of `crates/moon-core/src/config/lang.rs`.
-///
-/// Returns:
-///     One code per `ALL` variant. Panics when `ALL` or a `code()` arm is missing.
-fn language_all_codes(lang_rs: &str) -> BTreeSet<String> {
-    let arms = code_arms(lang_rs);
-    let start = lang_rs
-        .find("pub const ALL")
-        .expect("Language::ALL must stay in crates/moon-core/src/config/lang.rs");
-    let tail = &lang_rs[start..];
-    let end = tail
-        .find("];")
-        .expect("Language::ALL must assign a bracketed list");
-    // `end` points at `]`; include `];` so the value's closing bracket stays in the span.
-    let span = &tail[..end + 2];
-    let after_eq = span
-        .split_once('=')
-        .expect("Language::ALL must assign a list")
-        .1;
-    let list = after_eq
-        .split_once('[')
-        .and_then(|(_, rest)| rest.split_once(']'))
-        .expect("Language::ALL must assign a bracketed list")
-        .0;
-    let mut codes = BTreeSet::new();
-    for variant in list
-        .split(',')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-    {
-        let code = arms.get(variant).unwrap_or_else(|| {
-            panic!("{variant} is in Language::ALL but Language::code has no arm for it")
-        });
-        assert!(
-            codes.insert(code.clone()),
-            "Language::ALL maps more than one variant to {code}"
-        );
-    }
-    assert!(
-        !codes.is_empty(),
-        "Language::ALL must list at least one variant"
-    );
-    codes
-}
-
-/// `Language::X => "code"` arms inside `Language::code`.
-///
-/// Args:
-///     lang_rs: Full text of `crates/moon-core/src/config/lang.rs`.
-///
-/// Returns:
-///     Variant path to locale code. Panics when `code()` is missing or has no arms.
-fn code_arms(lang_rs: &str) -> BTreeMap<String, String> {
-    let mut lines = lang_rs.lines();
-    if lines
-        .by_ref()
-        .find(|line| line.contains("fn code("))
-        .is_none()
-    {
-        panic!("Language::code must stay in crates/moon-core/src/config/lang.rs");
-    }
-    let mut arms = BTreeMap::new();
-    for line in lines {
-        if line.contains("fn ") {
-            break;
-        }
-        let Some((left, right)) = line.trim().split_once("=>") else {
-            continue;
-        };
-        let variant = left.trim();
-        if !variant.starts_with("Language::") {
-            continue;
-        }
-        let quoted = right.trim().trim_end_matches(',');
-        let Some(code) = quoted
-            .strip_prefix('"')
-            .and_then(|rest| rest.split('"').next())
-        else {
-            panic!("Language::code arm {variant} must map to a quoted code");
-        };
-        if arms.insert(variant.to_string(), code.to_string()).is_some() {
-            panic!("Language::code repeats {variant}");
-        }
-    }
-    assert!(
-        !arms.is_empty(),
-        "Language::code must map each variant to a code"
-    );
-    arms
 }
