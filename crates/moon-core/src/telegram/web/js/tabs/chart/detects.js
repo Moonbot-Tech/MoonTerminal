@@ -11,7 +11,7 @@ import { finiteNumber } from "../../core/format.js";
 import { tr, trf } from "../../core/i18n.js";
 import { current } from "../../core/nav.js";
 import { afterPress } from "../../core/press.js";
-import { payloads } from "../../core/store.js";
+import { coreById } from "../../core/store.js";
 import { pageVisible } from "../../core/telegram.js";
 import { activeTab, chartLayers } from "../../trade/prefs.js";
 import { button } from "../../ui/button.js";
@@ -120,10 +120,10 @@ function paintChartDetects() {
 
 /** A core's name from the cores read or the chart's own, or its id. */
 function coreNameOf(id) {
-    var list = payloads.cores && Array.isArray(payloads.cores.cores) ? payloads.cores.cores : [];
+    var core = coreById(id);
+    if (core) return core.name || String(id);
     var held = viewLive && viewLive.data && Array.isArray(viewLive.data.positions) ? viewLive.data.positions : [];
     var i;
-    for (i = 0; i < list.length; i++) if (list[i].id === id) return list[i].name || String(id);
     for (i = 0; i < held.length; i++) if (String(held[i].core) === String(id) && held[i].core_name) return held[i].core_name;
     return String(id);
 }

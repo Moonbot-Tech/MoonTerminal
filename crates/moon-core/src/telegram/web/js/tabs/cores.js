@@ -10,7 +10,7 @@ import { hapticSelection } from "../core/haptics.js";
 import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
 import { afterPress } from "../core/press.js";
-import { hasData, payloads } from "../core/store.js";
+import { coreById, hasData, payloads } from "../core/store.js";
 import { headerBackAvailable } from "../core/telegram.js";
 import { button, chartIcon } from "../ui/button.js";
 import { detailLine } from "../ui/detail-line.js";
@@ -273,7 +273,7 @@ function feedbackFor(key) {
     if (key === "all") return { slot };
     /** Recheck the latest grant by ID, never by row position or display name. */
     function canReturn() {
-        return current === "cores" && hasData.cores && coreDetailId !== key && !!findCore(payloads.cores.cores || [], key);
+        return current === "cores" && hasData.cores && coreDetailId !== key && !!coreById(key);
     }
     /** Navigation only. The original write must never be repeated. */
     function returnToTarget() {
@@ -318,7 +318,7 @@ function paintCores() {
     var y = window.scrollY;
     var data = payloads.cores || {};
     var cores = data.cores || [];
-    var shown = coreDetailId == null ? null : findCore(cores, coreDetailId);
+    var shown = coreDetailId == null ? null : coreById(coreDetailId);
     if (coreDetailId != null && !shown) {
         coreDetailId = null;
         missingCore = true;
@@ -461,14 +461,6 @@ function ensureCoresToday() {
             hero.replaceWith(coresHero(payloads.cores, payloads.cores.cores));
         });
     });
-}
-
-function findCore(cores, id) {
-    var i;
-    for (i = 0; i < cores.length; i++) {
-        if (cores[i] && cores[i].id === id) return cores[i];
-    }
-    return null;
 }
 
 function openCoreDetail(id) {

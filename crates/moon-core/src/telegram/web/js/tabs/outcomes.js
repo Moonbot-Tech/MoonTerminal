@@ -5,7 +5,7 @@ import { commandUnresolved } from "../core/api.js";
 import { clockAt, sideLabel } from "../core/format.js";
 import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
-import { payloads } from "../core/store.js";
+import { coreById, payloads } from "../core/store.js";
 import { showCmdLine, showOrderCheck } from "../ui/cmd-line.js";
 import { sheetToken } from "../ui/sheet.js";
 
@@ -31,7 +31,7 @@ export function commandTarget(path, body, order) {
             shortTarget: [label, compactCore(coreName)].filter(Boolean).join(" · ")
         };
     }
-    var core = payloads.cores?.cores?.find(c => c.id === body.core);
+    var core = coreById(body.core);
     var strategyCore = payloads.strategies?.cores?.find(c => c.core === body.core);
     var target = core?.name || strategyCore?.core_name || "";
     var action = tr("mini_cancel_all");

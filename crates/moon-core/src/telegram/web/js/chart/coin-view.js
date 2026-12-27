@@ -16,7 +16,7 @@ import { chartChips, pressChip } from "../ui/chip.js";
 import { chartRead } from "../ui/updated.js";
 import { BOOK_STALE_MS, CHART_LOAD_WAIT_MS, CHART_MIN_SPAN_MS, CHART_POLL_MS, CHART_SLOW_POLL_MS, CHART_TRANSIENT_TRIES, HISTORY_MAX_SPAN_MS, HISTORY_PENDING_MS, HISTORY_REFRESH_MS, HISTORY_RETRY_MS, LIVE_MAX_SPAN_MS, STREAM_GLIDE_MIN_MS, STREAM_POLL_MS } from "./constants.js";
 import { mergeRing, mergeSnapshot, retainedState } from "./data.js";
-import { chartArea, chartLegend, chartSkeleton, chartState, chartTransient, setLiveTag, staleSeconds } from "./frame.js";
+import { chartArea, chartLegend, chartSkeleton, chartState, chartTransient, levelTone, setLiveTag, staleSeconds } from "./frame.js";
 import { candleList, candlePager, mergeCandles, receivePage, seriesBounds, wantPage } from "./history.js";
 import { dealMarks } from "./marks.js";
 import { liveStream } from "./stream.js";
@@ -66,12 +66,6 @@ function coinLevels(levels, ownCore) {
         // A stop belongs to a position: an entry still waiting draws none, whatever the
         // host sends with it.
         if (l.kind === "stop" && l.pending === true) continue;
-        var tone = l.kind === "trail_take" ? "--trail-take"
-            : l.kind === "stop" ? "--stop"
-            : l.kind === "take" ? (l.is_short ? "--take-short" : "--take")
-            : l.kind === "buy" ? (l.is_short ? "--short-pending" : "--entry-pending")
-            : l.kind === "buy_placed" ? (l.is_short ? "--short-placed" : "--entry-placed")
-            : l.is_short ? "--short" : "--entry";
         out.push({
             kind: l.kind === "buy_placed" ? "buy" : l.kind,
             core: String(l.core),
@@ -85,7 +79,7 @@ function coinLevels(levels, ownCore) {
             movable: l.movable === true && l.kind !== "trail_take",
             price: l.price,
             // The colour token, which also names the line's pen (`lineStyle`).
-            color: tone,
+            color: levelTone(l.kind, l.is_short),
             short: l.is_short === true,
             fit: true,
             // Only other cores need a name to distinguish their levels from this tab's.

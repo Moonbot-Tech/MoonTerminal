@@ -20,13 +20,19 @@ export function inlineScale(t, repaint) {
     box.setAttribute("data-trade", "scale-inline");
     box.setAttribute("role", "group");
     box.setAttribute("aria-label", tr("mini_chart_scale"));
-    var now = scaleOf(tabKey(t));
+    appendChoices(box, t, scaleOf(tabKey(t)), repaint, false);
+    return box;
+}
+
+function appendChoices(box, t, now, repaint, sheet) {
     SCALE_CHOICES.forEach(function (v) {
         var on = v === now;
-        var b = button("preset-chip" + (on ? " on" : ""), scaleText(v), function () {
+        var label = sheet && v === 0 ? tr("mini_chart_scale_auto") : scaleText(v);
+        var b = button("preset-chip" + (on ? " on" : ""), label, function () {
             setChartScale(tabKey(t), v);
             setChartView({ scale: v });
             hapticSelection();
+            if (sheet) closeSheet();
             repaint();
             if (viewChart) {
                 viewChart.fitY();
@@ -34,10 +40,9 @@ export function inlineScale(t, repaint) {
             }
         });
         b.setAttribute("aria-pressed", on ? "true" : "false");
-        b.setAttribute("data-scale-inline", String(v));
+        b.setAttribute(sheet ? "data-scale" : "data-scale-inline", String(v));
         box.appendChild(b);
     });
-    return box;
 }
 
 /**
@@ -61,23 +66,7 @@ export function openScaleMenu(repaintScale) {
     chartSheet(tr("mini_chart_scale"), function (body) {
         body.appendChild(el("p", "settings-caption", tr("mini_chart_scale_note")));
         var grid = el("div", "lev-grid");
-        SCALE_CHOICES.forEach(function (v) {
-            var on = v === now;
-            var b = button("preset-chip" + (on ? " on" : ""), v > 0 ? scaleText(v) : tr("mini_chart_scale_auto"), function () {
-                setChartScale(tabKey(t), v);
-                setChartView({ scale: v });
-                hapticSelection();
-                closeSheet();
-                repaintScale();
-                if (viewChart) {
-                    viewChart.fitY();
-                    viewChart.draw();
-                }
-            });
-            b.setAttribute("aria-pressed", on ? "true" : "false");
-            b.setAttribute("data-scale", String(v));
-            grid.appendChild(b);
-        });
+        appendChoices(grid, t, now, repaintScale, true);
         body.appendChild(grid);
     });
 }
