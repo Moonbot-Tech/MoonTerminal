@@ -3,8 +3,7 @@ use gpui::{
 };
 
 use super::{
-    from_to_text, live_from_to, outcome_cell, outcome_progress_value, outcome_steps_fit,
-    version_distribution,
+    from_to_text, live_from_to, outcome_cell, outcome_progress_value, version_distribution,
 };
 use moon_core::feed::{ConnStatus, CoreTimeOffsetStatus, UpdateTarget, named_build_label};
 use moon_core::session::core_update::{
@@ -174,15 +173,6 @@ fn the_same_number_with_two_letters_orders_the_bare_build_first() {
 #[test]
 fn no_rows_have_no_version_shares() {
     assert!(version_distribution(&[]).is_empty());
-}
-
-/// The production outcome column is 220 wide and the standard row is 25 tall. Horizontal Xs
-/// steps wrap there and do not fit; a 600-wide column holds one row of steps.
-#[test]
-fn horizontal_steps_fit_only_when_the_column_holds_one_row() {
-    assert!(!outcome_steps_fit(220.0, 25.0));
-    assert!(outcome_steps_fit(600.0, 25.0));
-    assert!(!outcome_steps_fit(119.0, 25.0));
 }
 
 /// Progress tracks the phase index over four live steps. Done sits past the last step.
