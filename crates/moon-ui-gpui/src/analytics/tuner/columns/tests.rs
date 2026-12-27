@@ -84,9 +84,15 @@ fn quote_money_keeps_its_currency_precision_and_grouping() {
     assert_eq!((COL_PROFIT.text)(&group), "+1 842.00 USDT");
     assert_eq!((COL_AVG_ORDER.text)(&group), "1 842.50 USDT");
 
+    for value in [-0.001, 0.0, 0.001] {
+        group.profit = value;
+        assert_eq!((COL_PROFIT.text)(&group), "0.00 USDT");
+    }
     let btc = QuoteCurrency::from_report_ordinal(0).expect("BTC report ordinal");
     group.profit = 0.12345678;
     group.quote = QuoteScope::Single(btc);
     set_pnl_unit(Some(ProfitUnit::Quote(btc)));
     assert_eq!((COL_PROFIT.text)(&group), "+0.12345678 BTC");
+    group.profit = -0.000000001;
+    assert_eq!((COL_PROFIT.text)(&group), "0 BTC");
 }
