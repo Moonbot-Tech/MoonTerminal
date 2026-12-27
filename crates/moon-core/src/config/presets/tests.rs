@@ -5,6 +5,8 @@ use serde_json::json;
 use super::*;
 use crate::config::{LiteCfg, ProfileAge, WindowLayout, toml_io};
 
+mod v1_golden;
+
 /// A truncated file must fail before any settings are returned.
 #[test]
 fn malformed_file_is_refused() {

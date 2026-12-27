@@ -1,0 +1,63 @@
+{
+  "format": 1,
+  "id": "user.00000000-0000-4000-8000-000000000004",
+  "name": {
+    "text": "Saved columns"
+  },
+  "description": {
+    "text": ""
+  },
+  "mode": "manual",
+  "sections": {
+    "columns": {
+      "orders": {
+        "order": [
+          "token",
+          "pnl",
+          "core",
+          "size"
+        ],
+        "visible": [
+          "token",
+          "pnl",
+          "core"
+        ]
+      },
+      "report": {
+        "order": [
+          "coin",
+          "core_name",
+          "closedate",
+          "buydate"
+        ],
+        "visible": [
+          "coin",
+          "closedate"
+        ]
+      }
+    },
+    "manual_dock": {
+      "center": {
+        "axis": "vertical",
+        "children": [
+          [
+            {
+              "kind": "panel",
+              "name": "Report"
+            },
+            null
+          ],
+          [
+            {
+              "kind": "panel",
+              "name": "Orders"
+            },
+            0.3
+          ]
+        ],
+        "kind": "split"
+      }
+    },
+    "mode": "manual"
+  }
+}

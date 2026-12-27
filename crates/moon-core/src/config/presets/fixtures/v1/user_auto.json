@@ -1,0 +1,42 @@
+{
+  "format": 1,
+  "id": "user.00000000-0000-4000-8000-000000000005",
+  "name": {
+    "text": "Saved auto"
+  },
+  "description": {
+    "text": ""
+  },
+  "mode": "auto",
+  "sections": {
+    "auto_dock": {
+      "center": {
+        "axis": "horizontal",
+        "children": [
+          [
+            {
+              "active": "Report",
+              "kind": "tabs",
+              "panels": [
+                "ChartTabs",
+                "Report",
+                "Log"
+              ]
+            },
+            null
+          ],
+          [
+            {
+              "kind": "panel",
+              "name": "Orders"
+            },
+            0.36
+          ]
+        ],
+        "kind": "split"
+      },
+      "rail_width": 236
+    },
+    "mode": "auto"
+  }
+}

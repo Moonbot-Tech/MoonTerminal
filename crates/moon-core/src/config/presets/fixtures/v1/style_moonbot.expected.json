@@ -1,0 +1,1064 @@
+{
+  "1094x606": {
+    "panels": {
+      "BtcMini": [
+        1,
+        431,
+        338,
+        174
+      ],
+      "ChartTabs": [
+        347,
+        33,
+        746,
+        445
+      ],
+      "Coins": [
+        1,
+        30,
+        338,
+        364
+      ],
+      "DetectsStrip": [
+        347,
+        1,
+        746,
+        24
+      ],
+      "Orders": [
+        347,
+        515,
+        746,
+        90
+      ]
+    },
+    "tabs": [
+      {
+        "panels": [
+          "Orders",
+          "Report",
+          "Assets",
+          "CoreStatus",
+          "Log"
+        ],
+        "active": "Orders"
+      }
+    ],
+    "closed": [],
+    "controls": [
+      "header.workspace_mode",
+      "header.market_badge",
+      "header.core_gear",
+      "header.balance",
+      "header.manual_strategy",
+      "header.ticker",
+      "header.quiet",
+      "header.clock",
+      "toolbar.own_trade",
+      "toolbar.size_buttons",
+      "toolbar.leverage",
+      "toolbar.take_profit",
+      "toolbar.sell_buttons",
+      "toolbar.live",
+      "toolbar.profit_monitor",
+      "toolbar.screener",
+      "toolbar.strategies",
+      "toolbar.analytics",
+      "toolbar.settings",
+      "chart.fig_tools",
+      "chart.coin_search",
+      "chart.history_all_cores",
+      "chart.scale",
+      "chart.gather_windows",
+      "chart.candles",
+      "chart.graphics",
+      "chart.history",
+      "chart.labels",
+      "chart.auto_figures",
+      "chart.volumes",
+      "chart.layout",
+      "panels.detects_gear"
+    ],
+    "size_buttons": 6,
+    "sell_buttons": 6,
+    "silence_hidden_hotkeys": false,
+    "chart_tabs": [
+      "main"
+    ],
+    "chart_view": {
+      "main": {
+        "candle_view": {
+          "tf_min": 1,
+          "mode": 0,
+          "trade_candles": 65535,
+          "hide_candles": 65535,
+          "trades_limit": 50000,
+          "outline_px": 1.0,
+          "wicks_in_zone": true,
+          "neutral_in_zone": false
+        },
+        "chart_graphics": {
+          "trade_arrow_scale": 1.2999999523162842,
+          "connector_thickness_px": 3.0,
+          "show_real_trades": true,
+          "show_emulator_trades": true,
+          "trade_history_style": "marks",
+          "history_all_cores": false,
+          "hide_closed_sell_line": true,
+          "hide_order_move_history": false,
+          "last_price_line": true,
+          "mark_price_line": false,
+          "price_level_line": false,
+          "price_level_label": "right",
+          "moonshot_zone": true,
+          "liquidations": false,
+          "core_order_lines": true,
+          "marker_scale": 0.699999988079071,
+          "trade_volume_alpha": 0.3499999940395355,
+          "trade_kind": "crosses",
+          "trade_merge_ms": 100,
+          "trade_small_pct": 50,
+          "candle_volume_style": 2,
+          "candle_volume_height": 0.10000000149011612,
+          "candle_volume_alpha": 0.30000001192092896,
+          "candle_volume_scale": [
+            110,
+            110,
+            110
+          ],
+          "candle_volume_sides": false,
+          "candle_volume_stacked": false,
+          "candle_volume_tf_s": 0,
+          "candle_volume_scale_right": false,
+          "candle_volume_labels_over": false,
+          "hvol_enabled": false,
+          "hvol_tf_s": 0,
+          "hvol_price_frame_pct": 0.10000000149011612,
+          "hvol_width": 0.20000000298023224,
+          "hvol_side": "right",
+          "hvol_stacked": false,
+          "hvol_overlay": false,
+          "hvol_hide_captions": false,
+          "book_kind": "bars",
+          "ladder_big_pct": 50,
+          "book_width_px": 220.0,
+          "cursor_labels": {
+            "order_size": "chart-above",
+            "depth": "book-above",
+            "percent": "book-below",
+            "order": [
+              "order-size",
+              "depth",
+              "percent"
+            ]
+          }
+        },
+        "chart_labels": {
+          "rev": 1,
+          "rows": [
+            {
+              "zone": "chart_top",
+              "align": "left",
+              "parts": [
+                {
+                  "field": "open_orders",
+                  "style": {
+                    "color": {
+                      "mode": "fixed",
+                      "rgb": 9279918
+                    },
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "exposure",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "open_pnl_money",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "open_pnl_pct",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "zone_top",
+              "align": "center",
+              "parts": [
+                {
+                  "field": "coin",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "chart_top",
+              "align": "right",
+              "parts": [
+                {
+                  "field": "scale_badge",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "chart_top",
+              "align": "center",
+              "parts": [
+                {
+                  "field": "core",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "preset": "strategy_filters",
+              "zone": "chart_top",
+              "align": "left",
+              "collapsed": true,
+              "flow": "column",
+              "parts": [
+                {
+                  "field": "strategy_filters",
+                  "style": {
+                    "size_mult": 1.0,
+                    "caption": false
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "preset": "arbitrage",
+              "zone": "chart_bottom",
+              "align": "left",
+              "flow": "column",
+              "parts": [
+                {
+                  "field": "arb_column",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "preset": "session",
+              "zone": "chart_top",
+              "align": "left",
+              "parts": [
+                {
+                  "field": "session_pnl",
+                  "style": {},
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "session_profit",
+                  "style": {},
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "chart_bottom",
+              "align": "right",
+              "parts": [
+                {
+                  "field": "act_panic_sell",
+                  "style": {},
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "chart_bottom",
+              "align": "right",
+              "placement": "row",
+              "parts": [
+                {
+                  "field": "act_cancel_buy",
+                  "style": {},
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "chart_bottom",
+              "align": "left",
+              "parts": [
+                {
+                  "field": "act_auto_figures",
+                  "style": {},
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "zone_bottom",
+              "align": "right",
+              "gap": 8,
+              "parts": [
+                {
+                  "field": "act_temp_ban",
+                  "style": {
+                    "size_mult": 1.25
+                  },
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "temp_ban_left",
+                  "style": {
+                    "size_mult": 1.25
+                  },
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "act_favorite",
+                  "style": {},
+                  "pnl_basis": "all"
+                }
+              ]
+            }
+          ]
+        },
+        "orderbook_enabled": true,
+        "show_zone": true
+      },
+      "main_detects": false
+    },
+    "columns": null,
+    "exchange_books": null,
+    "rail_width": null
+  },
+  "1600x900": {
+    "panels": {
+      "BtcMini": [
+        1,
+        725,
+        338,
+        174
+      ],
+      "ChartTabs": [
+        347,
+        33,
+        1252,
+        680
+      ],
+      "Coins": [
+        1,
+        30,
+        338,
+        658
+      ],
+      "DetectsStrip": [
+        347,
+        1,
+        1252,
+        24
+      ],
+      "Orders": [
+        347,
+        750,
+        1252,
+        149
+      ]
+    },
+    "tabs": [
+      {
+        "panels": [
+          "Orders",
+          "Report",
+          "Assets",
+          "CoreStatus",
+          "Log"
+        ],
+        "active": "Orders"
+      }
+    ],
+    "closed": [],
+    "controls": [
+      "header.workspace_mode",
+      "header.market_badge",
+      "header.core_gear",
+      "header.balance",
+      "header.manual_strategy",
+      "header.ticker",
+      "header.quiet",
+      "header.clock",
+      "toolbar.own_trade",
+      "toolbar.size_buttons",
+      "toolbar.leverage",
+      "toolbar.take_profit",
+      "toolbar.sell_buttons",
+      "toolbar.live",
+      "toolbar.profit_monitor",
+      "toolbar.screener",
+      "toolbar.strategies",
+      "toolbar.analytics",
+      "toolbar.settings",
+      "chart.fig_tools",
+      "chart.coin_search",
+      "chart.history_all_cores",
+      "chart.scale",
+      "chart.gather_windows",
+      "chart.candles",
+      "chart.graphics",
+      "chart.history",
+      "chart.labels",
+      "chart.auto_figures",
+      "chart.volumes",
+      "chart.layout",
+      "panels.detects_gear"
+    ],
+    "size_buttons": 6,
+    "sell_buttons": 6,
+    "silence_hidden_hotkeys": false,
+    "chart_tabs": [
+      "main"
+    ],
+    "chart_view": {
+      "main": {
+        "candle_view": {
+          "tf_min": 1,
+          "mode": 0,
+          "trade_candles": 65535,
+          "hide_candles": 65535,
+          "trades_limit": 50000,
+          "outline_px": 1.0,
+          "wicks_in_zone": true,
+          "neutral_in_zone": false
+        },
+        "chart_graphics": {
+          "trade_arrow_scale": 1.2999999523162842,
+          "connector_thickness_px": 3.0,
+          "show_real_trades": true,
+          "show_emulator_trades": true,
+          "trade_history_style": "marks",
+          "history_all_cores": false,
+          "hide_closed_sell_line": true,
+          "hide_order_move_history": false,
+          "last_price_line": true,
+          "mark_price_line": false,
+          "price_level_line": false,
+          "price_level_label": "right",
+          "moonshot_zone": true,
+          "liquidations": false,
+          "core_order_lines": true,
+          "marker_scale": 0.699999988079071,
+          "trade_volume_alpha": 0.3499999940395355,
+          "trade_kind": "crosses",
+          "trade_merge_ms": 100,
+          "trade_small_pct": 50,
+          "candle_volume_style": 2,
+          "candle_volume_height": 0.10000000149011612,
+          "candle_volume_alpha": 0.30000001192092896,
+          "candle_volume_scale": [
+            110,
+            110,
+            110
+          ],
+          "candle_volume_sides": false,
+          "candle_volume_stacked": false,
+          "candle_volume_tf_s": 0,
+          "candle_volume_scale_right": false,
+          "candle_volume_labels_over": false,
+          "hvol_enabled": false,
+          "hvol_tf_s": 0,
+          "hvol_price_frame_pct": 0.10000000149011612,
+          "hvol_width": 0.20000000298023224,
+          "hvol_side": "right",
+          "hvol_stacked": false,
+          "hvol_overlay": false,
+          "hvol_hide_captions": false,
+          "book_kind": "bars",
+          "ladder_big_pct": 50,
+          "book_width_px": 220.0,
+          "cursor_labels": {
+            "order_size": "chart-above",
+            "depth": "book-above",
+            "percent": "book-below",
+            "order": [
+              "order-size",
+              "depth",
+              "percent"
+            ]
+          }
+        },
+        "chart_labels": {
+          "rev": 1,
+          "rows": [
+            {
+              "zone": "chart_top",
+              "align": "left",
+              "parts": [
+                {
+                  "field": "open_orders",
+                  "style": {
+                    "color": {
+                      "mode": "fixed",
+                      "rgb": 9279918
+                    },
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "exposure",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "open_pnl_money",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "open_pnl_pct",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "zone_top",
+              "align": "center",
+              "parts": [
+                {
+                  "field": "coin",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "chart_top",
+              "align": "right",
+              "parts": [
+                {
+                  "field": "scale_badge",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "chart_top",
+              "align": "center",
+              "parts": [
+                {
+                  "field": "core",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "preset": "strategy_filters",
+              "zone": "chart_top",
+              "align": "left",
+              "collapsed": true,
+              "flow": "column",
+              "parts": [
+                {
+                  "field": "strategy_filters",
+                  "style": {
+                    "size_mult": 1.0,
+                    "caption": false
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "preset": "arbitrage",
+              "zone": "chart_bottom",
+              "align": "left",
+              "flow": "column",
+              "parts": [
+                {
+                  "field": "arb_column",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "preset": "session",
+              "zone": "chart_top",
+              "align": "left",
+              "parts": [
+                {
+                  "field": "session_pnl",
+                  "style": {},
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "session_profit",
+                  "style": {},
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "chart_bottom",
+              "align": "right",
+              "parts": [
+                {
+                  "field": "act_panic_sell",
+                  "style": {},
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "chart_bottom",
+              "align": "right",
+              "placement": "row",
+              "parts": [
+                {
+                  "field": "act_cancel_buy",
+                  "style": {},
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "chart_bottom",
+              "align": "left",
+              "parts": [
+                {
+                  "field": "act_auto_figures",
+                  "style": {},
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "zone_bottom",
+              "align": "right",
+              "gap": 8,
+              "parts": [
+                {
+                  "field": "act_temp_ban",
+                  "style": {
+                    "size_mult": 1.25
+                  },
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "temp_ban_left",
+                  "style": {
+                    "size_mult": 1.25
+                  },
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "act_favorite",
+                  "style": {},
+                  "pnl_basis": "all"
+                }
+              ]
+            }
+          ]
+        },
+        "orderbook_enabled": true,
+        "show_zone": true
+      },
+      "main_detects": false
+    },
+    "columns": null,
+    "exchange_books": null,
+    "rail_width": null
+  },
+  "2560x1440": {
+    "panels": {
+      "BtcMini": [
+        1,
+        1265,
+        338,
+        174
+      ],
+      "ChartTabs": [
+        347,
+        33,
+        2212,
+        1112
+      ],
+      "Coins": [
+        1,
+        30,
+        338,
+        1198
+      ],
+      "DetectsStrip": [
+        347,
+        1,
+        2212,
+        24
+      ],
+      "Orders": [
+        347,
+        1182,
+        2212,
+        257
+      ]
+    },
+    "tabs": [
+      {
+        "panels": [
+          "Orders",
+          "Report",
+          "Assets",
+          "CoreStatus",
+          "Log"
+        ],
+        "active": "Orders"
+      }
+    ],
+    "closed": [],
+    "controls": [
+      "header.workspace_mode",
+      "header.market_badge",
+      "header.core_gear",
+      "header.balance",
+      "header.manual_strategy",
+      "header.ticker",
+      "header.quiet",
+      "header.clock",
+      "toolbar.own_trade",
+      "toolbar.size_buttons",
+      "toolbar.leverage",
+      "toolbar.take_profit",
+      "toolbar.sell_buttons",
+      "toolbar.live",
+      "toolbar.profit_monitor",
+      "toolbar.screener",
+      "toolbar.strategies",
+      "toolbar.analytics",
+      "toolbar.settings",
+      "chart.fig_tools",
+      "chart.coin_search",
+      "chart.history_all_cores",
+      "chart.scale",
+      "chart.gather_windows",
+      "chart.candles",
+      "chart.graphics",
+      "chart.history",
+      "chart.labels",
+      "chart.auto_figures",
+      "chart.volumes",
+      "chart.layout",
+      "panels.detects_gear"
+    ],
+    "size_buttons": 6,
+    "sell_buttons": 6,
+    "silence_hidden_hotkeys": false,
+    "chart_tabs": [
+      "main"
+    ],
+    "chart_view": {
+      "main": {
+        "candle_view": {
+          "tf_min": 1,
+          "mode": 0,
+          "trade_candles": 65535,
+          "hide_candles": 65535,
+          "trades_limit": 50000,
+          "outline_px": 1.0,
+          "wicks_in_zone": true,
+          "neutral_in_zone": false
+        },
+        "chart_graphics": {
+          "trade_arrow_scale": 1.2999999523162842,
+          "connector_thickness_px": 3.0,
+          "show_real_trades": true,
+          "show_emulator_trades": true,
+          "trade_history_style": "marks",
+          "history_all_cores": false,
+          "hide_closed_sell_line": true,
+          "hide_order_move_history": false,
+          "last_price_line": true,
+          "mark_price_line": false,
+          "price_level_line": false,
+          "price_level_label": "right",
+          "moonshot_zone": true,
+          "liquidations": false,
+          "core_order_lines": true,
+          "marker_scale": 0.699999988079071,
+          "trade_volume_alpha": 0.3499999940395355,
+          "trade_kind": "crosses",
+          "trade_merge_ms": 100,
+          "trade_small_pct": 50,
+          "candle_volume_style": 2,
+          "candle_volume_height": 0.10000000149011612,
+          "candle_volume_alpha": 0.30000001192092896,
+          "candle_volume_scale": [
+            110,
+            110,
+            110
+          ],
+          "candle_volume_sides": false,
+          "candle_volume_stacked": false,
+          "candle_volume_tf_s": 0,
+          "candle_volume_scale_right": false,
+          "candle_volume_labels_over": false,
+          "hvol_enabled": false,
+          "hvol_tf_s": 0,
+          "hvol_price_frame_pct": 0.10000000149011612,
+          "hvol_width": 0.20000000298023224,
+          "hvol_side": "right",
+          "hvol_stacked": false,
+          "hvol_overlay": false,
+          "hvol_hide_captions": false,
+          "book_kind": "bars",
+          "ladder_big_pct": 50,
+          "book_width_px": 220.0,
+          "cursor_labels": {
+            "order_size": "chart-above",
+            "depth": "book-above",
+            "percent": "book-below",
+            "order": [
+              "order-size",
+              "depth",
+              "percent"
+            ]
+          }
+        },
+        "chart_labels": {
+          "rev": 1,
+          "rows": [
+            {
+              "zone": "chart_top",
+              "align": "left",
+              "parts": [
+                {
+                  "field": "open_orders",
+                  "style": {
+                    "color": {
+                      "mode": "fixed",
+                      "rgb": 9279918
+                    },
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "exposure",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "open_pnl_money",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "open_pnl_pct",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "zone_top",
+              "align": "center",
+              "parts": [
+                {
+                  "field": "coin",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "chart_top",
+              "align": "right",
+              "parts": [
+                {
+                  "field": "scale_badge",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "chart_top",
+              "align": "center",
+              "parts": [
+                {
+                  "field": "core",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "preset": "strategy_filters",
+              "zone": "chart_top",
+              "align": "left",
+              "collapsed": true,
+              "flow": "column",
+              "parts": [
+                {
+                  "field": "strategy_filters",
+                  "style": {
+                    "size_mult": 1.0,
+                    "caption": false
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "preset": "arbitrage",
+              "zone": "chart_bottom",
+              "align": "left",
+              "flow": "column",
+              "parts": [
+                {
+                  "field": "arb_column",
+                  "style": {
+                    "size_mult": 1.5
+                  },
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "preset": "session",
+              "zone": "chart_top",
+              "align": "left",
+              "parts": [
+                {
+                  "field": "session_pnl",
+                  "style": {},
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "session_profit",
+                  "style": {},
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "chart_bottom",
+              "align": "right",
+              "parts": [
+                {
+                  "field": "act_panic_sell",
+                  "style": {},
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "chart_bottom",
+              "align": "right",
+              "placement": "row",
+              "parts": [
+                {
+                  "field": "act_cancel_buy",
+                  "style": {},
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "chart_bottom",
+              "align": "left",
+              "parts": [
+                {
+                  "field": "act_auto_figures",
+                  "style": {},
+                  "pnl_basis": "all"
+                }
+              ]
+            },
+            {
+              "zone": "zone_bottom",
+              "align": "right",
+              "gap": 8,
+              "parts": [
+                {
+                  "field": "act_temp_ban",
+                  "style": {
+                    "size_mult": 1.25
+                  },
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "temp_ban_left",
+                  "style": {
+                    "size_mult": 1.25
+                  },
+                  "pnl_basis": "all"
+                },
+                {
+                  "field": "act_favorite",
+                  "style": {},
+                  "pnl_basis": "all"
+                }
+              ]
+            }
+          ]
+        },
+        "orderbook_enabled": true,
+        "show_zone": true
+      },
+      "main_detects": false
+    },
+    "columns": null,
+    "exchange_books": null,
+    "rail_width": null
+  }
+}

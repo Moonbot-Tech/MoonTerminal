@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "id": "user.00000000-0000-4000-8000-000000000002",
+  "name": {
+    "text": "Saved controls"
+  },
+  "description": {
+    "text": ""
+  },
+  "mode": "manual",
+  "sections": {
+    "lite": {
+      "cfg": {
+        "controls": {
+          "chart.graphics": false,
+          "chart.history": false,
+          "header.balance": false,
+          "header.ticker": false,
+          "panels.detects_gear": false,
+          "toolbar.leverage": false,
+          "toolbar.screener": false,
+          "toolbar.take_profit": true
+        },
+        "on": true,
+        "sell_buttons": 0,
+        "size_buttons": 3
+      },
+      "silence_hidden_hotkeys": true
+    },
+    "manual_dock": {
+      "center": {
+        "axis": "horizontal",
+        "children": [
+          [
+            {
+              "kind": "panel",
+              "name": "ChartTabs"
+            },
+            null
+          ],
+          [
+            {
+              "kind": "panel",
+              "name": "Detects"
+            },
+            0.3
+          ]
+        ],
+        "kind": "split"
+      }
+    },
+    "mode": "manual"
+  }
+}
