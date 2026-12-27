@@ -3345,68 +3345,20 @@ pub(super) fn run(
         // retained latch is what decides whether there is anything to send, so a publish delayed
         // by the rate limit still goes out on the very next tick instead of waiting for another
         // edit event that may never come.
-        if server.feed.strategies {
-            if let Some(snap) = client.snapshot() {
-                let strats = snap.strats();
-                let edit_sig = strategy_edit_sig(strats.strategy_edits());
-                if edit_sig != last_strat_edit_sig {
-                    strat_edit_publish_pending = true;
-                }
-                if strat_edit_publish_pending
-                    && last_strat_edit_pub.elapsed() >= Duration::from_millis(250)
-                {
-                    let open: Vec<StrategyEditRow> = strats
-                        .strategy_edits()
-                        .map(|(id, edit)| StrategyEditRow {
-                            id,
-                            phase: match edit.status() {
-                                StrategyEditStatus::Pending => StrategyEditPhase::Pending,
-                                StrategyEditStatus::TimedOut => StrategyEditPhase::TimedOut,
-                            },
-                            submitted_at_ms: edit.submitted_at().unix_millis(),
-                            fields: edit
-                                .desired()
-                                .fields
-                                .iter()
-                                .map(|(n, v)| (n.to_string(), fmt_field(v)))
-                                .collect(),
-                        })
-                        .collect();
-                    last_strat_edit_sig = edit_sig;
-                    last_strat_edit_pub = Instant::now();
-                    strat_edit_publish_pending = false;
-                    let resolved = std::mem::take(&mut pending_strat_edit_notes);
-                    let had_resolution = !resolved.is_empty();
-                    if tx
-                        .send(FeedMsg::StrategyEdits(StrategyEditSnapshot {
-                            open,
-                            resolved,
-                        }))
-                        .is_err()
-                    {
-                        break;
-                    }
-                    // A terminal resolution changes both the confirmed value and the pending
-                    // marker; force the StrategyRow rebuild into THIS drain so the two never
-                    // appear one publish apart. Do not hold the edit publish back instead — that
-                    // reintroduces the exact drop this block exists to prevent.
-                    if had_resolution {
-                        last_strats = Instant::now()
-                            .checked_sub(Duration::from_secs(1))
-                            .unwrap_or(last_strats);
-                    }
-                }
-            }
-        }
-
-        // Check at 1 Hz except when a full set first replaces retained rows.
-        let check_strategies =
-            (had_domain_event || pending_strat_db_delivery.is_some() || strat_db_retry_due)
-                && last_strats.elapsed() >= Duration::from_secs(1);
-        if server.feed.strategies && (first_after_restart || check_strategies) {
-            last_strats = Instant::now();
-            if let Some(snap) = client.snapshot() {
-                let strats = snap.strats();
+        if let Some(snap) = server.feed.strategies.then(|| client.snapshot()).flatten() {
+            let strats = snap.strats();
+            let edit_sig = strategy_edit_sig(strats.strategy_edits());
+            strat_edit_publish_pending |= edit_sig != last_strat_edit_sig;
+            let publish_edits = strat_edit_publish_pending
+                && last_strat_edit_pub.elapsed() >= Duration::from_millis(250);
+            // A delayed echo may be the only reason this turn woke. Publish any changed rows
+            // before releasing their pending edits, using the same SDK snapshot for both.
+            let had_resolution = publish_edits && !pending_strat_edit_notes.is_empty();
+            let check_strategies =
+                (had_domain_event || pending_strat_db_delivery.is_some() || strat_db_retry_due)
+                    && last_strats.elapsed() >= Duration::from_secs(1);
+            if first_after_restart || had_resolution || check_strategies {
+                last_strats = Instant::now();
 
                 // Publish the schema (per-kind sections/fields) when its revision changes.
                 let sr = strats.strategy_schema_revision();
@@ -3617,6 +3569,38 @@ pub(super) fn run(
                             strat_db_retry_due = true;
                         }
                     }
+                }
+            }
+            if publish_edits {
+                let open: Vec<StrategyEditRow> = strats
+                    .strategy_edits()
+                    .map(|(id, edit)| StrategyEditRow {
+                        id,
+                        phase: match edit.status() {
+                            StrategyEditStatus::Pending => StrategyEditPhase::Pending,
+                            StrategyEditStatus::TimedOut => StrategyEditPhase::TimedOut,
+                        },
+                        submitted_at_ms: edit.submitted_at().unix_millis(),
+                        fields: edit
+                            .desired()
+                            .fields
+                            .iter()
+                            .map(|(n, v)| (n.to_string(), fmt_field(v)))
+                            .collect(),
+                    })
+                    .collect();
+                last_strat_edit_sig = edit_sig;
+                last_strat_edit_pub = Instant::now();
+                strat_edit_publish_pending = false;
+                let resolved = std::mem::take(&mut pending_strat_edit_notes);
+                if tx
+                    .send(FeedMsg::StrategyEdits(StrategyEditSnapshot {
+                        open,
+                        resolved,
+                    }))
+                    .is_err()
+                {
+                    break;
                 }
             }
         }
