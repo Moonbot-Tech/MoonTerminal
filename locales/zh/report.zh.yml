@@ -132,9 +132,9 @@ report.selection.restore_queued: "已加入恢复队列：%{n}。内核响应后
 # Toast caption of a deal delete/restore the core rejected (MoonBot 7.74 F6+).
 report.selection.rows_change: "删除或恢复交易"
 # A strategy purge stopped: the core's report database changed after the deals were read.
-report.selection.changed: "核心上的报告已更改。请刷新报告并重新选择交易。"
+report.selection.changed: "内核上的报告已更改。请刷新报告并重新选择交易。"
 # The core rejected a Report delete/restore (its report database changed); the terminal already deselected that core's deals and re-read the report.
-report.selection.rejected: "核心上的报告已更改，因此没有隐藏或恢复任何交易。已取消选择该核心的交易并重新读取报告——请重新选择。"
+report.selection.rejected: "内核上的报告已更改，因此没有隐藏或恢复任何交易。已取消选择该内核的交易并重新读取报告——请重新选择。"
 # Delete/restore refused before sending: the report replica has no checkpoint yet (epoch 0).
 report.selection.syncing: "报告仍在同步。请稍后重试。"
 # The trigger draws a MoonUI icon asset, added in code; the dictionary contains text only.

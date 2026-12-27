@@ -78,7 +78,7 @@ hotkeys.market_entry.no_venue: "市价入场 %{market} 未发送：内核尚未�
 hotkeys.market_entry.no_price: "市价入场 %{market} 未发送：内核报价中没有最优价（Long 看 ask，Short 看 bid）。"
 hotkeys.market_entry.no_terms: "市价入场 %{market} 未发送：没有订单数量或找不到手动策略，详见日志。"
 hotkeys.market_entry.failed: "市价入场 %{market} 未发送，详见日志。"
-hotkeys.market_entry.not_in_workspace: "市价入场 %{market} 未发送：此窗口不交易该市场所属的核心。"
+hotkeys.market_entry.not_in_workspace: "市价入场 %{market} 未发送：此窗口不交易该市场所属的内核。"
 hotkeys.split_order: "Split Order %{n}"
 hotkeys.split_order_hint: "将指针下的有效出场单拆为 %{n} 份。若指针下没有合适的订单，则仅在该交易对只有一个有效出场单时执行。"
 hotkeys.split_order_x: "Split Order X"

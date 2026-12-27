@@ -211,6 +211,23 @@ fn every_key_the_code_names_exists() {
     );
 }
 
+/// Keep the house terms from locales/README.md inside sentences as well as in labels.
+#[test]
+fn exchange_and_core_follow_the_dictionary() {
+    for (key, text) in values_of("es") {
+        assert!(
+            !text
+                .split(|c: char| !c.is_alphabetic())
+                .any(|word| word.eq_ignore_ascii_case("bolsa")
+                    || word.eq_ignore_ascii_case("bolsas")),
+            "es {key}: use exchange"
+        );
+    }
+    for (key, text) in values_of("zh") {
+        assert!(!text.contains("核心"), "zh {key}: use 内核");
+    }
+}
+
 /// English pasted into a translation satisfies `every_language_has_exactly_en_keys` and reads as
 /// English to everyone. Mutation: copy an English value over its `uk` line.
 #[test]

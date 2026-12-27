@@ -19,7 +19,7 @@ local_core.stop: "停止…"
 
 # --- Questions before a stop and a removal ---
 local_core.ask_stop.title: "停止内核“%{name}”？"
-local_core.ask_stop.body: "核心会撤销其入场订单并关闭。在您重新启动它或重启电脑之前，策略不会运行。"
+local_core.ask_stop.body: "内核会撤销其入场订单并关闭。在您重新启动它或重启电脑之前，策略不会运行。"
 local_core.ask_stop.confirm: "停止"
 local_core.ask_remove.body: "内核“%{name}”将停止，并连同其设置、交易所密钥和交易历史一起从本机删除，无法恢复。终端中的报告会保留。"
 local_core.holds.positions: "未平仓位：%{n}（%{coins}）。内核停止后无人看管。"
@@ -59,16 +59,16 @@ local_core.error.refused: "Windows 拒绝了操作：%{reason} 请重试。"
 local_core.error.refused_linux: "Linux 拒绝了操作：%{reason} 请重试。"
 local_core.error.not_saved: "终端设置未保存：%{reason}。请重试。"
 local_core.error.unsigned: "下载包中的安装程序没有 Moonbot 的签名，因此未运行。请稍后再试。"
-local_core.error.port_taken_windows: "此核心监听的端口 %{port} 被其他程序占用。请关闭该程序后再次启动核心。"
-local_core.error.setup_rights: "安装程序未获得管理员权限，核心未安装。请以管理员身份登录后重试。"
-local_core.error.setup_taken: "Program Files 中已有该核心的文件夹，核心未安装。如果它是已删除核心留下的，请删除该文件夹后重试。"
+local_core.error.port_taken_windows: "此内核监听的端口 %{port} 被其他程序占用。请关闭该程序后再次启动内核。"
+local_core.error.setup_rights: "安装程序未获得管理员权限，内核未安装。请以管理员身份登录后重试。"
+local_core.error.setup_taken: "Program Files 中已有该内核的文件夹，内核未安装。如果它是已删除内核留下的，请删除该文件夹后重试。"
 local_core.error.setup_args: "安装程序未接受终端的请求。请更新终端后重试。"
-local_core.error.setup_failed: "安装程序无法安装核心。请重试；如果无效，请更新终端。"
+local_core.error.setup_failed: "安装程序无法安装内核。请重试；如果无效，请更新终端。"
 local_core.error.setup_code: "安装程序以代码 %{code} 停止。请重试。"
 
 # --- Lines of the Windows install ---
-local_core.line.uac: "Windows 会请求管理员许可以安装核心。"
-local_core.line.continued: "找到之前安装在端口 %{port} 的核心：继续其设置。"
+local_core.line.uac: "Windows 会请求管理员许可以安装内核。"
+local_core.line.continued: "找到之前安装在端口 %{port} 的内核：继续其设置。"
 
 # --- The tray icon, while a core on this computer runs ---
 local_core.tray.open: "打开 MoonTerminal"
