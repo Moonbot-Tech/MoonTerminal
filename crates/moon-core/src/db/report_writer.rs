@@ -952,7 +952,6 @@ fn apply_msg_prepared(
                 *observed_at_utc,
                 source,
             )?;
-            bump_axis_generation(conn)?;
             // The valuation cache is keyed on the RAW `closedate` and on `ALGORITHM_VERSION`,
             // neither of which moves when an offset is adopted, so nothing in `coverage_sql` can
             // notice on its own — already-valued rows would keep publishing a rate minute derived
@@ -1070,11 +1069,6 @@ fn apply_msg_prepared(
             done,
         } => {
             rep::apply_forget_core(conn, rep_state, *core_uid, resync.is_some(), *forget)?;
-            // The clock-offset segments went with a forgotten core: the axis moved, exactly as
-            // when a segment is stored, and every cache keyed on it must see that.
-            if *forget {
-                bump_axis_generation(conn)?;
-            }
             valuation::stage_rescan_core(conn, *core_uid)?;
             Ok(
                 ApplyEffect::immediate(false).publishing(PostCommit::CoreForgotten {

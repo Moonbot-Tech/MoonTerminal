@@ -291,8 +291,7 @@ fn production_report_messages_stage_matching_valuation_outbox_actions() {
 
 /// `db/report_writer.rs:apply_msg` -- replacing `== Some(*offset_secs)` with `.is_some()` would swallow a
 /// genuinely changed core clock offset after its first segment. The Report would then retain
-/// USDT money values calculated for the wrong minute because neither the axis generation nor the
-/// core-wide valuation rescan would advance.
+/// USDT money values calculated for the wrong minute without the core-wide valuation rescan.
 #[test]
 fn changed_core_offset_appends_a_segment_advances_the_axis_and_rescans_valuation() {
     let path = test_support::temp_db("changed-core-offset");
@@ -325,13 +324,6 @@ fn changed_core_offset_appends_a_segment_advances_the_axis_and_rescans_valuation
         .expect("read direct offset segments")
         .map(|row| row.expect("decode direct offset segment"))
         .collect();
-    let axis_generation: Option<String> = conn
-        .query_row(
-            "SELECT value FROM app_meta WHERE key='axis_gen'",
-            [],
-            |row| row.get(0),
-        )
-        .ok();
     let rescan_events: Vec<_> = valuation::read_outbox(&conn, 10)
         .expect("read durable valuation outbox")
         .into_iter()
@@ -339,10 +331,9 @@ fn changed_core_offset_appends_a_segment_advances_the_axis_and_rescans_valuation
         .collect();
 
     assert_eq!(
-        (segments, axis_generation, rescan_events),
+        (segments, rescan_events),
         (
             vec![(1_000, 0), (2_000, 3_600)],
-            Some("1".to_owned()),
             vec![(
                 valuation::TradeSource::Typed,
                 7,
@@ -350,7 +341,7 @@ fn changed_core_offset_appends_a_segment_advances_the_axis_and_rescans_valuation
                 valuation::OutboxAction::RescanCore,
             )],
         ),
-        "a changed offset must durably advance all three invalidation facts together"
+        "a changed offset must durably advance both invalidation facts together"
     );
 
     drop(conn);

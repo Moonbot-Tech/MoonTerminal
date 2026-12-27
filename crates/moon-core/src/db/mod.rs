@@ -259,7 +259,6 @@ pub(crate) mod report_cell;
 
 mod report_meta;
 use report_meta::*;
-pub(crate) use report_meta::{AXIS_GENERATION_KEY, bump_axis_generation};
 pub use report_meta::{
     load_comment_pane, load_sort, load_visible, save_comment_pane, save_sort, save_visible,
 };
@@ -306,6 +305,16 @@ fn read_sources_res(conn: &Connection) -> ReadResult<Vec<ReadSource>> {
     // COIN-M rows — once for the pinned money batch, before any builder embeds it in SQL.
     quote::learn_coin_m_cores(conn, &out);
     Ok(out)
+}
+
+/// Strategy versions use the typed replica's settled amount and denomination together.
+pub(crate) fn replica_money_columns(conn: &Connection) -> ReadResult<(String, String)> {
+    let sources = read_sources_res(conn)?;
+    let cols = &sources[0].cols;
+    Ok((
+        quote::effective_ordinal_expr("r", cols),
+        quote::settled_amount_expr("r", cols, "profitbtc"),
+    ))
 }
 
 /// Open the replica strictly read-only, for a probe that must not own the file.

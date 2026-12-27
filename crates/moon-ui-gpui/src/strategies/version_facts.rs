@@ -7,6 +7,7 @@
 //! one narrow exception: both are palette-free, so naming a colour ROLE here does not require
 //! resolving one. `versions.rs` alone turns a `MoonTone` into an actual colour.
 
+use moon_core::db::QuoteTotalDisplay;
 use moon_core::strat_db::stats::VersionInfo;
 use moon_core::util::display_time;
 use moon_core::util::fmt;
@@ -95,7 +96,7 @@ fn stamp_fact(
 enum MoneyForm {
     /// The full sentence: amount, trade count, open-trades caveat.
     Full,
-    /// The bare signed amount plus `$`, no trade count — used when the full sentence does not fit
+    /// The bare signed amount and ticker, no trade count — used when the full sentence does not fit
     /// beside the stamp on one line.
     Compact,
     /// A shortened signed amount (`fmt::Form::Label`) — used when even the bare figure still
@@ -103,91 +104,64 @@ enum MoneyForm {
     Si,
 }
 
-/// Build the money fact, defect 2 — and why it is ONE fact and never three separate widgets.
-///
-/// The trade count and the open-trades caveat are never dropped outright: whenever `form` is not
-/// `Full`, they survive in `spelled`, so the row's recovery tooltip always states them.
-///
-/// A non-finite `profit` (from which `fmt::signed_fixed` returns `None`) is treated exactly like
-/// the no-trades case: stating nothing is honest where stating `NaN$` is not.
-///
-/// Args:
-///     v: Persisted version supplying trade and profit statistics.
-///     form: The widest honest wording that the current row budget can hold.
-///
-/// Returns:
-///     One money fact whose tooltip preserves any detail omitted from its row text.
+/// Show the actual settlement unit. Keep the trade count and the scope in narrow rows' tooltips.
 fn money_fact(v: &VersionInfo, form: MoneyForm) -> VersionFact {
-    // Both "we cannot state a figure" cases render the same way, and they must not drift apart:
-    // no trades at all, and a non-finite profit (which is exactly when `signed_fixed` yields
-    // `None`). Saying nothing is honest where `NaN$` is not.
-    let no_figure = || VersionFact {
-        text: t!("strat.version_no_trades").to_string(),
-        spelled: Some(t!("strat.version_profit_tip").to_string()),
-        tone: MoonTone::Muted,
-        badge: false,
+    let Some(stats) = v.stats else {
+        return VersionFact {
+            text: "—".into(),
+            spelled: Some(t!("strat.version_stats_unavailable").to_string()),
+            tone: MoonTone::Muted,
+            badge: false,
+        };
     };
-    if v.trades == 0 {
-        return no_figure();
+    let tip = t!("strat.version_profit_tip");
+    if stats.trades == 0 {
+        return VersionFact {
+            text: t!("strat.version_no_trades").to_string(),
+            spelled: Some(tip.into_owned()),
+            tone: MoonTone::Muted,
+            badge: false,
+        };
     }
-    let Some((amount, sign)) = fmt::signed_fixed(v.profit, 2) else {
-        return no_figure();
+    let (amount, tone) = match stats.profit {
+        Some(total) => {
+            let (text, sign) = total.signed_display();
+            (text, delta_tone(sign))
+        }
+        None => ("—".into(), MoonTone::Muted),
     };
-    let full = if v.open_left > 0 {
+    let full = if stats.open_left > 0 {
         t!(
             "strat.version_profit_partial",
             amount = amount.as_str(),
-            n = v.trades,
-            open = v.open_left
+            n = stats.trades,
+            open = stats.open_left
         )
-        .to_string()
     } else {
         t!(
             "strat.version_profit",
             amount = amount.as_str(),
-            n = v.trades
+            n = stats.trades
         )
-        .to_string()
     };
-    // The shortfall shares the fact with the figure regardless of which wording is chosen: no
-    // pane width can show the number without its caveat.
-    let tone = if v.open_left > 0 {
-        MoonTone::Warning
-    } else {
-        delta_tone(sign)
-    };
-    match form {
-        MoneyForm::Full => VersionFact {
-            text: full,
-            spelled: Some(t!("strat.version_profit_tip").to_string()),
-            tone,
-            badge: false,
-        },
-        MoneyForm::Compact => VersionFact {
-            text: format!("{amount}$"),
-            spelled: Some(full),
-            tone,
-            badge: false,
-        },
-        MoneyForm::Si => {
-            // `amount` already carries the correct sign prefix from `signed_fixed` ("+"/"-", or
-            // none for an exact zero); the shortened magnitude is unsigned, so the prefix is lifted
-            // off `amount` rather than re-derived from `sign` to avoid a second, divergent rule.
-            let sign_prefix = if amount.starts_with('+') {
-                "+"
-            } else if amount.starts_with('-') {
-                "-"
-            } else {
-                ""
-            };
-            let si = fmt::short(v.profit.abs(), fmt::Form::Label);
-            VersionFact {
-                text: format!("{sign_prefix}{si}$"),
-                spelled: Some(full),
-                tone,
-                badge: false,
-            }
+    let text = match (form, stats.profit) {
+        (MoneyForm::Full, _) => full.to_string(),
+        (MoneyForm::Si, Some(total)) if total.profit.abs() >= 1000.0 => {
+            let sign = if total.profit >= 0.0 { "+" } else { "" };
+            let short = fmt::short(total.profit, fmt::Form::Label);
+            format!("{sign}{short} {}", total.currency.ticker())
         }
+        _ => amount,
+    };
+    VersionFact {
+        text,
+        spelled: Some(format!("{full}. {tip}")),
+        tone: if stats.open_left > 0 {
+            MoonTone::Warning
+        } else {
+            tone
+        },
+        badge: false,
     }
 }
 

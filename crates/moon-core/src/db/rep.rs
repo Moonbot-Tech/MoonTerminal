@@ -86,11 +86,7 @@ pub enum DbMsg {
     },
     /// One core's clock offset was measured and must become durable.
     ///
-    /// Everything this adoption implies happens in ONE writer transaction, because the three
-    /// facts are one fact: the segment lands in `core_time_offset`, the `axis_gen` counter moves
-    /// so every cache keyed on the axis knows it is stale, and this core's already-valued rows are
-    /// staged for re-reconciliation. Committing the segment without the invalidation would leave
-    /// the report reading a NEW axis while the money beside it was still converted on the old one.
+    /// The offset and the rescan of this core's valuations commit together.
     CoreTimeOffset {
         core_uid: u64,
         /// Seconds east of UTC on the core's own clock.
