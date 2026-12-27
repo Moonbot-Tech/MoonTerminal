@@ -901,9 +901,13 @@ impl SettingsView {
     /// Refresh the comparison rows after a listing or local config change.
     pub(super) fn station_cores_sync(&mut self, cx: &App) {
         let backend = self.backend.read(cx);
+        let local = match &backend.station.cores_seen {
+            Some(Some(_)) => cores_sync::local_cores(&backend.config),
+            _ => Vec::new(),
+        };
         self.telegram.server.cores_cache.update(
             &backend.station.cores_seen,
-            cores_sync::local_cores(&backend.config),
+            local,
             backend.station.core_uid_high_water,
         );
     }
