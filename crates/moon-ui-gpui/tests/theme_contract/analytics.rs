@@ -2758,6 +2758,28 @@ fn profit_monitor_display_preferences_and_open_state_stay_wired() {
             && controls.contains("settings_trigger(self.settings_open)"),
         "the monitor gear must anchor a scrollable MoonPopover with switches and chips"
     );
+    // The native click test checks all saved values, but the test platform has no pixel
+    // renderer. A button can still save the right value while always painting as unselected.
+    let chip = code_only(braced_body(&settings_source, "fn chip("));
+    assert!(
+        chip.contains("let selected = (row.read)(&self.prefs)")
+            && chip.contains("let variant = if selected")
+            && chip.contains("MoonButtonVariant::Neutral")
+            && chip.contains("MoonButtonVariant::Panel")
+            && chip.contains(".variant(variant)")
+            && chip.contains(".selected(selected)"),
+        "the chip must show the saved choice even while its label is muted"
+    );
+    // The popup is independent of the current list of action cores. Keep its eligibility
+    // check in step with the table even when that list is empty during configuration.
+    let table = read_src("analytics/profit_monitor/table.rs");
+    let fleet = code_only(braced_body(&table, "fn fleet_scope("));
+    let muted = code_only(braced_body(&settings_source, "fn muted("));
+    let no_heading_control = "!(slots.trading || slots.auto)";
+    assert!(
+        fleet.contains(no_heading_control) && muted.contains(no_heading_control),
+        "a status dot alone cannot enable the heading placement"
+    );
 
     assert!(
         open.matches("mark_open(&backend, cx)").count() == 3

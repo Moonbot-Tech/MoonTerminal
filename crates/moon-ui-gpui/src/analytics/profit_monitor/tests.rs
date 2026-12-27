@@ -722,7 +722,10 @@ fn check_settings_layout(v: &mut gpui::VisualTestContext, viewport: gpui::Size<g
         "label",
     );
     assert!(buttons.top() >= bottom);
-    bottom = buttons.bottom();
+    // At either width a translated set can need a second line. Require an actual lack of
+    // space before a break, and alignment with the switches at the end of every line.
+    let mut previous: Option<Bounds<gpui::Pixels>> = None;
+    let mut line_start = left;
     for (id, key) in [
         (
             "profit-monitor-pref-core-status:label",
@@ -739,8 +742,29 @@ fn check_settings_layout(v: &mut gpui::VisualTestContext, viewport: gpui::Size<g
     ] {
         let chip = check(v, id, key, "chip");
         assert!(chip.top() >= buttons.bottom());
-        bottom = bottom.max(chip.bottom());
+        match previous {
+            Some(prev) if prev.top() == chip.top() => {
+                assert!(
+                    (chip.left() - prev.right() - px(6.0)).abs() <= px(1.0),
+                    "{id}"
+                );
+            }
+            Some(prev) => {
+                assert_eq!(prev.right(), right);
+                assert!(chip.top() >= prev.bottom() + px(6.0));
+                assert!(
+                    line_start - left < chip.size.width + px(6.0),
+                    "early wrap at {id}"
+                );
+                line_start = chip.left();
+            }
+            None => line_start = chip.left(),
+        }
+        previous = Some(chip);
     }
+    let last = previous.expect("run controls");
+    assert_eq!(last.right(), right);
+    bottom = last.bottom();
     let also = check(
         v,
         "profit_monitor.settings.also",

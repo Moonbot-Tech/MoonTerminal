@@ -174,7 +174,8 @@ impl Kind {
         }
     }
 
-    /// The table reserves the same slots for groups. The heading never carries status or restart.
+    /// Status alone can fill a group caption. The heading needs a trading or AutoDetect
+    /// control before it can also show the status dot, and never offers restart.
     fn muted(self, prefs: MonitorPrefs) -> bool {
         let slots = run_slots(prefs);
         match self {

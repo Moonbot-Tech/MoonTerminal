@@ -504,7 +504,7 @@ fn popover_contents_do_not_paint_a_second_surface() {
             "controls/manual_strat/settings.rs",
             r#".id("ms-slots-popup")"#,
         ),
-        // The Auto rail's gear: run-control preferences, same shape as the Profit Monitor popup.
+        // The Auto rail's gear groups its run-control preferences in a popover.
         (
             "shell/workspace/rail_settings.rs",
             "shell/workspace/rail_settings.rs",
