@@ -490,12 +490,20 @@ impl ConnectWizardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.branch == Some(Branch::Attach) {
-            self.discover_instances(target, pin, cx);
-            return;
-        }
-        if self.branch == Some(Branch::Login) {
-            self.login_server(target, pin, window, cx);
+        if matches!(self.branch, Some(Branch::Login | Branch::Attach)) {
+            if self.login.task.is_some() {
+                return;
+            }
+            match self.server.login_credentials(target, cx) {
+                Ok((target, first)) if self.branch == Some(Branch::Attach) => {
+                    self.discover_instances(target, first, pin, cx);
+                }
+                Ok((target, first)) => self.login_server(target, first, pin, cx),
+                Err(error) => {
+                    self.error = Some(error);
+                    cx.notify();
+                }
+            }
             return;
         }
         let access = match self.server.access(target, cx) {
