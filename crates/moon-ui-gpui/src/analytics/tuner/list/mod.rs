@@ -595,6 +595,7 @@ impl AnalyticsView {
                         MoonInput::new("an-strat-search")
                             .state(&search)
                             .placeholder(t!("analytics.strat.search_ph").to_string())
+                            .cleanable(true)
                             .size(design::INPUT_SIZE),
                     ),
             )

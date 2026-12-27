@@ -171,6 +171,7 @@ pub(in crate::analytics::tuner) fn filter_bar_el(
                     MoonInput::new("an-coin-search")
                         .state(search)
                         .placeholder(t!("analytics.coins.search_ph").to_string())
+                        .cleanable(true)
                         .size(design::INPUT_SIZE),
                 ),
         )
