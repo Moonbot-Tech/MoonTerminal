@@ -109,12 +109,12 @@ impl Side {
     /// The extreme print in the profit direction among `seen` stamped from `from` to `to`, both
     /// included.
     fn extreme_between(self, seen: &[Tick], from: i64, to: i64) -> Option<f64> {
+        let first = seen.partition_point(|tick| (tick.time_ms as i64) < from);
         self.extreme(
-            seen.iter()
-                .filter(|t| {
-                    let tt = t.time_ms as i64;
-                    tt >= from && tt <= to && t.price > 0.0
-                })
+            seen[first..]
+                .iter()
+                .take_while(|tick| tick.time_ms as i64 <= to)
+                .filter(|tick| tick.price > 0.0)
                 .map(|t| f64::from(t.price)),
         )
     }
