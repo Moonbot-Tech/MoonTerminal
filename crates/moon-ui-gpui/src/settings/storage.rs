@@ -10,7 +10,6 @@
 mod core_data;
 mod trades_cleanup;
 
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -461,23 +460,19 @@ impl SettingsView {
             fill,
             core,
         };
-        let open = self.more_open.clone();
         let ctx = StorageCtx {
             weak: cx.entity().downgrade(),
-            open: &open,
         };
         storage_body_el(view, &ctx, width, cx)
     }
 }
 
-/// What a storage builder needs of the view: where its controls send their edits, and which
-/// rows have their long help open.
-pub(super) struct StorageCtx<'a> {
+/// Where controls in the storage view send their edits.
+pub(super) struct StorageCtx {
     pub(super) weak: WeakEntity<SettingsView>,
-    pub(super) open: &'a HashSet<&'static str>,
 }
 
-impl StorageCtx<'_> {
+impl StorageCtx {
     /// A click handler that runs `f` on the view; a dropped view ignores it.
     fn click(
         &self,

@@ -698,16 +698,15 @@ impl SettingsView {
             }
         }
         let view = CoreView {
+            hint_open: self.more_open.contains("storage-core-hint"),
             lines,
             selected: self.storage.core_data.selected.clone(),
             kinds: self.storage.core_data.kinds,
             busy: self.storage.busy,
             icons,
         };
-        let open = self.more_open.clone();
         let ctx = super::StorageCtx {
             weak: cx.entity().downgrade(),
-            open: &open,
         };
         core_section_el(&view, &ctx, cx)
     }
@@ -715,6 +714,7 @@ impl SettingsView {
 
 /// What the core table draws, gathered by [`SettingsView::core_data_section`].
 pub(super) struct CoreView {
+    pub(super) hint_open: bool,
     /// The table's lines; `None` while counting, `Err` when the count failed.
     pub(super) lines: Option<Result<Rc<Vec<Line>>, String>>,
     pub(super) selected: BTreeSet<u64>,
@@ -730,7 +730,6 @@ pub(super) struct CoreView {
 pub(super) fn core_section_el(core: &CoreView, s: &super::StorageCtx, cx: &App) -> AnyElement {
     let p = MoonPalette::active(cx);
     let muted = rgba_from(p.text_muted, 1.0);
-    let open = s.open.contains("storage-core-hint");
     let view = s.weak.clone();
     let toggle: Action = Rc::new(move |_, app| {
         let _ = view.update(app, |this, cx| {
@@ -746,7 +745,7 @@ pub(super) fn core_section_el(core: &CoreView, s: &super::StorageCtx, cx: &App) 
         None,
         Some(t!("storage.core_data_hint").to_string()),
         div().into_any_element(),
-        open,
+        core.hint_open,
         toggle,
         cx,
     );
