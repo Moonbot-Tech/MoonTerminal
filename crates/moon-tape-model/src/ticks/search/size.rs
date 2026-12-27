@@ -101,7 +101,7 @@ pub(in crate::ticks) fn size_over(
     let passes = PASSES.min(cap);
     let (entry_fields, exit_fields) = (of(ParamGroup::Entry).count(), of(ParamGroup::Exit).count());
     let both = nests && entry_fields > 0 && exit_fields > 0;
-    if both {
+    let (points, entry_points, fresh) = if both {
         let per_entry = INNER_PASSES.min(cap) * span(ParamGroup::Exit);
         let tried = restarts * (passes * span(ParamGroup::Entry) + pairs);
         if params.screen_entry {
@@ -114,34 +114,24 @@ pub(in crate::ticks) fn size_over(
             let entry_points = restarts * (passes * kept_fields + pairs.min(keep));
             // Each move the screen scores is a new entry; the exit descents under the kept ones
             // read the fills their screening read.
-            return SearchSize {
-                points: tried + entry_points * per_entry,
-                entry_points,
-                entry_fields,
-                exit_fields,
-                fresh: tried,
-            };
-        }
-        let entry_points = tried;
-        // The first point of each exit descent replays its entry; the rest of it reads the fills.
-        SearchSize {
-            points: entry_points * per_entry,
-            entry_points,
-            entry_fields,
-            exit_fields,
-            fresh: entry_points,
+            (tried + entry_points * per_entry, entry_points, tried)
+        } else {
+            // Only the first point of each exit descent replays its entry.
+            (tried * per_entry, tried, tried)
         }
     } else {
         let points =
             restarts * (passes * (span(ParamGroup::Entry) + span(ParamGroup::Exit)) + pairs);
-        SearchSize {
-            points,
-            entry_points: 0.0,
-            entry_fields,
-            exit_fields,
-            // Every point of an entry search moves the entry; an exit search reads its start's.
-            fresh: if entry_fields > 0 { points } else { restarts },
-        }
+        // An exit-only search needs fresh fills just once per restart.
+        let fresh = if entry_fields > 0 { points } else { restarts };
+        (points, 0.0, fresh)
+    };
+    SearchSize {
+        points,
+        entry_points,
+        entry_fields,
+        exit_fields,
+        fresh,
     }
 }
 
