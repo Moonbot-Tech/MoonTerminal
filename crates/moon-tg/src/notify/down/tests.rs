@@ -93,7 +93,7 @@ fn one_outage_announces_down_then_back_once() {
         tracker.step(&rule, &mut ledger, &[(core, Link::Up)], t0 + 400),
         vec![DownEvent::Back {
             core,
-            down_for_secs: 400,
+            down_for_secs: Some(400),
         }]
     );
     assert!(ledger.down_announced.is_empty());
@@ -105,8 +105,7 @@ fn one_outage_announces_down_then_back_once() {
 }
 
 /// Starting the timer in the past after a restart would send a second down
-/// notice immediately. Coming back must still send the one recovery, with a
-/// zero duration when the loss time was not kept.
+/// notice immediately. Recovery still goes out with no invented duration.
 #[test]
 fn restart_emits_back_without_a_second_down() {
     let rule = rule();
@@ -121,16 +120,12 @@ fn restart_emits_back_without_a_second_down() {
             .is_empty()
     );
     assert!(ledger.down_announced.contains(&7));
-    assert_eq!(tracker.lost_since.get(&7).copied(), Some(now));
-
-    let mut ledger = NotifyLedger::default();
-    ledger.down_announced.insert(7);
-    let mut tracker = DownTracker::default();
+    assert!(!tracker.lost_since.contains_key(&7));
     assert_eq!(
-        tracker.step(&rule, &mut ledger, &[(7, Link::Up)], now),
+        tracker.step(&rule, &mut ledger, &[(7, Link::Up)], now + 120),
         vec![DownEvent::Back {
             core: 7,
-            down_for_secs: 0,
+            down_for_secs: None,
         }]
     );
     assert!(ledger.down_announced.is_empty());
