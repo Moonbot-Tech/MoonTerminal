@@ -168,7 +168,12 @@ pub(super) fn write_source<'a>(
         .iter()
         .find(|row| row.id == target.sid as u64)
         .ok_or("analytics.write_missing")?;
-    Ok((data, data.strategy_fields(row).ok_or("strat.no_schema")?))
+    // The outgoing sync overlays every open edit, even after its echo timed out.
+    Ok((
+        data,
+        data.strategy_fields(row, data.strategy_edit(row.id))
+            .ok_or("strat.no_schema")?,
+    ))
 }
 
 /// Capture virtual thresholds from this strategy's own expression, including its defaults.
@@ -191,11 +196,18 @@ fn formula_source(
 fn copy_target_fields(
     source: moon_core::feed::StrategySource<'_>,
     changes: &[(String, String)],
+    menu_list: Option<&str>,
 ) -> Vec<(String, String)> {
+    use moon_strategy_ops::names::set_field;
     let mut fields = source.row.fields.clone();
-    let pending = source.pending.into_iter().flat_map(|edit| &edit.fields);
-    for (key, value) in pending.chain(changes) {
-        moon_strategy_ops::names::set_field(&mut fields, key, value);
+    for (key, value) in source.edit.into_iter().flat_map(|edit| &edit.fields) {
+        set_field(&mut fields, key, value);
+    }
+    if let Some(list) = menu_list {
+        set_field(&mut fields, moon_core::feed::FIELD_COINS_BLACK_LIST, list);
+    }
+    for (key, value) in changes {
+        set_field(&mut fields, key, value);
     }
     fields
 }
@@ -239,7 +251,9 @@ impl AnalyticsView {
         {
             return Err(t!("analytics.ticks.sum.confirm_stale").to_string());
         }
-        let store = self.backend.read(cx).session.store();
+        let session = &self.backend.read(cx).session;
+        let store = session.store();
+        let mut menu_lists = HashMap::new();
         let mut checked = Vec::with_capacity(dlg.targets.len());
         for (i, target) in dlg.targets.iter().enumerate() {
             let core = target.core;
@@ -248,8 +262,17 @@ impl AnalyticsView {
                 .map_err(|key| format!("{label}: {}", t!(key)))?;
             let edits = dlg.per_target.as_ref().map_or(&dlg.changes, |all| &all[i]);
             let mut changes = if let Some(delta) = &dlg.coins {
+                let menu_list = menu_lists
+                    .entry(core)
+                    .or_insert_with(|| session.pending_blacklists(core))
+                    .get(&Some(source.row.id))
+                    .map(|(_, list)| list.as_str());
                 delta
-                    .apply_to(source, dlg.cleared_lists.get(i).map(Vec::as_slice))
+                    .apply_to(
+                        source,
+                        menu_list,
+                        dlg.cleared_lists.get(i).map(Vec::as_slice),
+                    )
                     .ok_or_else(|| format!("{label}: {}", t!("analytics.coins.save_moved")))?
             } else {
                 target_changes(&formula_source(source, edits), edits, dlg.formula.as_ref())
@@ -414,7 +437,11 @@ impl AnalyticsView {
                 desired
             },
         );
-        let mut fields = copy_target_fields(source, &item.changes);
+        let menu_lists = self.backend.read(cx).session.pending_blacklists(item.core);
+        let menu_list = menu_lists
+            .get(&Some(source.row.id))
+            .map(|(_, list)| list.as_str());
+        let mut fields = copy_target_fields(source, &item.changes, menu_list);
         set_field(&mut fields, STRATEGY_NAME_FIELD, &name);
         set_field(
             &mut fields,

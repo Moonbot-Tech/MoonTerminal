@@ -1239,6 +1239,7 @@ impl CoreData {
     pub fn strategy_fields<'a>(
         &'a self,
         row: &'a StrategyRow,
+        edit: Option<&'a StrategyEditRow>,
     ) -> Option<crate::feed::StrategySource<'a>> {
         Some(crate::feed::StrategySource {
             row,
@@ -1248,7 +1249,7 @@ impl CoreData {
                 .kinds
                 .iter()
                 .find(|kind| kind.ordinal == row.kind_ordinal)?,
-            pending: self.pending_strategy_edit(row.id),
+            edit,
         })
     }
 

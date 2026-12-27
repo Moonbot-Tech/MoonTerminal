@@ -168,6 +168,9 @@ fn strategy_name_is_single_only() {
     assert!(check_edit(data, &[(10, 100)], &clear).is_ok());
     let error = check_edit(data, &[(10, 100), (11, 200)], &clear).unwrap_err();
     assert_eq!(error.invalid, ["StrategyName"]);
+    let alias = [("strategyname".into(), String::new())];
+    assert!(check_edit(data, &[(10, 100)], &alias).is_err());
+    assert!(check_edit(data, &[(10, 100), (11, 200)], &alias).is_err());
 }
 
 /// A sent edit the core has not resolved shows the sent values and marks the strategy pending,

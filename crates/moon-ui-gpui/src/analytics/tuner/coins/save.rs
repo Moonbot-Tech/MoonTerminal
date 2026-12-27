@@ -32,11 +32,15 @@ impl PendingDelta {
     pub(in crate::analytics::tuner) fn apply_to(
         &self,
         source: moon_core::feed::StrategySource<'_>,
+        menu_list: Option<&str>,
         previewed_clears: Option<&[String]>,
     ) -> Option<Vec<(String, String)>> {
         self.lists()
             .map(|(key, added, removed)| {
-                let updated = apply_delta(source.text(key).unwrap_or_default(), added, removed);
+                let current = menu_list
+                    .filter(|_| key == FIELD)
+                    .or_else(|| source.text(key));
+                let updated = apply_delta(current.unwrap_or_default(), added, removed);
                 if updated.trim().is_empty()
                     && previewed_clears.is_some_and(|keys| !keys.iter().any(|k| k == key))
                 {

@@ -948,7 +948,8 @@ impl AnalyticsView {
         if data.status != moon_core::feed::ConnStatus::Ready {
             return None;
         }
-        data.strategy_fields(data.strategies.iter().find(|row| row.id == sid as u64)?)
+        let row = data.strategies.iter().find(|row| row.id == sid as u64)?;
+        data.strategy_fields(row, data.strategy_edit(row.id))
     }
 
     /// A report refresh cannot make edits to live settings stale. The lists, unlike

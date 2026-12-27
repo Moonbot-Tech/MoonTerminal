@@ -83,7 +83,10 @@ pub(super) fn build_params(
             pending: data.pending_strategy_edit(row.id).is_some(),
         })
         .collect();
-    let all_kinds: Option<Vec<_>> = rows.iter().map(|row| data.strategy_fields(row)).collect();
+    let all_kinds: Option<Vec<_>> = rows
+        .iter()
+        .map(|row| data.strategy_fields(row, data.pending_strategy_edit(row.id)))
+        .collect();
     let Some(kinds) = all_kinds else {
         return Some(StrategyParamsDto {
             core,
@@ -203,15 +206,15 @@ pub(super) fn check_edit(
             if !editable_in_selection(name, rows.len()) {
                 return true;
             }
-            rows.iter().any(
-                |row| match data.strategy_fields(row).and_then(|s| s.field(name)) {
+            rows.iter().any(|row| {
+                match data.strategy_fields(row, None).and_then(|s| s.field(name)) {
                     None => true,
                     Some(field) => {
                         control_of(field) == StrategyFieldControlDto::Text
                             && !moon_core::feed::field_text_is_valid(&field.type_name, text)
                     }
-                },
-            )
+                }
+            })
         })
         .map(|(name, _)| name.clone())
         .collect();

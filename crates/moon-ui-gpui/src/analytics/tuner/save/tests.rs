@@ -106,7 +106,7 @@ fn classic_custom_ema_save_and_copy_keep_each_cores_formula() {
             changes,
             vec![("SellByCustomEMA".into(), expected_formula.into())]
         );
-        let copied: HashMap<_, _> = super::copy_target_fields(source, &changes)
+        let copied: HashMap<_, _> = super::copy_target_fields(source, &changes, None)
             .into_iter()
             .collect();
         assert_eq!(copied["SellByCustomEMA"], expected_formula);
@@ -289,7 +289,7 @@ fn losing_the_last_other_coin_needs_an_explicit_clear_on_this_target() {
     let apply = |coins: &str, previewed| {
         let data = live_core(vec![("CoinsWhiteList".into(), coins.into())]);
         let (_, source) = write_source(Some(&data), &target(101, 11), None).unwrap();
-        delta.apply_to(source, previewed)
+        delta.apply_to(source, None, previewed)
     };
     assert_eq!(apply("BTC,ETH", None).unwrap()[0].1, "ETH");
     assert!(apply("BTC", Some(&[])).is_none());
@@ -314,7 +314,7 @@ fn latest_coin_list_and_pending_comment_survive_confirmation_and_copy() {
         ..Default::default()
     };
     let (_, source) = write_source(Some(&data), &target, None).unwrap();
-    assert_eq!(delta.apply_to(source, None).unwrap()[0].1, "BTC");
+    assert_eq!(delta.apply_to(source, None, None).unwrap()[0].1, "BTC");
     let card = moon_core::db::tuner::StratFilters::from_live(source);
     assert_eq!(card.bounds["dvol"], (Some(100.), Some(100000.)));
     assert!(card.factory.contains("dvol"));
@@ -328,13 +328,28 @@ fn latest_coin_list_and_pending_comment_survive_confirmation_and_copy() {
         ],
     });
     let (_, source) = write_source(Some(&data), &target, None).unwrap();
-    let edits = delta.apply_to(source, None).unwrap();
+    let edits = delta.apply_to(source, None, None).unwrap();
     assert_eq!(edits, [("CoinsBlackList".into(), "BTC,SOL_0626".into())]);
-    let copied: HashMap<_, _> = super::copy_target_fields(source, &edits)
+    let copied: HashMap<_, _> = super::copy_target_fields(source, &edits, None)
         .into_iter()
         .collect();
     assert_eq!(copied["Comment"], "latest");
     assert_eq!(copied["CoinsBlackList"], "BTC,SOL_0626");
+
+    data.strategy_edits[0].phase = StrategyEditPhase::TimedOut;
+    let (_, source) = write_source(Some(&data), &target, None).unwrap();
+    assert_eq!(delta.apply_to(source, None, None).unwrap(), edits);
+    let latest = "ETH,SOL_0626,XRP";
+    let copied: HashMap<_, _> = super::copy_target_fields(source, &[], Some(latest))
+        .into_iter()
+        .collect();
+    assert_eq!(copied["Comment"], "latest");
+    assert_eq!(copied["CoinsBlackList"], latest);
+    let edits = delta.apply_to(source, Some(latest), None).unwrap();
+    let copied: HashMap<_, _> = super::copy_target_fields(source, &edits, Some(latest))
+        .into_iter()
+        .collect();
+    assert_eq!(copied["CoinsBlackList"], "BTC,SOL_0626,XRP");
 }
 
 #[test]

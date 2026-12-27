@@ -380,7 +380,7 @@ pub struct SchemaKind {
 pub struct StrategySource<'a> {
     pub row: &'a StrategyRow,
     pub kind: &'a SchemaKind,
-    pub pending: Option<&'a StrategyEditRow>,
+    pub edit: Option<&'a StrategyEditRow>,
 }
 
 impl<'a> StrategySource<'a> {
@@ -389,14 +389,14 @@ impl<'a> StrategySource<'a> {
             .sections
             .iter()
             .flat_map(|section| &section.fields)
-            .find(|f| f.name.eq_ignore_ascii_case(name))
+            .find(|f| f.name == name)
     }
 
-    /// A pending edit wins over the stored text. The server omits fields at their defaults.
+    /// The selected edit wins over the stored text. The server omits fields at their defaults.
     pub fn field_text(&self, field: &'a SchemaField) -> (&'a str, bool) {
         let find = |(name, _): &&(String, String)| name == &field.name;
         match self
-            .pending
+            .edit
             .and_then(|edit| edit.fields.iter().rfind(find))
             .or_else(|| self.row.fields.iter().rfind(find))
         {
