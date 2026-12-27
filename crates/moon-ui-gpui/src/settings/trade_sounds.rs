@@ -338,6 +338,7 @@ pub(super) fn sound_picker_el(
                 .gap(design::ui_px(cx, 6.0))
                 .child(
                     MoonDropdown::new(SharedString::from(prefix))
+                        .trigger_tooltip(trigger.clone())
                         .label(trigger)
                         .trigger_caret(true)
                         .trigger_variant(MoonButtonVariant::Soft)
