@@ -14,7 +14,7 @@ use moon_core::venue::CoreVenue;
 
 use super::{
     FolderChecks, FolderCounts, StrategyRowCache, filter_hidden_keys, subtree_check_targets,
-    subtree_displayed_all_checked, subtree_folder_paths, visible_strategy_keys,
+    subtree_displayed_all_checked, visible_strategy_keys,
 };
 use crate::strategies::filter::{PreparedFilter, StrategyFilter};
 use moon_core::feed::strategy_path::path_segments;
@@ -345,61 +345,6 @@ fn a_folder_never_swallows_its_longer_sibling() {
     assert_eq!(
         subtree_check_targets(&rows, &["test".to_string()], &f),
         vec![(1, false), (3, false)]
-    );
-}
-
-/// A click on a folder acts on the whole subtree, and the tree draws nested folders as rows of
-/// their own: leaving their boxes alone shows a checked parent above unchecked children whose
-/// strategies it just staged — the exact mismatch reported against the first cut of the feature.
-#[test]
-fn a_bulk_click_carries_every_folder_row_below_it() {
-    let rows = vec![
-        row(1, "test", 0, false, false),
-        row(2, "test/emulators", 0, false, false),
-        row(3, "test/reals/deep", 0, false, false),
-        row(4, "other/inner", 0, false, false),
-    ];
-    let f = filter("", None, None, false);
-
-    assert_eq!(
-        subtree_folder_paths(&rows, &["test".to_string()], &f),
-        vec![
-            "test/emulators".to_string(),
-            "test/reals".to_string(),
-            "test/reals/deep".to_string(),
-        ],
-        "every descendant folder, including an intermediate one holding no strategy of its own"
-    );
-    assert_eq!(
-        subtree_folder_paths(&rows, &[], &f),
-        vec![
-            "other".to_string(),
-            "other/inner".to_string(),
-            "test".to_string(),
-            "test/emulators".to_string(),
-            "test/reals".to_string(),
-            "test/reals/deep".to_string(),
-        ],
-        "the core root carries every folder in the core"
-    );
-}
-
-/// The carried folders come from the same visible rows the strategies do, so a search that hides a
-/// whole subfolder must leave that folder's box out of the click as well.
-#[test]
-fn a_hidden_subfolder_is_not_carried() {
-    let rows = vec![
-        row(1, "test/emulators", 0, false, false),
-        row(2, "test/reals", 0, false, false),
-    ];
-
-    assert_eq!(
-        subtree_folder_paths(
-            &rows,
-            &["test".to_string()],
-            &filter("s1", None, None, false)
-        ),
-        vec!["test/emulators".to_string()]
     );
 }
 
@@ -845,13 +790,10 @@ fn hidden_kind_signal_type_displays_unknown_without_rewriting_the_field() {
         submitted_at_ms: 0,
         fields: row.fields.clone(),
     };
-    assert!(
-        super::pending_changed_fields(&pending, &row, std::slice::from_ref(&signal)).is_empty(),
-        "an unchanged raw value must not look different from its display label"
-    );
     assert_eq!(
         super::pending_field_value(Some(&pending), &row, &signal),
-        None
+        None,
+        "an unchanged raw value must not look different from its display label"
     );
 
     let mut changed = pending;

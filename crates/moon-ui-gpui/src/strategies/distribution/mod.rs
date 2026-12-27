@@ -469,16 +469,11 @@ fn row_lists(slot: &SlotInput) -> edit::RowLists {
 
 /// The union of a row's lists, as match keys.
 fn slot_lists<'a>(slot: &SlotInput, catalog: Option<&'a HashSet<String>>) -> Lists<'a> {
-    let keys = |text: &str| {
-        split_coin_list(text)
-            .map(coin_match_key)
-            .collect::<Vec<_>>()
-    };
     let mut white = HashSet::new();
     let mut black = HashSet::new();
     for s in &slot.strategies {
-        white.extend(keys(&s.white));
-        black.extend(keys(&s.black));
+        white.extend(split_coin_list(&s.white).map(coin_match_key));
+        black.extend(split_coin_list(&s.black).map(coin_match_key));
     }
     Lists {
         white,

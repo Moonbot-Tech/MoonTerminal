@@ -79,21 +79,7 @@ impl ListKind {
 
 /// A list field as it will be: this window's draft, else an edit still on its way to the core,
 /// else what the core stores — the same tiers the parameters pane shows.
-pub(super) fn effective(
-    view: &StrategiesView,
-    store: &moon_core::session::CoreStore,
-    core: CoreId,
-    row: &moon_core::feed::StrategyRow,
-    name: &str,
-) -> String {
-    let schema =
-        crate::strategies::logic::schema_field_in_kind(store, core, row.kind_ordinal, name);
-    effective_with(view, store, core, row, name, schema)
-}
-
-/// [`effective`] with the field's schema entry already resolved, for a caller walking many rows
-/// of one kind: the lookup is a linear scan of the kind's schema, and the distribution model runs
-/// it over every covered row on every repaint.
+/// Resolve the schema once per kind on the board rather than once per row.
 ///
 /// Args:
 ///     schema: `name`'s entry in the row kind's schema, or `None` while the schema is unknown.

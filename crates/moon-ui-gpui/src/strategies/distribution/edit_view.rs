@@ -20,7 +20,7 @@ use super::edit::{
     ChipAction, DistributeOptions, RowLists, apply_action, distribute, list_keys, restore,
     rewrite_list,
 };
-use super::view::{ListKind, effective, field};
+use super::view::{ListKind, field};
 use super::{BLACK_FIELD, Board, Edit, WHITE_FIELD};
 use crate::design;
 use crate::strategies::StrategiesView;
@@ -274,7 +274,9 @@ impl StrategiesView {
         edit: &impl Fn(&RowLists, &RowLists) -> RowLists,
         cx: &mut Context<Self>,
     ) {
-        use crate::strategies::logic::{pending_field_value, schema_field_in_kind};
+        use crate::strategies::logic::{
+            edited_field_value, pending_field_value, schema_field_in_kind,
+        };
         let staged = {
             let store = self.backend.read(cx).session.store();
             let Some(row) = store
@@ -297,21 +299,21 @@ impl StrategiesView {
                 pending_field_value(pending, row, schema)
                     .unwrap_or_else(|| field(&row.fields, &schema.name).to_string())
             };
-            let current_white = effective(self, store, core, row, WHITE_FIELD);
-            let current_black = effective(self, store, core, row, BLACK_FIELD);
+            let current_white = edited_field_value(self, (core, id), row, white_schema, pending);
+            let current_black = edited_field_value(self, (core, id), row, black_schema, pending);
             let current = RowLists {
                 white: list_keys(&current_white),
                 black: list_keys(&current_black),
             };
+            let live_white = field(&row.fields, WHITE_FIELD);
+            let live_black = field(&row.fields, BLACK_FIELD);
             let live = RowLists {
-                white: list_keys(field(&row.fields, WHITE_FIELD)),
-                black: list_keys(field(&row.fields, BLACK_FIELD)),
+                white: list_keys(live_white),
+                black: list_keys(live_black),
             };
             let next = edit(&current, &live);
             // A coin new to a list is spelled as the strategy writes it elsewhere — the other
             // list, or either field as the core has it — so a contract entry stays a contract.
-            let live_white = field(&row.fields, WHITE_FIELD);
-            let live_black = field(&row.fields, BLACK_FIELD);
             [
                 (
                     WHITE_FIELD,
