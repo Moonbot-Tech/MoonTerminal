@@ -155,6 +155,13 @@ fn coverage_chips_wait_for_the_shown_scope_including_all_strategies() {
     }
 }
 
+#[test]
+fn trade_durations_keep_fractional_minutes_and_hours_in_local_units() {
+    let _locale = crate::test_locale::force("uk");
+    assert_eq!(super::duration_text(12_300), "12с");
+    assert_eq!(super::held_text(Some((320_000, 7_200_000))), "5.3хв/2.0год");
+}
+
 /// A pending read must not claim no tape, even when a reload carries old reproduction shares.
 #[gpui::test]
 fn reproduction_note_waits_then_restores_the_settled_explanation(cx: &mut gpui::TestAppContext) {

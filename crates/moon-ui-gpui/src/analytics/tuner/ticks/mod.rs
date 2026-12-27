@@ -714,11 +714,11 @@ fn fetch_wait_text(wait: Duration) -> String {
 fn duration_text(ms: i64) -> String {
     let s = ms.max(0) as f64 / 1000.0;
     if s < 60.0 {
-        format!("{s:.0}s")
+        format!("{s:.0}{}", t!("chart_labels.unit_second"))
     } else if s < 3600.0 {
-        format!("{:.1}m", s / 60.0)
+        format!("{:.1}{}", s / 60.0, t!("chart_labels.unit_minute"))
     } else {
-        format!("{:.1}h", s / 3600.0)
+        format!("{:.1}{}", s / 3600.0, t!("chart_labels.unit_hour"))
     }
 }
 
