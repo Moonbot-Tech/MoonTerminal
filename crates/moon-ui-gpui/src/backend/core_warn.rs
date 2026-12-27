@@ -59,8 +59,6 @@ const LATENCY_PCT_DEN: u32 = 100;
 /// A latency stays CRITICAL this many consecutive seconds before its episode/badge opens, so a
 /// single slow sample does not flag.
 const LATENCY_SUSTAIN_SECS: u32 = 3;
-/// Closed episodes kept in memory before the oldest is dropped (the disk store arrives with badges).
-const EPISODE_CAP: usize = 2048;
 /// An exchange API key warns from this many days before it expires, until it is replaced.
 const API_EXPIRY_WARN_DAYS: i32 = 7;
 
@@ -540,7 +538,7 @@ pub(crate) fn axis_has_series(axis: WarnAxis) -> bool {
     !matches!(axis, WarnAxis::ApiExpiry | WarnAxis::ApiQuota)
 }
 
-/// Backend warning engine: rolling per-core history, current warning state, and the episode log.
+/// Backend warning engine: rolling per-core history and current warning state.
 #[derive(Default)]
 pub(crate) struct CoreWarnEngine {
     /// Per-core rolling CPU/memory history.
@@ -559,8 +557,6 @@ pub(crate) struct CoreWarnEngine {
     enabled: WarnEnabled,
     /// Currently-open warnings, keyed by subject.
     open: HashMap<WarnKey, OpenWarn>,
-    /// Closed episodes, oldest first, capped.
-    episodes: VecDeque<WarnEpisode>,
     /// Next episode id.
     next_id: u64,
     /// Bumped whenever an episode opens or closes, so chart mark caches know to rebuild.
@@ -1013,7 +1009,7 @@ impl CoreWarnEngine {
         let mut closed = Vec::new();
         for key in to_close {
             let open = self.open.remove(&key).expect("key came from open");
-            let episode = WarnEpisode {
+            closed.push(WarnEpisode {
                 id: open.id,
                 axis: axis_of(&key),
                 server_ip: open.server_ip,
@@ -1022,20 +1018,10 @@ impl CoreWarnEngine {
                 end_ms: Some(now_ms),
                 peak: open.peak,
                 snap: open.snap,
-            };
-            closed.push(episode.clone());
-            self.push_episode(episode);
+            });
             self.episode_rev += 1;
         }
         (closed, opened)
-    }
-
-    /// Append a closed episode, dropping the oldest past the cap.
-    fn push_episode(&mut self, episode: WarnEpisode) {
-        self.episodes.push_back(episode);
-        while self.episodes.len() > EPISODE_CAP {
-            self.episodes.pop_front();
-        }
     }
 
     /// Averaged `(process, system)` CPU for one core, for the panel's smoothed display.
@@ -1111,12 +1097,6 @@ impl CoreWarnEngine {
     /// episode opened or closed, so nothing else would invalidate the cached marks.
     pub(crate) fn bump_rev(&mut self) {
         self.episode_rev += 1;
-    }
-
-    /// Closed episodes, oldest first. Consumed by the upcoming chart-badge/persistence phase.
-    #[allow(dead_code)]
-    pub(crate) fn episodes(&self) -> impl Iterator<Item = &WarnEpisode> {
-        self.episodes.iter()
     }
 
     /// Currently-open warnings materialized as episodes with no end yet (for a live badge).
