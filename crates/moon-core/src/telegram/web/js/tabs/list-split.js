@@ -3,7 +3,7 @@
 
 import { el } from "../core/dom.js";
 import { tr } from "../core/i18n.js";
-import { prefRead, prefWrite } from "../core/storage.js";
+import { prefRead, prefReadDevice, prefWriteDevice } from "../core/storage.js";
 import { landscape } from "../ui/header.js";
 
 const MIN_LIST = 200;
@@ -56,12 +56,15 @@ export function listSplit(host, limit, changed) {
     grip.addEventListener("pointermove", function (event) {
         if (grip.hasPointerCapture(event.pointerId)) resize(event.clientX - start);
     });
-    grip.addEventListener("lostpointercapture", () => prefWrite(key, String(wanted), true));
+    grip.addEventListener("lostpointercapture", function () {
+        start = undefined;
+        prefWriteDevice(key, String(wanted));
+    });
     grip.addEventListener("keydown", function (event) {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
         resize(list.offsetWidth + (event.key === "ArrowRight" ? 10 : -10));
-        prefWrite(key, String(wanted), true);
+        prefWriteDevice(key, String(wanted));
     });
     var observer = new ResizeObserver(function () {
         if (!root.isConnected) return observer.disconnect();
@@ -71,5 +74,10 @@ export function listSplit(host, limit, changed) {
     // The initial paint already owns the first selection, no recursive repaint needed.
     root.classList.toggle("split", landscape.matches && root.clientWidth >= MIN_LIST + GUTTER + MIN_DETAIL);
     size();
+    prefReadDevice(key, value => {
+        if (start !== undefined || !root.isConnected) return;
+        wanted = Number(value) || wanted;
+        size();
+    });
     return root;
 }
