@@ -461,7 +461,6 @@ impl AnalyticsView {
             self.tell_files(t!("backtest_files.no_store").to_string(), cx);
             return;
         };
-        let speak = self.exchange_cores(cx);
         let worths = self.worths(cx);
         let gauge = Arc::new(Gauge::default());
         let shared = Arc::clone(&gauge);
@@ -469,7 +468,7 @@ impl AnalyticsView {
             (gauge, true),
             cx,
             move || {
-                let btc = |exchange: &str| speak.get(exchange).and_then(|at| at.btc.clone());
+                let btc = |exchange: &str| worths.btc_of(exchange).map(str::to_owned);
                 // A store that does not answer here does not give the prints either.
                 let worth = |of: &Stretch| {
                     (worths.of(&of.exchange, &of.market)).unwrap_or(TickValue::Unknown)

@@ -20,10 +20,10 @@ use moon_core::feed::types::Tick;
 use moon_core::market::MarketDataSource;
 use moon_core::market::kline_cache::KlineCache;
 use moon_core::market::trade_replay::venue_caps::TickValue;
-use moon_core::session::CoreId;
 
 use super::super::axis::TicksAxis;
 use super::super::lags;
+use super::load::ExchangeCore;
 use super::state::{Listed, Play, key_of};
 use crate::analytics::AnalyticsView;
 
@@ -48,11 +48,15 @@ pub(super) struct Placed {
 pub(super) struct Worths {
     source: MarketDataSource,
     /// The connected core that speaks for each exchange.
-    cores: HashMap<Arc<str>, CoreId>,
+    cores: HashMap<Arc<str>, ExchangeCore>,
     known: Mutex<HashMap<(String, String), TickValue>>,
 }
 
 impl Worths {
+    pub(super) fn btc_of(&self, exchange: &str) -> Option<&str> {
+        self.cores.get(exchange)?.btc.as_deref()
+    }
+
     /// Of a market: by its exchange's core, or else by its own tapes. Blocks, the other tapes of the
     /// run too while a market is read: off the UI thread only.
     pub(super) fn of(&self, exchange: &str, market: &str) -> Result<TickValue, Missing> {
@@ -61,8 +65,8 @@ impl Worths {
         if let Some(&worth) = known.get(&key) {
             return Ok(worth);
         }
-        let told = (self.cores.get(exchange)).map_or(TickValue::Unknown, |&core| {
-            self.source.replay_tick_value(core, market)
+        let told = (self.cores.get(exchange)).map_or(TickValue::Unknown, |at| {
+            self.source.replay_tick_value(at.core, market)
         });
         let worth = worth_of(exchange, market, told).map_err(unheld)?;
         known.insert(key, worth);
@@ -77,8 +81,6 @@ pub(super) struct Ground {
     pub(super) plays: Arc<[Play]>,
     /// The candles before a tape; `None` where the terminal keeps none.
     pub(super) klines: Option<KlineCache>,
-    /// BTC's market on each exchange.
-    pub(super) btc: HashMap<Arc<str>, String>,
     /// The cores' ways to the exchange and back, milliseconds, as far as they were looked up.
     pub(super) round_trips: HashMap<u64, Option<f64>>,
     /// What a contract is worth on the markets whose public route counts contracts.
@@ -92,9 +94,7 @@ impl AnalyticsView {
     pub(super) fn worths(&self, cx: &Context<Self>) -> Worths {
         Worths {
             source: self.backend.read(cx).session.market_source(),
-            cores: (self.exchange_cores(cx).into_iter())
-                .map(|(exchange, at)| (exchange, at.core))
-                .collect(),
+            cores: self.exchange_cores(cx),
             known: Mutex::default(),
         }
     }
@@ -104,17 +104,13 @@ impl AnalyticsView {
         let tapes = &self.ticks[TicksAxis::Backtest].tapes;
         let source = self.backend.read(cx).session.market_source();
         let listed = Arc::clone(tapes.data()?);
-        let worths = self.worths(cx);
         Some(Ground {
             library: super::library::loaded()?,
             listed,
             plays: Arc::clone(&tapes.plays),
             klines: source.kline_cache(),
-            btc: (self.exchange_cores(cx).into_iter())
-                .filter_map(|(exchange, at)| Some((exchange, at.btc?)))
-                .collect(),
+            worths: Arc::new(self.worths(cx)),
             round_trips: tapes.round_trips.clone(),
-            worths: Arc::new(worths),
             percent: tapes.percent,
         })
     }
@@ -237,7 +233,7 @@ impl Ground {
         let Some(klines) = &self.klines else {
             return Ok(History::default());
         };
-        let btc = self.btc.get(&key.exchange_key).map(String::as_str);
+        let btc = self.worths.btc_of(&key.exchange_key);
         let span = (key.from_ms, key.to_ms);
         History::read(klines, &key.exchange_key, &key.market, btc, span)
     }
