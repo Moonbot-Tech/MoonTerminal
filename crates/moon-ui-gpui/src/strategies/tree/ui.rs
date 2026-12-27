@@ -1094,6 +1094,7 @@ impl StrategiesView {
         let Some(next) = ops::nav_step(&order, self.nav_cursor().as_ref(), step) else {
             return;
         };
+        self.cancel_pending_reveal(cx);
         match next {
             ops::NavNode::Strategy(core, id) => {
                 let key = (core, id);

@@ -354,7 +354,7 @@ impl StrategiesView {
         // `MOON_STRATEGY_RULES_HOT_RELOAD`, rules reload on the file-mtime timer below; observing
         // backend data must not become a surrogate filesystem polling loop. A `strategies_goto`
         // request also wakes render, where it is drained with Window access.
-        cx.observe(&backend, |this, backend, cx| {
+        cx.observe_in(&backend, window, |this, backend, window, cx| {
             let b = backend.read(cx);
             let goto = b.strategies_goto.is_some();
             let sig = strategies_sig(b, this.workspace_cores.as_deref());
@@ -404,7 +404,9 @@ impl StrategiesView {
                     this.reconcile_ui_folders(b.session.store());
                 }
                 this.last_sig = sig;
-                this.sync_pending_select(cx);
+                if !goto {
+                    this.sync_pending_select(window, cx);
+                }
                 this.clamp_selected_section(cx);
                 this.persist_session(cx);
                 cx.notify();
@@ -421,7 +423,7 @@ impl StrategiesView {
             // quiet raises no notify of its own, and a cross-core cut waiting on its echo has a
             // deadline that has to elapse. Render alone would leave it pending until something
             // unrelated repainted the window.
-            if settle_creates && this.reconcile_creates(cx) {
+            if settle_creates && this.reconcile_creates(window, cx) {
                 cx.notify();
             }
         })

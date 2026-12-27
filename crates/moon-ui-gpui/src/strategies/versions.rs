@@ -543,6 +543,7 @@ impl StrategiesView {
     /// Select a DELETED strategy from the tree's Deleted folder and automatically open its latest
     /// version because it has no live parameters.
     pub(super) fn select_deleted_strategy(&mut self, key: Key, cx: &mut Context<Self>) {
+        self.cancel_pending_reveal(cx);
         self.focus_strategy(key);
         if self.versions.key == Some(key) && !self.versions.list.is_empty() {
             let vf = self.versions.list[0].valid_from;
@@ -853,7 +854,10 @@ impl StrategiesView {
                         .text_color(moon(p.text_muted))
                         .child(live_date),
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.select_version(None, cx)));
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.cancel_pending_reveal(cx);
+                    this.select_version(None, cx)
+                }));
             if live_on {
                 live_row = live_row
                     .bg(moon_alpha(p.amber, 0.16))
@@ -999,6 +1003,7 @@ impl StrategiesView {
                 .child(head_col)
                 .child(tail_row)
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    this.cancel_pending_reveal(cx);
                     this.select_version(Some(vf), cx);
                 }))
                 // Right-click to stage the FULL version in place of the current one.

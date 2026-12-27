@@ -115,13 +115,10 @@ impl Backend {
         let n = names.len();
         let reply = self.session.create_strategies(core, specs)?;
 
-        let mut pending = self.pending_creates.borrow_mut();
         if select {
-            for old in pending.iter_mut() {
-                old.select = false;
-            }
+            self.cancel_create_selection();
         }
-        pending.push(PendingCreate {
+        self.pending_creates.borrow_mut().push(PendingCreate {
             owner,
             dst: core,
             connection,
@@ -186,6 +183,11 @@ impl Backend {
             ready.push((pending, echoes));
         }
         ready
+    }
+    pub(crate) fn cancel_create_selection(&self) {
+        for old in self.pending_creates.borrow_mut().iter_mut() {
+            old.select = false;
+        }
     }
     pub(crate) fn cancel_creations(&self, owner: EntityId) {
         self.pending_creates

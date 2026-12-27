@@ -102,7 +102,9 @@ fn a_revealed_strategy_is_expanded_and_scrolled_into_view() {
     let window = read_src("strategies/mod.rs");
     let sync = braced_body(&selection, "fn sync_pending_select(");
     assert!(
-        sync.contains("expand_path(") && sync.contains("pending_scroll = Some(key)"),
+        sync.contains("reveal_row(")
+            && sync.contains("pending_scroll = Some(key)")
+            && braced_body(&selection, "fn reveal_row(").contains("expand_path("),
         "an echoed-back strategy must have its folder chain expanded and be queued for scroll"
     );
     assert!(
@@ -255,12 +257,26 @@ fn navigation_is_independent_of_the_shape_guard() {
          nothing"
     );
 
-    // The invariant the scroll rests on: both goto producers open the target's chain themselves.
+    // Direct, delayed and trigger navigation must use the same scoped reveal.
     let selection = read_src("strategies/selection.rs");
+    let reveal = braced_body(&selection, "fn reveal_row(");
+    let open = braced_body(&selection, "fn open_core(");
+    assert!(reveal.contains("open_core(") && reveal.contains("expand_path("));
+    assert!(reveal.contains("prepare_for_core(") && reveal.contains("cancel_pending_reveal("));
+    assert!(
+        open.contains("expanded_cores.insert(core)") && open.contains("stopped_collapsed = false")
+    );
+    assert!(
+        braced_body(
+            &read_src("strategies/triggers/mod.rs"),
+            "fn triggers_reveal("
+        )
+        .contains("reveal_row(")
+    );
     for producer in ["fn drain_goto(", "fn sync_pending_select("] {
         let body = braced_body(&selection, producer);
         assert!(
-            body.contains("expanded_cores.insert(core)") && body.contains("expand_path("),
+            body.contains("reveal_row("),
             "{producer} must expand its target's core and folder chain, or the row is not in \
              the forest when render tries to scroll to it"
         );
@@ -914,14 +930,13 @@ fn strategies_settings_own_restore_persistence_and_reveal_visibility() {
         set_active.contains("self.write_pref(&ACTIVE_ONLY, value, cx)"),
         "the reveal path and the filter-row toggle must share one persisted writer"
     );
-    for function in ["fn clear_filters_for_reveal(", "fn reveal_created_row("] {
-        assert!(
-            braced_body(&selection, function).contains("disable_active_only_for_reveal(cx)"),
-            "{function} must clear active-only through the persisted setter"
-        );
-    }
+    assert!(
+        braced_body(&selection, "fn clear_filters_for_reveal(")
+            .contains("disable_active_only_for_reveal(cx)")
+    );
+    assert!(braced_body(&selection, "fn reveal_row(").contains("clear_filters_for_reveal("));
     assert!(dialogs.contains("submit_creations("));
-    assert!(dnd.contains("reveal_created_row("));
+    assert!(dnd.contains("sync_pending_select("));
 
     let panel = code_only(braced_body(
         &read_src("strategies/tree/mod.rs"),

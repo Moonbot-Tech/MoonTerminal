@@ -234,6 +234,7 @@ pub(super) fn strategy_row(
             let cmd = m.secondary();
             view_click.update(app, |this, cx| {
                 window.focus(&this.focus, cx);
+                this.cancel_pending_reveal(cx);
                 if this.triggers_toggle_off(Some(key), None, shift || cmd) {
                     this.persist_session(cx);
                     cx.notify();
@@ -254,6 +255,7 @@ pub(super) fn strategy_row(
                 let pos = e.position;
                 view_menu.update(app, |this, cx| {
                     if !this.sel.contains(&key) {
+                        this.cancel_pending_reveal(cx);
                         this.focus_strategy(key);
                         this.clamp_selected_section(cx);
                         this.persist_session(cx);

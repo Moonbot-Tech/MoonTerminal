@@ -444,7 +444,11 @@ impl StrategiesView {
     }
 
     /// The backend observer also runs when a destination is quiet or no longer selected.
-    pub(in crate::strategies) fn reconcile_creates(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(in crate::strategies) fn reconcile_creates(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let mut notes = Vec::new();
         let mut plans = Vec::new();
         let mut reveal = None;
@@ -510,8 +514,16 @@ impl StrategiesView {
                 plans.push((cut.src, plan));
             }
         }
-        if let Some((core, id, group)) = reveal {
-            self.reveal_created_row(core, id, group, cx);
+        if let Some((core, id, group)) = reveal
+            && backend.strategies_goto.is_none()
+            && backend.singleton_workspace().map(|w| w.group) == group
+        {
+            self.pending_select = Some(StrategyRevealRequest::new(
+                core,
+                RevealTarget::Id(id),
+                group,
+            ));
+            self.sync_pending_select(window, cx);
         }
         for (src, plan) in plans {
             let mut moved = 0usize;

@@ -840,6 +840,7 @@ impl StrategiesView {
         cx: &mut Context<Self>,
     ) {
         if self.triggers_toggle_off(Some(key), None, false) {
+            self.cancel_pending_reveal(cx);
             self.persist_session(cx);
             cx.notify();
             return;
@@ -925,25 +926,15 @@ impl StrategiesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let row = {
-            let store = self.backend.read(cx).session.store();
-            store
-                .core(key.0)
-                .and_then(|cd| cd.strategies.iter().find(|r| r.id == key.1).cloned())
-        };
-        let Some(row) = row else {
+        let request =
+            super::StrategyRevealRequest::new(key.0, super::RevealTarget::Id(key.1), None);
+        if !super::logic::strategy_core_is_visible(self.workspace_cores.as_deref(), key.0)
+            || self.reveal_row(&request, window, cx).is_none()
+        {
             return;
-        };
-        if !self.filter.matches(&row) || self.core_hidden_by_filters(key.0, cx) {
-            self.clear_filters_for_reveal(window, cx);
         }
-        self.expanded_cores.insert(key.0);
-        self.expand_path(key.0, &strategy_path::split_path(&row.folder_path));
-        self.focus_strategy(key);
         self.pending_scroll = Some(key);
         self.triggers.close_popup();
-        self.clamp_selected_section(cx);
-        self.persist_session(cx);
         cx.notify();
     }
 }
