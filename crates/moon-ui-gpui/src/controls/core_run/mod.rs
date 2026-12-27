@@ -68,7 +68,12 @@ pub(crate) struct RunSlots {
 impl RunSlots {
     /// Whether any slot is present.
     pub(crate) fn any(self) -> bool {
-        self.status || self.trading || self.auto
+        self.status || self.has_heading_controls()
+    }
+
+    /// A table heading may show status alongside a fleet control, but never by itself.
+    pub(crate) fn has_heading_controls(self) -> bool {
+        self.trading || self.auto
     }
 
     /// Return the column's design-reference width, gaps included.

@@ -6,7 +6,7 @@ impl ProfitMonitorView {
     /// Render the period and grouping selectors.
     ///
     /// Args:
-    ///     width: Current window width used to select the complete responsive presentation.
+    ///     window: Supplies the viewport and any client decoration inset for the settings popup.
     ///     palette: Active MoonUI palette.
     ///     cx: Monitor render context.
     ///
@@ -14,10 +14,11 @@ impl ProfitMonitorView {
     ///     One inline selector row or a narrow two-row control surface.
     pub(super) fn controls(
         &self,
-        width: f32,
+        window: &Window,
         palette: MoonPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let width = window_width(window);
         let layout = MonitorLayout::for_width(width, design::ui_value(cx, 1.0));
         let selected_group = self.group;
         let view = cx.entity();
@@ -53,7 +54,8 @@ impl ProfitMonitorView {
                     .render(),
             );
         let period = period_dropdown(self.period, cx.entity(), cx);
-        let settings = self.settings_popover(settings_trigger(self.settings_open), palette, cx);
+        let settings =
+            self.settings_popover(settings_trigger(self.settings_open), palette, window, cx);
         let status_clock = h_flex()
             .flex_none()
             .gap(design::ui_px(cx, 10.0))
@@ -341,7 +343,7 @@ impl Render for ProfitMonitorView {
             .text_size(design::t_body(cx))
             .track_focus(&self.focus)
             .child(window_header(palette, cx))
-            .child(self.controls(width, palette, cx))
+            .child(self.controls(window, palette, cx))
             .child(
                 AnyView::from(self.content.clone())
                     .cached(StyleRefinement::default().flex_1().min_h(px(0.0)).w_full()),

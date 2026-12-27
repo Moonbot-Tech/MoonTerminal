@@ -2662,7 +2662,7 @@ fn the_broadcast_core_filter_reaches_every_core_selector() {
 #[test]
 fn profit_monitor_display_preferences_and_open_state_stay_wired() {
     let source = read_module("analytics/profit_monitor");
-    let settings_source = read_src("analytics/profit_monitor/settings.rs");
+    let settings_source = read_unsplit("analytics/profit_monitor/settings.rs");
     let code = code_only(&source);
     let settings = code_only(&settings_source);
     let startup = code_only(&read_startup());
@@ -2730,6 +2730,7 @@ fn profit_monitor_display_preferences_and_open_state_stay_wired() {
     );
     for key in [
         "profit_monitor.settings.exchange_icons",
+        "profit_monitor.settings.compact_badge",
         "profit_monitor.settings.last_trade",
         "profit_monitor.settings.win_rate",
         "profit_monitor.settings.profit_factor",
@@ -2745,14 +2746,29 @@ fn profit_monitor_display_preferences_and_open_state_stay_wired() {
     ] {
         assert!(
             settings.contains(key),
-            "{key} must have its own checkbox in the settings popup"
+            "{key} must still describe its setting in the popup"
         );
     }
     assert!(
-        settings.contains("MoonCheckbox::new(")
+        settings.contains("MoonToggle::new(")
+            && settings.contains("MoonButton::new(")
+            && settings.contains("moon_scrollbar_overlay_with_palette(")
             && settings.contains("MoonPopover::new(\"profit-monitor-settings-popover\")")
-            && controls.contains("self.settings_popover(settings_trigger(self.settings_open)"),
-        "the ⚙ popup must be a MoonPopover of MoonCheckboxes anchored in the control row"
+            && controls.contains("self.settings_popover(")
+            && controls.contains("settings_trigger(self.settings_open)"),
+        "the monitor gear must anchor a scrollable MoonPopover with switches and chips"
+    );
+    // The native click test checks all saved values, but the test platform has no pixel
+    // renderer. A button can still save the right value while always painting as unselected.
+    let chip = code_only(braced_body(&settings_source, "fn chip("));
+    assert!(
+        chip.contains("let selected = (row.read)(&self.prefs)")
+            && chip.contains("let variant = if selected")
+            && chip.contains("MoonButtonVariant::Neutral")
+            && chip.contains("MoonButtonVariant::Panel")
+            && chip.contains(".variant(variant)")
+            && chip.contains(".selected(selected)"),
+        "the chip must show the saved choice even while its label is muted"
     );
 
     assert!(

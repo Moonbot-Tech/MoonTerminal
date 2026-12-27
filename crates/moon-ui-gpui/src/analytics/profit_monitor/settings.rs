@@ -1,8 +1,4 @@
-//! The Profit Monitor's ⚙ settings popup and the display preferences it edits.
-//!
-//! Same shape as the chart's "Candles and Trades" popup: a `MoonPopover` anchored to a button in
-//! the control row, contents built only while it is open, and every control stateless — it reads
-//! the preference back out of the view on each render instead of holding a copy.
+//! Profit Monitor display preferences and the keys they own in the saved layout.
 //!
 //! The preferences live in `layout.toml` rather than in the view, so they survive a restart like
 //! every other monitor choice. Each is stored as an OPTION: an absent key means "never chosen" and
@@ -13,21 +9,10 @@ use std::collections::HashSet;
 
 use gpui::*;
 use moon_core::config::layout::WindowLayout;
-use moon_ui::{
-    MoonCheckbox, MoonGroupBox, MoonPalette, MoonPopover, MoonPopoverPlacement, h_flex, v_flex,
-};
-use rust_i18n::t;
 
 use super::ProfitMonitorView;
-use crate::design;
-use crate::panels::{popup_close_button, popup_group, popup_group_inset_px, popup_title};
 
-/// Popup CONTENT width in design units, before the group frame's own inset.
-///
-/// Sized for the longest localized checkbox label rather than for the control: the labels are full
-/// sentences in ES, and a narrower popup wraps them into two lines each. Raised with the grouping
-/// preference, whose RU and ES wordings are longer than every label that came before them.
-const CONTENT_WIDTH: f32 = 300.0;
+mod popup;
 
 /// Display preferences of the Profit Monitor window.
 ///
@@ -178,21 +163,20 @@ impl MonitorPrefs {
 
 /// One editable preference: its label, the field it lives in, and the key it is saved under.
 ///
-/// Every row is DATA, not a closure. Adding another preference is one entry in [`PREF_ROWS`], and
-/// the four mechanical parts — restore it, show it, set it, save it — cannot drift apart because
-/// none of them is written more than once.
+/// Each entry in [`PREF_ROWS`] ties its control to the same field on restore, display and edit.
 struct PrefRow {
     /// Element-identity suffix, unique within the popup.
     id: &'static str,
-    /// Locale key of the group caption this row belongs under.
-    ///
-    /// Rows are shown in table order within their group, so a new preference joins an existing
-    /// group simply by naming it.
-    group: &'static str,
+    /// Consecutive rows with the same caption form one section.
+    section: &'static str,
+    /// Adjacent chips sharing a caption occupy one row.
+    kind: Kind,
+    /// The original full description, shown on hover.
+    tooltip: &'static str,
     /// Whether switching this preference OFF must also release the broadcast core filter.
     ///
     /// A per-row fact rather than a read of the whole preferences: without it, editing any
-    /// unrelated checkbox while the filter feature is off would republish the empty set, and only
+    /// unrelated setting while the filter feature is off would republish the empty set, and only
     /// the equality guard in `set_core_filter` would keep that from waking five panels.
     releases_cores: bool,
     /// Locale key of the visible label.
@@ -211,55 +195,29 @@ struct PrefRow {
     store: fn(&mut WindowLayout, bool),
 }
 
-/// Caption of the group holding everything that only changes what this window draws.
-const DISPLAY_GROUP: &str = "profit_monitor.settings.display";
+/// Controls sharing one line have the same caption, but may be muted independently.
+#[derive(Clone, Copy)]
+enum Kind {
+    Switch,
+    Column,
+    Button,
+    GroupPlacement,
+    HeaderPlacement,
+}
 
-/// Caption of the group holding what a click in this window does to the rest of the terminal.
-const INTERACTION_GROUP: &str = "profit_monitor.settings.interaction";
-
-/// Caption of the group holding the controls that COMMAND cores rather than describe them.
-///
-/// Its own group, not a third block of "interaction": everything above changes what this window
-/// shows or which cores other panels show, while everything here sends a command to a core.
-const CORE_CONTROL_GROUP: &str = "profit_monitor.settings.core_control";
+const TABLE: &str = "profit_monitor.settings.table";
+const CORE_ROW: &str = "profit_monitor.settings.core_row";
+const CORE_CONTROL: &str = "profit_monitor.settings.core_control";
 
 /// Every preference, in the order the popup shows them.
-const PREF_ROWS: [PrefRow; 14] = [
-    PrefRow {
-        id: "exchange-icons",
-        releases_cores: false,
-        group: DISPLAY_GROUP,
-        label: "profit_monitor.settings.exchange_icons",
-        read: |prefs| prefs.exchange_icons,
-        set: |prefs, value| prefs.exchange_icons = value,
-        saved: |layout| layout.profit_monitor_exchange_icons,
-        store: |layout, value| layout.profit_monitor_exchange_icons = Some(value),
-    },
-    PrefRow {
-        id: "compact-badge",
-        releases_cores: false,
-        group: DISPLAY_GROUP,
-        label: "profit_monitor.settings.compact_badge",
-        read: |prefs| prefs.compact_badge,
-        set: |prefs, value| prefs.compact_badge = value,
-        saved: |layout| layout.profit_monitor_compact_badge,
-        store: |layout, value| layout.profit_monitor_compact_badge = Some(value),
-    },
-    PrefRow {
-        id: "last-trade",
-        releases_cores: false,
-        group: DISPLAY_GROUP,
-        label: "profit_monitor.settings.last_trade",
-        read: |prefs| prefs.last_trade,
-        set: |prefs, value| prefs.last_trade = value,
-        saved: |layout| layout.profit_monitor_last_trade,
-        store: |layout, value| layout.profit_monitor_last_trade = Some(value),
-    },
+static PREF_ROWS: [PrefRow; 14] = [
     PrefRow {
         id: "win-rate",
         releases_cores: false,
-        group: DISPLAY_GROUP,
-        label: "profit_monitor.settings.win_rate",
+        section: TABLE,
+        kind: Kind::Column,
+        label: "profit_monitor.column.win_rate",
+        tooltip: "profit_monitor.settings.win_rate",
         read: |prefs| prefs.win_rate,
         set: |prefs, value| prefs.win_rate = value,
         saved: |layout| layout.profit_monitor_win_rate,
@@ -268,28 +226,22 @@ const PREF_ROWS: [PrefRow; 14] = [
     PrefRow {
         id: "profit-factor",
         releases_cores: false,
-        group: DISPLAY_GROUP,
-        label: "profit_monitor.settings.profit_factor",
+        section: TABLE,
+        kind: Kind::Column,
+        label: "analytics.col.pf",
+        tooltip: "profit_monitor.settings.profit_factor",
         read: |prefs| prefs.profit_factor,
         set: |prefs, value| prefs.profit_factor = value,
         saved: |layout| layout.profit_monitor_profit_factor,
         store: |layout, value| layout.profit_monitor_profit_factor = Some(value),
     },
     PrefRow {
-        id: "flash",
-        releases_cores: false,
-        group: DISPLAY_GROUP,
-        label: "profit_monitor.settings.flash",
-        read: |prefs| prefs.flash,
-        set: |prefs, value| prefs.flash = value,
-        saved: |layout| layout.profit_monitor_flash,
-        store: |layout, value| layout.profit_monitor_flash = Some(value),
-    },
-    PrefRow {
         id: "group-sections",
         releases_cores: false,
-        group: DISPLAY_GROUP,
-        label: "profit_monitor.settings.group_sections",
+        section: TABLE,
+        kind: Kind::Switch,
+        label: "profit_monitor.settings.short.group_sections",
+        tooltip: "profit_monitor.settings.group_sections",
         read: |prefs| prefs.group_sections,
         set: |prefs, value| prefs.group_sections = value,
         saved: |layout| layout.profit_monitor_group_sections,
@@ -298,18 +250,70 @@ const PREF_ROWS: [PrefRow; 14] = [
     PrefRow {
         id: "idle-cores",
         releases_cores: false,
-        group: DISPLAY_GROUP,
-        label: "profit_monitor.settings.idle_cores",
+        section: TABLE,
+        kind: Kind::Switch,
+        label: "profit_monitor.settings.short.idle_cores",
+        tooltip: "profit_monitor.settings.idle_cores",
         read: |prefs| prefs.idle_cores,
         set: |prefs, value| prefs.idle_cores = value,
         saved: |layout| layout.profit_monitor_idle_cores,
         store: |layout, value| layout.profit_monitor_idle_cores = Some(value),
     },
     PrefRow {
+        id: "exchange-icons",
+        releases_cores: false,
+        section: CORE_ROW,
+        kind: Kind::Switch,
+        label: "profit_monitor.settings.short.exchange_icons",
+        tooltip: "profit_monitor.settings.exchange_icons",
+        read: |prefs| prefs.exchange_icons,
+        set: |prefs, value| prefs.exchange_icons = value,
+        saved: |layout| layout.profit_monitor_exchange_icons,
+        store: |layout, value| layout.profit_monitor_exchange_icons = Some(value),
+    },
+    PrefRow {
+        id: "compact-badge",
+        releases_cores: false,
+        section: CORE_ROW,
+        kind: Kind::Switch,
+        label: "profit_monitor.settings.short.compact_badge",
+        tooltip: "profit_monitor.settings.compact_badge",
+        read: |prefs| prefs.compact_badge,
+        set: |prefs, value| prefs.compact_badge = value,
+        saved: |layout| layout.profit_monitor_compact_badge,
+        store: |layout, value| layout.profit_monitor_compact_badge = Some(value),
+    },
+    PrefRow {
+        id: "last-trade",
+        releases_cores: false,
+        section: CORE_ROW,
+        kind: Kind::Switch,
+        label: "profit_monitor.settings.last_trade",
+        tooltip: "profit_monitor.settings.last_trade",
+        read: |prefs| prefs.last_trade,
+        set: |prefs, value| prefs.last_trade = value,
+        saved: |layout| layout.profit_monitor_last_trade,
+        store: |layout, value| layout.profit_monitor_last_trade = Some(value),
+    },
+    PrefRow {
+        id: "flash",
+        releases_cores: false,
+        section: CORE_ROW,
+        kind: Kind::Switch,
+        label: "profit_monitor.settings.flash",
+        tooltip: "profit_monitor.settings.flash",
+        read: |prefs| prefs.flash,
+        set: |prefs, value| prefs.flash = value,
+        saved: |layout| layout.profit_monitor_flash,
+        store: |layout, value| layout.profit_monitor_flash = Some(value),
+    },
+    PrefRow {
         id: "core-filter",
         releases_cores: true,
-        group: INTERACTION_GROUP,
-        label: "profit_monitor.settings.core_filter",
+        section: CORE_ROW,
+        kind: Kind::Switch,
+        label: "profit_monitor.settings.short.core_filter",
+        tooltip: "profit_monitor.settings.core_filter",
         read: |prefs| prefs.core_filter,
         set: |prefs, value| prefs.core_filter = value,
         saved: |layout| layout.profit_monitor_core_filter,
@@ -318,8 +322,10 @@ const PREF_ROWS: [PrefRow; 14] = [
     PrefRow {
         id: "core-status",
         releases_cores: false,
-        group: CORE_CONTROL_GROUP,
-        label: "profit_monitor.settings.core_status",
+        section: CORE_CONTROL,
+        kind: Kind::Button,
+        label: "profit_monitor.settings.short.core_status",
+        tooltip: "profit_monitor.settings.core_status",
         read: |prefs| prefs.core_status,
         set: |prefs, value| prefs.core_status = value,
         saved: |layout| layout.profit_monitor_core_status,
@@ -328,8 +334,10 @@ const PREF_ROWS: [PrefRow; 14] = [
     PrefRow {
         id: "trading-buttons",
         releases_cores: false,
-        group: CORE_CONTROL_GROUP,
-        label: "profit_monitor.settings.trading_buttons",
+        section: CORE_CONTROL,
+        kind: Kind::Button,
+        label: "profit_monitor.settings.short.trading_buttons",
+        tooltip: "profit_monitor.settings.trading_buttons",
         read: |prefs| prefs.trading_buttons,
         set: |prefs, value| prefs.trading_buttons = value,
         saved: |layout| layout.profit_monitor_trading_buttons,
@@ -338,8 +346,10 @@ const PREF_ROWS: [PrefRow; 14] = [
     PrefRow {
         id: "auto-buttons",
         releases_cores: false,
-        group: CORE_CONTROL_GROUP,
-        label: "profit_monitor.settings.auto_buttons",
+        section: CORE_CONTROL,
+        kind: Kind::Button,
+        label: "profit_monitor.settings.short.auto_buttons",
+        tooltip: "profit_monitor.settings.auto_buttons",
         read: |prefs| prefs.auto_buttons,
         set: |prefs, value| prefs.auto_buttons = value,
         saved: |layout| layout.profit_monitor_auto_buttons,
@@ -348,8 +358,10 @@ const PREF_ROWS: [PrefRow; 14] = [
     PrefRow {
         id: "group-controls",
         releases_cores: false,
-        group: CORE_CONTROL_GROUP,
-        label: "profit_monitor.settings.group_controls",
+        section: CORE_CONTROL,
+        kind: Kind::GroupPlacement,
+        label: "profit_monitor.settings.short.group_controls",
+        tooltip: "profit_monitor.settings.group_controls",
         read: |prefs| prefs.group_controls,
         set: |prefs, value| prefs.group_controls = value,
         saved: |layout| layout.profit_monitor_group_controls,
@@ -358,8 +370,10 @@ const PREF_ROWS: [PrefRow; 14] = [
     PrefRow {
         id: "header-controls",
         releases_cores: false,
-        group: CORE_CONTROL_GROUP,
-        label: "profit_monitor.settings.header_controls",
+        section: CORE_CONTROL,
+        kind: Kind::HeaderPlacement,
+        label: "profit_monitor.settings.short.header_controls",
+        tooltip: "profit_monitor.settings.header_controls",
         read: |prefs| prefs.header_controls,
         set: |prefs, value| prefs.header_controls = value,
         saved: |layout| layout.profit_monitor_header_controls,
@@ -405,178 +419,4 @@ impl ProfitMonitorView {
         self.invalidate_content(cx);
         cx.notify();
     }
-
-    /// Close the settings popup.
-    ///
-    /// The already-closed guard mirrors the candle popup's: clicking the trigger while the popup is
-    /// open makes `Popover` report `false` twice, and the second report would reopen nothing while
-    /// still costing a repaint.
-    ///
-    /// Args:
-    ///     cx: View context used to repaint.
-    fn close_settings(&mut self, cx: &mut Context<Self>) {
-        if !self.settings_open {
-            return;
-        }
-        self.settings_open = false;
-        cx.notify();
-    }
-
-    /// Build the ⚙ popover anchored to its trigger button.
-    ///
-    /// Args:
-    ///     trigger: Button the popover anchors to.
-    ///     palette: Active MoonUI palette.
-    ///     cx: View context used to read preferences and wire the toggles.
-    ///
-    /// Returns:
-    ///     The trigger with its anchored settings popover.
-    pub(super) fn settings_popover(
-        &self,
-        trigger: impl IntoElement,
-        palette: MoonPalette,
-        cx: &mut Context<Self>,
-    ) -> MoonPopover {
-        let view = cx.entity();
-        let mut popover = MoonPopover::new("profit-monitor-settings-popover")
-            // Bottom-end like the chart popups: the control row sits at the window's top edge, so
-            // growing down and to the left keeps a wide popup inside a narrow monitor.
-            .placement(MoonPopoverPlacement::BottomEnd)
-            .content_width(f32::from(design::ui_px(cx, CONTENT_WIDTH)) + popup_group_inset_px(cx))
-            .close_on_content_click(false)
-            .open(self.settings_open)
-            .on_open_change({
-                let view = view.clone();
-                move |open, _window, app| {
-                    view.update(app, |this, cx| {
-                        this.settings_open = open;
-                        cx.notify();
-                    });
-                }
-            })
-            .trigger(trigger);
-        if !self.settings_open {
-            return popover;
-        }
-        popover = popover.content(settings_content(self.prefs, view, palette, cx));
-        popover
-    }
-}
-
-/// Render the popup body from the current preferences.
-///
-/// Args:
-///     prefs: Values the checkboxes display.
-///     view: Monitor entity receiving the edits.
-///     palette: Active MoonUI palette.
-///     cx: Application context supplying scaled geometry.
-///
-/// Returns:
-///     A fixed title above the scrollable preference groups.
-fn settings_content(
-    prefs: MonitorPrefs,
-    view: Entity<ProfitMonitorView>,
-    palette: MoonPalette,
-    cx: &App,
-) -> AnyElement {
-    // Chrome belongs to MoonPopover; a second surface here would double the popup's background.
-    // Every title, caption, and checkbox label here is prose, so the popup flips to the UI face
-    // on its own root rather than inheriting the monitor root's mono.
-    v_flex()
-        .id("profit-monitor-settings-popup")
-        .w_full()
-        .font_family(design::ui_font())
-        .gap(design::ui_px(cx, 8.0))
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .child(popup_title(
-                    t!("profit_monitor.settings.title"),
-                    palette,
-                    cx,
-                ))
-                .child(popup_close_button("profit-monitor-settings-close", {
-                    let view = view.clone();
-                    move |_, _window, app: &mut App| {
-                        view.update(app, |this, cx| this.close_settings(cx));
-                    }
-                })),
-        )
-        .child(PreferenceGroups { prefs, view })
-        .into_any_element()
-}
-
-/// Defer sizing until the popover has a window, so the last group stays reachable.
-#[derive(IntoElement)]
-struct PreferenceGroups {
-    prefs: MonitorPrefs,
-    view: Entity<ProfitMonitorView>,
-}
-
-impl RenderOnce for PreferenceGroups {
-    /// Keep the title, popover padding and window margins outside the scrolling region.
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        const AROUND_SECTIONS_H: f32 = 64.0;
-        let room = window.viewport_size().height - design::ui_px(cx, AROUND_SECTIONS_H);
-        v_flex()
-            .id("profit-monitor-settings-groups")
-            .debug_selector(|| "profit-monitor-settings-groups".into())
-            .w_full()
-            .max_h(room.max(px(0.0)))
-            .overflow_y_scroll()
-            .gap(design::ui_px(cx, 8.0))
-            .children(
-                [
-                    ("profit-monitor-display", DISPLAY_GROUP),
-                    ("profit-monitor-interaction", INTERACTION_GROUP),
-                    ("profit-monitor-core-control", CORE_CONTROL_GROUP),
-                ]
-                .into_iter()
-                .map(|(id, caption)| pref_group(id, caption, self.prefs, &self.view)),
-            )
-    }
-}
-
-/// Build one caption's group box from the rows of [`PREF_ROWS`] that name it.
-///
-/// The membership stays a property of the table — a new preference joins a group by naming it —
-/// while the group itself keeps a literal id, like every other settings popup in the terminal.
-///
-/// Args:
-///     id: Stable element identity of the group box.
-///     caption: Locale key shared by the rows that belong here, and the group's own title.
-///     prefs: Values the checkboxes display.
-///     view: Monitor entity receiving the edits.
-///
-/// Returns:
-///     The group box with one compact checkbox per matching row, in table order.
-fn pref_group(
-    id: &'static str,
-    caption: &'static str,
-    prefs: MonitorPrefs,
-    view: &Entity<ProfitMonitorView>,
-) -> MoonGroupBox {
-    popup_group(id, t!(caption).to_string()).children(
-        PREF_ROWS
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| row.group == caption)
-            .map(|(index, row)| {
-                let target = view.clone();
-                MoonCheckbox::new(SharedString::from(format!(
-                    "profit-monitor-pref-{}",
-                    row.id
-                )))
-                .label(t!(row.label).to_string())
-                .checked((row.read)(&prefs))
-                .on_change(move |checked: &bool, _window, app| {
-                    let checked = *checked;
-                    target.update(app, |this, cx| {
-                        this.write_pref(&PREF_ROWS[index], checked, cx)
-                    });
-                })
-                .into_any_element()
-            }),
-    )
 }
