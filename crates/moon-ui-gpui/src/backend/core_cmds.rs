@@ -615,7 +615,7 @@ impl CoreCmdsState {
         }
     }
 
-    fn update_hosts(&mut self, hosts: Hosts) {
+    pub(super) fn update_hosts(&mut self, hosts: Hosts) {
         let changed = |ip: &str| self.hosts.app_login_by_ip(ip) != hosts.app_login_by_ip(ip);
         // An install may just have switched this server to key-only access.
         self.logins.retain(|ip, login| {

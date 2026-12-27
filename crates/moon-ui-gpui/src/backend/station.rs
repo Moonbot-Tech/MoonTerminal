@@ -26,6 +26,7 @@ use gpui::{Context, Task};
 use moon_core::config::AppConfig;
 use moon_core::market::trade_replay;
 use moon_core::station_api::TapeWindow;
+use moon_remote::hosts::Hosts;
 use moon_remote::station::bot::BotState;
 use rust_i18n::t;
 
@@ -386,22 +387,17 @@ impl StationJobs {
     }
 
     /// Admit one fresh read at its deadline without reusing the startup prefetch latch.
-    fn reconnect_read(
-        &mut self,
-        now_ms: i64,
-        target: Option<moon_remote::ssh::Target>,
-    ) -> Option<(job::Job, Kind)> {
+    fn reconnect_read(&mut self, now_ms: i64) -> Option<(job::Job, Kind)> {
         if !self.reconnect_due(now_ms) {
             return None;
         }
-        let read = self.bot_read(target)?;
+        let read = self.bot_read()?;
         self.reconnect_at = None;
         Some(read)
     }
 
     /// Whether [`Self::unfinished_read`] is due: the install was last read unfinished, no job runs,
-    /// and [`UNFINISHED_STATUS_EVERY_MS`] passed since the last read or attempt. Cached state
-    /// alone, so the tick asks it before it reads the hosts file for a target.
+    /// and [`UNFINISHED_STATUS_EVERY_MS`] passed since the last read or attempt.
     fn unfinished_read_due(&self, now_ms: i64) -> bool {
         !self.running
             && self.install_unfinished()
@@ -416,21 +412,15 @@ impl StationJobs {
     /// The quiet read of a saved server whose install the last read found unfinished, every
     /// [`UNFINISHED_STATUS_EVERY_MS`]: the tape tick's own read sits behind `known_cached`, which
     /// is false then, so nothing else would notice an install finished from outside. The attempt
-    /// is stamped before the target is known: a server gone from the hosts file costs one check
-    /// an interval, not a read of that file every tick. `None` while not due or without a target.
-    fn unfinished_read(
-        &mut self,
-        now_ms: i64,
-        target: Option<moon_remote::ssh::Target>,
-    ) -> Option<(job::Job, Kind)> {
+    /// is stamped even when the saved server has disappeared.
+    fn unfinished_read(&mut self, now_ms: i64) -> Option<(job::Job, Kind)> {
         if !self.unfinished_read_due(now_ms) {
             return None;
         }
         self.unfinished_asked_ms = Some(now_ms);
-        self.bot_read(target)
+        self.bot_read()
     }
 
-    /// Keep host-file reads off ordinary coordination ticks until a reconnect is due.
     fn reconnect_due(&self, now_ms: i64) -> bool {
         !self.running
             && self.known.is_some()
@@ -444,11 +434,7 @@ impl StationJobs {
     }
 
     /// Retain the latest tail until a status acknowledges it, retrying when idle and supported.
-    fn take_min_tail_job(
-        &mut self,
-        target: Option<moon_remote::ssh::Target>,
-        window: TapeWindow,
-    ) -> Option<job::Job> {
+    fn take_min_tail_job(&mut self, window: TapeWindow) -> Option<job::Job> {
         if self.running {
             return None;
         }
@@ -459,7 +445,7 @@ impl StationJobs {
             self.min_tail_pending = None;
             return None;
         }
-        min_tail_job(bot, catchup, target?, secs, window)
+        min_tail_job(bot, catchup, self.known.clone()?, secs, window)
     }
 
     /// Keep the retry action available while removal or the local save still needs recovery.
@@ -487,7 +473,7 @@ impl StationJobs {
     /// Load station presence and durable ownership before saved Telegram can start transport.
     pub(crate) fn load() -> Self {
         let mut jobs = Self::default();
-        jobs.refresh_target();
+        jobs.refresh_target(None);
         match recovery::load(&moon_core::config::paths::station_handover_path()) {
             Ok(pending) => jobs.pending = pending,
             Err(_) => jobs.journal_unreadable = true,
@@ -495,8 +481,14 @@ impl StationJobs {
         jobs
     }
 
-    fn refresh_target(&mut self) {
-        self.apply_target(read_known_target(&moon_remote::hosts::Hosts::path()));
+    fn refresh_target(&mut self, commands: Option<&mut super::core_cmds::CoreCmdsState>) {
+        self.apply_target(Hosts::load(&Hosts::path()).and_then(|hosts| {
+            let target = station_target(&hosts);
+            if let Some(commands) = commands {
+                commands.update_hosts(hosts);
+            }
+            target
+        }));
     }
 
     fn apply_target(&mut self, target: anyhow::Result<Option<moon_remote::ssh::Target>>) {
@@ -579,45 +571,26 @@ impl StationJobs {
 
     /// The read that refreshes the station's bot and core listing, and the kind it runs as: a
     /// recovery read toward an outstanding hand-over's destination, else a quiet read of `known`.
-    ///
-    /// Args:
-    ///     known: The configured station, if any (`known_target`).
-    ///
-    /// Returns:
-    ///     `None` while a job runs or when no station is configured and nothing is pending.
-    fn bot_read(&self, known: Option<moon_remote::ssh::Target>) -> Option<(job::Job, Kind)> {
+    fn bot_read(&self) -> Option<(job::Job, Kind)> {
         if self.running {
             return None;
         }
-        if let Some(pending) = &self.pending {
-            return Some((
-                job::Job::BotState {
-                    target: pending.target(),
-                },
-                Kind::Recovery,
-            ));
-        }
-        known.map(|target| (job::Job::BotState { target }, Kind::Quiet))
+        let (target, kind) = match &self.pending {
+            Some(pending) => (pending.target(), Kind::Recovery),
+            None => (self.known.clone()?, Kind::Quiet),
+        };
+        Some((job::Job::BotState { target }, kind))
     }
 
     /// The startup read that warms the Telegram and Station pages before Settings opens.
     ///
     /// Latched: the first call marks the attempt, so later calls (another startup path, a loop
     /// tick) return nothing even when the first found no station or a running job.
-    ///
-    /// Args:
-    ///     known: The configured station, if any (`known_target`).
-    ///
-    /// Returns:
-    ///     The read to start, at most once per process.
-    fn prefetch_read(
-        &mut self,
-        known: Option<moon_remote::ssh::Target>,
-    ) -> Option<(job::Job, Kind)> {
+    fn prefetch_read(&mut self) -> Option<(job::Job, Kind)> {
         if std::mem::replace(&mut self.prefetched, true) {
             return None;
         }
-        self.bot_read(known)
+        self.bot_read()
     }
 
     /// Apply a quiet read's end: bot state and core identities, or the reason the read failed,
@@ -750,13 +723,12 @@ fn min_tail_job(
 
 /// The station's server this terminal set up, if any (`remote/hosts.toml`).
 pub(crate) fn known_target() -> Option<moon_remote::ssh::Target> {
-    read_known_target(&moon_remote::hosts::Hosts::path())
+    station_target(&Hosts::load(&Hosts::path()).ok()?)
         .ok()
         .flatten()
 }
 
-fn read_known_target(path: &std::path::Path) -> anyhow::Result<Option<moon_remote::ssh::Target>> {
-    let hosts = moon_remote::hosts::Hosts::load(path)?;
+fn station_target(hosts: &Hosts) -> anyhow::Result<Option<moon_remote::ssh::Target>> {
     let Some(host) = hosts.first_set_up() else {
         return Ok(None);
     };
@@ -832,13 +804,7 @@ impl Backend {
 
     /// Retry an unreconciled station at its bounded reconnect deadline on the coordination tick.
     pub(crate) fn station_reconnect_tick(&mut self, now_ms: i64, cx: &mut Context<Self>) {
-        if !self.station.reconnect_due(now_ms) {
-            return;
-        }
-        if let Some((job, kind)) = self
-            .station
-            .reconnect_read(now_ms, self.station.known.clone())
-        {
+        if let Some((job, kind)) = self.station.reconnect_read(now_ms) {
             self.station_begin(job, false, kind, cx);
         }
     }
@@ -875,14 +841,8 @@ impl Backend {
         if crate::analytics::tape_autoload::station_wake_due(now_ms) {
             self.station_tape.update(cx, |_, cx| cx.notify());
         }
-        // The attempt is stamped even when the cached station disappeared.
-        if self.station.unfinished_read_due(now_ms) {
-            if let Some((job, kind)) = self
-                .station
-                .unfinished_read(now_ms, self.station.known.clone())
-            {
-                self.station_begin(job, false, kind, cx);
-            }
+        if let Some((job, kind)) = self.station.unfinished_read(now_ms) {
+            self.station_begin(job, false, kind, cx);
             return;
         }
         if !known_cached()
@@ -897,7 +857,7 @@ impl Backend {
             return;
         }
         self.station.tape_status_asked_ms = Some(now_ms);
-        if let Some((job, kind)) = self.station.bot_read(self.station.known.clone()) {
+        if let Some((job, kind)) = self.station.bot_read() {
             self.station_begin(job, false, kind, cx);
         }
     }
@@ -932,10 +892,7 @@ impl Backend {
 
     /// Push only after a capability report, preserving the station's acknowledged policy.
     fn station_push_min_tail(&mut self, cx: &mut Context<Self>) {
-        let Some(job) = self
-            .station
-            .take_min_tail_job(self.station.known.clone(), trade_replay::window())
-        else {
+        let Some(job) = self.station.take_min_tail_job(trade_replay::window()) else {
             return;
         };
         self.station.min_tail_pushed = self.station.min_tail_pending;
@@ -959,12 +916,12 @@ impl Backend {
     /// destination. Ordinary reads preserve the outcome; recovery updates it. A running job waits.
     pub(crate) fn station_refresh_bot(&mut self, cx: &mut Context<Self>) {
         if self.station.hosts_unreadable {
-            self.station.refresh_target();
+            self.station.refresh_target(None);
             self.station.finished = self.station.finished.wrapping_add(1);
             self.resume_terminal_telegram();
             cx.notify();
         }
-        if let Some((job, kind)) = self.station.bot_read(self.station.known.clone()) {
+        if let Some((job, kind)) = self.station.bot_read() {
             self.station_begin(job, false, kind, cx);
         }
     }
@@ -973,7 +930,7 @@ impl Backend {
     /// opening fires, so they show the station's bot, chats, notifications, menu, layout, cores
     /// and tape window at once. Nothing without a configured station; never repeated.
     pub(crate) fn station_prefetch(&mut self, cx: &mut Context<Self>) {
-        if let Some((job, kind)) = self.station.prefetch_read(self.station.known.clone()) {
+        if let Some((job, kind)) = self.station.prefetch_read() {
             self.station_begin(job, false, kind, cx);
         }
     }
@@ -1014,8 +971,7 @@ impl Backend {
     pub(crate) fn station_forgotten(&mut self, outcome: Result<String, String>) {
         self.station.clear_known(outcome);
         // Address changes use this path too; re-read instead of assuming the last station is gone.
-        self.station.refresh_target();
-        self.core_cmds.refresh_hosts();
+        self.station.refresh_target(Some(&mut self.core_cmds));
         self.resume_terminal_telegram();
     }
 
@@ -1330,10 +1286,8 @@ impl Backend {
             }
             job::Event::Done(done) => done,
         };
-        self.station.refresh_target();
-        if self.station.kind == Kind::User {
-            self.core_cmds.refresh_hosts();
-        }
+        let commands = (self.station.kind == Kind::User).then_some(&mut self.core_cmds);
+        self.station.refresh_target(commands);
         self.gate_terminal_telegram();
         let handing_over = std::mem::take(&mut self.station.handing_over);
         let kind = self.station.kind;
