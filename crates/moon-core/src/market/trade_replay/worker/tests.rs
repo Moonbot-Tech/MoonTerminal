@@ -173,12 +173,9 @@ fn cached_retry_keeps_wider_tick_coverage() {
         &cache,
         ReplayIntent::Chart,
         key.clone(),
-        Remembered::Ready {
-            series: wide.clone(),
-            ticks_settled: false,
-        },
+        Remembered::Ready(wide.clone()),
     );
-    let Some(Remembered::Ready { mut series, .. }) = remember_lookup(&cache, &key, 42) else {
+    let Some(Remembered::Ready(mut series)) = remember_lookup(&cache, &key, 42) else {
         panic!("retry cache missing")
     };
     let stage = stage_and_stamp(series.venue, &key, &mut series);
@@ -197,19 +194,19 @@ fn cached_retry_keeps_wider_tick_coverage() {
         &cache,
         ReplayIntent::Chart,
         key.clone(),
-        Remembered::Ready {
-            series: retained,
-            ticks_settled: true,
-        },
+        Remembered::Ready(retained),
     );
-    let Some(Remembered::Ready {
-        series: reopened, ..
-    }) = remember_lookup(&cache, &key, 43)
-    else {
-        panic!("settled cache missing")
+    let Some(Remembered::Ready(reopened)) = remember_lookup(&cache, &key, 43) else {
+        panic!("retry cache missing")
     };
     assert_eq!(reopened.covered, wide.covered);
     assert_eq!(reopened.source, TradeReplaySource::Ticks);
+    assert!(!ticks_settled(&reopened));
+    let mut complete = reopened;
+    complete.covered = complete.window.focus_spans();
+    assert!(ticks_settled(&complete));
+    complete.tick_status = TickStatus::RateLimited { retry_in_s: 1 };
+    assert!(!ticks_settled(&complete));
 }
 
 /// Frozen native answer for testing the production source-selection path without I/O.
@@ -853,7 +850,7 @@ fn settled_walk_leaves_the_future_tail_open_for_capture() {
         let _clock = crate::util::time::freeze_clock(Some(
             std::time::UNIX_EPOCH + Duration::from_millis((close + after) as u64),
         ));
-        let (series, _) = serve_ticks_with(
+        let series = serve_ticks_with(
             &rest::agent(),
             &ReplayGate::new(),
             &request,
@@ -896,7 +893,7 @@ fn archived_focus_serves_bybit_and_old_binance_without_rest() {
         stage.archive =
             venue_caps::archive_route(request.address.venue.expect("known venue"), &request.market);
         let focus = request.window.focus_spans();
-        let (series, _) = serve_ticks_with(
+        let series = serve_ticks_with(
             &rest::agent(),
             &ReplayGate::new(),
             &request,
@@ -953,7 +950,7 @@ fn bybit_chart_with_partial_tiles_covers_the_trade() {
         TileSource::Venue,
     );
     let trade = (1_800_000, 1_860_000);
-    let (series, _) = serve_ticks_with(
+    let series = serve_ticks_with(
         &rest::agent(),
         &ReplayGate::new(),
         &request,
@@ -1025,7 +1022,7 @@ fn chart_intent_fetches_only_uncovered_focus_days() {
     let gate = ReplayGate::new();
     let fetched = Cell::new(false);
     for _ in 0..2 {
-        let (series, _) = serve_ticks_with(
+        let series = serve_ticks_with(
             &agent,
             &gate,
             &request,
@@ -1075,7 +1072,7 @@ fn chart_archive_covers_both_ends_crossing_midnight() {
     };
     let stage = tile_stage_for_archive(&request);
     let expected = Coverage::from_spans([(open - 1000, open + 1000), (close - 1000, close + 1000)]);
-    let (series, _) = serve_ticks_with(
+    let series = serve_ticks_with(
         &rest::agent(),
         &ReplayGate::new(),
         &request,
@@ -1120,7 +1117,7 @@ fn chart_archive_caps_a_ninety_day_focus_at_its_endpoints() {
     let expected =
         Coverage::from_spans([(open - 1000, open + day - 1), (close - day, close + 1000)]);
     let stage = tile_stage_for_archive(&request);
-    let (series, _) = serve_ticks_with(
+    let series = serve_ticks_with(
         &rest::agent(),
         &ReplayGate::new(),
         &request,
@@ -1192,7 +1189,7 @@ fn chart_archive_transport_failure_retries_on_reopen() {
     });
     let stage = tile_stage_for_archive(&request);
     let tiles = Mutex::new(TickTileStore::default());
-    let (mut series, retry_on_reopen) = serve_ticks_with(
+    let mut series = serve_ticks_with(
         &rest::agent(),
         &ReplayGate::new(),
         &request,
@@ -1206,12 +1203,12 @@ fn chart_archive_transport_failure_retries_on_reopen() {
         },
     )
     .expect("retryable candle outcome");
-    assert!(retry_on_reopen);
+    assert!(!ticks_settled(&series));
     assert_eq!(series.tick_status, TickStatus::Failed);
     assert!(series.covered.is_empty());
     let next_stage = stage_and_stamp(request.address.venue, &stage.key, &mut series);
     assert_eq!(series.tick_status, TickStatus::Pending);
-    let (next, _) = serve_ticks_with(
+    let next = serve_ticks_with(
         &rest::agent(),
         &ReplayGate::new(),
         &request,
@@ -1282,8 +1279,8 @@ fn chart_keeps_archive_pending_with_or_without_held_ticks() {
         vec![tick(today + 500, 10.0)],
         TileSource::Venue,
     );
-    let (series, retry) = answer().expect("retain the partial tape");
-    assert!(retry);
+    let series = answer().expect("retain the partial tape");
+    assert!(!ticks_settled(&series));
     assert_eq!(series.tick_status, expected);
     for source in [series, {
         let mut candles = compose(&request, request.address.venue, Vec::new());
@@ -1349,7 +1346,7 @@ fn model_archive_request_is_limited_to_three_days() {
         over_budget: false,
     };
     let stage = tile_stage_for_archive(&request);
-    let (series, _) = serve_ticks_with(
+    let series = serve_ticks_with(
         &rest::agent(),
         &ReplayGate::new(),
         &request,
@@ -1443,7 +1440,7 @@ fn unpublished_archive_focus_is_retryable_and_published_focus_fetches_again() {
             vec![tick(today + 1000, 10.0)],
             TileSource::Core,
         );
-        let (partial, retry) = serve_ticks_with(
+        let partial = serve_ticks_with(
             &rest::agent(),
             &ReplayGate::new(),
             &request,
@@ -1459,7 +1456,7 @@ fn unpublished_archive_focus_is_retryable_and_published_focus_fetches_again() {
             TickStatus::ArchivePending { .. }
         ));
         assert!(
-            retry,
+            !ticks_settled(&partial),
             "a short core slice must not settle the missing archive"
         );
         // Shift the fixture's day back past publication, then ask the same production pipeline.
@@ -1468,7 +1465,7 @@ fn unpublished_archive_focus_is_retryable_and_published_focus_fetches_again() {
         request.window.open_ms -= 5 * day_ms;
         request.window.close_ms -= 5 * day_ms;
         let stage = tile_stage_for_archive(&request);
-        let (series, _) = serve_ticks_with(
+        let series = serve_ticks_with(
             &rest::agent(),
             &ReplayGate::new(),
             &request,
@@ -1567,7 +1564,7 @@ fn warm_disk_cold_tiles_skip_archive() {
         Some(&cache),
         |_, _, _, _| panic!("warm disk must prevent archive HTTP"),
     );
-    assert_eq!(answer.unwrap().0.covered, focus);
+    assert_eq!(answer.unwrap().covered, focus);
     // Drop the owner and wait for this fixture's cache thread to finish before cleanup.
     drop(cache);
     for _ in 0..100 {
@@ -1607,9 +1604,9 @@ fn a_focus_held_by_the_tiles_is_served_without_a_walk() {
         ],
         TileSource::Venue,
     );
-    let (series, retry) = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles)
+    let series = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles)
         .expect("served from the tiles");
-    assert!(!retry);
+    assert!(ticks_settled(&series));
     assert_eq!(series.source, TradeReplaySource::Ticks);
     assert_eq!(series.tick_status, TickStatus::Served);
     assert_eq!(
@@ -1654,10 +1651,10 @@ fn a_route_less_stage_serves_captured_tiles_or_prints_no_route() {
         vec![tick(1_750_000, 9.0), tick(1_850_000, 10.0)],
         TileSource::Core,
     );
-    let (series, retry) = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles)
+    let series = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles)
         .expect("served from the captured tile");
     assert!(
-        retry,
+        !ticks_settled(&series),
         "a later capture may widen the tiles, so a reopen re-decides"
     );
     assert_eq!(series.covered, Coverage::one((1_700_000, 1_900_000)));
@@ -1691,7 +1688,7 @@ fn a_window_past_the_routes_retention_is_served_from_the_tiles() {
         vec![tick(1_700_000, 10.0), tick(1_830_000, 11.0)],
         TileSource::Venue,
     );
-    let (series, _) = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles)
+    let series = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles)
         .expect("served from the tiles past the retention");
     assert_eq!(series.covered, Coverage::one((1_500_000, 2_160_000)));
     assert_eq!(series.ticks.len(), 2);
@@ -1992,8 +1989,7 @@ fn an_unknown_venue_is_served_from_its_core() {
             TileSource::Core,
         );
     }
-    let (series, _) =
-        serve_ticks(&rest::agent(), &ReplayGate::new(), &request, stage, &tiles).unwrap();
+    let series = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, stage, &tiles).unwrap();
     assert!(series.source.is_ticks());
     assert!(series.venue.is_none());
     let first_key = stage.key.clone();
@@ -2021,7 +2017,8 @@ fn an_unknown_venue_is_served_from_its_core() {
     assert!(series.venue.is_none());
 }
 
-/// Reopening an unlisted chart must reuse settled tape instead of queuing another tick stage.
+/// Only a complete answer can skip the next tick stage. Both answers remain visible
+/// when the chart owner turns tick fetching off, including prints only the core held.
 #[test]
 fn unlisted_settled_answer_is_reused() {
     let (reply, _rx) = mpsc::channel();
@@ -2030,30 +2027,31 @@ fn unlisted_settled_answer_is_reused() {
         .replay_address(200)
         .unwrap();
     request.market = "XALPHA".into();
-    let cache = Mutex::new(VecDeque::new());
     let agent = rest::agent();
     let gate = ReplayGate::new();
-    let first = serve(&agent, &gate, &cache, &request);
-    let key = first.tick_stage.unwrap().key;
-    let mut series = core_series(true);
-    series.venue = None;
-    let expected = request.identity;
-    remember_store(
-        &cache,
-        request.intent,
-        key,
-        Remembered::Ready {
-            series,
-            ticks_settled: true,
-        },
-    );
-    let second = serve(&agent, &gate, &cache, &request);
-    assert!(second.tick_stage.is_none());
-    let TradeReplayOutcome::Ready(series) = second.outcome else {
-        panic!("settled tape lost")
-    };
-    assert_eq!(series.identity, expected);
-    assert_eq!(series.source, TradeReplaySource::CoreTicks);
+    for short in [true, false] {
+        let cache = Mutex::new(VecDeque::new());
+        let mut native = core_series(short);
+        native.venue = None;
+        request.window = native.window;
+        let first = serve(&agent, &gate, &cache, &request);
+        let key = first.tick_stage.unwrap().key;
+        remember_store(
+            &cache,
+            request.intent,
+            key,
+            Remembered::Ready(native.clone()),
+        );
+        let second = serve(&agent, &gate, &cache, &request);
+        assert_eq!(second.tick_stage.is_some(), short);
+        let TradeReplayOutcome::Ready(series) = bars_only(second).outcome else {
+            panic!("remembered tape lost")
+        };
+        assert_eq!(series.identity, request.identity);
+        assert_eq!(series.source, TradeReplaySource::CoreTicks);
+        assert_eq!(series.covered, native.covered);
+        assert_eq!(series.tick_status, TickStatus::Served);
+    }
 }
 
 /// #1565: a venue that no longer serves a window's bars (Hyperliquid keeps only its last 5 000
@@ -2121,7 +2119,7 @@ fn a_remembered_empty_candle_answer_still_serves_the_held_tape() {
         vec![tick(1_750_000, 9.0), tick(1_850_000, 10.0)],
         TileSource::Core,
     );
-    let (series, _) = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles)
+    let series = serve_ticks(&rest::agent(), &ReplayGate::new(), &request, &stage, &tiles)
         .expect("served from the held tape");
     assert!(series.source.is_ticks());
     assert_eq!(series.ticks.len(), 2);
@@ -2304,10 +2302,7 @@ fn forgetting_a_market_drops_its_answers_and_keeps_the_rest() {
             &cache,
             ReplayIntent::Chart,
             key.clone(),
-            Remembered::Ready {
-                series: series.clone(),
-                ticks_settled: true,
-            },
+            Remembered::Ready(series.clone()),
         );
     }
     forget_market(&cache, "3:00000000", "BTCUSDT");

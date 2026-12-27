@@ -236,6 +236,12 @@ pub(super) fn preserves_coverage(candidate: &Coverage, published: &Coverage) -> 
     !candidate.is_empty() && candidate.covers(published)
 }
 
+/// Complete tick coverage concerns the trade and its margins, not the wider candle context.
+pub(super) fn ticks_settled(series: &TradeReplaySeries) -> bool {
+    series.tick_status == TickStatus::Served
+        && preserves_coverage(&series.covered, &series.window.focus_spans())
+}
+
 /// A retry can update the cache only if it retains all previously available tick coverage.
 pub(super) fn retain_baseline(
     candidate: TradeReplaySeries,
@@ -300,11 +306,9 @@ fn remembered_answer(
         false => None,
     };
     Some(match remembered? {
-        Remembered::Ready {
-            mut series,
-            ticks_settled,
-        } => {
-            let tick_stage = (!ticks_settled).then(|| stage_and_stamp(venue, key, &mut series));
+        Remembered::Ready(mut series) => {
+            let tick_stage =
+                (!ticks_settled(&series)).then(|| stage_and_stamp(venue, key, &mut series));
             Served {
                 outcome: TradeReplayOutcome::Ready(series),
                 tick_stage,
@@ -461,17 +465,11 @@ pub(super) fn serve(
     if cached_rows_cover(&cached, request) {
         let mut series = compose(request, Some(venue), cached);
         let tick_stage = stage_and_stamp(Some(venue), &key, &mut series);
-        // Never settled here: a stage is always queued (`tick_stage_for`), its `Pending` must be
-        // re-decided — or answered — on the next open, and the stage's own answer is what is
-        // remembered settled or not.
         remember_store(
             cache,
             request.intent,
             key.clone(),
-            Remembered::Ready {
-                series: series.clone(),
-                ticks_settled: false,
-            },
+            Remembered::Ready(series.clone()),
         );
         return Served {
             outcome: TradeReplayOutcome::Ready(series),
@@ -622,16 +620,11 @@ pub(super) fn serve(
         Some(stage_and_stamp(Some(venue), &key, &mut series))
     };
     if complete {
-        // Settled exactly when no stage was queued — a cancelled window, whose `Failed` is
-        // final; a queued stage's `Pending` must be re-decided, see the SQLite-hit branch above.
         remember_store(
             cache,
             request.intent,
             key,
-            Remembered::Ready {
-                series: series.clone(),
-                ticks_settled: tick_stage.is_none(),
-            },
+            Remembered::Ready(series.clone()),
         );
     }
     Served {

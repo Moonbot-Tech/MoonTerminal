@@ -67,13 +67,7 @@ pub(super) const TICK_PAGE_BUDGET: usize = 60;
 #[allow(clippy::large_enum_variant)]
 pub(super) enum Remembered {
     /// Rows to draw.
-    Ready {
-        series: TradeReplaySeries,
-        /// Whether these rows are already a SETTLED tick series, so a reopen never re-asks for
-        /// ticks it already has, and a fresh entry (candles only, no tick attempt made yet) still
-        /// earns one.
-        ticks_settled: bool,
-    },
+    Ready(TradeReplaySeries),
     /// The venue answered and its answer held nothing in this window.
     Empty,
 }
