@@ -15,7 +15,7 @@
 //! `PriceDownAllowedDrop` floor computed to 0.196445, the core's order stood at 0.1964, and
 //! the tape's high was exactly 0.1964 — the unrounded line was never reached.
 
-use super::super::custom_ema::{EmaHistoryPath, cached_series};
+use super::super::custom_ema::{EmaHistoryPath, SeriesMemo, cached_series};
 use super::custom_ema_exit::{CustomEmaClock, first_check_ms, sell_delay_ms};
 use super::pump_move::PumpMove;
 use super::sell_order::{PriceDown, SellLevel, armed_at, take_model_for};
@@ -374,6 +374,18 @@ pub fn walk_held(
     params: &ExitParams,
     hold_until_ms: Option<i64>,
 ) -> LineWalk {
+    walk_with_series(deal, ticks, fill, take, params, hold_until_ms, None)
+}
+
+pub(in crate::ticks) fn walk_with_series(
+    deal: &Deal,
+    ticks: &[Tick],
+    fill: Fill,
+    take: f64,
+    params: &ExitParams,
+    hold_until_ms: Option<i64>,
+    memo: Option<&SeriesMemo>,
+) -> LineWalk {
     // Core logs place the sale in the condition's second, so the delay is read as time before
     // checks start — counted, as every sell timer, from the sell's placement:
     // https://moonbot.pro/documentation/sell-order-tab/sell-order-tab-parameters
@@ -390,6 +402,7 @@ pub fn walk_held(
             ticks,
             ticks.first().map_or(0, second).max(warm_from_s),
             ticks.last().map_or(0, second),
+            memo,
         )
     });
     let mut clock = params

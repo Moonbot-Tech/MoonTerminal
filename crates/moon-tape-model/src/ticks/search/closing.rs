@@ -9,9 +9,11 @@ use std::collections::HashMap;
 use super::{
     Bases, Point, PreparedDeal, SampleItem, SearchParams, Tally, params_of, point_of, results,
 };
+use crate::ticks::EntryParams;
+#[cfg(test)]
+use crate::ticks::Fill;
 use crate::ticks::exit::ExitParams;
 use crate::ticks::settings::ModelSettings;
-use crate::ticks::{EntryParams, Fill};
 
 /// Whether every strategy of the point keeps a guard that stands from the fill on: a stop, or a
 /// trailing stop without a take profit.
@@ -74,13 +76,18 @@ impl Replayed {
 
 /// Replay `deals` under `params` on the entry `fills` read for them
 /// ([`super::fills::FillCache`]), folding closed profits in simulated close order.
+#[cfg(test)]
 pub(super) fn replay(
     deals: &[PreparedDeal],
     of_deal: &[usize],
     params: &[(EntryParams, ExitParams)],
     fills: &[Option<Fill>],
 ) -> Replayed {
-    let mut results = results(deals, of_deal, params, Some(fills));
+    fold_replays(results(deals, of_deal, params, Some((fills, &[]))))
+}
+
+/// Fold closed profits in simulated close order.
+pub(super) fn fold_replays(mut results: Vec<super::ReplayedDeal>) -> Replayed {
     let mut replayed = Replayed {
         unjudged: results.iter().filter(|deal| deal.unjudged).count(),
         closed: Tally::default(),

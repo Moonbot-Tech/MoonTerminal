@@ -57,7 +57,8 @@ use super::params::{ParamGroup, ParamKind, StrategyValues, TICK_PARAMS, TickPara
 use super::settings::ModelSettings;
 use super::unmodelled::same_value;
 use super::{
-    Deal, Deltas, EntryParams, ExitModel, ExitParams, Fill, Outcome, simulate, simulate_from,
+    Deal, Deltas, EntryParams, ExitModel, ExitParams, Fill, Outcome, custom_ema::SeriesMemo,
+    simulate, simulate_prepared,
 };
 use crate::metrics::Tally;
 use crate::tape::Tick;

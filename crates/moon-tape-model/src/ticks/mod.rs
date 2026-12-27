@@ -853,6 +853,16 @@ pub fn simulate_from(
     fill: Option<Fill>,
     exit: &ExitParams,
 ) -> Outcome {
+    simulate_prepared(deal, ticks, fill, exit, None)
+}
+
+fn simulate_prepared(
+    deal: &Deal,
+    ticks: &[Tick],
+    fill: Option<Fill>,
+    exit: &ExitParams,
+    memo: Option<&custom_ema::SeriesMemo>,
+) -> Outcome {
     let fact_fill = fact_fill(deal);
     let Some(fill) = fill else {
         return Outcome {
@@ -883,7 +893,9 @@ pub fn simulate_from(
             } else {
                 fill
             };
-            let walked = ExitModel::new(exit).walk(deal, ticks, sell_fill);
+            let take = ExitModel::new(exit).take_level(deal, ticks, sell_fill);
+            let walked =
+                exit::line::walk_with_series(deal, ticks, sell_fill, take, exit, None, memo);
             if walked.sell_level_short_at.is_some() {
                 // Bought, but no reproducible exit: do not price it or mark it to the tail.
                 return Outcome {

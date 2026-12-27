@@ -147,6 +147,8 @@ pub(super) struct ModelPricer {
     /// before (`fills`).
     fills: fills::FillCache,
     replays: replays::ReplayCache,
+    /// The training rows are fixed for the whole run, as for the entry fills.
+    series: std::sync::OnceLock<Vec<SeriesMemo>>,
 }
 
 impl Pricer for ModelPricer {
@@ -164,7 +166,14 @@ impl Pricer for ModelPricer {
         let (deals, of_deal, per_base) = (train.deals, train.of_deal, spot.per_base);
         let fills = replays::PROFILE.timed_fills(|| self.fills.fills(deals, of_deal, per_base));
         Some(self.replays.replay(per_base, || {
-            closing::replay(deals, of_deal, per_base, &fills)
+            let series: &[SeriesMemo] =
+                if per_base.iter().any(|(_, exit)| exit.custom_ema.is_some()) {
+                    self.series
+                        .get_or_init(|| (0..deals.len()).map(|_| SeriesMemo::default()).collect())
+                } else {
+                    &[]
+                };
+            closing::fold_replays(results(deals, of_deal, per_base, Some((&fills, series))))
         }))
     }
 

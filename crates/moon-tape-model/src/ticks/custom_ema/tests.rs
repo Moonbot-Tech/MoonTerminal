@@ -64,18 +64,25 @@ fn sentinels_not_knobs() {
 /// Same tape and warm window reuse the allocation; a changed window must not reuse it.
 #[test]
 fn second_series_cache_reuses_only_identical_window() {
-    let tape: Arc<[Tick]> = Arc::from([tick(0.0, 100.0, 1.0), tick(10_000.0, 110.0, 2.0)]);
-    with_series_tape(&tape, || {
-        let first = cached_series(&tape, 0, 10);
-        let hit = cached_series(&tape, 0, 10);
-        assert!(Arc::ptr_eq(&first, &hit));
-        assert_eq!(*hit, SecondSeries::from_ticks(&tape, 0, 10));
-        let other = cached_series(&tape, 1, 10);
-        assert!(!Arc::ptr_eq(&first, &other));
-        assert_eq!(*other, SecondSeries::from_ticks(&tape, 1, 10));
-        let formula = parse("EMA(2,1)>0").unwrap();
-        assert_eq!(formula.eval(&hit, &[], 10), formula.eval(&first, &[], 10));
-    });
+    let tape = [tick(0.0, 100.0, 1.0), tick(10_000.0, 110.0, 2.0)];
+    let memo = SeriesMemo::default();
+    let first = cached_series(&tape, 0, 10, Some(&memo));
+    let other = cached_series(&tape, 1, 10, Some(&memo));
+    assert!(!Arc::ptr_eq(&first, &other));
+    assert_eq!(*other, SecondSeries::from_ticks(&tape, 1, 10));
+    let hit = cached_series(&tape, 0, 10, Some(&memo));
+    assert!(Arc::ptr_eq(&first, &hit));
+    let uncached = cached_series(&tape, 0, 10, None);
+    assert_eq!(*hit, *uncached);
+    let formula = parse("EMA(2,1)>0").unwrap();
+    assert_eq!(
+        formula.eval(&hit, &[], 10),
+        formula.eval(&uncached, &[], 10)
+    );
+    let retained = Arc::downgrade(&other);
+    drop(other);
+    drop(memo);
+    assert!(retained.upgrade().is_none());
 }
 
 /// A candle's wick, not its close or minute replacement, sets an hourly breakout level.
