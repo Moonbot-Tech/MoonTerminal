@@ -42,13 +42,12 @@ fn cells(expert: bool) -> BadgeCells {
 }
 
 /// At every zoom a body as wide as the scaled one-line table keeps one line and one pixel less
-/// wraps; below 100% the colour picker's fixed trigger keeps its own width.
+/// wraps, including below 100% where the swatch shrinks with its column.
 #[test]
 fn rows_wrap_only_when_the_table_does_not_fit() {
     for zoom in [0.8_f32, 1.0, 1.25, 1.5] {
         for expert in [false, true] {
-            let excess = (BADGE_COLS.color * (1.0 - zoom)).max(0.0);
-            let fit = (badge_table_w(expert) + super::BADGE_BOX_PAD) * zoom + excess;
+            let fit = (badge_table_w(expert) + super::BADGE_BOX_PAD) * zoom;
             assert!(
                 !super::wraps_at(fit, expert, zoom),
                 "zoom {zoom} expert {expert}"
