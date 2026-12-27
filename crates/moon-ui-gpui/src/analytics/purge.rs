@@ -13,11 +13,8 @@
 //! then drops the strategy from its list. Only then may its rows leave the replica.
 //! Each wait is bounded. A step that never confirms
 //! stops the sequence rather than letting the next command race ahead of it.
-//! Empty-folder cleanup has no separate acknowledgement. It is queued only after the strategy is
-//! confirmed absent and a fresh snapshot shows no remaining strategy in that folder or its
-//! descendants. The feed thread rechecks both MoonProto's live placements and any full-list sync
-//! already accepted by its runtime queue; MoonProto itself has no atomic delete-if-empty
-//! precondition.
+//! The same delete can ask the core to remove the containing folder if empty. The
+//! folder has no separate acknowledgement and does not gate report cleanup.
 //!
 //! The ordering rule and its evidence policy are really a session-layer concern — the Strategies
 //! window would want the same operation, and today it can only refuse to delete an enabled
@@ -44,9 +41,6 @@ use super::AnalyticsView;
 use super::refresh::RefreshUrgency;
 use crate::design;
 use crate::design::{moon, moon_alpha};
-use crate::strategies::tree::ops::has_row_under;
-use moon_core::feed::folder_tree::sendable;
-use moon_core::feed::strategy_path::{join_path, split_path};
 
 /// How often a wait re-checks its evidence.
 const POLL: Duration = Duration::from_millis(300);
@@ -316,8 +310,6 @@ enum PurgeStop {
     ScopeMoved,
     /// A specific step could not be sent or confirmed.
     Failed(PurgeStep, PurgeFail),
-    /// The strategy is already confirmed deleted, but its folder request was not locally queued.
-    FolderSend,
 }
 
 /// What the dialog is showing right now.
@@ -333,8 +325,6 @@ pub(super) enum PurgeState {
     Running(PurgeStep),
     /// Every step completed and was confirmed where confirmation was required.
     Done,
-    /// The confirmed sequence completed, but the optional folder request did not enter the queue.
-    FolderSendFailed,
     /// The named step stopped for the stated reason.
     Failed { step: PurgeStep, fail: PurgeFail },
 }
@@ -395,36 +385,6 @@ pub(super) fn purge_summary_lines(
         lines.push(t!("analytics.purge.legacy_note", n = legacy).to_string());
     }
     lines
-}
-
-/// Choose the containing folder that became empty after one live strategy disappeared.
-///
-/// The candidate must come from the live row captured immediately before deletion. Both the
-/// occupancy check and the command target use the shared path parser, so a non-canonical spelling
-/// cannot make the UI inspect one folder and ask the core to delete another. A path MoonProto
-/// rejects names no folder the library can address, so it gets no cleanup command at all: guessing
-/// its separators, or re-quoting the whole text as one name, would target a folder the core does
-/// not hold — `"/"` would become a folder literally named `/`.
-///
-/// Args:
-///     deleted_folder: Raw live folder path captured immediately before the delete command.
-///     remaining: Fresh live strategy snapshot after the strategy disappeared.
-///
-/// Returns:
-///     The canonical non-root folder path only when it has no direct or descendant strategies.
-fn deletable_folder_after(
-    deleted_folder: Option<&str>,
-    remaining: &[StrategyRow],
-) -> Option<String> {
-    let raw = deleted_folder?;
-    if !sendable(std::iter::once(raw)) {
-        return None;
-    }
-    let path = split_path(raw);
-    if path.is_empty() || has_row_under(remaining, &path) {
-        return None;
-    }
-    Some(join_path(&path))
 }
 
 /// Read the strategy's addressable rows, reusing `reader` when it is still usable.
@@ -657,69 +617,6 @@ impl PurgeRun {
             .map_err(|error| PurgeStop::Failed(step, PurgeFail::from_send(&error)))
     }
 
-    /// Queue the conditional empty-folder intent after the confirmed strategy sequence.
-    ///
-    /// Unlike [`Self::send`], a local failure has its own outcome because the Delete step has
-    /// already succeeded and reporting that whole step as unsent would misstate the partial result.
-    ///
-    /// Args:
-    ///     cx: Async application context used to validate scope and reach the session.
-    ///     folder: Canonical empty folder path to delete.
-    ///     expected_placements: Live placement snapshot that makes deletion conditional.
-    ///
-    /// Returns:
-    ///     Success when the request entered the local queue, or the reason cleanup must stop.
-    fn send_empty_folder(
-        &self,
-        cx: &mut AsyncApp,
-        folder: String,
-        expected_placements: Vec<(u64, String)>,
-    ) -> Result<(), PurgeStop> {
-        self.guard_current(cx)?;
-        let queued = self
-            .with_view(cx, |view, cx| {
-                view.backend
-                    .read(cx)
-                    .session
-                    .delete_empty_folder(self.core_uid, folder, expected_placements)
-                    .is_ok()
-            })
-            .unwrap_or(false);
-        if queued {
-            Ok(())
-        } else {
-            Err(PurgeStop::FolderSend)
-        }
-    }
-
-    /// Inspect the current live strategy snapshot after proving the core can receive commands.
-    ///
-    /// Args:
-    ///     cx: Async application context used to read the owning Analytics view.
-    ///     step: Step that should own any connection failure.
-    ///     inspect: Projection that copies only the strategy evidence needed after this UI read.
-    ///
-    /// Returns:
-    ///     The caller's projection over every live strategy row for the ready core.
-    fn inspect_strategies<T>(
-        &self,
-        cx: &mut AsyncApp,
-        step: PurgeStep,
-        inspect: impl FnOnce(&[StrategyRow]) -> T,
-    ) -> Result<T, PurgeStop> {
-        self.guard_current(cx)?;
-        let result = self.with_view(cx, |view, cx| {
-            let backend = view.backend.read(cx);
-            let core = backend.session.store().core(self.core_uid)?;
-            (core.status == ConnStatus::Ready).then(|| inspect(&core.strategies))
-        });
-        match result {
-            None => Err(PurgeStop::Abandoned),
-            Some(None) => Err(PurgeStop::Failed(step, PurgeFail::CoreLost)),
-            Some(Some(result)) => Ok(result),
-        }
-    }
-
     /// Send soft-deletes until the strategy has no addressable rows left.
     ///
     /// Late report rows can arrive after strategy deletion. Each pass confirms just the ids
@@ -931,47 +828,24 @@ impl PurgeRun {
         .await?;
 
         self.open_step(cx, PurgeStep::Delete)?;
-        // Capture provenance immediately before deletion. Analytics labels and report rows do not
-        // carry the core's authoritative folder spelling, and a strategy already absent here must
-        // never fabricate a folder target.
-        let (deleted_folder, before_delete) =
-            self.inspect_strategies(cx, PurgeStep::Delete, |strategies| {
-                let folder = strategies
-                    .iter()
-                    .find(|strategy| strategy.id == sid)
-                    .map(|strategy| strategy.folder_path.clone());
-                let placements = strategies
-                    .iter()
-                    .map(|strategy| (strategy.id, strategy.folder_path.clone()))
-                    .collect();
-                (folder, placements)
-            })?;
-        if deleted_folder.is_some() {
-            self.send(cx, PurgeStep::Delete, |session| {
-                session.delete_strategy_if_unchanged(core_uid, sid, before_delete)
-            })?;
-        }
+        self.send(cx, PurgeStep::Delete, |session| {
+            let row = session
+                .store()
+                .core(core_uid)
+                .and_then(|core| core.strategies.iter().find(|row| row.id == sid))
+                .ok_or_else(|| anyhow::anyhow!("strategy disappeared before deletion"))?;
+            session.delete_strategy(
+                core_uid,
+                row.delete_target(),
+                row.folder_path.clone(),
+                false,
+            )
+        })?;
         self.await_strategy(cx, PurgeStep::Delete, |strategy, _| Ok(strategy.is_none()))
             .await?;
 
         self.open_step(cx, PurgeStep::Rows)?;
-        self.purge_rows(cx, PurgeStep::Rows).await?;
-
-        // Folder deletion has no dedicated acknowledgement. Capture the complete placement state
-        // with the fresh post-delete snapshot so the feed thread can fail closed if this terminal
-        // queues a create, move, or delete before it serializes the folder-wide command.
-        let cleanup = self.inspect_strategies(cx, PurgeStep::Delete, |remaining| {
-            let folder = deletable_folder_after(deleted_folder.as_deref(), remaining)?;
-            let expected_placements = remaining
-                .iter()
-                .map(|strategy| (strategy.id, strategy.folder_path.clone()))
-                .collect();
-            Some((folder, expected_placements))
-        })?;
-        if let Some((folder, expected_placements)) = cleanup {
-            self.send_empty_folder(cx, folder, expected_placements)?;
-        }
-        Ok(())
+        self.purge_rows(cx, PurgeStep::Rows).await
     }
 }
 
@@ -1203,13 +1077,6 @@ impl AnalyticsView {
                                 );
                             });
                         }
-                        Err(PurgeStop::FolderSend) => {
-                            this.publish_purge(seq, cx, |op| {
-                                op.state = PurgeState::FolderSendFailed;
-                            });
-                            this.mark_report_data_stale();
-                            this.request_report_refresh(RefreshUrgency::User, false, cx);
-                        }
                         Err(PurgeStop::Failed(step, fail)) => {
                             this.publish_purge(seq, cx, |op| {
                                 op.state = PurgeState::Failed { step, fail };
@@ -1267,10 +1134,7 @@ fn purge_body(view: Entity<AnalyticsView>, cx: &mut gpui::App) -> AnyElement {
                     .child(t!(op.mode.steps_key()).to_string()),
             );
         }
-        state @ (PurgeState::Running(_)
-        | PurgeState::Done
-        | PurgeState::FolderSendFailed
-        | PurgeState::Failed { .. }) => {
+        state @ (PurgeState::Running(_) | PurgeState::Done | PurgeState::Failed { .. }) => {
             body = body.child(purge_progress(state, op.mode, p));
             if matches!(state, PurgeState::Done) {
                 body = body.child(
@@ -1299,12 +1163,6 @@ fn purge_body(view: Entity<AnalyticsView>, cx: &mut gpui::App) -> AnyElement {
                     _ => t!(key, step = t!(step.label_key())).to_string(),
                 };
                 body = body.child(MoonAlert::error("an-purge-error", message));
-            }
-            if matches!(state, PurgeState::FolderSendFailed) {
-                body = body.child(MoonAlert::error(
-                    "an-purge-folder-error",
-                    t!("analytics.purge.folder_send_failed").to_string(),
-                ));
             }
         }
     }
@@ -1367,10 +1225,7 @@ fn purge_actions(view: Entity<AnalyticsView>, state: &PurgeState, p: MoonPalette
     let confirmable = matches!(state, PurgeState::Ready { .. });
     let ended = matches!(
         state,
-        PurgeState::Done
-            | PurgeState::FolderSendFailed
-            | PurgeState::Failed { .. }
-            | PurgeState::CountFailed(_)
+        PurgeState::Done | PurgeState::Failed { .. } | PurgeState::CountFailed(_)
     );
 
     let close_view = view.clone();

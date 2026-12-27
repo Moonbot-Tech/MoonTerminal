@@ -692,7 +692,6 @@ analytics.purge.done: "Done: the strategy is deleted and its trades are hidden; 
 analytics.purge.rows.done: "Done: the trades are hidden in the report and the strategy was not changed."
 analytics.purge.send_failed: "Step not sent: %{step}. The earlier steps stand."
 analytics.purge.rows.send_failed: "The trades were not sent for deletion."
-analytics.purge.folder_send_failed: "The strategy was deleted, but the empty-folder removal request was not queued."
 analytics.purge.timeout: "The core did not confirm this step: %{step}. The earlier steps stand."
 analytics.purge.rows.timeout: "The core did not confirm deleting the trades. The result is unknown; refresh the report before trying again."
 analytics.purge.core_lost: "The core went offline — nothing further was sent."

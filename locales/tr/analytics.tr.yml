@@ -694,7 +694,6 @@ analytics.purge.done: "Bitti: strateji silindi, işlemleri gizlendi; klasörü b
 analytics.purge.rows.done: "Bitti: işlemler raporda gizlendi, stratejiye dokunulmadı."
 analytics.purge.send_failed: "Adım gönderilmedi: %{step}. Önceki adımlar duruyor."
 analytics.purge.rows.send_failed: "İşlemler silinmek üzere gönderilmedi."
-analytics.purge.folder_send_failed: "Strateji silindi, ama boş klasörün silinme isteği kuyruğa girmedi."
 analytics.purge.timeout: "Çekirdek bu adımı onaylamadı: %{step}. Önceki adımlar duruyor."
 analytics.purge.rows.timeout: "Çekirdek işlem silmeyi onaylamadı. Sonuç bilinmiyor; yeniden denemeden önce raporu yenileyin."
 analytics.purge.core_lost: "Çekirdek bağlantısı koptu — sonrası gönderilmedi."

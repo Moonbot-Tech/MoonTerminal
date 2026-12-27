@@ -497,36 +497,26 @@ impl StrategiesView {
         for (src, plan) in plans {
             let mut moved = 0usize;
             let mut failed = 0usize;
-            let mut cleared: Vec<Vec<String>> = Vec::new();
-            {
-                let session = &self.backend.read(cx).session;
-                for id in &plan.delete_rows {
-                    match session.delete_strategy(src, *id) {
-                        Ok(()) => moved += 1,
-                        Err(error) => {
-                            failed += 1;
-                            log::warn!("cut source delete failed: {error}");
-                        }
-                    }
-                }
-                for folder in &plan.empty_folders {
-                    // The rows above are already going individually, so what is left is the
-                    // empty shell. Conditional rather than the bare `delete_folder`: the core
-                    // refuses a populated folder either way, but this one also fails closed when
-                    // a row added after the copy — never carried — has landed in it meanwhile.
-                    match session.delete_empty_folder(
-                        src,
-                        strategy_path::join_path(folder),
-                        Vec::new(),
-                    ) {
-                        Ok(()) => cleared.push(folder.clone()),
-                        Err(error) => log::warn!("cut source folder cleanup failed: {error}"),
+            let session = &self.backend.read(cx).session;
+            for row in plan.delete_rows {
+                let root = plan
+                    .empty_folders
+                    .iter()
+                    .find(|path| strategy_path::path_starts_with(&row.folder_path, path))
+                    .map(|path| strategy_path::join_path(path))
+                    .unwrap_or_default();
+                match session.delete_strategy(src, row, root, true) {
+                    Ok(()) => moved += 1,
+                    Err(error) => {
+                        failed += 1;
+                        log::warn!("cut source delete failed: {error}");
                     }
                 }
             }
-            // Local bookkeeping follows what actually succeeded, never what was attempted.
-            for folder in &cleared {
-                self.remove_ui_folder(src, folder);
+            if failed == 0 {
+                for folder in &plan.empty_folders {
+                    self.remove_ui_folder(src, folder);
+                }
             }
             notes.push(match failed {
                 0 => tree::ui::TreeNote::CutDone {

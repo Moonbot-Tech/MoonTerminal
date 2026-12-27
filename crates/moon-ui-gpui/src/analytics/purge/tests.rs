@@ -3,10 +3,7 @@
 
 use moon_core::feed::{StrategyDisable, StrategyRow};
 
-use super::{
-    DisableWait, PurgeFail, PurgeMode, deletable_folder_after, purge_core_visible,
-    purge_summary_lines,
-};
+use super::{DisableWait, PurgeFail, PurgeMode, purge_core_visible, purge_summary_lines};
 
 /// Extract one method from the `PurgeRun` implementation up to the next documented method.
 ///
@@ -48,8 +45,7 @@ fn workspace_switch_before_confirm_refuses_purge_without_dispatch() {
     assert!(!confirm[..running].contains("cx.spawn(async move"));
 }
 
-/// `analytics/purge.rs:PurgeRun::send_empty_folder`: removing its `guard_current` call would let
-/// Auto switch from core A to core B after confirmation, then queue folder deletion on hidden A.
+/// Every continuation must revalidate its owner, including after an await.
 #[test]
 fn workspace_switch_after_confirm_blocks_every_later_operation() {
     assert!(!purge_core_visible(Some(&[22]), 11));
@@ -59,8 +55,6 @@ fn workspace_switch_after_confirm_blocks_every_later_operation() {
         "fn open_step(",
         "async fn rec_ids(",
         "fn send<",
-        "fn send_empty_folder(",
-        "fn inspect_strategies<",
         "async fn await_rows_gone(",
         "async fn await_strategy(",
     ];
@@ -313,58 +307,12 @@ fn report_rows_only_uses_the_exact_confirmation_snapshot() {
     }
 }
 
-/// `analytics/purge.rs:deletable_folder_after`: accepting no captured path or a segmentless root
-/// would fabricate a folder command and could target the core root after strategy deletion.
-#[test]
-fn folder_cleanup_requires_a_captured_non_root_folder() {
-    assert_eq!(deletable_folder_after(None, &[]), None);
-    assert_eq!(deletable_folder_after(Some(""), &[]), None);
-    assert_eq!(deletable_folder_after(Some("/"), &[]), None);
-}
-
-/// `analytics/purge.rs:deletable_folder_after`: returning the raw path would ask the core to delete
-/// a needlessly quoted `"a"/b` and leave the actual canonical `a/b` folder behind. A path MoonProto
-/// rejects (`/a//b/`) used to be guessed into `a/b`; folder paths are now decoded only by the
-/// library, so such a path gets no cleanup command rather than one aimed at a guessed folder.
-#[test]
-fn an_empty_folder_uses_the_canonical_protocol_path() {
-    let remaining = vec![strategy(2, "elsewhere")];
-
-    assert_eq!(
-        deletable_folder_after(Some(r#""a"/b"#), &remaining),
-        Some("a/b".to_string())
-    );
-    assert_eq!(
-        deletable_folder_after(Some(r#""a/b"/c"#), &remaining),
-        Some(r#""a/b"/c"#.to_string())
-    );
-    assert_eq!(deletable_folder_after(Some("/a//b/"), &remaining), None);
-}
-
-/// `analytics/purge.rs:deletable_folder_after`: replacing the segment-aware subtree check with raw
-/// equality/prefix logic would delete an occupied folder or let unrelated `alpha2` block `alpha`.
-#[test]
-fn direct_and_descendant_strategies_block_only_their_real_folder() {
-    assert_eq!(
-        deletable_folder_after(Some("alpha"), &[strategy(2, "alpha")]),
-        None
-    );
-    assert_eq!(
-        deletable_folder_after(Some("alpha"), &[strategy(2, "alpha/child")]),
-        None
-    );
-    assert_eq!(
-        deletable_folder_after(Some("alpha"), &[strategy(2, "alpha2")]),
-        Some("alpha".to_string())
-    );
-}
-
 /// A refused core deletion must leave every report row visible.
 #[test]
 fn whole_purge_waits_for_strategy_removal_before_hiding_reports() {
     let run = purge_run_method(include_str!("../purge.rs"), "async fn run(");
     let activity = run.find("Some((ack, checked, Some(false)))").unwrap();
-    let delete = run.find("session.delete_strategy_if_unchanged").unwrap();
+    let delete = run.find("session.delete_strategy(").unwrap();
     let confirmed = run
         .find("self.await_strategy(cx, PurgeStep::Delete")
         .unwrap();

@@ -1368,7 +1368,7 @@ impl StrategiesView {
         }
     }
 
-    /// Queue conditional folder commands only; this path never deletes a strategy.
+    /// This path only requests empty-folder removal. It never deletes a strategy.
     fn delete_empty_folders(
         &mut self,
         plan: ops::EmptyFolderDeletePlan,
@@ -1379,11 +1379,11 @@ impl StrategiesView {
         let mut failed = 0usize;
         let mut removed = HashSet::new();
         for target in plan.targets {
-            let queued = self.backend.read(cx).session.delete_empty_folder(
-                target.core,
-                target.path.clone(),
-                target.expected_placements,
-            );
+            let queued = self
+                .backend
+                .read(cx)
+                .session
+                .delete_folder(target.core, target.path.clone());
             match queued {
                 Ok(()) => {
                     deleted += 1;
@@ -1722,7 +1722,8 @@ impl StrategiesView {
         {
             let b = self.backend.read(cx);
             for (core, r) in &rows {
-                b.session.delete_strategy(*core, r.id)?;
+                b.session
+                    .delete_strategy(*core, r.delete_target(), String::new(), true)?;
             }
         }
         self.sel.retain(|key| !deleted.contains(key));
@@ -1735,12 +1736,8 @@ impl StrategiesView {
 
     /// Delete a folder only while its captured core remains workspace-visible.
     ///
-    /// A populated folder is deleted strategy by strategy first, then as a folder: the wire has no
-    /// command that removes a folder together with its contents. `TStratDelete(0, path)` deletes
-    /// an EMPTY folder only, and omission from the folder tree cannot remove a folder a strategy
-    /// still occupies (moonproto `docs/strats.md`, "Strategy delete has two independent effects"
-    /// and "Folders, Including Empty Folders"). The core answers a populated-folder delete with a
-    /// log line and no event, so a folder sent alone is a confirmed "Yes" that does nothing.
+    /// Each row carries the same path, so the last successful delete can free the
+    /// root regardless of arrival order. The core refuses to remove a nonempty folder.
     ///
     /// Args:
     ///     core: Core captured when the delete confirmation opened.
@@ -1759,20 +1756,12 @@ impl StrategiesView {
         workspace_generation: Option<u64>,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        let (current_targets, by_omission) = {
-            let store = self.backend.read(cx).session.store();
-            let Some(cd) = store.core(core) else {
-                return Ok(());
-            };
-            let current_targets = folder_targets(&rows_under(&cd.strategies, path));
-            // Two shapes, and which one applies is decided by what the folder HOLDS, not only by
-            // what the core can do. Omission from the desired tree removes a folder and nothing
-            // else — the core keeps any folder a strategy still occupies, and moonproto re-adds
-            // it — so it reaches exactly the folder the legacy command cannot: an empty one on a
-            // core that keeps a tree. A populated folder goes the legacy way, once emptied below.
-            let by_omission = cd.folders.editable && current_targets.is_empty();
-            (current_targets, by_omission)
+        let session = &self.backend.read(cx).session;
+        let Some(cd) = session.store().core(core) else {
+            return Ok(());
         };
+        let rows = rows_under(&cd.strategies, path);
+        let current_targets = folder_targets(&rows);
         if !folder_delete_authorized(
             workspace_generation,
             self.action_workspace_generation(cx),
@@ -1783,23 +1772,12 @@ impl StrategiesView {
         ) {
             return Ok(());
         }
-        {
-            let backend = self.backend.read(cx);
-            // The rows first, in the same per-core FIFO the folder command follows: the core
-            // handles one connection's commands in order, so by the time it reads the folder
-            // delete the folder is empty. Every id here was confirmed disabled by the guard above.
-            // Another client adding a row in between makes the core refuse the folder — it stays,
-            // nothing is lost — which is the failure mode this ordering is allowed to have.
-            for (id, _) in &current_targets {
-                backend.session.delete_strategy(core, *id)?;
-            }
-            match by_omission {
-                true => backend
-                    .session
-                    .remove_core_folder(core, strategy_path::join_path(path))?,
-                false => backend
-                    .session
-                    .delete_folder(core, strategy_path::join_path(path))?,
+        let root = strategy_path::join_path(path);
+        if rows.is_empty() {
+            session.delete_folder(core, root)?;
+        } else {
+            for row in rows {
+                session.delete_strategy(core, row.delete_target(), root.clone(), true)?;
             }
         }
         let deleted: HashSet<Key> = current_targets.iter().map(|(id, _)| (core, *id)).collect();

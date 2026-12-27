@@ -55,58 +55,6 @@ fn mixed_anchors_account_for_the_shift_each_insertion_causes() {
     );
 }
 
-/// `placement.rs:strategy_placements_unchanged`: comparing vectors without sorting would
-/// reject a harmless snapshot reorder and leave the user's empty folder behind.
-#[test]
-fn conditional_folder_delete_ignores_snapshot_order() {
-    let expected = vec![(1, "alpha".to_string()), (2, "beta".to_string())];
-    let reordered = vec![(2, "beta".to_string()), (1, "alpha".to_string())];
-
-    assert!(strategy_placements_unchanged(reordered, expected));
-}
-
-/// `placement.rs:strategy_placements_unchanged`: ignoring ids, paths, or length would let
-/// a queued create, delete, or move pass and could delete a strategy the user did not purge.
-#[test]
-fn conditional_folder_delete_detects_every_placement_change() {
-    let expected = vec![(1, "alpha".to_string()), (2, "beta".to_string())];
-
-    assert!(!strategy_placements_unchanged(
-        vec![(1, "alpha".to_string())],
-        expected.clone()
-    ));
-    assert!(!strategy_placements_unchanged(
-        vec![(1, "alpha".to_string()), (2, "beta/child".to_string())],
-        expected.clone()
-    ));
-    assert!(!strategy_placements_unchanged(
-        vec![
-            (1, "alpha".to_string()),
-            (2, "beta".to_string()),
-            (3, "alpha".to_string())
-        ],
-        expected
-    ));
-}
-
-/// `placement.rs:PlacementGuard::allows_snapshot`: ignoring the queued full-list
-/// shadow would let a stale live snapshot authorize deletion after a same-terminal move/create.
-#[test]
-fn conditional_deletes_require_live_and_queued_placements_to_agree() {
-    let original = vec![(1, "alpha".to_string())];
-    let moved = vec![(1, "beta".to_string())];
-    let mut guard = PlacementGuard::new();
-    guard.note_queued_sync(moved.clone(), vec![1], 0);
-
-    assert!(!guard.allows_snapshot(Some(original.clone()), original));
-    assert!(guard.allows_snapshot(Some(moved.clone()), moved.clone()));
-    assert!(!guard.allows_snapshot(
-        Some(vec![(1, "beta".to_string()), (2, "beta".to_string())]),
-        moved
-    ));
-    assert!(!guard.allows_snapshot(None, Vec::new()));
-}
-
 /// `PlacementGuard::pending_order`: a reorder is owed to the core until the core itself
 /// publishes an order. Every other strategy command in that window rebuilds its outgoing list from
 /// the CONFIRMED order, so without this the next checkbox or field edit would hand the core back
@@ -116,7 +64,7 @@ fn a_queued_order_is_owed_to_the_core_until_it_publishes_one() {
     let mut guard = PlacementGuard::new();
     assert_eq!(guard.pending_order(7), None);
 
-    guard.note_queued_sync(vec![(1, String::new())], vec![3, 1, 2], 7);
+    guard.note_queued_order(vec![3, 1, 2], 7);
     // The confirmed order has not moved, so this terminal's sequence is still the newest word.
     assert_eq!(guard.pending_order(7), Some([3, 1, 2].as_slice()));
     assert_eq!(guard.pending_order(7), Some([3, 1, 2].as_slice()));
@@ -128,7 +76,7 @@ fn a_queued_order_is_owed_to_the_core_until_it_publishes_one() {
 #[test]
 fn the_cores_own_published_order_retires_the_queued_one() {
     let mut guard = PlacementGuard::new();
-    guard.note_queued_sync(vec![(1, String::new())], vec![3, 1, 2], 7);
+    guard.note_queued_order(vec![3, 1, 2], 7);
     assert_eq!(guard.pending_order(9), None);
     // ... and it stays retired, including for a later call that repeats the old version.
     assert_eq!(guard.pending_order(7), None);

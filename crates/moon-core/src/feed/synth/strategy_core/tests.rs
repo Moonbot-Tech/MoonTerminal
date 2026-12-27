@@ -173,7 +173,13 @@ fn other_commands_send_nothing() {
     let mut core = core();
     let (data, rx) = std::sync::mpsc::channel();
     let tx = FeedTx::new(data, None);
-    core.answer(&CoreCmd::DeleteStrategy { id: 7 }, 1, &tx);
+    core.answer(
+        &CoreCmd::DeleteFolder {
+            path: "Folder".into(),
+        },
+        1,
+        &tx,
+    );
     assert!(rx.try_recv().is_err());
     assert_eq!(core.rows().len(), 1);
 }

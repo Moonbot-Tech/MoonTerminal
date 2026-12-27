@@ -92,33 +92,20 @@ fn folder_delete_dispatch_uses_the_captured_snapshot() {
     assert!(dispatch.contains("folder_delete_authorized("));
 }
 
-/// `dialogs.rs:delete_folder` must delete the folder's strategies BEFORE the folder command.
-///
-/// The wire has no "delete a populated folder": `TStratDelete(0, path)` and omission from the
-/// folder tree both leave a folder that still holds a strategy, and the core answers with a log
-/// line and no event (GateF, 2026-09-13: `Folder delete request ... Demo (not empty or not
-/// found)`, three times). Sending the folder alone is a confirmed "Yes" that does nothing.
+/// The core tests folder emptiness as part of every row delete, even with reordered packets.
 #[test]
-fn folder_delete_empties_the_folder_before_removing_it() {
+fn folder_delete_carries_the_root_on_each_confirmed_row() {
     let source = include_str!("../dialogs.rs");
-    let dispatch = source
-        .split_once("fn delete_folder(")
-        .expect("folder delete dispatcher must exist")
-        .1;
-    // The loop must walk the revalidated live snapshot, not the captured one: a row that
-    // appeared after confirmation fails the guard, a row that vanished must not be re-sent.
-    let strategies = dispatch
-        .find("for (id, _) in &current_targets")
-        .expect("populated folder must delete every live row under it");
-    assert!(dispatch[strategies..].contains("delete_strategy(core, *id)"));
-    let folder = dispatch
-        .find(".delete_folder(")
-        .expect("folder command must follow");
-    assert!(strategies < folder);
-    let omission = dispatch
-        .find(".remove_core_folder(")
-        .expect("empty folder on a versioned-tree core still goes by omission");
-    assert!(strategies < omission);
+    let dispatch = source.split_once("fn delete_folder(").unwrap().1;
+    let body = dispatch
+        .split_whitespace()
+        .collect::<String>()
+        .replace(",)", ")");
+    assert!(body.contains("letrows=rows_under(&cd.strategies,path);"));
+    assert!(body.contains("ifrows.is_empty(){session.delete_folder(core,root)?;"));
+    assert!(body.contains(
+        "forrowinrows{session.delete_strategy(core,row.delete_target(),root.clone(),true)?;"
+    ));
 }
 
 /// Enter's `ConfirmDialog` action is captured before MoonUI's default close and shares OK's helper.
@@ -208,7 +195,7 @@ fn bulk_folder_delete_requests_stage_confirmation_without_queueing() {
             .0;
         assert!(body.contains("self.request_empty_folder_cleanup(plan, window, cx)"));
         assert!(!body.contains("delete_empty_folders("));
-        assert!(!body.contains(".delete_empty_folder("));
+        assert!(!body.contains(".delete_folder("));
     }
 
     let staging = source
@@ -222,7 +209,7 @@ fn bulk_folder_delete_requests_stage_confirmation_without_queueing() {
     assert!(staging.contains("EmptyFolderCleanupRequest::Confirm(op)"));
     assert!(staging.contains("self.op = Some(op)"));
     assert!(staging.contains("self.open_op_dialog(window, cx);"));
-    assert!(!staging.contains(".delete_empty_folder("));
+    assert!(!staging.contains(".delete_folder("));
 
     let rows = Vec::new();
     let candidates = vec![(7, "empty-a".to_string()), (8, "empty-b".to_string())];
@@ -258,7 +245,7 @@ fn bulk_folder_delete_is_conditional_and_never_deletes_strategies() {
         .split_once("pub(super) fn request_delete_selection(")
         .expect("bulk dispatcher end must be found")
         .0;
-    assert!(dispatch.contains(".delete_empty_folder("));
+    assert!(dispatch.contains(".delete_folder("));
     assert!(!dispatch.contains(".delete_strategy("));
     assert!(dispatch.contains("skipped: plan.skipped_non_empty"));
 }
@@ -332,10 +319,7 @@ fn bulk_folder_delete_confirmation_replans_current_snapshot() {
             .collect::<Vec<_>>(),
         vec!["empty"]
     );
-    assert_eq!(
-        confirmed.targets[0].expected_placements,
-        vec![(42, "occupied-later".to_string())]
-    );
+    assert_eq!(confirmed.targets[0].core, 7);
     assert!(
         confirmed_empty_folder_plan(
             &candidates,

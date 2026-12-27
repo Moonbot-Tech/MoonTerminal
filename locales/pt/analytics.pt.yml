@@ -694,7 +694,6 @@ analytics.purge.done: "Concluído: a estratégia foi excluída e as operações 
 analytics.purge.rows.done: "Concluído: as operações foram ocultadas no relatório e a estratégia não mudou."
 analytics.purge.send_failed: "Passo não enviado: %{step}. Os passos anteriores ficam."
 analytics.purge.rows.send_failed: "As operações não foram enviadas para exclusão."
-analytics.purge.folder_send_failed: "A estratégia foi excluída, mas o pedido de remoção da pasta vazia não entrou na fila."
 analytics.purge.timeout: "O núcleo não confirmou este passo: %{step}. Os passos anteriores ficam."
 analytics.purge.rows.timeout: "O núcleo não confirmou a exclusão das operações. O resultado é desconhecido; atualize o relatório antes de tentar de novo."
 analytics.purge.core_lost: "O núcleo ficou offline — nada mais foi enviado."

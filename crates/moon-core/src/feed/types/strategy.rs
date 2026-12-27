@@ -234,6 +234,16 @@ impl moon_strategy_ops::plan::CopyRow for StrategyRow {
 }
 
 impl StrategyRow {
+    /// Bind a deferred deletion to the row the user saw.
+    pub fn delete_target(&self) -> moon_strategy_ops::ops::delete::DeleteTarget {
+        moon_strategy_ops::ops::delete::DeleteTarget {
+            id: self.id,
+            name: self.name.clone(),
+            folder_path: self.folder_path.clone(),
+            last_edit_ms: self.last_edit_ms,
+        }
+    }
+
     /// A selected or still-running strategy cannot be removed from the tree.
     pub fn blocks_deletion(&self) -> bool {
         self.checked || self.active != Some(false)

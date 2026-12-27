@@ -694,7 +694,6 @@ analytics.purge.done: "Xong: chiến lược đã xóa và các giao dịch đã
 analytics.purge.rows.done: "Xong: các giao dịch đã ẩn trong báo cáo và chiến lược không bị đổi."
 analytics.purge.send_failed: "Không gửi được bước: %{step}. Các bước trước vẫn giữ."
 analytics.purge.rows.send_failed: "Các giao dịch không được gửi để xóa."
-analytics.purge.folder_send_failed: "Chiến lược đã xóa, nhưng yêu cầu gỡ thư mục trống không được xếp hàng."
 analytics.purge.timeout: "Core không xác nhận bước này: %{step}. Các bước trước vẫn giữ."
 analytics.purge.rows.timeout: "Core không xác nhận việc xóa giao dịch. Kết quả không rõ; làm mới báo cáo trước khi thử lại."
 analytics.purge.core_lost: "Core đã ngoại tuyến — không gửi gì thêm."

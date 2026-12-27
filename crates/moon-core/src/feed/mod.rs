@@ -599,30 +599,15 @@ pub enum CoreCmd {
         /// Request a standing MoonShot BUY refresh with this submission only.
         apply_to_orders: bool,
     },
-    /// Logically delete one core strategy by `id` using `TStratDelete` with `folder_path=""`. Its
-    /// history remains in `strat_db`, and the UI can restore it under the same ID. The UI enforces
-    /// that only unchecked strategies can be deleted before sending the command.
+    /// Delete one unchanged, stopped strategy. The core removes the optional folder only if empty.
     DeleteStrategy {
-        id: u64,
+        target: moon_strategy_ops::ops::delete::DeleteTarget,
+        folder_path: String,
+        report_failure: bool,
     },
-    /// Delete one strategy only if both the live snapshot and any full-list sync already queued to
-    /// MoonProto still match the caller's complete placements. This prevents a queued move from
-    /// changing which folder the purge should clean after the strategy disappears.
-    DeleteStrategyIfUnchanged {
-        id: u64,
-        expected_placements: Vec<(u64, String)>,
-    },
-    /// Delete an entire folder by path using `TStratDelete` with `strategy_id=0`.
-    /// The server removes the folder and its contents; the calling UI owns any safety checks.
+    /// Ask the core to remove a single empty folder by path.
     DeleteFolder {
         path: String,
-    },
-    /// Delete a folder only if the live snapshot and any full-list sync already queued to MoonProto
-    /// still match the caller's placements. The protocol itself has no conditional precondition,
-    /// so the handler fails closed when either local view is absent or changed.
-    DeleteEmptyFolder {
-        path: String,
-        expected_placements: Vec<(u64, String)>,
     },
     /// Create new strategies, including clipboard pastes within or between cores. The feed adds
     /// each strategy to the full set with a fresh nonzero ID, avoiding live and known historical IDs
@@ -666,13 +651,6 @@ pub enum CoreCmd {
     /// from a snapshot that may already be stale, which turns a create into a silent delete of
     /// whatever arrived meanwhile. The feed owns the list; this says only what to add to it.
     AddFolder {
-        path: String,
-    },
-    /// Remove one folder and everything under it from the core's tree.
-    ///
-    /// For a folder that holds no strategy; rows are deleted separately and first. Same reasoning
-    /// as [`CoreCmd::AddFolder`]: the intent travels, the list is built where it is known.
-    RemoveFolder {
         path: String,
     },
     /// Rearrange the core's strategy list. `order` is the complete desired id sequence.

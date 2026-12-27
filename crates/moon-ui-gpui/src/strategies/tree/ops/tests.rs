@@ -76,14 +76,7 @@ fn multi_select_folder_delete_skips_folders_with_only_disabled_strategies() {
     assert_eq!(plan.skipped_non_empty, 2);
     assert_eq!(plan.targets.len(), 1);
     assert_eq!(plan.targets[0].path, "empty");
-    assert_eq!(
-        plan.targets[0].expected_placements,
-        vec![
-            (1, "occupied".to_string()),
-            (2, "parent/child/deep".to_string()),
-        ],
-        "the disabled rows remain in the snapshot and no strategy deletion is planned"
-    );
+    assert_eq!(plan.targets[0].core, 7);
 }
 
 /// The all-cores cleanup shares the same strict occupancy rule and still deletes genuinely empty
@@ -259,36 +252,16 @@ fn cut_retire_plan_retires_only_unchanged_disabled_carried_rows() {
         row(15, "moved-after-copy", "elsewhere", false),
         row(16, "created-after-copy", "source/folder/new", false),
     ];
-    let carried = vec![
-        CarriedRow {
-            id: 11,
-            name: "unchanged".to_string(),
-            folder_path: "source/folder".to_string(),
-        },
-        CarriedRow {
-            id: 12,
-            name: "still-running".to_string(),
-            folder_path: "source/folder".to_string(),
-        },
-        CarriedRow {
-            id: 13,
-            name: "different-folder-spelling".to_string(),
-            folder_path: "source/folder/nested".to_string(),
-        },
-        CarriedRow {
-            id: 14,
-            name: "before-rename".to_string(),
-            folder_path: "source/folder".to_string(),
-        },
-        CarriedRow {
-            id: 15,
-            name: "moved-after-copy".to_string(),
-            folder_path: "source/folder".to_string(),
-        },
-    ];
+    let mut carried = rows[..5]
+        .iter()
+        .map(StrategyRow::delete_target)
+        .collect::<Vec<_>>();
+    carried[2].folder_path = "source/folder/nested".into();
+    carried[3].name = "before-rename".into();
+    carried[4].folder_path = "source/folder".into();
     let retire = cut_retire_plan(&rows, &carried, &[split_path("source/folder")]);
 
-    assert_eq!(retire.delete_rows, vec![11]);
+    assert_eq!(retire.delete_rows, vec![rows[0].delete_target()]);
     assert_eq!(
         retire.kept_enabled, 1,
         "the running row stays at the source"

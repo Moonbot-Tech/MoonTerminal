@@ -231,14 +231,11 @@ fn automation_trading_start() {
     golden("automation_trading_start", core);
 }
 
-/// Match empty-folder deletes against both the live and the submitted placement.
+/// Empty folders use the zero-ID deletion with no whole-tree replacement.
 #[test]
 fn empty_folder_delete() {
     let core = core(vec![row(10, "alpha", "dir/a")]);
-    let mut guard = PlacementGuard::new();
-    handle_delete_empty_folder(&core, &mut guard, "dir/c", vec![(10, "dir/a".into())])
-        .expect("matching placements")
-        .expect("empty folder delete");
+    handle_delete_folder(&core, "dir/c").expect("empty folder delete");
     assert!(matches!(
         core.into_calls().as_slice(),
         [moon_strategy_ops::recording::WireCall::Delete { strategy_id: 0, folder_path }]

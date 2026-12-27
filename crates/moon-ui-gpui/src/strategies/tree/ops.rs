@@ -157,12 +157,11 @@ pub fn has_row_under(rows: &[StrategyRow], prefix: &[String]) -> bool {
         .any(|row| path_starts_with(&row.folder_path, prefix))
 }
 
-/// One strictly empty folder and the complete core placement snapshot guarding its deletion.
+/// One strictly empty folder selected for removal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmptyFolderTarget {
     pub core: CoreId,
     pub path: String,
-    pub expected_placements: Vec<(u64, String)>,
 }
 
 /// Bulk folder deletion plan. Occupied folders are counted, never converted into strategy deletes.
@@ -174,8 +173,7 @@ pub struct EmptyFolderDeletePlan {
 
 /// Plan deletion only for folders with no strategy at any depth, regardless of enabled state.
 ///
-/// Every target carries its core's full placement snapshot so the feed can refuse the folder command
-/// if a create, move, or delete races this plan. Missing cores and root paths produce no target.
+/// The core checks emptiness again when the request arrives.
 pub fn empty_folder_delete_plan(
     rows_by_core: &[(CoreId, &[StrategyRow])],
     folders: &[(CoreId, String)],
@@ -194,14 +192,7 @@ pub fn empty_folder_delete_plan(
             plan.skipped_non_empty += 1;
             continue;
         }
-        plan.targets.push(EmptyFolderTarget {
-            core: *core,
-            path,
-            expected_placements: rows
-                .iter()
-                .map(|row| (row.id, row.folder_path.clone()))
-                .collect(),
-        });
+        plan.targets.push(EmptyFolderTarget { core: *core, path });
     }
     plan
 }
@@ -625,12 +616,7 @@ pub fn cut_move_plan(
 /// The identity travels, not just the id, because retirement happens a round trip later and the
 /// operator can edit or move the source row in between. Deleting by id alone would then destroy an
 /// edit the destination never received.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CarriedRow {
-    pub id: u64,
-    pub name: String,
-    pub folder_path: String,
-}
+pub use moon_strategy_ops::ops::delete::DeleteTarget as CarriedRow;
 
 /// What one SOURCE core contributes to a cross-core cut paste, and what must be retired there
 /// once the destination confirms it.
@@ -682,14 +668,8 @@ pub fn cut_carry_plan(
         let mut clip = copy_rows(&loose);
         // Identity of everything that travels, so retirement can tell "the row I copied" from "a
         // row that happens to be there now".
-        let mut carried: Vec<CarriedRow> = loose
-            .iter()
-            .map(|(_, r)| CarriedRow {
-                id: r.id,
-                name: r.name.clone(),
-                folder_path: r.folder_path.clone(),
-            })
-            .collect();
+        let mut carried: Vec<CarriedRow> =
+            loose.iter().map(|(_, row)| row.delete_target()).collect();
         for folder in &folders {
             clip.extend(copy_folder(rows, folder));
             // A folder travels as its CONTENTS, recorded one by one. Retirement then deletes
@@ -698,11 +678,7 @@ pub fn cut_carry_plan(
                 if carried.iter().any(|c| c.id == row.id) {
                     continue;
                 }
-                carried.push(CarriedRow {
-                    id: row.id,
-                    name: row.name.clone(),
-                    folder_path: row.folder_path.clone(),
-                });
+                carried.push(row.delete_target());
             }
         }
         if clip.is_empty() || clip.iter().any(clip_item_is_hidden) {
@@ -728,7 +704,7 @@ pub fn cut_carry_plan(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CutRetire {
     /// Rows that may go: still present, still disabled, and still exactly as they were copied.
-    pub delete_rows: Vec<u64>,
+    pub delete_rows: Vec<CarriedRow>,
     /// Folders that hold nothing but the rows above, so they can be retired once those go.
     pub empty_folders: Vec<Vec<String>>,
     /// Rows left behind because the core still runs them.
@@ -758,7 +734,7 @@ pub fn cut_retire_plan(
     let by_id: std::collections::HashMap<u64, &StrategyRow> =
         rows.iter().map(|row| (row.id, row)).collect();
 
-    let mut delete_rows: Vec<u64> = Vec::new();
+    let mut delete_rows = Vec::new();
     let mut kept_enabled = 0usize;
     let mut kept_changed = 0usize;
 
@@ -771,31 +747,26 @@ pub fn cut_retire_plan(
             kept_enabled += 1;
             continue;
         }
-        // The row must still be the one that was COPIED. An operator has a whole round trip in
-        // which to rename it or move it elsewhere, and the destination holds the version from
-        // before that edit — so deleting it here would destroy the newer one and leave the stale
-        // copy standing. Compared on the tree's own path identity, not the raw wire spelling.
-        let same_place =
-            join_path(&split_path(&row.folder_path)) == join_path(&split_path(&want.folder_path));
-        if row.name != want.name || !same_place {
+        if row.name != want.name
+            || row.folder_path != want.folder_path
+            || row.last_edit_ms != want.last_edit_ms
+        {
             kept_changed += 1;
             continue;
         }
-        delete_rows.push(want.id);
+        delete_rows.push(want.clone());
     }
 
-    delete_rows.sort_unstable();
-    delete_rows.dedup();
+    delete_rows.sort_unstable_by_key(|row| row.id);
+    delete_rows.dedup_by_key(|row| row.id);
 
-    // A carried folder is retired only once NOTHING is left in it that is not already going. A row
-    // added to it after the copy was never carried, so deleting the folder wholesale would destroy
-    // a strategy the destination never received.
+    // Drop a local folder only when every remaining row under it was carried.
     let empty_folders: Vec<Vec<String>> = carry_folders
         .iter()
         .filter(|folder| {
             rows_under(rows, folder)
                 .iter()
-                .all(|row| delete_rows.binary_search(&row.id).is_ok())
+                .all(|row| delete_rows.binary_search_by_key(&row.id, |r| r.id).is_ok())
         })
         .cloned()
         .collect();
