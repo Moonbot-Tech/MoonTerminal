@@ -1289,7 +1289,7 @@ fn toolbar_orders_launchers_around_one_semantic_divider() {
 /// Reintroducing a fixed width or an always-present text segment clips translations at font scale.
 #[test]
 fn toolbar_launcher_labels_are_measured_and_all_or_none() {
-    let text = read_unsplit("controls/toolbar.rs");
+    let text = read_module_tree("controls/toolbar.rs");
     let fit = fn_body(&text, "fn row_fit(");
     let measure = fn_body(&text, "fn launcher_label_width(");
     let toolbar = fn_body(&text, "pub fn toolbar(");
