@@ -344,15 +344,16 @@ impl AssetsView {
         let brand = key.1;
         let mut snapshots = Vec::new();
         for kind in WalletKind::ALL {
-            let all_items = cd.transfer_assets.wallet(kind).to_vec();
+            let all_items = cd.transfer_assets.wallet(kind);
             let total_count = all_items.len();
             if !kind.is_shown(brand, total_count) {
                 continue;
             }
             let thr = self.min_value_usd;
             let mut rows: Vec<TransferAssetRow> = all_items
-                .into_iter()
+                .iter()
                 .filter(|a| super::wallets::above_dust(a.value_usdt, thr))
+                .cloned()
                 .collect();
             rows.sort_by(|a, b| {
                 b.value_usdt

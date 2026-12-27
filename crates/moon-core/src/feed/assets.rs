@@ -284,23 +284,18 @@ pub(super) fn build_assets(
         } else {
             bp.asset_balance
         };
-        let value_usdt = held_qty.abs() * price.p_last * rate;
+        let qty_full = held_qty.abs();
+        let value_usdt = qty_full * price.p_last * rate;
         // Deduplicate coin wallets (COIN-M): sum EACH coin's value once regardless of its number
         // of contracts. This is ACCOUNT equity, so calculate it from the FULL balance. Include
         // only an actual coin balance (asset_balance*), NOT position-only rows: a position without
         // a balance has no coin in the wallet and is a USDT-margined derivative.
-        let qty_full_for_equity = if bp.asset_balance_full.abs() > bp.asset_balance.abs() {
-            bp.asset_balance_full
-        } else {
-            bp.asset_balance
-        };
         let has_coin_balance = bp.asset_balance != 0.0 || bp.asset_balance_full != 0.0;
         if has_coin_balance && contract_usd.is_some() {
             inverse_wallet_held = true;
         }
         if has_coin_balance && seen_coin_wallet.insert(coin.clone()) {
             let coin_px_usdt = price.p_last * rate;
-            let qty_full = qty_full_for_equity.abs();
             let qty_free = bp.asset_balance.abs();
             let (add_full, add_free) = (qty_full * coin_px_usdt, qty_free * coin_px_usdt);
             // Quantities also come from the wire, so validate the products as well as the price:
