@@ -198,7 +198,6 @@ impl AnalyticsView {
         {
             return false;
         }
-        self.report_busy_retries.observe_generation();
         self.mark_report_data_stale();
         true
     }
@@ -239,7 +238,6 @@ impl AnalyticsView {
             self.current_report_generation(),
             std::time::Instant::now(),
         ) {
-            self.report_busy_retries.observe_generation();
             self.mark_report_data_stale();
             self.schedule_report_refresh(cx);
         }

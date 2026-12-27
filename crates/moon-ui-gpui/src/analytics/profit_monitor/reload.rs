@@ -311,7 +311,6 @@ impl ProfitMonitorView {
             .refresh
             .observe_generation(generation, std::time::Instant::now())
         {
-            self.busy_retries.observe_generation();
             self.schedule_refresh(cx);
         }
     }

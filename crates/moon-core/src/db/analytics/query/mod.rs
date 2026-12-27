@@ -889,23 +889,11 @@ pub(in crate::db) fn unified_from_mode(
                     // The attributed value is published UNDER THE ORIGINAL NAME, so every
                     // query outside this source keeps reading `o.strategyid` and gets it.
                     format!("{sid} AS \"strategyid\"")
-                } else if mode.is_usdt() && *c == "profitbtc" {
-                    format!(
-                        "{} AS \"profitbtc\"",
-                        valuation
-                            .as_ref()
-                            .expect("USDT projection has coverage SQL")
-                            .profit_usdt
-                    )
-                } else if mode.is_usdt() && *c == "spentbtc" {
-                    format!(
-                        "{} AS \"spentbtc\"",
-                        valuation
-                            .as_ref()
-                            .expect("USDT projection has coverage SQL")
-                            .spent_usdt
-                    )
-                } else if mode.is_usdt() && *c == "basecurrency" {
+                } else if let (Some(parts), "profitbtc") = (&valuation, *c) {
+                    format!("{} AS \"profitbtc\"", parts.profit_usdt)
+                } else if let (Some(parts), "spentbtc") = (&valuation, *c) {
+                    format!("{} AS \"spentbtc\"", parts.spent_usdt)
+                } else if valuation.is_some() && *c == "basecurrency" {
                     "1 AS \"basecurrency\"".to_string()
                 } else if matches!(*c, "profitbtc" | "spentbtc") && src.cols.contains(*c) {
                     // A COIN-M liquidation stores its amount in a unit that is not its currency,

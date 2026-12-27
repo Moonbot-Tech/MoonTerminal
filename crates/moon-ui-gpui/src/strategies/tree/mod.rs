@@ -348,29 +348,20 @@ impl StrategiesView {
                                         .child(empty_state::headline(state)),
                                 )
                                 .when(state == empty_state::TreeEmptyState::HiddenByPreset, |el| {
-                                    let Some(marker) = self.scope_marker.as_ref() else {
+                                    let Some((caption, tip)) =
+                                        self.scope_marker.as_ref().and_then(|marker| marker.note())
+                                    else {
                                         return el;
                                     };
-                                    // `line`, not `facts`: this caption is centred under the
-                                    // headline with nothing to its left, so the footer tail's
-                                    // leading separator would open it with a stray bullet.
-                                    let caption = marker.line();
-                                    if caption.is_empty() {
-                                        return el;
-                                    }
-                                    let tip = marker.tooltip(std::slice::from_ref(&caption));
-                                    let mut caption_el = div()
-                                        .id("strat-tree-empty-caption")
-                                        .text_size(design::t_caption(cx))
-                                        .child(caption);
-                                    if !tip.is_empty() {
-                                        caption_el = caption_el.tooltip(
-                                            crate::panels::common::text_tooltip(
+                                    el.child(
+                                        div()
+                                            .id("strat-tree-empty-caption")
+                                            .text_size(design::t_caption(cx))
+                                            .tooltip(crate::panels::common::text_tooltip(
                                                 SharedString::from(tip),
-                                            ),
-                                        );
-                                    }
-                                    el.child(caption_el)
+                                            ))
+                                            .child(caption),
+                                    )
                                 }),
                         )
                     })
@@ -396,13 +387,9 @@ impl StrategiesView {
             .children(
                 self.scope_marker
                     .as_ref()
-                    .filter(|marker| {
-                        marker.hides_anything()
-                            && empty != Some(empty_state::TreeEmptyState::HiddenByPreset)
-                    })
-                    .map(|marker| {
-                        let caption = marker.line();
-                        let tip = marker.tooltip(std::slice::from_ref(&caption));
+                    .filter(|_| empty != Some(empty_state::TreeEmptyState::HiddenByPreset))
+                    .and_then(|marker| marker.note())
+                    .map(|(caption, tip)| {
                         div()
                             .id("strat-tree-scope-marker")
                             .w_full()

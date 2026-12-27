@@ -87,7 +87,7 @@ pub(super) fn read_keyed(
         rows.push(KeyedTrade { key, trade });
     }
     drop(stmt);
-    Ok((rows, saved_lists(conn, &pairs)?))
+    Ok((rows, saved_lists_for(conn, &pairs)?))
 }
 
 /// Saved lists of the given strategies, keyed as the caller keys them, from the strategy database
@@ -101,19 +101,8 @@ pub(super) fn read_keyed(
 ///     pairs: Caller key to stored `(core_uid, strategy_id)`.
 ///
 /// Errors:
-///     A strategy database that is attached but unreadable.
+///     An absent strategy database gives empty lists. An attached but unreadable one fails.
 pub fn saved_lists_for(
-    conn: &rusqlite::Connection,
-    pairs: &HashMap<String, (i64, i64)>,
-) -> ReadResult<HashMap<String, ManualLists>> {
-    saved_lists(conn, pairs)
-}
-
-/// Every strategy's saved lists from the attached strategy database, in the read's snapshot.
-///
-/// An absent strategy database means no strategy has lists, as in the strategy table. A
-/// present one that fails to answer is a read failure, not an empty baseline.
-fn saved_lists(
     conn: &rusqlite::Connection,
     pairs: &HashMap<String, (i64, i64)>,
 ) -> ReadResult<HashMap<String, ManualLists>> {

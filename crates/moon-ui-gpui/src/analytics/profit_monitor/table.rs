@@ -140,13 +140,8 @@ pub(super) fn split_body(
     // normal use and the marker's two facts clipped mid-word ("0 и…"), which reads as a rendering
     // fault rather than as a scope — worse than saying nothing. The money is the right hover
     // target: the question a scoped figure raises is asked while looking at the figure.
-    let chips = chips.when(scope_marker.hides_anything(), |row| {
-        // `line`, not `facts`: the marker IS the whole tooltip body here, with no head above it,
-        // so the tail's leading separator would open the bubble with a stray bullet.
-        let line = scope_marker.line();
-        row.tooltip(crate::panels::common::text_tooltip(
-            scope_marker.tooltip(std::slice::from_ref(&line)),
-        ))
+    let chips = chips.when_some(scope_marker.note(), |row, (_, tip)| {
+        row.tooltip(crate::panels::common::text_tooltip(tip))
     });
     v_flex()
         .flex_none()
@@ -730,9 +725,6 @@ pub(super) fn table(
     // is one of six, so the tail never had room and always clipped mid-word ("Общий итог · режим:
     // MANUAL · 0 и…"). A caption that cannot finish its own sentence states nothing and reads as
     // a bug. The footer row below carries the same facts plus the recovery hint on hover.
-    // `line`, not `facts`: this tooltip's body is the marker ALONE, so it is separated internally
-    // but never prefixed — the tail form belongs to a footer that always has a head to its left.
-    let scope_line = scope_marker.line();
     let grand_total_label = t!("profit_monitor.grand_total").to_string();
     let footer = table_row(
         grand_total_label,
@@ -781,10 +773,8 @@ pub(super) fn table(
     .font_weight(FontWeight::SEMIBOLD)
     .border_t(px(2.0))
     .border_color(moon_alpha(palette.amber, 0.7))
-    .when(scope_marker.hides_anything(), |element| {
-        element.tooltip(crate::panels::common::text_tooltip(
-            scope_marker.tooltip(std::slice::from_ref(&scope_line)),
-        ))
+    .when_some(scope_marker.note(), |element, (_, tip)| {
+        element.tooltip(crate::panels::common::text_tooltip(tip))
     });
 
     let footer = match split_totals {

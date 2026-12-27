@@ -846,31 +846,7 @@ fn previous_stats(
         let mut previous = q.clone();
         previous.from = previous_from;
         previous.to = q.from;
-        let compatible = match current {
-            ScopeDecision::Comparable {
-                unit: ProfitUnit::Quote(current_quote),
-                projection: ProjectionMode::Native,
-            } => matches!(
-                scope_decision_on(conn, &previous).ok()?,
-                ScopeDecision::Comparable {
-                    unit: ProfitUnit::Quote(previous_quote),
-                    projection: ProjectionMode::Native,
-                } if *current_quote == previous_quote
-            ),
-            // Either USDT projection compares, as long as BOTH periods use the same one — which
-            // they do, because `previous` is a clone carrying the same valuation mode.
-            ScopeDecision::Comparable {
-                unit: ProfitUnit::Quote(current_quote),
-                projection,
-            } if projection.is_usdt() && *current_quote == crate::db::QuoteCurrency::usdt() => {
-                let totals = quote_breakdown_on(conn, &previous).ok()?;
-                totals.unknown_orders == 0 && totals.unified_usdt().is_some()
-            }
-            _ => false,
-        };
-        if !compatible {
-            return None;
-        }
+        calendar::comparison_projection(conn, current, &previous).ok()??;
     }
     // Same Percent rule as the current stream, so both periods count Funding alike.
     let skip_funding = q.metric == ProfitMetric::Percent;

@@ -116,7 +116,7 @@ impl ScopeMarker {
     ///
     /// The separator is punctuation between neighbours, not part of a fact, so it belongs to
     /// whoever joins them — [`Self::facts`] for a footer tail that always follows a head,
-    /// [`Self::line`] for a marker that stands alone.
+    /// [`Self::note`] for a marker that stands alone.
     ///
     /// Returns:
     ///     Bare fact strings, or an empty `Vec` when nothing is hidden.
@@ -172,9 +172,14 @@ impl ScopeMarker {
     /// bullet rather than as punctuation. Same facts, same order, one joiner difference.
     ///
     /// Returns:
-    ///     `"режим: MANUAL · 3 из 56 ядер"`, or an empty string when nothing is hidden.
-    pub(crate) fn line(&self) -> String {
-        self.bare_facts().join(" · ")
+    ///     The standalone caption and its recovery tooltip, or neither for the full scope.
+    pub(crate) fn note(&self) -> Option<(String, String)> {
+        let line = self.bare_facts().join(" · ");
+        if line.is_empty() {
+            return None;
+        }
+        let tip = self.tooltip(std::slice::from_ref(&line));
+        Some((line, tip))
     }
 
     /// Build the recovery tooltip from the SAME facts the row rendered.

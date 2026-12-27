@@ -41,7 +41,8 @@ pub fn archive_strategy_names(conn: &Connection) -> ReadResult<HashMap<(u64, i64
 ///
 /// Each visit receives the core, the recorder id (0 on a legacy row), the row's effective strategy
 /// id (a liquidation attributed to its owner where the strategy database can tell) and the cells in
-/// `cols` order. A visit returning `false` ends the pass early.
+/// `cols` order. A reader can move payloads out of the reusable cells. A visit
+/// returning `false` ends the pass early.
 ///
 /// The pass may run twice: when the derived valuation cache proves corrupt it is detached and the
 /// pass reruns without it. `reset` is called before every attempt, so whatever the visits built
@@ -56,23 +57,6 @@ pub fn archive_strategy_names(conn: &Connection) -> ReadResult<HashMap<(u64, i64
 ///
 /// Errors:
 ///     The same `ReadFail` contract as [`query_reports`].
-pub fn scan_closed_trades(
-    conn: &Connection,
-    f: &ReportFilter,
-    cols: &[String],
-    visit: &mut dyn FnMut(u64, i64, i64, &[Value]) -> bool,
-    reset: &mut dyn FnMut(),
-) -> ReadResult<()> {
-    scan_closed_trades_moving(
-        conn,
-        f,
-        cols,
-        &mut |core, rec, sid, cells| visit(core, rec, sid, cells),
-        reset,
-    )
-}
-
-/// Stream closed rows with access to the reusable owned cells so readers can move payloads.
 pub(crate) fn scan_closed_trades_moving(
     conn: &Connection,
     f: &ReportFilter,
