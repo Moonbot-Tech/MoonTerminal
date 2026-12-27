@@ -1,9 +1,7 @@
 //! Opening a coin's chart from a surface that knows only its ticker.
 //!
-//! Three surfaces name a bare coin and have to turn it into a chart: the crowd's minute and coin
-//! boards, and the card its rule fires. None of them has a core — the crowd trades on exchanges
-//! this terminal may not even be connected to — so the resolution is the same question every time,
-//! and it is asked here once rather than copied per caller.
+//! News and crowd surfaces both name a bare coin. Resolve its identity across the
+//! group's markets and prefer the currency each account actually trades.
 
 use std::rc::Rc;
 
@@ -90,9 +88,12 @@ pub(crate) fn cores_for(backend: &Backend, group: &str, coin: &str) -> Vec<CoinC
     per_core
         .into_iter()
         .filter_map(|(core, server, markets)| {
-            // No quote preference: a coin clicked here came from a board that has no quote of its
-            // own, so the rule falls through to "a USD stablecoin, then whatever is left".
-            let market = moon_core::market::pick_market_for_identity(&markets, &identity, "")?;
+            let quote = backend
+                .session
+                .market_source()
+                .traded_quote(core)
+                .unwrap_or_default();
+            let market = moon_core::market::pick_market_for_identity(&markets, &identity, &quote)?;
             Some(CoinCore {
                 core,
                 market: market.to_string(),
@@ -141,7 +142,8 @@ pub(crate) fn open(
 ) {
     let (rows, exchanges) = {
         let state = backend.read(app);
-        let rows = cores_for(state, group, coin);
+        let mut rows = cores_for(state, group, coin);
+        rows.retain(|hit| state.workspace_action_allows_core(Some(group), hit.core));
         // Exchange labels are only needed to tell two cores apart in the picker.
         let exchanges = if rows.len() > 1 {
             state.session.core_venues().clone()

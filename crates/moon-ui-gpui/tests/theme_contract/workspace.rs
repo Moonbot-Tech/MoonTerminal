@@ -1027,12 +1027,13 @@ fn delayed_workspace_actions_revalidate_inside_the_dispatch_path() {
     );
 
     let news = read_src("panels/news/mod.rs");
-    let open_coin = compact(braced_body(&news, "fn open_coin("));
+    assert!(compact(braced_body(&news, "fn open_coin(")).contains("coin_open::open("));
+    let opener = read_src("controls/coin_open.rs");
+    let open = compact(braced_body(&opener, "pub(crate) fn open("));
     assert!(
-        open_coin
-            .matches("workspace_action_allows_core(Some(&group),core)")
+        open.matches("open_on_main_if_authorized(Some(&group),")
             .count()
-            >= 2,
+            == 2,
         "News direct and retained-picker navigation must revalidate the current Auto core"
     );
 

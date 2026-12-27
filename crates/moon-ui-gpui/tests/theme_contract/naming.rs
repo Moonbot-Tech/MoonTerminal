@@ -146,7 +146,10 @@ fn current_exchange_surfaces_share_display_policy_without_changing_identity() {
             "analytics/profit_monitor/rows.rs",
             "venue_section_label(venue)",
         ),
-        ("panels/news/mod.rs", "crate::controls::venue_label(venue)"),
+        (
+            "controls/coin_open.rs",
+            "crate::controls::venue_label(venue)",
+        ),
         (
             "shell/workspace/rail_item.rs",
             "crate::controls::venue_section_label(venue.as_ref())",
