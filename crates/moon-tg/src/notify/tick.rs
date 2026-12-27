@@ -44,8 +44,6 @@ const CARD_WAIT_SECS: i64 = 24 * 3600;
 
 /// One row a read queues for a chat.
 enum Outgoing {
-    /// A plain notification.
-    Plain(String, Option<Vec<u64>>),
     /// A trade card; the trade is named when the chat waits to fill its dollars in.
     Card(String, Option<Vec<u64>>, Option<CardKey>),
     /// New text for a card already in the chat.
@@ -88,9 +86,6 @@ struct ReadPlan {
 struct Loaded {
     trades: Vec<ClosedTrade>,
 }
-
-/// The report replica could not be read. The job does not log this; the owner does.
-struct ReadMiss;
 
 /// The notifications file could not be saved.
 struct SaveMiss;
@@ -489,11 +484,9 @@ fn write_down(
         return Ok(false);
     };
     entry.ledger.down_announced = ledger.down_announced;
-    let rows = messages
-        .into_iter()
-        .map(|(html, cores)| Outgoing::Plain(html, cores))
-        .collect();
-    enqueue_all(&mut batch.file, chat, rows, now_utc);
+    for (html, cores) in messages {
+        push_outbox(&mut batch.file, chat, html, cores, now_utc);
+    }
     guard
         .update_notifications(batch.finish())
         .map(|()| true)
@@ -767,78 +760,14 @@ fn finish_job(
     store_ptr: usize,
     revision: Option<ReportRevision>,
 ) -> Finish {
-    let loaded = load_reads(&plan, injected.as_ref());
+    let loaded = match (plan.from_utc, injected) {
+        (None, _) => Ok(Vec::new()),
+        (_, Some(rows)) => Ok(rows.trades),
+        (Some(from), None) => crate::report::read_closed_since(&plan.zone, plan.names, from),
+    }
+    .map(|trades| Loaded { trades });
     let ReadPlan { shots, now_utc, .. } = plan;
     Box::new(move |host| apply_finish(host, store_ptr, loaded, &shots, now_utc, revision))
-}
-
-/// Load trades, or fail the whole read.
-///
-/// Args:
-///     plan: Window. `from_utc` of `None` skips the trade read.
-///     injected: Test rows. `Some` never opens the replica.
-///
-/// Returns:
-///     Every requested row.
-///
-/// Errors:
-///     [`ReadMiss`] when any replica read fails. Partial rows are discarded
-///     and this function does not log.
-fn load_reads(plan: &ReadPlan, injected: Option<&InjectedReads>) -> Result<Loaded, ReadMiss> {
-    if let Some(injected) = injected {
-        return Ok(from_injection(plan, injected));
-    }
-    from_replica(plan)
-}
-
-/// Take the injected rows the plan actually asked for.
-///
-/// Args:
-///     plan: `from_utc` of `None` yields no trades.
-///     injected: Rows the test installed.
-///
-/// Returns:
-///     Trades. Trade filtering is left to `decide`.
-fn from_injection(plan: &ReadPlan, injected: &InjectedReads) -> Loaded {
-    let trades = if plan.from_utc.is_some() {
-        injected.trades.clone()
-    } else {
-        Vec::new()
-    };
-    Loaded { trades }
-}
-
-/// Read the report replica.
-///
-/// Args:
-///     plan: Names, zone, and trade floor.
-///
-/// Returns:
-///     Trades with `close_utc >= from_utc`.
-///
-/// Errors:
-///     [`ReadMiss`] when the read failed. Nothing is logged here.
-fn from_replica(plan: &ReadPlan) -> Result<Loaded, ReadMiss> {
-    Ok(Loaded {
-        trades: read_trades(plan)?,
-    })
-}
-
-/// Closed trades at or after the plan floor.
-///
-/// Args:
-///     plan: `from_utc` of `None` reads nothing.
-///
-/// Returns:
-///     The replica rows, or an empty vector when no chat has a floor.
-///
-/// Errors:
-///     [`ReadMiss`] when the replica read fails.
-fn read_trades(plan: &ReadPlan) -> Result<Vec<ClosedTrade>, ReadMiss> {
-    let Some(from_utc) = plan.from_utc else {
-        return Ok(Vec::new());
-    };
-    crate::report::read_closed_since(&plan.zone, plan.names.clone(), from_utc).map_err(|_| ReadMiss)
 }
 
 /// Apply a finished read on the owner thread and always clear the busy flag.
@@ -850,7 +779,7 @@ fn read_trades(plan: &ReadPlan) -> Result<Vec<ClosedTrade>, ReadMiss> {
 /// Args:
 ///     host: Store, grants, and the busy flag.
 ///     store_ptr: Address captured at spawn. A different store skips every chat.
-///     loaded: Rows, or [`ReadMiss`] when the replica read failed.
+///     loaded: Rows or the replica read error.
 ///     shots: Chats and grants captured at spawn.
 ///     now_utc: UTC Unix seconds captured at spawn, stored on outbox rows and
 ///         passed to `decide`.
@@ -858,7 +787,7 @@ fn read_trades(plan: &ReadPlan) -> Result<Vec<ClosedTrade>, ReadMiss> {
 fn apply_finish(
     host: &mut dyn TgHost,
     store_ptr: usize,
-    loaded: Result<Loaded, ReadMiss>,
+    loaded: moon_core::db::ReadResult<Loaded>,
     shots: &[ChatShot],
     now_utc: i64,
     revision: Option<ReportRevision>,
@@ -1279,9 +1208,6 @@ fn card_fills(
 fn enqueue_all(file: &mut NotifyFile, chat: i64, messages: Vec<Outgoing>, now_utc: i64) {
     for message in messages {
         match message {
-            Outgoing::Plain(html, cores) => {
-                push_outbox(file, chat, html, cores, now_utc);
-            }
             Outgoing::Card(html, cores, key) => {
                 if !push_trade_card(file, chat, html, cores, key, now_utc)
                     && let Some(key) = key
