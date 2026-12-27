@@ -5,7 +5,7 @@
 //! the rows it wants and a cap on how many the core may be asked about, then
 //! [`Backend::trace_state_stamped`] per row after the [`TracesRevision`] wake. The resolver reads the local
 //! archive (`moon_core::db::order_traces`) off the UI thread first, asks the core only for what
-//! that did not answer, and adopts the core's answers from the session store on the feed drain —
+//! that did not answer, and adopts the core's answers on the feed drain —
 //! one observer for the whole process instead of one per window. The feed files every answer in
 //! the local archive on its way here, so a row resolved once is a local read forever after.
 //!
@@ -25,13 +25,12 @@
 //! timeout, core replaced mid-request — and both take a user-driven [`Backend::retry_trace`],
 //! never a timer, by the protocol's own advice.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use gpui::*;
 use moon_core::db::order_traces::{self, TraceEntry};
 use moon_core::feed::{ArchivedOrderTrace, ReportTracesOutcome};
-use moon_core::session::store::CoreData;
 use moon_core::session::{CoreId, CoreStore};
 
 use crate::Backend;
@@ -49,7 +48,7 @@ pub(crate) enum TraceState {
     /// The archive holds nothing current and the core has not been asked: the row fell past the
     /// caller's cap. A later `ensure_traces` that reaches it asks the core without another read.
     Unasked,
-    /// The core has been asked; the answer is awaited from the session store.
+    /// The core has been asked; the answer is awaited on the feed drain.
     Pending,
     /// Lines, from the archive or the core.
     Lines(Arc<[ArchivedOrderTrace]>),
@@ -69,11 +68,8 @@ impl TraceState {
     }
 }
 
-/// One row's state, plus the store revision its core ask went out under: an answer filed at or
-/// before it belongs to an earlier ask and is not this one's.
 struct Slot {
     state: TraceState,
-    seen_rev: u64,
     /// The resolver's own revision when this state was set: what a consumer fingerprints a row
     /// by. Never an `Arc` address — a dropped allocation can be reused by the next answer.
     stamp: u64,
@@ -89,11 +85,9 @@ const SLOT_CAP: usize = 8192;
 pub(crate) struct TraceResolver {
     slots: HashMap<(CoreId, i64), Slot>,
     order: VecDeque<(CoreId, i64)>,
-    /// The rows in `Pending`, so the adopt pass on every feed drain walks these and not the map.
-    pending: HashSet<(CoreId, i64)>,
-    /// `report_traces_epoch` per core at the last adopt: a moved epoch means the core process was
-    /// replaced and every pending ask on it can no longer be answered.
-    epochs: HashMap<CoreId, u64>,
+    /// The source that owns each outstanding row. A new request on a
+    /// replacement feed must not renew another UID from the old feed.
+    pending: HashMap<(CoreId, i64), u64>,
     /// `rev` at the last change of any row of each core: what a consumer bound to one core
     /// compares before walking its rows, so a backfill on another core costs it nothing.
     core_revs: HashMap<CoreId, u64>,
@@ -121,13 +115,13 @@ impl TraceResolver {
         self.rev = self.rev.wrapping_add(1);
     }
 
-    fn set(&mut self, core: CoreId, uid: i64, state: TraceState, seen_rev: u64) {
+    fn set(&mut self, core: CoreId, uid: i64, state: TraceState, source: u64) {
         let key = (core, uid);
         if !self.slots.contains_key(&key) {
             self.order.push_back(key);
         }
         if state == TraceState::Pending {
-            self.pending.insert(key);
+            self.pending.insert(key, source);
         } else {
             self.pending.remove(&key);
         }
@@ -137,7 +131,6 @@ impl TraceResolver {
             key,
             Slot {
                 state,
-                seen_rev,
                 stamp: self.rev,
             },
         );
@@ -197,7 +190,7 @@ impl TraceResolver {
     ///     requested: The rows this read was for, in priority order.
     ///     cap: Most rows to ask the core about.
     ///     now_ms: Terminal wall clock, for the empty-answer age.
-    ///     marks: The core's `(report_traces_rev, report_traces_epoch)` right now.
+    ///     source: The current feed and report database.
     pub(crate) fn apply_read(
         &mut self,
         core: CoreId,
@@ -205,10 +198,8 @@ impl TraceResolver {
         requested: &[i64],
         cap: usize,
         now_ms: i64,
-        marks: (u64, u64),
+        source: u64,
     ) -> Vec<i64> {
-        let (seen_rev, epoch) = marks;
-        self.epochs.insert(core, epoch);
         let mut ask = Vec::new();
         for &uid in requested {
             if self.state(core, uid) != TraceState::Loading {
@@ -217,13 +208,13 @@ impl TraceResolver {
             }
             match read.get(&uid) {
                 Some(TraceEntry::Lines(lines)) => {
-                    self.set(core, uid, TraceState::Lines(lines.clone()), seen_rev);
+                    self.set(core, uid, TraceState::Lines(lines.clone()), 0);
                 }
                 Some(entry @ TraceEntry::Empty { .. }) if entry.is_current(now_ms) => {
-                    self.set(core, uid, TraceState::Empty, seen_rev);
+                    self.set(core, uid, TraceState::Empty, 0);
                 }
                 _ if ask.len() < cap => {
-                    self.set(core, uid, TraceState::Pending, seen_rev);
+                    self.set(core, uid, TraceState::Pending, source);
                     ask.push(uid);
                 }
                 _ => self.set(core, uid, TraceState::Unasked, 0),
@@ -239,17 +230,15 @@ impl TraceResolver {
         core: CoreId,
         uids: &[i64],
         cap: usize,
-        marks: (u64, u64),
+        source: u64,
     ) -> Vec<i64> {
-        let (seen_rev, epoch) = marks;
         let mut ask = Vec::new();
         for &uid in uids {
             if ask.len() >= cap {
                 break;
             }
             if self.state(core, uid) == TraceState::Unasked {
-                self.epochs.insert(core, epoch);
-                self.set(core, uid, TraceState::Pending, seen_rev);
+                self.set(core, uid, TraceState::Pending, source);
                 ask.push(uid);
             }
         }
@@ -258,62 +247,13 @@ impl TraceResolver {
 
     /// A user asked again: the row is `Pending` whatever it was, and the core is asked by the
     /// caller. The archive is deliberately skipped — a retry exists to get past what it holds.
-    pub(crate) fn begin_retry(&mut self, core: CoreId, uid: i64, marks: (u64, u64)) {
-        let (seen_rev, epoch) = marks;
-        self.epochs.insert(core, epoch);
-        self.set(core, uid, TraceState::Pending, seen_rev);
+    pub(crate) fn begin_retry(&mut self, core: CoreId, uid: i64, source: u64) {
+        self.set(core, uid, TraceState::Pending, source);
     }
 
     /// The ask could not even be queued.
     pub(crate) fn send_failed(&mut self, core: CoreId, uid: i64) {
         self.set(core, uid, TraceState::Failed, 0);
-    }
-
-    /// Take the core's filed answers for this core's pending rows.
-    ///
-    /// Only an entry filed AFTER the ask (`entry.rev > seen_rev`) is its answer. A moved epoch
-    /// fails every pending row of the core: the replacement process cannot answer them.
-    ///
-    /// Args:
-    ///     core: The core whose store to read.
-    ///     data: Its session data.
-    ///
-    /// Returns:
-    ///     Whether any row changed.
-    pub(crate) fn adopt(&mut self, core: CoreId, data: &CoreData) -> bool {
-        let before = self.rev;
-        let epoch_moved = self
-            .epochs
-            .get(&core)
-            .is_some_and(|epoch| *epoch != data.report_traces_epoch);
-        if epoch_moved {
-            self.epochs.insert(core, data.report_traces_epoch);
-        }
-        let pending: Vec<(i64, u64)> = self
-            .pending
-            .iter()
-            .filter(|(c, _)| *c == core)
-            .filter_map(|key| self.slots.get(key).map(|slot| (key.1, slot.seen_rev)))
-            .collect();
-        for (uid, seen_rev) in pending {
-            if epoch_moved {
-                log::warn!(
-                    "[x] traces uid={uid}: core {core} process replaced while the request was out"
-                );
-                self.set(core, uid, TraceState::Failed, 0);
-                continue;
-            }
-            let Some(entry) = data.report_traces.get(&uid).filter(|e| e.rev > seen_rev) else {
-                continue;
-            };
-            let state = match &entry.outcome {
-                ReportTracesOutcome::Ready(lines) if lines.is_empty() => TraceState::Empty,
-                ReportTracesOutcome::Ready(lines) => TraceState::Lines(lines.clone()),
-                ReportTracesOutcome::Failed(_) => TraceState::Failed,
-            };
-            self.set(core, uid, state, entry.rev);
-        }
-        self.rev != before
     }
 
     /// Lines the station answered for a row (STATION.md §4.4): a row this session met without
@@ -340,28 +280,40 @@ impl TraceResolver {
         true
     }
 
-    /// [`Self::adopt`] for every core in the store, then fail what is pending on a core the store
-    /// no longer holds: removed from the session (not merely disconnected — a reconnect keeps its
-    /// data), nothing can answer it.
-    ///
-    /// Returns:
-    ///     Whether any row changed.
-    pub(crate) fn adopt_all(&mut self, store: &CoreStore) -> bool {
+    /// Fail only requests whose source has gone away. Replies are consumed
+    /// once on this drain, so retrying cannot pick up an earlier cached answer.
+    fn adopt_all(
+        &mut self,
+        store: &CoreStore,
+        answers: Vec<(CoreId, i64, ReportTracesOutcome)>,
+    ) -> bool {
         if self.pending.is_empty() {
             return false;
         }
         let before = self.rev;
-        for (core, data) in store.cores() {
-            self.adopt(core, data);
-        }
-        let orphaned: Vec<(CoreId, i64)> = self
+        let lost: Vec<_> = self
             .pending
             .iter()
-            .filter(|(core, _)| store.core(*core).is_none())
-            .copied()
+            .filter_map(|(&(core, uid), &source)| {
+                store
+                    .core(core)
+                    .is_none_or(|d| d.trace_source != source)
+                    .then_some((core, uid))
+            })
             .collect();
-        for (core, uid) in orphaned {
-            self.set(core, uid, TraceState::Failed, 0);
+        for (core, uid) in lost {
+            self.send_failed(core, uid);
+        }
+        for (core, uid, outcome) in answers {
+            if !self.pending.contains_key(&(core, uid)) {
+                continue;
+            }
+            let state = match outcome {
+                ReportTracesOutcome::Ready(lines) if lines.is_empty() => TraceState::Empty,
+                ReportTracesOutcome::Ready(lines) => TraceState::Lines(lines),
+                ReportTracesOutcome::Failed(_) => TraceState::Failed,
+            };
+            self.set(core, uid, state, 0);
         }
         self.rev != before
     }
@@ -403,8 +355,8 @@ impl Backend {
         cap: usize,
         cx: &mut Context<Self>,
     ) {
-        let marks = self.trace_marks(core);
-        let ask_now = self.traces.begin_unasked(core, &uids, cap, marks);
+        let source = self.trace_source(core);
+        let ask_now = self.traces.begin_unasked(core, &uids, cap, source);
         for uid in &ask_now {
             self.send_trace_ask(core, *uid);
         }
@@ -450,14 +402,14 @@ impl Backend {
             }
         };
         let hits = read.len();
-        let marks = self.trace_marks(core);
+        let source = self.trace_source(core);
         let ask = self.traces.apply_read(
             core,
             &read,
             &requested,
             cap,
             moon_core::util::now_unix_ms_i64(),
-            marks,
+            source,
         );
         log::info!(
             "[traces] core {core}: {} row(s) — {hits} from the archive, {} asked of the core",
@@ -475,8 +427,8 @@ impl Backend {
         if uid == 0 {
             return;
         }
-        let marks = self.trace_marks(core);
-        self.traces.begin_retry(core, uid, marks);
+        let source = self.trace_source(core);
+        self.traces.begin_retry(core, uid, source);
         self.send_trace_ask(core, uid);
         self.notify_traces(cx);
     }
@@ -489,17 +441,20 @@ impl Backend {
         }
     }
 
-    /// The core's `(report_traces_rev, report_traces_epoch)`, or zeros when it is not in the store.
-    fn trace_marks(&self, core: CoreId) -> (u64, u64) {
-        self.session.store().core(core).map_or((0, 0), |data| {
-            (data.report_traces_rev, data.report_traces_epoch)
-        })
+    fn trace_source(&self, core: CoreId) -> u64 {
+        self.session
+            .store()
+            .core(core)
+            .map_or(0, |d| d.trace_source)
     }
 
-    /// Adopt the cores' filed answers. Called from the feed drain on the `report_traces` edge and
-    /// on a core's removal; cheap when nothing is pending.
-    pub(crate) fn adopt_traces(&mut self, cx: &mut Context<Self>) {
-        if self.traces.adopt_all(self.session.store()) {
+    /// Called on replies and the coordination tick, which also sees removed feeds.
+    pub(crate) fn adopt_traces(
+        &mut self,
+        answers: Vec<(CoreId, i64, ReportTracesOutcome)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.traces.adopt_all(self.session.store(), answers) {
             self.notify_traces(cx);
         }
     }

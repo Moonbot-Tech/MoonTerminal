@@ -1164,8 +1164,10 @@ exists anywhere.
 - **One resolver** (`backend/traces.rs`): any consumer — the Trade window, a chart in lines mode
   — hands it a list of `ReportUID` with a ceiling of core requests and reads the row state after
   its own wake channel (`TracesRevision`). The resolver first reads the archive off-thread,
-  asks the core for misses, and takes replies from `CoreData::report_traces` on the feed drain —
-  one observer per process. Nobody else talks to the file or the core directly.
+  asks the core for misses, and takes replies directly from the feed drain. Queue eviction and
+  connection teardown report a retryable failure for every outstanding window request. A replaced
+  feed can no longer deliver these events, so the resolver also checks the source of each request.
+  Feed replacement alone cannot confirm a core update.
 - **The live chart** — the "Trades: Marks / MBC lines" style (`ChartGraphicsCfg::trade_history_style`,
   per-tab, default per view via ⧉). In lines mode a trade's exit is always a line: from the archive with
   the transfer path when the core supplied it, otherwise a straight line from the report row itself (sell price,

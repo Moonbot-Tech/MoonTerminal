@@ -1159,9 +1159,8 @@ impl SessionManager {
 
     /// Ask `core` for the archived order traces of one closed report row.
     ///
-    /// The answer lands in `CoreData::report_traces` under the same `report_uid`, observed through
-    /// `report_traces_rev`; a core that never answers is turned into a failed outcome by MoonProto's
-    /// own timeout. Sending to a core that is not connected fails here, like every other command.
+    /// The answer arrives in the next drain after the feed resolves this UID.
+    /// A silent core produces a failed outcome on the protocol timeout.
     ///
     /// Args:
     ///     core: Core that recorded the trade.
@@ -1170,6 +1169,7 @@ impl SessionManager {
     /// Returns:
     ///     `Ok` once the command is queued on the local session channel.
     pub fn request_report_traces(&self, core: CoreId, report_uid: i64) -> Result<()> {
+        self.ready_core(core)?;
         self.send_core_cmd(
             core,
             CoreCmd::RequestReportTraces { report_uid },

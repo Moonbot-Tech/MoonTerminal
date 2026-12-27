@@ -47,8 +47,7 @@ pub use order_index::*;
 pub use restart::CoreRestart;
 pub use rows::*;
 use rows::{
-    MAX_DETECTS, MAX_ENGINE_ACTIONS, MAX_LOG, MAX_REPORT_TRACES, MAX_SERVER_LOG_RAW, MAX_TG_EVENTS,
-    MAX_TG_OPENED,
+    MAX_DETECTS, MAX_ENGINE_ACTIONS, MAX_LOG, MAX_SERVER_LOG_RAW, MAX_TG_EVENTS, MAX_TG_OPENED,
 };
 
 static NEXT_INCARNATION: AtomicU64 = AtomicU64::new(1);
@@ -346,19 +345,6 @@ pub struct CoreData {
     /// than [`crate::feed::ENTRY_NOTICE_RETAIN`] are dropped on the next arrival; how long one is
     /// actually DRAWN is the chart's decision, read from `received_at`.
     pub entry_price_notices: HashMap<String, EntryPriceNotice>,
-    /// Archived order traces the core answered for closed report rows, by `ReportUID`.
-    ///
-    /// Filled by [`FeedMsg::ReportTraces`], observed through `report_traces_rev`, and evicted
-    /// oldest-first past `MAX_REPORT_TRACES` — see `report_traces_order`. The UI's one trace
-    /// resolver reads the rows it asked for here after `CoreCmd::RequestReportTraces`; a re-ask
-    /// replaces the entry, which is how a user-driven retry after a failure works. Each entry
-    /// carries the revision it landed under, so a reader that asked AFTER an older answer was filed
-    /// can tell that stale entry from the one it is waiting for. The durable copy is the local
-    /// archive (`db::order_traces`): the feed queues every `Ready` answer to its writer before
-    /// sending the message here, and never files a `Failed` one.
-    pub report_traces: HashMap<i64, ReportTracesEntry>,
-    /// Insertion order of `report_traces`, for the eviction above.
-    report_traces_order: VecDeque<i64>,
     /// Recent core server-log lines, trimmed as a ring buffer to `MAX_LOG`.
     pub log: VecDeque<LogLine>,
     /// Raw server-log lines capped at 512.
@@ -624,12 +610,9 @@ pub struct CoreData {
     pub chart_text_rev: u64,
     /// Advances with every filed entry-price notice; also the source of [`EntryPriceNotice::seq`].
     pub entry_price_rev: u64,
-    /// Advances when an archived-trace answer lands in `report_traces`, and when the map is
-    /// cleared by an explicit run-state reset. A reader waiting on an entry has to wake for both.
-    pub report_traces_rev: u64,
-    /// Advances each time a run-state reset clears `report_traces`. A reader that asked
-    /// under an older epoch knows its answer can no longer be filed and must fail or re-ask,
-    /// rather than wait for an entry that will never come.
+    /// Identifies the feed and report database that can answer an outstanding trace request.
+    pub trace_source: u64,
+    /// Run-state resets observed by the core updater. Replacing a feed alone is not a restart.
     pub report_traces_epoch: u64,
     /// Advances when typed `KernelHealth` metric values or the decoded endpoint change, gating
     /// Core Status without repainting for receipt-time-only updates.
@@ -926,9 +909,7 @@ impl CoreData {
             log_seq: 0,
             chart_text_rev: 0,
             entry_price_rev: 0,
-            report_traces: HashMap::new(),
-            report_traces_order: VecDeque::new(),
-            report_traces_rev: 0,
+            trace_source: incarnation,
             report_traces_epoch: 0,
             sys_rev: 0,
             problems: crate::feed::CoreProblems::default(),
@@ -1272,6 +1253,7 @@ impl CoreData {
         if inputs_changed {
             self.sys_rev = self.sys_rev.wrapping_add(1);
         }
+        self.trace_source = NEXT_INCARNATION.fetch_add(1, Ordering::Relaxed);
         // Startup is RESTARTED by a replacement feed, not merely stale: the previous connection's
         // "came up in 8.4 s" describes a startup that is over, and carrying it would render a
         // finished figure beside a core that is connecting again. Unlike `sys` this returns to the
@@ -1470,6 +1452,10 @@ impl CoreData {
                     self.assets_stale = true;
                     self.core_config_stale = true;
                     self.client_settings_stale = true;
+                }
+                if matches!(s, ConnStatus::Failed(_)) {
+                    // A run can fail before reaching the command drain.
+                    self.trace_source = NEXT_INCARNATION.fetch_add(1, Ordering::Relaxed);
                 }
                 // Reaching Ready is the ONLY thing that erases the retained reason. A core that is
                 // working has nothing to explain, and leaving the last failure behind would put a
@@ -1891,12 +1877,7 @@ impl CoreData {
                     self.refresh_strategy_activity();
                     self.strategies_running_rev = self.strategies_running_rev.wrapping_add(1);
                 }
-                // Archived-trace answers are keyed by `ReportUID`, which is unique only within
-                // one report database; the replacement process may answer from another one that
-                // reissues the same numbers, so what was filed can no longer be told from stale.
-                self.report_traces.clear();
-                self.report_traces_order.clear();
-                self.report_traces_rev = self.report_traces_rev.wrapping_add(1);
+                self.trace_source = NEXT_INCARNATION.fetch_add(1, Ordering::Relaxed);
                 self.report_traces_epoch = self.report_traces_epoch.wrapping_add(1);
                 // The configuration and the report counters describe the departed process too, and
                 // the gear popup seeds an editable draft from the first: keeping them would let an
@@ -2208,24 +2189,6 @@ impl CoreData {
             FeedMsg::EntryPriceCorrections(corrections) => {
                 self.file_entry_price_notices(corrections, std::time::Instant::now());
             }
-            FeedMsg::ReportTraces {
-                report_uid,
-                outcome,
-            } => {
-                self.report_traces_rev = self.report_traces_rev.wrapping_add(1);
-                let entry = ReportTracesEntry {
-                    rev: self.report_traces_rev,
-                    outcome,
-                };
-                if self.report_traces.insert(report_uid, entry).is_none() {
-                    self.report_traces_order.push_back(report_uid);
-                    while self.report_traces_order.len() > MAX_REPORT_TRACES {
-                        if let Some(old) = self.report_traces_order.pop_front() {
-                            self.report_traces.remove(&old);
-                        }
-                    }
-                }
-            }
             FeedMsg::ServerLog(lines) => {
                 if !lines.is_empty() {
                     let pushed = lines.len() as u64;
@@ -2356,6 +2319,7 @@ impl CoreData {
             | FeedMsg::MarketDataChanged(_)
             | FeedMsg::MarketCatalogChanged
             | FeedMsg::ChartAlerts(_)
+            | FeedMsg::ReportTraces { .. }
             | FeedMsg::ChartArchiveAnswered { .. }
             | FeedMsg::TradeSounds(_)
             | FeedMsg::TradeOpened { .. }

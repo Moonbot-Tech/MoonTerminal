@@ -872,13 +872,11 @@ impl SessionManager {
                             sess.id, rec_id, &coin, &quote, buy, close, emulator,
                         );
                     }
-                    traces @ FeedMsg::ReportTraces { .. } => {
-                        // Not `ui_state`: the answer is for the trace resolver, which wakes its
-                        // own consumers, and a backfill can file hundreds of these in a minute.
-                        if let Some(core) = self.store.core_mut(sess.id) {
-                            core.apply(traces);
-                            stats.report_traces = true;
-                        }
+                    FeedMsg::ReportTraces {
+                        report_uid,
+                        outcome,
+                    } => {
+                        stats.report_traces.push((sess.id, report_uid, outcome));
                     }
                     FeedMsg::Endpoint(endpoint) => {
                         // The tape recorder's donor dials the address this feed resolved, so the

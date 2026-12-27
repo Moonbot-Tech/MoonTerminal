@@ -759,6 +759,25 @@ fn the_same_raw_batch_applied_twice_does_not_shift_twice() {
     assert_eq!(first, second);
 }
 
+#[test]
+fn replacing_the_trace_feed_is_not_a_core_update_receipt() {
+    let mut core = CoreData::new();
+    let first = core.trace_source;
+    core.apply(FeedMsg::Status(ConnStatus::Ready));
+    core.apply(FeedMsg::Status(ConnStatus::Stage("reconnect".into())));
+    assert_eq!(core.trace_source, first);
+    core.apply(FeedMsg::Status(ConnStatus::Failed("resolve".into())));
+    let failed = core.trace_source;
+    assert_ne!(failed, first);
+    core.begin_connection_attempt();
+    let second = core.trace_source;
+    assert_ne!(second, failed);
+    assert_eq!(core.report_traces_epoch, 0);
+    core.apply(FeedMsg::CoreProcessRestarted);
+    assert_ne!(core.trace_source, second);
+    assert_eq!(core.report_traces_epoch, 1);
+}
+
 /// A replacement feed may be a different MoonBot on a different clock: the previous connection's
 /// estimate must not survive it.
 #[test]

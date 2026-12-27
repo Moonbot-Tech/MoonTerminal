@@ -947,8 +947,8 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     if drain.market_catalog {
                         b.market_catalog_revision.update(cx, |_, cx| cx.notify());
                     }
-                    if drain.report_traces {
-                        b.adopt_traces(cx);
+                    if !drain.report_traces.is_empty() {
+                        b.adopt_traces(drain.report_traces, cx);
                     }
                     if drain.ui_state {
                         // A market switch arrives as an identity-stale message, which is UI state.
@@ -1071,7 +1071,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     // A core removed from the session cannot answer what was asked of it; the
                     // drain edge does not fire for a removal, so the slow tick settles those.
                     // Nothing to walk while no ask is out.
-                    b.adopt_traces(cx);
+                    b.adopt_traces(Vec::new(), cx);
                     b.maybe_diag_open_first_market(cx);
                     b.refresh_header_ticker_default(false);
                     b.sync_open_markets_if_due(cx);
