@@ -1011,6 +1011,7 @@ impl StrategiesView {
             .into_iter()
             .collect();
         Some(PlaqueContext {
+            selection_id: crate::strategies::logic::editor_selection_id(&[key]),
             rows: vec![(key, std::sync::Arc::new(row))],
             pending,
             values,
@@ -1035,6 +1036,7 @@ impl StrategiesView {
         self.field_row(
             f,
             &[key],
+            &ctx.selection_id,
             Some(value),
             active,
             phase,
@@ -1047,6 +1049,7 @@ impl StrategiesView {
 
 /// What the open plaque's field editors read, gathered once per plaque.
 struct PlaqueContext {
+    selection_id: String,
     rows: Vec<(Key, std::sync::Arc<moon_core::feed::StrategyRow>)>,
     pending: HashMap<Key, moon_core::feed::StrategyEditRow>,
     values: crate::strategies::rules::Values,

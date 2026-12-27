@@ -263,6 +263,7 @@ impl StrategiesView {
                 // The rows are direct children of the scroller: `ScrollHandle::scroll_to_item`
                 // indexes those children, and a wrapper around them would make every index 0.
                 let scroll_name = self.pending_section_scroll.clone();
+                let selection_id = editor_selection_id(&keys);
                 let mut list = v_flex()
                     .id("strat-params-scroll")
                     .flex_1()
@@ -296,6 +297,7 @@ impl StrategiesView {
                     list = list.child(self.field_row(
                         f,
                         &keys,
+                        &selection_id,
                         merged,
                         active,
                         pending_phase,
@@ -314,7 +316,7 @@ impl StrategiesView {
                 list.into_any_element()
             }
             ParamsBody::Full(flat) => {
-                self.full_params_list(flat, &keys, values, row_pairs, pending, window, cx)
+                self.full_params_list(flat, keys, values, row_pairs, pending, window, cx)
             }
         };
         let mut pane_body = h_flex()

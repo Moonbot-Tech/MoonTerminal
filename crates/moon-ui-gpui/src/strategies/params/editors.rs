@@ -20,7 +20,8 @@ impl StrategiesView {
     ///
     /// Args:
     ///     f: Schema field whose label, control kind, and rules define the row.
-    ///     keys: Effective selected strategy keys used for retained editor identity and edits.
+    ///     keys: Effective selected strategy keys used for edits.
+    ///     selection_id: The same keys in canonical order for retained editor identity.
     ///     merged: Shared field value, or `None` when the selected values differ.
     ///     active: Whether dependency rules permit editing this field.
     ///     pending_phase: Open core edit phase shown by the trailing status badge.
@@ -34,6 +35,7 @@ impl StrategiesView {
         &mut self,
         f: &SchemaField,
         keys: &[Key],
+        selection_id: &str,
         merged: Option<String>,
         active: bool,
         pending_phase: Option<StrategyEditPhase>,
@@ -62,7 +64,7 @@ impl StrategiesView {
             .iter()
             .any(|(core, id)| self.field_edits.contains_key(&(*core, *id, f.name.clone())));
         let field_name = f.name.clone();
-        let row_id = editor_state_id(keys, &field_name);
+        let row_id = editor_state_id(selection_id, &field_name);
         // The human name is a preference (`StrategiesPrefs::human_labels`); off, the row keeps
         // only the name the core speaks, while the help tooltip is unaffected.
         let (field_tooltip, field_label) = match field_keys(&field_name) {
