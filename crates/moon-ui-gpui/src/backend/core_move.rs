@@ -180,6 +180,7 @@ pub(super) enum Event {
     Probed(moon_remote::setup::HostKey),
     /// A progress line, already in the user's language.
     Line(String),
+    LoginUpdated,
     ReportStamp {
         reply: mpsc::Sender<Option<ReportStamp>>,
         before: bool,
@@ -457,15 +458,6 @@ impl Backend {
 
     /// Apply one event of core `uid`'s move.
     fn core_move_event(&mut self, uid: u64, event: Event, cx: &mut Context<Self>) {
-        if matches!(
-            &event,
-            Event::ReportStamp { before: true, .. }
-                | Event::Failed { .. }
-                | Event::Cancelled(_)
-                | Event::Started { .. }
-        ) {
-            self.core_cmds.refresh_hosts();
-        }
         let Some(job) = self.core_moves.jobs.get_mut(&uid) else {
             return;
         };
@@ -492,7 +484,10 @@ impl Backend {
             Event::Line(line) | Event::AutoStart(line) => {
                 log::info!(target: CORE_MOVE_TARGET, "core move {uid}: {line}")
             }
-            Event::Step(..) | Event::Check { .. } | Event::ReportStamp { .. } => {}
+            Event::Step(..)
+            | Event::Check { .. }
+            | Event::ReportStamp { .. }
+            | Event::LoginUpdated => {}
             Event::Refused { open_deals } => {
                 log::info!(target: CORE_MOVE_TARGET, "core move {uid}: the old core refuses to stop ({open_deals:?} open)")
             }
@@ -515,6 +510,7 @@ impl Backend {
         }
         match event {
             Event::Probed(key) => job.phase = MovePhase::Review(key),
+            Event::LoginUpdated => self.core_cmds.refresh_hosts(),
             Event::ReportStamp { reply, before } => {
                 if before {
                     let note = self.move_order_note(uid);

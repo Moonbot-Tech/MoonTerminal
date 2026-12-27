@@ -359,6 +359,7 @@ fn run_move(
         let done = close_password(&conn, &privilege, &form.target, &form.first, &form.pin);
         send(Event::Line(done.line));
         if let Some(relogin) = done.relogin {
+            send(Event::LoginUpdated);
             form.first = relogin;
         }
     }
