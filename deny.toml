@@ -32,6 +32,11 @@ ignore = [
     # 2026-10-01 — Provider RSA keys only sign SSH login challenges; this client never decrypts
     # RSA ciphertext, the operation affected by Marvin's padding timing side channel.
     { id = "RUSTSEC-2023-0071", reason = "provider first-login keys only sign SSH challenges and never decrypt RSA ciphertext" },
+    # 2026-12-27 — A D-Bus message with an unknown header field makes zbus stop reading its connection.
+    # Linux desktop only: the tray icon, system dialogs, the keyring and accessibility can go quiet until
+    # a restart; no order or core connection goes over D-Bus. Fixed in 6.9.0 only, while accesskit, atspi,
+    # ashpd, ksni and oo7 require zbus 5 and secret-service zbus 4. Drop this entry once they move to 6.9.
+    { id = "RUSTSEC-2026-0724", reason = "local denial of service on the Linux desktop bus; every dependent still requires zbus 4 or 5" },
 ]
 
 [bans]

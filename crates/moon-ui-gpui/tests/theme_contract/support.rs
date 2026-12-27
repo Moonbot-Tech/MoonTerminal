@@ -71,6 +71,13 @@ const SPLIT_SOURCES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "analytics/profit_monitor/settings.rs",
+        &[
+            "analytics/profit_monitor/settings.rs",
+            "analytics/profit_monitor/settings/popup.rs",
+        ],
+    ),
+    (
         "analytics/profit_monitor/mod.rs",
         &[
             "analytics/profit_monitor/mod.rs",

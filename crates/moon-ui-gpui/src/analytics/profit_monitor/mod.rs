@@ -184,7 +184,7 @@ impl ProfitMonitorView {
         // Deliberately NOT released here: the broadcast core filter outlives this window. Closing a
         // tool window must not silently change what five panels are showing, and the filter is not
         // invisible without the monitor — every panel that adopted it says "N cores" in its own
-        // selector and can widen from there. The ⚙ checkbox is the one place that releases it,
+        // selector and can widen from there. The filter switch in settings releases it,
         // because switching the feature off IS a request to stop filtering.
         cx.on_release(|this, app| {
             this.taskbar_hide.cancel();
