@@ -417,9 +417,10 @@ impl SettingsView {
             }
             ChatsOf::Station => {
                 let seen = self
-                    .telegram
-                    .server
-                    .access_seen()
+                    .backend
+                    .read(cx)
+                    .station
+                    .access()
                     .ok_or(Unavailable::StationSilent)?;
                 if !seen.authorized_chat_ids.contains(&chat) {
                     return Err(Unavailable::NotSaved);
@@ -678,7 +679,7 @@ impl SettingsView {
                 // This chat's row alone, on the chats and the menu exactly as last read: no zone
                 // (the terminal pushes it on its own) and no other chat's row.
                 let (Some(seen), Some(target)) = (
-                    self.telegram.server.access_seen().cloned(),
+                    self.backend.read(cx).station.access().cloned(),
                     self.station_target(cx),
                 ) else {
                     return;
@@ -722,7 +723,9 @@ impl SettingsView {
         let muted = rgba_from(p.text_muted, 1.0);
         let column = v_flex().w_full().min_w_0().gap(design::ui_px(cx, 10.0));
         let Some(telegram) = self.chats(side, cx) else {
-            return column.into_any_element();
+            return column
+                .child(div().text_color(muted).child(self.station_bot_words(cx)))
+                .into_any_element();
         };
         let Some(chat) = self.notify_chat(side, cx) else {
             return column
@@ -817,7 +820,10 @@ impl SettingsView {
                     ChatsOf::Terminal => t!("telegram.notify_editor.save_chats_first"),
                     ChatsOf::Station => t!("telegram.notify_editor.apply_chats_first"),
                 },
-                Unavailable::StationSilent => t!("telegram.notify_editor.station_too_old"),
+                Unavailable::StationSilent if self.backend.read(cx).station.access().is_none() => {
+                    self.station_bot_words(cx).into()
+                }
+                Unavailable::StationSilent => t!("telegram.notify_editor.station_unavailable"),
             };
             return block
                 .child(div().text_color(muted).child(why.to_string()))
@@ -1139,7 +1145,7 @@ impl SettingsView {
         let b = self.backend.read(cx);
         let granted = match side {
             ChatsOf::Terminal => b.config.telegram.report_access(chat),
-            ChatsOf::Station => self.telegram.server.access_seen().and_then(|seen| {
+            ChatsOf::Station => b.station.access().and_then(|seen| {
                 let mut telegram = moon_core::config::TelegramConfig::default();
                 seen.apply_to(&mut telegram);
                 telegram.report_access(chat)

@@ -597,7 +597,7 @@ impl SettingsView {
                 bcx.notify();
             }),
             ChatsOf::Station => {
-                let base = self.telegram.server.access_seen().cloned();
+                let base = self.backend.read(cx).station.access().cloned();
                 if let (Some(target), Some(base)) = (self.station_target(cx), base) {
                     self.server_bot_run(
                         Ok(crate::backend::station::job::Job::Access {

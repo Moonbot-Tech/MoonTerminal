@@ -72,8 +72,8 @@ pub(in crate::settings) struct ServerBotEd {
     seen_token: u64,
     /// The server's chat editor, wired to `access_draft` by the tab's `build`.
     pub(super) chats: ChatEd,
-    /// The server's chats as last read.
-    access_seen: Option<Access>,
+    /// The editable fields sent by this window, until the station accepts or rejects them.
+    sending: Option<Access>,
     /// Rows retained between renders, invalidated by comparison inputs.
     pub(super) cores_cache: super::station_cores::CoreCache,
     /// Which rows the full core list shows.
@@ -96,11 +96,6 @@ pub(in crate::settings) struct ServerBotEd {
 }
 
 impl ServerBotEd {
-    /// The server's chats, bot settings and chats' notifications as last read.
-    pub(super) fn access_seen(&self) -> Option<&Access> {
-        self.access_seen.as_ref()
-    }
-
     /// The server the station runs on, when this terminal set one up.
     pub(in crate::settings) fn known(&self) -> Option<&Target> {
         self.known.as_ref()
@@ -149,7 +144,7 @@ pub(in crate::settings) fn build<T: 'static>(
         seen_finished: 0,
         seen_token,
         chats: ChatEd::new(window, cx),
-        access_seen: None,
+        sending: None,
         cores_cache: Default::default(),
         cores_filter: Default::default(),
         cores_query,
@@ -279,18 +274,34 @@ pub(super) fn draft_access(draft: &TelegramConfig, base: &Access) -> Access {
 pub(super) fn access_edited(draft: Option<&TelegramConfig>, base: Option<&Access>) -> bool {
     match (draft, base) {
         (Some(draft), Some(base)) => {
-            draft_access(draft, base)
-                != Access {
-                    zone: None,
-                    notify: None,
-                    // Groups are sent on their own (`station_groups`), never with an edit.
-                    groups: None,
-                    groups_order: None,
-                    ..base.clone()
-                }
+            draft.authorized_chat_ids != base.authorized_chat_ids
+                || draft.owner_chat_id != base.owner_chat_id
+                || draft.chat_access != base.chat_access
+                || base.bot.as_ref().is_some_and(|bot| draft.bot != *bot)
         }
         (None, None) => false,
         _ => true,
+    }
+}
+
+/// An accepted edit becomes the base even if the user has already typed something else.
+/// A separate pairing seen on the next read must still conflict with that newer draft.
+fn sync_draft(
+    draft: &mut Option<TelegramConfig>,
+    base: &mut Option<Access>,
+    accepted: Option<Access>,
+    current: Option<&Access>,
+) {
+    if let Some(saved) = accepted {
+        *base = Some(saved);
+    }
+    if let Some(read) = current
+        && Some(read) != base.as_ref()
+        && (!access_edited(draft.as_ref(), base.as_ref())
+            || !access_edited(draft.as_ref(), Some(read)))
+    {
+        *draft = Some(draft_of(read));
+        *base = Some(read.clone());
     }
 }
 
@@ -304,42 +315,28 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (finished, probe_pending, token_revision, line_seq, new_access, bot_gone) = {
-            let b = self.backend.read(cx);
-            let access = b.station.bot.as_ref().and_then(|s| s.access.as_ref());
-            (
-                b.station.finished,
-                b.station.install_probe.is_some(),
-                b.station.token_revision,
-                b.station.line_seq,
-                // Cloned only when it differs from the last read.
-                (access != self.telegram.server.access_seen.as_ref()).then(|| access.cloned()),
-                // Known to run no bot: its chats are gone, not merely unread for a moment.
-                b.station.bot.as_ref().is_some_and(|s| !s.has_token),
-            )
-        };
+        let station = &self.backend.read(cx).station;
+        let finished = station.finished;
+        let probe_pending = station.install_probe.is_some();
+        let token_revision = station.token_revision;
+        let line_seq = station.line_seq;
         let ed = &mut self.telegram.server;
-        // The server's chats read anew. An untouched draft follows them; an edited one keeps the
-        // base it was edited from, so "Apply" is refused ("discard the edits") when the server's
-        // chats moved meanwhile — a chat paired since is never dropped. A read without chats (the
-        // station restarting) keeps the edit; only a station known to run no bot clears it.
-        if let Some(access) = new_access {
-            let edited = access_edited(ed.access_draft.as_ref(), ed.access_base.as_ref());
-            match &access {
-                // Untouched, or just applied (the station now holds exactly the draft).
-                Some(read) if !edited || !access_edited(ed.access_draft.as_ref(), Some(read)) => {
-                    ed.access_draft = Some(draft_of(read));
-                    ed.access_base = Some(read.clone());
-                }
-                Some(_) => {}
-                None if bot_gone => {
-                    ed.access_draft = None;
-                    ed.access_base = None;
-                    ed.chats.close();
-                }
-                None => {}
-            }
-            ed.access_seen = access;
+        if ed.access_base.is_some() && station.bot.as_ref().is_some_and(|bot| !bot.has_token) {
+            ed.access_draft = None;
+            ed.access_base = None;
+            ed.sending = None;
+            ed.chats.close();
+        } else if !station.applying_access() {
+            let accepted = ed
+                .sending
+                .take()
+                .filter(|_| matches!(station.applied, Some(Ok(_))));
+            sync_draft(
+                &mut ed.access_draft,
+                &mut ed.access_base,
+                accepted,
+                station.access(),
+            );
         }
         if line_seq != ed.seen_line_seq {
             ed.seen_line_seq = line_seq;
@@ -353,7 +350,7 @@ impl SettingsView {
             let known = self.backend.read(cx).station.known.clone();
             if ed.known.as_ref().map(Target::addr) != known.as_ref().map(Target::addr) {
                 ed.station_access.clear();
-                ed.access_seen = None;
+                ed.sending = None;
                 ed.access_base = None;
                 ed.access_draft = None;
                 ed.chats.close();
@@ -579,7 +576,7 @@ impl SettingsView {
         }
         let outcome = Ok(t!("telegram.server.forgotten", addr = source.addr).to_string());
         let ed = &mut self.telegram.server;
-        ed.access_seen = None;
+        ed.sending = None;
         ed.access_base = None;
         ed.access_draft = None;
         ed.chats.close();
@@ -854,21 +851,16 @@ impl SettingsView {
         let Some(target) = self.station_target(cx) else {
             return false;
         };
-        if self.backend.read(cx).station.busy() {
+        let station = &self.backend.read(cx).station;
+        if station.busy() || station.applying_access() {
             return false;
         }
-        let ed = &self.telegram.server;
-        let Some((base, access)) =
-            ed.access_base
-                .clone()
-                .zip(ed.access_draft.as_ref())
-                .map(|(base, draft)| {
-                    let access = draft_access(draft, &base);
-                    (base, access)
-                })
-        else {
+        let ed = &mut self.telegram.server;
+        let Some((base, draft)) = ed.access_base.clone().zip(ed.access_draft.as_ref()) else {
             return false;
         };
+        let access = draft_access(draft, &base);
+        ed.sending = Some(access.clone());
         // A job refused before it starts must not leave an older answer to be read as this one's.
         self.backend.update(cx, |b, _| b.station.applied = None);
         self.server_bot_run(
@@ -887,8 +879,9 @@ impl SettingsView {
     /// last read.
     pub(super) fn revert_station_access(&mut self, cx: &mut Context<Self>) {
         let ed = &mut self.telegram.server;
-        ed.access_draft = ed.access_seen.as_ref().map(draft_of);
-        ed.access_base = ed.access_seen.clone();
+        ed.sending = None;
+        ed.access_base = self.backend.read(cx).station.access().cloned();
+        ed.access_draft = ed.access_base.as_ref().map(draft_of);
         ed.chats.close();
         self.backend.update(cx, |b, bcx| {
             b.station.applied = None;

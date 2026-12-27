@@ -451,6 +451,11 @@ impl StationJobs {
         self.returned.is_some()
     }
 
+    /// Last access read from this station, including a successful write while the bot restarts.
+    pub(crate) fn access(&self) -> Option<&moon_core::station_api::Access> {
+        self.bot.as_ref()?.access.as_ref()
+    }
+
     /// Return the recovery refusal key without initializing the UI dictionary on a worker stack.
     pub(crate) fn access_refusal(&self) -> Option<&'static str> {
         if self.holds_bot() {
@@ -1260,6 +1265,12 @@ impl Backend {
                 self.station.unmapped_cores = count;
                 if self.station.kind == Kind::Groups {
                     self.station.groups_sync.translation_seen(count);
+                }
+                return false;
+            }
+            job::Event::AccessSaved(saved) => {
+                if let Some(bot) = self.station.bot.as_mut() {
+                    bot.access = Some(saved);
                 }
                 return false;
             }

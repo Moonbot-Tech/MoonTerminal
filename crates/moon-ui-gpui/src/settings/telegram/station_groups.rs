@@ -18,8 +18,8 @@ impl SettingsView {
     /// terminal's, and the button that sends them when not. `None` while the station has not
     /// been read, and when neither side has any group.
     pub(super) fn station_groups_row(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let seen = self.telegram.server.access_seen()?;
         let backend = self.backend.read(cx);
+        let seen = backend.station.access()?;
         let ours = backend.config.core_groups.clone();
         let here = cores_sync::trace_cores(&backend.config);
         let listing = backend

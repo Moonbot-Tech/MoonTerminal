@@ -379,6 +379,8 @@ pub(crate) enum Event {
     Mcp(moon_core::station_api::mcp::AdminState),
     /// Distinct source core identities dropped from a cross-host payload.
     UnmappedCores(usize),
+    /// Access as acknowledged by the station, before waiting for its bot to restart.
+    AccessSaved(Access),
     /// Quarantined before removal; never starts a local poller until the successful end.
     Returned {
         returned: bot::ReturnedBot,
@@ -426,8 +428,8 @@ fn start_with_group_policy(
                     let _ = lines.send(Event::Line(line));
                 }
             };
-            let mut remember = |returned, cores| {
-                let _ = tx.send(Event::Returned { returned, cores });
+            let mut publish = |event| {
+                let _ = tx.send(event);
             };
             let mut unmapped = |count| {
                 let _ = tx.send(Event::UnmappedCores(count));
@@ -439,7 +441,7 @@ fn start_with_group_policy(
                 job,
                 &here,
                 automatic_groups,
-                &mut remember,
+                &mut publish,
                 &mut unmapped,
                 &mut mcp,
                 &mut say,
@@ -475,7 +477,7 @@ fn run(
     job: Job,
     here: &[cores_sync::LocalCore],
     automatic_groups: bool,
-    remember: &mut dyn FnMut(bot::ReturnedBot, Vec<moon_core::station_api::ListedCore>),
+    publish: &mut dyn FnMut(Event),
     unmapped: &mut dyn FnMut(usize),
     mcp: &mut dyn FnMut(moon_core::station_api::mcp::AdminState),
     say: &mut dyn FnMut(Progress),
@@ -809,7 +811,10 @@ fn run(
                     retained_token.as_ref(),
                     &retained_cores,
                 );
-                remember(returned, cores.clone());
+                publish(Event::Returned {
+                    returned,
+                    cores: cores.clone(),
+                });
                 Ok(())
             };
             let returned = bot::return_bot(&target, restore, recovered, &mut retain, say)?;
@@ -854,6 +859,7 @@ fn run(
                 )
                 .to_string(),
             ));
+            publish(Event::AccessSaved(saved));
             // Changed permissions restart the bot's transport: its state once it polls again. The
             // change is saved either way, so a bot slow to come back — or a read of it that fails
             // too — is a line, not a failure; the read after the job brings the new state.

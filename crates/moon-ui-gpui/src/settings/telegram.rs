@@ -376,11 +376,11 @@ impl SettingsView {
     fn station_access_bar(&self, cx: &Context<Self>) -> SaveBar {
         let station = &self.backend.read(cx).station;
         let pending = self.station_draft_pending();
-        let msg = match (&station.applied, station.applying) {
+        let msg = match (&station.applied, station.applying_access()) {
             (_, true) => t!("telegram.server.applying").to_string(),
-            (Some(Ok(text)), false) => text.clone(),
             (Some(Err(reason)), false) => reason.clone(),
-            (None, false) if pending => t!("settings.savebar.dirty_other").to_string(),
+            (_, false) if pending => t!("settings.savebar.dirty_other").to_string(),
+            (Some(Ok(text)), false) => text.clone(),
             (None, false) => t!("settings.mode.remote").to_string(),
         };
         let apply: super::frame::OnClick = {
@@ -400,7 +400,7 @@ impl SettingsView {
         SaveBar::Remote(RemoteBar {
             tone: None,
             msg,
-            dirty: pending && !station.busy(),
+            dirty: pending && !station.busy() && !station.applying_access(),
             apply,
             revert: pending.then_some(revert),
             label: t!("telegram.server.access_apply").to_string(),
