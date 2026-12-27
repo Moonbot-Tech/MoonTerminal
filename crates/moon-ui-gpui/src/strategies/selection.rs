@@ -28,6 +28,34 @@ pub(super) fn retire_strategy_for_folder(
     changed
 }
 
+/// Shift extends or shrinks from the same folder while the keyboard cursor moves.
+fn select_folders(
+    selected: &mut HashSet<(CoreId, String)>,
+    start: &mut Option<(CoreId, String)>,
+    node: &(CoreId, String),
+    order: &[tree::ops::NavNode],
+    shift: bool,
+    command: bool,
+) {
+    if shift && let Some(anchor) = start.as_ref() {
+        let range = tree::ops::folder_range(order, anchor, node);
+        if !range.is_empty() {
+            *selected = range.into_iter().collect();
+            return;
+        }
+    }
+    // A hidden anchor starts a new range at the clicked node.
+    *start = Some(node.clone());
+    if !shift && command {
+        if !selected.remove(node) {
+            selected.insert(node.clone());
+        }
+    } else {
+        selected.clear();
+        selected.insert(node.clone());
+    }
+}
+
 /// Store a field reveal for `strategy` and open the Parameters tab so its pane can show it.
 ///
 /// A reveal with no field clears a previous one and leaves the open tab as it is.
@@ -101,6 +129,7 @@ impl StrategiesView {
     pub(super) fn clear_folder_selection(&mut self) {
         self.folder_sel.clear();
         self.folder_anchor = None;
+        self.folder_range_start = None;
     }
 
     /// Apply a folder or core click with selection modifiers.
@@ -130,33 +159,14 @@ impl StrategiesView {
             &mut self.anchor,
             &mut self.sel,
         );
-        if shift {
-            match self.folder_anchor.clone() {
-                Some(anchor) => {
-                    let range = tree::ops::folder_range(order, &anchor, &node);
-                    // An anchor the current frame no longer draws cannot describe a range; fall
-                    // back to the single node rather than selecting nothing.
-                    match range.is_empty() {
-                        true => {
-                            self.folder_sel.clear();
-                            self.folder_sel.insert(node.clone());
-                        }
-                        false => self.folder_sel = range.into_iter().collect(),
-                    }
-                }
-                None => {
-                    self.folder_sel.clear();
-                    self.folder_sel.insert(node.clone());
-                }
-            }
-        } else if command {
-            if !self.folder_sel.remove(&node) {
-                self.folder_sel.insert(node.clone());
-            }
-        } else {
-            self.folder_sel.clear();
-            self.folder_sel.insert(node.clone());
-        }
+        select_folders(
+            &mut self.folder_sel,
+            &mut self.folder_range_start,
+            &node,
+            order,
+            shift,
+            command,
+        );
         self.folder_anchor = Some(node);
         strategy_changed || before_sel != self.folder_sel || before_anchor != self.folder_anchor
     }
@@ -223,15 +233,18 @@ impl StrategiesView {
         let folder_before = self.folder_sel.len();
         self.folder_sel
             .retain(|(core, _)| self.filter.core_matches(venues.get(core)));
-        let anchor_hidden = self
-            .folder_anchor
-            .as_ref()
-            .is_some_and(|(core, _)| !self.filter.core_matches(venues.get(core)));
-        if hidden.is_empty() && folder_before == self.folder_sel.len() && !anchor_hidden {
-            return false;
+        let mut lost_folder = folder_before != self.folder_sel.len();
+        for point in [&mut self.folder_anchor, &mut self.folder_range_start] {
+            if point
+                .as_ref()
+                .is_some_and(|(core, _)| !self.filter.core_matches(venues.get(core)))
+            {
+                *point = None;
+                lost_folder = true;
+            }
         }
-        if anchor_hidden {
-            self.folder_anchor = None;
+        if hidden.is_empty() && !lost_folder {
+            return false;
         }
         self.sel.retain(|k| !hidden.contains(k));
         let primary_moved = self.selected.is_some_and(|k| hidden.contains(&k));

@@ -641,6 +641,7 @@ impl StrategiesView {
                 .map(|s| s.folder_sel.clone())
                 .unwrap_or_default(),
             folder_anchor: session.as_ref().and_then(|s| s.folder_anchor.clone()),
+            folder_range_start: session.as_ref().and_then(|s| s.folder_range_start.clone()),
             search_prune_debounce: None,
             settled_search: session
                 .as_ref()

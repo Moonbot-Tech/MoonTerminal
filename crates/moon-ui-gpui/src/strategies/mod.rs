@@ -205,9 +205,10 @@ pub struct StrategiesView {
     /// A strategy selection empties this set; a plain non-root folder click retires strategy
     /// selection. Modified and core-root clicks preserve it, with folders taking paste precedence.
     folder_sel: HashSet<(CoreId, String)>,
-    /// The folder node last clicked or keyed to: the Shift anchor for `folder_sel`, and the
-    /// keyboard cursor while it is `Some`.
+    /// The keyboard cursor and target of paste and create.
     folder_anchor: Option<(CoreId, String)>,
+    /// The fixed end of the current Shift selection.
+    folder_range_start: Option<(CoreId, String)>,
     /// Pending selection prune for the search text, replaced on every keystroke.
     ///
     /// Pruning is irreversible, so a half-typed query must not drop rows keystroke by keystroke;

@@ -1318,12 +1318,10 @@ impl StrategiesView {
             }
         }
         self.folder_sel.retain(|key| !removed.contains(key));
-        if self
-            .folder_anchor
-            .as_ref()
-            .is_some_and(|key| removed.contains(key))
-        {
-            self.folder_anchor = None;
+        for point in [&mut self.folder_anchor, &mut self.folder_range_start] {
+            if point.as_ref().is_some_and(|key| removed.contains(key)) {
+                *point = None;
+            }
         }
         if deleted > 0 {
             self.persist_session(cx);
