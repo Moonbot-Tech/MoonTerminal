@@ -33,6 +33,16 @@ pub(super) struct ImportReady {
     cores: Vec<(u64, String, bool)>,
 }
 
+impl ImportReady {
+    fn picked_cores(&self) -> Vec<u64> {
+        self.cores
+            .iter()
+            .filter(|(_, _, on)| *on)
+            .map(|(id, _, _)| *id)
+            .collect()
+    }
+}
+
 /// State of an open import preview.
 // `Ready` owns the import plan for the open dialog. Boxing it allocates on that cold path only
 // after every match site changes, which is a wider edit than this lint.
@@ -163,15 +173,9 @@ impl SettingsView {
     /// `apply_local` updates the draft; Save persists it to disk later.
     fn apply_moonbot_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ImportState::Ready(state)) = self.import.take() else {
-            self.import = None;
             return;
         };
-        let core_ids: Vec<u64> = state
-            .cores
-            .iter()
-            .filter(|(_, _, on)| *on)
-            .map(|(id, _, _)| *id)
-            .collect();
+        let core_ids = state.picked_cores();
         let theme_selected = state.selected.contains("ui.theme_mode");
         let applied = self.backend.update(cx, |b, bcx| {
             let Some(p) = b.preview.as_mut() else {
@@ -454,14 +458,7 @@ impl SettingsView {
         ) {
             let targets = self
                 .import_ready()
-                .map(|state| {
-                    state
-                        .cores
-                        .iter()
-                        .filter(|(_, _, on)| *on)
-                        .map(|(id, _, _)| *id)
-                        .collect::<Vec<_>>()
-                })
+                .map(ImportReady::picked_cores)
                 .unwrap_or_default();
             let backend = self.backend.read(cx);
             let cfg = backend.preview.as_ref().unwrap_or(&backend.config);

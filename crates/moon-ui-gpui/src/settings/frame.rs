@@ -429,19 +429,9 @@ pub(super) fn has_unsaved(draft_dirty: bool, pages_dirty: bool, station_pending:
     draft_dirty || pages_dirty || station_pending
 }
 
-/// Whether the draft save bar is dirty: only what Save writes. A station draft is applied by its
-/// own pages' buttons, so `station_pending` never makes the bar dirty (it still makes closing ask,
-/// see [`has_unsaved`]).
-///
-/// Args:
-///     draft_dirty: The draft differs from the saved config, in any field.
-///     pages_dirty: Some page names edits (config fields or a password change).
-///     station_pending: The station's draft was edited and not applied.
-///
-/// Returns:
-///     `true` when Save has work.
-pub(super) fn bar_dirty(draft_dirty: bool, pages_dirty: bool, station_pending: bool) -> bool {
-    let _ = station_pending;
+/// Save writes the config and page edits. Station edits are applied separately and still
+/// participate in the close prompt through [`has_unsaved`].
+pub(super) fn bar_dirty(draft_dirty: bool, pages_dirty: bool) -> bool {
     draft_dirty || pages_dirty
 }
 
@@ -500,11 +490,7 @@ impl SettingsView {
     /// The save bar and Save read this one; a station draft is applied by its own pages' buttons,
     /// so it never makes the bar dirty.
     pub(super) fn config_unsaved(&self, cx: &App) -> bool {
-        bar_dirty(
-            self.draft_dirty,
-            self.dirty_page_set(cx).len() > 0,
-            self.station_draft_pending(),
-        )
+        bar_dirty(self.draft_dirty, self.dirty_page_set(cx).len() > 0)
     }
 
     /// Every kind of unsaved work, read by the close request and the navigation dots: what Save

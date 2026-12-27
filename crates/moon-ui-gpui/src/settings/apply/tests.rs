@@ -462,9 +462,9 @@ fn unsaved_work_no_page_names_still_counts() {
     );
     // The save bar reads the config part only: a station draft alone leaves it clean while the
     // close request still asks.
-    assert!(!bar_dirty(false, false, true));
+    assert!(!bar_dirty(false, false));
     assert!(has_unsaved(false, false, true));
-    assert!(bar_dirty(true, false, true) && bar_dirty(false, true, false));
+    assert!(bar_dirty(true, false) && bar_dirty(false, true));
     assert_eq!(
         close_decision(has_unsaved(false, false, true), false),
         CloseDecision::Ask

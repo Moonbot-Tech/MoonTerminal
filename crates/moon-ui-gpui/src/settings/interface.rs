@@ -149,13 +149,7 @@ fn book_wall_field(
             level.is_none()
         });
         if refresh {
-            let state = book_level_field(&this.backend, window, cx, bid);
-            if bid {
-                this.iface.book_level_bid = state;
-            } else {
-                this.iface.book_level_ask = state;
-            }
-            cx.notify();
+            this.refresh_book_level(bid, window, cx);
         }
     })
     .detach();
@@ -341,6 +335,16 @@ pub(super) fn build(
 }
 
 impl SettingsView {
+    fn refresh_book_level(&mut self, bid: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let state = book_level_field(&self.backend, window, cx, bid);
+        if bid {
+            self.iface.book_level_bid = state;
+        } else {
+            self.iface.book_level_ask = state;
+        }
+        cx.notify();
+    }
+
     /// Render a level-colour picker with a per-side reset because MoonUI has no clear event.
     /// The reset is offered only for a picked colour; resetting rebuilds the retained picker from
     /// the wall.
@@ -404,13 +408,7 @@ impl SettingsView {
                                 bcx.notify();
                             }
                         });
-                        let state = book_level_field(&this.backend, window, cx, bid);
-                        if bid {
-                            this.iface.book_level_bid = state;
-                        } else {
-                            this.iface.book_level_ask = state;
-                        }
-                        cx.notify();
+                        this.refresh_book_level(bid, window, cx);
                     }))
                     .render(),
             )
