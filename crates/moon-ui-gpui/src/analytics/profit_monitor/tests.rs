@@ -1,4 +1,4 @@
-//! Regression tests for Profit Monitor row grouping and refresh decisions.
+//! Regression tests for the Profit Monitor, its settings, row grouping and refresh decisions.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, UNIX_EPOCH};
@@ -56,7 +56,7 @@ fn win_rate_fits_sorted_heading(cx: &mut gpui::TestAppContext) {
     }
 }
 
-/// A real monitor over an isolated layout. Switching either checkbox must move every numeric
+/// A real monitor over an isolated layout. Switching either column chip must move every numeric
 /// line together and suspend only its own sort, even on a profile saved before the switches.
 #[test]
 fn optional_columns_follow_the_popup_across_every_table() {
@@ -146,7 +146,7 @@ fn check_monitor_order(visual: &mut gpui::VisualTestContext, sorted: bool) {
     assert_eq!(first.top() < second.top(), sorted);
 }
 
-/// Exercise the real checkboxes and the sort restored by the window constructor.
+/// Exercise the real column chips and the sort restored by the window constructor.
 fn check_optional_columns() {
     use crate::test_support::fixtures;
     use gpui::{AppContext, Modifiers, VisualTestContext, px, size};
@@ -202,7 +202,8 @@ fn check_optional_columns() {
             .unwrap();
         let rate = visual.debug_bounds(win).unwrap();
         let factor = visual.debug_bounds(pf).unwrap();
-        assert!(last.bottom() <= rate.top() && rate.bottom() <= factor.top());
+        assert_eq!(rate.top(), factor.top(), "column chips share a line");
+        assert!(rate.right() <= factor.left() && factor.bottom() <= last.top());
         assert_eq!(rate.size.height, factor.size.height, "{}", language.code());
         check_ratio_bounds(&mut visual, &monitor, 620.0, false, false);
         check_monitor_order(&mut visual, false);
@@ -241,9 +242,7 @@ fn check_optional_columns() {
         ..Default::default()
     });
     draw_monitor(&mut visual);
-    let end = visual
-        .debug_bounds("profit-monitor-pref-header-controls:label")
-        .unwrap();
+    let end = visual.debug_bounds(HEADER_MUTED).unwrap();
     assert!(end.top() >= groups.top() && end.bottom() <= groups.bottom());
 
     visual.simulate_resize(size(px(619.0), px(720.0)));
@@ -293,6 +292,489 @@ fn check_optional_columns() {
             draw_monitor(&mut visual);
             check_monitor_order(&mut visual, enabled);
         }
+    }
+}
+
+/// A too-wide popover or a second click handler would make saved choices unreachable or inert.
+#[test]
+fn monitor_settings_fit_and_preserve_choices() {
+    use crate::test_support::fixtures;
+
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::monitor_settings_fit_and_preserve_choices"
+        ),
+        || fixtures::on_visual_stack(check_monitor_settings),
+    );
+}
+
+/// Click the actual rendered target, including the deferred popup layer.
+fn click_setting(visual: &mut gpui::VisualTestContext, id: &'static str) {
+    let point = visual
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("missing {id}"))
+        .center();
+    visual.simulate_click(point, gpui::Modifiers::none());
+    draw_monitor(visual);
+}
+
+const GEAR: &str = "profit-monitor-gear";
+const POPUP: &str = "profit-monitor-settings-popover:popup";
+const GROUP_ON: &str = "profit-monitor-pref-group-controls:label";
+const GROUP_MUTED: &str = "profit-monitor-pref-group-controls:muted";
+const HEADER_ON: &str = "profit-monitor-pref-header-controls:label";
+const HEADER_MUTED: &str = "profit-monitor-pref-header-controls:muted";
+
+/// Start with an old mixed layout, including both placements but only the status button.
+fn check_monitor_settings() {
+    use crate::test_support::fixtures;
+    use gpui::{AppContext, VisualTestContext, point, px, size};
+    use moon_core::config::{Language, UiThemeMode};
+
+    let mut app = fixtures::visual_app();
+    app.update(moon_ui::init);
+    let backend = app.update(|cx| fixtures::backend(Vec::new(), cx));
+    app.update(|cx| {
+        backend.update(cx, |state, _| {
+            let layout = &mut state.layout;
+            layout.profit_monitor_exchange_icons = Some(false);
+            layout.profit_monitor_compact_badge = Some(true);
+            layout.profit_monitor_last_trade = Some(false);
+            layout.profit_monitor_win_rate = Some(true);
+            layout.profit_monitor_profit_factor = Some(false);
+            layout.profit_monitor_flash = Some(false);
+            layout.profit_monitor_group_sections = Some(true);
+            layout.profit_monitor_idle_cores = Some(true);
+            layout.profit_monitor_core_filter = Some(false);
+            layout.profit_monitor_core_status = Some(true);
+            layout.profit_monitor_trading_buttons = Some(false);
+            layout.profit_monitor_auto_buttons = Some(false);
+            layout.profit_monitor_group_controls = Some(true);
+            layout.profit_monitor_header_controls = Some(true);
+        });
+    });
+    let mut built = None;
+    let regular = size(px(720.0), px(700.0));
+    let window = app.open_window(regular, |window, cx| {
+        let monitor = cx.new(|cx| super::ProfitMonitorView::new(backend.clone(), window, cx));
+        built = Some(monitor.clone());
+        moon_ui::Root::new(monitor, window, cx)
+    });
+    let monitor = built.unwrap();
+    let mut visual = VisualTestContext::from_window(window.into(), &app);
+    let v = &mut visual;
+    draw_monitor(v);
+    click_setting(v, GEAR);
+    for mode in [
+        UiThemeMode::Light,
+        UiThemeMode::Dark,
+        UiThemeMode::Graphite,
+        UiThemeMode::Obsidian,
+    ] {
+        v.update(|_, cx| {
+            moon_ui::MoonTheme::install_config(
+                crate::startup::moon_theme_config_for_presentation(mode, 1.0),
+                cx,
+            );
+        });
+        for language in Language::ALL {
+            let _locale = crate::test_locale::force(language.code());
+            for viewport in [regular, size(px(310.0), px(320.0))] {
+                v.simulate_resize(viewport);
+                draw_monitor(v);
+                check_settings_layout(v, viewport);
+            }
+        }
+    }
+
+    v.simulate_resize(regular);
+    draw_monitor(v);
+    // Each click must change only its own saved key, including while its placement is muted.
+    macro_rules! flip {
+        ($selector:expr, $field:ident, $stored:ident, $before:expr) => {{
+            let mut expected = v.update(|_, cx| monitor.read(cx).prefs);
+            assert_eq!(expected.$field, $before, "{}", $selector);
+            expected.$field = !$before;
+            click_setting(v, $selector);
+            v.update(|_, cx| {
+                let state = backend.read(cx);
+                assert!(state.layout_dirty);
+                assert_eq!(state.layout.$stored, Some(!$before), "{}", $selector);
+                assert_eq!(monitor.read(cx).prefs, expected);
+                assert_eq!(super::MonitorPrefs::restore(&state.layout), expected);
+            });
+        }};
+    }
+    flip!(
+        HEADER_MUTED,
+        header_controls,
+        profit_monitor_header_controls,
+        true
+    );
+    flip!(
+        HEADER_MUTED,
+        header_controls,
+        profit_monitor_header_controls,
+        false
+    );
+    flip!(
+        "profit-monitor-pref-group-sections:label",
+        group_sections,
+        profit_monitor_group_sections,
+        true
+    );
+    assert!(
+        v.debug_bounds("profit_monitor.settings.also:muted")
+            .is_some()
+    );
+    flip!(
+        GROUP_MUTED,
+        group_controls,
+        profit_monitor_group_controls,
+        true
+    );
+    flip!(
+        GROUP_MUTED,
+        group_controls,
+        profit_monitor_group_controls,
+        false
+    );
+    flip!(
+        "profit-monitor-pref-auto-buttons:label",
+        auto_buttons,
+        profit_monitor_auto_buttons,
+        false
+    );
+    assert!(v.debug_bounds(HEADER_ON).is_some() && v.debug_bounds(GROUP_MUTED).is_some());
+    assert!(v.debug_bounds("profit_monitor.settings.also").is_some());
+    flip!(
+        "profit-monitor-pref-group-sections:track",
+        group_sections,
+        profit_monitor_group_sections,
+        false
+    );
+    assert!(v.debug_bounds(GROUP_ON).is_some());
+    flip!(
+        "profit-monitor-pref-auto-buttons:label",
+        auto_buttons,
+        profit_monitor_auto_buttons,
+        true
+    );
+    flip!(
+        "profit-monitor-pref-core-status:label",
+        core_status,
+        profit_monitor_core_status,
+        true
+    );
+    assert!(v.debug_bounds(GROUP_MUTED).is_some() && v.debug_bounds(HEADER_MUTED).is_some());
+    flip!(
+        "profit-monitor-pref-trading-buttons:label",
+        trading_buttons,
+        profit_monitor_trading_buttons,
+        false
+    );
+    assert!(v.debug_bounds(GROUP_ON).is_some() && v.debug_bounds(HEADER_ON).is_some());
+    flip!(
+        "profit-monitor-pref-win-rate:label",
+        win_rate,
+        profit_monitor_win_rate,
+        true
+    );
+    flip!(
+        "profit-monitor-pref-profit-factor:label",
+        profit_factor,
+        profit_monitor_profit_factor,
+        false
+    );
+    flip!(
+        "profit-monitor-pref-idle-cores:label",
+        idle_cores,
+        profit_monitor_idle_cores,
+        true
+    );
+    flip!(
+        "profit-monitor-pref-exchange-icons:track",
+        exchange_icons,
+        profit_monitor_exchange_icons,
+        false
+    );
+    flip!(
+        "profit-monitor-pref-compact-badge:label",
+        compact_badge,
+        profit_monitor_compact_badge,
+        true
+    );
+    flip!(
+        "profit-monitor-pref-last-trade:track",
+        last_trade,
+        profit_monitor_last_trade,
+        false
+    );
+    flip!(
+        "profit-monitor-pref-flash:label",
+        flash,
+        profit_monitor_flash,
+        false
+    );
+    flip!(
+        "profit-monitor-pref-core-filter:track",
+        core_filter,
+        profit_monitor_core_filter,
+        false
+    );
+
+    v.simulate_keystrokes("escape");
+    draw_monitor(v);
+    assert!(v.debug_bounds(POPUP).is_none());
+    for id in ["profit-monitor-settings-close", GEAR] {
+        click_setting(v, GEAR);
+        assert!(v.debug_bounds(POPUP).is_some());
+        click_setting(v, id);
+        assert!(v.debug_bounds(POPUP).is_none());
+    }
+    click_setting(v, GEAR);
+    assert!(v.debug_bounds(POPUP).is_some());
+    v.simulate_click(point(px(15.0), px(300.0)), gpui::Modifiers::none());
+    draw_monitor(v);
+    assert!(v.debug_bounds(POPUP).is_none());
+}
+
+/// Measure the visible text independently of flex layout, including wrapped switch labels.
+fn check_setting_text(
+    v: &mut gpui::VisualTestContext,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    key: &str,
+    font_size: f32,
+    weight: gpui::FontWeight,
+    padding: f32,
+    wrap: bool,
+) {
+    use gpui::{Font, TextRun, font, px};
+
+    let text = rust_i18n::t!(key).to_string();
+    let runs = [TextRun {
+        len: text.len(),
+        font: Font {
+            weight,
+            ..font(crate::design::ui_font())
+        },
+        ..Default::default()
+    }];
+    let width = bounds.size.width - px(padding);
+    v.update(|window, _| {
+        let system = window.text_system();
+        let natural = system
+            .shape_line(text.clone().into(), px(font_size), &runs, None)
+            .width();
+        if wrap && natural > width + px(1.0) {
+            let lines = system
+                .shape_text(text.clone().into(), px(font_size), &runs, Some(width), None)
+                .unwrap();
+            let height: f32 = lines
+                .iter()
+                .map(|line| f32::from(line.size(px(20.0)).height))
+                .sum();
+            assert!(
+                height <= f32::from(bounds.size.height),
+                "{text}: {bounds:?}"
+            );
+        } else {
+            if padding > 0.0 {
+                assert!(
+                    width <= natural + px(1.0),
+                    "stretched chip {text}: {natural:?} in {bounds:?}"
+                );
+            }
+            assert!(
+                natural <= width + px(1.0),
+                "{text}: {natural:?} in {bounds:?}"
+            );
+        }
+    });
+}
+
+/// Check the full document in reading order, then use the track to reach the final chips.
+fn check_settings_layout(v: &mut gpui::VisualTestContext, viewport: gpui::Size<gpui::Pixels>) {
+    use gpui::{Bounds, FontWeight, Modifiers, point, px, size};
+
+    let frame = v.debug_bounds(POPUP).unwrap();
+    let title = v.debug_bounds("profit-monitor-settings-title").unwrap();
+    let close = v.debug_bounds("profit-monitor-settings-close").unwrap();
+    let body = v.debug_bounds("profit-monitor-settings-groups").unwrap();
+    let tiny = viewport.width == px(310.0);
+    assert!(
+        frame.is_contained_within(&Bounds::new(point(px(0.0), px(0.0)), viewport)),
+        "{frame:?}"
+    );
+    assert_eq!(frame.size.width, px(if tiny { 294.0 } else { 346.0 }));
+    for item in [title, close, body] {
+        assert!(
+            item.is_contained_within(&frame),
+            "{item:?} outside {frame:?}"
+        );
+    }
+    assert!(title.right() <= close.left() && title.bottom().max(close.bottom()) <= body.top());
+    check_setting_text(
+        v,
+        title,
+        "profit_monitor.settings.title",
+        14.0,
+        FontWeight::SEMIBOLD,
+        0.0,
+        false,
+    );
+    let left = body.left() + px(6.0);
+    let right = body.right() - px(12.0);
+    let mut bottom = body.top();
+    let mut seen = Vec::new();
+    let mut check = |v: &mut gpui::VisualTestContext, id: &'static str, key: &str, kind: &str| {
+        let b = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        assert!(
+            b.left() >= left && b.right() <= right && b.size.height > px(0.0),
+            "{id}: {b:?}, {body:?}"
+        );
+        for (other, rect) in &seen {
+            assert!(
+                !b.intersects(rect),
+                "{id} overlaps {other}: {b:?} vs {rect:?}"
+            );
+        }
+        seen.push((id, b));
+        match kind {
+            "chip" => {
+                assert_eq!(b.size.height, px(22.0), "{id}");
+                check_setting_text(v, b, key, 12.0, FontWeight::MEDIUM, 18.0, false);
+            }
+            "section" => check_setting_text(v, b, key, 12.0, FontWeight::MEDIUM, 0.0, false),
+            "track" => {
+                assert_eq!(b.size, size(px(30.0), px(16.0)));
+                assert_eq!(b.right(), right);
+            }
+            _ => check_setting_text(v, b, key, 14.0, FontWeight::NORMAL, 0.0, tiny),
+        }
+        b
+    };
+    macro_rules! section {
+        ($key:literal) => {{
+            let key = concat!("profit_monitor.settings.", $key);
+            let b = check(v, key, key, "section");
+            assert!(b.top() >= bottom);
+            bottom = b.bottom();
+        }};
+    }
+    macro_rules! switch {
+        ($id:literal, $key:literal) => {{
+            let b = check(
+                v,
+                concat!("profit-monitor-pref-", $id, ":label"),
+                concat!("profit_monitor.settings.", $key),
+                "label",
+            );
+            let track = check(
+                v,
+                concat!("profit-monitor-pref-", $id, ":track"),
+                "",
+                "track",
+            );
+            assert!(b.top() >= bottom && b.right() <= track.left());
+            assert_eq!(b.center().y, track.center().y);
+            bottom = b.bottom();
+        }};
+    }
+    section!("table");
+    let cols = check(
+        v,
+        "profit_monitor.settings.columns",
+        "profit_monitor.settings.columns",
+        "label",
+    );
+    let win = check(
+        v,
+        "profit-monitor-pref-win-rate:label",
+        "profit_monitor.column.win_rate",
+        "chip",
+    );
+    let pf = check(
+        v,
+        "profit-monitor-pref-profit-factor:label",
+        "analytics.col.pf",
+        "chip",
+    );
+    assert!(cols.top() >= bottom && win.left() >= cols.right() && pf.left() > win.right());
+    assert_eq!(win.center().y, cols.center().y);
+    assert_eq!(win.top(), pf.top());
+    assert_eq!(pf.right(), right);
+    bottom = pf.bottom();
+    switch!("group-sections", "short.group_sections");
+    switch!("idle-cores", "short.idle_cores");
+    section!("core_row");
+    switch!("exchange-icons", "short.exchange_icons");
+    switch!("compact-badge", "short.compact_badge");
+    switch!("last-trade", "last_trade");
+    switch!("flash", "flash");
+    switch!("core-filter", "short.core_filter");
+    section!("core_control");
+    let buttons = check(
+        v,
+        "profit_monitor.settings.buttons",
+        "profit_monitor.settings.buttons",
+        "label",
+    );
+    assert!(buttons.top() >= bottom);
+    bottom = buttons.bottom();
+    for (id, key) in [
+        (
+            "profit-monitor-pref-core-status:label",
+            "profit_monitor.settings.short.core_status",
+        ),
+        (
+            "profit-monitor-pref-trading-buttons:label",
+            "profit_monitor.settings.short.trading_buttons",
+        ),
+        (
+            "profit-monitor-pref-auto-buttons:label",
+            "profit_monitor.settings.short.auto_buttons",
+        ),
+    ] {
+        let chip = check(v, id, key, "chip");
+        assert!(chip.top() >= buttons.bottom());
+        bottom = bottom.max(chip.bottom());
+    }
+    let also = check(
+        v,
+        "profit_monitor.settings.also",
+        "profit_monitor.settings.also",
+        "label",
+    );
+    let group = check(
+        v,
+        GROUP_ON,
+        "profit_monitor.settings.short.group_controls",
+        "chip",
+    );
+    let header = check(
+        v,
+        HEADER_MUTED,
+        "profit_monitor.settings.short.header_controls",
+        "chip",
+    );
+    assert!(also.top() >= bottom && group.top() >= bottom && group.right() < header.left());
+    assert_eq!(group.top(), header.top());
+    assert_eq!(header.right(), right);
+    if tiny {
+        assert!(header.bottom() > body.bottom());
+        v.simulate_click(
+            point(body.right() - px(3.0), body.bottom() - px(3.0)),
+            Modifiers::none(),
+        );
+        draw_monitor(v);
+        assert_eq!(v.debug_bounds("profit-monitor-settings-title"), Some(title));
+        for id in [GROUP_ON, HEADER_MUTED] {
+            assert!(v.debug_bounds(id).unwrap().is_contained_within(&body));
+        }
+    } else {
+        assert!(header.bottom() <= body.bottom());
     }
 }
 

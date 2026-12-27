@@ -53,7 +53,8 @@ impl ProfitMonitorView {
                     .render(),
             );
         let period = period_dropdown(self.period, cx.entity(), cx);
-        let settings = self.settings_popover(settings_trigger(self.settings_open), palette, cx);
+        let settings =
+            self.settings_popover(settings_trigger(self.settings_open), palette, width, cx);
         let status_clock = h_flex()
             .flex_none()
             .gap(design::ui_px(cx, 10.0))

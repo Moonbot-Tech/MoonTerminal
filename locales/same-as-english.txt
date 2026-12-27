@@ -260,6 +260,8 @@ presets.name.scalping: es tr pt
 profit_monitor.core_fallback: vi
 profit_monitor.group.subtotal: es pt
 profit_monitor.settings.auto_buttons: es
+# AutoDetect is the control name used by Moonbot.
+profit_monitor.settings.short.auto_buttons: es tr pt vi
 report.cell.emu: es tr pt
 report.col.coin: tr vi
 report.col.core_name: vi

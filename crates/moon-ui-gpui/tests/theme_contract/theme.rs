@@ -457,8 +457,8 @@ fn popover_contents_do_not_paint_a_second_surface() {
             r#".id("trade-window-settings-popup")"#,
         ),
         (
-            "analytics/profit_monitor/settings.rs",
-            "analytics/profit_monitor/settings.rs",
+            "analytics/profit_monitor/settings/popup.rs",
+            "analytics/profit_monitor/settings/popup.rs",
             r#".id("profit-monitor-settings-popup")"#,
         ),
         // The empty Main screen's ⚙. Its ids are built per group, like every other identity in
