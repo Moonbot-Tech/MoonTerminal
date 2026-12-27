@@ -983,20 +983,21 @@ fn missing_health_immediately_releases_old_cpu_and_memory() {
     );
 }
 
+fn both_latencies(ms: u16) -> [CoreSample; 2] {
+    [
+        sample_rtt(1, IP, Some(u32::from(ms))),
+        sample_exch(2, IP, Some(ms)),
+    ]
+}
+
 #[test]
 fn sustained_link_and_exchange_latency_keep_their_reference_for_an_hour() {
     let mut engine = CoreWarnEngine::default();
-    let pair = |ms: u16| {
-        [
-            sample_rtt(1, IP, Some(u32::from(ms))),
-            sample_exch(2, IP, Some(ms)),
-        ]
-    };
     for second in 1..=62 {
-        engine.tick(&pair(50), second * 1000);
+        engine.tick(&both_latencies(50), second * 1000);
     }
     for second in 63..=3662 {
-        engine.tick(&pair(500), second * 1000);
+        engine.tick(&both_latencies(500), second * 1000);
         assert_eq!(
             engine.core_ping_level(1),
             LatencySeverity::Critical,
@@ -1008,7 +1009,7 @@ fn sustained_link_and_exchange_latency_keep_their_reference_for_an_hour() {
             "second {second}"
         );
     }
-    engine.tick(&pair(500), 3663000);
+    engine.tick(&both_latencies(500), 3663000);
     assert_eq!(engine.core_ping_level(1), LatencySeverity::Normal);
     assert_eq!(engine.core_exch_level(2), LatencySeverity::Normal);
 }
@@ -1052,23 +1053,33 @@ fn wall_clock_steps_do_not_stop_warnings_or_reverse_episode_time() {
 
 #[test]
 fn elevated_latency_survives_a_short_reconnect_and_clears_on_recovery() {
-    let pair = |ms: u16| {
-        [
-            sample_rtt(1, IP, Some(u32::from(ms))),
-            sample_exch(2, IP, Some(ms)),
-        ]
-    };
     for (ms, expected) in [
         (400, LatencySeverity::Warning),
         (500, LatencySeverity::Critical),
     ] {
         let mut engine = CoreWarnEngine::default();
         for sec in 1..=62 {
-            engine.tick(&pair(50), sec * 1000);
+            engine.tick(&both_latencies(50), sec * 1000);
         }
-        for sec in 63..=134 {
-            engine.tick(&pair(ms), sec * 1000);
+        engine.set_enabled(WarnEnabled {
+            ping: false,
+            exch: false,
+            ..Default::default()
+        });
+        for sec in 63..134 {
+            engine.tick(&both_latencies(ms), sec * 1000);
         }
+        assert!(!engine.core_ping_warn(1) && !engine.core_exch_warn(2));
+        engine.set_enabled(WarnEnabled::default());
+        engine.tick(&both_latencies(ms), 134000);
+        assert_eq!(
+            engine.core_ping_warn(1),
+            expected == LatencySeverity::Critical
+        );
+        assert_eq!(
+            engine.core_exch_warn(2),
+            expected == LatencySeverity::Critical
+        );
         assert_eq!(engine.core_ping_level(1), expected);
         assert_eq!(engine.core_exch_level(2), expected);
         engine.tick(
@@ -1080,10 +1091,10 @@ fn elevated_latency_survives_a_short_reconnect_and_clears_on_recovery() {
         );
         assert!(!engine.core_ping_warn(1));
         assert!(!engine.core_exch_warn(2));
-        engine.tick(&pair(ms), 136000);
+        engine.tick(&both_latencies(ms), 136000);
         assert_eq!(engine.core_ping_level(1), expected);
         assert_eq!(engine.core_exch_level(2), expected);
-        engine.tick(&pair(50), 137000);
+        engine.tick(&both_latencies(50), 137000);
         assert_eq!(engine.core_ping_level(1), LatencySeverity::Normal);
         assert_eq!(engine.core_exch_level(2), LatencySeverity::Normal);
     }
