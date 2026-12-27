@@ -150,7 +150,9 @@ pub struct GroupLayout {
 /// each: "By coin" wants the strategy's coin-list counts, the other two want the width those
 /// columns take. Named fields rather than an array — the axes are an enum, and an index would
 /// silently re-point every saved mask the day their order changes.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+/// A zero mask hides all toggleable columns. The UI supplies its own defaults when the whole
+/// key is absent.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StratColsByMode {
     pub filter: u16,
@@ -162,20 +164,6 @@ pub struct StratColsByMode {
     pub ticks: Option<u16>,
     /// The "Backtest" axis, absent the same way in a file saved before it.
     pub backtest: Option<u16>,
-}
-
-impl Default for StratColsByMode {
-    /// Zero is a legitimate mask ("no toggleable column"), so the absent-key default cannot be
-    /// `0` — the UI substitutes its own defaults when the whole key is missing instead.
-    fn default() -> Self {
-        Self {
-            filter: 0,
-            coins: 0,
-            time: 0,
-            ticks: None,
-            backtest: None,
-        }
-    }
 }
 
 /// Remembered split placement for a panel: which split (by anchor neighbors), which index, which

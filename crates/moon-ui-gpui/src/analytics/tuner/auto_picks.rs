@@ -198,7 +198,9 @@ pub(in crate::analytics) struct AutoKey {
 }
 
 /// Where the batch stands.
+#[derive(Default)]
 pub(in crate::analytics) enum AutoRun {
+    #[default]
     Idle,
     Running {
         progress: Arc<BatchProgress>,
@@ -212,6 +214,7 @@ pub(in crate::analytics) enum AutoRun {
 }
 
 /// The batch's state on the view.
+#[derive(Default)]
 pub(in crate::analytics) struct AutoPicks {
     /// Generation of the batch allowed to publish; a superseded reply is dropped.
     pub(in crate::analytics) seq: u64,
@@ -239,27 +242,6 @@ pub(in crate::analytics) struct AutoPicks {
     /// Debounce timer, progress ticker and retry timer; dropping one cancels it.
     pub(in crate::analytics) launch_task: Option<Task<()>>,
     pub(in crate::analytics) ticker: Option<Task<()>>,
-}
-
-impl Default for AutoPicks {
-    fn default() -> Self {
-        Self {
-            seq: 0,
-            launched: None,
-            ran: None,
-            scope_gen: 0,
-            lists_gen: 0,
-            run: AutoRun::Idle,
-            picks: HashMap::new(),
-            holdout_pct: 0,
-            generation: 0,
-            classes: Arc::default(),
-            chosen: None,
-            adopted: None,
-            launch_task: None,
-            ticker: None,
-        }
-    }
 }
 
 impl AutoPicks {
