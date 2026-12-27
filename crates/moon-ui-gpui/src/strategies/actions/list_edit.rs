@@ -36,35 +36,28 @@ pub(super) fn edit_tokens(current: &str, entered: &str, operation: ListEdit) -> 
     if entered.trim().is_empty() {
         return current.to_string();
     }
-    let key = |token: &str| token.split('=').next().unwrap_or_default().to_string();
+    fn key(token: &str) -> &str {
+        token.split('=').next().unwrap_or_default()
+    }
+    let append = if operation == ListEdit::Append {
+        entered
+    } else {
+        ""
+    };
     let mut tokens: Vec<&str> = Vec::new();
     let mut positions = HashMap::new();
-    for token in current.split_whitespace() {
+    for token in current.split_whitespace().chain(append.split_whitespace()) {
         let name = key(token);
-        if let Some(&at) = positions.get(&name) {
+        if let Some(&at) = positions.get(name) {
             tokens[at] = token;
         } else {
             positions.insert(name, tokens.len());
             tokens.push(token);
         }
     }
-    match operation {
-        ListEdit::Append => {
-            for token in entered.split_whitespace() {
-                let name = key(token);
-                if let Some(&at) = positions.get(&name) {
-                    tokens[at] = token;
-                } else {
-                    positions.insert(name, tokens.len());
-                    tokens.push(token);
-                }
-            }
-        }
-        ListEdit::Remove => {
-            let removed: std::collections::HashSet<String> =
-                entered.split_whitespace().map(key).collect();
-            tokens.retain(|token| !removed.contains(&key(token)));
-        }
+    if operation == ListEdit::Remove {
+        let removed: std::collections::HashSet<_> = entered.split_whitespace().map(key).collect();
+        tokens.retain(|token| !removed.contains(key(token)));
     }
     tokens.join(" ")
 }

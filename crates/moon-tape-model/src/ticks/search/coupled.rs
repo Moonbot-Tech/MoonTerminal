@@ -278,10 +278,7 @@ pub(super) fn walk_path(
     let (mut kept_a, mut kept_b) = (point.get(a.key).cloned(), point.get(b.key).cloned());
     let mut improved = false;
     for (va, vb) in path {
-        if handle.is_cancelled() {
-            handle.note_abandoned();
-            return None;
-        }
+        handle.continue_restart()?;
         point.insert(a.key, va.clone());
         point.insert(b.key, vb.clone());
         let trial = evaluate.score(point);

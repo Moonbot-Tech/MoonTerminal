@@ -353,7 +353,7 @@ pub(super) fn apply_main_lift(
     entries: &mut [OrderEntry],
     view: &OrdersViewState,
     highlight: &std::collections::HashSet<(CoreId, u64)>,
-    main_open: &std::collections::HashSet<(CoreId, String)>,
+    main_open: &[(CoreId, String)],
 ) {
     if view.header_sort.is_some() {
         return;

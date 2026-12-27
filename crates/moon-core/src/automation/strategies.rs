@@ -273,13 +273,10 @@ pub(super) fn read(
                 row(s)
             } else {
                 let mut item = json!({"id":s.strategy_id.to_string(),"name":s.fields.get("StrategyName").map(value),"kind":s.kind().ordinal(),"checked":s.checked,"path":s.path});
-                if let Some(kind) = schema.and_then(|schema| {
-                    schema
-                        .kinds
-                        .iter()
-                        .find(|k| k.ordinal() == s.kind().ordinal())
-                }) {
-                    item["kind_name"] = json!(kind.name);
+                if let Some(name) =
+                    schema.and_then(|schema| schema.kind_name_for_strategy_kind(s.kind()))
+                {
+                    item["kind_name"] = json!(name);
                 }
                 item
             };

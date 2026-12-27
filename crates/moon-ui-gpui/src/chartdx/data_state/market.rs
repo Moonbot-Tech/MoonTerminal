@@ -411,36 +411,13 @@ impl ChartDataState {
                 // overhang, exactly as in the pan budget above.
                 || view_time0 - marker_margin < pr.resident_left_rel
                 || pan_reset_due;
-            // Drawn zone edge for the once-a-second geometry log. The shader edge is
-            // computed again after this sync's read, because Max can upload a wider cross
-            // buffer than the oldest trade we knew at the start of the frame. Numeric K is
-            // the opening of bucket N-K+1; K=0 is infinity, which suppresses crosses. Max
-            // is the open of the bucket holding the oldest resident trade, or infinity when
-            // nothing is retained. The READ bound stays separate: using the drawn edge as
-            // the read bound would freeze the window on last frame's oldest trade.
+            // Reading from the drawn edge would freeze the window on last frame's oldest trade.
             let epoch_ms = pane.view.epoch_ms;
-            let trades_zone_rel = moon_core::market::candles::trade_zone_start_rel(
-                candle_cfg.trade_candles,
-                now,
-                candle_tf_ms,
-                epoch_ms,
-                pr.combo_left_rel,
-            );
             let trades_read_from = moon_core::market::candles::trades_read_from_rel(
                 candle_cfg.trade_candles,
                 now,
                 candle_tf_ms,
                 epoch_ms,
-            );
-            // The hide-candles zone makes the last N buckets trade-only. This shader boundary does
-            // not alter data and moves once per bucket; the style update below picks it up on the
-            // next synchronization.
-            let hide_start_rel = hide_start_rel(
-                candle_cfg.hide_candles,
-                now,
-                candle_tf_ms,
-                pane.view.epoch_ms,
-                pr.combo_left_rel,
             );
             // Diagnose X geometry for gaps between the plot and order book after zooming out. Once
             // per second per panel, log the window, anchor, and latest data to distinguish a camera
@@ -448,18 +425,33 @@ impl ChartDataState {
             if chart_market_diag_enabled()
                 && chart_market_diag_due(format!("xgeom:{}:{}:{}", pane.core, pane.market, idx))
             {
-                let epoch = pane.view.epoch_ms;
+                // Log the resident edges. Max may reach further after the read,
+                // so the shader still needs its own boundaries below.
+                let trades_zone_rel = moon_core::market::candles::trade_zone_start_rel(
+                    candle_cfg.trade_candles,
+                    now,
+                    candle_tf_ms,
+                    epoch_ms,
+                    pr.combo_left_rel,
+                );
+                let hide_start_rel = hide_start_rel(
+                    candle_cfg.hide_candles,
+                    now,
+                    candle_tf_ms,
+                    epoch_ms,
+                    pr.combo_left_rel,
+                );
                 let last_tick_rel = pr
                     .history_buffers
                     .ticks
                     .last()
-                    .map(|t| t.time_ms - epoch)
+                    .map(|t| t.time_ms - epoch_ms)
                     .unwrap_or(f64::NAN);
                 let last_candle_rel = pr
                     .history_buffers
                     .candles
                     .last()
-                    .map(|c| c.t_open_ms - epoch)
+                    .map(|c| c.t_open_ms - epoch_ms)
                     .unwrap_or(f64::NAN);
                 chart_market_diag(format!(
                     "xgeom pane={} market={} now_rel={:.0} right_rel={:.0} follow={} \
@@ -468,15 +460,15 @@ impl ChartDataState {
                      last_candle_rel={:.0} zone_rel={:.0} hide_rel={:.0}",
                     idx,
                     pane.market,
-                    now - epoch,
-                    pane.view.right_time_ms - epoch,
+                    now - epoch_ms,
+                    pane.view.right_time_ms - epoch_ms,
                     pane.view.follow,
                     pane.view.px_per_ms,
                     window_ms,
                     view_time0,
                     chart_area.w,
                     view_time0 as f64 + window_ms as f64,
-                    ((now - epoch) - view_time0 as f64) / window_ms.max(1.0) as f64,
+                    ((now - epoch_ms) - view_time0 as f64) / window_ms.max(1.0) as f64,
                     last_tick_rel,
                     last_candle_rel,
                     trades_zone_rel,

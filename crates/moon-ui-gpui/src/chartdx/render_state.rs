@@ -4,21 +4,17 @@
 
 use super::*;
 
-/// The userdata union and the archived pass's own buffers, reused across order syncs.
+/// One pane's retained layers, including the prefix reused by the auto-figure price pass.
 #[derive(Default)]
 pub(in crate::chartdx) struct UdScratch {
     pub(in crate::chartdx) zones: Vec<moon_chart::layers::ZoneInstance>,
     pub(in crate::chartdx) hlines: Vec<moon_chart::layers::LineInstance>,
     pub(in crate::chartdx) segs: Vec<moon_chart::layers::SegInstance>,
     pub(in crate::chartdx) markers: Vec<moon_chart::layers::MarkerInstance>,
-    pub(in crate::chartdx) arch_zones: Vec<moon_chart::layers::ZoneInstance>,
-    pub(in crate::chartdx) arch_hlines: Vec<moon_chart::layers::LineInstance>,
-    pub(in crate::chartdx) arch_segs: Vec<moon_chart::layers::SegInstance>,
-    pub(in crate::chartdx) arch_markers: Vec<moon_chart::layers::MarkerInstance>,
 }
 
 impl UdScratch {
-    /// Empty the live union; the archived buffers are cleared by the build that fills them.
+    /// Start a full rebuild. Partial redraws keep the prefix before the auto figures.
     pub(in crate::chartdx) fn clear_live(&mut self) {
         self.zones.clear();
         self.hlines.clear();

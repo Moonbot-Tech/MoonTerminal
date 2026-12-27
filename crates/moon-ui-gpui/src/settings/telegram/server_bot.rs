@@ -91,7 +91,7 @@ pub(in crate::settings) struct ServerBotEd {
     pub(super) tape: super::server_tape::TapeEd,
     /// The station bot's menu tree, over `access_draft`.
     pub(super) menu: super::bot_menu::BotMenuEd,
-    /// The station's session-only message editor and typed preview cache.
+    /// The station's message layout tab selection for this session.
     pub(super) message_layout: super::message_layout::MessageLayoutEd,
 }
 
@@ -240,8 +240,7 @@ pub(super) fn service_version(
     latest: Option<ReleaseVersion>,
     terminal: Option<ReleaseVersion>,
 ) -> ServiceVersion {
-    let Some(service) = service.and_then(|v| ReleaseVersion::parse(v.split_whitespace().next()?))
-    else {
+    let Some(service) = service.and_then(crate::backend::station::service_release) else {
         return ServiceVersion::Unknown;
     };
     match (latest.max(terminal), latest) {
@@ -1540,13 +1539,9 @@ impl SettingsView {
             .bot
             .as_ref()
             .and_then(|bot| bot.station.as_ref())
-            .map(|status| status.station_version.clone());
+            .map(|status| status.station_version.as_str());
         let latest = b.updater.read(cx).latest_release();
-        let version = service_version(
-            reported.as_deref(),
-            latest,
-            crate::update::terminal_release(),
-        );
+        let version = service_version(reported, latest, crate::update::terminal_release());
         let service = match reported {
             Some(reported) => Ok(reported
                 .split_whitespace()

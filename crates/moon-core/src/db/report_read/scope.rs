@@ -152,19 +152,25 @@ pub(super) fn append_row_scope(
     append_group_branches(sql, params, &mut parts);
 }
 
-/// One offset group's shifted period window, ready to follow its closed test.
+/// One offset group's shifted period window on either date axis.
 struct ShiftedWindow {
     /// The window's ` AND ...` terms, bound and inline.
     text: String,
-    /// Values bound by `text`, in the order they appear in it.
-    bounds: Vec<Box<dyn rusqlite::types::ToSql>>,
     /// Lower bound after the offset shift; `None` for an unbounded period.
     shifted_from: Option<i64>,
     /// Upper bound after the offset shift; `None` for an unbounded period.
     shifted_to: Option<i64>,
 }
 
-/// Build one offset group's period window on its cores' local close-date axis.
+impl ShiftedWindow {
+    fn bind(&self, params: &mut Vec<Box<dyn rusqlite::types::ToSql>>) {
+        for bound in [self.shifted_from, self.shifted_to].into_iter().flatten() {
+            params.push(Box::new(bound));
+        }
+    }
+}
+
+/// Build one offset group's period window on its cores' local date axis.
 ///
 /// The bounds are true-UTC instants and the column is core-local, so the group's offset is added
 /// to the BOUND. Converting the column instead would be the same arithmetic and would cost the
@@ -173,35 +179,30 @@ struct ShiftedWindow {
 /// Args:
 ///     group: The offset group the window is for.
 ///     f: Complete Report filter.
+///     column: The qualified opening or closing timestamp.
 ///
 /// Returns:
-///     The window text, its bound values and the shifted bounds.
-fn shifted_window(group: &ScopeGroup, f: &ReportFilter) -> ShiftedWindow {
+///     The window text and shifted bounds in binding order.
+fn shifted_window(group: &ScopeGroup, f: &ReportFilter, column: &str) -> ShiftedWindow {
+    use std::fmt::Write as _;
+
+    let shift = |value| crate::db::ReportAxis::shift_bound(value, group.offset_secs);
     let mut window = ShiftedWindow {
         text: String::new(),
-        bounds: Vec::new(),
-        shifted_from: None,
-        shifted_to: None,
+        shifted_from: f.date_from.map(shift),
+        shifted_to: f.date_to.map(shift),
     };
-    if let Some(from) = f.date_from {
-        let shifted = crate::db::ReportAxis::shift_bound(from, group.offset_secs);
-        window.text.push_str(&format!(" AND {CLOSEDATE} >= ?"));
-        window.bounds.push(Box::new(shifted));
-        window.shifted_from = Some(shifted);
+    if window.shifted_from.is_some() {
+        let _ = write!(window.text, " AND {column} >= ?");
     }
-    if let Some(to) = f.date_to {
-        let shifted = crate::db::ReportAxis::shift_bound(to, group.offset_secs);
-        window.text.push_str(&format!(" AND {CLOSEDATE} <= ?"));
-        window.bounds.push(Box::new(shifted));
-        window.shifted_to = Some(shifted);
+    if window.shifted_to.is_some() {
+        let _ = write!(window.text, " AND {column} <= ?");
     }
     if let Some(bound) = group.local_from {
-        window
-            .text
-            .push_str(&format!(" AND {CLOSEDATE} >= {bound}"));
+        let _ = write!(window.text, " AND {column} >= {bound}");
     }
     if let Some(bound) = group.local_to {
-        window.text.push_str(&format!(" AND {CLOSEDATE} < {bound}"));
+        let _ = write!(window.text, " AND {column} < {bound}");
     }
     window
 }
@@ -228,7 +229,7 @@ fn group_predicates(
         let Some(guard) = group_guard(&group.cores, f) else {
             continue;
         };
-        let window = shifted_window(group, f);
+        let window = shifted_window(group, f, CLOSEDATE);
         let current =
             open_rows_for_bound(f.date_to, now, group.offset_secs) == RowScope::ClosedAndOpen;
         if f.rows == RowScope::OpenIfCurrent {
@@ -484,27 +485,9 @@ pub(super) fn append_open_basis_scope(
             continue;
         };
         // Same core-local axis as `closedate`, so the offset moves onto the bound the same way.
-        let mut window = String::new();
-        if let Some(from) = f.date_from {
-            window.push_str(" AND r.\"buydate\" >= ?");
-            params.push(Box::new(crate::db::ReportAxis::shift_bound(
-                from,
-                group.offset_secs,
-            )));
-        }
-        if let Some(to) = f.date_to {
-            window.push_str(" AND r.\"buydate\" <= ?");
-            params.push(Box::new(crate::db::ReportAxis::shift_bound(
-                to,
-                group.offset_secs,
-            )));
-        }
-        if let Some(bound) = group.local_from {
-            window.push_str(&format!(" AND r.\"buydate\" >= {bound}"));
-        }
-        if let Some(bound) = group.local_to {
-            window.push_str(&format!(" AND r.\"buydate\" < {bound}"));
-        }
+        let window = shifted_window(&group, f, "r.\"buydate\"");
+        window.bind(params);
+        let window = window.text;
         let state = match resolved {
             RowScope::Closed => Some(closed_row_predicate(cols).unwrap_or_else(|| "1=0".into())),
             // Hoisted above the branches.
@@ -555,7 +538,7 @@ impl GroupPredicate {
     ///     window: This group's shifted period window.
     fn close_over(&mut self, closed: &str, window: ShiftedWindow) {
         self.closed = Some(format!("{closed}{}", window.text));
-        self.bounds = window.bounds;
+        window.bind(&mut self.bounds);
         self.shifted_from = window.shifted_from;
         self.shifted_to = window.shifted_to;
     }

@@ -101,17 +101,6 @@ pub fn station_status_reply(
     navigation: ReplyMarkup,
     from_settings: bool,
 ) -> Response {
-    let facts = StatusFacts::of(status);
-    let release_line = match release {
-        ReleaseCheck::Newer(version) => {
-            Some(t!("telegram.station.update_available", version = version).to_string())
-        }
-        ReleaseCheck::Current => None,
-        ReleaseCheck::Unversioned => Some(t!("telegram.station.release_unversioned").to_string()),
-        ReleaseCheck::Failed(error) => {
-            Some(t!("telegram.station.release_unreadable", error = error.text()).to_string())
-        }
-    };
     let update = match release {
         ReleaseCheck::Newer(version) => vec![vec![InlineKeyboardButton::callback(
             t!("telegram.station.update_button", version = version).to_string(),
@@ -140,7 +129,19 @@ pub fn station_status_reply(
     let html = chat::html(status, release);
     if !crate::report::rich_message_fits(&html) {
         // Not expected with a bounded file list; plain text still answers the press.
-        let mut text = facts.plain();
+        let release_line = match release {
+            ReleaseCheck::Newer(version) => {
+                Some(t!("telegram.station.update_available", version = version).to_string())
+            }
+            ReleaseCheck::Current => None,
+            ReleaseCheck::Unversioned => {
+                Some(t!("telegram.station.release_unversioned").to_string())
+            }
+            ReleaseCheck::Failed(error) => {
+                Some(t!("telegram.station.release_unreadable", error = error.text()).to_string())
+            }
+        };
+        let mut text = station_status_text(status);
         if let Some(line) = release_line {
             text.push_str("\n\n");
             text.push_str(&line);
@@ -310,6 +311,7 @@ fn update_verdict(raw: &str) -> String {
                 .unwrap_or(verdict),
         ),
     };
+    let mut detail = false;
     let text = match verdict {
         "health=ok" if rollback => t!("station.update.rolled_back"),
         "health=ok" => t!("station.update.healthy"),
@@ -322,28 +324,23 @@ fn update_verdict(raw: &str) -> String {
         "update=refused" => t!("station.update.refused"),
         "update=none release=current" => t!("station.update.current"),
         "update=none release=unversioned" => t!("telegram.station.release_unversioned"),
-        _ if verdict.starts_with("update=failed:") => t!("station.update.failed"),
-        _ => t!("station.update.unknown"),
+        _ => {
+            detail = true;
+            if verdict.starts_with("update=failed:") {
+                t!("station.update.failed")
+            } else {
+                t!("station.update.unknown")
+            }
+        }
     };
     let text = match time {
         Some(time) => format!("{time} {text}"),
         None => text.to_string(),
     };
-    if matches!(
-        verdict,
-        "health=ok"
-            | "error: the new binary did not stay up; the previous one is back"
-            | "health=not-started"
-            | "health=failed"
-            | "update=running"
-            | "rollback=running"
-            | "update=refused"
-            | "update=none release=current"
-            | "update=none release=unversioned"
-    ) {
-        text
-    } else {
+    if detail {
         format!("{text}\n{}", t!("station.detail", detail = verdict))
+    } else {
+        text
     }
 }
 
@@ -456,18 +453,22 @@ fn linux_section(linux: &LinuxUpdate) -> Section {
     }
 }
 
-/// The station's trade window in the same units as Settings.
-fn tape_section(tape: TapeWindow) -> Section {
-    let margin = match tape.margin_s.is_multiple_of(60) {
+fn tape_margin(tape: TapeWindow) -> String {
+    match tape.margin_s.is_multiple_of(60) {
         true => t!("storage.trades_min", min = tape.margin_s / 60),
         false => t!("storage.trades_sec", s = tape.margin_s),
-    };
+    }
+    .to_string()
+}
+
+/// The station's trade window in the same units as Settings.
+fn tape_section(tape: TapeWindow) -> Section {
     Section {
         title: t!("telegram.station.section_tape").to_string(),
         rows: vec![
             (
                 t!("telegram.station.tape_margin").to_string(),
-                margin.to_string(),
+                tape_margin(tape),
             ),
             (
                 t!("telegram.station.tape_long").to_string(),

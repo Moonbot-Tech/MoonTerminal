@@ -82,7 +82,7 @@ fn servers_order_puts_warned_first_then_natural_name() {
     let warned_10 = server("Server 10", 11, true);
     let groups = vec![calm_10.clone(), warned_10.clone(), calm_2.clone()];
 
-    let names: Vec<&str> = card_order(&groups)
+    let names: Vec<&str> = card_order(&groups, "", false)
         .iter()
         .map(|group| group.display_name.as_str())
         .collect();
@@ -91,7 +91,7 @@ fn servers_order_puts_warned_first_then_natural_name() {
         ["Server 10", "Server 2", "Server 10"],
         "a warned machine precedes a calm one, and calm names stay natural (2 before 10)"
     );
-    assert!(card_order(&groups)[0].cpu_warn);
+    assert!(card_order(&groups, "", false)[0].cpu_warn);
 }
 
 #[test]
@@ -102,11 +102,11 @@ fn card_core_order_follows_the_cards() {
     let groups = vec![calm_10, calm_2, warned];
 
     assert_eq!(
-        card_core_order(&groups),
+        card_core_order(card_order(&groups, "", false)),
         vec![Some(7), Some(2), Some(10)],
         "chips follow the cards: warned core, then natural name"
     );
-    let names: Vec<&str> = card_order(&groups)
+    let names: Vec<&str> = card_order(&groups, "", false)
         .iter()
         .map(|group| group.display_name.as_str())
         .collect();
@@ -151,7 +151,7 @@ impl Render for GridProbe {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let weak = WeakEntity::<CoreStatusView>::new_invalid();
         v_flex().size_full().child(ordered_server_grid(
-            card_order(&self.groups),
+            card_order(&self.groups, "", false),
             false,
             None,
             None,

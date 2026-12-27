@@ -69,12 +69,11 @@ fn seg_row(
                 .selected(selected)
                 .fit_width(cx, min_width, 560.0);
             let width = item.resolved_width();
-            let selector = format!("{id}-cell-{ix}");
             let on_pick = on_pick.clone();
             div()
                 .flex_none()
                 .w(px(width))
-                .debug_selector(move || selector.clone())
+                .debug_selector(|| format!("{id}-cell-{ix}"))
                 .child(
                     MoonSegmentedControl::new(SharedString::from(format!("{id}-{ix}")))
                         .accent(MoonAccent::Blue)

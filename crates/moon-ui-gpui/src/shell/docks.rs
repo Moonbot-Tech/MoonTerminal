@@ -315,18 +315,11 @@ impl Shell {
         if self.applied_workspace_mode == moon_core::config::WorkspaceMode::AutoTrading {
             return;
         }
-        let group = self.group.clone();
         let repins: Vec<String> = self.backend.update(cx, |b, _| {
-            let mut mine = Vec::new();
-            b.repin_request.retain(|(g, p)| {
-                if *g == group {
-                    mine.push(p.clone());
-                    false
-                } else {
-                    true
-                }
-            });
-            mine
+            b.repin_request
+                .extract_if(.., |(g, _)| *g == self.group)
+                .map(|(_, panel)| panel)
+                .collect()
         });
         if repins.is_empty() {
             return;
@@ -432,30 +425,13 @@ impl Shell {
                     &panel_name,
                     backend.read(app).manual_fits.get(&group),
                 ) {
-                    Some(DockSlot::Split {
-                        siblings,
-                        slot_panels,
-                        index,
-                        placement,
-                        size,
-                        sibling_size,
-                    }) => {
+                    Some(DockSlot::Split(slot)) => {
                         dock_log(&format!(
-                            "[dock] detach {key}: split index={index} placement={placement} \
-                             siblings={siblings:?} slot_panels={slot_panels:?}"
+                            "[dock] detach {key}: split index={} placement={} siblings={:?} slot_panels={:?}",
+                            slot.index, slot.placement, slot.siblings, slot.slot_panels
                         ));
                         backend.update(app, |b, _| {
-                            b.layout.dock_split_slot.insert(
-                                key.clone(),
-                                DockSplitSlot {
-                                    siblings,
-                                    slot_panels,
-                                    index,
-                                    placement,
-                                    size,
-                                    sibling_size,
-                                },
-                            );
+                            b.layout.dock_split_slot.insert(key.clone(), slot);
                             b.layout.dock_tab_index.remove(&key);
                             b.layout_dirty = true;
                         });
@@ -1038,14 +1014,7 @@ enum DockSlot {
     /// `siblings` are anchors for finding the split, `slot_panels` identifies the complete adjacent
     /// slot to wrap after collapse, `index` is the original split position, `placement` is its side,
     /// and `size`/`sibling_size` preserve pixel proportions; zero means flex sizing.
-    Split {
-        siblings: Vec<String>,
-        slot_panels: Vec<String>,
-        index: usize,
-        placement: u8,
-        size: f32,
-        sibling_size: f32,
-    },
+    Split(DockSplitSlot),
 }
 
 /// Find `panel_name` placement by traversing a dock dump.
@@ -1122,14 +1091,14 @@ fn captured_slot(
                         // Preserve pixel slot sizes and use zero to represent flex sizing.
                         let size = sizes.get(i).copied().unwrap_or(0.0);
                         let sibling_size = sizes.get(sib_ix).copied().unwrap_or(0.0);
-                        return Some(DockSlot::Split {
+                        return Some(DockSlot::Split(DockSplitSlot {
                             siblings,
                             slot_panels,
                             index: i,
                             placement,
                             size,
                             sibling_size,
-                        });
+                        }));
                     }
                 }
             }

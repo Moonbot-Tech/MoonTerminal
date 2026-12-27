@@ -1,11 +1,11 @@
 // List command outcomes. Translate host facts and follow subsequent reads, never send a command.
-// Exports compactCore, commandTarget, commandResult and orderNotice for the tabs that own the actions.
+// Exports compactCore, commandTarget and commandResult for the tabs that own the actions.
 
 import { commandUnresolved } from "../core/api.js";
 import { clockAt, sideLabel } from "../core/format.js";
 import { tr, trf } from "../core/i18n.js";
 import { current } from "../core/nav.js";
-import { payloads } from "../core/store.js";
+import { coreById, payloads } from "../core/store.js";
 import { showCmdLine, showOrderCheck } from "../ui/cmd-line.js";
 import { sheetToken } from "../ui/sheet.js";
 
@@ -31,7 +31,7 @@ export function commandTarget(path, body, order) {
             shortTarget: [label, compactCore(coreName)].filter(Boolean).join(" · ")
         };
     }
-    var core = payloads.cores?.cores?.find(c => c.id === body.core);
+    var core = coreById(body.core);
     var strategyCore = payloads.strategies?.cores?.find(c => c.core === body.core);
     var target = core?.name || strategyCore?.core_name || "";
     var action = tr("mini_cancel_all");
@@ -51,18 +51,6 @@ export function commandTarget(path, body, order) {
         };
     }
     return { action, target: body.cores ? tr("mini_all_cores") : target };
-}
-
-/** Tabs report an existing decision here. These notices never perform a check or a write. */
-export function orderNotice(reason, context, age) {
-    var notice = {
-        partial: ["mini_cancel_partial", "neg"],
-        gone: ["mini_order_gone", "neg"],
-        denied: ["mini_no_rights", "neg"],
-        changed: ["mini_panic_changed", "warn"],
-        old: ["mini_orders_old", "warn"]
-    }[reason];
-    showCmdLine(trf(notice[0], { age }), notice[1], context);
 }
 
 /** Wait for the specified cores, including across tab changes. */

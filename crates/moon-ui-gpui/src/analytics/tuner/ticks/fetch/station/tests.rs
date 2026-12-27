@@ -858,7 +858,7 @@ fn an_unservable_row_is_not_offered_or_counted_again() {
     let source =
         moon_core::market::MarketDataSource::new(moon_core::market::MarketStore::shared(0.0));
     source.set_provider_map(&[(1, 1)].into());
-    source.set_provider_exchanges(&[(1, moon_core::feed::ExchangeId::new(0))].into());
+    source.set_provider_exchanges([(1, moon_core::feed::ExchangeId::new(0))].into());
     let queued = super::super::job::QueuedRow::new(
         row.deal.clone(),
         address,
@@ -989,7 +989,7 @@ fn queued_unservable(report_uid: i64) -> super::super::job::QueuedRow {
     let source =
         moon_core::market::MarketDataSource::new(moon_core::market::MarketStore::shared(0.0));
     source.set_provider_map(&[(1, 1)].into());
-    source.set_provider_exchanges(&[(1, moon_core::feed::ExchangeId::new(0))].into());
+    source.set_provider_exchanges([(1, moon_core::feed::ExchangeId::new(0))].into());
     super::super::job::QueuedRow::new(
         row.deal,
         address,

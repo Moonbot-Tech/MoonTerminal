@@ -64,7 +64,7 @@ pub enum Source {
 }
 
 /// One bounded recovery request, ordered by the first missing REST stretch's expiry.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct CatchupJob {
     pub trade: CatchupTrade,
     pub missing: Coverage,
@@ -72,19 +72,6 @@ pub struct CatchupJob {
     pub source: Source,
     /// Captured boundary distinguishes a missing tuner tail from an ordinary focus gap.
     pub tail_start_ms: i64,
-}
-
-impl std::fmt::Debug for CatchupJob {
-    /// Include the trade and requested spans without exposing its worker handles.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CatchupJob")
-            .field("trade", &self.trade)
-            .field("missing", &self.missing)
-            .field("expires_at_ms", &self.expires_at_ms)
-            .field("source", &self.source)
-            .field("tail_start_ms", &self.tail_start_ms)
-            .finish()
-    }
 }
 
 /// One immutable window shape shared by live catch-up planning and retention.
@@ -118,15 +105,7 @@ pub enum Latch {
 /// Shape exactly the same focus as live recording, using the settings of this planning pass.
 pub fn needed(trade: &CatchupTrade, shape: &Shape) -> Coverage {
     let margin = shape.margin_ms.max(0);
-    let window = ReplayWindow {
-        from_ms: trade.open_ms.saturating_sub(margin),
-        to_ms: trade.close_ms.saturating_add(margin),
-        open_ms: trade.open_ms,
-        close_ms: trade.close_ms,
-        margin_ms: margin,
-        long_position_ms: shape.long_ms,
-        over_budget: false,
-    };
+    let window = ReplayWindow::symmetric(trade.open_ms, trade.close_ms, margin, shape.long_ms);
     focus_with_tail(&window, shape.tail_ms)
 }
 

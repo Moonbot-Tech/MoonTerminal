@@ -2,7 +2,7 @@
 //
 // showCmdLine(text, tone, context) returns a dismiss function. Use pos/warn/neg or pending.
 // For sheet actions use commandTarget(path, body, order) from tabs/outcomes before confirmation.
-// Pass its context to commandResult or orderNotice(partial/gone/denied/changed/old, context, age).
+// Pass its context to commandResult.
 // For custom lines pass {detail, action, target, token, identity, kind}, and optionally
 // {until(pane, data)} to keep a line until a matching fresh read. A true result removes it.
 // syncReadFeedback(pane) applies optional {refreshing: {pane, text}} only during that read.

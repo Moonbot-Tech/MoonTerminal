@@ -75,7 +75,7 @@ impl Render for ControlsProbe {
             MoonPalette::active(cx),
             window,
             cx,
-            [div().debug_selector(|| "preview-probe".into()).h(px(32.))],
+            |body, _| body.child(div().debug_selector(|| "preview-probe".into()).h(px(32.))),
         )
     }
 }

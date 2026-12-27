@@ -1180,10 +1180,7 @@ fn market_cell(
     let view_menu = view.clone();
     let name = div()
         .id(id)
-        .debug_selector({
-            let label = label.clone();
-            move || format!("screener-name:{label}")
-        })
+        .debug_selector(|| format!("screener-name:{label}"))
         .min_w_0()
         .h_full()
         .flex()

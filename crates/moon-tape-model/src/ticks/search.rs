@@ -518,10 +518,7 @@ fn search<D: SampleItem>(
         pricer.same_entry(&spot(0), &spot(1))
     };
     let run = |restart: usize| -> Option<Run> {
-        if handle.is_cancelled() {
-            handle.note_abandoned();
-            return None;
-        }
+        handle.continue_restart()?;
         // Restart 0 starts from the base itself, in grid order, the fields pinned on
         // their grids aside. The others start from
         // the base moved a few steps on a few fields, and walk the fields in an order of

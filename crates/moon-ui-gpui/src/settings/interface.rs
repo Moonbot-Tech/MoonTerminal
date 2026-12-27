@@ -149,13 +149,7 @@ fn book_wall_field(
             level.is_none()
         });
         if refresh {
-            let state = book_level_field(&this.backend, window, cx, bid);
-            if bid {
-                this.iface.book_level_bid = state;
-            } else {
-                this.iface.book_level_ask = state;
-            }
-            cx.notify();
+            this.refresh_book_level(bid, window, cx);
         }
     })
     .detach();
@@ -341,6 +335,16 @@ pub(super) fn build(
 }
 
 impl SettingsView {
+    fn refresh_book_level(&mut self, bid: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let state = book_level_field(&self.backend, window, cx, bid);
+        if bid {
+            self.iface.book_level_bid = state;
+        } else {
+            self.iface.book_level_ask = state;
+        }
+        cx.notify();
+    }
+
     /// Render a level-colour picker with a per-side reset because MoonUI has no clear event.
     /// The reset is offered only for a picked colour; resetting rebuilds the retained picker from
     /// the wall.
@@ -404,13 +408,7 @@ impl SettingsView {
                                 bcx.notify();
                             }
                         });
-                        let state = book_level_field(&this.backend, window, cx, bid);
-                        if bid {
-                            this.iface.book_level_bid = state;
-                        } else {
-                            this.iface.book_level_ask = state;
-                        }
-                        cx.notify();
+                        this.refresh_book_level(bid, window, cx);
                     }))
                     .render(),
             )
@@ -426,8 +424,7 @@ impl SettingsView {
     /// Switch the interface theme from a theme card.
     ///
     /// The per-mode editors hold a SNAPSHOT of the colour set that was live when their widgets
-    /// were built, so a mode change rebuilds them, exactly as the theme-mode select does; the
-    /// select is moved along so the two never disagree.
+    /// were built, so a mode change rebuilds them.
     fn pick_theme_mode(&mut self, mode: UiThemeMode, window: &mut Window, cx: &mut Context<Self>) {
         let changed = self.backend.update(cx, |b, bcx| {
             let Some(p) = b.preview.as_mut() else {
@@ -441,8 +438,6 @@ impl SettingsView {
             true
         });
         if changed {
-            self.theme_mode
-                .update(cx, |s, _| s.set_selected_value(&mode));
             self.iface = build(&self.backend, window, cx);
             self.lines = super::lines::build(&self.backend, window, cx);
             self.badges = super::badges::build(&self.backend, window, cx);

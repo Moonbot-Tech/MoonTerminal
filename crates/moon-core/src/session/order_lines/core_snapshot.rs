@@ -198,7 +198,6 @@ fn closed_order(
         closed_rev: Some(1),
         final_state: None,
         last_seen_ms: close_ms.max(create_ms),
-        seen_generation: 0,
         correction_gen: 0,
         seq: uid,
         lines: Default::default(),

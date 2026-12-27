@@ -660,13 +660,8 @@ impl RecorderCatchup {
                 row.0 += 1;
             }
         }
-        let mut wal = path.as_os_str().to_os_string();
-        wal.push("-wal");
-        let bytes = [path, std::path::Path::new(&wal)]
-            .iter()
-            .filter_map(|p| std::fs::metadata(p).ok())
-            .map(|m| m.len())
-            .sum();
+        let (main, wal) = crate::disk::db_sizes(path);
+        let bytes = main + wal;
         let mut status = self
             .host
             .control

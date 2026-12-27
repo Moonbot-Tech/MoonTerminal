@@ -112,12 +112,9 @@ impl AutoFigureRow {
     pub fn sanitize(&mut self) {
         // Trim, cut, trim again: a cut can land on a space, and a repair that leaves work for its
         // own next run never equals itself.
-        let repaired = {
-            let cut: String = self.name.trim().chars().take(AF_ROW_NAME_MAX).collect();
-            cut.trim_end().to_string()
-        };
+        let repaired = crate::util::fmt::bounded_name(&self.name, AF_ROW_NAME_MAX);
         if self.name != repaired {
-            self.name = repaired;
+            self.name = repaired.to_string();
         }
         // An unknown detector is written back exactly as read: repairing what this build cannot
         // interpret would corrupt it for the build that can.

@@ -111,7 +111,7 @@ impl Admission {
 
     /// Capture the current sample policy for a fit or fetch pass.
     pub fn current() -> Self {
-        Self::at(effective_s(), moon_core::util::time::now_unix_ms_i64())
+        Self::at(current_s(), moon_core::util::time::now_unix_ms_i64())
     }
 
     /// Whether held coverage reaches this pass's captured floor.

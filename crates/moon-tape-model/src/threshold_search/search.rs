@@ -964,10 +964,7 @@ impl Search {
                 .map_init(
                     || Workspace::new(nf, n, ne),
                     |w, restart| {
-                        if handle.is_cancelled() {
-                            handle.note_abandoned();
-                            return None;
-                        }
+                        handle.continue_restart()?;
                         let mut rng = Rng(restart_seed(group.seed, restart));
                         let Some(outcome) = self.one_restart(&allow, restart, &mut rng, w, handle)
                         else {

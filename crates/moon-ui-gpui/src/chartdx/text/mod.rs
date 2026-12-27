@@ -731,16 +731,7 @@ fn nearest_orderbook_notional(
     let mut best = None;
 
     if !bids.is_empty() {
-        let mut lo = 0;
-        let mut hi = bids.len();
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if bids[mid].price > price {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
+        let lo = bids.partition_point(|level| level.price > price);
         consider(&mut best, bids.get(lo), price, tol);
         if lo > 0 {
             consider(&mut best, bids.get(lo - 1), price, tol);

@@ -10,19 +10,18 @@
 mod core_data;
 mod trades_cleanup;
 
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use moon_ui::{
-    MoonButton, MoonButtonSize, MoonButtonVariant, MoonDropdown, MoonInputEvent, MoonNumberInput,
-    MoonPalette, h_flex, rgba_from, v_flex,
+    MoonBarSegment, MoonButton, MoonButtonSize, MoonButtonVariant, MoonDropdown, MoonInputEvent,
+    MoonNumberInput, MoonPalette, MoonStackedBar, h_flex, rgba_from, v_flex,
 };
 use rust_i18n::t;
 
-use super::common::{LabelCol, UsageShare, hint_row_in, num_input, usage_bar};
+use super::common::{LabelCol, hint_row_in, num_input};
 use super::{SettingsView, StatusMsg, Tab, open_folder};
 use crate::design;
 use crate::panels::{RadioMark, radio_items};
@@ -462,29 +461,25 @@ impl SettingsView {
         let view = StorageView {
             loading: self.storage.info.is_none(),
             info: self.storage.info.clone().unwrap_or_default(),
-            cfg: self.storage.cfg.clone(),
+            margin_s: self.storage.cfg.trade_replay.margin_s,
             long_min: self.storage_ui.long_min.clone(),
             station: crate::backend::station::known_cached(),
             fill,
             core,
         };
-        let open = self.more_open.clone();
         let ctx = StorageCtx {
             weak: cx.entity().downgrade(),
-            open: &open,
         };
         storage_body_el(view, &ctx, width, cx)
     }
 }
 
-/// What a storage builder needs of the view: where its controls send their edits, and which
-/// rows have their long help open.
-pub(super) struct StorageCtx<'a> {
+/// Where controls in the storage view send their edits.
+pub(super) struct StorageCtx {
     pub(super) weak: WeakEntity<SettingsView>,
-    pub(super) open: &'a HashSet<&'static str>,
 }
 
-impl StorageCtx<'_> {
+impl StorageCtx {
     /// A click handler that runs `f` on the view; a dropped view ignores it.
     fn click(
         &self,
@@ -502,7 +497,7 @@ pub(super) struct StorageView {
     pub(super) info: StorageInfo,
     /// No snapshot yet: the database rows are dimmed under the counting line.
     pub(super) loading: bool,
-    pub(super) cfg: storage_cfg::StorageCfg,
+    pub(super) margin_s: u32,
     pub(super) long_min: Entity<moon_ui::MoonInputState>,
     /// A station is set up: the tape window is shared with it.
     pub(super) station: bool,
@@ -528,7 +523,7 @@ pub(super) fn storage_body_el(
     let StorageView {
         info,
         loading,
-        cfg,
+        margin_s,
         long_min,
         station,
         fill,
@@ -538,7 +533,7 @@ pub(super) fn storage_body_el(
         .w_full()
         .gap(design::ui_px(cx, CARD_GAP))
         .child(total_card(&info, loading, width, cx))
-        .child(tape_card(s, &cfg, &long_min, station, fill, cx))
+        .child(tape_card(s, margin_s, &long_min, station, fill, cx))
         .child(card("storage-core-card", cx).child(core))
         .into_any_element()
 }
@@ -644,21 +639,20 @@ fn total_card(info: &StorageInfo, loading: bool, width: f32, cx: &App) -> AnyEle
         )
         .child(div().flex_1())
         .child(open);
-    let shares: Vec<UsageShare> = parts
-        .iter()
-        .map(|part| UsageShare {
-            value: part.bytes as f64,
-            color: part.color,
-            label: format!("{} {}", part.label, moon_tg::size_text(part.bytes)),
-        })
-        .collect();
+    let bar = MoonStackedBar::new("storage-usage-bar")
+        .segments(parts.iter().map(|part| {
+            MoonBarSegment::new(part.bytes as f64)
+                .color(part.color)
+                .label(format!("{} {}", part.label, moon_tg::size_text(part.bytes)))
+        }))
+        .total(total as f64);
     let mut legend = h_flex()
         .w_full()
         .flex_wrap()
         .gap_x(design::ui_px(cx, 16.0))
         .gap_y(design::ui_px(cx, 6.0))
         .text_size(design::t_caption(cx));
-    for part in &parts {
+    for part in parts {
         legend = legend.child(
             h_flex()
                 .gap(design::ui_px(cx, 5.0))
@@ -671,7 +665,7 @@ fn total_card(info: &StorageInfo, loading: bool, width: f32, cx: &App) -> AnyEle
                         .rounded(px(2.0))
                         .bg(rgb(part.color)),
                 )
-                .child(part.label.clone())
+                .child(part.label)
                 .child(
                     div()
                         .font_family(design::mono())
@@ -682,7 +676,7 @@ fn total_card(info: &StorageInfo, loading: bool, width: f32, cx: &App) -> AnyEle
     let rows = db_rows(info, width, cx);
     let mut out = card("storage-total", cx)
         .child(head)
-        .child(usage_bar("storage-usage-bar", shares, total as f64))
+        .child(bar)
         .child(legend)
         .child(
             div()
@@ -860,11 +854,7 @@ fn db_row(
     cx: &App,
 ) -> AnyElement {
     let p = MoonPalette::active(cx);
-    let id = format!("storage-db-{key}");
-    let sel = |part: &str| {
-        let s = format!("{id}{part}");
-        move || s.clone()
-    };
+    let sel = |part: &'static str| move || format!("storage-db-{key}{part}");
     let size = size
         .map(|(main, wal)| moon_tg::size_text(main.saturating_add(wal)))
         .unwrap_or_else(|| t!("storage.no_file").to_string());
@@ -938,7 +928,7 @@ fn db_row(
 /// each, the fill line while the autoload runs, and what runs on its own.
 fn tape_card(
     s: &StorageCtx,
-    cfg: &storage_cfg::StorageCfg,
+    margin_s: u32,
     long_min_state: &Entity<moon_ui::MoonInputState>,
     station: bool,
     fill: Option<(usize, Option<u64>)>,
@@ -988,7 +978,7 @@ fn tape_card(
         "storage-trades-margin",
         t!("storage.trades_margin").to_string(),
         t!("storage.trades_margin_hint").to_string(),
-        margin_picker(s, cfg.trade_replay.margin_s, cx).into_any_element(),
+        margin_picker(s, margin_s, cx).into_any_element(),
     );
     let long = row(
         "storage-trades-long",

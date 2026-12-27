@@ -390,7 +390,7 @@ impl SessionManager {
         let active: Vec<_> = config
             .servers
             .iter()
-            .filter(|s| s.active && config.group(&s.group).active)
+            .filter(|s| s.active && config.group_active(&s.group))
             .collect();
         for (index, s) in active.iter().enumerate() {
             feed::arm_startup_delay(index, active.len());
@@ -521,7 +521,7 @@ impl SessionManager {
         let desired: Vec<ServerConfig> = config
             .servers
             .iter()
-            .filter(|s| s.active && config.group(&s.group).active)
+            .filter(|s| s.active && config.group_active(&s.group))
             .map(|s| key_dial::dialed(s, &self.dial_confirmed))
             .collect();
         let desired_ids: HashSet<CoreId> = desired.iter().map(|s| s.id).collect();
@@ -1025,8 +1025,7 @@ impl SessionManager {
                 )
             }),
         };
-        let catalog_ready = self.market_source.tradable_coins(core).is_some();
-        if !catalog_ready {
+        if self.market_source.provider_catalog(core).is_none() {
             return false;
         }
         let Some(quote) = self.market_source.traded_quote(core) else {
@@ -1122,13 +1121,13 @@ impl SessionManager {
                         },
                     );
                     let Some(market) = resolved else {
-                        if source.tradable_coins(core).is_none() {
+                        if source.provider_catalog(core).is_none() {
                             unresolved += 1;
                         }
                         if latch_unknown(
                             &mut unknown.lock().unwrap_or_else(|error| error.into_inner()),
                             &row.coin,
-                            source.tradable_coins(core).is_some(),
+                            source.provider_catalog(core).is_some(),
                             source.replay_address(core).is_ok(),
                         ) {
                             crate::market::tape_recorder::catchup::note_no_route();
@@ -1638,9 +1637,6 @@ impl SessionManager {
             } else {
                 out.free += 1;
             }
-            out.moon_credits += i64::from(license.moon_credits);
-            out.moon_credits_hold += i64::from(license.moon_credits_hold);
-            out.moon_credits_auction += i64::from(license.moon_credits_auction);
         }
         out
     }
@@ -1669,7 +1665,7 @@ impl SessionManager {
         else {
             return false;
         };
-        if !(server.active && config.group(&server.group).active) {
+        if !(server.active && config.group_active(&server.group)) {
             return false;
         }
         // Refresh ranks because reconnect may insert a missing session without reconciliation.

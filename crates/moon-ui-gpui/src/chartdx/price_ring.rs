@@ -39,8 +39,6 @@ pub(crate) struct PriceRing {
     pub(crate) decim: Vec<PriceLinePoint>,
     /// Key `decim` was computed for; `None` = stale.
     pub(crate) decim_key: Option<DecimKey>,
-    /// Points of `decim` uploaded to the decimation buffer.
-    pub(crate) decim_len: u32,
 }
 
 impl PriceRing {
@@ -54,7 +52,6 @@ impl PriceRing {
             pending: RingPending::None,
             decim: Vec::new(),
             decim_key: None,
-            decim_len: 0,
         }
     }
 

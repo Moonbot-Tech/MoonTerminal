@@ -543,7 +543,6 @@ fn report_four_columns_page_within_rich_message_caps_and_auto_uses_layout() {
         zone: TimeZone::UTC,
         basis: ReportBasis::Close,
         layout,
-        view: moon_core::config::telegram_menu::ReportView::Cores,
         order: moon_core::session::core_order::CoreOrder::new(
             &moon_core::config::AppConfig::headless(Vec::new()),
         ),
@@ -566,6 +565,7 @@ fn report_four_columns_page_within_rich_message_caps_and_auto_uses_layout() {
             zone: "UTC".into(),
         },
         &inputs,
+        moon_core::config::telegram_menu::ReportView::Cores,
         &super::TelegramReportAccess::Owner,
     )
     .unwrap()
@@ -2230,7 +2230,6 @@ fn an_auto_report_reads_the_frozen_slot_with_its_caption() {
         zone: TimeZone::UTC,
         basis: ReportBasis::Close,
         layout: moon_core::config::ReportLayout::default(),
-        view: moon_core::config::telegram_menu::ReportView::Cores,
         order: moon_core::session::core_order::CoreOrder::new(&AppConfig::headless(Vec::new())),
         names: Default::default(),
         venues: Default::default(),
@@ -2246,6 +2245,7 @@ fn an_auto_report_reads_the_frozen_slot_with_its_caption() {
         &window,
         caption("Hourly report"),
         &inputs,
+        moon_core::config::telegram_menu::ReportView::Cores,
         &super::TelegramReportAccess::Owner,
     )
     .unwrap()
@@ -2277,6 +2277,7 @@ fn an_auto_report_reads_the_frozen_slot_with_its_caption() {
         &window,
         caption(""),
         &inputs,
+        moon_core::config::telegram_menu::ReportView::Cores,
         &super::TelegramReportAccess::Viewer(Vec::new()),
     )
     .unwrap();

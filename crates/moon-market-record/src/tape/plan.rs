@@ -79,15 +79,8 @@ impl Trade {
                     .saturating_add(self.long_position_ms.max(margin)),
             )),
             Some(close_ms) => {
-                let window = ReplayWindow {
-                    from_ms: self.open_ms.saturating_sub(margin),
-                    to_ms: close_ms.saturating_add(margin),
-                    open_ms: self.open_ms,
-                    close_ms,
-                    margin_ms: margin,
-                    long_position_ms: self.long_position_ms,
-                    over_budget: false,
-                };
+                let window =
+                    ReplayWindow::symmetric(self.open_ms, close_ms, margin, self.long_position_ms);
                 moon_tape_model::ticks::tail::focus_with_tail(&window, self.tail_ms)
             }
         }
@@ -315,12 +308,12 @@ impl KeyTask {
 
     /// Protect watched history and live plain or unclassified trades before the listing catches up.
     pub fn real_needed(&self) -> Coverage {
-        let mut needed = Coverage::from_spans(
-            self.trades
-                .iter()
-                .filter(|t| t.emulator != Some(true))
-                .flat_map(|t| t.needed().spans().to_vec()),
-        );
+        let mut needed = Coverage::none();
+        for trade in self.trades.iter().filter(|t| t.emulator != Some(true)) {
+            for &span in trade.needed().spans() {
+                needed.add(span);
+            }
+        }
         if let Some(watch) = self.watch {
             needed.add((watch.from_ms, watch.until_ms));
         }

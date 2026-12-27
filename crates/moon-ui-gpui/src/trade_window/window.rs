@@ -265,12 +265,8 @@ fn new_view(
     // The entry instant on the terminal's clock, for the strategy-version lookup: `fetch` resolves
     // the same pair again for the REST window, but that one is re-resolved on every Retry and the
     // version placement has no reason to follow it.
-    let (buy_utc_ms, _) = super::utc_stamps_ms(
-        &record,
-        &owner
-            .read(vcx)
-            .report_axis(&crate::chartdx::axes::display_zone()),
-    );
+    let (buy_utc_ms, close_utc_ms) =
+        super::utc_stamps_ms(&record, &super::display_axis(owner.read(vcx)));
     // The chart's time origin sits at the ENTRY, not at the moment the window opens. GPU geometry
     // is f32 milliseconds from this origin, whose step grows with the distance: a deal a week old
     // measured from now lands on a 64 ms grid, which the millisecond time axis (#1345) would print
@@ -303,13 +299,6 @@ fn new_view(
         // `publish`, so a window opened with toolbar Live on sat on `now` for the whole load
         // and the closed trade was off the left edge. The 1-minute pin above is the bar width
         // this first frame uses; a later tick upgrade keeps it (`first_publish` is false).
-        let (buy_utc_ms, close_utc_ms) = super::utc_stamps_ms(
-            &record,
-            &owner
-                .read(pcx)
-                .report_axis(&crate::chartdx::axes::display_zone()),
-        );
-        // The trade itself, by the one opening rule `publish` and "Show trade" apply too.
         let frame = match &ticker {
             Some(_) => Some(((buy_utc_ms, close_utc_ms), 0.0)),
             None => super::frame::opening_frame(buy_utc_ms, close_utc_ms, None),
@@ -521,15 +510,11 @@ fn new_view(
         this.backend.update(app, |b, bcx| {
             // Unregister exactly this window: another may have taken the same trade key after
             // this one was retired by the cap.
-            let mine = b
-                .trade_windows
-                .iter()
-                .any(|(_, h)| h.window_id() == window_id);
-            if !mine {
-                return;
-            }
+            let before = b.trade_windows.len();
             b.trade_windows.retain(|(_, h)| h.window_id() != window_id);
-            bcx.notify();
+            if b.trade_windows.len() != before {
+                bcx.notify();
+            }
         });
     })
     .detach();
@@ -538,13 +523,9 @@ fn new_view(
         this.spawn_strategy_lookup(buy_utc_ms, vcx);
         this.request_traces(vcx);
         this.request_neighbour_traces(vcx);
+        // Build once from the rows and any lines already available, before the first fetch.
+        this.sync_traces(true, vcx);
     }
-    // Build the store from the rows alone, now that the neighbours are asked for too: the exit
-    // lines the rows give and the fitted frame exist before any archive answers. A row with a
-    // `ReportUID` was built once already inside `request_traces`, before the neighbours; a row
-    // without one is built here for the first time, and again only when a shown neighbour's
-    // answer moves the signature.
-    this.sync_traces(true, vcx);
     this.fetch(vcx);
     this
 }

@@ -18,7 +18,7 @@ pub(crate) use moon_app::manual_trading::{
 use moon_app::manual_trading::{ManualEdit, ManualOrderRefusal, ManualOrderTerms, ManualView};
 
 use crate::Backend;
-use moon_core::config::{GroupExitSettings, StratSlot};
+use moon_core::config::{GroupExitSettings, MANUAL_STRAT_SLOTS, StratSlot};
 use moon_core::feed::ClientSettingsEdit;
 use moon_core::session::CoreId;
 
@@ -226,13 +226,8 @@ impl Backend {
     }
 
     /// See [`ManualView::strat_slots`].
-    pub(crate) fn strat_slots(&self, core: CoreId) -> Option<Vec<StratSlot>> {
+    pub(crate) fn strat_slots(&self, core: CoreId) -> Option<[StratSlot; MANUAL_STRAT_SLOTS]> {
         self.manual().strat_slots(core)
-    }
-
-    /// See [`ManualView::core_owns_strat_trade_slots`].
-    pub(crate) fn core_owns_strat_trade_slots(&self, core: CoreId) -> bool {
-        self.manual().core_owns_strat_trade_slots(core)
     }
 
     /// See [`ManualEdit::set_strat_slot_show`].

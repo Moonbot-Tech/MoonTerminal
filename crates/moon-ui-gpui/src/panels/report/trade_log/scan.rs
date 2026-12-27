@@ -225,32 +225,7 @@ fn only_in_live(live: Vec<LogLine>, pulled: &[LogLine]) -> Vec<LogLine> {
 /// by nothing — is a clock.
 fn without_core_clock(msg: &str) -> &str {
     let msg = msg.trim();
-    let bytes = msg.as_bytes();
-    let digit = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
-    let colon = |at: usize| bytes.get(at) == Some(&b':');
-    if !(digit(0)
-        && digit(1)
-        && colon(2)
-        && digit(3)
-        && digit(4)
-        && colon(5)
-        && digit(6)
-        && digit(7))
-    {
-        return msg;
-    }
-    let end = if bytes.get(8) == Some(&b'.') && digit(9) && digit(10) && digit(11) {
-        12
-    } else {
-        8
-    };
-    // Every byte up to `end` is ASCII, so it is a character boundary.
-    let rest = &msg[end..];
-    if rest.is_empty() || rest.starts_with([' ', '\t']) {
-        rest.trim_start()
-    } else {
-        msg
-    }
+    moon_core::applog::server_day::split_clock(msg).map_or(msg, |(_, rest)| rest)
 }
 
 /// A stored line's timestamp in whole seconds, or `None` when it carries no full timestamp.

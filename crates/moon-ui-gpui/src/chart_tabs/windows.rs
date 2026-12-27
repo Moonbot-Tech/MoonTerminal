@@ -342,18 +342,11 @@ impl ChartTabs {
         if self.backend.read(cx).quitting {
             return;
         }
-        let group = self.group.clone();
         let reqs: Vec<(u32, ChartBucket)> = self.backend.update(cx, |b, _| {
-            let mut out = Vec::new();
-            b.chart_repin_request.retain(|(g, n, c)| {
-                if *g == group {
-                    out.push((*n, c.clone()));
-                    false
-                } else {
-                    true
-                }
-            });
-            out
+            b.chart_repin_request
+                .extract_if(.., |(g, _, _)| *g == self.group)
+                .map(|(_, number, bucket)| (number, bucket))
+                .collect()
         });
         for (n, bucket) in reqs {
             let is_custom = self
@@ -428,14 +421,7 @@ impl ChartTabs {
                     let backend = this.backend.clone();
                     let workspace_group = this.group.clone();
                     let panel = cx.new(|_| {
-                        AddChartStack::new(
-                            backend,
-                            workspace_group,
-                            n,
-                            bucket.clone(),
-                            epoch,
-                            theme.clone(),
-                        )
+                        AddChartStack::new(backend, workspace_group, n, epoch, theme.clone())
                     });
                     if scale.is_some() {
                         panel.update(cx, |p, pcx| p.set_scale(scale, pcx));

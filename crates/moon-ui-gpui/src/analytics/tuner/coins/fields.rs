@@ -44,8 +44,8 @@ pub(in crate::analytics::tuner) enum ChipKind {
 }
 
 /// One chip, built once per list revision.
-#[derive(Clone, Debug)]
-pub(in crate::analytics::tuner) struct FieldChip {
+#[derive(Debug)]
+pub(in crate::analytics::tuner) struct PickCoin {
     /// The matching token the remove / undo handlers receive.
     pub(in crate::analytics::tuner) token: SharedString,
     /// The entry as written.
@@ -53,6 +53,8 @@ pub(in crate::analytics::tuner) struct FieldChip {
     pub(in crate::analytics::tuner) tip: SharedString,
     pub(in crate::analytics::tuner) id: SharedString,
     pub(in crate::analytics::tuner) kind: ChipKind,
+    /// Date assigned to this blacklist entry, for sorting and the brightness ramp.
+    pub(in crate::analytics::tuner) at: Option<i64>,
     /// Text opacity of a saved chip: its age on the list's brightness ramp.
     pub(in crate::analytics::tuner) alpha: f32,
 }
@@ -65,17 +67,24 @@ pub(in crate::analytics::tuner) struct ListFieldModel {
     pub(in crate::analytics::tuner) key: &'static str,
     /// Coins in the working list; `None` without a strategy.
     pub(in crate::analytics::tuner) count: Option<usize>,
-    pub(in crate::analytics::tuner) chips: Vec<FieldChip>,
+    pub(in crate::analytics::tuner) chips: Vec<PickCoin>,
     /// Chips left out past [`MAX_CHIPS`].
     pub(in crate::analytics::tuner) more: usize,
     /// The sentence shown instead of chips.
     pub(in crate::analytics::tuner) empty: Option<String>,
     pub(in crate::analytics::tuner) legend: String,
-    pub(in crate::analytics::tuner) can_copy: bool,
-    pub(in crate::analytics::tuner) can_clear: bool,
 }
 
 impl ListFieldModel {
+    fn can_copy_or_clear(&self) -> bool {
+        self.count.is_some_and(|count| count > 0)
+    }
+
+    /// The field keeps every original entry for copying, even past the display cap.
+    fn visible_chips(&self) -> &[PickCoin] {
+        &self.chips[..self.chips.len().min(MAX_CHIPS)]
+    }
+
     /// Build one field's model.
     ///
     /// Args:
@@ -84,9 +93,9 @@ impl ListFieldModel {
     ///
     /// Returns:
     ///     The model with its count, empty sentence, legend and button states.
-    pub(in crate::analytics::tuner) fn new(black: bool, chips: Option<Vec<FieldChip>>) -> Self {
+    pub(in crate::analytics::tuner) fn new(black: bool, chips: Option<Vec<PickCoin>>) -> Self {
         let selected = chips.is_some();
-        let mut chips = chips.unwrap_or_default();
+        let chips = chips.unwrap_or_default();
         // Counted in COINS: `BTC, BTC_0626` are two chips of one listed coin.
         let count = selected.then(|| {
             chips
@@ -97,7 +106,6 @@ impl ListFieldModel {
                 .len()
         });
         let more = chips.len().saturating_sub(MAX_CHIPS);
-        chips.truncate(MAX_CHIPS);
         let empty = if !selected {
             Some(t!("analytics.coins.lists_need_strategy").to_string())
         } else if chips.is_empty() {
@@ -111,7 +119,6 @@ impl ListFieldModel {
             t!("analytics.coins.legend_paste").to_string(),
         ]
         .join(" · ");
-        let listed = count.unwrap_or(0) > 0;
         Self {
             black,
             title: if black {
@@ -129,8 +136,6 @@ impl ListFieldModel {
             more,
             empty,
             legend,
-            can_copy: listed,
-            can_clear: listed,
         }
     }
 }
@@ -207,27 +212,28 @@ pub(in crate::analytics::tuner) fn list_field_el(
     cx: &App,
 ) -> AnyElement {
     let side = if m.black { "bl" } else { "wl" };
-    if m.count.is_none() {
-        return v_flex()
-            .debug_selector(move || format!("an-coin-{side}-field"))
-            .w_full()
-            .min_w_0()
-            .flex_none()
-            .px(design::ui_px(cx, 12.0))
-            .py(design::ui_px(cx, 10.0))
-            .gap(design::ui_px(cx, 6.0))
-            .when(!m.black, |el| el.border_t_1().border_color(moon(p.border)))
-            .when(!m.black && design::is_facet(cx), |el| {
-                design::facet_top_rule(el, design::facet_ink(p, design::FACET_PANEL_RULE))
-            })
+    let frame = v_flex()
+        .debug_selector(move || format!("an-coin-{side}-field"))
+        .w_full()
+        .min_w_0()
+        .flex_none()
+        .px(design::ui_px(cx, 12.0))
+        .py(design::ui_px(cx, 10.0))
+        .gap(design::ui_px(cx, 6.0))
+        .when(!m.black, |el| el.border_t_1().border_color(moon(p.border)))
+        // Facet skin: the rule between the two list fields fades toward the card's edges.
+        .when(!m.black && design::is_facet(cx), |el| {
+            design::facet_top_rule(el, design::facet_ink(p, design::FACET_PANEL_RULE))
+        });
+    let title = div()
+        .debug_selector(move || format!("an-coin-{side}-title"))
+        .text_size(design::t_body(cx))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(m.title.clone());
+    let Some(n) = m.count else {
+        return frame
             .font_family(design::ui_font())
-            .child(
-                div()
-                    .debug_selector(move || format!("an-coin-{side}-title"))
-                    .text_size(design::t_body(cx))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(m.title.clone()),
-            )
+            .child(title)
             .child(list_hint_el(
                 m.empty.as_deref().unwrap_or_default(),
                 side,
@@ -235,11 +241,8 @@ pub(in crate::analytics::tuner) fn list_field_el(
                 cx,
             ))
             .into_any_element();
-    }
-    let key = match m.count {
-        Some(n) => format!("{} · {n}", m.key),
-        None => m.key.to_string(),
     };
+    let key = format!("{} · {n}", m.key);
     let button = |id: String, label: String, tip: String, enabled: bool, act: Act| {
         let el = MoonButton::new(SharedString::from(id.clone()))
             .variant(MoonButtonVariant::Soft)
@@ -257,14 +260,7 @@ pub(in crate::analytics::tuner) fn list_field_el(
         .items_center()
         .gap(design::ui_px(cx, 8.0))
         .font_family(design::ui_font())
-        .child(
-            div()
-                .flex_none()
-                .text_size(design::t_body(cx))
-                .font_weight(FontWeight::SEMIBOLD)
-                .debug_selector(move || format!("an-coin-{side}-title"))
-                .child(m.title.clone()),
-        )
+        .child(title.flex_none())
         .child(
             div()
                 .flex_1()
@@ -279,17 +275,21 @@ pub(in crate::analytics::tuner) fn list_field_el(
             format!("an-coin-{side}-copy"),
             t!("analytics.coins.copy").to_string(),
             t!("analytics.coins.tip_copy").to_string(),
-            m.can_copy,
+            m.can_copy_or_clear(),
             acts.on_copy.clone(),
         ))
         .child(button(
             format!("an-coin-{side}-clear"),
             t!("analytics.coins.clear").to_string(),
             t!("analytics.coins.tip_clear").to_string(),
-            m.can_clear,
+            m.can_copy_or_clear(),
             acts.on_clear.clone(),
         ));
-    let mut items: Vec<AnyElement> = m.chips.iter().map(|c| chip_el(c, acts, p, cx)).collect();
+    let mut items: Vec<AnyElement> = m
+        .visible_chips()
+        .iter()
+        .map(|c| chip_el(c, acts, p, cx))
+        .collect();
     if m.more > 0 {
         items.push(
             div()
@@ -360,20 +360,8 @@ pub(in crate::analytics::tuner) fn list_field_el(
                 .gap(design::ui_px(cx, 4.0))
                 .children(items),
         );
-    v_flex()
+    frame
         .id(SharedString::from(format!("an-coin-{side}-field")))
-        .debug_selector(move || format!("an-coin-{side}-field"))
-        .w_full()
-        .min_w_0()
-        .flex_none()
-        .px(design::ui_px(cx, 12.0))
-        .py(design::ui_px(cx, 10.0))
-        .gap(design::ui_px(cx, 6.0))
-        .when(!m.black, |el| el.border_t_1().border_color(moon(p.border)))
-        // Facet skin: the rule between the two list fields fades toward the card's edges.
-        .when(!m.black && design::is_facet(cx), |el| {
-            design::facet_top_rule(el, design::facet_ink(p, design::FACET_PANEL_RULE))
-        })
         .child(header)
         .child(well)
         .child(list_hint_el(&m.legend, side, p, cx))
@@ -400,7 +388,7 @@ pub(in crate::analytics::tuner) fn list_hint_el(
 }
 
 /// One chip with a measured text basis: native ellipsis has no reliable intrinsic flex width.
-fn chip_el(c: &FieldChip, acts: &ListFieldActs, p: MoonPalette, cx: &App) -> AnyElement {
+fn chip_el(c: &PickCoin, acts: &ListFieldActs, p: MoonPalette, cx: &App) -> AnyElement {
     let (bg, fg) = match c.kind {
         ChipKind::Saved => (moon(p.shell_high), moon_alpha(p.text, c.alpha)),
         ChipKind::Added => (moon_alpha(p.amber, 0.12), moon(p.text)),
@@ -439,20 +427,14 @@ fn chip_el(c: &FieldChip, acts: &ListFieldActs, p: MoonPalette, cx: &App) -> Any
         } else {
             moon_alpha(p.border, 0.0)
         })
-        .debug_selector({
-            let sel = format!("{}-chip", c.id);
-            move || sel
-        })
+        .debug_selector(|| format!("{}-chip", c.id))
         .child({
             let name_el = div()
                 .id(c.id.clone())
                 .w(px(design::mono_caption_text_width(cx, &label, 400.0).ceil()))
                 .min_w_0()
                 .truncate()
-                .debug_selector({
-                    let sel = c.id.to_string();
-                    move || sel
-                })
+                .debug_selector(|| c.id.to_string())
                 .font_family(design::mono())
                 .text_size(design::t_caption(cx))
                 .text_color(fg)

@@ -6,8 +6,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::super::super::connections::ConnEntry;
 use super::{
-    COUNT_HEADS, CoreCounts, CoreLine, Group, Kind, Kinds, Line, core_row, count_widths,
-    deletion_pairs, head_row, lines, merge,
+    COUNT_HEADS, CoreCounts, CoreLine, Group, Line, core_row, count_widths, deletion_targets,
+    head_row, lines, merge,
 };
 
 fn line(uid: u64, name: &str, group: Group) -> CoreLine {
@@ -216,42 +216,24 @@ fn a_downloading_core_is_not_selectable() {
     assert!(!core.selectable());
 }
 
-/// The delete request is the selected cores crossed with the kinds that are on.
-///
-/// A core whose catch-up is running is in the selection and still contributes nothing: a page
-/// from that download would land under the wipe. The expected pairs are written out here, not
-/// produced by a second walk of the same lines.
-///
-/// Breaks on: `deletion_pairs` keeping a syncing core, dropping an archive core, or emitting a
-/// kind whose box is off.
+/// Rechecking the confirmed selection excludes a new sync and retains archive identities.
 #[test]
-fn delete_request_is_the_selected_cores_crossed_with_the_kinds() {
+fn only_confirmed_cores_still_available_can_be_deleted() {
     let mut syncing = line(2, "sync", Group::Connected);
     syncing.syncing = Some("10%".into());
     let rows = vec![
         Line::Core(line(1, "a", Group::Connected)),
         Line::Core(syncing),
         Line::Core(line(3, "c", Group::Archive)),
+        Line::Core(line(4, "not picked", Group::Offline)),
     ];
     let selected = BTreeSet::from([1, 2, 3]);
-    let kinds = Kinds {
-        reports: true,
-        strategies: false,
-        traces: true,
-        warnings: false,
-    };
-
-    let pairs = deletion_pairs(&rows, &selected, kinds);
-
+    let targets = deletion_targets(&rows, &selected);
     assert_eq!(
-        pairs,
-        vec![
-            (1, Kind::Reports),
-            (1, Kind::Traces),
-            (3, Kind::Reports),
-            (3, Kind::Traces),
-        ]
+        targets.iter().map(|c| c.counts.uid).collect::<Vec<_>>(),
+        [1, 3]
     );
+    assert_eq!(targets[1].group, Group::Archive);
 }
 
 /// The list's heading row over one core, in the page's body box.

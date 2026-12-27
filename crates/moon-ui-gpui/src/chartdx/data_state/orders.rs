@@ -1,7 +1,8 @@
 //! Synchronizes session orders and order-line labels.
 
 use super::*;
-use moon_core::config::ChartLabelField;
+use moon_core::config::{ChartGraphicsCfg, ChartLabelField};
+use moon_core::session::order_lines::OrderLineStore;
 
 use crate::chartdx::text::fmt_pct;
 
@@ -383,10 +384,6 @@ impl ChartDataState {
                         hlines,
                         segs,
                         markers,
-                        arch_zones: archived_zones,
-                        arch_hlines: archived_hlines,
-                        arch_segs: archived_segs,
-                        arch_markers: archived_markers,
                     } = &mut scratch;
                     let visible = self.visible_order_lines(
                         pr,
@@ -422,6 +419,31 @@ impl ChartDataState {
                         segs,
                         markers,
                     );
+                    // Both sources have their own limits, independent of the live closed-order cap.
+                    let mut append_history =
+                        |store: &OrderLineStore, graphics: &ChartGraphicsCfg| {
+                            moon_chart::build_order_geometry(
+                                store.market_draw_orders(&pane.market, usize::MAX),
+                                None,
+                                &core_st.strategies,
+                                core_st.schema.as_ref(),
+                                &self.orders,
+                                graphics,
+                                self.draw_take_profit,
+                                self.last_ppp,
+                                None,
+                                None,
+                                pane.view.epoch_ms,
+                                now,
+                                f32::NEG_INFINITY,
+                                f32::INFINITY,
+                                0.0,
+                                zones,
+                                hlines,
+                                segs,
+                                markers,
+                            );
+                        };
                     // The closed trades' Moonbot lines, in the "lines" trade style: a SECOND pass
                     // through the same geometry, using report dates even for trades that closed
                     // this session. The history and axis setters drop this cache outright.
@@ -433,40 +455,13 @@ impl ChartDataState {
                             .archived_store_for_pane(pane.core, &pane.market)
                             .map(std::rc::Rc::new);
                     }
-                    if lines_style && let Some(archived) = pr.archived_store.clone() {
-                        let archived_graphics = moon_core::config::ChartGraphicsCfg {
+                    if lines_style && let Some(archived) = pr.archived_store.as_deref() {
+                        let archived_graphics = ChartGraphicsCfg {
                             hide_closed_sell_line: false,
                             hide_entry_fill_arrow: true,
                             ..self.chart_graphics
                         };
-                        // Into buffers of its own, then appended: `build_order_geometry`
-                        // CLEARS what it is handed before it draws, and handing it the live
-                        // pass's buffers would erase every live order just drawn.
-                        moon_chart::build_order_geometry(
-                            archived.market_draw_orders(&pane.market, usize::MAX),
-                            None,
-                            &core_st.strategies,
-                            core_st.schema.as_ref(),
-                            &self.orders,
-                            &archived_graphics,
-                            self.draw_take_profit,
-                            self.last_ppp,
-                            None,
-                            None,
-                            pane.view.epoch_ms,
-                            now,
-                            f32::NEG_INFINITY,
-                            f32::INFINITY,
-                            0.0,
-                            archived_zones,
-                            archived_hlines,
-                            archived_segs,
-                            archived_markers,
-                        );
-                        zones.extend_from_slice(archived_zones);
-                        hlines.extend_from_slice(archived_hlines);
-                        segs.extend_from_slice(archived_segs);
-                        markers.extend_from_slice(archived_markers);
+                        append_history(archived, &archived_graphics);
                     }
                     // The order lines the core's chart still keeps on this market (MoonBot 7.73
                     // N5+): a THIRD pass of the same geometry, for what the live store does not
@@ -496,36 +491,8 @@ impl ChartDataState {
                             )
                         });
                     }
-                    if let Some(core_lines) = pr.core_lines_store.clone() {
-                        // The core keeps its own count (50 buys and 50 sells); the tab's cap on
-                        // the session's closed orders is not this layer's.
-                        // The archived pass's buffers, reused: their content was appended above,
-                        // and `build_order_geometry` clears what it is handed.
-                        moon_chart::build_order_geometry(
-                            core_lines.market_draw_orders(&pane.market, usize::MAX),
-                            None,
-                            &core_st.strategies,
-                            core_st.schema.as_ref(),
-                            &self.orders,
-                            &self.chart_graphics,
-                            self.draw_take_profit,
-                            self.last_ppp,
-                            None,
-                            None,
-                            pane.view.epoch_ms,
-                            now,
-                            f32::NEG_INFINITY,
-                            f32::INFINITY,
-                            0.0,
-                            archived_zones,
-                            archived_hlines,
-                            archived_segs,
-                            archived_markers,
-                        );
-                        zones.extend_from_slice(archived_zones);
-                        hlines.extend_from_slice(archived_hlines);
-                        segs.extend_from_slice(archived_segs);
-                        markers.extend_from_slice(archived_markers);
+                    if let Some(core_lines) = pr.core_lines_store.as_deref() {
+                        append_history(core_lines, &self.chart_graphics);
                     }
                     // A frozen viewer's corridor and modelled trades, beside its store in either
                     // trade style: neither is an order of the trade.

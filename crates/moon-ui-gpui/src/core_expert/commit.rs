@@ -1,8 +1,6 @@
 //! What the user does to the page and what OK does with it: staging edits, building the page's
 //! controls, switching pages, and the send to every selected core.
 
-use std::collections::BTreeSet;
-
 use gpui::*;
 
 use moon_core::session::CoreId;
@@ -66,41 +64,18 @@ impl CoreExpertView {
         });
         match outcome {
             Ok(_) => {
-                if self.draft.is_some() && self.base.is_some() {
-                    let mut base_text = self
-                        .base
-                        .as_ref()
-                        .map(|page| page.general.blacklist_text.clone())
-                        .unwrap_or_default();
-                    let mut draft_text = self
-                        .draft
-                        .as_ref()
-                        .map(|page| page.general.blacklist_text.clone())
-                        .unwrap_or_default();
-                    let mut staged_keys = BTreeSet::new();
-                    if moon_core_settings::index_of(BLACKLIST_FIELD)
-                        .is_some_and(|index| self.changes.contains(index))
-                    {
-                        staged_keys.insert(BLACKLIST_FIELD);
-                    }
-                    apply_blacklist_lift(&mut base_text, &mut draft_text, &mut staged_keys, &coin);
-                    let next = draft_text.clone();
-                    if staged_keys.contains(BLACKLIST_FIELD) {
-                        self.edit_draft(|draft| draft.general.blacklist_text = next.clone(), cx);
-                    } else {
-                        if let Some(base) = self.base.as_mut() {
-                            base.general.blacklist_text = base_text;
-                        }
-                        if let (Some(draft), Some(base)) = (self.draft.as_mut(), self.base.as_ref())
-                        {
-                            draft.general.blacklist_text = draft_text;
-                            // Equal to the base, so the field does not enter the set. The shadow
-                            // still copies the new text, or the next unrelated edit would stage it.
-                            self.changes.note_edit(draft, base);
-                            self.changes.overlay(draft);
-                        }
-                        cx.notify();
-                    }
+                if let (Some(draft), Some(base)) = (self.draft.as_ref(), self.base.as_mut()) {
+                    let staged = moon_core_settings::index_of(BLACKLIST_FIELD)
+                        .is_some_and(|index| self.changes.contains(index));
+                    let next = blacklist_lift(
+                        staged,
+                        &mut base.general.blacklist_text,
+                        &draft.general.blacklist_text,
+                        &coin,
+                    );
+                    // Even an unstaged lift must update the change set's shadow. Otherwise the
+                    // next unrelated edit would stage the anchor core's blacklist for all cores.
+                    self.edit_draft(|draft| draft.general.blacklist_text.clone_from(&next), cx);
                     if let Some(input) = self.editors.input("exp-gen-bl-text") {
                         input.update(cx, |state, context| state.sync_value(next, context));
                     }
@@ -441,84 +416,13 @@ impl CoreExpertView {
 /// this one key.
 const BLACKLIST_FIELD: &str = "general.blacklist_text";
 
-/// How lifting one coin rewrites the expert blacklist.
-///
-/// `rewrite_base` is true when `general.blacklist_text` is not staged. Both sides then hold
-/// the removed text, so a following `note_edit` sees no difference and the field stays out of
-/// the set. When the field is staged, only the draft changes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct BlacklistLift {
-    /// Text the base holds after the lift.
-    pub base_text: String,
-    /// Text the draft holds after the lift.
-    pub draft_text: String,
-    /// Whether the caller writes the base as well as the draft.
-    pub rewrite_base: bool,
-}
-
-/// Decide the blacklist texts a coin lift leaves on the expert page.
-///
-/// Args:
-///     staged: Whether `general.blacklist_text` is already in the change set.
-///     base_text: The seeded snapshot's blacklist.
-///     draft_text: The page's blacklist, which is the staged value when `staged` is set.
-///     coin: Token to lift.
-///
-/// Returns:
-///     The texts to write, and whether the base is one of them.
-pub(super) fn blacklist_lift(
-    staged: bool,
-    base_text: &str,
-    draft_text: &str,
-    coin: &str,
-) -> BlacklistLift {
-    if staged {
-        BlacklistLift {
-            base_text: base_text.to_string(),
-            draft_text: moon_core::symbol::coin_list::remove(draft_text, coin),
-            rewrite_base: false,
-        }
-    } else {
-        let next = moon_core::symbol::coin_list::remove(draft_text, coin);
-        BlacklistLift {
-            base_text: next.clone(),
-            draft_text: next,
-            rewrite_base: true,
-        }
+/// Remove the coin from the draft. Follow it in the base only if the user has no pending edit.
+fn blacklist_lift(staged: bool, base_text: &mut String, draft_text: &str, coin: &str) -> String {
+    let next = moon_core::symbol::coin_list::remove(draft_text, coin);
+    if !staged {
+        base_text.clone_from(&next);
     }
-}
-
-/// Rewrite the blacklist texts and the staged-key set for one coin lift.
-///
-/// An unstaged lift removes `coin` from both texts and drops [`BLACKLIST_FIELD`]. A staged lift
-/// rewrites only the draft and leaves that key in the set. Any other key is left as it was.
-/// The view still runs `note_edit` afterwards: that is what copies the new text into the change
-/// set's shadow, and the shadow needs the whole page.
-///
-/// Args:
-///     base_text: Seeded snapshot's blacklist. Replaced with the text the base should hold.
-///     draft_text: Page blacklist. Replaced with the text the draft should hold.
-///     staged_keys: Field keys currently staged. Membership of [`BLACKLIST_FIELD`] is the only
-///         part this function reads or writes.
-///     coin: Token to lift.
-///
-/// Returns:
-///     Nothing. The three mutable arguments hold the result.
-pub(super) fn apply_blacklist_lift(
-    base_text: &mut String,
-    draft_text: &mut String,
-    staged_keys: &mut BTreeSet<&'static str>,
-    coin: &str,
-) {
-    let staged = staged_keys.contains(BLACKLIST_FIELD);
-    let lift = blacklist_lift(staged, base_text, draft_text, coin);
-    *base_text = lift.base_text;
-    *draft_text = lift.draft_text;
-    if lift.rewrite_base {
-        staged_keys.remove(BLACKLIST_FIELD);
-    } else {
-        staged_keys.insert(BLACKLIST_FIELD);
-    }
+    next
 }
 
 impl CoreDraftHost for CoreExpertView {

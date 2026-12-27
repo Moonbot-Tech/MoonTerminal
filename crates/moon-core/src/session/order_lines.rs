@@ -466,18 +466,12 @@ pub struct RetainedOrder {
     pub final_state: Option<OrderFinal>,
     /// Last time the order appeared in a snapshot, used by the closure grace period.
     last_seen_ms: f64,
-    /// Update generation in which this order last appeared.
-    ///
-    /// Comparing this marker while iterating `OrderLineStore::open_uids` replaces a per-update
-    /// `HashSet` lookup for every retained closed order.
-    seen_generation: u64,
     /// `CoreClockSkew::generation` this order's `create_ms` / `entry_fill_ms` were last derived
     /// under. When a fresh batch's generation does not match, `OrderLineStore::update` RE-DERIVES
     /// both from the current (already corrected) row through `wire_line_start`, exactly as `new`
     /// would — rather than delta-shifting a value that may have been a folded stand-in rather than
     /// a real wire time. Without a generation change the same re-derivation still runs for any
     /// start that is no longer a fold (#1661); this marker only forces it for a folded one too.
-    /// Unrelated to `seen_generation` above, which tracks snapshot presence.
     correction_gen: u64,
     /// Order appearance sequence.
     pub seq: u64,
@@ -594,7 +588,6 @@ impl RetainedOrder {
             closed_rev: None,
             final_state: None,
             last_seen_ms: now_ms,
-            seen_generation: 0,
             correction_gen,
             seq,
             lines: Default::default(),
@@ -651,8 +644,6 @@ pub struct OrderLineStore {
     /// Increments on any render-affecting change, including geometry, label inputs, and zones.
     pub rev: u64,
     seq_counter: u64,
-    /// Monotonic snapshot generation used by `RetainedOrder::seen_generation`.
-    update_generation: u64,
 }
 
 impl Default for OrderLineStore {
@@ -677,7 +668,6 @@ impl Default for OrderLineStore {
             auto_fit_ranges: BTreeMap::new(),
             rev: 0,
             seq_counter: 0,
-            update_generation: 0,
         }
     }
 }
@@ -706,8 +696,6 @@ impl OrderLineStore {
     /// membership refreshes when open membership or a panic flag changes.
     fn update_rows(&mut self, rows: &[OrderRow], skew_generation: u64, complete: bool) -> bool {
         let now_ms = now_unix_ms();
-        self.update_generation = self.update_generation.wrapping_add(1);
-        let generation = self.update_generation;
         let mut changed = false;
         let mut range_changed = false;
         let mut draw_membership_changed = false;
@@ -716,7 +704,6 @@ impl OrderLineStore {
         // loop because the loop holds a mutable borrow of `self.orders` through its entry.
         // Revived UIDs leave the closed queues in that same gap: the queue update needs
         // `&mut self`, which this loop does not have.
-        let mut close_now: Vec<u64> = Vec::new();
         let mut reopened: Vec<u64> = Vec::new();
         let mut closed_this_update: Vec<u64> = Vec::new();
 
@@ -778,7 +765,6 @@ impl OrderLineStore {
             };
             order.target = r.target;
             order.last_seen_ms = now_ms;
-            order.seen_generation = generation;
             // Correction-generation catch-up: this order's `create_ms` may have been derived under
             // an OLDER (or no) skew estimate — either because the estimate just changed this batch,
             // or because this order was absent from the feed across an earlier change. RE-DERIVE it
@@ -1056,7 +1042,6 @@ impl OrderLineStore {
                     order.closed_ms = Some(wire_close.unwrap_or(now_ms.max(order.create_ms)));
                     order.closed_reason = Some(explicit_close_reason(r));
                     order.closed_store_ms = Some(now_ms);
-                    close_now.push(r.uid);
                     closed_this_update.push(r.uid);
                     changed = true;
                 } else {
@@ -1100,7 +1085,7 @@ impl OrderLineStore {
             self.untrack_closed_uid(uid);
         }
 
-        for uid in close_now {
+        for &uid in &closed_this_update {
             self.remember_closed(uid);
         }
 
@@ -1109,30 +1094,28 @@ impl OrderLineStore {
         // only for orders removed by the core before we observe that flag, such as after a missed
         // frame or gap; the grace period suppresses false closures on brief empty or partial
         // snapshots during reconnects or subscription churn.
-        let mut newly_closed = Vec::new();
-        for uid in self.open_uids.iter().copied() {
-            let Some(ord) = self.orders.get_mut(&uid) else {
-                continue;
-            };
-            if complete
-                && ord.seen_generation != generation
-                && now_ms - ord.last_seen_ms > CLOSE_GRACE_MS
-            {
-                range_changed = true;
-                draw_membership_changed = true;
-                ord.closed_ms = Some(ord.last_seen_ms);
-                ord.closed_reason = Some(OrderCloseReason::BackstopMissing);
-                ord.closed_store_ms = Some(now_ms);
-                Self::remove_open_uid(&mut self.open_by_market, &ord.market, uid);
-                newly_closed.push(uid);
-                closed_this_update.push(uid);
-                changed = true;
+        // Every row seen in this update was stamped with this same now_ms.
+        if complete {
+            let explicit_closes = closed_this_update.len();
+            for uid in self.open_uids.iter().copied() {
+                let Some(ord) = self.orders.get_mut(&uid) else {
+                    continue;
+                };
+                if now_ms - ord.last_seen_ms > CLOSE_GRACE_MS {
+                    range_changed = true;
+                    draw_membership_changed = true;
+                    ord.closed_ms = Some(ord.last_seen_ms);
+                    ord.closed_reason = Some(OrderCloseReason::BackstopMissing);
+                    ord.closed_store_ms = Some(now_ms);
+                    Self::remove_open_uid(&mut self.open_by_market, &ord.market, uid);
+                    closed_this_update.push(uid);
+                    changed = true;
+                }
             }
-        }
 
-        for uid in newly_closed {
-            self.remember_closed(uid);
-            changed = true;
+            for &uid in &closed_this_update[explicit_closes..] {
+                self.remember_closed(uid);
+            }
         }
         if !closed_this_update.is_empty() {
             closed_this_update.sort_unstable();

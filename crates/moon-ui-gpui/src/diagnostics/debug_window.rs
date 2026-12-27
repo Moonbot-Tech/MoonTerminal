@@ -480,7 +480,6 @@ pub(crate) fn open_debug_perf_window(
         }),
         Some(size(px(560.0), px(320.0))),
         owner,
-        true,
     );
     let b = backend.clone();
     let g = group.clone();
@@ -601,7 +600,6 @@ pub(crate) fn spawn_debug_chart_windows(cx: &mut App, backend: Entity<Backend>) 
             }),
             Some(size(px(520.0), px(340.0))),
             owner,
-            true,
         );
         opts.focus = false;
         opts.is_minimizable = false;

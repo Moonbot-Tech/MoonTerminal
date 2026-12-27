@@ -645,7 +645,12 @@ impl Backend {
         let (NewPhase::Connecting { since }, Some(uid)) = (&job.phase, job.uid) else {
             return false;
         };
-        if matches!(self.session.status_map().get(&uid), Some(ConnStatus::Ready)) {
+        if self
+            .session
+            .store()
+            .core(uid)
+            .is_some_and(|core| core.status == ConnStatus::Ready)
+        {
             push_line(
                 &mut job.lines,
                 t!("connect_wizard.line.connected").to_string(),

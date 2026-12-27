@@ -91,7 +91,7 @@ impl TrayCore {
 /// Set up the tray, once at startup, in a run that has cores on this computer to start and stop:
 /// the icon follows them from here on.
 pub(crate) fn install(backend: &Entity<Backend>, cx: &mut App) {
-    let image = windowing::group_icon_png(0).and_then(|png| {
+    let image = crate::media::icons::group_icon_png(0).and_then(|png| {
         TrayIconImage::from_bytes(png)
             .inspect_err(|e| log::warn!("tray: the terminal's picture does not decode: {e:#}"))
             .ok()

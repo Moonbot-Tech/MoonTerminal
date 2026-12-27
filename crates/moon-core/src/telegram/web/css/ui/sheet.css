@@ -108,7 +108,6 @@ html:has(#sheet:not([hidden])) { overflow: hidden; }
 
 /* Keep the trading plot's palette independent of the sheet controls around it. */
 .side-sheet .trade-meta { color: var(--shell-muted); }
-.side-sheet .order-actions .cmd-danger { --danger: var(--shell-danger); }
 .side-sheet .chart-chip.on {
     --accent: var(--shell-selected);
     --tint: color-mix(in srgb, var(--shell-link) 10%, transparent);
@@ -178,6 +177,5 @@ body:has(#cmd-status:not(:empty)) #sheet:not([hidden], .side-nav .side-sheet) {
 }
 .side-nav .side-sheet .order-actions {
     flex: none;
-    padding-block: var(--sp-1) 0;
 }
 .side-nav .side-sheet .sheet-outcomes { min-height: 0; }

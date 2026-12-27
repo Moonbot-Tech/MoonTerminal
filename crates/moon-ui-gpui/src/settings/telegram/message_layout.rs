@@ -17,11 +17,10 @@ mod preview;
 #[cfg(test)]
 mod tests;
 
-/// Navigation and typed samples survive rerenders but are never serialized into bot settings.
+/// Each bot editor keeps its tab selection across renders.
 #[derive(Default)]
 pub(in crate::settings) struct MessageLayoutEd {
     report: bool,
-    preview: preview::PreviewCache,
 }
 
 /// Card field dragged between lines and the hidden tray on one bot side.
@@ -56,10 +55,11 @@ impl Render for DragPreview {
 /// One model operation shared by keyboard, pointer and drag handlers.
 #[derive(Clone)]
 enum LayoutAction {
-    Field(CardField, usize, usize),
+    Field(CardField, usize, Option<CardField>),
     HideField(CardField),
     Line(usize, usize),
     Column(ReportColumn, usize),
+    DropColumn(ReportColumn, Option<ReportColumn>),
     HideColumn(ReportColumn),
     RestoreColumn(ReportColumn),
     Preset(bool),
@@ -76,12 +76,19 @@ fn apply_action(layout: &mut MessageLayout, action: LayoutAction) -> bool {
     let before = layout.clone();
     *layout = editor_view(layout);
     match action {
-        LayoutAction::Field(field, line, index) => layout.card.move_field(&field, line, index),
+        LayoutAction::Field(field, line, before) => {
+            let index = drop_target_index(&layout.card, line, before.as_ref());
+            layout.card.move_field(&field, line, index);
+        }
         LayoutAction::HideField(field) => {
             layout.card.hide(&field);
         }
         LayoutAction::Line(from, to) => layout.card.move_line(from, to),
         LayoutAction::Column(col, index) => layout.report.move_column(&col, index),
+        LayoutAction::DropColumn(col, before) => {
+            let index = column_drop_index(&layout.report.columns, &col, before.as_ref());
+            layout.report.move_column(&col, index);
+        }
         LayoutAction::HideColumn(col) => {
             layout.report.hide_column(&col);
         }
@@ -170,16 +177,17 @@ fn column_drop_index(
     col: &ReportColumn,
     before: Option<&ReportColumn>,
 ) -> usize {
-    let remaining: Vec<_> = columns.iter().filter(|shown| *shown != col).collect();
     if before == Some(col) {
         return columns
             .iter()
             .position(|shown| shown == col)
             .unwrap_or(columns.len());
     }
-    before
-        .and_then(|target| remaining.iter().position(|shown| *shown == target))
-        .unwrap_or(remaining.len())
+    columns
+        .iter()
+        .filter(|shown| *shown != col)
+        .take_while(|shown| Some(*shown) != before)
+        .count()
 }
 /// Stable ids keep station and terminal controls independent in the same window.
 fn control_id(side: ChatsOf, name: &str) -> SharedString {
@@ -201,14 +209,14 @@ fn column_label(col: &ReportColumn) -> String {
 }
 
 impl SettingsView {
-    /// The session cache owned by the selected bot's existing editor.
+    /// The selected bot's editor.
     fn layout_ed(&self, side: ChatsOf) -> &MessageLayoutEd {
         match side {
             ChatsOf::Terminal => &self.telegram.message_layout,
             ChatsOf::Station => &self.telegram.server.message_layout,
         }
     }
-    /// Mutable session cache for the selected bot editor.
+    /// The selected bot's editor for changing tabs.
     fn layout_ed_mut(&mut self, side: ChatsOf) -> &mut MessageLayoutEd {
         match side {
             ChatsOf::Terminal => &mut self.telegram.message_layout,
@@ -317,11 +325,7 @@ impl SettingsView {
         } else {
             preview::PreviewContent::Card(moon_tg::preview_card(&layout.card))
         };
-        body = body.child(preview::phone(
-            content,
-            self.layout_ed(side).preview.clone(),
-            card_w,
-        ));
+        body = body.child(preview::phone(content, card_w));
         let base = match side {
             ChatsOf::Terminal => Some(
                 self.backend
@@ -479,21 +483,17 @@ impl SettingsView {
                     })
                     .on_drop(cx.listener(move |this, drag: &ChipDrag, _, cx| {
                         cx.stop_propagation();
-                        if drag.side != side {
-                            return;
+                        if drag.side == side && this.chats(side, cx).is_some() {
+                            this.layout_edit(
+                                side,
+                                LayoutAction::Field(
+                                    drag.field.clone(),
+                                    line_index,
+                                    Some(target.clone()),
+                                ),
+                                cx,
+                            );
                         }
-                        let Some(card) = this
-                            .chats(side, cx)
-                            .map(|t| t.bot.message_layout.card.sanitized())
-                        else {
-                            return;
-                        };
-                        let index = drop_target_index(&card, line_index, Some(&target));
-                        this.layout_edit(
-                            side,
-                            LayoutAction::Field(drag.field.clone(), line_index, index),
-                            cx,
-                        );
                     }));
                 chips = chips.child(chip);
             }
@@ -553,7 +553,7 @@ impl SettingsView {
                         &label,
                         "telegram.layout.restore",
                         false,
-                        LayoutAction::Field(field.clone(), restore_target(card), usize::MAX),
+                        LayoutAction::Field(field.clone(), restore_target(card), None),
                         cx,
                     ))
                     .on_drag(
@@ -641,21 +641,13 @@ impl SettingsView {
                 drop_highlight(style, rgba_from(p.blue, 0.15))
             })
             .on_drop(cx.listener(move |this, drag: &ChipDrag, _, cx| {
-                if drag.side != side {
-                    return;
+                if drag.side == side && this.chats(side, cx).is_some() {
+                    this.layout_edit(
+                        side,
+                        LayoutAction::Field(drag.field.clone(), line, None),
+                        cx,
+                    );
                 }
-                let Some(card) = this
-                    .chats(side, cx)
-                    .map(|t| t.bot.message_layout.card.sanitized())
-                else {
-                    return;
-                };
-                let index = drop_target_index(&card, line, None);
-                this.layout_edit(
-                    side,
-                    LayoutAction::Field(drag.field.clone(), line, index),
-                    cx,
-                );
             }))
             .on_drop(cx.listener(move |this, drag: &LineDrag, _, cx| {
                 if drag.side == side {
@@ -735,17 +727,13 @@ impl SettingsView {
                     })
                     .on_drop(cx.listener(move |this, drag: &ColumnDrag, _, cx| {
                         cx.stop_propagation();
-                        if drag.side != side {
-                            return;
+                        if drag.side == side && this.chats(side, cx).is_some() {
+                            this.layout_edit(
+                                side,
+                                LayoutAction::DropColumn(drag.col.clone(), Some(target.clone())),
+                                cx,
+                            );
                         }
-                        let Some(cols) = this
-                            .chats(side, cx)
-                            .map(|t| t.bot.message_layout.report.sanitized().columns)
-                        else {
-                            return;
-                        };
-                        let index = column_drop_index(&cols, &drag.col, Some(&target));
-                        this.layout_edit(side, LayoutAction::Column(drag.col.clone(), index), cx);
                     })),
             );
         }
@@ -756,17 +744,9 @@ impl SettingsView {
                 drop_highlight(style, rgba_from(p.blue, 0.15))
             })
             .on_drop(cx.listener(move |this, drag: &ColumnDrag, _, cx| {
-                if drag.side != side {
-                    return;
+                if drag.side == side && this.chats(side, cx).is_some() {
+                    this.layout_edit(side, LayoutAction::DropColumn(drag.col.clone(), None), cx);
                 }
-                let Some(cols) = this
-                    .chats(side, cx)
-                    .map(|t| t.bot.message_layout.report.sanitized().columns)
-                else {
-                    return;
-                };
-                let index = column_drop_index(&cols, &drag.col, None);
-                this.layout_edit(side, LayoutAction::Column(drag.col.clone(), index), cx);
             }));
         let mut tray = h_flex()
             .flex_wrap()

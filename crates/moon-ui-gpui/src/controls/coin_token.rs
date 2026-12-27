@@ -6,7 +6,6 @@
 //! `XALPHAUSDT` is a different token from `XALPHA`. The strip windows around the matching token
 //! so a clipped row still shows it.
 
-use std::ops::Range;
 use std::time::Instant;
 
 use gpui::{
@@ -17,33 +16,19 @@ use moon_ui::{MoonPalette, h_flex};
 
 use crate::design;
 
-/// Split `text` into trimmed token spans, marking the one that names `coin`.
-///
-/// Empty pieces (a trailing comma, a doubled comma) are not tokens. The ranges are byte offsets
-/// of the trimmed token inside `text`, so the surrounding spaces stay outside the span.
-///
+/// Split the comma list into nonempty trimmed slices, marking exact coin matches.
 /// Args:
 ///     text: Comma-separated coin list, in the core's own spelling.
 ///     coin: Token to mark. Compared with [`str::eq_ignore_ascii_case`] after trimming.
 ///
 /// Returns:
 ///     One entry per non-empty token, in list order. The bool is true only for that token.
-pub(crate) fn split_coin_token(text: &str, coin: &str) -> Vec<(Range<usize>, bool)> {
-    let mut out = Vec::new();
-    let mut offset = 0usize;
-    for piece in text.split(',') {
-        let lead = piece.len() - piece.trim_start().len();
-        let trimmed = piece.trim();
-        if !trimmed.is_empty() {
-            let start = offset + lead;
-            out.push((
-                start..start + trimmed.len(),
-                trimmed.eq_ignore_ascii_case(coin),
-            ));
-        }
-        offset += piece.len() + 1;
-    }
-    out
+pub(crate) fn split_coin_token<'a>(text: &'a str, coin: &str) -> Vec<(&'a str, bool)> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .map(|token| (token, token.eq_ignore_ascii_case(coin)))
+        .collect()
 }
 
 /// [`split_coin_token`] for a strategy coin list, whose entries may be separated by spaces,
@@ -59,11 +44,11 @@ pub(crate) fn split_coin_token(text: &str, coin: &str) -> Vec<(Range<usize>, boo
 ///
 /// Returns:
 ///     One entry per entry of the list, in list order. The bool is true only for that token.
-pub(crate) fn split_strategy_coin_token(text: &str, coin: &str) -> Vec<(Range<usize>, bool)> {
+pub(crate) fn split_strategy_coin_token<'a>(text: &'a str, coin: &str) -> Vec<(&'a str, bool)> {
     moon_core::symbol::coin_list::strategy_entries(text)
         .map(|range| {
-            let hit = text[range.clone()].eq_ignore_ascii_case(coin);
-            (range, hit)
+            let token = &text[range];
+            (token, token.eq_ignore_ascii_case(coin))
         })
         .collect()
 }
@@ -109,59 +94,34 @@ pub(crate) enum CoinTokenPiece<'a> {
 /// Returns:
 ///     Pieces in draw order. The hit is present whenever `tokens` contained one.
 pub(crate) fn window_coin_tokens<'a>(
-    tokens: &[(&'a str, bool)],
+    tokens: &'a [(&'a str, bool)],
     budget_chars: Option<usize>,
-) -> Vec<CoinTokenPiece<'a>> {
-    let Some(budget) = budget_chars else {
-        return tokens
-            .iter()
-            .map(|(text, hit)| CoinTokenPiece::Token { text, hit: *hit })
-            .collect();
-    };
-    let Some(hit_at) = tokens.iter().position(|(_, hit)| *hit) else {
-        return tokens
-            .iter()
-            .map(|(text, hit)| CoinTokenPiece::Token { text, hit: *hit })
-            .collect();
-    };
-    let mut start = 0usize;
-    if piece_cost(tokens, 0, hit_at, false) > budget {
-        start = hit_at;
-        while start > 0 && piece_cost(tokens, start - 1, hit_at, true) <= budget {
-            start -= 1;
+) -> impl Iterator<Item = CoinTokenPiece<'a>> {
+    let mut start = 0;
+    if let Some(budget) = budget_chars
+        && let Some(hit) = tokens.iter().position(|(_, hit)| *hit)
+    {
+        start = hit;
+        let mut used = tokens[hit].0.chars().count();
+        for i in (0..hit).rev() {
+            used += 1 + tokens[i].0.chars().count();
+            if used > budget {
+                break;
+            }
+            // A clipped prefix needs an ellipsis and a comma. The whole list needs neither.
+            if i == 0 || used + 2 <= budget {
+                start = i;
+            }
         }
     }
-    let mut pieces = Vec::new();
-    if start > 0 {
-        pieces.push(CoinTokenPiece::Ellipsis);
-    }
-    for (text, hit) in &tokens[start..] {
-        pieces.push(CoinTokenPiece::Token { text, hit: *hit });
-    }
-    pieces
-}
-
-/// Characters used to draw `tokens[start..=end_inclusive]`, plus a leading ellipsis when asked.
-fn piece_cost(
-    tokens: &[(&str, bool)],
-    start: usize,
-    end_inclusive: usize,
-    ellipsis: bool,
-) -> usize {
-    let mut count = 0usize;
-    if ellipsis {
-        count += 1;
-        if start <= end_inclusive {
-            count += 1;
-        }
-    }
-    for (index, (text, _)) in tokens[start..=end_inclusive].iter().enumerate() {
-        if index > 0 {
-            count += 1;
-        }
-        count += text.chars().count();
-    }
-    count
+    (start > 0)
+        .then_some(CoinTokenPiece::Ellipsis)
+        .into_iter()
+        .chain(
+            tokens[start..]
+                .iter()
+                .map(|&(text, hit)| CoinTokenPiece::Token { text, hit }),
+        )
 }
 
 /// How many mono glyphs fit in `width` at `size`.
@@ -197,7 +157,7 @@ pub(crate) fn coin_token_strip(
     max_width: Option<Pixels>,
     cx: &App,
 ) -> AnyElement {
-    token_strip(text, &split_coin_token(text, coin), size, max_width, cx)
+    token_strip(&split_coin_token(text, coin), size, max_width, cx)
 }
 
 /// [`coin_token_strip`] for a strategy coin list, split by [`split_strategy_coin_token`].
@@ -221,30 +181,19 @@ pub(crate) fn strategy_coin_token_strip(
     max_width: Option<Pixels>,
     cx: &App,
 ) -> AnyElement {
-    token_strip(
-        text,
-        &split_strategy_coin_token(text, coin),
-        size,
-        max_width,
-        cx,
-    )
+    token_strip(&split_strategy_coin_token(text, coin), size, max_width, cx)
 }
 
-/// Draw `spans` of `text` as a windowed token strip; the splitting is the caller's.
+/// Draw trimmed tokens as a windowed strip.
 fn token_strip(
-    text: &str,
-    spans: &[(Range<usize>, bool)],
+    tokens: &[(&str, bool)],
     size: Pixels,
     max_width: Option<Pixels>,
     cx: &App,
 ) -> AnyElement {
     let p = MoonPalette::active(cx);
-    let tokens: Vec<(&str, bool)> = spans
-        .iter()
-        .map(|(range, hit)| (&text[range.clone()], *hit))
-        .collect();
     let budget = max_width.map(|width| char_budget(width, size));
-    let pieces = window_coin_tokens(&tokens, budget);
+    let pieces = window_coin_tokens(tokens, budget);
     let mut row = h_flex()
         .flex_none()
         .items_center()

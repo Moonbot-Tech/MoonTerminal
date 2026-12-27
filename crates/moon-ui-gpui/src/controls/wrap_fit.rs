@@ -29,7 +29,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use gpui::{App, Div, Entity, ParentElement, Render, Styled, canvas};
-use moon_ui::{MoonButtonSize, MoonDropdown};
+use moon_ui::MoonButtonSize;
 
 use crate::design;
 
@@ -68,10 +68,6 @@ const MIN_REEXPAND_MARGIN: f32 = 24.0;
 pub(crate) const COMPACT_MIN_W: f32 = 72.0;
 /// Ceiling of a compact trigger; see [`COMPACT_MIN_W`].
 pub(crate) const COMPACT_MAX_W: f32 = 104.0;
-
-/// A fitting bound high enough not to clip anything — the label's NATURAL width is wanted here, and
-/// [`compact_trigger_width`] applies the shared bounds itself, after the glyph is accounted for.
-const UNBOUNDED_FIT_W: f32 = 4000.0;
 
 /// Whether a row's shrinkable controls render compact, and what it takes to undo that.
 ///
@@ -241,16 +237,8 @@ pub(crate) fn compact_trigger_width(cx: &App, label: &str, all_word: &str) -> f3
     // Unbounded on purpose: the component's own clamp is applied below, AFTER the glyph, which is
     // where MoonUI applies it too — clamping the text first and adding the glyph after would land
     // one reservation away from what the component draws.
-    let natural = |text: &str| {
-        MoonDropdown::fitted_trigger_label(
-            cx,
-            text,
-            MoonButtonSize::density(cx),
-            0.0,
-            UNBOUNDED_FIT_W,
-        )
-        .1
-    };
+    let size = MoonButtonSize::density(cx);
+    let natural = |text: &str| super::trigger_fit::natural_px(cx, text, size);
     let text_w = if label == all_word {
         natural(label)
     } else {

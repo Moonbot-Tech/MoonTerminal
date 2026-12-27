@@ -85,14 +85,6 @@ impl Period {
     ///
     /// Returns:
     ///     Matching period, or `None` for an unknown or invalid persisted value.
-    pub(super) fn from_id(id: &str) -> Option<Period> {
-        let now = moon_core::util::now_unix_ms_i64() / 1000;
-        Self::from_id_at(id, now)
-    }
-
-    /// [`from_id`](Self::from_id) at a pinned instant — the same pinned-instant shape
-    /// [`range`](Self::range)/[`range_at`](Self::range_at) already use, so tests can validate
-    /// deterministically.
     ///
     /// A persisted custom range is REJECTED, not clamped, when it cannot have come from the
     /// picker. There is no epoch floor on `f` — no closed trade predates it, but flooring a
@@ -106,10 +98,8 @@ impl Period {
     /// loses no genuine user intent. `to` stays deliberately unbounded against `now` — the picker
     /// lets a user choose a future end date, and that already persists and works today (SQL
     /// simply finds no future rows), so bounding it here would be a regression rather than a
-    /// hardening. `now` is therefore unused inside this rule; it stays a parameter only to keep
-    /// this function's shape symmetric with `range`/`range_at`. `None` here falls through to the
-    /// same default-period fallback (`construct.rs`) an unknown id already does, with no new fallback
-    /// of its own.
+    /// hardening. `None` here falls through to the same default-period fallback
+    /// (`construct.rs`) as an unknown id.
     ///
     /// That fallback is SILENT by design, and deliberately not a `PeriodOutOfRange` alert. A
     /// rejected value here is a discarded PREFERENCE, not a failed read: the period bar renders
@@ -118,7 +108,7 @@ impl Period {
     /// choose. It is the same contract `dock_persist::DOCK_VERSION` already applies to an
     /// incompatible saved layout. Surfacing an error instead would make a corrupt file open a
     /// window that is useless until the user edits the very period the file broke.
-    pub(super) fn from_id_at(id: &str, _now: i64) -> Option<Period> {
+    pub(super) fn from_id(id: &str) -> Option<Period> {
         if let Some(rest) = id.strip_prefix("p-custom:") {
             let (f, t) = rest.split_once(':')?;
             let f: i64 = f.parse().ok()?;

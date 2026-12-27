@@ -228,9 +228,9 @@ impl ProviderDepth {
                 (n + f.count, h + f.honest, v + f.with_volume)
             });
         // Non-empty samples by construction; `filled` was checked above.
-        let counts = spread(&mut counts).unwrap_or(ZERO_SPREAD);
-        let spans = spread(&mut spans).unwrap_or(ZERO_SPREAD);
-        let ages = spread(&mut ages).unwrap_or(ZERO_SPREAD);
+        let counts = spread(&mut counts).expect("one value per filled ring");
+        let spans = spread(&mut spans).expect("one value per filled ring");
+        let ages = spread(&mut ages).expect("one value per filled ring");
         let examples = self
             .examples()
             .iter()
@@ -288,14 +288,6 @@ impl ProviderDepth {
         ]
     }
 }
-
-/// Placeholder for a spread over an empty sample; never printed, since the callers check first.
-const ZERO_SPREAD: Spread = Spread {
-    min: 0.0,
-    median: 0.0,
-    p90: 0.0,
-    max: 0.0,
-};
 
 /// Write one provider's line.
 ///

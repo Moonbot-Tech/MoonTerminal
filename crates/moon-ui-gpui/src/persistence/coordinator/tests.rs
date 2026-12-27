@@ -200,7 +200,7 @@ impl PersistenceSink for RecordingSink {
         self.writes
             .lock()
             .unwrap()
-            .push(format!("badges:{}", badges.rev()));
+            .push(format!("badges:{}", badges.watermark("News", "main")));
         !self.fail_write_once.swap(false, Ordering::SeqCst)
     }
 
@@ -454,13 +454,15 @@ fn shutdown_retries_failed_final_classes_through_the_fallback_sink() {
 
 /// Build all regular autosave classes with a chart count that identifies the captured generation.
 fn workspace_snapshot(count: u32) -> PersistenceSnapshot {
+    let mut badges = TabBadgeSettings::default();
+    badges.mark_read("News", "main", i64::from(count));
     let charts = (0..count)
         .map(|num| ChartTabSpec::new("test".into(), num, moon_core::config::ChartBucket::Shared))
         .collect();
     PersistenceSnapshot::empty()
         .with_charts(charts)
         .with_figures(moon_core::figures::FigureStore::default().snapshot())
-        .with_badges(TabBadgeSettings::default())
+        .with_badges(badges)
         .with_updates(CoreUpdateHistory::default())
         .with_config(
             moon_core::config::AppConfig::headless(Vec::new())
@@ -498,12 +500,12 @@ fn workspace_autosave_coalesces_and_quit_writes_latest_after_blocked_io() {
             "layout:Some(100.0)",
             "charts:1",
             "figures",
-            "badges:0",
+            "badges:1",
             "updates:0",
             "config",
             "charts:3",
             "figures",
-            "badges:0",
+            "badges:3",
             "updates:0",
             "config",
         ]

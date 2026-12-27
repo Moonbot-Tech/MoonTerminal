@@ -103,7 +103,7 @@ impl CrowdParts {
 /// This is the whole invalidation model: the slice that can change is these rows plus the one word
 /// about the wire; the only thing observing it is this view; and it re-renders exactly when one of
 /// them differs.
-#[derive(PartialEq)]
+#[derive(Default, PartialEq)]
 struct Shown {
     rows: Vec<Standing>,
     /// What can be said about the trade stream — `None` when the minute is off, because there is
@@ -207,13 +207,7 @@ impl CrowdStatsView {
             boards_seen: (0, 0),
             trader_marks: HashMap::new(),
             drawing: false,
-            shown: Shown {
-                rows: Vec::new(),
-                wire: None,
-                coins: Vec::new(),
-                traders: Vec::new(),
-                summary: None,
-            },
+            shown: Shown::default(),
         };
         // The tables open on what has ALREADY been counted: a screen shown over a service that has
         // been reading for the rule starts on a full minute rather than on an empty one filling
@@ -237,13 +231,7 @@ impl CrowdStatsView {
             // boards on the other side of that gap are a minute of history — replayed as slides and
             // rank marks they would animate everything that happened while nobody was watching. The
             // screen therefore comes back the way it opens: settled, with what is true now.
-            self.shown = Shown {
-                rows: Vec::new(),
-                wire: None,
-                coins: Vec::new(),
-                traders: Vec::new(),
-                summary: None,
-            };
+            self.shown = Shown::default();
             self.minute_moves = Motion::default();
             self.coin_moves = Motion::default();
             self.trader_moves = Motion::default();
@@ -422,14 +410,8 @@ impl CrowdStatsView {
         // is what this used to do — left the two day boards unsettled, so their rows jumped
         // between places instead of sliding and no rank mark was ever computed for them.
         if self.parts.minute {
-            self.minute_moves.settle(
-                &next
-                    .rows
-                    .iter()
-                    .map(|row| (row.coin.clone(), row.clone()))
-                    .collect::<Vec<_>>(),
-                now,
-            );
+            self.minute_moves
+                .settle(&self.shown.rows, &next.rows, |row| row.coin.clone(), now);
         }
 
         for row in &next.coins {
@@ -443,14 +425,8 @@ impl CrowdStatsView {
                     .beat(&row.coin, row.profit > was.profit, now);
             }
         }
-        self.coin_moves.settle(
-            &next
-                .coins
-                .iter()
-                .map(|row| (row.coin.clone(), row.clone()))
-                .collect::<Vec<_>>(),
-            now,
-        );
+        self.coin_moves
+            .settle(&self.shown.coins, &next.coins, |row| row.coin.clone(), now);
 
         for row in &next.traders {
             if let Some(was) = self.shown.traders.iter().find(|old| {
@@ -464,11 +440,9 @@ impl CrowdStatsView {
             }
         }
         self.trader_moves.settle(
-            &next
-                .traders
-                .iter()
-                .map(|row| (row.id.to_string(), row.clone()))
-                .collect::<Vec<_>>(),
+            &self.shown.traders,
+            &next.traders,
+            |row| row.id.to_string(),
             now,
         );
 

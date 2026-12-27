@@ -662,6 +662,6 @@ impl Backend {
     ///     Nothing; callers must update their authority before publishing.
     fn publish_auto_workspace_layout_revision(&mut self, cx: &mut Context<Self>) {
         self.auto_workspace_layout_revision
-            .update(cx, |revision, revision_cx| revision.advance(revision_cx));
+            .update(cx, |_, cx| cx.notify());
     }
 }

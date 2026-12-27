@@ -169,6 +169,13 @@ fn period_extreme_line_key(period: ExtremePeriod, tag: LineTag) -> Option<&'stat
     }
 }
 
+fn push_part(out: &mut String, separator: &str, piece: &str) {
+    if !out.is_empty() {
+        out.push_str(separator);
+    }
+    out.push_str(piece);
+}
+
 /// A line's name: an unnamed period-extreme line is its own full period name; every other line
 /// keeps its row's title, then what the line is when its detector says ("POC", "Week open").
 pub(crate) fn line_title(title: &RowTitle, tag: Option<LineTag>) -> String {
@@ -179,10 +186,7 @@ pub(crate) fn line_title(title: &RowTitle, tag: Option<LineTag>) -> String {
     }
     let mut out = title.text();
     if let Some(tag) = tag {
-        if !out.is_empty() {
-            out.push_str(PART_SEP);
-        }
-        out.push_str(&t!(tag_key(tag)));
+        push_part(&mut out, PART_SEP, &t!(tag_key(tag)));
     }
     out
 }
@@ -197,10 +201,7 @@ pub(crate) fn has_anchor(first_ms: f64) -> bool {
 pub(crate) fn events_text(events: EventSet) -> String {
     let mut out = String::new();
     for event in events.iter() {
-        if !out.is_empty() {
-            out.push_str(EVENT_SEP);
-        }
-        out.push_str(&t!(event_key(event)));
+        push_part(&mut out, EVENT_SEP, &t!(event_key(event)));
     }
     out
 }
@@ -312,10 +313,7 @@ pub(crate) fn merged_caption<'a>(
 ) -> bool {
     out.clear();
     for name in names {
-        if !out.is_empty() {
-            out.push_str(PART_SEP);
-        }
-        out.push_str(name);
+        push_part(out, PART_SEP, name);
     }
     if out.is_empty() {
         return false;
@@ -347,21 +345,12 @@ fn joined_parts(parts: &[CaptionPart], values: &CaptionValues<'_>, with_name: bo
             CaptionPart::Tf => t!(tf_key(values.tf)).to_string(),
             CaptionPart::Age if !has_anchor(values.first_ms) => continue,
             CaptionPart::Age => age_text(values.now_ms - values.first_ms),
-            CaptionPart::Event => {
-                let text = events_text(values.events);
-                if text.is_empty() {
-                    continue;
-                }
-                text
-            }
+            CaptionPart::Event => events_text(values.events),
         };
         if piece.is_empty() {
             continue;
         }
-        if !out.is_empty() {
-            out.push_str(PART_SEP);
-        }
-        out.push_str(&piece);
+        push_part(&mut out, PART_SEP, &piece);
     }
     out
 }

@@ -55,13 +55,6 @@ pub(super) fn publish(
     else {
         return false;
     };
-    item.bars = snapshot.bars;
-    item.line = snapshot.line;
-    item.delta_24h = snapshot.delta_24h;
-    item.delta_1h = snapshot.delta_1h;
-    item.vol_24h = snapshot.vol_24h;
-    item.vol_1h = snapshot.vol_1h;
-    item.venue = snapshot.venue;
-    item.exchange_kind = snapshot.exchange_kind;
+    item.snapshot = snapshot;
     true
 }

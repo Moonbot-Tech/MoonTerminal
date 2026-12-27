@@ -87,7 +87,7 @@ pub use filed::{
     FilingChanges, Gone, LetGo, cleanings, filed_since, filing_changes_since, let_go_since,
     station_filing_revision,
 };
-use moon_tape_model::tape::Tick;
+use moon_tape_model::tape::{Tick, ticks_inside};
 pub use remote::{TapeFile, decode_prints, encode_prints};
 pub use spare::{CleaningHold, SavedStretches};
 use spare::{Spared, no_collections};
@@ -2270,9 +2270,7 @@ fn insert_span(
         .collect();
     sorted.sort_by(|a, b| a.time_ms.total_cmp(&b.time_ms));
     for (gap_from, gap_to) in super::tiles::gaps_between(&held, from_ms, to_ms) {
-        let lo = sorted.partition_point(|t| (t.time_ms as i64) < gap_from);
-        let hi = sorted.partition_point(|t| (t.time_ms as i64) <= gap_to);
-        let inside = &sorted[lo..hi];
+        let inside = ticks_inside(&sorted, (gap_from, gap_to));
         let blob = codec::encode(inside);
         written += blob.len() as i64;
         conn.execute(

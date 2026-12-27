@@ -71,11 +71,17 @@ fn section_core_ids_forwards_every_member_in_order() {
     assert_eq!(section_core_ids(&members), vec![7, 11, 19]);
 }
 
-/// A section with no members must report `GroupCheck::None`, never the vacuously true `All` — a
-/// saved-group section whose members have all been deleted must not render as complete.
 #[test]
-fn group_check_state_reports_none_for_a_section_with_no_members() {
+fn exchange_label_counts_explicit_members_only() {
     let selected: HashSet<u64> = [1, 2].into_iter().collect();
-
-    assert_eq!(group_check_state(&[], &selected), GroupCheck::None);
+    assert_eq!(exchange_state_label(&[], &selected), None);
+    assert_eq!(exchange_state_label(&[3], &selected), None);
+    assert_eq!(
+        exchange_state_label(&[1, 3], &selected).as_deref(),
+        Some("1/2")
+    );
+    assert_eq!(
+        exchange_state_label(&[1, 2], &selected).as_deref(),
+        Some("2/2")
+    );
 }

@@ -383,35 +383,8 @@ fn replace_snapshots(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct WarnReadKey {
     revision: Option<u64>,
-    core_ids: Vec<CoreId>,
-    server_ips: Vec<IpAddr>,
-}
-
-impl WarnReadKey {
-    /// Build a stable key from unordered scope sets.
-    ///
-    /// Args:
-    ///     revision: Current persistence revision, or `None` when persistence is unavailable.
-    ///     core_ids: Effective core scope.
-    ///     server_ips: Effective server scope.
-    ///
-    /// Returns:
-    ///     A key whose equality does not depend on hash iteration order.
-    pub(super) fn new(
-        revision: Option<u64>,
-        core_ids: &HashSet<CoreId>,
-        server_ips: &HashSet<IpAddr>,
-    ) -> Self {
-        let mut core_ids: Vec<_> = core_ids.iter().copied().collect();
-        core_ids.sort_unstable();
-        let mut server_ips: Vec<_> = server_ips.iter().copied().collect();
-        server_ips.sort_unstable();
-        Self {
-            revision,
-            core_ids,
-            server_ips,
-        }
-    }
+    core_ids: HashSet<CoreId>,
+    server_ips: HashSet<IpAddr>,
 }
 
 /// Last persisted warning rows and the sequence that owns the next publication.
@@ -633,8 +606,8 @@ impl CoreStatusView {
     fn sync_warn_read(
         &mut self,
         cx: &mut Context<Self>,
-        core_ids: &HashSet<CoreId>,
-        server_ips: &HashSet<IpAddr>,
+        core_ids: HashSet<CoreId>,
+        server_ips: HashSet<IpAddr>,
     ) {
         let revision = self
             .backend
@@ -642,7 +615,11 @@ impl CoreStatusView {
             .warn_store
             .as_ref()
             .map(|store| store.revision());
-        let key = WarnReadKey::new(revision, core_ids, server_ips);
+        let key = WarnReadKey {
+            revision,
+            core_ids,
+            server_ips,
+        };
         let Some((sequence, key)) = self.warn_reads.begin(key) else {
             return;
         };
@@ -654,12 +631,10 @@ impl CoreStatusView {
             let executor = cx.update(|cx| cx.background_executor().clone());
             let result = executor
                 .spawn(async move {
-                    let core_ids = key.core_ids.iter().copied().collect();
-                    let server_ips = key.server_ips.iter().copied().collect();
                     crate::backend::core_warn::store::read_recent_episodes_for_scope(
                         &moon_core::config::paths::core_warnings_db_path(),
-                        &core_ids,
-                        &server_ips,
+                        &key.core_ids,
+                        &key.server_ips,
                         WARN_LIST_LIMIT,
                     )
                 })
@@ -746,7 +721,7 @@ impl CoreStatusView {
                 server_addresses,
             )
         };
-        self.sync_warn_read(cx, &core_ids, &server_addresses);
+        self.sync_warn_read(cx, core_ids, server_addresses);
         self.alarms = alarms;
         self.attention = health::attention_count(&rows);
         self.has_warn = groups.iter().any(|group| group.has_warn());
@@ -796,7 +771,7 @@ impl CoreStatusView {
     ) -> (
         Rc<Vec<CoreStatusRow>>,
         Rc<Vec<ordering::FlatLine>>,
-        Vec<&'static str>,
+        Rc<Vec<&'static str>>,
     ) {
         // The build closures must not capture `self`: they run while `flat_cache` is borrowed.
         // A hit check, then a build outside the borrow, then a store whose closure owns the value.
@@ -848,27 +823,22 @@ impl CoreStatusView {
         let columns_key = super::frame_cache::ColumnsKey {
             generation,
             hidden: hidden.clone(),
-            uniform: uniform.iter().map(|fact| fact.key).collect(),
+            uniform: uniform_keys,
             measured_w_bits: self.flat_measured_w.to_bits(),
             font,
             locale,
         };
         let cached_columns = self.frame.borrow_mut().columns.cached(&columns_key);
-        let visible: Vec<&'static str> = match cached_columns {
-            Some(columns) => columns.as_ref().clone(),
+        let visible = match cached_columns {
+            Some(columns) => columns,
             None => {
                 let built = table::projected_column_keys(
                     hidden,
-                    &uniform_keys,
+                    &columns_key.uniform,
                     self.flat_measured_w,
                     &floors,
                 );
-                self.frame
-                    .borrow_mut()
-                    .columns
-                    .store(columns_key, built)
-                    .as_ref()
-                    .clone()
+                self.frame.borrow_mut().columns.store(columns_key, built)
             }
         };
         let sort = self

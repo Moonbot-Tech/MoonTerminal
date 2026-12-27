@@ -33,20 +33,22 @@ pub fn fit_text(text: &str, max_w: f32, measure: impl Fn(&str) -> f32) -> (Strin
         return (text.to_string(), full);
     }
     let budget = max_w - measure(ELLIPSIS);
-    let mut head = String::new();
-    let mut used = 0.0f32;
-    let mut buf = [0u8; 4];
-    for ch in text.chars() {
-        let w = measure(ch.encode_utf8(&mut buf));
-        if used + w > budget {
-            break;
-        }
-        used += w;
-        head.push(ch);
-    }
-    let out = format!("{}{ELLIPSIS}", head.trim_end());
+    let head = fitted_head(text, budget, &measure);
+    let out = format!("{head}{ELLIPSIS}");
     let width = measure(&out);
     (out, width)
+}
+
+fn fitted_head<'a>(text: &'a str, budget: f32, measure: &impl Fn(&str) -> f32) -> &'a str {
+    let mut used = 0.0;
+    for (at, ch) in text.char_indices() {
+        let width = measure(&text[at..at + ch.len_utf8()]);
+        if used + width > budget {
+            return text[..at].trim_end();
+        }
+        used += width;
+    }
+    text.trim_end()
 }
 
 /// Truncate `text` in the middle, keeping at least the last eight characters.
@@ -74,34 +76,22 @@ pub(crate) fn fit_text_middle(
     if full <= max_w {
         return (text.to_string(), full);
     }
-    let count = text.chars().count();
-    if count <= TAIL {
+    let Some((at, _)) = text
+        .char_indices()
+        .rev()
+        .nth(TAIL - 1)
+        .filter(|(at, _)| *at > 0)
+    else {
         return fit_text(text, max_w, measure);
-    }
-    let tail: String = text.chars().skip(count - TAIL).collect();
-    let mark_w = measure(ELLIPSIS);
-    let tail_w = measure(&tail);
-    let mut head = String::new();
-    let budget = max_w - mark_w - tail_w;
-    if budget > 0.0 {
-        let mut used = 0.0f32;
-        let mut buf = [0u8; 4];
-        for ch in text.chars().take(count - TAIL) {
-            let w = measure(ch.encode_utf8(&mut buf));
-            if used + w > budget {
-                break;
-            }
-            used += w;
-            head.push(ch);
-        }
-        let trimmed = head.trim_end().len();
-        head.truncate(trimmed);
-    }
-    let out = if head.is_empty() {
-        format!("{ELLIPSIS}{tail}")
-    } else {
-        format!("{head}{ELLIPSIS}{tail}")
     };
+    let (prefix, tail) = text.split_at(at);
+    let budget = max_w - measure(ELLIPSIS) - measure(tail);
+    let head = if budget > 0.0 {
+        fitted_head(prefix, budget, &measure)
+    } else {
+        ""
+    };
+    let out = format!("{head}{ELLIPSIS}{tail}");
     let width = measure(&out);
     (out, width)
 }
@@ -224,10 +214,7 @@ pub fn wrap_text(
         }
         // The last line takes what fits and says, with an ellipsis, that there was more.
         if out.len() + 1 == max_lines {
-            let (line, w) = fit_text(rest, max_w, &measure);
-            if !line.is_empty() {
-                out.push((line, w));
-            }
+            out.push(fit_text(rest, max_w, &measure));
             return out;
         }
         let count = rest.chars().count().max(1) as f32;
@@ -245,10 +232,7 @@ pub fn wrap_text(
         // `rest` is trimmed on every path, so a space at index 0 cannot happen; a line with no
         // break at all is the unbreakable-word case below.
         let Some(cut) = last_break(rest, end) else {
-            let (line, w) = fit_text(rest, max_w, &measure);
-            if !line.is_empty() {
-                out.push((line, w));
-            }
+            out.push(fit_text(rest, max_w, &measure));
             return out;
         };
         // The candidate, walked back a word at a time until it MEASURES within the budget.
@@ -266,10 +250,7 @@ pub fn wrap_text(
                 // One word, and it does not fit: cut it and end the block rather than split a
                 // figure across two lines, where each half reads as a number of its own.
                 _ => {
-                    let (line, w) = fit_text(rest, max_w, &measure);
-                    if !line.is_empty() {
-                        out.push((line, w));
-                    }
+                    out.push(fit_text(rest, max_w, &measure));
                     return out;
                 }
             }

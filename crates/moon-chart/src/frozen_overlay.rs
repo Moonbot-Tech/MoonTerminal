@@ -89,9 +89,6 @@ const CONNECTOR_ALPHA: f32 = 0.6;
 
 /// Append the overlay's geometry to buffers the order pass already filled.
 ///
-/// Appends, unlike `build_order_geometry`, which clears: the overlay is drawn beside the orders,
-/// never instead of them.
-///
 /// Args:
 ///     overlay: What to draw.
 ///     style: The orders style — the corridor tint, the entry and exit colours and widths.

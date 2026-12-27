@@ -461,12 +461,7 @@ impl SessionManager {
             .with_context(|| strategies::missing_saved_strategy(current))?;
         let kind = strategy.kind();
         let visible = strategies::qualified_schema(&client, &snapshot, proof.schema)
-            .filter(|schema| {
-                schema
-                    .kinds
-                    .iter()
-                    .any(|entry| entry.ordinal() == kind.ordinal())
-            })
+            .filter(|schema| schema.kind_name_for_strategy_kind(kind).is_some())
             .map(|schema| {
                 schema
                     .fields

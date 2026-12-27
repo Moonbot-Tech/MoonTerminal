@@ -28,7 +28,7 @@ use moon_core::market::mini_bars::pause_after;
 use moon_core::market::trade_replay::venue_caps::{KlineRoute, kline_route};
 use moon_core::util::now_unix_ms_i64;
 use moon_core::venue::Venue;
-use moon_ui::{MoonButton, MoonButtonSize, MoonButtonVariant, MoonPalette, h_flex};
+use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, h_flex};
 use rust_i18n::t;
 
 use super::super::axis::TicksAxis;
@@ -888,15 +888,14 @@ impl AnalyticsView {
     /// each exchange. Once per reading of the list, whole: a tape may have grown since, and a core
     /// come that names BTC's market. What was known stays on screen until the answer is there.
     pub(super) fn read_fives(&mut self, cx: &mut Context<Self>) {
-        let btc: HashMap<Arc<str>, String> = (self.exchange_cores(cx).into_iter())
-            .filter_map(|(exchange, at)| Some((exchange, at.btc?)))
-            .collect();
-        let tapes = &mut self.ticks[TicksAxis::Backtest].tapes;
+        let tapes = &self.ticks[TicksAxis::Backtest].tapes;
         let seq = tapes.list_seq;
         if tapes.fives_reading || tapes.base_behind || tapes.fives_of == Some(seq) {
             return;
         }
-        tapes.fives.btc = btc;
+        self.ticks[TicksAxis::Backtest].tapes.fives.btc = (self.exchange_cores(cx).into_iter())
+            .filter_map(|(exchange, at)| Some((exchange, at.btc?)))
+            .collect();
         self.look_at_fives(None, cx);
     }
 
@@ -1066,7 +1065,6 @@ impl AnalyticsView {
         let button = |id: &'static str, label: String| {
             MoonButton::new(id)
                 .variant(MoonButtonVariant::Soft)
-                .size(MoonButtonSize::density(cx))
                 .mono(false)
                 .label(label)
         };

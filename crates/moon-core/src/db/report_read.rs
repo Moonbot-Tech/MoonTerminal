@@ -58,8 +58,8 @@ pub use passes::{ReportFilterExt, query_mini_trades, query_notify_trades, query_
 
 /// One streamed pass over closed trades, for aggregates that must not hold rows.
 mod stream;
+pub use stream::archive_strategy_names;
 pub(crate) use stream::scan_closed_trades_moving;
-pub use stream::{archive_strategy_names, scan_closed_trades};
 
 /// chart items for report reads.
 mod chart;

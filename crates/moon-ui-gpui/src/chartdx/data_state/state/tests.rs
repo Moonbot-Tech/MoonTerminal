@@ -26,28 +26,16 @@ fn captions(engine: &crate::chartdx::ChartEngine) -> Vec<String> {
 /// runs in a child of its own.
 #[test]
 fn a_quiet_chart_follows_the_core_name_and_the_language() {
-    const ROOT: &str = "MOON_QUIET_CAPTION_ROOT";
-    let Some(root) = std::env::var_os(ROOT) else {
-        let root = std::env::temp_dir().join(format!("moon-quiet-caption-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "chartdx::data_state::state::tests::a_quiet_chart_follows_the_core_name_and_the_language",
-                "--nocapture",
-            ])
-            .env(ROOT, &root)
-            .output()
-            .unwrap();
-        let _ = std::fs::remove_dir_all(root);
-        assert!(
-            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        return;
-    };
-    assert!(moon_core::config::paths::set_data_dir_override(root.into()));
+    crate::test_support::fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::a_quiet_chart_follows_the_core_name_and_the_language"
+        ),
+        check_quiet_chart,
+    );
+}
+
+fn check_quiet_chart() {
     crate::test_support::fixtures::on_visual_stack(|| {
         let _locale = crate::test_locale::force("en");
         let mut config = crate::test_support::fixtures::app_config(1);

@@ -1,6 +1,6 @@
 //! inventory items for report reads.
 
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, params_from_iter};
 
 use super::*;
 
@@ -366,16 +366,13 @@ pub fn distinct_strategies(
                 )
             }
         };
-        let mut refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|value| value.as_ref()).collect();
+        let mut second: &[_] = &[];
         if two_arms {
-            let second: Vec<&dyn rusqlite::types::ToSql> =
-                params.iter().map(|value| value.as_ref()).collect();
-            refs.extend(second);
+            second = &params;
         }
         let mut stmt = conn.prepare(&sql).map_err(|e| read_fail(CTX, e))?;
         let rows = stmt
-            .query_map(refs.as_slice(), |row| {
+            .query_map(params_from_iter(params.iter().chain(second)), |row| {
                 Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)?))
             })
             .map_err(|e| read_fail(CTX, e))?;

@@ -1252,7 +1252,7 @@ impl ReportPanel {
             deleted_only: false,
             // Off by default (#1628): an absent stored value shows every trade, as before.
             enabled_strategies_only: false,
-            // On unconditionally, including for a scoped panel where `closed_only` below makes the
+            // On unconditionally, including for a scoped panel where `scoped` below makes the
             // value dormant: one default everywhere beats a field whose seed depends on a host
             // class it does not describe.
             show_open: true,
@@ -1267,7 +1267,6 @@ impl ReportPanel {
             scope_control,
             wrap_fit: crate::controls::wrap_fit::WrapFit::default(),
             dates_rendered: false,
-            closed_only: scope.is_some(),
             selection: ReportSelection::default(),
             seen_row_rejections,
             double_click: double_click::RowDoubleClick::default(),
@@ -1341,11 +1340,10 @@ impl ReportPanel {
         // whenever that strategy is unchecked or deleted today.
         self.enabled_strategies_only = false;
         self.scoped = true;
-        // `show_open` is deliberately NOT written here: `closed_only` below already forces
+        // `show_open` is deliberately NOT written here: `scoped` already forces
         // `RowScope::Closed` for this window at the one composition point, so writing it too would
         // be a second enforcement of one rule — and the user's dormant toolbar value must survive
         // the scope handover, since this window is a singleton reused across scopes.
-        self.closed_only = true;
         self.selection.clear();
         // Mirror first, so the Change event `set_value` emits below finds it already matching.
         self.coin_query = coin_text.clone();

@@ -376,12 +376,9 @@ impl ConnectWizardView {
             Some(Branch::ByKey) => super::by_key::logic::rail_index(
                 self.by_key.step,
                 self.by_key.uid.is_some(),
-                self.by_key.uid.is_some_and(|uid| {
-                    matches!(
-                        self.backend.read(cx).session.status_map().get(&uid),
-                        Some(moon_core::feed::ConnStatus::Ready)
-                    )
-                }),
+                self.by_key
+                    .uid
+                    .is_some_and(|uid| self.backend.read(cx).core_can_command(uid)),
             ),
             Some(Branch::Move) => {
                 let phase = self
@@ -398,10 +395,7 @@ impl ConnectWizardView {
             }
             Some(Branch::Attach) => {
                 if let Some(uid) = self.by_key.uid {
-                    if matches!(
-                        self.backend.read(cx).session.status_map().get(&uid),
-                        Some(moon_core::feed::ConnStatus::Ready)
-                    ) {
+                    if self.backend.read(cx).core_can_command(uid) {
                         3
                     } else {
                         2

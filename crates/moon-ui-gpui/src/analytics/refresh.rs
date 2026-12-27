@@ -33,34 +33,21 @@ const MAX_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 /// Minimum interval between full core-list scans while Calendar remains visible.
 const CORE_METADATA_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Maximum automatic retries for one report generation under persistent SQLite contention.
+/// A writer commit cannot replenish retries while a read is still blocked.
 const MAX_BUSY_RETRIES: u8 = 3;
 
 /// Bounded retry allowance for a transient database outcome.
 #[derive(Default)]
 pub(super) struct BusyRetryBudget {
     attempts: u8,
-    active: bool,
 }
 
 impl BusyRetryBudget {
-    /// Observe another committed generation without replenishing an active retry episode.
-    ///
-    /// A continuous writer stream may advance the generation while a blocked read is still
-    /// running. Only an idle budget may start fresh here; otherwise every commit could turn the
-    /// bounded Busy retry policy into an endless loop.
-    pub(super) fn observe_generation(&mut self) {
-        if !self.active {
-            self.attempts = 0;
-        }
-    }
-
     /// Claim one automatic retry.
     ///
     /// Returns:
     ///     `true` while the active contention episode still has retry allowance.
     pub(super) fn claim(&mut self) -> bool {
-        self.active = true;
         if self.attempts >= MAX_BUSY_RETRIES {
             return false;
         }
@@ -78,7 +65,6 @@ impl BusyRetryBudget {
     /// Close a retry episode after a read completes without a transient outcome.
     pub(super) fn resolve(&mut self) {
         self.attempts = 0;
-        self.active = false;
     }
 
     /// Restore the allowance for an explicit user retry.
@@ -333,7 +319,6 @@ pub(super) struct RefreshGate {
     last_seen_generation: u64,
     last_change_at: Instant,
     pending_since: Option<Instant>,
-    pending: bool,
     pending_overlay: bool,
     /// Whether anything coalesced into the pending refresh was asked for by a person.
     ///
@@ -346,7 +331,7 @@ pub(super) struct RefreshGate {
 impl RefreshGate {
     /// Whether foreground or writer catch-up must run before speculative page preparation.
     pub(super) fn has_pending(&self) -> bool {
-        self.pending
+        self.pending_since.is_some()
     }
 
     /// Create a clean gate aligned with the generation visible at window construction.
@@ -362,7 +347,6 @@ impl RefreshGate {
             last_seen_generation: generation,
             last_change_at: now,
             pending_since: None,
-            pending: false,
             pending_overlay: false,
             pending_user: false,
             timer_armed: false,
@@ -382,13 +366,12 @@ impl RefreshGate {
             return false;
         }
         self.last_seen_generation = generation;
-        if !self.pending {
+        if self.pending_since.is_none() {
             self.pending_since = Some(now);
             self.pending_overlay = false;
             self.pending_user = false;
         }
         self.last_change_at = now;
-        self.pending = true;
         true
     }
 
@@ -404,7 +387,6 @@ impl RefreshGate {
         self.last_seen_generation = generation;
         self.last_change_at = now;
         self.pending_since = None;
-        self.pending = false;
         self.pending_overlay = false;
         self.pending_user = false;
     }
@@ -435,11 +417,8 @@ impl RefreshGate {
         show_overlay: bool,
         urgency: RefreshUrgency,
     ) {
-        if !self.pending {
-            self.pending_since = Some(now);
-        }
+        self.pending_since.get_or_insert(now);
         self.last_change_at = now;
-        self.pending = true;
         self.pending_overlay |= show_overlay;
         self.pending_user |= urgency == RefreshUrgency::User;
     }
@@ -458,12 +437,15 @@ impl RefreshGate {
         // part in, so a pending USER request overrides the interlock. The timer stays armed; when
         // it fires it re-plans, finds nothing pending, and exits, which is exactly what
         // `refresh_started` already documents.
-        if !self.pending || db_active || (self.timer_armed && !self.pending_user) {
+        let Some(since) = self.pending_since else {
+            return RefreshPlan::Idle;
+        };
+        if db_active || (self.timer_armed && !self.pending_user) {
             return RefreshPlan::Idle;
         }
 
         let quiet_due = self.last_change_at + QUIET_PERIOD;
-        let maximum_due = self.pending_since.unwrap_or(self.last_change_at) + MAX_REFRESH_INTERVAL;
+        let maximum_due = since + MAX_REFRESH_INTERVAL;
         // A person is waiting: due now. Only the writer's commits are coalesced.
         let due = if self.pending_user {
             now

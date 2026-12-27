@@ -100,6 +100,19 @@ pub struct ReplayWindow {
 }
 
 impl ReplayWindow {
+    /// Extend both ends by the same margin when the caller already owns the span and budget.
+    pub fn symmetric(open_ms: i64, close_ms: i64, margin_ms: i64, long_position_ms: i64) -> Self {
+        Self {
+            from_ms: open_ms.saturating_sub(margin_ms),
+            to_ms: close_ms.saturating_add(margin_ms),
+            open_ms,
+            close_ms,
+            margin_ms,
+            long_position_ms,
+            over_budget: false,
+        }
+    }
+
     /// Span of the window in milliseconds, always at least one.
     ///
     /// Returns:

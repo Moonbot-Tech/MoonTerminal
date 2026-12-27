@@ -88,7 +88,7 @@ pub fn local_utc_offset_ms_at(now_ms: i64) -> i64 {
 /// Convert days since the Unix epoch to `(year, month, day)` in the proleptic Gregorian calendar.
 ///
 /// This is the crate's single copy of Howard Hinnant's civil-from-days algorithm.
-/// `db::fmt_unix*` and `config::backup` use it so UTC report contracts and snapshot directory names
+/// `db::fmt_unix_secs` and `config::backup` use it so UTC report contracts and snapshot directory names
 /// cannot drift apart. User-facing strategy-version labels use `display_time` instead.
 pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;

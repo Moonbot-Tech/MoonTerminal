@@ -246,7 +246,9 @@ impl AssetsView {
         // multi-core scope reach the gate's 4 Hz cap (`assets_rebuild` in the render diagnostics) —
         // so it costs one pass per rebuild and nothing per repaint. With no active sort this is a no-op and `collect`'s
         // descending-value order stands.
-        let mut entries = self.collect(b);
+        // Losing the last selected core above can turn a Classic filter back into "all".
+        let current = self.query_cores(b);
+        let mut entries = self.collect(b, &current);
         let markets = b.session.market_source();
         self.has_unresolved_market = entries.iter().any(|entry| {
             !entry.market_exists
@@ -257,7 +259,7 @@ impl AssetsView {
         });
         self.sort_entries(&mut entries);
         self.cached_entries = Rc::new(entries);
-        self.cached_aggs = Rc::new(self.per_core(b));
+        self.cached_aggs = Rc::new(Self::per_core(b, current));
         // The roster's measured width is a property of these aggregates, so it dies with them.
         // Clearing rather than recomputing: measuring needs an `App` this method does not have,
         // and the first `render` that actually shows the wallets section refills it.
@@ -350,15 +352,16 @@ impl AssetsView {
         let brand = key.1;
         let mut snapshots = Vec::new();
         for kind in WalletKind::ALL {
-            let all_items = cd.transfer_assets.wallet(kind).to_vec();
+            let all_items = cd.transfer_assets.wallet(kind);
             let total_count = all_items.len();
             if !kind.is_shown(brand, total_count) {
                 continue;
             }
             let thr = self.min_value_usd;
             let mut rows: Vec<TransferAssetRow> = all_items
-                .into_iter()
+                .iter()
                 .filter(|a| super::wallets::above_dust(a.value_usdt, thr))
+                .cloned()
                 .collect();
             rows.sort_by(|a, b| {
                 b.value_usdt

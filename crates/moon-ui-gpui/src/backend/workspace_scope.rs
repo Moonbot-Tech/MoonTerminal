@@ -384,6 +384,17 @@ impl Backend {
                     .is_available()
             })
             .collect();
+        self.membership_scope(group, retained, selected_core, available)
+    }
+
+    /// Count visible members before the panel or the selected Auto core narrows the scope.
+    fn membership_scope(
+        &self,
+        group: &str,
+        retained: crate::workspace::RetainedCoreScope<'_>,
+        selected_core: Option<CoreId>,
+        available: Vec<CoreId>,
+    ) -> crate::workspace::EffectiveCoreScope {
         let membership_total = available.len();
         let cores: Vec<CoreId> = available
             .into_iter()
@@ -440,18 +451,11 @@ impl Backend {
                     .is_configured_active()
             })
             .collect();
-        let membership_total = available.len();
-        let cores: Vec<CoreId> = available
-            .into_iter()
-            .filter(|core| self.core_displayed_in_group(group, *core))
-            .collect();
-        let membership_shown = cores.len();
-        crate::workspace::resolve_group_scope(
-            self.workspace_mode(group),
-            self.valid_auto_workspace_core(group),
-            &cores,
+        self.membership_scope(
+            group,
             retained,
+            self.valid_auto_workspace_core(group),
+            available,
         )
-        .with_membership_counts(membership_shown, membership_total)
     }
 }

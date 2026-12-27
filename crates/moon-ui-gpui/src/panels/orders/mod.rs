@@ -26,6 +26,7 @@ mod tests;
 
 pub(crate) use sort::executed;
 use sort::{apply_main_lift, sort_or_reuse_entries};
+pub(super) use table::{side_label, side_word};
 use view::{
     ALL_COLUMNS_MASK, MainOnTop, OrdCol, OrderKind, OrderOrigin, OrdersViewState, PrimarySort,
 };
@@ -227,17 +228,16 @@ fn order_rows_equal(left: &OrderRow, right: &OrderRow) -> bool {
 /// Mark only the first base-order row for each Main-open core/market pair.
 fn main_highlights(
     entries: &[OrderEntry],
-    main_open: &HashSet<(CoreId, String)>,
+    main_open: &[(CoreId, String)],
 ) -> HashSet<(CoreId, u64)> {
-    let open: HashSet<_> = main_open
+    let mut open: HashSet<_> = main_open
         .iter()
         .map(|(core, market)| (*core, market.as_str()))
         .collect();
-    let mut seen = HashSet::new();
     let mut highlights = HashSet::new();
     for entry in entries {
         let pair = (entry.core, entry.row.market.as_str());
-        if open.contains(&pair) && seen.insert(pair) {
+        if open.remove(&pair) {
             highlights.insert((entry.core, entry.row.uid));
         }
     }
@@ -278,6 +278,21 @@ struct OrdersInputs<'a> {
     main_open: &'a [(CoreId, String)],
 }
 
+impl OrdersInputs<'_> {
+    fn into_key(self) -> OrdersCacheKey {
+        OrdersCacheKey {
+            data_sig: self.signatures.0,
+            names_sig: self.signatures.1,
+            view: self.view,
+            scope_cores: self.scope_ids.to_vec(),
+            current: self.current.map(|(core, market)| (core, market.to_owned())),
+            coin: self.coin.to_owned(),
+            strategy_mask: self.strategy_mask.to_owned(),
+            main_open: self.main_open.to_vec(),
+        }
+    }
+}
+
 /// Decide observer work and own the replacement identity only for changed row inputs.
 fn orders_observe_step(
     stored: Option<&OrdersCacheKey>,
@@ -286,18 +301,7 @@ fn orders_observe_step(
 ) -> (ObserveAction, Option<OrdersCacheKey>) {
     let changed = stored.is_none_or(|stored| !stored.matches(&inputs));
     let action = orders_observe_action(changed, due);
-    let key = changed.then(|| OrdersCacheKey {
-        data_sig: inputs.signatures.0,
-        names_sig: inputs.signatures.1,
-        view: inputs.view,
-        scope_cores: inputs.scope_ids.to_vec(),
-        current: inputs
-            .current
-            .map(|(core, market)| (core, market.to_owned())),
-        coin: inputs.coin.to_owned(),
-        strategy_mask: inputs.strategy_mask.to_owned(),
-        main_open: inputs.main_open.to_vec(),
-    });
+    let key = changed.then(|| inputs.into_key());
     (action, key)
 }
 
@@ -373,9 +377,6 @@ pub struct OrdersPanel {
     /// Context-qualified column-storage ID: `orders-table:dock` or `orders-table:win`.
     /// [`Self::mark_table_detached`] switches detached windows to `:win`, keeping widths per mode.
     widths_id: String,
-    /// `(core, market)` pairs open in this group's Main stack, used for lift-to-top sorting.
-    /// Rebuilt by [`Self::rebuild_cache`].
-    main_open: Rc<HashSet<(CoreId, String)>>,
     /// `(core, uid)` of the first base-sorted order for each Main-open `(core, market)` pair.
     /// Exactly these rows are highlighted, one per pair. Rebuilt by [`Self::rebuild_cache`].
     highlight: Rc<HashSet<(CoreId, u64)>>,
@@ -431,6 +432,20 @@ impl OrdersPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let mut this = Self::without_cached_rows(backend, group, window, cx);
+        this.apply_ctx_columns(cx);
+        this.apply_ctx_sort(cx);
+        let backend = this.backend.clone();
+        this.rebuild_cache(backend.read(cx));
+        this
+    }
+
+    fn without_cached_rows(
+        backend: Entity<Backend>,
+        group: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let coin_input = cx.new(|cx| MoonInputState::new(window, cx));
         cx.subscribe(
             &coin_input,
@@ -475,15 +490,7 @@ impl OrdersPanel {
             }
             let (action, key) = orders_observe_step(
                 this.cache_key.as_ref(),
-                OrdersInputs {
-                    signatures,
-                    view: this.view,
-                    scope_ids: scope.ids(),
-                    current,
-                    coin: &this.coin_query,
-                    strategy_mask: &this.strategy_mask,
-                    main_open: b.main_open_markets(&this.group),
-                },
+                this.cache_inputs(b, &scope, signatures, current),
                 due,
             );
             if let Some(key) = key {
@@ -504,7 +511,15 @@ impl OrdersPanel {
         .detach();
         let core_filter_revision = backend.read(cx).core_filter_revision();
         cx.observe(&core_filter_revision, |this, _revision, cx| {
-            this.adopt_broadcast_core_filter(cx)
+            if this.adopt_broadcast_core_filter(cx)
+                && !this
+                    .effective_scope(this.backend.read(cx))
+                    .is_workspace_owned()
+            {
+                let backend = this.backend.clone();
+                this.rebuild_cache(backend.read(cx));
+                cx.notify();
+            }
         })
         .detach();
         // Column reordering and resizing mutate `table_state` and emit `notify`. Observe those
@@ -581,7 +596,6 @@ impl OrdersPanel {
             row_scroll: moon_ui::MoonVirtualListScrollHandle::new(),
             widths_id,
             col_order_cache: initial_order,
-            main_open: Rc::new(HashSet::new()),
             highlight: Rc::new(HashSet::new()),
             stop_overlay: std::collections::HashMap::new(),
             count_real: 0,
@@ -589,13 +603,9 @@ impl OrdersPanel {
             dock: None,
             focus: cx.focus_handle(),
         };
-        this.apply_ctx_columns(cx);
-        this.apply_ctx_sort(cx);
         // A panel created while a filter is on air joins it: a tab detached, re-docked or restored
         // from a saved layout must not be the one surface still showing every core.
         this.adopt_broadcast_core_filter(cx);
-        let backend_for_initial_cache = this.backend.clone();
-        this.rebuild_cache(backend_for_initial_cache.read(cx));
         this
     }
 
@@ -632,34 +642,21 @@ impl OrdersPanel {
         (scope, signatures, current)
     }
 
-    /// Own an already-resolved cache identity only when its rows must be rebuilt.
-    ///
-    /// Args:
-    ///     b: Backend snapshot providing Main-open markets.
-    ///     scope: Effective scope already resolved by the caller.
-    ///     signatures: Data and name signatures already computed by the caller.
-    ///     current: Validated borrowed current-market target, if filtering is enabled.
-    ///
-    /// Returns:
-    ///     Cache key that changes for every input consumed by [`Self::build_entries`].
-    fn cache_key_with(
-        &self,
-        b: &Backend,
-        scope: &EffectiveCoreScope,
+    fn cache_inputs<'a>(
+        &'a self,
+        b: &'a Backend,
+        scope: &'a EffectiveCoreScope,
         signatures: (u64, u64),
-        current: Option<(CoreId, &str)>,
-    ) -> OrdersCacheKey {
-        OrdersCacheKey {
-            data_sig: signatures.0,
-            names_sig: signatures.1,
+        current: Option<(CoreId, &'a str)>,
+    ) -> OrdersInputs<'a> {
+        OrdersInputs {
+            signatures,
             view: self.view,
-            scope_cores: scope.ids().to_vec(),
-            current: current.map(|(core, market)| (core, market.to_string())),
-            coin: self.coin_query.clone(),
-            strategy_mask: self.strategy_mask.clone(),
-            // Track every market open in the Main stack, whether it holds one fullscreen chart or
-            // several charts. One row per `(core, market)` is highlighted and may be lifted.
-            main_open: b.main_open_markets(&self.group).to_vec(),
+            scope_ids: scope.ids(),
+            current,
+            coin: &self.coin_query,
+            strategy_mask: &self.strategy_mask,
+            main_open: b.main_open_markets(&self.group),
         }
     }
 
@@ -805,35 +802,21 @@ impl OrdersPanel {
     /// rebuild is skipped, because Auto's effective scope cannot have changed.
     ///
     /// Args:
-    ///     cx: Panel context used to rebuild cached rows and request a repaint.
+    ///     cx: Panel context used to read the broadcast.
     ///
     /// Returns:
-    ///     Nothing; a broadcast about other groups and an unchanged selection both rebuild nothing.
-    fn adopt_broadcast_core_filter(&mut self, cx: &mut Context<Self>) {
-        let broadcast = self.backend.read(cx).core_filter().clone();
+    ///     Whether the retained Classic filter changed.
+    fn adopt_broadcast_core_filter(&mut self, cx: &App) -> bool {
+        let b = self.backend.read(cx);
+        let broadcast = b.core_filter();
         // Nothing published and nothing retained is the whole life of a terminal where the feature
         // is never used, and every panel construction passes through here: leave before paying for
         // the group's core list.
         if broadcast.is_empty() && self.sel_cores.is_empty() {
-            return;
+            return false;
         }
-        let available: Vec<CoreId> = self
-            .group_cores(self.backend.read(cx))
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect();
-        if !crate::controls::apply_core_broadcast(&mut self.sel_cores, &broadcast, available) {
-            return;
-        }
-        if self
-            .effective_scope(self.backend.read(cx))
-            .is_workspace_owned()
-        {
-            return;
-        }
-        let backend = self.backend.clone();
-        self.rebuild_cache(backend.read(cx));
-        cx.notify();
+        let available = self.group_cores(b).into_iter().map(|(id, _)| id);
+        crate::controls::apply_core_broadcast(&mut self.sel_cores, broadcast, available)
     }
 
     /// Collect, filter, and base-sort rows.
@@ -902,13 +885,12 @@ impl OrdersPanel {
             return;
         }
         let (scope, signatures, current) = self.resolve_inputs(b);
-        let key = self.cache_key_with(b, &scope, signatures, current);
+        let key = self.cache_inputs(b, &scope, signatures, current).into_key();
         self.rebuild_cache_with(b, &scope, key);
     }
 
     /// Rebuild rows using the observer's resolved scope and owned key without resolving again.
     fn rebuild_cache_with(&mut self, b: &Backend, scope: &EffectiveCoreScope, key: OrdersCacheKey) {
-        self.main_open = Rc::new(key.main_open.iter().cloned().collect());
         let order_revisions = {
             let store = b.session.store();
             b.session
@@ -931,10 +913,10 @@ impl OrdersPanel {
         self.order_revisions = order_revisions;
         // Highlight the first row in base order for each Main-open `(core, market)` pair, not every
         // order for that market.
-        let highlight = main_highlights(&entries, &self.main_open);
+        let highlight = main_highlights(&entries, &key.main_open);
         // Stably lift Main-associated rows over the base order, preserving order within each group,
         // unless an explicit header sort is active.
-        apply_main_lift(&mut entries, &key.view, &highlight, &self.main_open);
+        apply_main_lift(&mut entries, &key.view, &highlight, &key.main_open);
         self.highlight = Rc::new(highlight);
         self.cached_entries = Rc::new(entries);
         self.cache_key = Some(key);

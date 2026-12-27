@@ -843,14 +843,7 @@ pub(super) fn stop_jump_level(
 
 /// The peak a trailing stop's reason prints — `PeakPrice = X;` — when it is a usable price.
 pub fn stated_peak(reason: &str) -> Option<f64> {
-    const MARKER: &str = "PeakPrice =";
-    let at = reason.find(MARKER)? + MARKER.len();
-    let rest = reason[at..].trim_start();
-    let len = rest
-        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .filter(|&len| len > 0)?;
-    let value: f64 = rest[..len].parse().ok()?;
-    (value.is_finite() && value > 0.0).then_some(value)
+    stop_facts::stated_number(reason, "PeakPrice =").map(|(value, _)| value)
 }
 
 /// Where the stop took over an archived line: the first move at or past the stop level, no
@@ -919,17 +912,10 @@ pub(super) fn archived_stop_jump(
 /// into the end of the text answers `None`, and [`verify_stop`] judges that stop by its moment
 /// and its line alone.
 pub fn stated_stop_level(reason: &str) -> Option<f64> {
-    const MARKER: &str = "StopLoss fixed:";
-    let at = reason.find(MARKER)? + MARKER.len();
-    let rest = reason[at..].trim_start();
-    let len = rest
-        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .filter(|&len| len > 0)?;
-    let token = &rest[..len];
-    let value: f64 = token.parse().ok()?;
+    let (value, token) = stop_facts::stated_number(reason, "StopLoss fixed:")?;
     let decimals = token.split_once('.').map_or(0, |(_, frac)| frac.len());
     let half_unit = 0.5 * 10f64.powi(-(decimals as i32));
-    (value.is_finite() && value > 0.0 && half_unit / value <= PRICE_TOLERANCE).then_some(value)
+    (half_unit / value <= PRICE_TOLERANCE).then_some(value)
 }
 
 /// How far a modelled entry may sit from the fact and still be the same order, per cent: the

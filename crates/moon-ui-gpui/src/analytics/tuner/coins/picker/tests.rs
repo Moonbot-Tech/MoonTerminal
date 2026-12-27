@@ -1,3 +1,4 @@
+use super::super::fields::ChipKind;
 use super::super::state::CoinLists;
 use super::{black_value, build, build_white, white_value};
 use moon_core::db::coin_lists::{CoinListEntries, CoinListRow, CoinListRows};
@@ -59,12 +60,13 @@ fn the_field_follows_the_edit_not_the_saved_list() {
         &jiff::tz::TimeZone::UTC,
     );
     assert_eq!(texts(&f), vec!["ETH", "BTC"], "the new tick leads");
-    assert!(f[0].pending && !f[1].pending);
+    assert_eq!(f[0].kind, ChipKind::Added);
+    assert_eq!(f[1].kind, ChipKind::Saved);
 
     // Unticked: still drawn, but as a removal to undo — not as a listed coin.
     let f = build(&data, &set(&[]), &set(&["BTC"]), &jiff::tz::TimeZone::UTC);
     assert_eq!(f.len(), 1);
-    assert!(f[0].removed && !f[0].pending);
+    assert_eq!(f[0].kind, ChipKind::Removed);
 }
 
 /// A pending tick has no date and no core — claiming either would say the strategy
@@ -80,7 +82,7 @@ fn a_pending_tick_claims_no_date_and_no_core() {
     );
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].at, None);
-    assert_eq!(f[0].fresh, 1.0, "just added — the brightest there is");
+    assert_eq!(f[0].alpha, 1.0, "just added — the brightest there is");
     assert!(!f[0].tip.contains('·') || f[0].tip.matches('·').count() == 1);
 }
 
@@ -154,7 +156,7 @@ fn a_single_date_list_is_uniformly_bright() {
             &jiff::tz::TimeZone::UTC,
         );
         assert!(
-            f.iter().all(|c| c.fresh == 1.0),
+            f.iter().all(|c| c.alpha == 1.0),
             "a list saved in one go is all bright, age={age}"
         );
     }
@@ -176,10 +178,10 @@ fn a_spread_runs_newest_bright_to_oldest_dim() {
     let picked = set(&["NEW", "MID", "OLD"]);
     let f = build(&data, &picked, &picked, &jiff::tz::TimeZone::UTC);
     assert_eq!(texts(&f), vec!["NEW", "MID", "OLD"]);
-    assert_eq!(f[0].fresh, 1.0);
-    assert_eq!(f[2].fresh, 0.0);
+    assert_eq!(f[0].alpha, 1.0);
+    assert_eq!(f[2].alpha, super::OLDEST_ALPHA);
     assert!(
-        f[1].fresh > 0.0 && f[1].fresh < 1.0,
+        f[1].alpha > super::OLDEST_ALPHA && f[1].alpha < 1.0,
         "the middle is between"
     );
 }
@@ -197,9 +199,12 @@ fn a_future_date_stays_inside_the_ramp() {
     };
     let picked = set(&["FUTURE", "PAST"]);
     let f = build(&data, &picked, &picked, &jiff::tz::TimeZone::UTC);
-    assert!(f.iter().all(|c| (0.0..=1.0).contains(&c.fresh)));
-    assert_eq!(f[0].fresh, 1.0);
-    assert_eq!(f[1].fresh, 0.0);
+    assert!(
+        f.iter()
+            .all(|c| (super::OLDEST_ALPHA..=1.0).contains(&c.alpha))
+    );
+    assert_eq!(f[0].alpha, 1.0);
+    assert_eq!(f[1].alpha, super::OLDEST_ALPHA);
 }
 
 /// A saved coin the edit removed stays in the field, flagged, so it can be undone — and
@@ -220,7 +225,7 @@ fn a_removed_saved_coin_stays_flagged_and_is_never_written() {
     let f = build(&data, &work.black, &saved.black, &jiff::tz::TimeZone::UTC);
     let gone: Vec<_> = f
         .iter()
-        .filter(|c| c.removed)
+        .filter(|c| c.kind == ChipKind::Removed)
         .map(|c| c.text.to_string())
         .collect();
     assert_eq!(
@@ -228,11 +233,14 @@ fn a_removed_saved_coin_stays_flagged_and_is_never_written() {
         ["XBBB", "XBBB_0626"],
         "both written entries stay, struck through"
     );
-    assert!(f.iter().all(|c| c.removed != (c.token.as_ref() == "XAAA")));
+    assert!(
+        f.iter()
+            .all(|c| (c.kind == ChipKind::Removed) != (c.token.as_ref() == "XAAA"))
+    );
 
     let w = build_white(&data.white, &work.white, &saved.white);
     assert_eq!(w.len(), 1);
-    assert!(w[0].removed && w[0].tip.contains("removed on save"));
+    assert!(w[0].kind == ChipKind::Removed && w[0].tip.contains("removed on save"));
 
     let value = |cache| {
         black_value(
@@ -259,7 +267,9 @@ fn the_whitelist_field_is_sorted_by_token_without_dates() {
     );
     assert_eq!(texts(&w), ["XAAA", "XBBB", "XCCC"]);
     assert!(w.iter().all(|c| c.at.is_none()));
-    assert!(w[1].pending && !w[0].pending && !w[2].pending);
+    assert_eq!(w[1].kind, ChipKind::Added);
+    assert_eq!(w[0].kind, ChipKind::Saved);
+    assert_eq!(w[2].kind, ChipKind::Saved);
 }
 
 /// Replacing `picker::build`'s selected-zone formatter with `fmt_unix_date` would show
@@ -298,7 +308,9 @@ fn the_kept_hover_lines_follow_the_language() {
     let mut state = super::CoinListsState::default();
     let mut tips = || {
         let zone = jiff::tz::TimeZone::UTC;
-        let (black, _) = super::fields_for(&mut state, &data, &work, &saved, 1, &zone);
+        let black = &super::fields_for(&mut state, &data, &work, &saved, 1, &zone)
+            .black
+            .chips;
         let kept = black.as_ptr();
         let tips: Vec<String> = black.iter().map(|c| c.tip.to_string()).collect();
         (kept, tips)

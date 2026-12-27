@@ -620,7 +620,6 @@ pub(super) fn build_core_subtree(
                     id: sid_u,
                     name: h.name.clone(),
                     kind: h.kind.clone(),
-                    is_short: h.is_short,
                     highlighted: if view.sel.is_empty() {
                         view.selected == Some(key)
                     } else {

@@ -48,7 +48,7 @@ pub(super) fn classify(line: &str) -> (Option<&str>, Kind, &str) {
         || lower.contains("fatal")
     {
         Kind::Error
-    } else if lower.contains("warn") || lower.contains("login stopped") {
+    } else if lower.contains("warn") {
         Kind::Warn
     } else {
         Kind::Plain

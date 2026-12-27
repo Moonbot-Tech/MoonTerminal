@@ -21,7 +21,7 @@ impl StrategiesView {
             // `value` already includes the current draft. Synchronize silently; `sync_value` does
             // not emit Change and therefore cannot loop staged edits.
             let state = state.clone();
-            state.update(cx, |s, cx| s.sync_value(value.clone(), cx));
+            state.update(cx, |s, cx| s.sync_value(value, cx));
             return state;
         }
         let state = cx.new(|cx| MoonInputState::new(window, cx).default_value(value));
@@ -52,7 +52,7 @@ impl StrategiesView {
             }
             // As in `field_input_state`, synchronize silently to the current value.
             let state = state.clone();
-            state.update(cx, |s, cx| s.sync_value(value.clone(), cx));
+            state.update(cx, |s, cx| s.sync_value(value, cx));
             return state;
         }
         let state = cx.new(|cx| MoonTextAreaState::new(window, cx).default_value(value));

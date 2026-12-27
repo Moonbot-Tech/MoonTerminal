@@ -4,7 +4,7 @@
 //! The Screener's Levels grid runs this per market on a background thread, to rank the markets and
 //! again for the ones in its cells; nothing here runs on a timer or per frame. It calls exactly the
 //! functions the chart calls — [`super::detect`], [`super::take::select`],
-//! [`super::events::line_events`] and [`super::confluence::confluence`] — so a coin the screener
+//! [`super::events::events_for_line`] and [`super::confluence::confluence`] — so a coin the screener
 //! picks shows the same lines and marks when the same rows are drawn on a chart. The chart's
 //! cross-row rule is applied here too, in the
 //! chart's order: each row's `take` first, then a formation two rows both KEEP is one line, under
@@ -120,7 +120,7 @@ use moon_core::market::kline_cache::KIND_5M_MS;
 
 use super::confluence::{PlacedLine, confluence};
 use super::coverage::{bars_to_search, since_long_gap};
-use super::events::{EventSet, bars_read, false_break_window, line_events};
+use super::events::{EventSet, bars_read, events_for_line, false_break_window};
 use super::extremes::with_day_so_far;
 use super::first_wick::{PriceSpan, closed_until, ends_at_once, swept};
 use super::history::{history_full, needed_since_listing};
@@ -128,11 +128,12 @@ use super::rank::ranked_at;
 use super::twins::{RowPick, TwinRow, select_rows};
 use super::{DetectCtx, Found, atr, bar_ok, detect, price_of, resample_5m, take, with_ring_rows};
 
-/// How long past a bucket's close the newest bucket waits for its missing 5-minute rows, ms.
+/// How long to wait for the newest closed bucket to receive its missing 5-minute bars, in ms.
 ///
-/// Mirrors `LAG_CAP_MS` of the chart's job: inside the cap an incomplete newest bucket is left out
-/// (its high and low would be wrong); past it the bucket is taken as it is — an illiquid market may
-/// simply have no row for a quiet five minutes.
+/// The recorder can still be writing the last of an hour's twelve bars. Using the partial
+/// bucket could leave a wrong high or low on screen until the next hour closes. The chart
+/// retries while the bucket is withheld. After this interval both the chart and screener
+/// use the available bars, since a quiet market may have no trades in the missing interval.
 pub const LAG_CAP_MS: i64 = 5 * 60_000;
 
 /// Longest a market's newest closed 5-minute row may have closed before `now_ms` for its lines to
@@ -333,8 +334,6 @@ struct Scratch {
     m5: Vec<ChartCandle>,
     /// One row's closed bars of its timeframe.
     bars: Vec<ChartCandle>,
-    /// `line_events` output for one line.
-    events: Vec<EventSet>,
     /// Every scanned row's detector run, before any selection.
     runs: Vec<RowRun>,
     /// Every kept line of every scanned row.
@@ -450,7 +449,7 @@ impl ScanResult {
 /// each row's `take` keeps its lines against the last price at `now_ms`, and a formation two rows
 /// both keep is one line ([`super::twins::select_rows`]): the survivor is the more precisely named,
 /// shows the union of both rows' marks, and the row that lost it takes its next line. Then
-/// `line_events` marks each kept line from the row's closed bars (it reads only the newest
+/// `events_for_line` marks each kept line from the row's closed bars (it reads only the newest
 /// `events::bars_read(policy)` valid ones). Then confluence across every row's kept lines, set
 /// where a line's marks ask for it.
 ///
@@ -486,7 +485,6 @@ pub fn scan_market(
         base,
         m5,
         bars,
-        events,
         runs,
         kept,
         placed,
@@ -503,7 +501,7 @@ pub fn scan_market(
         run_rows(rows, m5, native, now_ms, price_tick, bars, runs);
         drop_swept(rows, base, native, price, now_ms, runs);
         let picks = pick_rows(rows, runs, price, now_ms);
-        keep_lines(rows, runs, &picks, price, now_ms, events, kept);
+        keep_lines(rows, runs, &picks, price, now_ms, kept);
         mark_confluence(kept, placed, near);
     }
     out.last_price = last_price;
@@ -539,7 +537,7 @@ fn run_rows(
         // The events get their OWN tail, not the detector's: a row needing one bar (round prices,
         // a period level) still judges a breakout by the closes before it. Every bar here is
         // valid (the 5-minute rows and the native candles are filtered), so `bars_read` of them is
-        // exactly what `line_events` reads.
+        // exactly what `events_for_line` reads.
         let events_tail = u32::try_from(bars_read(row.params.broken_policy())).unwrap_or(u32::MAX);
         let own = native.iter().find(|n| n.tf == row.tf);
         let look_back = needed.max(events_tail);
@@ -547,7 +545,7 @@ fn run_rows(
         let listed_ms = own.and_then(|own| own.listed_ms);
         // A level that ends at the first wick is never one of the bars before a hole: price may
         // have gone past it in there.
-        let read = bars_to_search(&row.params, tail(bars, needed), tf_ms);
+        let read = bars_to_search(&row.params, newest_bars(bars, needed), tf_ms);
         let full_at = needed_since_listing(needed, &row.params, listed_ms, now_ms);
         if read.is_empty() || !history_full(read.len(), full_at, &row.params) {
             continue;
@@ -562,7 +560,7 @@ fn run_rows(
         runs.push(RowRun {
             row: at,
             found,
-            recent: tail(bars, events_tail).to_vec(),
+            recent: newest_bars(bars, events_tail).to_vec(),
         });
     }
 }
@@ -647,7 +645,6 @@ fn pick_rows(rows: &[ScanRow], runs: &[RowRun], price: f64, now_ms: f64) -> Vec<
 ///     picks: The picks of [`pick_rows`], one per run.
 ///     price: The price lines are placed against.
 ///     now_ms: The reference time, Unix ms.
-///     events: Scratch for one line's `line_events` output.
 ///     kept: Empty on entry; one [`Kept`] appended per placed line, in run and pick order.
 fn keep_lines(
     rows: &[ScanRow],
@@ -655,7 +652,6 @@ fn keep_lines(
     picks: &[RowPick],
     price: f64,
     now_ms: f64,
-    events: &mut Vec<EventSet>,
     kept: &mut Vec<Kept>,
 ) {
     for (run_ix, (run, pick)) in runs.iter().zip(picks).enumerate() {
@@ -670,15 +666,7 @@ fn keep_lines(
                 continue;
             };
             let line_marks = pick.joined_of(ix).copied().unwrap_or(row.marks);
-            line_events(
-                std::slice::from_ref(f),
-                &run.recent,
-                price,
-                now_ms,
-                &line_marks,
-                policy,
-                events,
-            );
+            let events = events_for_line(f, &run.recent, price, now_ms, &line_marks, policy);
             kept.push(Kept {
                 line: ScanLine {
                     row_ix: row.row_ix,
@@ -686,7 +674,7 @@ fn keep_lines(
                     price: line_price,
                     distance_pct: (line_price - price) / price * 100.0,
                 },
-                events: events.first().copied().unwrap_or_default(),
+                events,
                 marks: line_marks,
                 run: run_ix,
                 found_ix: ix,
@@ -870,7 +858,7 @@ fn fill_from_native(
 }
 
 /// The newest `n` bars of `bars`.
-fn tail(bars: &[ChartCandle], n: u32) -> &[ChartCandle] {
+pub fn newest_bars(bars: &[ChartCandle], n: u32) -> &[ChartCandle] {
     let n = usize::try_from(n).unwrap_or(usize::MAX).min(bars.len());
     &bars[bars.len() - n..]
 }

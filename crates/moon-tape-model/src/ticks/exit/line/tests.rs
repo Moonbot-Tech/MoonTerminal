@@ -176,6 +176,7 @@ fn custom_ema_sells_at_next_print_after_latency() {
         (w.exit.kind, w.exit.t_ms, w.exit.price),
         (ExitKind::CustomEma, 1_500, 98.0)
     );
+    assert_eq!(w.custom_ema_fired_ms, Some(1_000));
     assert_eq!(w.stop_trigger, None);
     assert_eq!(w.stop_fired_ms, None);
 }

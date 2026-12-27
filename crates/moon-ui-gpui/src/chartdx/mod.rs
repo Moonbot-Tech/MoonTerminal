@@ -126,7 +126,7 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 
 use backend::PlatformLayers;
-use pane::{Container, ContainerKind};
+use pane::Container;
 use types::{
     BackgroundParams, BookStyle, CandleGpu, CandleStyleGpu, ChartCross, ChartViewGpu, CursorParams,
     GridParams, HvolRowGpu, HvolStyleGpu, PriceStyleGpu, ReadoutRect, SideVolumeGpu, TickStyleGpu,

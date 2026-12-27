@@ -11,9 +11,6 @@
 //! default. The panel shows addresses; hiding them is something the user does deliberately
 //! before sharing a screen, from the toolbar IP button.
 //! Nothing here is persisted, so a fresh panel always comes up showing addresses.
-//!
-//! The length-hiding property of the mask lives with the mask CONSTANT in the renderer, not here:
-//! this module decides only WHICH state a cell is in.
 
 use std::net::IpAddr;
 
@@ -24,50 +21,12 @@ pub(super) const IP_MASK: &str = "************";
 /// Visible "no address" glyph. An empty cell used to look the same as a mask that failed to draw.
 pub(super) const IP_ABSENT: &str = "\u{2014}";
 
-/// What one server's IP cell shows this frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum IpCell {
-    /// The terminal knows the address and the column is unmasked.
-    Shown(IpAddr),
-    /// The terminal knows the address and the user has masked the column.
-    Masked,
-    /// No endpoint has reached the store for this server, so there is no address to show or hide.
-    Unknown,
-}
-
-/// Resolve what one server's IP cell shows.
-///
-/// `masked` is panel-wide, so it can only ever hide an address that EXISTS. A server with no
-/// address stays [`IpCell::Unknown`] whether or not the column is masked, and that precedence is
-/// load-bearing: masking an unknown address into a run of asterisks would have the panel claim an
-/// address it does not have, which is a worse version of the bug this replaces.
-///
-/// Args:
-///     address: The server's shared endpoint address, when one has reached the store.
-///     masked: Whether the user has hidden the whole IP column.
-///
-/// Returns:
-///     The state this frame's cell renders.
-/// The text one [`IpCell`] paints.
-///
-/// Args:
-///     cell: Resolved state from [`ip_cell`].
-///
-/// Returns:
-///     The address, the fixed mask, or the absent glyph.
-pub(super) fn ip_text(cell: IpCell) -> String {
-    match cell {
-        IpCell::Shown(address) => address.to_string(),
-        IpCell::Masked => IP_MASK.to_string(),
-        IpCell::Unknown => IP_ABSENT.to_string(),
-    }
-}
-
-pub(super) fn ip_cell(address: Option<IpAddr>, masked: bool) -> IpCell {
+/// A mask hides a known address. An unknown address always renders as a dash.
+pub(super) fn ip_text(address: Option<IpAddr>, masked: bool) -> String {
     match address {
-        None => IpCell::Unknown,
-        Some(_) if masked => IpCell::Masked,
-        Some(address) => IpCell::Shown(address),
+        None => IP_ABSENT.to_string(),
+        Some(_) if masked => IP_MASK.to_string(),
+        Some(address) => address.to_string(),
     }
 }
 

@@ -216,7 +216,7 @@ fn missing_header_override_keeps_the_legacy_default() {
 #[test]
 fn explicit_header_sort_outranks_the_main_lift() {
     let highlighted = HashSet::from([(1u64, 2u64)]);
-    let main_open = HashSet::from([(1u64, "BBBUSDT".to_string())]);
+    let main_open = [(1u64, "BBBUSDT".to_string())];
     // Comparator order: extreme PNL first (uid 1), highlighted Main row second (uid 2).
     let comparator_order = [entry(1, 1, "AAA", 10.0), entry(1, 2, "BBB", 1.0)];
 

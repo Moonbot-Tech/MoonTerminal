@@ -769,15 +769,7 @@ pub fn spawn(
                 detached.view
             }
             None => cx
-                .new(|cx| {
-                    StubPanel::new(
-                        "?",
-                        t!("dock.tab.generic").to_string(),
-                        spec.group.clone(),
-                        backend.clone(),
-                        cx,
-                    )
-                })
+                .new(|cx| StubPanel::new(t!("dock.tab.generic").to_string(), cx))
                 .into(),
         };
         let dw = cx.new(|cx| {

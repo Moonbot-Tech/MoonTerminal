@@ -116,7 +116,7 @@ fn the_footer_tooltip_repeats_the_row_then_closes_with_the_hint() {
     assert!(tooltip.ends_with(t!("workspace.scope.hint").as_ref()));
 }
 
-/// `ScopeMarker::line` is standalone punctuation, so it preserves fact order without a leading dot.
+/// `ScopeMarker::note` is standalone punctuation, so it preserves fact order without a leading dot.
 ///
 /// Plausible breakage: joining `facts()` directly restores a leading separator, making Analytics
 /// and Strategies captions begin with a stray bullet while still needing both localized facts.
@@ -132,7 +132,9 @@ fn line_joins_the_footer_facts_without_a_leading_separator() {
                 .expect("footer facts carry their own leading separator")
         })
         .collect::<Vec<_>>();
-    let line = marker.line();
+    let (line, tip) = marker.note().expect("narrowed scope");
+    assert!(tip.starts_with(&line));
+    assert!(ScopeMarker::new(None, 3, 3).note().is_none());
 
     assert!(!line.starts_with("· "));
     assert_eq!(expected_facts.len(), 2);

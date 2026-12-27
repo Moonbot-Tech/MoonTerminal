@@ -398,7 +398,6 @@ impl AnalyticsView {
                     .child(
                         MoonButton::new("an-tapes-sets-manage")
                             .variant(MoonButtonVariant::Soft)
-                            .size(MoonButtonSize::density(cx))
                             .leading_icon(
                                 MoonButtonIconSlot::new("icons/maximize.svg").color(p.text_soft),
                             )
@@ -406,7 +405,7 @@ impl AnalyticsView {
                             .on_click(cx.listener(|this, _, _, cx| this.open_manage(cx)))
                             .render(),
                     )
-                    .children(self.download_button(p, cx))
+                    .children(self.download_button(p))
                     .child(self.insert_button(p, cx))
                     .child(self.save_menu(cx))
                     .child(collapse_caret(
@@ -428,7 +427,6 @@ impl AnalyticsView {
     pub(super) fn insert_button(&self, p: MoonPalette, cx: &Context<Self>) -> AnyElement {
         MoonButton::new("an-tapes-insert-pick")
             .variant(MoonButtonVariant::Soft)
-            .size(MoonButtonSize::density(cx))
             .leading_icon(MoonButtonIconSlot::new("icons/folder-open.svg").color(p.text_soft))
             .tooltip(self.insert_tip())
             .disabled(self.has_files_job())
@@ -869,7 +867,6 @@ impl AnalyticsView {
                 .child(
                     MoonButton::new("an-tapes-set-back")
                         .variant(MoonButtonVariant::Soft)
-                        .size(MoonButtonSize::density(cx))
                         .mono(false)
                         .label(t!("analytics.coins.tip_restore").to_string())
                         .on_click(cx.listener(|this, _, _, cx| this.restore_set(cx)))
@@ -923,7 +920,6 @@ impl AnalyticsView {
                     h_flex().px(design::ui_px(cx, 10.0)).child(
                         MoonButton::new("an-tapes-set-dates")
                             .variant(MoonButtonVariant::Soft)
-                            .size(MoonButtonSize::density(cx))
                             .mono(false)
                             .label(t!("analytics.backtest.sets.show_dates").to_string())
                             .on_click(

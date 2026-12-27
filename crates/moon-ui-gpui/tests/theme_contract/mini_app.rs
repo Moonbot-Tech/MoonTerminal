@@ -420,12 +420,7 @@ fn mini_balance_text_uses_fixed_cents() {
 ///
 /// The inset is the spacing scale's 16px step (`--sp-4` in `css/tokens.css`).
 ///
-/// Mutation: drop the core row's wrapping override, the day table's 16px cell inset, `.balance-figure`,
-/// or `white-space: nowrap` on `.order-actions .cmd`. The day figures meet the card
-/// edge, core names lose their tails, balance amounts stay pale, or
-/// «Выключить Panic Sell» breaks onto two lines inside the button. Stretching
-/// `.order-actions .cmd` with `flex: 1 1 auto` brings back the full-width
-/// stacked pair the compact row replaced.
+/// A long order action must wrap its text inside a single row of two tap targets.
 #[test]
 fn mini_app_css_keeps_the_narrow_popup_layout() {
     let css = read_mini_app_css();
@@ -447,30 +442,26 @@ fn mini_app_css_keeps_the_narrow_popup_layout() {
             && braced_body(&css, ".core-row .core-name").contains("line-clamp: none;"),
         "the status must span the row below a fully wrapping core name"
     );
-    let actions = css
-        .split(".order-actions {")
-        .nth(1)
-        .expect("order actions must have a row rule");
-    let row = actions.split('}').next().unwrap_or("");
+    let row = braced_body(&css, "#sheet:has(.order-toolbar) .order-actions {");
     assert!(
-        row.contains("flex-wrap: nowrap;") && row.contains("justify-content: flex-end;"),
+        row.contains("display: flex;")
+            && row.contains("flex-wrap: nowrap;")
+            && row.contains("justify-content: flex-end;"),
         "cancel and Panic Sell must share one right-aligned row"
     );
-    let cmd = css
-        .split(".order-actions .cmd {")
-        .nth(1)
-        .expect("order command buttons must have a rule");
-    let body = cmd.split('}').next().unwrap_or("");
+    let body = braced_body(&css, "#sheet:has(.order-toolbar) .order-actions .cmd {");
+    let buttons = braced_body(&css, ".sheet .chart-actions .cmd {");
     assert!(
-        body.contains("min-height: var(--tap);")
+        body.contains("min-height: max(var(--tap), calc(48 * var(--px)));")
             && css.contains("--tap-min: 44px;")
             && css.contains("--tap: calc(var(--tap-min) * max(1, var(--ui-scale)));")
-            && body.contains("white-space: nowrap;"),
-        "Panic Sell must stay on one line and keep the 44px tap height under a finger (at Medium)"
+            && buttons.contains("white-space: normal;")
+            && buttons.contains("overflow-wrap: anywhere;"),
+        "long labels must wrap inside the button and preserve the tap height"
     );
     assert!(
-        !body.contains("flex: 1 1 auto;"),
-        "order actions must stay compact instead of stretching across the row"
+        body.contains("flex: 1;"),
+        "order actions share the row equally"
     );
 }
 

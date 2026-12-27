@@ -10,10 +10,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_core::config::RulerDrag;
 use moon_core::util::fmt;
-use moon_ui::{
-    MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonButtonVariant, MoonPalette, MoonSize,
-    h_flex,
-};
+use moon_ui::{MoonButton, MoonButtonIconSlot, MoonButtonSize, MoonPalette, MoonSize, h_flex};
 use rust_i18n::t;
 
 use super::{CellPlace, LevelCell, Shown};
@@ -151,7 +148,7 @@ impl LevelCell {
             .tooltip(text_tooltip(tip.to_string()))
             .child(
                 MoonButton::new("level-cell-bell-button")
-                    .variant(lit(armed))
+                    .variant(crate::panels::toggle_variant(armed))
                     .size(MoonButtonSize::Tier(MoonSize::Xs))
                     .leading_icon(match armed {
                         true => icon,
@@ -177,21 +174,13 @@ impl LevelCell {
             .child(
                 MoonButton::new("level-cell-ruler-button")
                     .label("%")
-                    .variant(lit(armed))
+                    .variant(crate::panels::toggle_variant(armed))
                     .size(MoonButtonSize::Tier(MoonSize::Xs))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.armed
                             .update(cx, |armed, cx| armed.press(Tool::Ruler, window, cx));
                     })),
             )
-    }
-}
-
-/// A tool's button is lit while the tool is in the hand.
-fn lit(armed: bool) -> MoonButtonVariant {
-    match armed {
-        true => MoonButtonVariant::Blue,
-        false => MoonButtonVariant::Ghost,
     }
 }
 

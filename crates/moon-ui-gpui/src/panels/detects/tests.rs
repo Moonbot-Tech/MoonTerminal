@@ -156,11 +156,11 @@ fn bench_detects_draw(name: &'static str, tick: bool) {
                     born,
                     0,
                 );
-                item.bars = candles
+                item.snapshot.bars = candles
                     .iter()
                     .map(|bar| (bar.open, bar.high, bar.low, bar.close))
                     .collect();
-                item.line = candles.iter().map(|bar| bar.close).collect();
+                item.snapshot.line = candles.iter().map(|bar| bar.close).collect();
                 item
             })
             .collect();
@@ -263,14 +263,7 @@ pub(super) fn detect_item(
         add_to_chart: 0,
         born_ms,
         ttl_ms: 60_000.0,
-        bars: Vec::new(),
-        line: Vec::new(),
-        delta_24h: 0.0,
-        delta_1h: 0.0,
-        vol_24h: 0.0,
-        vol_1h: 0.0,
-        venue: None,
-        exchange_kind: String::new(),
+        snapshot: Default::default(),
         snapshot_core: core,
         snapshot_pending: false,
         snapshot_generation: generation,

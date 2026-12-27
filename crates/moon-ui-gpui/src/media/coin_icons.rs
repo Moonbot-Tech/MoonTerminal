@@ -6,7 +6,6 @@
 //! `RenderImage` layout expected by GPUI only once. Missing icons are also cached as `None` to avoid
 //! repeated disk reads; callers render the coin without an icon.
 
-use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use gpui::RenderImage;
@@ -14,11 +13,6 @@ use include_dir::{Dir, include_dir};
 
 /// Embedded icon set containing all PNG files under `assets/coins`, approximately 412 KB.
 static EMBEDDED: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/../../assets/coins");
-
-/// Locate the `assets/coins` override directory through the shared asset resolver.
-fn coins_dir() -> PathBuf {
-    super::asset_dir("coins")
-}
 
 /// Build a lowercase icon filename key and repeatedly remove a nonempty literal `1000` prefix.
 ///
@@ -50,11 +44,7 @@ fn icon_key(symbol: &str) -> String {
 ///     The decoded image, or `None` when no file exists or decoding fails.
 fn load(key: &str) -> Option<Arc<RenderImage>> {
     let file = format!("{key}.png");
-    let bytes: Vec<u8> = match std::fs::read(coins_dir().join(&file)) {
-        Ok(b) => b,
-        Err(_) => EMBEDDED.get_file(&file)?.contents().to_vec(),
-    };
-    super::render_image_from_png(&bytes)
+    super::load_png(super::asset_dir("coins"), &file, &EMBEDDED)
 }
 
 /// Return the lazily cached coin icon for a symbol such as `"BTC"`, `"usdt"`, or `"1000PEPE"`.

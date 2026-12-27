@@ -156,38 +156,33 @@ pub(crate) fn answer_tape<I: Iterator<Item = Result<StoredSpan, String>>>(
                     .into_iter()
                     .filter(|t| (a..=b).contains(&(t.time_ms as i64)))
                     .collect();
-                let prints = encode_prints(&ticks);
-                if used + prints.len() + PIECE_OVERHEAD <= budget {
-                    used += prints.len() + PIECE_OVERHEAD;
-                    tape.pieces.push(TapePiece {
-                        item,
-                        from_ms: a,
-                        to_ms: b,
-                        prints,
-                        source,
-                    });
-                    continue;
-                }
-                let room = budget.saturating_sub(used + PIECE_OVERHEAD);
-                match fitting_prefix(&ticks, room, tape.pieces.is_empty(), prints.len()) {
-                    Some((cut_ms, prints)) => {
-                        tape.pieces.push(TapePiece {
-                            item,
-                            from_ms: a,
-                            to_ms: cut_ms,
-                            prints,
-                            source,
-                        });
-                        tape.resume = Some(TapeResume {
-                            item,
-                            from_ms: cut_ms + 1,
-                        });
-                    }
-                    None => {
+                let mut piece = TapePiece {
+                    item,
+                    from_ms: a,
+                    to_ms: b,
+                    prints: encode_prints(&ticks),
+                    source,
+                };
+                if used + piece.prints.len() + PIECE_OVERHEAD > budget {
+                    let room = budget.saturating_sub(used + PIECE_OVERHEAD);
+                    let Some((cut, prints)) =
+                        fitting_prefix(&ticks, room, tape.pieces.is_empty(), piece.prints)
+                    else {
                         tape.resume = Some(TapeResume { item, from_ms: a });
-                    }
+                        return Ok(tape);
+                    };
+                    piece.to_ms = cut;
+                    piece.prints = prints;
+                    tape.resume = Some(TapeResume {
+                        item,
+                        from_ms: cut + 1,
+                    });
                 }
-                return Ok(tape);
+                used += piece.prints.len() + PIECE_OVERHEAD;
+                tape.pieces.push(piece);
+                if tape.resume.is_some() {
+                    return Ok(tape);
+                }
             }
         }
     }
@@ -202,21 +197,12 @@ fn fitting_prefix(
     ticks: &[moon_core::feed::types::Tick],
     room: usize,
     forced: bool,
-    whole_bytes: usize,
+    mut prints: String,
 ) -> Option<(i64, String)> {
     let first = ticks.first()?.time_ms as i64;
     let first_end = ticks.partition_point(|tick| tick.time_ms as i64 == first);
-    let estimate = ticks.len().saturating_mul(room) / whole_bytes.max(1);
-    let mut end = (estimate.saturating_mul(95) / 100).clamp(first_end, ticks.len());
-    // Round down without splitting a millisecond; the very first group is the progress floor.
-    while end > first_end
-        && end < ticks.len()
-        && ticks[end - 1].time_ms as i64 == ticks[end].time_ms as i64
-    {
-        end -= 1;
-    }
+    let mut end = ticks.len();
     loop {
-        let prints = encode_prints(&ticks[..end]);
         if prints.len() <= room || (forced && end == first_end) {
             return Some((ticks[end - 1].time_ms as i64, prints));
         }
@@ -230,6 +216,7 @@ fn fitting_prefix(
         while end > first_end && ticks[end - 1].time_ms as i64 == ticks[end].time_ms as i64 {
             end -= 1;
         }
+        prints = encode_prints(&ticks[..end]);
     }
 }
 

@@ -1,6 +1,16 @@
-//! Number formatting for the UI and feed.
+//! Formatting for the UI and feed.
 
 pub use moon_tape_model::build_name::{core_build, core_build_named};
+
+/// Trim first so leading spaces never consume the character budget.
+/// A cut can expose an interior space at the new end.
+pub fn bounded_name(text: &str, limit: usize) -> &str {
+    let text = text.trim();
+    match text.char_indices().nth(limit) {
+        Some((end, _)) => text[..end].trim_end(),
+        None => text,
+    }
+}
 
 /// Validation applied after parsing a decimal input with optional whitespace and comma decimals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -201,8 +201,8 @@ fn native_minimum_respects_fitted_window_rectangle() {
                 Some(size(px(900.0), px(560.0))),
                 super::APP_ID.to_string(),
                 None,
-                true,
             );
+            assert!(options.titlebar.unwrap().appears_transparent);
             assert_eq!(options.window_min_size, Some(expected));
         }
     }

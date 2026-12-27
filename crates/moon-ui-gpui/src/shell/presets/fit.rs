@@ -6,6 +6,7 @@ use moon_core::config::presets::{
 use moon_ui::{DockAreaState, DockTopologyByName, DockTopologyNode as Live, PanelInfo, PanelState};
 use std::collections::HashMap;
 
+use super::slots;
 use super::topology::{Extent, MIN_SLOT_PX, node, raw_node, settled_strip};
 use crate::persistence::{dock_persist::SlotShare, panel_meta};
 
@@ -330,10 +331,7 @@ impl DockFit {
             (false, &tree.bottom),
         ] {
             if let Some((item, fraction)) = side {
-                if let Some(value) = self
-                    .fractions
-                    .get_mut(&(horizontal, slot_names(&node(item.clone()))))
-                {
+                if let Some(value) = self.fractions.get_mut(&(horizontal, slots::names(item))) {
                     value.fraction = *fraction;
                     value.measured = true;
                 }
@@ -347,19 +345,10 @@ impl DockFit {
         if let Node::Split { axis, children, .. } = tree {
             for (child, fraction) in children {
                 if let Some(fraction) = fraction
-                    && !matches!(
-                        child,
-                        Node::Panel {
-                            fixed_px: Some(_),
-                            ..
-                        } | Node::Split {
-                            fixed_px: Some(_),
-                            ..
-                        }
-                    )
+                    && slots::fixed_px(child).is_none()
                     && let Some(value) = self
                         .fractions
-                        .get_mut(&(*axis == Axis::Horizontal, slot_names(&node(child.clone()))))
+                        .get_mut(&(*axis == Axis::Horizontal, slots::names(child)))
                 {
                     value.fraction = *fraction;
                     value.relative_height = *axis == Axis::Vertical;
@@ -380,9 +369,7 @@ impl DockFit {
             (false, &mut tree.bottom, &dump.bottom_dock),
         ] {
             if let (Some((item, size)), Some(raw)) = (side, raw) {
-                if let Some(basis) = self
-                    .fractions
-                    .get(&(horizontal, slot_names(&node(raw_node(&raw.panel)))))
+                if let Some(basis) = self.fractions.get(&(horizontal, slots::names(item)))
                     && basis.measured
                     && basis.pixels == raw.size
                 {
@@ -404,19 +391,10 @@ impl DockFit {
         };
         for (((child, size), raw), basis) in children.iter_mut().zip(&dump.children).zip(sizes) {
             if let Some(value) = size
-                && !matches!(
-                    child,
-                    Node::Panel {
-                        fixed_px: Some(_),
-                        ..
-                    } | Node::Split {
-                        fixed_px: Some(_),
-                        ..
-                    }
-                )
+                && slots::fixed_px(child).is_none()
                 && let Some(expected) = self
                     .fractions
-                    .get(&(*axis == Axis::Horizontal, slot_names(&node(raw_node(raw)))))
+                    .get(&(*axis == Axis::Horizontal, slots::names(child)))
                 && expected.measured
                 && *basis == expected.pixels
             {

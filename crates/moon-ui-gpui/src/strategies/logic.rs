@@ -432,7 +432,7 @@ pub(super) fn merged_value_for_owned(
 
 /// Resolve a field's displayed value, highest tier first: an unsent local draft, then a
 /// still-open edit's desired value (only when it actually changes this field, see
-/// [`pending_changed_fields`]), then the core-confirmed value.
+/// [`pending_field_value`]), then the core-confirmed value.
 pub(super) fn edited_field_value(
     st: &StrategiesView,
     key: Key,
@@ -481,36 +481,16 @@ pub(super) fn list_field_values(
 }
 
 /// Value this field takes from a still-open strategy edit, or `None` when there is no open edit
-/// or the edit's desired snapshot does not actually change this field (see
-/// [`pending_changed_fields`] for why raw presence in `pending.fields` is not the test).
+/// or its desired snapshot leaves the field unchanged. Compare display values on both sides:
+/// the core can omit a field whose value equals its schema default.
 pub(super) fn pending_field_value(
     pending: Option<&StrategyEditRow>,
     row: &StrategyRow,
     f: &SchemaField,
 ) -> Option<String> {
     let pending = pending?;
-    pending_changed_fields(pending, row, std::slice::from_ref(f))
-        .contains(&f.name.to_lowercase())
-        .then(|| displayed_field(row, &pending.fields, f))
-}
-
-/// Fields this open edit actually changed, compared through `field_value` on BOTH sides.
-///
-/// A core snapshot OMITS a field equal to its schema default (see `field_value`), so a raw
-/// presence or Vec diff between the desired snapshot and the confirmed row would mark every
-/// defaulted field as changed by this edit. MoonProto's own `strategy_effectively_equal` /
-/// `field_matches` already normalise this when deciding Confirmed vs Adjusted — that
-/// comparison is not ours. THIS one, which decides which rows get a marker, is.
-pub(super) fn pending_changed_fields(
-    pending: &StrategyEditRow,
-    row: &StrategyRow,
-    fields: &[SchemaField],
-) -> HashSet<String> {
-    fields
-        .iter()
-        .filter(|f| displayed_field(row, &pending.fields, f) != field_value(row, f))
-        .map(|f| f.name.to_lowercase())
-        .collect()
+    let value = displayed_field(row, &pending.fields, f);
+    (value != field_value(row, f)).then_some(value)
 }
 
 /// Return a named strategy field value or its schema default.
@@ -858,6 +838,9 @@ pub(super) fn field_id(field: &str) -> String {
 }
 
 pub(super) fn editor_state_id(keys: &[Key], field: &str) -> String {
+    if let [(core, id)] = keys {
+        return format!("{}:{core}-{id}", field_id(field));
+    }
     let mut key_parts: Vec<String> = keys
         .iter()
         .map(|(core, id)| format!("{core}-{id}"))
@@ -1192,37 +1175,6 @@ pub(super) fn subtree_displayed_all_checked(
         && targets
             .iter()
             .all(|(id, server)| staged.get(&(core, *id)).copied().unwrap_or(*server))
-}
-
-/// Collect the folder rows a bulk click used to carry when folder boxes were independent.
-///
-/// Kept under `cfg(test)` for the coverage tests that still pin this membership; production
-/// display now derives each folder box from descendant strategies, so the click no longer copies
-/// nested folder bits.
-///
-/// Args:
-///     rows: Live strategy rows of one core.
-///     path: Folder segments the click landed on, empty for the core root.
-///     filter: Prepared row predicate shared with the current tree build.
-///
-/// Returns:
-///     Slash-joined paths of every folder strictly below `path`, each listed once.
-#[cfg(test)]
-pub(super) fn subtree_folder_paths(
-    rows: &[StrategyRow],
-    path: &[String],
-    filter: &PreparedFilter,
-) -> Vec<String> {
-    let mut out = std::collections::BTreeSet::new();
-    for row in rows {
-        if !path_starts_with(&row.folder_path, path) || !filter.matches(row) {
-            continue;
-        }
-        // Every ancestor below the clicked path, so an intermediate folder is carried even when no
-        // strategy sits directly in it.
-        out.extend(path_prefixes(&row.folder_path).into_iter().skip(path.len()));
-    }
-    out.into_iter().collect()
 }
 
 #[cfg(test)]

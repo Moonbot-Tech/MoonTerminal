@@ -150,7 +150,6 @@ fn trade_history_retry_is_offered_only_when_a_later_read_can_help() {
     assert!(!ReportTradesStatus::Failed(FailKind::ReplicaAccessDenied).offers_retry());
     assert!(!ReportTradesStatus::Ready.offers_retry());
     assert!(!ReportTradesStatus::Loading.offers_retry());
-    assert!(!ReportTradesStatus::Empty.offers_retry());
     assert!(!ReportTradesStatus::Idle.offers_retry());
 }
 

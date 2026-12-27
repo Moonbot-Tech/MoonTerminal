@@ -740,7 +740,7 @@ fn report_data_cell(row: usize, col: &str, val: &Value, ctx: &RowCellCtx<'_>) ->
     // The full text is built ONCE and shared between the child and the tooltip via a cheap clone
     // (a refcount bump) rather than `text.clone()`'s heap allocation. A date column takes the same
     // path: `cell()` resolves its instant and returns the full form, which is also what
-    // `widths.rs::natural_widths` measures. The one exception is a date in `ctx.minute_dates`,
+    // `widths.rs::natural_width` measures. The one exception is a date in `ctx.minute_dates`,
     // which formats a second, shorter text for the cell: two formats per visible row of a column
     // the user froze too narrow, paid only by the rows the virtual list actually draws.
     let (text, color) = ctx.profit.display(col, ctx.p).unwrap_or_else(|| {
@@ -1035,7 +1035,7 @@ pub(crate) fn cell(
         // projection) while `last_update_at` is genuine UTC this terminal wrote itself — see
         // `date_cell_instant`'s docstring for why the two must never share a zone step.
         // Always the FULL form, seconds included where the column carries them: this is the text
-        // `widths.rs::natural_widths` measures, so the column is sized for its seconds. Only the
+        // `widths.rs::natural_width` measures, so the column is sized for its seconds. Only the
         // render path may fall back to minutes, for a column whose stored width is narrower.
         "buydate" | "closedate" | "sellsetdate" | "last_update_at" => (
             date_text(col, v, axis, core_uid, display_zone, DateForm::Full),
@@ -1411,7 +1411,7 @@ pub(crate) fn width_for(col: &str) -> f32 {
         // caption-size caps, ~32 design units, plus 2 x pad_x 4, MoonUI `badge.rs:301-308`) plus
         // MoonDataTable's own cell padding (12 + 8 = 20, MoonUI `table.rs:36-37`) = 60.
         //
-        // It is a FLOOR, not the width the column usually takes. `widths.rs::natural_widths`
+        // It is a FLOOR, not the width the column usually takes. `widths.rs::natural_width`
         // measures the localized HEADER at SEMIBOLD, and every locale's word for "side" is wider
         // than the badge, so the natural width normally lands above this and clamps toward the
         // ceiling instead. The floor still earns its place: it is what the column falls back to

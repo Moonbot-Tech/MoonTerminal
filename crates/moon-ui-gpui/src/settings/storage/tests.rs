@@ -10,7 +10,6 @@ use gpui::{
 };
 use moon_core::config::UiThemeMode;
 use moon_ui::MoonTheme;
-use std::collections::HashSet;
 
 use super::super::layout_probe::{ProbeSpec, Probed, SIZES, TextFace, check, leak};
 use super::core_data::{
@@ -259,10 +258,8 @@ fn page(
     width: f32,
     cx: &App,
 ) -> AnyElement {
-    let open: HashSet<&'static str> = ["storage-core-hint"].into();
     let ctx = StorageCtx {
         weak: gpui::WeakEntity::new_invalid(),
-        open: &open,
     };
     let core_line = |uid: u64, name: &str, group: Group, syncing: Option<&str>| CoreLine {
         counts: CoreCounts {
@@ -293,6 +290,7 @@ fn page(
     );
     let core = core_section_el(
         &CoreView {
+            hint_open: true,
             lines: Some(Ok(Rc::new(lines))),
             selected: [11, 13].into(),
             kinds: Kinds {
@@ -336,7 +334,9 @@ fn page(
             } else {
                 info
             },
-            cfg: moon_core::config::storage::StorageCfg::default(),
+            margin_s: moon_core::config::storage::StorageCfg::default()
+                .trade_replay
+                .margin_s,
             long_min: long_min.clone(),
             station: variant != Variant::NoStation,
             fill: (variant == Variant::Filling).then_some((214, Some(180))),

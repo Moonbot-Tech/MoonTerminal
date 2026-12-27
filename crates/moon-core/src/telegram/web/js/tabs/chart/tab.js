@@ -14,7 +14,7 @@ import { haptic, hapticSelection } from "../../core/haptics.js";
 import { tr, trf } from "../../core/i18n.js";
 import { current } from "../../core/nav.js";
 import { afterPress } from "../../core/press.js";
-import { payloads } from "../../core/store.js";
+import { coreById, payloads } from "../../core/store.js";
 import { uiPx } from "../../core/scale.js";
 import { pageVisible } from "../../core/telegram.js";
 import { paintScaleButton, paintTradePanel, setTradeBarHost, setTradePanelBox, tradePanelBox, watchTradeBar } from "../../trade/bar.js";
@@ -543,8 +543,7 @@ function paintMarketTabs() {
         open.setAttribute("aria-pressed", on ? "true" : "false");
         open.appendChild(el("span", "market-tab-coin", t.n));
         var kind = open.appendChild(el("span", "market-tab-kind", t.f === null ? "" : t.f ? "F" : "S"));
-        var listCores = payloads.cores && payloads.cores.cores;
-        var core = Array.isArray(listCores) && listCores.find(function (item) { return item.id === t.c; });
+        var core = coreById(t.c);
         var name = marketCoreNames.has(t.c) ? marketCoreNames.get(t.c) : displayCoreName(core && core.name, t.c);
         var label = kind.appendChild(el("span", "market-tab-core", name ? " · " + name : ""));
         label.dataset.coreId = String(t.c);

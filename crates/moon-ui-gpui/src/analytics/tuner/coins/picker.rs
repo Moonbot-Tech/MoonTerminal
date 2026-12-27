@@ -22,7 +22,7 @@ use moon_ui::{MoonInputEvent, MoonInputState, MoonPalette, v_flex};
 use rust_i18n::t;
 
 use super::super::super::AnalyticsView;
-use super::fields::{ChipKind, FieldChip, ListFieldActs, ListFieldModel};
+use super::fields::{ChipKind, ListFieldActs, ListFieldModel, PickCoin};
 use super::state::CoinLists;
 
 use crate::load_state::LoadState;
@@ -36,31 +36,6 @@ const OLDEST_ALPHA: f32 = 0.42;
 /// past this fails the build rather than quietly making old entries unreadable.
 const _: () = assert!(OLDEST_ALPHA > 0.3);
 
-/// One entry of a field as it draws it.
-///
-/// Every string here is built ONCE, when the field is folded — not per frame. A field can
-/// hold hundreds of these and GPUI rebuilds the whole element tree on any repaint.
-struct PickCoin {
-    /// The entry AS SAVED, or the coin token for an unsaved addition. This exact string is
-    /// what gets written to the field, so the chip and the saved value cannot drift.
-    text: SharedString,
-    /// The matching token the edit acts on (remove / restore).
-    token: SharedString,
-    /// Element id, stable across frames.
-    id: SharedString,
-    /// The hover line: coin, its cores, its date or its edit state.
-    tip: SharedString,
-    /// When this coin's presence begins, as far as anything can tell. `None` for an unsaved
-    /// addition, for the whitelist, and for the few coins no retained version attests to.
-    at: Option<i64>,
-    /// In the working list but not written to any strategy yet.
-    pending: bool,
-    /// Saved, but taken out of the working list: shown struck through, never written.
-    removed: bool,
-    /// 0.0 = oldest, 1.0 = newest. Position on the brightness ramp.
-    fresh: f32,
-}
-
 /// The built fields, kept across repaints.
 struct FieldCache {
     /// Held by strong reference, so `ptr_eq` cannot be fooled by a reused allocation.
@@ -71,8 +46,8 @@ struct FieldCache {
     zone: jiff::tz::TimeZone,
     /// Interface language the hover lines were written in.
     locale: String,
-    black: Vec<PickCoin>,
-    white: Vec<PickCoin>,
+    black: ListFieldModel,
+    white: ListFieldModel,
     /// How many blacklist entries carry a date, counted once per rebuild for the probe.
     dated: usize,
 }
@@ -127,29 +102,26 @@ fn fields_for<'a>(
     saved: &CoinLists,
     rev: u64,
     zone: &jiff::tz::TimeZone,
-) -> (&'a [PickCoin], &'a [PickCoin]) {
+) -> &'a FieldCache {
     let locale = rust_i18n::locale();
-    let stale = state.field.as_ref().is_none_or(|c| {
+    if state.field.as_ref().is_some_and(|c| {
         !Arc::ptr_eq(&c.src, data) || c.rev != rev || c.zone != *zone || *c.locale != *locale
-    });
-    if stale {
+    }) {
+        state.field = None;
+    }
+    state.field.get_or_insert_with(|| {
         let black = build(data, &work.black, &saved.black, zone);
         let white = build_white(&data.white, &work.white, &saved.white);
-        state.field = Some(FieldCache {
+        FieldCache {
             dated: black.iter().filter(|c| c.at.is_some()).count(),
             src: Arc::clone(data),
             rev,
             zone: zone.clone(),
             locale: locale.to_string(),
-            black,
-            white,
-        });
-    }
-    state
-        .field
-        .as_ref()
-        .map(|c| (c.black.as_slice(), c.white.as_slice()))
-        .unwrap_or_default()
+            black: ListFieldModel::new(true, Some(black)),
+            white: ListFieldModel::new(false, Some(white)),
+        }
+    })
 }
 
 /// What the saved lists say about one coin, gathered across the cores that hold it.
@@ -195,20 +167,13 @@ fn build(
             slot.cores.push(row.core_name.as_str());
         }
         // An EXACT date outranks a bound, whichever core it came from.
-        slot.since = match (slot.since, row.since_ms) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (a, b) => a.or(b),
-        };
-        slot.before = match (slot.before, row.before_ms) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        slot.since = slot.since.max(row.since_ms);
+        slot.before = [slot.before, row.before_ms].into_iter().flatten().min();
     }
     let mut coins: Vec<PickCoin> = Vec::with_capacity(work.len());
     for token in work.union(saved) {
         let known = by_token.get(token.as_str());
-        let pending = !saved.contains(token);
-        let removed = !work.contains(token);
+        let kind = chip_kind(token, work, saved);
         // A saved coin writes back exactly the entries that are there — `BTC, BTC_0626` are
         // two entries matching one coin, and collapsing them would delete one on save.
         let mut entries: Vec<String> = known.map(|k| k.entries.clone()).unwrap_or_default();
@@ -217,22 +182,22 @@ fn build(
         }
         let cores = known.map(|k| k.cores.join(", ")).unwrap_or_default();
         // Only a SAVED coin has a date; a pending addition begins now.
-        let at = if pending {
+        let at = if kind == ChipKind::Added {
             None
         } else {
             known.and_then(|k| k.since.or(k.before))
         };
         for text in entries {
             let date = at.map(|ms| moon_core::util::display_time::format_date(ms / 1000, zone));
-            let tip = match (pending, removed, date) {
-                (true, _, _) => format!("{text} · {}", t!("analytics.coins.pending")),
-                (false, true, _) => format!(
+            let tip = match (kind, date) {
+                (ChipKind::Added, _) => format!("{text} · {}", t!("analytics.coins.pending")),
+                (ChipKind::Removed, _) => format!(
                     "{text} · {} · {}",
                     cores,
                     t!("analytics.coins.chip_removed")
                 ),
-                (false, false, Some(d)) if !d.is_empty() => format!("{text} · {cores} · {d}"),
-                (false, false, _) => {
+                (ChipKind::Saved, Some(d)) if !d.is_empty() => format!("{text} · {cores} · {d}"),
+                (ChipKind::Saved, _) => {
                     format!("{text} · {cores} · {}", t!("analytics.coins.no_date"))
                 }
             };
@@ -242,16 +207,15 @@ fn build(
                 token: SharedString::from(token.clone()),
                 tip: SharedString::from(tip),
                 at,
-                pending,
-                removed,
-                fresh: 0.0,
+                kind,
+                alpha: 1.0,
             });
         }
     }
     // Newest first. A pending addition is the newest thing there is, so it leads.
     coins.sort_by(|a, b| {
-        b.pending
-            .cmp(&a.pending)
+        (b.kind == ChipKind::Added)
+            .cmp(&(a.kind == ChipKind::Added))
             .then_with(|| b.at.cmp(&a.at))
             .then_with(|| a.text.cmp(&b.text))
     });
@@ -266,14 +230,15 @@ fn build(
     };
     let span = (newest - oldest) as f32;
     for c in &mut coins {
-        c.fresh = match c.at {
-            _ if c.pending => 1.0,
+        let fresh = match c.at {
+            _ if c.kind == ChipKind::Added => 1.0,
             // Saved in one go: nothing is older, so nothing is dimmed.
             Some(_) if span <= 0.0 => 1.0,
             Some(at) => ((at - oldest) as f32 / span).clamp(0.0, 1.0),
             // Nothing known at all — it predates everything we can see.
             None => 0.0,
         };
+        c.alpha = OLDEST_ALPHA + (1.0 - OLDEST_ALPHA) * fresh;
     }
     coins
 }
@@ -296,16 +261,15 @@ fn build_white(
     let tokens: BTreeSet<&String> = work.union(saved).collect();
     let mut coins = Vec::with_capacity(tokens.len());
     for token in tokens {
-        let pending = !saved.contains(token);
-        let removed = !work.contains(token);
+        let kind = chip_kind(token, work, saved);
         let entries: Vec<String> = match by_token.get(token.as_str()) {
             Some(entries) if !entries.is_empty() => entries.iter().map(|e| e.to_string()).collect(),
             _ => vec![token.clone()],
         };
         for text in entries {
-            let tip = if pending {
+            let tip = if kind == ChipKind::Added {
                 format!("{text} · {}", t!("analytics.coins.pending"))
-            } else if removed {
+            } else if kind == ChipKind::Removed {
                 format!("{text} · {}", t!("analytics.coins.chip_removed"))
             } else {
                 text.clone()
@@ -316,9 +280,8 @@ fn build_white(
                 token: SharedString::from(token.clone()),
                 tip: SharedString::from(tip),
                 at: None,
-                pending,
-                removed,
-                fresh: 1.0,
+                kind,
+                alpha: 1.0,
             });
         }
     }
@@ -377,28 +340,20 @@ fn black_value(
     };
     coins
         .iter()
-        .filter(|c| !c.removed)
+        .filter(|c| c.kind != ChipKind::Removed)
         .map(|c| c.text.as_ref())
         .collect::<Vec<_>>()
         .join(", ")
 }
 
 /// One field entry as the shared chip renderer draws it.
-fn chip_of(c: &PickCoin) -> FieldChip {
-    FieldChip {
-        token: c.token.clone(),
-        text: c.text.clone(),
-        tip: c.tip.clone(),
-        id: c.id.clone(),
-        kind: if c.removed {
-            ChipKind::Removed
-        } else if c.pending {
-            ChipKind::Added
-        } else {
-            ChipKind::Saved
-        },
-        // Brightness carries the age; fading is by alpha over the normal text colour.
-        alpha: OLDEST_ALPHA + (1.0 - OLDEST_ALPHA) * c.fresh,
+fn chip_kind(token: &str, work: &HashSet<String>, saved: &HashSet<String>) -> ChipKind {
+    if !saved.contains(token) {
+        ChipKind::Added
+    } else if !work.contains(token) {
+        ChipKind::Removed
+    } else {
+        ChipKind::Saved
     }
 }
 
@@ -414,7 +369,7 @@ impl AnalyticsView {
                     && c.rev == self.coins.lists_rev
                     && c.zone == self.display_zone
             })
-            .map(|c| c.black.as_slice())
+            .map(|c| c.black.chips.as_slice())
     }
 
     /// Lazily-created typing field of one list: Enter adds what was typed, and a paste (or
@@ -481,7 +436,7 @@ impl AnalyticsView {
     }
 
     /// The handlers of one field, each going through the same KPI rescan as a tick.
-    fn coin_field_acts(&self, black: bool, cx: &Context<Self>) -> ListFieldActs {
+    fn coin_field_acts(black: bool, cx: &Context<Self>) -> ListFieldActs {
         let view = cx.entity();
         let edit = move |f: Rc<dyn Fn(&mut super::state::CoinsState, &str)>| {
             let view = view.clone();
@@ -539,9 +494,9 @@ impl AnalyticsView {
         let ready = self.coin_lists.rows.view(|_| false).map(Arc::clone);
         let mut counts: Option<(usize, usize)> = None;
         let body: AnyElement = match (selected, ready) {
-            (false, _) => self.coin_fields_el(
-                ListFieldModel::new(true, None),
-                ListFieldModel::new(false, None),
+            (false, _) => Self::coin_fields_el(
+                &ListFieldModel::new(true, None),
+                &ListFieldModel::new(false, None),
                 None,
                 p,
                 cx,
@@ -554,7 +509,7 @@ impl AnalyticsView {
                     coin_lists: state,
                     ..
                 } = self;
-                let (black, white) = fields_for(
+                let fields = fields_for(
                     state,
                     &data,
                     &edit.work,
@@ -562,10 +517,11 @@ impl AnalyticsView {
                     edit.lists_rev,
                     &display_zone,
                 );
-                let black_m = ListFieldModel::new(true, Some(black.iter().map(chip_of).collect()));
-                let white_m = ListFieldModel::new(false, Some(white.iter().map(chip_of).collect()));
-                counts = Some((black_m.count.unwrap_or(0), white_m.count.unwrap_or(0)));
-                self.coin_fields_el(black_m, white_m, inputs, p, cx)
+                counts = Some((
+                    fields.black.count.unwrap_or(0),
+                    fields.white.count.unwrap_or(0),
+                ));
+                Self::coin_fields_el(&fields.black, &fields.white, inputs, p, cx)
             }
         };
         if super::super::super::probe_enabled() {
@@ -588,9 +544,8 @@ impl AnalyticsView {
 
     /// Both fields, blacklist over whitelist.
     fn coin_fields_el(
-        &self,
-        black: ListFieldModel,
-        white: ListFieldModel,
+        black: &ListFieldModel,
+        white: &ListFieldModel,
         inputs: Option<(Entity<MoonInputState>, Entity<MoonInputState>)>,
         p: MoonPalette,
         cx: &Context<Self>,
@@ -602,16 +557,16 @@ impl AnalyticsView {
         v_flex()
             .w_full()
             .child(super::fields::list_field_el(
-                &black,
+                black,
                 black_in.as_ref(),
-                &self.coin_field_acts(true, cx),
+                &Self::coin_field_acts(true, cx),
                 p,
                 cx,
             ))
             .child(super::fields::list_field_el(
-                &white,
+                white,
                 white_in.as_ref(),
-                &self.coin_field_acts(false, cx),
+                &Self::coin_field_acts(false, cx),
                 p,
                 cx,
             ))

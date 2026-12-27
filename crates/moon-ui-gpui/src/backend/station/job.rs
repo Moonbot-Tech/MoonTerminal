@@ -336,7 +336,6 @@ pub(crate) enum Done {
     Installed {
         transferred: bool,
         bot: Option<BotState>,
-        bot_off: bool,
         configured: usize,
         skipped: Vec<String>,
     },
@@ -355,8 +354,6 @@ pub(crate) enum Done {
         /// The terminal's bot now runs on the station: its token goes from the terminal.
         transferred: bool,
         bot: Option<BotState>,
-        /// The bot was taken off the station: a terminal bot held down may run again.
-        bot_off: bool,
     },
     /// A server set up before key-only sudo: its old administrator password is needed once.
     NeedsAdminPassword,
@@ -509,7 +506,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: None,
-                bot_off: false,
             })
         }
         Job::McpTunnel {
@@ -521,7 +517,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: None,
-                bot_off: false,
             })
         }
         Job::McpTunnelOff { target } => {
@@ -529,7 +524,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: None,
-                bot_off: false,
             })
         }
         Job::Mcp { target, request } => {
@@ -537,7 +531,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: None,
-                bot_off: false,
             })
         }
         Job::AddressProbe { source, target } => {
@@ -621,7 +614,6 @@ fn run(
                 return Ok(Done::Ok {
                     transferred: false,
                     bot: None,
-                    bot_off: false,
                 });
             }
             // Finished only on a press that read the marker: this one moved sudo over, the next
@@ -634,7 +626,6 @@ fn run(
                 return Ok(Done::Ok {
                     transferred: false,
                     bot: None,
-                    bot_off: false,
                 });
             }
             // The first install stopped after the server was prepared: what it did not get to —
@@ -654,7 +645,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: None,
-                bot_off: false,
             })
         }
         Job::Cores {
@@ -720,7 +710,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: Some(bot),
-                bot_off: false,
             })
         }
         Job::CoresRemove {
@@ -763,7 +752,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: Some(bot),
-                bot_off: false,
             })
         }
         Job::Tape {
@@ -776,7 +764,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: None,
-                bot_off: false,
             })
         }
         Job::AutoUpdate { target, on } => {
@@ -784,7 +771,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: None,
-                bot_off: false,
             })
         }
         Job::LinuxUpdate { target, revision } => {
@@ -792,7 +778,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: None,
-                bot_off: false,
             })
         }
         Job::LinuxAuto { target, on, hour } => {
@@ -800,16 +785,11 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: None,
-                bot_off: false,
             })
         }
         Job::Bot { target, bot } => {
             let (transferred, bot) = set_bot(&target, bot, here, unmapped, say)?;
-            Ok(Done::Ok {
-                transferred,
-                bot,
-                bot_off: false,
-            })
+            Ok(Done::Ok { transferred, bot })
         }
         Job::BotOff {
             target,
@@ -866,12 +846,10 @@ fn run(
         } => Ok(Done::Ok {
             transferred: false,
             bot: Some(bot::set_token(&target, &token, &change, say)?),
-            bot_off: false,
         }),
         Job::BotState { target } => Ok(Done::Ok {
             transferred: false,
             bot: Some(bot::bot_state(&target)?),
-            bot_off: false,
         }),
         Job::PairIssue { target } => {
             let code = station::api::issue_pairing(&target)?;
@@ -881,7 +859,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: Some(bot::bot_state(&target)?),
-                bot_off: false,
             })
         }
         Job::Access {
@@ -909,7 +886,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: state.ok(),
-                bot_off: false,
             })
         }
         Job::Zone { target, zone } => {
@@ -922,7 +898,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: bot::bot_state(&target).ok(),
-                bot_off: false,
             })
         }
         Job::TerminalVersion {
@@ -940,7 +915,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: None,
-                bot_off: false,
             })
         }
         Job::Groups { target, groups } => {
@@ -961,7 +935,6 @@ fn run(
                 return Ok(Done::Ok {
                     transferred: false,
                     bot: Some(state),
-                    bot_off: false,
                 });
             }
             let saved = station::api::set_groups(&target, &groups)?;
@@ -975,7 +948,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: bot::bot_state(&target).ok(),
-                bot_off: false,
             })
         }
         Job::MiniApp { target, on } => {
@@ -987,7 +959,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: Some(settled(&target, bot::wait_mini_app(&target, on, say), say)?),
-                bot_off: false,
             })
         }
         Job::Status { target } => {
@@ -1006,7 +977,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: Some(state),
-                bot_off: false,
             })
         }
         Job::Logs { target } => {
@@ -1020,7 +990,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: None,
-                bot_off: false,
             })
         }
         Job::CoreKey { target, uid } => {
@@ -1075,7 +1044,6 @@ fn run(
             Ok(Done::Ok {
                 transferred: false,
                 bot: None,
-                bot_off: false,
             })
         }
     }
@@ -1222,7 +1190,6 @@ fn finish_install(
     Ok(Done::Installed {
         transferred,
         bot,
-        bot_off: false,
         configured: keys.len(),
         skipped,
     })
@@ -1291,7 +1258,7 @@ fn settled(
 /// the terminal's. Nothing for a development build on either side.
 fn older_service(station_version: &str) -> Option<String> {
     use moon_core::update::ReleaseVersion;
-    let station = ReleaseVersion::parse(station_version.split_whitespace().next()?)?;
+    let station = super::service_release(station_version)?;
     let terminal = ReleaseVersion::parse(option_env!("MOONTERMINAL_RELEASE_BASE")?)?;
     (station < terminal).then(|| {
         rust_i18n::t!(

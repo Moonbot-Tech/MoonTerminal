@@ -2,7 +2,7 @@ use super::*;
 
 /// A container holding one auto-added pane born at 1000 ms with the given TTL.
 fn container_with_ttl(ttl_ms: f64) -> Container {
-    let mut c = Container::new(ContainerKind::Main);
+    let mut c = Container::default();
     c.push_auto(1, "BTCUSDT", 1_000.0, ttl_ms, 0.0);
     c
 }

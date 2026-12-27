@@ -121,20 +121,7 @@ impl StrategiesView {
         p.versions_collapsed = self.versions.collapsed;
         self.panels = p;
         self.backend.update(cx, |b, _| {
-            let cur = b.layout.strategies_panels;
-            if (
-                cur.tree_w,
-                cur.versions_w,
-                cur.sections_w,
-                cur.widths_user_set,
-                cur.versions_collapsed,
-            ) != (
-                p.tree_w,
-                p.versions_w,
-                p.sections_w,
-                p.widths_user_set,
-                p.versions_collapsed,
-            ) {
+            if b.layout.strategies_panels != p {
                 b.layout.strategies_panels = p;
                 b.layout_dirty = true;
             }

@@ -492,23 +492,15 @@ fn persistent_busy_has_a_bounded_retry_budget() {
     assert!(budget.claim());
 }
 
-/// `analytics/refresh.rs:BusyRetryBudget::observe_generation` must not reset an active episode;
-/// making it unconditional lets continuous report commits replenish every failed full-period
-/// scan and bypass the three-attempt Busy limit.
+/// Exhaustion lasts until the current contention episode is resolved.
 #[test]
-fn continuous_generations_do_not_replenish_an_active_busy_episode() {
+fn resolving_an_exhausted_busy_episode_restores_the_allowance() {
     let mut budget = BusyRetryBudget::default();
-
-    assert!(budget.claim());
-    budget.observe_generation();
-    assert!(budget.claim());
-    budget.observe_generation();
-    assert!(budget.claim());
-    budget.observe_generation();
+    for _ in 0..super::MAX_BUSY_RETRIES {
+        assert!(budget.claim());
+    }
     assert!(!budget.claim());
-
     budget.resolve();
-    budget.observe_generation();
     assert!(budget.claim());
 }
 

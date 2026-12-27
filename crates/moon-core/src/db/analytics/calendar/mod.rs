@@ -332,7 +332,7 @@ fn calendar_total_from(
     Ok(totals)
 }
 
-/// Decide whether a Calendar comparison period shares the current profit unit.
+/// Decide whether a comparison period shares the current profit unit.
 ///
 /// Args:
 ///     conn: Pinned report snapshot.
@@ -345,7 +345,7 @@ fn calendar_total_from(
 ///
 /// Errors:
 ///     Returns a classified report read failure when previous-period preflight cannot complete.
-fn comparison_projection(
+pub(super) fn comparison_projection(
     conn: &Connection,
     current: &ScopeDecision,
     previous: &Query,

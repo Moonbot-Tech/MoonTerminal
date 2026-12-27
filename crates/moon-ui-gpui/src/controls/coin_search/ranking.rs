@@ -23,8 +23,7 @@ pub(super) const SUGGEST_ROW_CAP: usize = 48;
 /// `turnover` is already converted to USD, and stays an `Option` all the way down: `None` means the
 /// quote could not be converted, which is a different fact from a market that traded nothing and
 /// must not be flattened into the same zero — see [`turnover_usd`]. `score` is [`mover_score`] over
-/// the pair, kept beside the inputs so ranking never recomputes it and the blind-provider rule can
-/// overwrite it.
+/// the pair. Keep the inputs for breaking ties.
 pub(super) struct Mover {
     /// Turnover-weighted movement used as the primary ranking key.
     pub(super) score: f64,
@@ -48,12 +47,13 @@ pub(super) struct Mover {
 ///
 /// Args:
 ///     movement: Unsigned 24-hour range magnitude, in percent.
-///     turnover_usd: 24-hour turnover converted to USD; anything not positive and finite counts
-///         as zero, which scores zero rather than a negative or infinite weight.
+///     turnover_usd: A missing conversion gives movement its reference weight.
+///         A reported zero stays zero, as do invalid readings.
 ///
 /// Returns:
 ///     The weighted score; zero when either input is zero.
-pub(super) fn mover_score(movement: f64, turnover_usd: f64) -> f64 {
+pub(super) fn mover_score(movement: f64, turnover_usd: Option<f64>) -> f64 {
+    let turnover_usd = turnover_usd.unwrap_or(MOVER_VOL_REF);
     let turnover = if turnover_usd.is_finite() && turnover_usd > 0.0 {
         turnover_usd
     } else {
@@ -87,29 +87,6 @@ pub(super) fn turnover_usd(vol_24h: f64, rate: Option<f64>) -> Option<f64> {
             0.0
         }
     })
-}
-
-/// Keeps a provider whose candidates cannot be converted to USD from losing the merge outright.
-///
-/// When every candidate has an unavailable quote rate, none has comparable USD turnover. Rescoring
-/// all of them at the reference turnover leaves their internal order purely by movement and lets
-/// the provider compete without pretending its markets are dead. Any known turnover, including a
-/// genuine zero, keeps the provider on the ordinary weighted ranking.
-///
-/// Args:
-///     rows: One provider's candidates, already carrying movement and USD turnover.
-///
-/// Returns:
-///     Nothing; a provider with any USD-valued turnover is left alone.
-pub(super) fn neutralize_blind_provider(rows: &mut [Mover]) {
-    // Blind means no candidate's quote can be converted — not that every converted value is zero.
-    // Genuine zeros describe dead markets, and rescuing those would put them back at the top.
-    if rows.iter().any(|m| m.turnover.is_some()) {
-        return;
-    }
-    for row in rows.iter_mut() {
-        row.score = mover_score(row.movement, MOVER_VOL_REF);
-    }
 }
 
 /// Orders two candidate markets by weighted score, then movement, then turnover, then name.

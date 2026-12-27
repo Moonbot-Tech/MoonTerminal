@@ -38,7 +38,7 @@ pub(super) fn finalize_recent_warning_episodes(
     limit: usize,
 ) -> Vec<crate::backend::core_warn::WarnEpisode> {
     all.retain(|episode| {
-        enabled.allows(episode.axis)
+        episode.axis.enabled_in(enabled)
             && (episode.core_id.is_some_and(|core| core_ids.contains(&core))
                 || (episode.core_id.is_none()
                     && episode.server_ip.is_some_and(|ip| server_ips.contains(&ip))))

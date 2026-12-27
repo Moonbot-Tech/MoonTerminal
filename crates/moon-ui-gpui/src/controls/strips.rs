@@ -212,18 +212,6 @@ impl FittedCells {
     }
 }
 
-/// Format six complete group-owned preset values.
-///
-/// Args:
-///     values: Complete values for the group.
-///     fmt: Value formatter shared by all six cells.
-///
-/// Returns:
-///     Six display labels.
-fn labels(values: [f64; 6], fmt: impl Fn(f64) -> String) -> [String; 6] {
-    values.map(fmt)
-}
-
 /// Return the group's complete order-size labels, each a lone label (`500`, `1.5 k`).
 ///
 /// The same spelling the chart prints the order in once it is placed, so a button and the line
@@ -235,7 +223,7 @@ fn labels(values: [f64; 6], fmt: impl Fn(f64) -> String) -> [String; 6] {
 /// Returns:
 ///     Six formatted order-size labels.
 pub(super) fn size_labels(values: [f64; 6]) -> [String; 6] {
-    labels(values, |v| short(v, Form::Label))
+    values.map(|v| short(v, Form::Label))
 }
 
 /// Return the group's complete fixed-sell percentage labels.
@@ -246,7 +234,7 @@ pub(super) fn size_labels(values: [f64; 6]) -> [String; 6] {
 /// Returns:
 ///     Six formatted percentage labels.
 pub(super) fn sell_labels(pcts: [f64; 6]) -> [String; 6] {
-    labels(pcts, |pct| format!("{}%", fmt_sell_pct(pct)))
+    pcts.map(|pct| format!("{}%", fmt_sell_pct(pct)))
 }
 
 /// A detect can switch the active core before this frame is repainted.

@@ -135,7 +135,6 @@ pub(in crate::analytics::tuner) fn pick_bar_el(
                         .tooltip(crate::panels::common::text_tooltip(model.one_tip.clone()))
                         .child(
                             MoonButton::new("tun-suggest-one-x")
-                                .size(MoonButtonSize::density(cx))
                                 .mono(false)
                                 .variant(MoonButtonVariant::Soft)
                                 .label(t!("analytics.ticks.pick.one").to_string())
@@ -152,7 +151,6 @@ pub(in crate::analytics::tuner) fn pick_bar_el(
                         .tooltip(crate::panels::common::text_tooltip(model.all_tip.clone()))
                         .child(
                             MoonButton::new("tun-suggest-run-x")
-                                .size(MoonButtonSize::density(cx))
                                 .mono(false)
                                 .variant(MoonButtonVariant::Blue)
                                 .label(model.all_label.clone())
@@ -187,9 +185,7 @@ impl AnalyticsView {
         let input = self.shell_cfg_input(axis.kind(), CfgInput::Restarts, &placeholder, window, cx);
         let settings = self.ticks_search_settings(axis, p, window, cx);
         let (one_tip, mut all_tip) = self.ticks_search_tips(axis);
-        if let Some(estimate) = self.ticks_estimate_tip(axis) {
-            all_tip.push_str(&format!("\n\n{estimate}"));
-        }
+        let estimate = self.ticks_estimate(axis, &mut all_tip);
         let model = PickBarModel {
             one_enabled: loaded
                 && !running
@@ -198,9 +194,7 @@ impl AnalyticsView {
             all_enabled: loaded && !running && !too_few,
             one_tip,
             all_tip,
-            all_label: super::estimate::pick_all_label(
-                self.ticks_estimate_time_text(axis).as_deref(),
-            ),
+            all_label: super::estimate::pick_all_label(estimate.as_deref()),
         };
         let view = cx.entity();
         let one = view.clone();

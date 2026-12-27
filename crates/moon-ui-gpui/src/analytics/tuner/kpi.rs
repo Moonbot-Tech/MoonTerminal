@@ -499,37 +499,17 @@ pub(super) fn kpi_matrix_card_with(
     let on_collapse: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, app| {
         view.update(app, |this, cx| this.toggle_kpi(cx));
     });
-    match opts {
-        KpiOpts {
-            title: None,
-            help: None,
-            sample_note: None,
-            rows: KpiRows::Shared,
-            unclosed,
-            worst,
-            without_best: _,
-        } if unclosed.is_empty() && worst.is_empty() => kpi_matrix_body(
-            stats,
-            scope,
-            base,
-            var_labels,
-            collapsed,
-            on_collapse,
-            p,
-            cx,
-        ),
-        opts => kpi_matrix_body_with(
-            stats,
-            scope,
-            base,
-            var_labels,
-            collapsed,
-            on_collapse,
-            p,
-            cx,
-            opts,
-        ),
-    }
+    kpi_matrix_body_with(
+        stats,
+        scope,
+        base,
+        var_labels,
+        collapsed,
+        on_collapse,
+        p,
+        cx,
+        opts,
+    )
 }
 
 /// How many columns the matrix draws: one per stat, extended to every trailing placeholder
@@ -548,45 +528,6 @@ fn kpi_columns(stats_len: usize, var_labels: &[VarLabel]) -> usize {
         .rposition(|label| label.placeholder)
         .map_or(0, |i| i + 2);
     stats_len.max(promised)
-}
-
-/// The matrix card itself, free of the view: the collapse caret calls `on_collapse`, so a
-/// probe can render the production matrix without an `AnalyticsView`.
-///
-/// Args:
-///     stats: Classified Fact-versus-variant load state.
-///     scope: Active strategy or selection caption.
-///     base: Heading of column 0.
-///     var_labels: Ordered headings after column 0.
-///     collapsed: Whether only trades and profit are visible.
-///     on_collapse: Toggles the collapse.
-///     p: Active MoonUI palette.
-///     cx: App, for scale and text.
-///
-/// Returns:
-///     Complete KPI matrix card or its classified placeholder.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn kpi_matrix_body(
-    stats: &LoadState<Vec<VarStats>>,
-    scope: String,
-    base: &VarLabel,
-    var_labels: &[VarLabel],
-    collapsed: bool,
-    on_collapse: Rc<dyn Fn(&mut Window, &mut App)>,
-    p: MoonPalette,
-    cx: &App,
-) -> AnyElement {
-    kpi_matrix_body_with(
-        stats,
-        scope,
-        base,
-        var_labels,
-        collapsed,
-        on_collapse,
-        p,
-        cx,
-        KpiOpts::default(),
-    )
 }
 
 /// The title caption while settled figures are refreshed: the scope, then "Loading…". Local

@@ -14,20 +14,17 @@ use gpui::{
 use moon_ui::{MoonDataTableState, MoonPalette, MoonVirtualListScrollHandle};
 
 use super::super::layout_fixture;
-use super::{alarms_table, dur_text, warn_row};
+use super::{alarms_table, warn_row};
 use crate::backend::core_warn::{WarnAxis, WarnEpisode, WarnSnapshot};
+use crate::panels::common::warn_duration_text;
 
 /// An open episode is the locale word alone. The closed arm is a different string.
 #[test]
 fn dur_text_ongoing_is_the_word_idjot() {
     let _locale = crate::test_locale::force("ru");
-    let ongoing = dur_text(1_700_000_000_000, None, 1_700_000_240_000);
+    let ongoing = warn_duration_text(1_700_000_000_000, None);
     assert_eq!(ongoing, "идёт");
-    let closed = dur_text(
-        1_700_000_000_000,
-        Some(1_700_000_240_000),
-        1_700_000_240_000,
-    );
+    let closed = warn_duration_text(1_700_000_000_000, Some(1_700_000_240_000));
     assert_ne!(closed, ongoing);
 }
 
@@ -84,7 +81,6 @@ impl Render for AlarmsHost {
                     &names,
                     &cores,
                     &jiff::tz::TimeZone::UTC,
-                    0,
                     MoonPalette::active(app),
                     app,
                 )

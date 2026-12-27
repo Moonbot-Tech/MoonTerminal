@@ -170,7 +170,7 @@ fn core_name_uses_numeric_slack_before_truncating(cx: &mut gpui::TestAppContext)
                 "ping",
             ];
             let state = MoonDataTableState::new();
-            let (_, columns) = cx.update(|app| super::filled_columns(&keys, &state, &floors, app));
+            let columns = cx.update(|app| super::filled_columns(&keys, &state, &floors, app));
             assert!(columns[0].width >= needed, "{length} chars need {needed}");
             assert!(columns[1..].iter().all(|c| c.width >= c.min_width));
             if needed > default_column_width("core") {
@@ -183,7 +183,7 @@ fn core_name_uses_numeric_slack_before_truncating(cx: &mut gpui::TestAppContext)
             assert_eq!(columns[0].min_width, super::CORE_MIN);
             let mut saved = MoonDataTableState::new();
             saved.set_column_width("core", 144.0);
-            let (_, restored) = cx.update(|app| super::filled_columns(&keys, &saved, &floors, app));
+            let restored = cx.update(|app| super::filled_columns(&keys, &saved, &floors, app));
             assert_eq!(saved.column_widths["core"], 144.0);
             assert_eq!(restored[1].width, default_column_width("cpu_proc"));
             cx.update(|app| {
@@ -356,7 +356,7 @@ impl Render for ProductionProbe {
         let keys = self.keys.clone();
         let rows = self.rows.clone();
         let names: HashMap<ServerKey, String> = HashMap::new();
-        let (_, columns) =
+        let columns =
             super::filled_columns(&self.keys, &MoonDataTableState::new(), &self.floors, cx);
         let width = self.width;
         let table = MoonDataTable::new("cs-flat-layout", rows.len(), move |index, _, app| {
@@ -720,8 +720,8 @@ impl Render for DockProbe {
         let p = MoonPalette::active(cx);
         let rows = self.rows.clone();
         let lines = self.lines.clone();
-        let (keys, columns) =
-            super::filled_columns(&self.keys, self.state.read(cx), &self.floors, cx);
+        let keys = self.keys.clone();
+        let columns = super::filled_columns(&keys, self.state.read(cx), &self.floors, cx);
         let count = keys.len();
         let names: HashMap<ServerKey, String> = HashMap::new();
         let table = MoonDataTable::new(
@@ -1242,7 +1242,7 @@ fn the_filler_keeps_no_width_and_no_resize_handle(cx: &mut gpui::TestAppContext)
     );
     assert!(!super::strip_fill_width(&mut state.column_widths, None));
 
-    let (_, columns) = cx.update(|app| super::filled_columns(&keys, &state, &HashMap::new(), app));
+    let columns = cx.update(|app| super::filled_columns(&keys, &state, &HashMap::new(), app));
     for column in &columns {
         let is_fill = column.key.as_ref() == "tz_off";
         assert_eq!(column.fill, is_fill, "{} fill", column.key);

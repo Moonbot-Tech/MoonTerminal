@@ -1395,21 +1395,13 @@ impl Backend {
             job::Done::Ok {
                 transferred: t,
                 bot,
-                bot_off,
             }
             | job::Done::Installed {
                 transferred: t,
                 bot,
-                bot_off,
                 ..
             } => {
                 transferred = t;
-                // A terminal bot held down after an undo that failed runs again once the station
-                // no longer polls its token.
-                if bot_off && !handing_over && self.telegram.suspended() {
-                    // A different server's job cannot release the marked destination.
-                    self.station.pending_refresh = true;
-                }
                 self.station.needs_old_admin = false;
                 if let Some(bot) = bot {
                     self.station.observe_bot(bot);
@@ -1717,6 +1709,11 @@ pub(crate) fn mark_terminal_just_updated() {
     TERMINAL_JUST_UPDATED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The station reports its release followed by an optional build identifier.
+pub(crate) fn service_release(version: &str) -> Option<moon_core::update::ReleaseVersion> {
+    moon_core::update::ReleaseVersion::parse(version.split_whitespace().next()?)
+}
+
 /// Whether the terminal, `just_updated` to `own`, files the station's update request now rather
 /// than leaving it to the station's next automatic look: only for a station that updates itself
 /// (its `[update] auto` switch is on) and whose reported release is older than `own` — never a
@@ -1728,12 +1725,7 @@ fn station_update_due(
 ) -> bool {
     just_updated
         && status.auto_update == Some(true)
-        && status
-            .station_version
-            .split_whitespace()
-            .next()
-            .and_then(moon_core::update::ReleaseVersion::parse)
-            .is_some_and(|station| station < own)
+        && service_release(&status.station_version).is_some_and(|station| station < own)
 }
 
 /// Whether the station needs this terminal's release `own`: it updates itself (it reports the

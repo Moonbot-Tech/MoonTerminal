@@ -312,28 +312,18 @@ impl ReportRevisionGate {
         // stall visible to surfaces that would otherwise poll the data generation forever.
         self.background_pending |=
             edges.background_report || edges.valuation || edges.valuation_status;
-        if edges.immediate_report || edges.recovery_notice || edges.exit_archive {
+        let notify = edges.immediate_report
+            || edges.recovery_notice
+            || edges.exit_archive
+            || (self.background_pending
+                && now.saturating_duration_since(self.last_published_at)
+                    >= BACKGROUND_REVISION_INTERVAL);
+        if notify {
             self.background_pending = false;
             self.last_published_at = now;
-            return ReportRevisionDecision {
-                notify: true,
-                wake_valuation: report_committed,
-            };
         }
-
-        if self.background_pending
-            && now.saturating_duration_since(self.last_published_at) >= BACKGROUND_REVISION_INTERVAL
-        {
-            self.background_pending = false;
-            self.last_published_at = now;
-            return ReportRevisionDecision {
-                notify: true,
-                wake_valuation: report_committed,
-            };
-        }
-
         ReportRevisionDecision {
-            notify: false,
+            notify,
             wake_valuation: report_committed,
         }
     }

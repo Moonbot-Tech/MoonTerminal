@@ -314,15 +314,7 @@ pub(crate) fn visible_cores(
         })
         .into_iter()
         .collect();
-    by_section(
-        cores,
-        host.session().core_venues(),
-        |(id, _)| *id,
-        |(_, name)| name,
-    )
-    .into_iter()
-    .map(|(section, (id, name))| (id, name, section))
-    .collect()
+    by_section(cores, host.session().core_venues())
 }
 
 /// Order per-core rows the way every Mini App list shows them.
@@ -334,35 +326,25 @@ pub(crate) fn visible_cores(
 /// Args:
 ///     rows: Per-core rows in any order.
 ///     venues: Live venue of each core id.
-///     id: Core id of one row.
-///     name: Display name of one row.
 ///
 /// Returns:
-///     Each row paired with its section caption, in display order.
-pub(crate) fn by_section<T>(
-    rows: Vec<T>,
+///     Each (id, name, section caption) in display order.
+pub(crate) fn by_section(
+    mut rows: Vec<(CoreId, String)>,
     venues: &HashMap<CoreId, CoreVenue>,
-    id: impl Fn(&T) -> u64,
-    name: impl Fn(&T) -> &str,
-) -> Vec<(String, T)> {
-    let sections: Vec<(String, Vec<usize>)> = exchange_sections(
+) -> Vec<(CoreId, String, String)> {
+    let mut out = Vec::with_capacity(rows.len());
+    for (venue, mut members) in exchange_sections(
         rows.iter()
             .enumerate()
-            .map(|(index, row)| (index, venues.get(&id(row)))),
-    )
-    .into_iter()
-    .map(|(venue, mut members)| {
-        members.sort_by(|&a, &b| natural_cmp(name(&rows[a]), name(&rows[b])));
-        (section_label(venue), members)
-    })
-    .collect();
-    let mut slots: Vec<Option<T>> = rows.into_iter().map(Some).collect();
-    let mut out = Vec::with_capacity(slots.len());
-    for (label, members) in sections {
+            .map(|(index, (id, _))| (index, venues.get(id))),
+    ) {
+        members.sort_by(|&a, &b| natural_cmp(&rows[a].1, &rows[b].1));
+        let label = section_label(venue);
+        // Each index belongs to exactly one section.
         for index in members {
-            if let Some(row) = slots[index].take() {
-                out.push((label.clone(), row));
-            }
+            let (id, name) = &mut rows[index];
+            out.push((*id, std::mem::take(name), label.clone()));
         }
     }
     out

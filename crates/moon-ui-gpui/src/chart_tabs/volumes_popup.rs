@@ -143,7 +143,7 @@ fn side_of(left: bool, transparent: bool) -> HvolSide {
 }
 
 /// Render popup content by reading the stored values on every render for the stateless controls.
-fn render_volumes_popup<T: VolumesPopupHost>(
+fn render_volumes_popup<T: GraphicsPopupHost>(
     id: &str,
     entity: Entity<T>,
     cfg: ChartGraphicsCfg,
@@ -574,7 +574,9 @@ fn render_volumes_popup<T: VolumesPopupHost>(
                     {
                         let entity = entity.clone();
                         move |_, _w, app: &mut App| {
-                            entity.update(app, |this, cx| this.close_volumes_popup(cx));
+                            entity.update(app, |this, cx| {
+                                this.close_chart_popup(ChartPopup::Volumes, cx)
+                            });
                         }
                     },
                 )),
@@ -628,20 +630,6 @@ fn render_volumes_popup<T: VolumesPopupHost>(
         .into_any_element()
 }
 
-/// Host for the volumes popup in either the tab strip or a detached-window header.
-///
-/// Everything it edits lives in `ChartGraphicsCfg`, so the graphics popup's host — the target's
-/// override, its normalised effective value, the apply path — serves this one unchanged; only the
-/// slot it occupies is its own.
-pub(super) trait VolumesPopupHost: GraphicsPopupHost {
-    /// Close the popup. Ownership is checked by the slot; see `GraphicsPopupHost`.
-    fn close_volumes_popup(&mut self, cx: &mut Context<Self>) {
-        self.close_chart_popup(ChartPopup::Volumes, cx);
-    }
-}
-
-impl<T: GraphicsPopupHost> VolumesPopupHost for T {}
-
 /// Build the volumes popup: a `MoonPopover` anchored to the button that opens it.
 ///
 /// The content is built ONLY while open — `MoonPopover` takes it eagerly, and this sits in a chart
@@ -655,7 +643,7 @@ impl<T: GraphicsPopupHost> VolumesPopupHost for T {}
 ///
 /// Returns:
 ///     The trigger with its anchored popover.
-pub(super) fn volumes_popup_host<T: VolumesPopupHost>(
+pub(super) fn volumes_popup_host<T: GraphicsPopupHost>(
     this: &T,
     id_prefix: &'static str,
     trigger: impl IntoElement,

@@ -49,7 +49,6 @@ impl MainChartStack {
             cursor_labels: None,
             pushed_kind: None,
             compare_anchor: None,
-            compare_y: None,
             compare_orderbook_only: false,
             crowd: None,
             empty_settings_open: false,
@@ -212,7 +211,6 @@ impl MainChartStack {
         let changed = sync_compare(
             &mut self.charts,
             &mut self.compare_anchor,
-            &mut self.compare_y,
             &mut self.compare_orderbook_only,
             self.layout_orientation,
             cx,

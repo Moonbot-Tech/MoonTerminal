@@ -48,7 +48,7 @@ pub(super) fn content_width(cx: &App) -> Pixels {
 }
 
 /// Render popup content by reading the stored values on every render for the stateless controls.
-fn render_history_popup<T: HistoryPopupHost>(
+fn render_history_popup<T: GraphicsPopupHost>(
     id: &str,
     entity: Entity<T>,
     cfg: ChartGraphicsCfg,
@@ -181,7 +181,9 @@ fn render_history_popup<T: HistoryPopupHost>(
                     {
                         let entity = entity.clone();
                         move |_, _w, app: &mut App| {
-                            entity.update(app, |this, cx| this.close_history_popup(cx));
+                            entity.update(app, |this, cx| {
+                                this.close_chart_popup(ChartPopup::History, cx)
+                            });
                         }
                     },
                 )),
@@ -213,18 +215,6 @@ fn render_history_popup<T: HistoryPopupHost>(
         .into_any_element()
 }
 
-/// Host for the history popup in either the tab strip or a detached-window header.
-///
-/// See the module doc: the graphics host does everything but the slot.
-pub(super) trait HistoryPopupHost: GraphicsPopupHost {
-    /// Close the popup. Ownership is checked by the slot; see `GraphicsPopupHost`.
-    fn close_history_popup(&mut self, cx: &mut Context<Self>) {
-        self.close_chart_popup(ChartPopup::History, cx);
-    }
-}
-
-impl<T: GraphicsPopupHost> HistoryPopupHost for T {}
-
 /// Build the trade-history popup: a `MoonPopover` anchored to the button that opens it.
 ///
 /// The content is built ONLY while open — `MoonPopover` takes it eagerly, and this sits in a chart
@@ -238,7 +228,7 @@ impl<T: GraphicsPopupHost> HistoryPopupHost for T {}
 ///
 /// Returns:
 ///     The trigger with its anchored popover.
-pub(super) fn history_popup_host<T: HistoryPopupHost>(
+pub(super) fn history_popup_host<T: GraphicsPopupHost>(
     this: &T,
     id_prefix: &'static str,
     trigger: impl IntoElement,

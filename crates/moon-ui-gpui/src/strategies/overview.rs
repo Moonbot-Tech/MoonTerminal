@@ -569,10 +569,8 @@ fn line(
     // near-zero width inside the wrapping overview blocks. Oversized cells can still shrink.
     let name_width = design::whole_device_px(design::mono_body_text_width(cx, &name, 400.0), scale);
     let meta_width = design::whole_device_px(design::mono_body_text_width(cx, &meta, 400.0), scale);
-    let name_id = format!("{id}-name");
-    let meta_id = format!("{id}-meta");
     h_flex()
-        .id(id)
+        .id(id.clone())
         .w_full()
         .min_w_0()
         .flex_wrap()
@@ -588,7 +586,7 @@ fn line(
         .text_size(design::t_body(cx))
         .child(
             div()
-                .debug_selector(move || name_id.clone())
+                .debug_selector(|| format!("{id}-name"))
                 .flex_initial()
                 .w(name_width)
                 .min_w_0()
@@ -598,7 +596,7 @@ fn line(
         )
         .child(
             div()
-                .debug_selector(move || meta_id.clone())
+                .debug_selector(|| format!("{id}-meta"))
                 // Natural-width cells keep the name intact before the fact yields to a new row.
                 .flex_initial()
                 .w(meta_width)

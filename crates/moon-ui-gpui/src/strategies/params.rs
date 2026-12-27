@@ -68,13 +68,7 @@ pub(super) enum ParamsPanelModel {
         /// renderer (which needs `&mut self`/`cx.listener` and cannot hold a live store borrow)
         /// can resolve the pending value tier and the row marker without it.
         pending: HashMap<Key, StrategyEditRow>,
-        /// Resolved-edit notes not yet acknowledged by each note's OWN core cursor
-        /// (`StrategiesView::last_edit_note_seq`), for the `edit_state_banner` Adjusted/Superseded
-        /// tiers. Also cloned here for the same store-borrow reason as `pending`. Paired with the
-        /// core that produced each note: `StrategyEditNote` carries no core id of its own and
-        /// strategy ids are core-local and repeat across cores, so flattening notes from more
-        /// than one selected core without keeping this association would let a note from one
-        /// core match a row on another.
-        edit_notes: Vec<(CoreId, StrategyEditNote)>,
+        /// Highest-priority unacknowledged note. Its cursor and strategy ID are core-local.
+        edit_note: Option<(CoreId, StrategyEditNote)>,
     },
 }

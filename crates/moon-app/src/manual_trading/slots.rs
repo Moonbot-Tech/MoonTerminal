@@ -30,11 +30,10 @@ impl ManualView<'_> {
     /// stand in, so a terminal that has never assigned a button shows exactly what Moonbot shows.
     /// `None` means neither source exists yet — the core has not reported its config and nothing
     /// local was ever assigned — and the caller must draw no buttons rather than ten empty ones.
-    pub fn strat_slots(self, core: CoreId) -> Option<Vec<StratSlot>> {
-        if let Some(local) = self.core_strat_slots(core) {
-            return Some(local.to_vec());
-        }
-        Some(self.core_slots_from_config(core)?.to_vec())
+    pub fn strat_slots(self, core: CoreId) -> Option<[StratSlot; MANUAL_STRAT_SLOTS]> {
+        self.core_strat_slots(core)
+            .cloned()
+            .or_else(|| self.core_slots_from_config(core))
     }
 
     /// Build the slot array the CORE describes: its names, and its own per-slot visibility.
@@ -58,15 +57,6 @@ impl ManualView<'_> {
             strategy: manual.strat_names[i].trim().to_string(),
             show: manual.strat_buttons.use_buttons && manual.strat_buttons.show_button[i],
         }))
-    }
-
-    /// Whether ANY slot arrangement exists for `core` — its own or the core's.
-    ///
-    /// The hotkey path asks this before falling back to its pre-slot ordinal reading: with a slot
-    /// table present, the slot is the authority and an empty one fires nothing; with none at all,
-    /// the ordinal is the only thing left to go on.
-    pub fn core_owns_strat_trade_slots(self, core: CoreId) -> bool {
-        self.strat_slots(core).is_some()
     }
 }
 
@@ -221,11 +211,7 @@ impl ManualEdit<'_> {
         if ix >= MANUAL_STRAT_SLOTS {
             return;
         }
-        let seed: [StratSlot; MANUAL_STRAT_SLOTS] = self
-            .view()
-            .strat_slots(core)
-            .map(|slots| std::array::from_fn(|i| slots.get(i).cloned().unwrap_or_default()))
-            .unwrap_or_default();
+        let seed = self.view().strat_slots(core).unwrap_or_default();
         self.update_server(core, |server| {
             let slots = server.strat_slots.get_or_insert_with(|| seed.clone());
             update(&mut slots[ix]);

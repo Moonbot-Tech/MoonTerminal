@@ -127,11 +127,9 @@ pub(in crate::analytics::tuner) fn ready_cell_el(
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
-    let txt_sel = format!("{id}-txt");
-    let cell_sel = format!("{id}-cell");
     let mut cell = h_flex()
-        .id(id)
-        .debug_selector(move || cell_sel)
+        .id(id.clone())
+        .debug_selector(|| format!("{id}-cell"))
         .w(design::font_w_px(cx, READY_W))
         .min_w(design::font_w_px(cx, READY_MIN_W))
         .flex_shrink_1()
@@ -147,7 +145,7 @@ pub(in crate::analytics::tuner) fn ready_cell_el(
             .min_w_0()
             .flex_shrink_1()
             .truncate()
-            .debug_selector(move || txt_sel)
+            .debug_selector(|| format!("{id}-txt"))
             .text_color(moon(fg))
             .child(text.clone());
         if chip {

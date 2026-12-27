@@ -93,16 +93,11 @@ pub(super) fn html(status: &Status, release: &ReleaseCheck) -> String {
         None => paragraph(&mut html, &escape(&t!("telegram.station.no_host"))),
     }
     if let Some(tape) = status.tape {
-        let margin = if tape.margin_s.is_multiple_of(60) {
-            t!("storage.trades_min", min = tape.margin_s / 60).to_string()
-        } else {
-            t!("storage.trades_sec", s = tape.margin_s).to_string()
-        };
         paragraph(
             &mut html,
             &escape(&t!(
                 "telegram.station.chat_tape",
-                margin = margin,
+                margin = super::tape_margin(tape),
                 long = tape.long_position_min
             )),
         );

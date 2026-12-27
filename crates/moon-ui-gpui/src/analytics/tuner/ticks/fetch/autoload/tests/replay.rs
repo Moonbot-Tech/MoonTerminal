@@ -162,7 +162,7 @@ fn replay_over_data_copy() {
         .source
         .set_provider_map(&cores.iter().map(|&core| (core, core)).collect());
     resolver.source.set_provider_exchanges(
-        &cores
+        cores
             .iter()
             .map(|&core| {
                 (

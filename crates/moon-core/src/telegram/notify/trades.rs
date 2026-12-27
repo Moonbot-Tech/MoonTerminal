@@ -353,11 +353,7 @@ fn core_selected(rule: &Gate<'_>, visible: &[u64], core: u64) -> bool {
 ///
 /// A trade whose currency has a row in `rule.by_quote` goes to [`quote_verdict`] instead.
 fn verdict(rule: &Gate<'_>, trade: &ClosedTrade) -> Verdict {
-    if let Some(row) = rule
-        .by_quote
-        .iter()
-        .find(|row| trade.quote.is_some() && row.currency() == trade.quote)
-    {
+    if let Some(row) = super::find_quote(rule.by_quote, trade.quote) {
         return quote_verdict(rule, row, trade);
     }
     let volume = volume_passes(

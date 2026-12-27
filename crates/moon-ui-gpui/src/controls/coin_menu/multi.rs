@@ -45,10 +45,10 @@ enum MultiSlot {
 }
 
 /// Order row commands, coin commands, then blacklist writes with one separator between groups.
-fn plan_multi(facts: &MultiFacts, targets: &BlacklistTargets) -> Vec<MultiSlot> {
+fn plan_multi(facts: &MultiFacts, targets: &BlacklistTargets) -> [MultiSlot; 8] {
     use MultiSlot::*;
     let coins = facts.coins.len();
-    vec![
+    [
         TradeWindows(facts.rows),
         Sep,
         Filter(coins),

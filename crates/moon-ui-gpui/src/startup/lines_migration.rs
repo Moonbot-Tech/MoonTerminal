@@ -79,7 +79,6 @@ pub(super) fn carry_spec(
     kinds: &KindCarried,
     spec: &mut ChartTabSpec,
 ) -> bool {
-    let mut changed = false;
     let kind = spec_kind(spec);
     let own_lines = spec.candle_view.and_then(|cv| cv.carried_lines);
     let liquidations = spec.liquidations_enabled;
@@ -91,39 +90,21 @@ pub(super) fn carry_spec(
         Some(_) => own_lines.map(CarriedLines::or_shipped),
         None => kinds.get(kind),
     };
-    match spec.chart_graphics.as_mut() {
-        Some(cfg) => {
-            if let Some(lines) = drawn {
-                changed |= stamp_carried_lines(cfg, lines);
-            }
-            if let Some(v) = liquidations
-                && cfg.liquidations != v
-            {
-                cfg.liquidations = v;
-                changed = true;
-            }
-        }
-        None => {
-            // Inherited graphics carry the kind's switches already: only where what this tab
-            // drew differs from them does it need graphics of its own.
-            let mut cfg = layout.chart_graphics_for(kind);
-            let mut differs = false;
-            if let Some(lines) = drawn {
-                differs |= stamp_carried_lines(&mut cfg, lines);
-            }
-            if let Some(v) = liquidations
-                && cfg.liquidations != v
-            {
-                cfg.liquidations = v;
-                differs = true;
-            }
-            if differs {
-                spec.chart_graphics = Some(cfg);
-                changed = true;
-            }
-        }
+    let mut cfg = spec
+        .chart_graphics
+        .unwrap_or_else(|| layout.chart_graphics_for(kind));
+    let mut changed = drawn.is_some_and(|lines| stamp_carried_lines(&mut cfg, lines));
+    if let Some(v) = liquidations
+        && cfg.liquidations != v
+    {
+        cfg.liquidations = v;
+        changed = true;
     }
-    // Consumed either way: the spec stops carrying them, so the next save drops the old keys.
+    // Keep following the kind unless this tab actually drew something different.
+    if changed {
+        spec.chart_graphics = Some(cfg);
+    }
+
     if let Some(cv) = spec.candle_view.as_mut()
         && cv.carried_lines.take().is_some()
     {

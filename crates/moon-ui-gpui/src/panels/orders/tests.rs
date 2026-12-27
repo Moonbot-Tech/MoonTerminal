@@ -526,16 +526,10 @@ fn orders_observer_calls_tested_step_and_preserves_names() {
         .chars()
         .filter(|ch| !ch.is_whitespace())
         .collect();
-    assert!(source.contains("orders_observe_step(this.cache_key.as_ref(),OrdersInputs{"));
+    assert!(source.contains("orders_observe_step(this.cache_key.as_ref(),this.cache_inputs("));
     assert!(source.contains("ifletSome(key)=key{this.rebuild_cache_with(b,&scope,key);}"));
-    let owned = source
-        .split("fncache_key_with(")
-        .nth(1)
-        .unwrap()
-        .split("fn effective_scope")
-        .next()
-        .unwrap();
-    assert!(owned.contains("names_sig:signatures.1"));
+    assert!(source.contains("self.cache_inputs(b,&scope,signatures,current).into_key()"));
+    assert!(source.contains("names_sig:self.signatures.1"));
 }
 
 /// Dropping scoped names from the signature would keep stale Core cells after a rename.
@@ -647,7 +641,7 @@ fn bench_s_orders_rebuild_5k() {
         ..OrdersViewState::default()
     };
     let overlays = HashMap::new();
-    let main_open: HashSet<_> = fixture
+    let main_open: Vec<_> = fixture
         .sessions
         .iter()
         .map(|session| (session.id, "XALPHAUSDT".to_owned()))
@@ -742,9 +736,10 @@ fn bench_orders_rebuild_5k() {
     let cores = fixture();
     let view = OrdersViewState::default();
     let overlays = HashMap::new();
-    let main_open: HashSet<_> = (1u64..=200)
+    let main_open: Vec<_> = (1u64..=200)
         .map(|core| (core, "TOKEN1USDT".to_string()))
         .collect();
+    let reference_open = main_open.iter().cloned().collect();
     measure("bench_orders_rebuild_5k", 200, || {
         let (mut entries, real, emu, _) = prepare_entries(
             reference_collect(black_box(&cores)),
@@ -753,7 +748,7 @@ fn bench_orders_rebuild_5k() {
             &[],
             None,
         );
-        let highlights = reference_highlights(&entries, &main_open);
+        let highlights = reference_highlights(&entries, &reference_open);
         apply_main_lift(&mut entries, &view, &highlights, &main_open);
         black_box((real, emu, highlights));
         entries
@@ -822,23 +817,24 @@ fn bench_orders_collect_5k_rows_10_of_200_cores() {
 #[test]
 fn main_highlight_marks_first_row_per_open_pair() {
     let entries = reference_collect(&fixture());
-    let main_open: HashSet<_> = (1u64..=200)
+    let main_open: Vec<_> = (1u64..=200)
         .map(|core| (core, "TOKEN1USDT".to_string()))
         .collect();
+    let reference_open = main_open.iter().cloned().collect();
     let highlights = main_highlights(&entries, &main_open);
-    assert_eq!(highlights, reference_highlights(&entries, &main_open));
+    assert_eq!(highlights, reference_highlights(&entries, &reference_open));
     assert_eq!(highlights, (1u64..=200).map(|core| (core, 1)).collect());
     let reversed: Vec<_> = entries.into_iter().rev().collect();
     let reversed_highlights = main_highlights(&reversed, &main_open);
     assert_eq!(
         reversed_highlights,
-        reference_highlights(&reversed, &main_open)
+        reference_highlights(&reversed, &reference_open)
     );
     assert_eq!(
         reversed_highlights,
         (1u64..=200).map(|core| (core, 21)).collect()
     );
-    assert!(main_highlights(&reversed, &HashSet::new()).is_empty());
+    assert!(main_highlights(&reversed, &[]).is_empty());
 }
 
 /// Measure pair membership and first-row selection over 5k synthetic rows.
@@ -846,7 +842,7 @@ fn main_highlight_marks_first_row_per_open_pair() {
 #[ignore]
 fn bench_orders_highlight_5k() {
     let entries = reference_collect(&fixture());
-    let main_open: HashSet<_> = (1u64..=200)
+    let main_open: Vec<_> = (1u64..=200)
         .map(|core| (core, "TOKEN1USDT".to_string()))
         .collect();
     measure("bench_orders_highlight_5k", 2_000, || {

@@ -74,21 +74,16 @@ fn store_field_reveal(view: &mut StrategiesView, field: Option<RevealField>, str
 
 impl StrategiesView {
     /// Apply a strategy click with selection modifiers.
-    /// Shift selects the `order` range from the anchor, Ctrl/Cmd toggles one key, and an
+    /// Shift selects the `flat_order` range from the anchor, Ctrl/Cmd toggles one key, and an
     /// unmodified click replaces the selection.
-    pub(super) fn apply_click(
-        &mut self,
-        key: Key,
-        order: &[Key],
-        shift: bool,
-        command: bool,
-    ) -> bool {
+    pub(super) fn apply_click(&mut self, key: Key, shift: bool, command: bool) -> bool {
         let before_selected = self.selected;
         let before_anchor = self.anchor;
         let before_sel = self.sel.clone();
         let before_folder = (self.folder_sel.len(), self.folder_anchor.clone());
         if shift {
             if let Some(a) = self.anchor {
+                let order = &self.flat_order;
                 let ia = order.iter().position(|k| *k == a);
                 let ib = order.iter().position(|k| *k == key);
                 if let (Some(ia), Some(ib)) = (ia, ib) {

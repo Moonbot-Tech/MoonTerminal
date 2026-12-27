@@ -44,7 +44,7 @@ impl Backend {
     /// Sample live telemetry once per monotonic second. Use wall time for expiry and storage dates.
     pub(crate) fn tick_core_warnings(&mut self, now_ms: i64, elapsed_ms: i64) {
         let episode_rev = self.warn.episode_rev();
-        let enabled = self.warn_enabled();
+        let enabled = self.warn_axes();
         self.warn.set_enabled(enabled);
         let tuning = self.warn_tuning();
         self.warn.set_tuning(tuning);
@@ -152,7 +152,7 @@ impl Backend {
         for episode in &result.closed {
             // An axis turned off mid-episode closes its open warning on this tick; honor
             // "off = not persisted" by dropping it rather than writing it to the log.
-            if !enabled.allows(episode.axis) {
+            if !episode.axis.enabled_in(enabled) {
                 continue;
             }
             let Some(store) = self.warn_store.as_ref() else {
@@ -316,20 +316,6 @@ impl Backend {
         ring_slice(self.server_exch_hist.ring(ip), at_ms, now_ms)
     }
 
-    /// The engine's axis master switches, projected from the persisted layout toggles.
-    pub(crate) fn warn_enabled(&self) -> crate::backend::core_warn::WarnEnabled {
-        let axes = self.layout.warn_axes;
-        crate::backend::core_warn::WarnEnabled {
-            cpu: axes.cpu,
-            mem: axes.mem,
-            conn: axes.conn,
-            ping: axes.ping,
-            exch: axes.exch,
-            api: axes.api,
-            api_quota: axes.api_quota,
-        }
-    }
-
     /// The engine's numeric detection thresholds, projected from the persisted per-axis params.
     /// Latency percents (`yellow`/`red` as +N %) become the ratio ×100 the engine consumes.
     fn warn_tuning(&self) -> crate::backend::core_warn::WarnTuning {
@@ -413,7 +399,7 @@ impl Backend {
     ) -> Vec<crate::backend::core_warn::WarnEpisode> {
         let mut all = self.warn.open_episodes();
         all.extend(persisted.iter().cloned());
-        finalize_recent_warning_episodes(all, self.warn_enabled(), core_ids, server_ips, limit)
+        finalize_recent_warning_episodes(all, self.warn_axes(), core_ids, server_ips, limit)
     }
 }
 

@@ -60,7 +60,7 @@ pub mod valuation;
 pub use moon_market_record::sqlite::wal;
 
 pub use core_names::{CoreNames, CoreNamesExt};
-pub use dates::{fmt_unix, fmt_unix_date, fmt_unix_secs, parse_ymd};
+pub use dates::{fmt_unix_secs, parse_ymd};
 pub use quote::{
     AverageOrderReturn, EntrySpend, OpenPositions, ProfitScope, ProfitUnit, QuoteBreakdown,
     QuoteCurrency, QuoteScope, QuoteSpend, QuoteTotal, QuoteTotalDisplay, QuoteVolume,
@@ -90,10 +90,10 @@ pub use report_read::{
     enabled_filter_bypassed, max_core_uid, nth_newest_close, open_rows_for_bound,
     query_chart_trade_history, query_chart_trade_history_for_cores, query_mini_trades,
     query_notify_trades, query_report_wins, query_reports, query_totals, query_totals_sliced,
-    report_coin_is_exact, rows_by_core, scan_closed_trades, strategy_purge_rows,
+    report_coin_is_exact, rows_by_core, strategy_purge_rows,
 };
 pub(crate) use report_read::{count_by_core, max_core_uid_in};
-pub use trade_meta::{TradeMeta, query_trade_meta};
+pub use trade_meta::{TradeMeta, query_trade_meta, strategy_tail};
 
 use read_fail::read_fail;
 

@@ -22,7 +22,7 @@
 //! re-derived with them on a price change — at a cost of O(K²) in the few formations the rows keep.
 
 use moon_chart::auto_figures::confluence::{ConfluenceScratch, PlacedLine, confluence_in};
-use moon_chart::auto_figures::events::{EventSet, line_events};
+use moon_chart::auto_figures::events::{EventSet, events_for_line};
 use moon_chart::auto_figures::first_wick::{PriceSpan, closed_until, ends_at_once, swept};
 use moon_chart::auto_figures::twins::{TwinRow, select_rows};
 use moon_chart::auto_figures::{Found, FoundShape, LineTag, PairSide, take};
@@ -240,14 +240,12 @@ pub(crate) fn pick(
 ///     picked: The kept found lines, ranked.
 ///     ref_price: The price they were kept against.
 ///     at_ms: The moment sloped lines are projected to, Unix ms.
-///     scratch: Reused event buffer, so a price change allocates only the result.
 pub(crate) fn kept_lines(
     outcome: &AutoRowOutcome,
     rules: &RowRules<'_>,
     picked: &[usize],
     ref_price: f64,
     at_ms: f64,
-    scratch: &mut Vec<EventSet>,
 ) -> Vec<KeptLine> {
     let mut out = Vec::with_capacity(picked.len());
     for &ix in picked {
@@ -259,20 +257,19 @@ pub(crate) fn kept_lines(
         let Some(price) = found.shape.side_price_at(at_ms, side) else {
             continue;
         };
-        line_events(
-            std::slice::from_ref(found),
+        let events = events_for_line(
+            found,
             &outcome.recent,
             ref_price,
             at_ms,
             rules.marks_of(ix),
             rules.policy,
-            scratch,
         );
         out.push(KeptLine {
             ix,
             above: price >= ref_price,
             side,
-            events: scratch.first().copied().unwrap_or_default(),
+            events,
         });
     }
     crate::diag::bump_by(&crate::diag::AUTOFIGURES_EVENTS, out.len() as u64);
@@ -330,7 +327,6 @@ fn swept_lines(
 ///     ref_price: The reference price of row `i` (the price pass hands every row the same one).
 ///     since: What the pane's candles traded from a moment on, the one still forming included.
 ///     at_ms: The moment sloped lines are projected to, Unix ms.
-///     scratch: Reused event buffer.
 ///     kept: Each row's drawn lines, parallel to `rows`.
 pub(crate) fn select_pane(
     rows: &[AutoRowDrawn],
@@ -338,7 +334,6 @@ pub(crate) fn select_pane(
     ref_price: &dyn Fn(usize) -> f64,
     since: &dyn Fn(f64) -> PriceSpan,
     at_ms: f64,
-    scratch: &mut Vec<EventSet>,
     kept: &mut Vec<Vec<KeptLine>>,
 ) -> Vec<RowTwins> {
     let tf_of = |row_ix: usize| {
@@ -347,20 +342,24 @@ pub(crate) fn select_pane(
             .map(|r| r.outcome.key.tf)
     };
     // Per row: the formations hidden through another row of the same timeframe.
-    let hidden_twins: Vec<Vec<LineKey>> = rows
-        .iter()
-        .map(|row| {
-            hidden
-                .iter()
-                .filter(|k| {
-                    k.row_ix != row.row_ix
-                        && k.is_formation()
-                        && tf_of(k.row_ix) == Some(row.outcome.key.tf)
-                })
-                .copied()
-                .collect()
-        })
-        .collect();
+    let hidden_twins: Vec<Vec<LineKey>> = if hidden.is_empty() {
+        Vec::new()
+    } else {
+        rows.iter()
+            .map(|row| {
+                hidden
+                    .iter()
+                    .filter(|k| {
+                        k.row_ix != row.row_ix
+                            && k.is_formation()
+                            && tf_of(k.row_ix) == Some(row.outcome.key.tf)
+                    })
+                    .copied()
+                    .collect()
+            })
+            .collect()
+    };
+    let hidden_for = |i: usize| hidden_twins.get(i).map_or(&[][..], Vec::as_slice);
     let no_twins = RowTwins::default();
     fn rules<'a>(
         row: &'a AutoRowDrawn,
@@ -392,7 +391,7 @@ pub(crate) fn select_pane(
         .map(|(i, row)| swept_lines(&row.outcome, ref_price(i), since))
         .collect();
     let picks = select_rows(&twin_rows, |i, skip| {
-        let rules = rules(&rows[i], hidden, &hidden_twins[i], &no_twins);
+        let rules = rules(&rows[i], hidden, hidden_for(i), &no_twins);
         // Never both: a row that loses a twin draws formations, and those only a closed bar ends.
         let skip = if swept[i].is_empty() { skip } else { &swept[i] };
         pick(&rows[i].outcome, &rules, ref_price(i), at_ms, skip)
@@ -403,11 +402,10 @@ pub(crate) fn select_pane(
         let twins = RowTwins { marks: pick.joined };
         kept.push(kept_lines(
             &rows[i].outcome,
-            &rules(&rows[i], hidden, &hidden_twins[i], &twins),
+            &rules(&rows[i], hidden, hidden_for(i), &twins),
             &pick.kept,
             ref_price(i),
             at_ms,
-            scratch,
         ));
         out.push(twins);
     }

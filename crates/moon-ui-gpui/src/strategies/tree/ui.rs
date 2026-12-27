@@ -1090,8 +1090,7 @@ impl StrategiesView {
                     // Ranges extend over `flat_order`, the same slice a Shift-CLICK ranges over,
                     // so mouse and keyboard cannot disagree about what a range contains.
                     true => {
-                        let flat = self.flat_order.clone();
-                        self.apply_click(key, &flat, true, false);
+                        self.apply_click(key, true, false);
                     }
                     false => self.focus_strategy(key),
                 }

@@ -564,7 +564,6 @@ impl Shell {
             &lev_slider,
             &tp_input,
             &sl_input,
-            &lev_input,
         );
 
         // Focus the window root immediately so hotkeys, including F keys, work even when Main is
@@ -679,7 +678,6 @@ impl Shell {
         lev_slider: &Entity<MoonSliderState>,
         tp_input: &Entity<MoonInputState>,
         sl_input: &Entity<MoonInputState>,
-        lev_input: &Entity<MoonInputState>,
     ) {
         cx.subscribe(tp_slider_normal, |this, _e, ev: &MoonSliderEvent, cx| {
             if let MoonSliderEvent::Change(v) = ev {
@@ -773,7 +771,6 @@ impl Shell {
         }
         // The leverage field never commits on Blur or Enter. Leverage is an exchange action sent
         // only by the popup's Apply button; the field and slider merely select its value.
-        let _ = lev_input;
     }
 
     /// Resolve the dock-header control tooltips against the current global locale.

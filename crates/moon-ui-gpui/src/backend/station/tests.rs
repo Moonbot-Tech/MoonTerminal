@@ -72,7 +72,6 @@ fn window_answer(tape: Option<TapeWindow>) -> job::Done {
     job::Done::Ok {
         transferred: false,
         bot: Some(bot),
-        bot_off: false,
     }
 }
 
@@ -81,7 +80,6 @@ fn window_ok() -> job::Done {
     job::Done::Ok {
         transferred: false,
         bot: None,
-        bot_off: false,
     }
 }
 
@@ -1287,7 +1285,6 @@ fn synthetic_station_answer() -> job::Done {
     job::Done::Ok {
         transferred: false,
         bot: Some(bot),
-        bot_off: false,
     }
 }
 

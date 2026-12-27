@@ -250,33 +250,39 @@ fn chips_row(chips: Vec<AnyElement>, reset: impl IntoElement, cx: &App) -> AnyEl
         .into_any_element()
 }
 
-impl AnalyticsView {
-    /// One caption for both the chip and empty result, with the cell's current currency unit.
-    fn condition_caption(&self, row: &Condition) -> String {
-        let units = if matches!(row.column, 1 | 3) {
-            let mut units: Vec<String> = self
-                .strategy_data
-                .data()
-                .into_iter()
-                .flat_map(|data| data.strategies.iter())
-                .filter_map(|g| {
-                    let text = (METRIC_COLS[row.column].text)(g);
-                    if text.ends_with('%') {
-                        Some("%".to_string())
-                    } else {
-                        text.split_whitespace()
-                            .last()
-                            .filter(|v| v.chars().all(|c| c.is_ascii_alphabetic()))
-                            .map(str::to_string)
-                    }
-                })
-                .collect();
-            units.sort();
-            units.dedup();
-            units.join("/")
+fn condition_units(column: usize, groups: &[GroupStat]) -> String {
+    if !matches!(column, 1 | 3) {
+        return String::new();
+    }
+    if column == 1 && crate::analytics::pnl_is_pct() {
+        // A non-displayable profit shows a dash even in percent mode.
+        return if groups
+            .iter()
+            .any(|g| (METRIC_COLS[column].text)(g).ends_with('%'))
+        {
+            "%".to_string()
         } else {
             String::new()
         };
+    }
+    let units = groups
+        .iter()
+        .filter_map(|g| {
+            let value = if column == 1 { g.profit } else { g.avg_order };
+            super::super::columns::amount_quote(g, value).map(|c| c.ticker())
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    units.into_iter().collect::<Vec<_>>().join("/")
+}
+
+impl AnalyticsView {
+    /// One caption for both the chip and empty result, with the cell's current currency unit.
+    fn condition_caption(&self, row: &Condition) -> String {
+        let units = self
+            .strategy_data
+            .data()
+            .map(|d| condition_units(row.column, &d.strategies))
+            .unwrap_or_default();
         format!(
             "{} {} {}{}{}",
             t!(METRIC_COLS[row.column].key),

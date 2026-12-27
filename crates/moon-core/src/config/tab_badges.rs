@@ -57,10 +57,6 @@ pub struct TabBadgeSettings {
     /// right answer, because a finding that came back IS news.
     #[serde(default)]
     seen_kinds: HashMap<String, Vec<u8>>,
-    /// Runtime change counter (not persisted). Panels fold it into their repaint signature so a
-    /// switch flipped on one tab refreshes every view that reads it.
-    #[serde(skip)]
-    rev: u64,
 }
 
 impl TabBadgeSettings {
@@ -84,11 +80,6 @@ impl TabBadgeSettings {
         }
     }
 
-    /// Runtime change counter for repaint gating; advances on every real mutation.
-    pub fn rev(&self) -> u64 {
-        self.rev
-    }
-
     // ---- display switches -------------------------------------------------------------------
 
     /// Whether `panel` shows tab counters at all. Default `true`.
@@ -98,12 +89,11 @@ impl TabBadgeSettings {
 
     /// Show (`true`) or hide (`false`) `panel`'s tab counters. Returns whether it changed.
     pub fn set_counters_visible(&mut self, panel: &str, visible: bool) -> bool {
-        let changed = if visible {
+        if visible {
             self.hidden.remove(panel)
         } else {
             self.hidden.insert(panel.to_string())
-        };
-        self.bump(changed)
+        }
     }
 
     /// Whether `panel`'s counters are merged into a single total. Default `false` (split by colour).
@@ -113,12 +103,11 @@ impl TabBadgeSettings {
 
     /// Merge (`true`) or split (`false`) `panel`'s counters. Returns whether it changed.
     pub fn set_counters_merged(&mut self, panel: &str, merged: bool) -> bool {
-        let changed = if merged {
+        if merged {
             self.merged.insert(panel.to_string())
         } else {
             self.merged.remove(panel)
-        };
-        self.bump(changed)
+        }
     }
 
     // ---- read watermark ---------------------------------------------------------------------
@@ -142,7 +131,7 @@ impl TabBadgeSettings {
         if changed {
             self.seen.insert(key, watermark);
         }
-        self.bump(changed)
+        changed
     }
 
     /// Whether one of a core's row kinds has already been looked at.
@@ -187,7 +176,7 @@ impl TabBadgeSettings {
                 }
             }
         }
-        self.bump(changed)
+        changed
     }
 
     /// Compose the `<panel>/<group>` storage key.
@@ -198,14 +187,6 @@ impl TabBadgeSettings {
     /// Compose the `<panel>/<group>/<core>` storage key.
     fn core_key(panel: &str, group: &str, core: u64) -> String {
         format!("{panel}/{group}/{core}")
-    }
-
-    /// Bump the revision on a real change and pass `changed` through.
-    fn bump(&mut self, changed: bool) -> bool {
-        if changed {
-            self.rev = self.rev.wrapping_add(1);
-        }
-        changed
     }
 }
 

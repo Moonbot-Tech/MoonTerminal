@@ -218,7 +218,6 @@ struct Backend {
     /// Chart panels retain ownership counts rather than mutating this list directly.
     desired: Vec<(CoreId, String)>,
     chart_market_refs: HashMap<(CoreId, String), usize>,
-    chart_market_refs_epoch: u64,
     /// Live chart panels that currently draw strategy-filter captions, counted per `(core, market)`.
     ///
     /// The protocol allows one market per client. [`Backend::rebuild_chart_text`] turns this into

@@ -263,7 +263,6 @@ fn a_file_holds_the_number_its_name_claims_and_nothing_else() {
         "a file under an embedded name replaces its bytes and keeps its number"
     );
     assert_eq!(catalog.stats().folder_files, 4);
-    assert_eq!(catalog.stats().numbered, 2);
     assert_eq!(
         catalog.ordinals().map(|(n, _)| n).collect::<Vec<_>>(),
         (1..=first - 1).chain([19, 40]).collect::<Vec<_>>(),
@@ -318,7 +317,13 @@ fn a_claim_that_cannot_be_honoured_is_refused_with_its_reason() {
             ("21_ding1.wav", &RejectReason::NameTaken),
         ]
     );
-    assert_eq!(catalog.stats().numbered, 1);
+    assert_eq!(
+        catalog
+            .ordinals()
+            .filter(|(n, _)| *n >= Catalog::FIRST_USER_ORDINAL)
+            .count(),
+        1
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

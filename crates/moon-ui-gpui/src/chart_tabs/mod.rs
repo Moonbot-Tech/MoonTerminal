@@ -858,15 +858,11 @@ impl ChartTabs {
             b.pending_open_main_request_for_group(self.group.as_str())
                 .cloned()
         };
-        let Some((pending_core, pending_market)) = pending else {
+        let Some(pending) = pending else {
             return;
         };
         let req = self.backend.update(cx, |b, bcx| {
-            b.take_open_main_request_if_matches(
-                self.group.as_str(),
-                &(pending_core, pending_market.clone()),
-                bcx,
-            )
+            b.take_open_main_request_if_matches(self.group.as_str(), &pending, bcx)
         });
         if let Some((core, market, history, tf, activate)) = req {
             // Captured before `history` moves. A Report-scoped request is the coin click in the

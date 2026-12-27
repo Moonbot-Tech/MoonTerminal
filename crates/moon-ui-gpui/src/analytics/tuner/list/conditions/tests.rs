@@ -147,6 +147,24 @@ fn monetary_conditions_use_the_displayed_quote_amount() {
     assert!(!keeps(&row, &[condition(3, Operator::Less, "208.36")]));
 }
 
+#[test]
+fn average_order_units_follow_only_displayed_amounts() {
+    let row = |ticker: &str, avg_order| GroupStat {
+        quote: moon_core::db::QuoteScope::Single(
+            moon_core::db::QuoteCurrency::from_ticker(ticker).unwrap(),
+        ),
+        avg_order,
+        ..Default::default()
+    };
+    let groups = [
+        row("USDT", 1.0),
+        row("BTC", f64::NAN),
+        row("USDC", 2.0),
+        row("USDT", 0.0),
+    ];
+    assert_eq!(super::condition_units(3, &groups), "USDC/USDT");
+}
+
 /// Render the production editor geometry rather than estimating translated control widths.
 struct EditorProbe;
 

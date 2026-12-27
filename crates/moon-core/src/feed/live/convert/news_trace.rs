@@ -91,13 +91,7 @@ const PROBLEM_TEXT_MAX_CHARS: usize = 2_000;
 /// Returns:
 ///     The printable, bounded form; empty when nothing printable remained.
 pub(super) fn wire_text(text: &str, max_chars: usize) -> String {
-    let clean: String = text
-        .trim()
-        .chars()
-        .filter(|c| !c.is_control() && !crate::venue::is_invisible_format(*c))
-        .take(max_chars)
-        .collect();
-    clean.trim().to_string()
+    crate::venue::caption::sanitized_wire_text(text, max_chars).unwrap_or_default()
 }
 
 /// A wire time as unix ms, or `None` when the core sent none.

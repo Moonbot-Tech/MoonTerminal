@@ -280,7 +280,6 @@ pub(super) fn day_header(
                 .icon("icons/chevron-left.svg")
                 .tooltip(t!("profit_monitor.days.previous").to_string())
                 .variant(MoonButtonVariant::Soft)
-                .size(MoonButtonSize::density(cx))
                 .padding_x(4.0)
                 .width(navigation_width)
                 .on_click(move |_, window, app| previous(window, app))
@@ -307,7 +306,6 @@ pub(super) fn day_header(
                 .icon("icons/chevron-right.svg")
                 .tooltip(t!("profit_monitor.days.next").to_string())
                 .variant(MoonButtonVariant::Soft)
-                .size(MoonButtonSize::density(cx))
                 .padding_x(4.0)
                 .width(navigation_width)
                 .disabled(month >= current_month(now_utc(), &zone))
@@ -543,7 +541,6 @@ fn day_table_row(
             design::mono()
         });
     for col in 0..3 {
-        let selector = format!("days-cell-{id}-{col}");
         let color = if col == 1 && !heading {
             sign.map_or(palette.text_muted, |sign| {
                 sign.pick(palette.green, palette.red, palette.text)
@@ -558,7 +555,7 @@ fn day_table_row(
                 .flex_none()
                 .when(!stacked, |el| el.w(px(widths[col])))
                 .when(col > 0 && !stacked, |el| el.text_right())
-                .debug_selector(move || selector)
+                .debug_selector(|| format!("days-cell-{id}-{col}"))
                 .text_color(moon(color))
                 .child(values[col].clone()),
         );

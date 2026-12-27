@@ -61,11 +61,9 @@ impl OrdersPanel {
         }
     }
 
-    /// Reconstruct the panel from `docks.json` by applying the `PanelInfo` view state after `new`.
+    /// Reconstruct the panel from `docks.json` before the first row-cache build.
     ///
-    /// Sorting, order kind and origin, current-market filtering, and column settings are restored. The core
-    /// selection is intentionally not persisted and therefore starts as all cores, matching the
-    /// original egui product behavior.
+    /// The retained core filter still comes from the Profit Monitor broadcast.
     pub fn restored(
         backend: Entity<Backend>,
         group: String,
@@ -73,7 +71,7 @@ impl OrdersPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::new(backend, group, window, cx);
+        let mut this = Self::without_cached_rows(backend, group, window, cx);
         this.view = view_from_info(info);
         // The coin filter persists beside the view's other filters. `set_value` emits no Change, so
         // the mirror is set by hand; the rebuild below then filters by it.

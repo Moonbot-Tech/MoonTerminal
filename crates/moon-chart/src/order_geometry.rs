@@ -184,7 +184,7 @@ pub struct PartialReportTrade {
     pub entry_drawn: bool,
 }
 
-/// Builds geometry for the market's selected orders: primary order lines, a separate trace history
+/// Appends geometry for the market's selected orders: primary order lines, a separate trace history
 /// of their movement in `style.path` — server-sent or locally reconstructed, one style for both
 /// (unless `graphics.hide_order_move_history` hides it, along with the fallback-step knots that
 /// mark it), start crosses plus end crosses or filled-entry arrows,
@@ -204,8 +204,8 @@ pub struct PartialReportTrade {
 /// Pass `Some(session_reports)` for session orders, which use wire endpoints until a report takes
 /// over. The map contains partial reports; the session supplies the missing leg at the report
 /// stamp. Archived and core snapshot orders keep their own per-line lifetime bounds.
-/// The four output buffers are cleared before drawing. A caller drawing a second set hands it buffers
-/// of its own and extends — the terminal's archived-lines pass does exactly that.
+/// Clear the four output buffers once before the first pass. Each pass appends its own
+/// orders and leaves earlier geometry and its strategy styles intact.
 ///
 /// `draw_take_profit` is the user's app-wide take-profit switch ([`line_kind_drawn`]). It is an
 /// argument of its own rather than a field of `style`, because `style` is ONE theme's set and the
@@ -234,10 +234,6 @@ pub fn build_order_geometry(
     segs: &mut Vec<SegInstance>,
     markers: &mut Vec<MarkerInstance>,
 ) {
-    zones.clear();
-    hlines.clear();
-    segs.clear();
-    markers.clear();
     let to_rel = |t_ms: f64| (t_ms - epoch_ms) as f32;
     let kinds = traced_kinds(style);
     let strategies = strategy_style::StrategyStyles::new(strategies, schema);

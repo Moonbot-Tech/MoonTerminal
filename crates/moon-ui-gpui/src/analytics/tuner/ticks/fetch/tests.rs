@@ -78,7 +78,7 @@ fn unlisted_resolved_row_can_be_queued_without_a_directory_venue() {
 #[test]
 fn a_field_without_a_default_defaults_to_zero() {
     for type_name in [
-        "Bool", "Int32", "Int64", "Double", "Single", "Byte", "Word", "UInt32",
+        "Bool", "Int32", "Int64", "Double", "Single", "Byte", "Word", "UInt32", "UInt64",
     ] {
         assert_eq!(schema_default(type_name, None), Some(0.0), "{type_name}");
     }

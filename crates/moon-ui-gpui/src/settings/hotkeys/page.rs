@@ -408,10 +408,7 @@ fn table_row(row: HkRow, columns: Columns, cx: &App) -> AnyElement {
     } = row;
     let name_cell = v_flex()
         .id(SharedString::from(format!("hk-name-{id}")))
-        .debug_selector({
-            let sel = format!("hk-name-{id}");
-            move || sel.clone()
-        })
+        .debug_selector(|| format!("hk-name-{id}"))
         .flex_1()
         .flex_basis(columns.text_basis)
         .min_w(design::ui_px(cx, NAME_MIN_W))
@@ -441,10 +438,7 @@ fn table_row(row: HkRow, columns: Columns, cx: &App) -> AnyElement {
             ))
         });
     let problem_cell = v_flex()
-        .debug_selector({
-            let sel = format!("hk-problem-{id}");
-            move || sel.clone()
-        })
+        .debug_selector(|| format!("hk-problem-{id}"))
         .flex_1()
         .flex_basis(columns.text_basis)
         .min_w_0()
@@ -467,10 +461,7 @@ fn table_row(row: HkRow, columns: Columns, cx: &App) -> AnyElement {
                 }),
         );
     let action_cell = div()
-        .debug_selector({
-            let sel = format!("hk-action-{id}");
-            move || sel.clone()
-        })
+        .debug_selector(|| format!("hk-action-{id}"))
         .flex_none()
         .w(columns.action)
         .flex()
@@ -484,10 +475,7 @@ fn table_row(row: HkRow, columns: Columns, cx: &App) -> AnyElement {
                 .render()
         }));
     h_flex()
-        .debug_selector({
-            let sel = format!("hk-row-{id}");
-            move || sel.clone()
-        })
+        .debug_selector(|| format!("hk-row-{id}"))
         .w_full()
         .gap(design::ui_px(cx, GAP))
         .py(design::ui_px(cx, 5.0))
@@ -497,10 +485,7 @@ fn table_row(row: HkRow, columns: Columns, cx: &App) -> AnyElement {
         .child(name_cell)
         .child(
             div()
-                .debug_selector({
-                    let sel = format!("hk-scope-{id}");
-                    move || sel.clone()
-                })
+                .debug_selector(|| format!("hk-scope-{id}"))
                 .flex_shrink(1.0)
                 .min_w_0()
                 .w(columns.scope)

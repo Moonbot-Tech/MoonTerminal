@@ -351,7 +351,7 @@ fn header_label_falls_back_to_the_raw_name_for_an_unkeyed_column() {
 }
 
 /// Breakage: compacting the date INSIDE `cell()` instead of in the render path.
-/// `widths.rs::natural_widths` measures `cell()`'s own output, so on a page where every visible row
+/// `widths.rs::natural_width` measures `cell()`'s own output, so on a page where every visible row
 /// is from today the date column would be measured at clock width and then clip the full
 /// timestamps that appear the instant an older row scrolls into view -- a width that jitters with
 /// the data. `cell()` must therefore always return the LONG form; only the render path may compact.
@@ -445,7 +445,7 @@ fn an_unknown_open_time_stays_blank_in_the_second_form() {
 }
 
 /// Breakage: the shared badge word changes (`common::side_word`) without `cell()`'s `"isshort"`
-/// arm changing to match. Consequence: `widths.rs::natural_widths` measures `cell()`'s text for a
+/// arm changing to match. Consequence: `widths.rs::natural_width` measures `cell()`'s text for a
 /// column that is actually painted through the dedicated side badge cell, so the column is sized
 /// for text it never paints.
 #[test]

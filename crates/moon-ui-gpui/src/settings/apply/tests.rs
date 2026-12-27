@@ -8,9 +8,9 @@
 //! what is left in persistence afterwards.
 
 // NOT `use super::*`: the parent imports `gpui::*`, whose `test` macro shadows `#[test]`.
-use super::{CoreEntry, core_delta, prune_orphaned_chart_specs};
+use super::{core_delta, prune_orphaned_chart_specs};
 use crate::persistence::chart_persist::ChartTabSpec;
-use moon_core::config::ChartBucket;
+use moon_core::config::{ChartBucket, ServerConfig};
 
 /// Regression tripwire: restoring the Save-triggered dispatch would change a shared station without an explicit action.
 #[test]
@@ -35,17 +35,21 @@ fn saving_connections_never_dispatches_station_work() {
 }
 
 /// One core of the synthetic desk.
-fn core(uid: u64, group: &str, bundle: &str) -> CoreEntry {
-    CoreEntry {
+fn core(uid: u64, group: &str, bundle: &str) -> ServerConfig {
+    ServerConfig {
         uid,
+        id: uid,
         group: group.to_string(),
-        bundle: bundle.to_string(),
+        chart_bundle: bundle.to_string(),
+        ..crate::test_support::fixtures::app_config(1)
+            .servers
+            .remove(0)
     }
 }
 
 /// The desk before any edit: G1 holds cores 1 and 2 (2 lives in the "scalp" bundle), G2 holds 3
 /// and 4, G3 holds 5.
-fn desk() -> Vec<CoreEntry> {
+fn desk() -> Vec<ServerConfig> {
     vec![
         core(1, "G1", ""),
         core(2, "G1", "scalp"),
@@ -138,7 +142,7 @@ fn adding_a_server_keeps_every_window_and_chart_tab() {
 #[test]
 fn removing_a_server_rebuilds_and_sweeps_only_its_own_charts() {
     let before = desk();
-    let after: Vec<CoreEntry> = before.iter().filter(|c| c.uid != 2).cloned().collect();
+    let after: Vec<ServerConfig> = before.iter().filter(|c| c.uid != 2).cloned().collect();
 
     let delta = core_delta(&before, &after);
     assert_eq!(delta.removed, vec![2]);
@@ -191,9 +195,9 @@ fn removing_a_server_rebuilds_and_sweeps_only_its_own_charts() {
 #[test]
 fn removing_a_bundles_last_core_leaves_the_bundle_tab() {
     let before = desk();
-    let after: Vec<CoreEntry> = before
+    let after: Vec<ServerConfig> = before
         .iter()
-        .filter(|c| c.bundle != "scalp")
+        .filter(|c| c.chart_bundle != "scalp")
         .cloned()
         .collect();
 
@@ -222,7 +226,7 @@ fn removing_a_bundles_last_core_leaves_the_bundle_tab() {
 #[test]
 fn moving_a_core_sweeps_the_old_group_and_spares_the_new_one() {
     let before = desk();
-    let after: Vec<CoreEntry> = before
+    let after: Vec<ServerConfig> = before
         .iter()
         .map(|c| {
             if c.uid == 1 {
@@ -272,7 +276,7 @@ fn moving_a_core_sweeps_the_old_group_and_spares_the_new_one() {
 #[test]
 fn rebundling_a_core_rebuilds_without_dropping_specs() {
     let before = desk();
-    let after: Vec<CoreEntry> = before
+    let after: Vec<ServerConfig> = before
         .iter()
         .map(|c| {
             if c.uid == 1 {
@@ -322,11 +326,11 @@ fn toggling_split_rebuilds_on_its_own() {
 #[test]
 fn renaming_a_group_moves_all_of_its_cores() {
     let before = desk();
-    let after: Vec<CoreEntry> = before
+    let after: Vec<ServerConfig> = before
         .iter()
         .map(|c| {
             if c.group == "G1" {
-                core(c.uid, "Desk-1", &c.bundle)
+                core(c.uid, "Desk-1", &c.chart_bundle)
             } else {
                 c.clone()
             }
@@ -407,9 +411,9 @@ fn unsaved_work_no_page_names_still_counts() {
     );
     // The save bar reads the config part only: a station draft alone leaves it clean while the
     // close request still asks.
-    assert!(!bar_dirty(false, false, true));
+    assert!(!bar_dirty(false, false));
     assert!(has_unsaved(false, false, true));
-    assert!(bar_dirty(true, false, true) && bar_dirty(false, true, false));
+    assert!(bar_dirty(true, false) && bar_dirty(false, true));
     assert_eq!(
         close_body(&[], true, false),
         rust_i18n::t!("settings.close.body_other").to_string()

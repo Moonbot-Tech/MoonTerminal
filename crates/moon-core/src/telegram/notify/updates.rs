@@ -1,6 +1,6 @@
 //! Incremental notification transactions: changed ledger leaves and ordered queue payloads.
 
-use super::{CardWait, ChatNotify, NotifyFile, NotifyLedger, Outbox, Pending};
+use super::{CardWait, ChatNotify, NotifyFile, Outbox, Pending};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
@@ -114,20 +114,8 @@ fn apply_trades<V>(target: &mut BTreeMap<u64, BTreeMap<i64, V>>, changes: Trades
 impl ChatUpdate {
     /// Capture settings and scalar state without copying any remembered trade population.
     fn between(old: &ChatNotify, new: &ChatNotify) -> Self {
-        let mut ledger = NotifyLedger {
-            trades_enabled_utc: new.ledger.trades_enabled_utc,
-            down_announced: new.ledger.down_announced.clone(),
-            reports: new.ledger.reports,
-            ..Default::default()
-        };
-        ledger.charts.enabled_utc = new.ledger.charts.enabled_utc;
         Self {
-            state: ChatNotify {
-                report_view: new.report_view,
-                settings: new.settings.clone(),
-                ledger,
-                revision: new.revision,
-            },
+            state: super::batch::small_state(new),
             seen: trades(&old.ledger.seen, &new.ledger.seen),
             held: trades(&old.ledger.held, &new.ledger.held),
             cards: trades(&old.ledger.cards, &new.ledger.cards),
@@ -172,20 +160,14 @@ impl Update {
             .keys()
             .filter(|key| !new.chats.contains_key(*key))
             .map(|key| (*key, None))
-            .chain(
-                new.chats
-                    .iter()
-                    .filter(|(key, value)| old.chats.get(*key) != Some(*value))
-                    .map(|(key, value)| {
-                        (
-                            *key,
-                            Some(ChatUpdate::between(
-                                old.chats.get(key).unwrap_or(&ChatNotify::default()),
-                                value,
-                            )),
-                        )
-                    }),
-            )
+            .chain(new.chats.iter().filter_map(|(key, value)| {
+                let change = match old.chats.get(key) {
+                    Some(prior) if prior == value => return None,
+                    Some(prior) => ChatUpdate::between(prior, value),
+                    None => ChatUpdate::between(&ChatNotify::default(), value),
+                };
+                Some((*key, Some(change)))
+            }))
             .collect();
         let queue = (old.outbox != new.outbox).then(|| {
             let prior: HashMap<_, _> = old.outbox.iter().map(|row| (row.id, row)).collect();

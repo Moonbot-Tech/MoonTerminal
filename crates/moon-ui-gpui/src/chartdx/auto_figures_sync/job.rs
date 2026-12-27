@@ -63,7 +63,9 @@ use std::sync::Arc;
 use moon_chart::auto_figures::coverage::bars_to_search;
 use moon_chart::auto_figures::events;
 use moon_chart::auto_figures::history::needed_since_listing;
-use moon_chart::auto_figures::scan::{NativeBars, assemble_bars, closed_5m_rows};
+use moon_chart::auto_figures::scan::{
+    LAG_CAP_MS, NativeBars, assemble_bars, closed_5m_rows, newest_bars,
+};
 use moon_chart::auto_figures::tf::{self, BarSource};
 use moon_chart::auto_figures::{self, DetectCtx, Found};
 use moon_core::config::auto_figures::{DetectorParams, TfId};
@@ -195,18 +197,6 @@ pub(crate) struct PaneJob {
     /// every row read and found ([`diag`]). `None` costs nothing.
     pub diag: Option<diag::JobDiag>,
 }
-
-/// How long past a bucket's close a resampled row keeps waiting for the 5-minute cache to fill
-/// that bucket, ms.
-///
-/// The recorder writes on its own cycle, so right after an hour closes the cache can hold fewer
-/// than twelve of its 5-minute rows; a bucket built from them has a wrong high and low, and as the
-/// row's key does not move again until the NEXT hour, that wrong bar would stand for an hour.
-/// Inside this window the incomplete newest bucket is left out and the row is marked
-/// [`AutoRowOutcome::lagging`], which the panel rechecks on a bounded timer. Past it, a bucket
-/// that is still short is taken as it is — an illiquid market may simply have no row for a quiet
-/// five minutes, and waiting for it forever would be a loop with no exit.
-pub(crate) const LAG_CAP_MS: i64 = 5 * 60_000;
 
 /// What one row's run produced. Kept whole for the later stages: the popup reads
 /// [`Self::short_history`], captions and hover read the touches, the timeframe and the break.
@@ -478,14 +468,14 @@ fn run_rows(job: &PaneJob, cache: Option<&dyn BarCache>) -> Vec<(usize, AutoRowO
             };
             // The events tail comes from everything fetched, the detector's input from its own
             // need: either may be the longer one (`fetch_len`).
-            let recent = tail(
+            let recent = newest_bars(
                 &bars,
                 u32::try_from(events_tail(&key.detector)).unwrap_or(u32::MAX),
             )
             .to_vec();
             // Levels that end at the first wick are looked for after the last hole only, as the
             // screener's scan looks for them.
-            let bars = bars_to_search(&key.detector, tail(&bars, needed), row_ms);
+            let bars = bars_to_search(&key.detector, newest_bars(&bars, needed), row_ms);
             let needed = needed_since_listing(needed, &key.detector, listed_ms, job.now_ms);
             let found = if bars.is_empty() {
                 Vec::new()
@@ -611,12 +601,6 @@ fn read_window(key: RowKey, needed: u32) -> (i64, i64) {
     let to = key.last_closed_ms + row_ms - 1;
     let from = key.last_closed_ms - i64::from(needed) * row_ms;
     (from, to)
-}
-
-/// The newest `n` bars of `bars`.
-fn tail(bars: &[ChartCandle], n: u32) -> &[ChartCandle] {
-    let n = usize::try_from(n).unwrap_or(usize::MAX).min(bars.len());
-    &bars[bars.len() - n..]
 }
 
 /// `rows` (bars of `src_ms`, oldest first) as CLOSED bars of `row_ms`, up to and including the one

@@ -1146,9 +1146,24 @@ impl AppConfig {
         format!("{a}\n{b}")
     }
 
+    /// Wallet quote when the core supplies no base currency. An unknown market on a
+    /// configured core leaves the quote empty. Only a missing core falls back to USDT.
+    pub fn account_quote(&self, id: u64) -> String {
+        self.servers
+            .iter()
+            .find(|server| server.id == id)
+            .map(|server| crate::symbol::resolve_quote(&server.market))
+            .unwrap_or_else(|| "USDT".to_string())
+    }
+
     /// Return persisted group properties by name without allocating a default copy.
     pub fn group_ref(&self, name: &str) -> Option<&GroupConfig> {
         self.groups.iter().find(|g| g.name == name)
+    }
+
+    /// Unstored groups start active, just like a newly created group row.
+    pub fn group_active(&self, name: &str) -> bool {
+        self.group_ref(name).is_none_or(|g| g.active)
     }
 
     /// Group properties by name, returning existing values or defaults.

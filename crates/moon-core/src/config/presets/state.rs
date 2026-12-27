@@ -167,15 +167,6 @@ impl Default for PresetState {
     }
 }
 
-/// Instructions for the UI after the departing preset has been captured.
-#[derive(Debug, PartialEq, Eq)]
-pub struct SwitchPlan {
-    pub capture_into: PresetId,
-    pub apply: Sections,
-    /// No remembered section overrode a default.
-    pub apply_is_factory: bool,
-}
-
 impl PresetState {
     /// Invalidate cached catalogue rows across windows without serializing a UI counter.
     pub fn invalidate_rows(&mut self) {
@@ -372,7 +363,7 @@ impl PresetState {
         to: &PresetId,
         captured: Sections,
         factory: impl Fn(&PresetId) -> Sections,
-    ) -> SwitchPlan {
+    ) -> Sections {
         let capture_into = self.active(group, mode);
         if self.undo.as_ref().is_some_and(|undo| {
             undo.group == group || (mode == PresetMode::Auto && undo.preset == capture_into)
@@ -391,15 +382,7 @@ impl PresetState {
             PresetMode::Manual => self.group_mut(group).active_manual = to.clone(),
             PresetMode::Auto => self.active_auto = to.clone(),
         }
-        let mut apply = self.defaults(group, to, factory);
-        let overrides = self.remembered(group, to, &apply);
-        let apply_is_factory = overrides.is_empty();
-        apply.extend(overrides);
-        SwitchPlan {
-            capture_into,
-            apply,
-            apply_is_factory,
-        }
+        self.resolved(group, to, factory)
     }
 
     /// Show reset only for overrides that would actually change on reset.
@@ -476,7 +459,7 @@ impl PresetState {
     }
 
     /// Consume the notification's snapshot and restore the exact pre-reset overrides.
-    pub fn undo_reset(&mut self, generation: u64) -> Option<(String, PresetId, Sections)> {
+    pub fn undo_reset(&mut self, generation: u64) -> Option<(String, PresetId)> {
         if self.undo.as_ref()?.generation != generation {
             return None;
         }
@@ -493,7 +476,6 @@ impl PresetState {
                 store.remove(&undo.preset);
             }
         }
-        let apply = self.remembered(&undo.group, &undo.preset, &Sections::new());
-        Some((undo.group, undo.preset, apply))
+        Some((undo.group, undo.preset))
     }
 }

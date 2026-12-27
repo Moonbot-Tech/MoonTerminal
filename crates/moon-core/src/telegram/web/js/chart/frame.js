@@ -2,7 +2,7 @@
 // live tag.
 //
 // Owns: nothing.
-// Exports: chartSkeleton, chartState, chartLegend, chartLevels, hasLevel, levelColor, chartArea,
+// Exports: chartSkeleton, chartState, chartLegend, chartLevels, levelTone, hasLevel, levelColor, chartArea,
 //   setLiveTag, staleSeconds, chartTransient.
 // Must not: draw on the canvas.
 
@@ -62,6 +62,18 @@ export function chartLegend(host, items) {
     host.hidden = !items.length;
 }
 
+// Pick the pen before mapping a placed buy to the editable buy line.
+export function levelTone(kind, short) {
+    switch (kind) {
+        case "trail_take": return "--trail-take";
+        case "stop": return "--stop";
+        case "take": return short ? "--take-short" : "--take";
+        case "buy": return short ? "--short-pending" : "--entry-pending";
+        case "buy_placed": return short ? "--short-placed" : "--entry-placed";
+        default: return short ? "--short" : "--entry";
+    }
+}
+
 // Levels on the wire by kind, in the terminal's colour for that line and the order's side
 // (`short`); a closed trade's stop is drawn but never stretches the scale. An unfilled entry
 // comes as `buy` (held by a buy condition: the pending dash) or `buy_placed` (a plain limit:
@@ -69,13 +81,12 @@ export function chartLegend(host, items) {
 // names the pen (`lineStyle`).
 export function chartLevels(levels, fitStop, short) {
     var names = {
-        buy: ["mini_chart_level_buy", short ? "--short-pending" : "--entry-pending"],
-        buy_placed: ["mini_chart_level_buy", short ? "--short-placed" : "--entry-placed", "buy"],
-        entry: ["mini_chart_level_entry", short ? "--short" : "--entry"],
-        take: ["mini_chart_level_take", short ? "--take-short" : "--take"],
-        // The price the order's own trailing waits for: a mark of the core's, never moved.
-        trail_take: ["mini_chart_trail_take", "--trail-take"],
-        stop: ["mini_chart_level_stop", "--stop"]
+        buy: "mini_chart_level_buy",
+        buy_placed: "mini_chart_level_buy",
+        entry: "mini_chart_level_entry",
+        take: "mini_chart_level_take",
+        trail_take: "mini_chart_trail_take",
+        stop: "mini_chart_level_stop"
     };
     var out = [];
     var i;
@@ -84,7 +95,11 @@ export function chartLevels(levels, fitStop, short) {
         var level = levels[i];
         var name = level && names[level.kind];
         if (!name || !finiteNumber(level.price)) continue;
-        out.push({ kind: name[2] || level.kind, label: tr(name[0]), price: level.price, color: name[1], fit: level.kind !== "stop" || fitStop });
+        out.push({
+            kind: level.kind === "buy_placed" ? "buy" : level.kind,
+            label: tr(name), price: level.price, color: levelTone(level.kind, short),
+            fit: level.kind !== "stop" || fitStop
+        });
     }
     return out;
 }

@@ -174,13 +174,11 @@ pub fn query_chart_trade_history_for_cores(
             source.table
         );
         params.push(Box::new(requested as i64));
-        let refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|value| value.as_ref()).collect();
         let mut statement = conn
             .prepare(&sql)
             .map_err(|error| read_fail(CONTEXT, error))?;
         let rows = statement
-            .query_map(refs.as_slice(), |row| {
+            .query_map(rusqlite::params_from_iter(&params), |row| {
                 let cell = |column| row.get::<_, Value>(column).map(report_cell);
                 Ok([
                     cell(0)?,

@@ -9,8 +9,8 @@ use moon_core::config::TableSortPreference;
 use moon_core::market::tape_weights::{Figures, Snapshot, TAPE_WEIGHTS, Work, is_rewriting};
 use moon_core::market::trade_replay::trade_cache::TrimProgress;
 use moon_ui::{
-    MoonButton, MoonButtonSize, MoonButtonVariant, MoonContextMenuWindowExt as _, MoonDataCell,
-    MoonDataRow, MoonDataTable, MoonDataTableColumn, MoonDataTableState, MoonInput, MoonInputEvent,
+    MoonButton, MoonButtonVariant, MoonContextMenuWindowExt as _, MoonDataCell, MoonDataRow,
+    MoonDataTable, MoonDataTableColumn, MoonDataTableState, MoonInput, MoonInputEvent,
     MoonInputState, MoonPalette, MoonTone, MoonVirtualListScrollHandle, h_flex,
 };
 use rust_i18n::t;
@@ -488,7 +488,6 @@ impl AnalyticsView {
                 .child(
                     MoonButton::new("an-tapes-manage-again")
                         .variant(MoonButtonVariant::Soft)
-                        .size(MoonButtonSize::density(cx))
                         .mono(false)
                         .label(t!("backtest_manage.again").to_string())
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -555,7 +554,6 @@ impl AnalyticsView {
             let label = t!("backtest_manage.clean", size = words::size(nobodys));
             MoonButton::new("an-tapes-manage-clean")
                 .variant(MoonButtonVariant::Soft)
-                .size(MoonButtonSize::density(cx))
                 .mono(false)
                 .label(label.to_string())
                 .tooltip(match self.awaits_download() {

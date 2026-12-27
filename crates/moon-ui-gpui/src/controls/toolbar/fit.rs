@@ -482,7 +482,7 @@ impl RowResolve {
 ///     chrome_width: Available toolbar width in logical pixels.
 ///     size: Pre-fitted manual-size cells.
 ///     sell: Pre-fitted sell-percentage cells.
-///     launchers: Localized labels of the four labeled trailing singleton-window launchers.
+///     launcher_widths: Full launcher widths measured before searching for a fit.
 ///     max_order_caption: Localized caption naming the exchange max-order readout.
 ///     max_order_value: The max-order figure as it will actually be rendered, measured verbatim.
 ///     shape: Which controls the row draws this frame; a control Lite hides is not budgeted.
@@ -496,7 +496,7 @@ pub(super) fn row_fit(
     chrome_width: f32,
     size: &strips::FittedCells,
     sell: &strips::FittedCells,
-    launchers: LauncherLabels<'_>,
+    launcher_widths: [f32; 4],
     max_order_caption: &str,
     max_order_value: &str,
     shape: RowShape,
@@ -546,10 +546,12 @@ pub(super) fn row_fit(
     let full_caption = size_caption_text();
     let unit_caption_width = caption_w(SIZE_UNIT);
     let full_caption_width = caption_w(&full_caption);
-    let screener_width = launcher_label_width(cx, launchers.screener);
-    let analytics_width = launcher_label_width(cx, launchers.analytics);
-    let strategies_width = launcher_label_width(cx, launchers.strategies);
-    let settings_width = launcher_label_width(cx, launchers.settings);
+    let [
+        screener_width,
+        analytics_width,
+        strategies_width,
+        settings_width,
+    ] = launcher_widths;
     let ladder = label_ladder(
         chrome_width,
         LabelWidths {
@@ -690,6 +692,13 @@ pub(super) fn resolve_row(
         hide,
         shape: shape.after(hide, sell_n),
     };
+    // Gaps and density change between attempts, but the four launcher captions do not.
+    let launcher_widths = [
+        launcher_label_width(cx, launchers.screener),
+        launcher_label_width(cx, launchers.analytics),
+        launcher_label_width(cx, launchers.strategies),
+        launcher_label_width(cx, launchers.settings),
+    ];
     let measure = |size: &strips::FittedCells,
                    sell: &strips::FittedCells,
                    (rule_gap, inner_gap): (f32, f32),
@@ -699,7 +708,7 @@ pub(super) fn resolve_row(
             chrome_width,
             size,
             sell,
-            launchers,
+            launcher_widths,
             max_order_caption,
             max_order_value,
             shape,

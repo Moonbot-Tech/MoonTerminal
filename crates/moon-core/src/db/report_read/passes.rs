@@ -77,10 +77,8 @@ pub(super) fn query_totals_attempt(
                 "SELECT {quote}, {profit}, COUNT(*) FROM {} r{where_sql}{group_by}",
                 src.table,
             );
-            let refs: Vec<&dyn rusqlite::types::ToSql> =
-                params.iter().map(|b| b.as_ref()).collect();
             let mut stmt = conn.prepare(&sql)?;
-            let mut rows = stmt.query(refs.as_slice())?;
+            let mut rows = stmt.query(rusqlite::params_from_iter(&params))?;
             while let Some(row) = rows.next()? {
                 let raw = row.get::<_, Value>(0)?;
                 let ordinal = crate::db::quote::report_ordinal_from_value(&raw);
@@ -402,10 +400,9 @@ fn run_row_pass(
             )
         };
         params.push(Box::new(limit as i64));
-        let refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|b| b.as_ref()).collect();
         let mut stmt = conn.prepare(&sql)?;
         let n = pass.cols.len();
-        let mapped = stmt.query_map(refs.as_slice(), |r| {
+        let mapped = stmt.query_map(rusqlite::params_from_iter(&params), |r| {
             let core_uid = r.get::<_, i64>(0)? as u64;
             let rec_id = r.get::<_, i64>(1)?;
             let mut v = Vec::with_capacity(n);

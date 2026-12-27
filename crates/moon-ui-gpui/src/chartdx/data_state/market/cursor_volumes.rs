@@ -194,7 +194,7 @@ fn replay_volume_rows(
     if asked.is_empty() {
         return Vec::new();
     }
-    let started = std::time::Instant::now();
+    let started = crate::diag::timer();
     let rows: Vec<_> = asked
         .into_iter()
         .filter_map(|(key, (from, to))| {
@@ -203,9 +203,6 @@ fn replay_volume_rows(
         })
         .collect();
     crate::diag::bump(&crate::diag::CHART_VOLUME_READS);
-    crate::diag::bump_by(
-        &crate::diag::CHART_VOLUME_READ_US,
-        started.elapsed().as_micros() as u64,
-    );
+    crate::diag::record_us(&crate::diag::CHART_VOLUME_READ_US, started);
     rows
 }

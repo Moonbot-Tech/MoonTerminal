@@ -45,7 +45,7 @@
 use std::io::{self, Write};
 
 use moon_tape_model::coverage::Coverage;
-use moon_tape_model::tape::{Side, Tick};
+use moon_tape_model::tape::{Side, Tick, ticks_inside};
 use serde::{Deserialize, Serialize};
 
 use super::Stretch;
@@ -596,12 +596,11 @@ pub(super) fn read(file: &[u8], now_ms: i64) -> Result<Chart, BadFile> {
 /// The pieces of a cover that have prints enough, and their prints.
 fn pieces(ticks: &[Tick], covered: &Coverage, fewest: usize) -> (Coverage, Vec<Tick>) {
     let mut kept = (Coverage::none(), Vec::with_capacity(ticks.len()));
-    for &(from_ms, to_ms) in covered.spans() {
-        let from = ticks.partition_point(|tick| (tick.time_ms as i64) < from_ms);
-        let to = ticks.partition_point(|tick| (tick.time_ms as i64) <= to_ms);
-        if to - from >= fewest {
-            kept.0.add((from_ms, to_ms));
-            kept.1.extend_from_slice(&ticks[from..to]);
+    for &span in covered.spans() {
+        let inside = ticks_inside(ticks, span);
+        if inside.len() >= fewest {
+            kept.0.add(span);
+            kept.1.extend_from_slice(inside);
         }
     }
     kept

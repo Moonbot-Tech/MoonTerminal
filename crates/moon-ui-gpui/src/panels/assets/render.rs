@@ -44,14 +44,6 @@ impl Panel for AssetsView {
         };
         crate::persistence::dock_persist::panel_state_with_group("Assets", &group)
     }
-    fn on_added_to(
-        &mut self,
-        dock_area: WeakEntity<DockArea>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) {
-        self.dock = Some(dock_area);
-    }
     /// Builds the toolbar action that opens the singleton global Assets window for all cores. Unlike
     /// Orders detachment, this is not scoped to the current group. Auto hides it: navigation stays
     /// inside the group window, and the docked tab already shows the window-form wallets.
@@ -148,19 +140,18 @@ impl Render for AssetsView {
         // state keeps the generic Assets copy.
         let empty_msg = if count > 0 {
             String::new()
-        } else if self.cached_all_futures {
-            t!("assets.empty_no_positions").to_string()
         } else {
-            t!("assets.empty").to_string()
+            let empty = if self.cached_all_futures {
+                t!("assets.empty_no_positions").to_string()
+            } else {
+                t!("assets.empty").to_string()
+            };
+            // A preset hiding all cores says nothing about their holdings.
+            crate::workspace::scope_marker::scope_empty_text(
+                self.scope_marker(self.backend.read(cx)).as_ref(),
+                empty,
+            )
         };
-        // "no assets" asserts the account holds nothing; when the preset hid every core the
-        // account may be full and the panel simply cannot see it. The footer beside this already
-        // states "0 of N cores", so leaving the genuine copy here would have the two contradict
-        // each other in the same row.
-        let empty_msg = crate::workspace::scope_marker::scope_empty_text(
-            self.scope_marker(self.backend.read(cx)).as_ref(),
-            empty_msg,
-        );
         let table = table::assets_table(
             "assets-table",
             entries,

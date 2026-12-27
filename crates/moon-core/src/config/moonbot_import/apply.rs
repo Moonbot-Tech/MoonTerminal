@@ -12,6 +12,7 @@ use std::collections::HashSet;
 
 use super::plan::{MoonBotImportPlan, PlannedValue, SettingChange};
 use super::preview::PreviewValue;
+use crate::config::hotkeys::HotkeysConfig;
 use crate::config::{AppConfig, UiThemeMode};
 
 /// Application result: how many items were applied and which ids were unrecognized.
@@ -89,17 +90,12 @@ fn apply_item(cfg: &mut AppConfig, item: &SettingChange) -> bool {
             }
             true
         }
-        (PlannedValue::SplitParts(parts), "hotkey.split_parts") => {
-            cfg.hotkeys.split_parts = *parts;
-            true
-        }
-        (PlannedValue::Keystroke(ks), id) => apply_hotkey(cfg, id, ks),
         (PlannedValue::Rgb(rgb), id) => apply_color(cfg, id, *rgb),
-        _ => false,
+        _ => apply_hotkey(&mut cfg.hotkeys, item),
     }
 }
 
-/// Writes one imported keystroke to the slot its plan id names.
+/// Apply one keyboard setting to the shortcut layout or its preview copy.
 ///
 /// The id is read back through `plan::slot_for_id`, the same table that wrote it, so the plan and
 /// the application cannot disagree about which field an id means. They used to be two hand-kept
@@ -108,11 +104,17 @@ fn apply_item(cfg: &mut AppConfig, item: &SettingChange) -> bool {
 /// nothing and reported nothing.
 ///
 /// `false` for an id this build does not know, which the caller counts as an unapplied item.
-fn apply_hotkey(cfg: &mut AppConfig, id: &str, ks: &str) -> bool {
-    let Some(slot) = super::plan::slot_for_id(id) else {
-        return false;
-    };
-    cfg.hotkeys.set_key(slot, ks.to_string());
+pub fn apply_hotkey(hotkeys: &mut HotkeysConfig, item: &SettingChange) -> bool {
+    match (&item.value, item.id.as_str()) {
+        (PlannedValue::SplitParts(parts), "hotkey.split_parts") => hotkeys.split_parts = *parts,
+        (PlannedValue::Keystroke(ks), id) => {
+            let Some(slot) = super::plan::slot_for_id(id) else {
+                return false;
+            };
+            hotkeys.set_key(slot, ks.to_string());
+        }
+        _ => return false,
+    }
     // Writing the value it already held is not a failure to import: the caller counts items it
     // applied, and `set_key` answers whether anything CHANGED, which is a different question.
     true

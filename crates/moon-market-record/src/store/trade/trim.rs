@@ -67,11 +67,8 @@ pub(super) fn disk_bytes(conn: &rusqlite::Connection) -> u64 {
     let Some(path) = conn.path().filter(|path| !path.is_empty()) else {
         return 0;
     };
-    [path.to_string(), format!("{path}-wal")]
-        .iter()
-        .filter_map(|p| std::fs::metadata(p).ok())
-        .map(|m| m.len())
-        .sum()
+    let (main, wal) = crate::disk::db_sizes(std::path::Path::new(path));
+    main + wal
 }
 
 /// Release pages after commit; checkpoint contention is a retryable outcome.

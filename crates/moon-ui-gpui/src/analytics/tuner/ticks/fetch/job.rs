@@ -950,15 +950,7 @@ fn serve_cluster(
         let report_hook_depth = row.deal.hook_depth_pct;
         let model = super::super::model_cfg::current();
         let sample = super::super::signature::SamplePolicy::current();
-        let mut answer = DealRow {
-            deal: row.deal.clone(),
-            tape: TapeStatus::Missing,
-            verdict: None,
-            address: Some(row.address.clone()),
-            ticks: None,
-            entry_line: None,
-            held: None,
-        };
+        let mut answer = DealRow::unread(row.deal.clone(), Some(row.address.clone()));
         replay_row(
             &mut answer,
             defaults,

@@ -11,27 +11,12 @@ use std::rc::Rc;
 use moon_core::feed::{UpdateTarget, named_build_label};
 use moon_core::session::CoreId;
 use moon_core::session::core_update::{CoreUpdateOutcome, CoreUpdatePhase, CoreUpdateRecord};
-use moon_ui::{
-    MoonDataCell, MoonDataRow, MoonDataTable, MoonDataTableColumn, MoonProgress, MoonSize,
-    MoonSteps,
-};
+use moon_ui::{MoonDataCell, MoonDataRow, MoonDataTable, MoonDataTableColumn, MoonProgress};
 
 use super::model::CoreStatusRow;
 use super::presentation::{BuildParts, build_key, build_parts, update_tooltip};
 use super::*;
 use crate::controls::core_update::{self, OfferCounts};
-
-/// Declared width of the outcome column. Four horizontal Xs steps need 4 * 120 and wrap below that.
-const OUTCOME_COLUMN_W: f32 = 220.0;
-/// Standard-density table row (`tokens.table_row_h`). The outcome cell has to fit inside it.
-const STANDARD_ROW_H: f32 = 25.0;
-/// MoonSteps horizontal floor: one step's `min_w` before the row wraps (`STEP_MIN_WIDTH`).
-const STEP_MIN_W: f32 = 120.0;
-/// Xs marker height: control height 20 minus 4. One unwrapped row is this tall.
-const STEP_ROW_H: f32 = 16.0;
-/// Vertical gap MoonSteps inserts between wrapped rows.
-const STEP_GAP_Y: f32 = 6.0;
-const STEP_COUNT: f32 = 4.0;
 
 /// Updates column ids in source order. A dragged order is stored under these ids.
 pub(super) const ORDER_KEYS: &[&str] = &[
@@ -174,7 +159,7 @@ fn live_row(
             ),
         ),
         // `Queued` carries only a lane address and a stall flag -- no timestamp, target or
-        // baseline build -- so every column but the phase steps stays a dash until the queue
+        // baseline build -- so every column but the phase progress stays a dash until the queue
         // actually sends something. See the `CoreUpdatePhase` shape in
         // `crates/moon-core/src/session/core_update.rs`.
         CoreUpdatePhase::Queued { .. } | CoreUpdatePhase::Done(_) => {
@@ -183,91 +168,27 @@ fn live_row(
     }
 }
 
-/// Zero-based MoonSteps index. `Done` sits past the last label so every step reads finished.
-fn phase_index(phase: &CoreUpdatePhase) -> usize {
-    match phase {
-        CoreUpdatePhase::Queued { .. } => 0,
-        CoreUpdatePhase::Sent { .. } => 1,
-        CoreUpdatePhase::Waiting { .. } => 2,
-        CoreUpdatePhase::Done(_) => 5,
-    }
-}
-
-/// Whether horizontal Xs steps fit in one table row at this column width.
-///
-/// Four steps at the MoonSteps floor of 120 wrap inside the 220 outcome column, and the
-/// wrapped stack is taller than the 25px standard row. A column wide enough for one row of
-/// steps (480 at zoom 1) fits.
-///
-/// Args:
-///     column_w: Outcome column width, design px.
-///     row_h: Row height the cell must stay inside, design px.
-///
-/// Returns:
-///     Whether the horizontal steps stay inside the row.
-pub(super) fn outcome_steps_fit(column_w: f32, row_h: f32) -> bool {
-    if column_w < STEP_MIN_W || row_h <= 0.0 {
-        return false;
-    }
-    let per_row = (column_w / STEP_MIN_W).floor().max(1.0);
-    let rows = (STEP_COUNT / per_row).ceil();
-    let height = rows * STEP_ROW_H + (rows - 1.0).max(0.0) * STEP_GAP_Y;
-    height <= row_h
-}
-
-/// MoonProgress value for one phase: a quarter per live step, so Waiting is 50 and Done clamps
-/// at 100.
-///
-/// Args:
-///     phase: The attempt's current phase.
-///
-/// Returns:
-///     A percentage in `0..=125`. [`MoonProgress`] clamps the Done index (5) to 100.
+/// A quarter per live phase. MoonProgress clamps the terminal value to 100.
 pub(super) fn outcome_progress_value(phase: &CoreUpdatePhase) -> f32 {
-    (phase_index(phase) as f32 / 4.0) * 100.0
+    match phase {
+        CoreUpdatePhase::Queued { .. } => 0.0,
+        CoreUpdatePhase::Sent { .. } => 25.0,
+        CoreUpdatePhase::Waiting { .. } => 50.0,
+        CoreUpdatePhase::Done(_) => 125.0,
+    }
 }
 
-/// Horizontal compact steps. The production column does not use these: they wrap at 220.
-fn phase_steps(ix: usize, phase: &CoreUpdatePhase) -> MoonSteps {
-    // The sent step names the stage an addressed update has reached, so a long download reads
-    // as progress rather than as a command that went nowhere.
-    let sent = match phase {
-        CoreUpdatePhase::Sent { addressed, .. } => {
-            super::presentation::sent_text(addressed.as_ref())
-        }
-        _ => t!("core_update.phase.sent").to_string(),
-    };
-    MoonSteps::new(SharedString::from(format!("cs-update-steps-{ix}")))
-        .steps([
-            t!("core_update.phase.queued").to_string(),
-            sent,
-            t!("core_update.phase.waiting").to_string(),
-            t!("core_update.phase.succeeded").to_string(),
-        ])
-        .current(phase_index(phase))
-        .vertical(false)
-        .size(MoonSize::Xs)
-}
-
-/// Outcome cell that fits the standard row: horizontal steps when the column is wide enough,
-/// otherwise the phase sentence and a progress bar at [`outcome_progress_value`].
+/// Phase text and progress share one standard row.
 fn outcome_cell(ix: usize, phase: &CoreUpdatePhase) -> AnyElement {
-    let tip = update_tooltip(phase, None);
-    let host = div()
+    let label = SharedString::from(update_tooltip(phase, None));
+    div()
         .id(SharedString::from(format!("cs-update-outcome-{ix}")))
-        .debug_selector({
-            let selector = format!("cs-update-outcome-{ix}");
-            move || selector
-        })
+        .debug_selector(|| format!("cs-update-outcome-{ix}"))
         .size_full()
         .min_w_0()
         .overflow_hidden()
-        .tooltip(crate::panels::common::text_tooltip(tip));
-    if outcome_steps_fit(OUTCOME_COLUMN_W, STANDARD_ROW_H) {
-        return host.child(phase_steps(ix, phase)).into_any_element();
-    }
-    let label = update_tooltip(phase, None);
-    host.flex()
+        .tooltip(crate::panels::common::text_tooltip(label.clone()))
+        .flex()
         .items_center()
         .gap_1()
         .child(
@@ -287,7 +208,7 @@ fn outcome_cell(ix: usize, phase: &CoreUpdatePhase) -> AnyElement {
         .into_any_element()
 }
 
-/// A live row whose outcome cell is the phase steps, with the existing phase sentence as hover.
+/// A live row whose outcome cell shows phase progress, with the existing phase sentence as hover.
 fn steps_row(
     ix: usize,
     time: impl Into<SharedString>,

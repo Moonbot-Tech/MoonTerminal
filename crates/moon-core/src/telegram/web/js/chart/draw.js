@@ -231,13 +231,15 @@ export const drawMethods = {
         // never move while the chart runs.
         var gridYs = [];
         var gridXs = [];
+        var gridX;
         for (i = 0; i < rows.length; i++) {
             var gy = Y(rows[i].price);
-            gridYs.push(gridAt(gy).toFixed(2));
+            var gridY = gridAt(gy);
+            gridYs.push(gridY);
             gridStroke();
             g.beginPath();
-            g.moveTo(0, gridAt(gy));
-            g.lineTo(plotW, gridAt(gy));
+            g.moveTo(0, gridY);
+            g.lineTo(plotW, gridY);
             g.stroke();
             g.globalAlpha = 1;
             var busyRow = Math.abs(gy - lastRowLabel) < tagH - 4 ||
@@ -281,9 +283,10 @@ export const drawMethods = {
             gridStroke();
             g.beginPath();
             for (i = 1; i < GRID_COLS; i++) {
-                gridXs.push(gridAt(plotW * i / GRID_COLS).toFixed(2));
-                g.moveTo(gridAt(plotW * i / GRID_COLS), 0);
-                g.lineTo(gridAt(plotW * i / GRID_COLS), plotH);
+                gridX = gridAt(plotW * i / GRID_COLS);
+                gridXs.push(gridX);
+                g.moveTo(gridX, 0);
+                g.lineTo(gridX, plotH);
             }
             g.stroke();
             g.globalAlpha = 1;
@@ -292,11 +295,12 @@ export const drawMethods = {
         for (i = 0; i < columns.length; i++) {
             var tx = columns[i].x;
             if (!fixedGrid) {
-                gridXs.push(gridAt(tx).toFixed(2));
+                gridX = gridAt(tx);
+                gridXs.push(gridX);
                 gridStroke();
                 g.beginPath();
-                g.moveTo(gridAt(tx), 0);
-                g.lineTo(gridAt(tx), plotH);
+                g.moveTo(gridX, 0);
+                g.lineTo(gridX, plotH);
                 g.stroke();
             }
             g.globalAlpha = 1;
@@ -313,8 +317,8 @@ export const drawMethods = {
             g.fillText(timeLabel, lx, timeY);
             drawn.times.push({ x: lx - halfTime, y: timeY - (tagH - 4) / 2, w: halfTime * 2, h: tagH - 4 });
         }
-        this.host.setAttribute("data-grid-y", gridYs.join(","));
-        this.host.setAttribute("data-grid-x", gridXs.join(","));
+        drawn.gridYs = gridYs;
+        drawn.gridXs = gridXs;
         this.host.setAttribute("data-book", "");
         this.host.setAttribute("data-book-ends", "");
         this.host.setAttribute("data-book-stale", "");
@@ -349,29 +353,6 @@ export const drawMethods = {
         // Where the newest print and the live edge are drawn, for the harness's zoom checks.
         drawn.newest = ts.length ? { t: ts[ts.length - 1][0], x: X(ts[ts.length - 1][0]), y: Y(ts[ts.length - 1][1]) } : null;
         drawn.edge = this.canFollow() ? X(this.opts.now()) : null;
-        // What the window holds as it is — prints, candles and minute history apart from the
-        // fills — for the harness's check of the fit's order-line cap.
-        var inLo = Infinity;
-        var inHi = -Infinity;
-        for (i = 0; i < ts.length; i++) {
-            if (ts[i][0] < v.from || ts[i][0] > v.to) continue;
-            inLo = Math.min(inLo, ts[i][1]);
-            inHi = Math.max(inHi, ts[i][1]);
-        }
-        var inBars = bars.concat(history.bars);
-        for (i = 0; i < inBars.length; i++) {
-            inLo = Math.min(inLo, inBars[i][3]);
-            inHi = Math.max(inHi, inBars[i][2]);
-        }
-        drawn.prints = isFinite(inLo) ? { lo: inLo, hi: inHi } : null;
-        var fillLo = Infinity;
-        var fillHi = -Infinity;
-        for (i = 0; i < this.marks.length; i++) {
-            if (this.marks[i].t < v.from || this.marks[i].t > v.to) continue;
-            fillLo = Math.min(fillLo, this.marks[i].price);
-            fillHi = Math.max(fillHi, this.marks[i].price);
-        }
-        drawn.fills = isFinite(fillLo) ? { lo: fillLo, hi: fillHi } : null;
         // Off-plot levels, each drawn as its edge tag (and an exit as its pinned line too).
         drawn.edgeMarks = [];
         // Volume: server buckets when given (raw, before thinning), else the visible prints.
@@ -689,17 +670,17 @@ export const drawMethods = {
         // Match the drawn wick. Pin only centres that actually fall outside the plot.
         var cxp = Math.max(0, Math.min(plotW, X(bestTime)));
         var cyp = Y(candle ? best[4] : best[1]);
+        g.strokeStyle = color("--hint");
+        g.setLineDash([2, 3]);
+        g.beginPath();
+        g.moveTo(cxp, 0);
+        g.lineTo(cxp, plotH);
+        g.moveTo(0, cyp);
+        g.lineTo(plotW, cyp);
+        g.stroke();
+        g.setLineDash([]);
+        clear(tip);
         if (candle) {
-            g.strokeStyle = color("--hint");
-            g.setLineDash([2, 3]);
-            g.beginPath();
-            g.moveTo(cxp, 0);
-            g.lineTo(cxp, plotH);
-            g.moveTo(0, cyp);
-            g.lineTo(plotW, cyp);
-            g.stroke();
-            g.setLineDash([]);
-            clear(tip);
             tip.appendChild(el("span", "num", clockAt(best[0]).slice(0, 5)));
             tip.appendChild(document.createTextNode(" · O "));
             tip.appendChild(el("span", "num", best[1].toFixed(dp)));
@@ -714,16 +695,6 @@ export const drawMethods = {
             placeTip(tip, cxp, cyp, plotW);
             return;
         }
-        g.strokeStyle = color("--hint");
-        g.setLineDash([2, 3]);
-        g.beginPath();
-        g.moveTo(cxp, 0);
-        g.lineTo(cxp, plotH);
-        g.moveTo(0, cyp);
-        g.lineTo(plotW, cyp);
-        g.stroke();
-        g.setLineDash([]);
-        clear(tip);
         // A closed tape supplies its own compact readout. Keep it inside the plot on both axes.
         if (this.opts.tickTip) {
             tip.textContent = this.opts.tickTip({

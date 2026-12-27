@@ -123,21 +123,21 @@ fn ticker_age_ms(ticks: &[Tick], at: i64, quote: f64, long: bool) -> Option<i64>
 /// numbers; a number the stored reason cut off at its end answers `None`.
 fn reason_quote(reason: &str) -> Option<(f64, f64)> {
     Some((
-        number_after(reason, "BID =")?,
-        number_after(reason, "ASK:")?,
+        stated_number(reason, "BID =")?.0,
+        stated_number(reason, "ASK:")?.0,
     ))
 }
 
-/// The positive number after `marker`, when it ends before the text does — the stored reason is
-/// truncated, and a number running into its end may be missing digits.
-fn number_after(text: &str, marker: &str) -> Option<f64> {
-    let at = text.find(marker)? + marker.len();
-    let rest = text[at..].trim_start();
+/// A positive value and its original spelling for precision checks. Require a delimiter
+/// because the stored reason can end partway through a number.
+pub(super) fn stated_number<'a>(text: &'a str, marker: &str) -> Option<(f64, &'a str)> {
+    let rest = text.split_once(marker)?.1.trim_start();
     let len = rest
         .find(|c: char| !(c.is_ascii_digit() || c == '.'))
         .filter(|&len| len > 0)?;
-    let value: f64 = rest[..len].parse().ok()?;
-    (value.is_finite() && value > 0.0).then_some(value)
+    let token = &rest[..len];
+    let value: f64 = token.parse().ok()?;
+    (value.is_finite() && value > 0.0).then_some((value, token))
 }
 
 #[cfg(test)]

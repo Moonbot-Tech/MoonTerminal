@@ -455,7 +455,7 @@ fn read_key(
         let seg_from: i64 = row.get(0)?;
         let seg_to: i64 = row.get(1)?;
         let data: Vec<u8> = row.get(2)?;
-        let decoded = match codec::decode(seg_from, &data) {
+        let samples = match codec::decode(seg_from, &data) {
             Ok(decoded) => decoded,
             Err(e) => {
                 log::warn!(
@@ -466,21 +466,12 @@ fn read_key(
                 continue;
             }
         };
-        let samples = decoded.into_iter().map(|d| PriceSample {
-            t_ms: d.t_ms,
-            bid: d.bid,
-            ask: d.ask,
-            mark: d.mark,
-            funding: d
-                .funding
-                .map(|(rate, next_ms)| FundingRate { rate, next_ms }),
-        });
         match spans.last_mut() {
             Some(last) if !broken && seg_from <= last.to_ms.saturating_add(1) => {
                 last.to_ms = last.to_ms.max(seg_to);
                 // Each segment opens with the state it starts from: the previous one's last sample
                 // again, unless something changed right at the seam.
-                let mut samples = samples.peekable();
+                let mut samples = samples.into_iter().peekable();
                 let repeats = match (last.samples.last(), samples.peek()) {
                     (Some(prev), Some(first)) => {
                         prev.bid.to_bits() == first.bid.to_bits()
@@ -498,7 +489,7 @@ fn read_key(
             _ => spans.push(PriceSpan {
                 from_ms: seg_from,
                 to_ms: seg_to,
-                samples: samples.collect(),
+                samples,
             }),
         }
         broken = false;

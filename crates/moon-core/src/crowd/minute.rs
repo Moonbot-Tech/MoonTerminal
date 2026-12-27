@@ -111,33 +111,27 @@ impl Minute {
         }
         self.dirty = false;
 
-        // (won, lost, winning trades, losing trades)
-        let mut live: HashMap<&str, (f64, f64, u32, u32)> = HashMap::new();
+        for row in self.stats.values_mut() {
+            *row = CoinMinute::default();
+        }
         for (_, coin, profit) in &self.buf {
-            let row = live.entry(coin.as_str()).or_insert((0.0, 0.0, 0, 0));
+            let row = self
+                .stats
+                .get_mut(coin)
+                .expect("push registers every buffered coin");
             if *profit >= 0.0 {
-                row.0 += *profit;
-                row.2 += 1;
+                row.plus += *profit;
+                row.trades_plus += 1;
             } else {
-                row.1 += -*profit;
-                row.3 += 1;
+                row.minus += -*profit;
+                row.trades_minus += 1;
             }
         }
-
-        // A coin with no trade left in the window is gone entirely: it is not a quiet row, it is
-        // not a row.
-        self.stats
-            .retain(|coin, _| live.contains_key(coin.as_str()));
-
-        for (coin, (plus, minus, won, lost)) in live {
-            let stat = self.stats.entry(coin.to_string()).or_default();
-            stat.money = plus + minus;
-            stat.plus = plus;
-            stat.minus = minus;
-            stat.trades_plus = won;
-            stat.trades_minus = lost;
-            stat.trades = won + lost;
-        }
+        self.stats.retain(|_, row| {
+            row.money = row.plus + row.minus;
+            row.trades = row.trades_plus + row.trades_minus;
+            row.trades != 0
+        });
         true
     }
 
@@ -160,13 +154,15 @@ impl Minute {
     /// Ranked by `money` rather than by net on purpose: a coin earns its place by being LOUD,
     /// and the sign only decides how that noise is split between the two columns.
     pub fn ranked(&self) -> Vec<(&str, f64)> {
-        let mut rows: Vec<(&str, f64)> = self
-            .stats
-            .iter()
-            .map(|(coin, stat)| (coin.as_str(), stat.money))
-            .collect();
-        // Ties break by name so a run is reproducible: HashMap order is not.
-        rows.sort_by(|a, b| standing::louder((a.1, a.0), (b.1, b.0)));
+        self.ranked_stats()
+            .into_iter()
+            .map(|(coin, stat)| (coin, stat.money))
+            .collect()
+    }
+
+    fn ranked_stats(&self) -> Vec<(&str, &CoinMinute)> {
+        let mut rows: Vec<_> = self.coins().collect();
+        rows.sort_by(|a, b| standing::louder((a.1.money, a.0), (b.1.money, b.0)));
         rows
     }
 
@@ -178,13 +174,10 @@ impl Minute {
     /// Args:
     ///     limit: How many rows at most. The screen shows a table, not a census.
     pub fn standings(&self, limit: usize) -> Vec<Standing> {
-        // Built on [`Self::ranked`] rather than sorted again: everything that reads this window
-        // has to agree on which coins are the loud ones, and two sorts of the same figures are two
-        // chances to disagree.
-        self.ranked()
+        self.ranked_stats()
             .into_iter()
             .take(limit)
-            .filter_map(|(coin, _)| self.stats.get(coin).map(|stat| Standing::live(coin, stat)))
+            .map(|(coin, stat)| Standing::live(coin, stat))
             .collect()
     }
 

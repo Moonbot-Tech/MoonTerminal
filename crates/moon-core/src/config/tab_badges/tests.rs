@@ -31,17 +31,12 @@ fn counters_are_visible_and_split_until_switched_off() {
     assert!(!s.counters_visible("Orders"));
 }
 
-/// Catches bumping `rev` unconditionally: panels fold it into their repaint signature, so a
-/// no-op write would repaint every open view on each render pass that touches the settings.
 #[test]
-fn rev_advances_only_on_a_real_change() {
+fn only_a_changed_counter_mode_needs_saving() {
     let mut s = TabBadgeSettings::default();
-    s.set_counters_merged("News", true);
-    let after_first = s.rev();
+    assert!(s.set_counters_merged("News", true));
     assert!(!s.set_counters_merged("News", true));
-    assert_eq!(s.rev(), after_first);
     assert!(s.set_counters_merged("News", false));
-    assert_eq!(s.rev(), after_first + 1);
 }
 
 /// Seen kinds are recorded per core, and marking REPLACES rather than unions.

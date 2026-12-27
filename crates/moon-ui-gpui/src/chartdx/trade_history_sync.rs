@@ -361,20 +361,17 @@ pub(super) fn built_span(
 impl ChartDataState {
     /// Mark every pane's trade-history geometry dirty and request a present.
     ///
-    /// The shared body of every setter here that invalidates the userdata pass rather than a
-    /// single pane: `set_trade_history`, `set_trade_history_cores`, `set_trade_hover`, and
-    /// `set_report_axis` all need exactly this.
-    pub(super) fn dirty_all_trade_panes(&mut self) {
+    /// A hover changes marker and connector geometry but not the history they read.
+    fn dirty_all_trade_panes(&mut self, history_changed: bool) {
         let mut render = self.render.borrow_mut();
         for pane in &mut render.panes {
             pane.last_trade_history_sig = u64::MAX;
-            // The archived store is built from the same history over the same axis: it goes
-            // with the arrows.
-            pane.archived_store = None;
-            pane.archived_store_key = None;
-            pane.report_twins = None;
-            // So is the filtered mark list: the report axis and the history live in its inputs.
-            pane.trade_source = None;
+            if history_changed {
+                pane.archived_store = None;
+                pane.archived_store_key = None;
+                pane.report_twins = None;
+                pane.trade_source = None;
+            }
             pane.gpu_prepare_dirty = true;
         }
         render.needs_present = true;
@@ -426,7 +423,7 @@ impl ChartDataState {
         self.trade_history = records;
         self.trade_exits = exits;
         self.trade_history_revision = self.trade_history_revision.wrapping_add(1);
-        self.dirty_all_trade_panes();
+        self.dirty_all_trade_panes(true);
         true
     }
 
@@ -448,7 +445,7 @@ impl ChartDataState {
         }
         self.trade_history_cores = cores;
         self.trade_history_revision = self.trade_history_revision.wrapping_add(1);
-        self.dirty_all_trade_panes();
+        self.dirty_all_trade_panes(true);
         true
     }
 
@@ -464,7 +461,7 @@ impl ChartDataState {
             return false;
         }
         self.report_axis = axis;
-        self.dirty_all_trade_panes();
+        self.dirty_all_trade_panes(true);
         true
     }
 
@@ -492,14 +489,14 @@ impl ChartDataState {
         let previous = self.trade_hovered;
         self.trade_hovered = hovered;
         if !super::backend::PlatformLayers::can_patch_markers() {
-            self.dirty_all_trade_panes();
+            self.dirty_all_trade_panes(false);
             return TradeHoverChange::NeedsRebuild;
         }
         // DX11 and Metal retain the marker buffer to patch; elsewhere the patch declines.
         if self.patch_trade_hover(previous, hovered) {
             return TradeHoverChange::Patched;
         }
-        self.dirty_all_trade_panes();
+        self.dirty_all_trade_panes(false);
         TradeHoverChange::NeedsRebuild
     }
 

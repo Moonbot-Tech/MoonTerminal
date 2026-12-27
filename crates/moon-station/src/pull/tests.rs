@@ -349,11 +349,12 @@ fn synthetic_tape_paged_decode_measurement() {
 #[ignore = "synthetic station prefix packing measurement"]
 fn station_prefix_measurement() {
     let ticks: Vec<_> = (0..13).flat_map(synthetic_ticks).collect();
-    let whole_bytes = encode_prints(&ticks).len();
-    let room = whole_bytes * 3 / 4;
+    let whole = encode_prints(&ticks);
+    let room = whole.len() * 3 / 4;
     for _ in 0..5 {
+        let packed = whole.clone();
         let started = std::time::Instant::now();
-        let answer = fitting_prefix(&ticks, room, false, whole_bytes).unwrap();
+        let answer = fitting_prefix(&ticks, room, false, packed).unwrap();
         println!(
             "prefix 104000: {:.3} ms, bytes={}",
             started.elapsed().as_secs_f64() * 1_000.0,
@@ -409,7 +410,7 @@ fn estimated_pages_preserve_the_legacy_complete_tape() {
                 } else if legacy {
                     legacy_prefix(left, room, true).unwrap()
                 } else {
-                    fitting_prefix(left, room, true, whole.len()).unwrap()
+                    fitting_prefix(left, room, true, whole).unwrap()
                 };
                 let end = left.partition_point(|tick| tick.time_ms as i64 <= cut);
                 assert!(end > 0);

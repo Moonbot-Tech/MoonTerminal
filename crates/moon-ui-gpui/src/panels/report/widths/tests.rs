@@ -498,22 +498,26 @@ fn dock_report_unvalued_profit_keeps_its_quote_and_pairs_missing_values() {
         row[1] = native;
         row[2] = converted;
         let mut measured = Vec::new();
-        super::natural_widths(
-            &cols,
-            std::slice::from_ref(&row),
-            &[1],
-            &[2, 3],
-            &[0],
-            &Default::default(),
-            MoonPalette::default(),
-            &ReportAxis::identity_core_local(),
-            &TimeZone::UTC,
-            Some(0),
-            |text, _| {
-                measured.push(text.to_string());
-                20.0
-            },
-        );
+        let profits = columns::ProfitColumns::new(&cols);
+        for index in [2, 3] {
+            super::natural_width(
+                &cols[index],
+                index,
+                None,
+                &profits,
+                std::slice::from_ref(&row),
+                &[1],
+                &[0],
+                MoonPalette::default(),
+                &ReportAxis::identity_core_local(),
+                &TimeZone::UTC,
+                Some(0),
+                |text, _| {
+                    measured.push(text.to_string());
+                    20.0
+                },
+            );
+        }
         assert_eq!([measured[1].as_str(), measured[3].as_str()], expected);
     }
 }

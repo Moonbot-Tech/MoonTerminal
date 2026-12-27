@@ -434,7 +434,7 @@ fn former_sliced_attempt(
     for (source, pass) in passes.iter().enumerate() {
         let has_close = pass.src.cols.contains("closedate");
         let mut stmt = conn.prepare(&pass.row_sql())?;
-        let mut rows = stmt.query(pass.refs().as_slice())?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(&pass.params))?;
         let width = pass.columns.len();
         let mut values = Vec::with_capacity(width);
         while let Some(row) = rows.next()? {

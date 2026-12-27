@@ -556,7 +556,7 @@ impl ReportPanel {
     ///
     /// One switch reaches all three because they share ONE `ReportFilter` — see
     /// [`ReportPanel::filter`] — so a footer that totals trades the table is not showing is not
-    /// merely avoided here but unrepresentable. `closed_only` still wins over this value; the
+    /// merely avoided here but unrepresentable. `scoped` still wins over this value; the
     /// precedence lives in [`super::row_scope_for`].
     ///
     /// Unlike [`Self::set_deleted_only`] this does NOT clear the selection. That one clears

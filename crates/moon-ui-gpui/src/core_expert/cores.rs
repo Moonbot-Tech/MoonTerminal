@@ -295,13 +295,9 @@ pub(super) fn diff_key_matches(
     key: &[DiffKeyEntry],
 ) -> bool {
     let store = b.session.store();
-    let mut key = key.iter();
-    for core in targets {
-        if key.next() != Some(&diff_key_entry(store, core)) {
-            return false;
-        }
-    }
-    key.next().is_none()
+    targets
+        .map(|core| diff_key_entry(store, core))
+        .eq(key.iter().copied())
 }
 
 /// The revision key the diff is computed for: every selected core with its page revision and

@@ -55,7 +55,7 @@ impl gpui::Render for HeadingProbe {
         } else {
             vec![VarLabel::new("v1".into()), VarLabel::new("v2".into())]
         };
-        super::kpi_matrix_body(
+        super::kpi_matrix_body_with(
             &crate::load_state::LoadState::Ready(std::sync::Arc::new(vec![
                 VarStats {
                     n: 15,
@@ -70,6 +70,7 @@ impl gpui::Render for HeadingProbe {
             std::rc::Rc::new(|_, _| {}),
             moon_ui::MoonPalette::active(cx),
             cx,
+            Default::default(),
         )
     }
 }
@@ -275,7 +276,7 @@ impl gpui::Render for TypographyProbe {
                     .child("125"),
             )
             .child(
-                super::kpi_matrix_body(
+                super::kpi_matrix_body_with(
                     &crate::load_state::LoadState::Ready(std::sync::Arc::new(vec![
                         VarStats {
                             n: 125,
@@ -290,6 +291,7 @@ impl gpui::Render for TypographyProbe {
                     std::rc::Rc::new(|_, _| {}),
                     p,
                     cx,
+                    Default::default(),
                 )
                 .into_any_element(),
             )

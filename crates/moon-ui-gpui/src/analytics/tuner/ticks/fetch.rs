@@ -278,10 +278,7 @@ pub(in crate::analytics::tuner) fn strategy_field_defaults(
 /// Returns:
 ///     The default, or `None` for a text field or a type the terminal does not know.
 fn schema_default(type_name: &str, default: Option<&str>) -> Option<f64> {
-    let numeric = matches!(
-        type_name,
-        "Int32" | "Int64" | "Double" | "Single" | "Byte" | "Word" | "UInt32" | "UInt64"
-    );
+    let numeric = moon_core::db::tuner::ticks::params::schema::is_numeric(type_name);
     match default {
         None => (numeric || type_name == "Bool").then_some(0.0),
         Some(text) if type_name == "Bool" => {
@@ -407,7 +404,7 @@ impl AnalyticsView {
         let backend = self.backend.read(cx);
         let resolver = FetchResolver::of(backend);
         let now_ms = moon_core::util::time::now_unix_ms_i64();
-        let admission = super::tail::Admission::at(super::tail::effective_s(), now_ms);
+        let admission = super::tail::Admission::at(super::tail::current_s(), now_ms);
         // A server whose install is unfinished runs no station to ask (`usable_target`).
         let station_first = crate::backend::station::usable_target().is_some();
         let mut rows: Vec<job::QueuedRow> = data

@@ -187,7 +187,6 @@ const ECHO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// Per-core serializer for every complete ClientSettings write and gated manual order.
 pub(in crate::feed) struct ClientSettingsSequence {
     queue: VecDeque<SequenceOp>,
-    waiting_for_echo: bool,
     waiting_since: Option<std::time::Instant>,
     pending_confirmation: Option<(crate::feed::ClientSettings, TempExpectation, usize)>,
     /// Consecutive sends of the head mutation that came back unconfirmed; see
@@ -200,7 +199,6 @@ impl ClientSettingsSequence {
     pub(in crate::feed) fn new() -> Self {
         Self {
             queue: VecDeque::new(),
-            waiting_for_echo: false,
             waiting_since: None,
             pending_confirmation: None,
             attempts: 0,
@@ -214,7 +212,6 @@ impl ClientSettingsSequence {
     /// packet the dropped client can never answer.
     pub(in crate::feed) fn prepare_reconnect(&mut self) {
         self.queue.clear();
-        self.waiting_for_echo = false;
         self.waiting_since = None;
         self.pending_confirmation = None;
         self.attempts = 0;
@@ -283,10 +280,7 @@ impl ClientSettingsSequence {
         // The barrier exists so an order cannot go out under someone else's TP/SL. An order that
         // does not read them needs no barrier — and pays a full round trip for one it would ignore.
         if order.sync_exit {
-            self.queue
-                .push_back(SequenceOp::Mutation(SettingsMutation::GroupExit(
-                    order.exit,
-                )));
+            self.enqueue_group_exit(order.exit);
             // Part of the same generation: an order priced under the group's exits must also be
             // the one the core reads those exits for, which it is not while its own switch would
             // hand the order to a manual strategy. Folded into the same packet as the exits by
@@ -311,7 +305,6 @@ impl ClientSettingsSequence {
         mutation_count: usize,
         temp_expectation: TempExpectation,
     ) {
-        self.waiting_for_echo = true;
         self.waiting_since = Some(std::time::Instant::now());
         self.pending_confirmation = Some((
             client_settings_from_proto(settings),
@@ -335,12 +328,11 @@ impl ClientSettingsSequence {
     /// window of a few hundred milliseconds in which the toolbar and the settings popup are driven
     /// at once. Closing it properly means merging the two queues, not gating this one.
     pub(in crate::feed) fn is_idle(&self) -> bool {
-        self.queue.is_empty() && !self.waiting_for_echo
+        self.queue.is_empty() && self.waiting_since.is_none()
     }
 
     /// Allow the next plan after a ClientSettingsUpdated echo.
     pub(super) fn observe_update(&mut self) {
-        self.waiting_for_echo = false;
         self.waiting_since = None;
     }
 
@@ -442,14 +434,10 @@ impl ClientSettingsSequence {
         settings: &moonproto::ClientSettingsCommand,
         server_id: u64,
     ) -> SequenceAction {
-        if self.waiting_for_echo {
-            if self
-                .waiting_since
-                .is_some_and(|sent| sent.elapsed() < ECHO_TIMEOUT)
-            {
+        if let Some(sent) = self.waiting_since {
+            if sent.elapsed() < ECHO_TIMEOUT {
                 return SequenceAction::Idle;
             }
-            self.waiting_for_echo = false;
             self.waiting_since = None;
             self.pending_confirmation = None;
         }
@@ -717,32 +705,14 @@ fn apply_group_exit_settings(
     settings: &mut moonproto::ClientSettingsCommand,
     exit: GroupExitSettings,
 ) {
-    match exit.take_profit_mode {
-        TakeProfitMode::Scalp => {
-            apply_client_settings_edit(
-                settings,
-                ClientSettingsEdit::ScalpTakeProfit(exit.take_profit_pct),
-            );
-        }
-        TakeProfitMode::Normal => {
-            apply_client_settings_edit(
-                settings,
-                ClientSettingsEdit::TakeProfit {
-                    pct: exit.take_profit_pct,
-                    extended: false,
-                },
-            );
-        }
-        TakeProfitMode::Extended => {
-            apply_client_settings_edit(
-                settings,
-                ClientSettingsEdit::TakeProfit {
-                    pct: exit.take_profit_pct,
-                    extended: true,
-                },
-            );
-        }
-    }
+    let edit = match exit.take_profit_mode {
+        TakeProfitMode::Scalp => ClientSettingsEdit::ScalpTakeProfit(exit.take_profit_pct),
+        TakeProfitMode::Normal | TakeProfitMode::Extended => ClientSettingsEdit::TakeProfit {
+            pct: exit.take_profit_pct,
+            extended: exit.take_profit_mode == TakeProfitMode::Extended,
+        },
+    };
+    apply_client_settings_edit(settings, edit);
     for (index, pct) in exit.fixed_sell_pcts.into_iter().enumerate() {
         apply_client_settings_edit(
             settings,

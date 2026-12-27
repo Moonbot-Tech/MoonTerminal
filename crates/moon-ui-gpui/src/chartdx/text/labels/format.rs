@@ -364,30 +364,17 @@ pub(super) const DETECT_MSG_MAX: usize = moon_core::feed::DETECT_MSG_KEEP;
 /// mid-sentence keeps every word of it. The format arrives on `moon_core::feed::DetectRow::msg`.
 pub(super) fn detect_line(s: &str) -> String {
     let body = s.trim_end();
-    let Some(at) = strategy_tail_start(body) else {
+    let Some((source, _)) = moon_core::db::strategy_tail(body) else {
         return body.to_string();
     };
     // What is left of a line that carried nothing else is its own opening — "MoonStrike:" — and
     // that colon introduced a value which never existed on the wire. Only here: a line that keeps
     // its whole text keeps its own punctuation with it.
-    body[..at]
+    source
         .trim_end()
         .trim_end_matches(':')
         .trim_end()
         .to_string()
-}
-
-/// Where a trailing `(strategy <NAME>)` begins, or `None` when the line does not end with one.
-///
-/// Anchored at BOTH ends: the group has to close the line, and what stands between the angle
-/// brackets has to be a name and only a name. Matching the opening alone would cut a line off at
-/// the first place it happened to say the word. Round brackets are NOT excluded — a user is free to
-/// call a strategy `SP (long)`, and rejecting that would leave the tail on exactly those lines.
-pub(super) fn strategy_tail_start(body: &str) -> Option<usize> {
-    const OPEN: &str = "(strategy <";
-    let at = body.rfind(OPEN)?;
-    let inner = body.get(at + OPEN.len()..)?.strip_suffix(">)")?;
-    (!inner.contains(['<', '>'])).then_some(at)
 }
 
 /// Cut a core-supplied line to something a caption can carry.

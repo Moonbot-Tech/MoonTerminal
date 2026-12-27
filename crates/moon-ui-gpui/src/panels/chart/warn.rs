@@ -277,7 +277,7 @@ impl ChartPanel {
             let read_persisted = store_rev.is_some();
             let (open, enabled, params) = {
                 let b = self.backend.read(cx);
-                (b.warn.open_episodes(), b.warn_enabled(), b.warn_params())
+                (b.warn.open_episodes(), b.warn_axes(), b.warn_params())
             };
             self.warn.read_task = Some(cx.spawn(async move |this, cx| {
                 let executor = cx.update(|cx| cx.background_executor().clone());
@@ -650,7 +650,8 @@ fn cluster_chart_episodes(
     persisted.extend(open.into_iter().filter(|episode| {
         episode.server_ip == Some(ip) && episode.start_ms >= from_ms && episode.start_ms <= to_ms
     }));
-    persisted.retain(|episode| enabled.allows(episode.axis) && chart_axis(&params, episode.axis));
+    persisted
+        .retain(|episode| episode.axis.enabled_in(enabled) && chart_axis(&params, episode.axis));
     cluster_episodes(persisted)
 }
 

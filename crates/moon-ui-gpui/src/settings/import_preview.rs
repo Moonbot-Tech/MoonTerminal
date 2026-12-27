@@ -33,6 +33,16 @@ pub(super) struct ImportReady {
     cores: Vec<(u64, String, bool)>,
 }
 
+impl ImportReady {
+    fn picked_cores(&self) -> Vec<u64> {
+        self.cores
+            .iter()
+            .filter(|(_, _, on)| *on)
+            .map(|(id, _, _)| *id)
+            .collect()
+    }
+}
+
 /// State of an open import preview.
 // `Ready` owns the import plan for the open dialog. Boxing it allocates on that cold path only
 // after every match site changes, which is a wider edit than this lint.
@@ -162,15 +172,9 @@ impl SettingsView {
     /// `apply_local` updates the draft; Save persists it to disk later.
     fn apply_moonbot_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ImportState::Ready(state)) = self.import.take() else {
-            self.import = None;
             return;
         };
-        let core_ids: Vec<u64> = state
-            .cores
-            .iter()
-            .filter(|(_, _, on)| *on)
-            .map(|(id, _, _)| *id)
-            .collect();
+        let core_ids = state.picked_cores();
         let theme_selected = state.selected.contains("ui.theme_mode");
         let applied = self.backend.update(cx, |b, bcx| {
             let p = b.preview.as_mut()?;
@@ -206,18 +210,6 @@ impl SettingsView {
             self.iface = interface::build(&self.backend, window, cx);
             self.lines = lines::build(&self.backend, window, cx);
             self.badges = badges::build(&self.backend, window, cx);
-            // The theme dropdown carries its own selection and does not re-read the draft on
-            // render, so an import that moved the mode has to move the control too. Without this
-            // the General tab lists the old theme while the window is already painted in the new
-            // one. Import is the only path that writes this field behind the selector's back --
-            // `paste_tab` cannot reach it.
-            let imported_mode = {
-                let b = self.backend.read(cx);
-                b.preview.as_ref().unwrap_or(&b.config).ui_theme_mode
-            };
-            self.theme_mode.update(cx, |state, _| {
-                state.set_selected_value(&imported_mode);
-            });
         }
         self.status = Some((
             super::StatusMsg::Text(t!("import.applied", n = applied).to_string()),
@@ -470,14 +462,7 @@ impl SettingsView {
         ) {
             let targets = self
                 .import_ready()
-                .map(|state| {
-                    state
-                        .cores
-                        .iter()
-                        .filter(|(_, _, on)| *on)
-                        .map(|(id, _, _)| *id)
-                        .collect::<Vec<_>>()
-                })
+                .map(ImportReady::picked_cores)
                 .unwrap_or_default();
             let backend = self.backend.read(cx);
             let cfg = backend.preview.as_ref().unwrap_or(&backend.config);
@@ -540,8 +525,7 @@ impl SettingsView {
     /// The import has no clash check by design, so a key it brings can take another row's binding
     /// — Moonbot's Cancel Buy on the key this layout gave «Новый Long». This says so
     /// before Apply, with the Hotkeys page's own verdict: the selected hotkey items are written
-    /// into a copy of the draft through the import's own `apply_local`, and the page's clash index
-    /// compares that copy with the draft. Nothing here decides a clash on its own.
+    /// into a copy of the shortcut layout with the same writer as Apply.
     fn import_shadows(
         &self,
         cx: &Context<Self>,
@@ -550,20 +534,21 @@ impl SettingsView {
         let Some(state) = self.import_ready() else {
             return Vec::new();
         };
-        let picked: HashSet<String> = plan
+        let mut picked = plan
             .hotkeys
             .iter()
             .filter(|item| !item.same && state.selected.contains(&item.id))
-            .map(|item| item.id.clone())
-            .collect();
-        if picked.is_empty() {
+            .peekable();
+        if picked.peek().is_none() {
             return Vec::new();
         }
         let b = self.backend.read(cx);
-        let draft = b.preview.as_ref().unwrap_or(&b.config);
-        let mut after = draft.clone();
-        moonbot_import::apply_local(&mut after, plan, &picked, &[]);
-        super::hotkeys::newly_shadowed_keys(&draft.hotkeys, &after.hotkeys)
+        let before = &b.preview.as_ref().unwrap_or(&b.config).hotkeys;
+        let mut after = before.clone();
+        for item in picked {
+            moonbot_import::apply::apply_hotkey(&mut after, item);
+        }
+        super::hotkeys::newly_shadowed_keys(before, &after)
     }
 
     /// Render mapped hotkeys, including unchanged matches, plus unsupported reasons, the rows the

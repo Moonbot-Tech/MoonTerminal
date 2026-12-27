@@ -9,19 +9,6 @@ use moon_ui::Root;
 use super::SettingsView;
 use moon_core::config::{AppConfig, ServerConfig, WorkspaceMembership};
 
-/// One core, projected to exactly what the window decision reads.
-///
-/// The three questions this file used to answer with three separate `Vec<(u64, String)>` walks —
-/// who moved group, whose bundle changed, who is gone — are one comparison over one projection.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct CoreEntry {
-    /// Stable core UID. Equal to `ServerConfig::id` since schema v11, so it is also the `CoreId`
-    /// that chart buckets and sessions key on.
-    pub uid: u64,
-    pub group: String,
-    pub bundle: String,
-}
-
 /// What one save changed about the set of cores.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct CoreDelta {
@@ -33,36 +20,6 @@ pub(super) struct CoreDelta {
     pub rebundled: Vec<u64>,
     /// Cores that appeared in this save.
     pub added: Vec<u64>,
-}
-
-/// Compare two core projections.
-///
-/// Additions and removals are judged separately from value changes, because they pull in opposite
-/// directions: an addition must NOT force a window rebuild, a removal must. See
-/// [`CoreDelta::needs_window_rebuild`].
-pub(super) fn core_delta(before: &[CoreEntry], after: &[CoreEntry]) -> CoreDelta {
-    let after_by_uid: HashMap<u64, &CoreEntry> = after.iter().map(|c| (c.uid, c)).collect();
-    let before_uids: HashSet<u64> = before.iter().map(|c| c.uid).collect();
-    let mut delta = CoreDelta::default();
-    for old in before {
-        match after_by_uid.get(&old.uid) {
-            None => delta.removed.push(old.uid),
-            Some(new) => {
-                if new.group != old.group {
-                    delta.moved.push((old.uid, old.group.clone()));
-                }
-                if new.bundle != old.bundle {
-                    delta.rebundled.push(old.uid);
-                }
-            }
-        }
-    }
-    delta.added = after
-        .iter()
-        .filter(|c| !before_uids.contains(&c.uid))
-        .map(|c| c.uid)
-        .collect();
-    delta
 }
 
 impl CoreDelta {
@@ -165,17 +122,34 @@ fn membership_changed(before: &[ServerConfig], after: &[ServerConfig]) -> bool {
     })
 }
 
-/// Project a saved config down to the cores the window decision compares.
-fn cores_of(config: &AppConfig) -> Vec<CoreEntry> {
-    config
-        .servers
+/// Compare the saved and edited cores by stable uid.
+///
+/// Additions and removals are judged separately from value changes, because they pull in opposite
+/// directions: an addition must NOT force a window rebuild, a removal must. See
+/// [`CoreDelta::needs_window_rebuild`].
+pub(super) fn core_delta(before: &[ServerConfig], after: &[ServerConfig]) -> CoreDelta {
+    let after_by_uid: HashMap<u64, &ServerConfig> = after.iter().map(|c| (c.uid, c)).collect();
+    let before_uids: HashSet<u64> = before.iter().map(|c| c.uid).collect();
+    let mut delta = CoreDelta::default();
+    for old in before {
+        match after_by_uid.get(&old.uid) {
+            None => delta.removed.push(old.uid),
+            Some(new) => {
+                if new.group != old.group {
+                    delta.moved.push((old.uid, old.group.clone()));
+                }
+                if new.chart_bundle != old.chart_bundle {
+                    delta.rebundled.push(old.uid);
+                }
+            }
+        }
+    }
+    delta.added = after
         .iter()
-        .map(|server| CoreEntry {
-            uid: server.uid,
-            group: server.group.clone(),
-            bundle: server.chart_bundle.clone(),
-        })
-        .collect()
+        .filter(|c| !before_uids.contains(&c.uid))
+        .map(|c| c.uid)
+        .collect();
+    delta
 }
 
 /// The draft a Settings window holds right after it opens on `config`, or after a revert.
@@ -220,8 +194,6 @@ impl SettingsView {
         self.ui_zoom = super::general::build_zoom(&self.backend, cx);
         // Selectors keep their own selection and do not re-read the draft on render.
         let saved = self.backend.read(cx).config.clone();
-        self.theme_mode
-            .update(cx, |s, _| s.set_selected_value(&saved.ui_theme_mode));
         self.valuation.update(cx, |s, _| {
             s.set_selected_value(&saved.report_valuation_mode)
         });
@@ -354,12 +326,8 @@ impl SettingsView {
     /// keeps the selected value and emits nothing, so the draft is not touched.
     fn relabel_selects(&mut self, cx: &mut Context<Self>) {
         use super::{
-            CORE_SORT_LABELS, LIVE_SCOPE_LABELS, MODE_LABELS, THEME_MODE_LABELS, VALUATION_LABELS,
-            localized_items,
+            CORE_SORT_LABELS, LIVE_SCOPE_LABELS, MODE_LABELS, VALUATION_LABELS, localized_items,
         };
-        self.theme_mode.update(cx, |state, cx| {
-            state.set_items(localized_items(&THEME_MODE_LABELS), cx)
-        });
         self.valuation.update(cx, |state, cx| {
             state.set_items(localized_items(&VALUATION_LABELS), cx)
         });
@@ -434,7 +402,7 @@ impl SettingsView {
         let struct_changed = before.structural_sig() != after.structural_sig();
         let mode_changed = before.market_mode != after.market_mode;
         let split_changed = before.charts_split_by_core != after.charts_split_by_core;
-        let delta = core_delta(&cores_of(before), &cores_of(&after));
+        let delta = core_delta(&before.servers, &after.servers);
         // `structural_sig` is deliberately blind to `workspace_membership` (a cosmetic display
         // toggle must not reconnect the fleet), so a membership-only save leaves `struct_changed`
         // false and would otherwise change nothing on screen until a restart: every surface that

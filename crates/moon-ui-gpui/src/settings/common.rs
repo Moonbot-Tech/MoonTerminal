@@ -1,7 +1,7 @@
 //! Shared Settings-window UI helpers (`slider_field`, `section`, `color_row`, and `separator`) and
 //! draft binders (`draft_color`, `draft_slider`, and `draft_slider_on`), plus the page primitives
 //! (`hint_row`, `num_input`, `confirm`) and thin adapters over MoonUI widgets (`steps`,
-//! `usage_bar`, `select_card`).
+//! `select_card`).
 //!
 //! Interface, Lines, and Connections reuse these helpers through re-exports in `settings/mod.rs`.
 
@@ -10,10 +10,10 @@ use std::ops::RangeInclusive;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use moon_ui::{
-    MoonBarSegment, MoonButton, MoonButtonVariant, MoonColorPicker, MoonColorPickerEvent,
-    MoonColorPickerState, MoonColorPickerTrigger, MoonDisclosure, MoonDisclosureDirection,
-    MoonInputState, MoonNumberInput, MoonPalette, MoonSelectableCard, MoonSlider, MoonSliderEvent,
-    MoonSliderState, MoonStackedBar, MoonSteps, MoonText, MoonWindowExt, h_flex, rgba_from, v_flex,
+    MoonButton, MoonButtonVariant, MoonColorPicker, MoonColorPickerEvent, MoonColorPickerState,
+    MoonColorPickerTrigger, MoonDisclosure, MoonDisclosureDirection, MoonInputState,
+    MoonNumberInput, MoonPalette, MoonSelectableCard, MoonSlider, MoonSliderEvent, MoonSliderState,
+    MoonSteps, MoonText, MoonWindowExt, h_flex, rgba_from, v_flex,
 };
 use rust_i18n::t;
 
@@ -177,8 +177,6 @@ pub(super) fn aside_row(
     cx: &App,
 ) -> AnyElement {
     let p = MoonPalette::active(cx);
-    let controls_sel = format!("{id}-controls");
-    let aside_sel = format!("{id}-aside");
     h_flex()
         .w_full()
         .min_w_0()
@@ -192,7 +190,7 @@ pub(super) fn aside_row(
         })
         .child(
             v_flex()
-                .debug_selector(move || controls_sel.clone())
+                .debug_selector(|| format!("{id}-controls"))
                 .flex_shrink_1()
                 .flex_basis(px(design::font_w(cx, ASIDE_CONTROLS_W).max(controls_min)))
                 .max_w_full()
@@ -202,7 +200,7 @@ pub(super) fn aside_row(
         .children(aside.map(|text| {
             cap_prose(
                 div()
-                    .debug_selector(move || aside_sel.clone())
+                    .debug_selector(|| format!("{id}-aside"))
                     .flex_grow(1.0)
                     .flex_basis(design::font_w_px(cx, ASIDE_TEXT_MIN_W))
                     .min_w_0()
@@ -234,7 +232,6 @@ pub(super) fn checkbox_with_caption(
     caption: String,
     cx: &App,
 ) -> AnyElement {
-    let selector = format!("{id}-caption");
     v_flex()
         .w_full()
         .min_w_0()
@@ -242,7 +239,7 @@ pub(super) fn checkbox_with_caption(
         .child(floored_checkbox(id, label, checkbox, cx))
         .child(cap_prose(
             div()
-                .debug_selector(move || selector.clone())
+                .debug_selector(|| format!("{id}-caption"))
                 .pl(design::ui_px(cx, CHECKBOX_LEAD))
                 .font_family(design::ui_font())
                 .text_size(design::t_caption(cx))
@@ -950,26 +947,6 @@ pub(super) fn steps(id: &'static str, labels: Vec<String>, current: usize) -> An
         .steps(labels)
         .current(current)
         .size(design::CONTROL_TIER)
-        .into_any_element()
-}
-
-/// One share of a [`usage_bar`].
-pub(super) struct UsageShare {
-    pub(super) value: f64,
-    pub(super) color: u32,
-    /// Tooltip naming the share.
-    pub(super) label: String,
-}
-
-/// Stacked usage bar (Storage: how the total splits by database) over [`MoonStackedBar`].
-pub(super) fn usage_bar(id: &'static str, shares: Vec<UsageShare>, total: f64) -> AnyElement {
-    MoonStackedBar::new(id)
-        .segments(shares.into_iter().map(|share| {
-            MoonBarSegment::new(share.value)
-                .color(share.color)
-                .label(share.label)
-        }))
-        .total(total)
         .into_any_element()
 }
 

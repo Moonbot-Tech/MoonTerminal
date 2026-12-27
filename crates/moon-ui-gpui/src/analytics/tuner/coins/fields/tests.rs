@@ -1,14 +1,15 @@
 use super::super::state::PendingDelta;
-use super::{ChipKind, FieldChip, ListFieldModel, MAX_CHIPS, pending_text};
+use super::{ChipKind, ListFieldModel, MAX_CHIPS, PickCoin, pending_text};
 use gpui::SharedString;
 
-fn chip(token: &str, kind: ChipKind) -> FieldChip {
-    FieldChip {
+fn chip(token: &str, kind: ChipKind) -> PickCoin {
+    PickCoin {
         token: SharedString::from(token.to_string()),
         text: SharedString::from(token.to_string()),
         tip: SharedString::default(),
         id: SharedString::from(format!("an-pick-b-{token}")),
         kind,
+        at: None,
         alpha: 1.0,
     }
 }
@@ -23,7 +24,7 @@ fn an_empty_whitelist_explains_itself_and_cannot_be_cleared() {
     let _locale = crate::test_locale::force("en");
     let m = ListFieldModel::new(false, Some(Vec::new()));
     assert_eq!(m.count, Some(0));
-    assert!(!m.can_clear && !m.can_copy);
+    assert!(!m.can_copy_or_clear());
     assert_eq!(m.key, "CoinsWhiteList");
     assert_eq!(m.empty.as_deref(), Some("The list is empty."));
 }
@@ -35,11 +36,11 @@ fn no_strategy_fields_say_so() {
     for black in [true, false] {
         let m = ListFieldModel::new(black, None);
         assert_eq!(m.count, None);
+        assert!(!m.can_copy_or_clear());
         assert_eq!(
             m.empty.as_deref(),
             Some("Lists will appear when you select a strategy.")
         );
-        assert!(!m.can_clear && !m.can_copy);
     }
 }
 
@@ -55,13 +56,14 @@ fn removed_chips_are_not_counted_and_the_cap_is_stated() {
     chips.push(chip("XCCC", ChipKind::Added));
     let m = ListFieldModel::new(true, Some(chips));
     assert_eq!(m.count, Some(2));
-    assert!(m.can_clear);
+    assert!(m.can_copy_or_clear());
 
     let many: Vec<_> = (0..MAX_CHIPS + 3)
         .map(|i| chip(&format!("X{i:04}"), ChipKind::Saved))
         .collect();
     let m = ListFieldModel::new(true, Some(many));
-    assert_eq!((m.chips.len(), m.more), (MAX_CHIPS, 3));
+    assert_eq!((m.visible_chips().len(), m.more), (MAX_CHIPS, 3));
+    assert_eq!(m.chips.len(), MAX_CHIPS + 3);
 }
 
 /// The band is built from the pending delta: per side, sorted, additions then removals.

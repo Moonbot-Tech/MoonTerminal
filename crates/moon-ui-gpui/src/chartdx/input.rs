@@ -585,7 +585,7 @@ impl ChartInput {
     pub fn pane_at(&self, x: f32, y: f32) -> Option<usize> {
         self.pane_rects
             .iter()
-            .find(|(_, r)| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h)
+            .find(|(_, r)| r.contains((x, y)))
             .map(|(i, _)| *i)
     }
 }

@@ -4,7 +4,7 @@ use gpui::IntoElement;
 use moon_core::config::CardLayout;
 use moon_tg::{Span as PreviewSpan, Tone};
 
-use super::{PreviewCache, PreviewContent, phone, unbreakable_words};
+use super::{PreviewContent, phone, unbreakable_words};
 use crate::settings::general::probe_host::{host, window_text};
 use crate::settings::layout_probe::{ProbeSpec, WIDE, sweep_sizes};
 
@@ -81,10 +81,7 @@ fn the_sample_trade_line_fits_on_one_line(cx: &mut gpui::TestAppContext) {
         &[WIDE],
         host(move |_, cx| {
             let content = PreviewContent::Card(moon_tg::preview_card(&CardLayout::default()));
-            window_text(
-                phone(content, PreviewCache::default(), 1000.0).into_any_element(),
-                cx,
-            )
+            window_text(phone(content, 1000.0).into_any_element(), cx)
         }),
         move |_| ProbeSpec {
             container: "probe-body",
@@ -129,7 +126,7 @@ fn the_bubble_takes_its_explicit_width(cx: &mut gpui::TestAppContext) {
                     window_text(
                         gpui::div()
                             .w(px(inner))
-                            .child(phone(content, PreviewCache::default(), card_w))
+                            .child(phone(content, card_w))
                             .into_any_element(),
                         cx,
                     )

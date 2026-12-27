@@ -20,19 +20,15 @@ fn late_snapshot_cannot_overwrite_a_replacement_or_revive_a_dismissed_card() {
         ..Default::default()
     };
     assert!(!publish(&mut items, 1, snapshot.clone()));
-    assert!(items[0].bars.is_empty());
+    assert!(items[0].snapshot.bars.is_empty());
     assert!(publish(&mut items, 2, snapshot.clone()));
-    assert_eq!(items[0].bars, snapshot.bars);
-    assert_eq!(items[0].line, snapshot.line);
-    assert_eq!(items[0].delta_24h, snapshot.delta_24h);
-    assert_eq!(items[0].delta_1h, snapshot.delta_1h);
-    assert_eq!(items[0].exchange_kind, snapshot.exchange_kind);
+    assert_eq!(items[0].snapshot, snapshot);
     items.clear();
     assert!(!publish(&mut items, 2, snapshot.clone()));
     // Same key and timestamp after dismissal still identifies a new card.
     items.push_back(detect_item(Some(1), "XALPHA", 100.0, 3));
     assert!(!publish(&mut items, 2, snapshot));
-    assert!(items[0].bars.is_empty());
+    assert!(items[0].snapshot.bars.is_empty());
 }
 
 /// Pruning a crowd card removes its generation just as dismissing an ordinary card does.
@@ -61,7 +57,10 @@ fn volumes_freeze_with_the_card_and_refresh_on_a_repeat_fire() {
         ..Default::default()
     };
     assert!(publish(&mut items, 1, first));
-    assert_eq!((items[0].vol_24h, items[0].vol_1h), (320_000.0, 1_700.0));
+    assert_eq!(
+        (items[0].snapshot.vol_24h, items[0].snapshot.vol_1h),
+        (320_000.0, 1_700.0)
+    );
     // A late read of an earlier incarnation cannot move the frozen figures.
     let stale = DetectSnapshot {
         vol_24h: 9.0,
@@ -69,7 +68,10 @@ fn volumes_freeze_with_the_card_and_refresh_on_a_repeat_fire() {
         ..Default::default()
     };
     assert!(!publish(&mut items, 0, stale));
-    assert_eq!((items[0].vol_24h, items[0].vol_1h), (320_000.0, 1_700.0));
+    assert_eq!(
+        (items[0].snapshot.vol_24h, items[0].snapshot.vol_1h),
+        (320_000.0, 1_700.0)
+    );
     // The same coin firing again takes a new generation and refreshes them with the percents.
     items[0].snapshot_generation = 2;
     let again = DetectSnapshot {
@@ -79,8 +81,11 @@ fn volumes_freeze_with_the_card_and_refresh_on_a_repeat_fire() {
         ..Default::default()
     };
     assert!(publish(&mut items, 2, again));
-    assert_eq!((items[0].vol_24h, items[0].vol_1h), (1_700_000.0, 0.0));
-    assert_eq!(items[0].delta_1h, 1.0);
+    assert_eq!(
+        (items[0].snapshot.vol_24h, items[0].snapshot.vol_1h),
+        (1_700_000.0, 0.0)
+    );
+    assert_eq!(items[0].snapshot.delta_1h, 1.0);
 }
 
 /// `v 24ч` arrives with the market list, so a card whose sparkline is still empty shows it, while
@@ -95,9 +100,9 @@ fn day_volume_shows_with_an_empty_sparkline() {
         ..Default::default()
     };
     assert!(publish(&mut items, 1, snapshot));
-    assert!(items[0].bars.is_empty() && items[0].line.is_empty());
+    assert!(items[0].snapshot.bars.is_empty() && items[0].snapshot.line.is_empty());
     assert!(!items[0].has_price_history());
-    assert_eq!(items[0].vol_24h, 1_000_000_000.0);
+    assert_eq!(items[0].snapshot.vol_24h, 1_000_000_000.0);
     for field in [DetectField::Vol24h, DetectField::Vol1h] {
         assert!(
             crate::panels::detects::crowd::field_applies(field, false),

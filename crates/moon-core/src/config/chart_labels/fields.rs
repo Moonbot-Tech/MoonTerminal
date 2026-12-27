@@ -602,8 +602,8 @@ impl ChartLabelField {
     /// Every field takes every window now. The split figures used to stop at five minutes, which is
     /// as far as MoonProto's own rolling trade buckets reach — but the retained MINI-CANDLES carry
     /// a buy/sell split of their own at five-second resolution, and reading the long windows off
-    /// them is what removed that ceiling. What a window can still fail to be is COVERED: see
-    /// [`Self::splits_sides`] and the readout's own completeness flag.
+    /// them is what removed that ceiling. What a window can still fail to be is COVERED: the 5-minute
+    /// ring carries total volume but no side split. Check the readout's completeness flag.
     pub fn window_choices(self) -> &'static [super::LabelWindow] {
         let _ = self;
         &super::LabelWindow::ALL
@@ -658,19 +658,6 @@ impl ChartLabelField {
     /// module printing only `Δ15м` is not a volume block and must keep the plot's own right-click.
     pub fn in_volume_block(self) -> bool {
         self.reads_volume() || self == ChartLabelField::WindowSpanName
-    }
-
-    /// Whether this field reads one SIDE of the traded volume, and so needs the buy/sell split.
-    ///
-    /// The split is what limits where a figure can come from: the whole volume exists in the
-    /// 5-minute candle ring as well, a side does not.
-    pub fn splits_sides(self) -> bool {
-        matches!(
-            self,
-            ChartLabelField::WindowBuyVolume
-                | ChartLabelField::WindowSellVolume
-                | ChartLabelField::WindowBuyShare
-        )
     }
 
     /// Whether this field prints an AMOUNT that can be stated in either currency, and therefore

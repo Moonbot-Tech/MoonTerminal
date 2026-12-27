@@ -15,7 +15,6 @@ use super::{ChartPanel, in_use};
 
 impl ChartPanel {
     pub(super) fn retain_market_ref(&mut self, core: CoreId, market: &str, cx: &mut App) {
-        self.sync_market_ref_epoch(cx);
         if self.registered_markets.insert((core, market.to_string())) {
             self.backend.update(cx, |b, _| {
                 b.retain_chart_market(core, market);
@@ -26,7 +25,6 @@ impl ChartPanel {
     }
 
     pub(super) fn release_market_ref(&mut self, core: CoreId, market: &str, cx: &mut App) {
-        self.sync_market_ref_epoch(cx);
         if self.registered_markets.remove(&(core, market.to_string())) {
             self.backend.update(cx, |b, _| {
                 b.release_chart_market(core, market);
@@ -41,7 +39,6 @@ impl ChartPanel {
         keep: Option<(CoreId, &str)>,
         cx: &mut App,
     ) {
-        self.sync_market_ref_epoch(cx);
         let keep = keep.map(|(core, market)| (core, market.to_string()));
         let old = std::mem::take(&mut self.registered_markets);
         for (core, market) in old {
@@ -58,7 +55,6 @@ impl ChartPanel {
     }
 
     pub(super) fn release_all_market_refs(&mut self, cx: &mut App) {
-        self.sync_market_ref_epoch(cx);
         let old = std::mem::take(&mut self.registered_markets);
         for (core, market) in old {
             self.backend.update(cx, |b, _| {
@@ -100,17 +96,6 @@ impl ChartPanel {
             }
         });
         self.last_chart_text_sent = want;
-    }
-
-    fn sync_market_ref_epoch(&mut self, cx: &mut App) {
-        let epoch = self.backend.read(cx).chart_market_refs_epoch;
-        // This guard reconciles local ownership if a future runtime advances the epoch. The current
-        // runtime initializes it once and does not clear the backend registry after startup.
-        if self.market_ref_epoch != epoch {
-            self.registered_markets.clear();
-            self.registered_orderbook.clear();
-            self.market_ref_epoch = epoch;
-        }
     }
 
     /// Synchronizes backend order-book references to this panel's markets when the book is drawn,

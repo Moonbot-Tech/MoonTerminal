@@ -79,7 +79,7 @@ impl ReadyClass {
     ///     `Can` exactly when the card would not refuse ([`readiness_refusal`]); otherwise
     ///     `NoTape` when no row is covered, else `Few`.
     pub(in crate::analytics) fn of(ready: &Readiness) -> Self {
-        if readiness_refusal(ready).is_none() {
+        if ready.too_few().is_none() {
             ReadyClass::Can { fit: ready.fit }
         } else if ready.covered == 0 {
             ReadyClass::NoTape
@@ -411,7 +411,9 @@ impl ReadyProgress {
 }
 
 /// Where the pass stands.
+#[derive(Default)]
 pub(in crate::analytics) enum ReadyRun {
+    #[default]
     Idle,
     Running {
         progress: Arc<ReadyProgress>,
@@ -425,6 +427,7 @@ pub(in crate::analytics) enum ReadyRun {
 }
 
 /// The pass's state on the view.
+#[derive(Default)]
 pub(in crate::analytics) struct ReadyPass {
     /// Generation of the pass allowed to publish; a superseded reply is dropped.
     pub(in crate::analytics) seq: u64,
@@ -487,39 +490,6 @@ pub(in crate::analytics) struct ReadyPass {
     /// trade for in the scope still gets a count — the card's own empty sample, "no tape" —
     /// rather than reading as never examined. Empty for a whole-list pass.
     pub(in crate::analytics) counted_selection: HashSet<String>,
-}
-
-impl Default for ReadyPass {
-    fn default() -> Self {
-        Self {
-            seq: 0,
-            launched: None,
-            ran: None,
-            started: None,
-            queued: false,
-            run: ReadyRun::Idle,
-            counts: HashMap::new(),
-            markets: HashMap::new(),
-            archive: HashMap::new(),
-            traded: HashMap::new(),
-            partial: false,
-            signatures: HashMap::new(),
-            pending: HashMap::new(),
-            deadlines: HashMap::new(),
-            due: HashSet::new(),
-            generation: 0,
-            classes: Arc::default(),
-            chosen: None,
-            launch_task: None,
-            ticker: None,
-            deadline_task: None,
-            tape_wait: None,
-            show_pending: false,
-            recount_asked: false,
-            selective: false,
-            counted_selection: HashSet::new(),
-        }
-    }
 }
 
 impl ReadyPass {
@@ -777,37 +747,12 @@ impl ReadyPass {
     /// Args:
     ///     key: The inputs it runs with.
     ///     now: When it starts.
+    ///     only: Recount just these stale strategies and count the rest as done.
     ///
     /// Returns:
     ///     The new generation and its progress handle. The counts of the last pass stay on
     ///     screen until this one replaces them, unless the scope or the model moved: those
     ///     counts describe nothing any more.
-    pub(in crate::analytics) fn begin(
-        &mut self,
-        key: ReadyKey,
-        now: Instant,
-    ) -> (u64, Arc<ReadyProgress>) {
-        self.start(key, now, None)
-    }
-
-    /// Start a pass that recounts only `only`, keeping every other strategy's count.
-    ///
-    /// Args:
-    ///     key: The inputs it runs with.
-    ///     now: When it starts.
-    ///     only: The strategies whose counts went stale ([`Self::stale_strategies`]).
-    ///
-    /// Returns:
-    ///     As [`Self::begin`]; the progress counts the kept strategies as done.
-    pub(in crate::analytics) fn begin_partial(
-        &mut self,
-        key: ReadyKey,
-        now: Instant,
-        only: &HashSet<String>,
-    ) -> (u64, Arc<ReadyProgress>) {
-        self.start(key, now, Some(only))
-    }
-
     fn start(
         &mut self,
         key: ReadyKey,
@@ -1849,10 +1794,7 @@ impl AnalyticsView {
             HashSet::new()
         };
         let mut resolver = self.address_resolver(cx);
-        let (seq, progress) = match &only {
-            Some(only) => self.ready.begin_partial(key, Instant::now(), only),
-            None => self.ready.begin(key, Instant::now()),
-        };
+        let (seq, progress) = self.ready.start(key, Instant::now(), only.as_ref());
         self.spawn_latest_db(
             &[ReadLane::TicksReady],
             false,

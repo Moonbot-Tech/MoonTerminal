@@ -152,37 +152,35 @@ pub(crate) fn cancel_buys(
     if moon_core::feed::station::profile() == Some(moon_core::feed::station::Profile::Reports) {
         return Err(Refusal::LightStation);
     }
-    let buys = pending_buy_markets(host, core);
-    let markets: std::collections::BTreeSet<String> = buys.iter().cloned().collect();
+    let mut count = 0;
+    let mut markets = std::collections::BTreeSet::new();
+    for market in pending_buy_markets(host, core) {
+        count += 1;
+        markets.insert(market);
+    }
     for market in markets {
         host.session()
-            .cancel_market_buys(core, market)
+            .cancel_market_buys(core, market.to_owned())
             .map_err(|_| Refusal::Unavailable)?;
     }
-    Ok(buys.len())
+    Ok(count)
 }
 
 /// How many buys `core` still waits to fill.
 pub(crate) fn pending_buys(host: &dyn TgHost, core: CoreId) -> usize {
-    pending_buy_markets(host, core).len()
+    pending_buy_markets(host, core).count()
 }
 
 /// The market of each buy `core` has not filled yet: not on the exchange (`None`) or a limit buy
 /// waiting (`BuySet`) — the orders the feed's Cancel Buy takes.
-fn pending_buy_markets(host: &dyn TgHost, core: CoreId) -> Vec<String> {
+fn pending_buy_markets(host: &dyn TgHost, core: CoreId) -> impl Iterator<Item = &str> {
     host.session()
         .store()
         .core(core)
-        .map(|data| {
-            data.orders
-                .iter()
-                .filter(|order| {
-                    !order.job_is_done && matches!(order.status.as_str(), "None" | "BuySet")
-                })
-                .map(|order| order.market.clone())
-                .collect()
-        })
-        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|data| data.orders.iter())
+        .filter(|order| !order.job_is_done && matches!(order.status.as_str(), "None" | "BuySet"))
+        .map(|order| order.market.as_str())
 }
 
 /// The leg of open order `uid` a page showed in `phase`, to be cancelled or moved.
@@ -493,29 +491,27 @@ pub(crate) fn core_blacklist_state(host: &dyn TgHost, core: CoreId) -> Option<(b
     Some((settings.use_blacklist, coins))
 }
 
-/// `core`'s open positions — entries filled and not yet closed — newest first.
-pub(crate) fn open_orders(host: &dyn TgHost, core: CoreId) -> Vec<OrderRow> {
-    let mut orders: Vec<OrderRow> = host
-        .session()
+fn open_positions(host: &dyn TgHost, core: CoreId) -> impl Iterator<Item = &OrderRow> {
+    host.session()
         .store()
         .core(core)
-        .map(|data| {
-            data.orders
-                .iter()
-                .filter(|order| order.filled && !order.job_is_done)
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
+        .into_iter()
+        .flat_map(|data| data.orders.iter())
+        .filter(|order| order.filled && !order.job_is_done)
+}
+
+/// `core`'s open positions — entries filled and not yet closed — newest first.
+pub(crate) fn open_orders(host: &dyn TgHost, core: CoreId) -> Vec<OrderRow> {
+    let mut orders: Vec<_> = open_positions(host, core).cloned().collect();
     orders.sort_by_key(|order| std::cmp::Reverse(order.uid));
     orders
 }
 
 /// One of `core`'s open positions by its uid.
 pub(crate) fn open_order(host: &dyn TgHost, core: CoreId, uid: u64) -> Option<OrderRow> {
-    open_orders(host, core)
-        .into_iter()
+    open_positions(host, core)
         .find(|order| order.uid == uid)
+        .cloned()
 }
 
 /// An open position of a connected core the owner sees, for a command on it.

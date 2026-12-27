@@ -295,7 +295,7 @@ fn sorted_pairs(
             problem,
         })
         .collect();
-    let truncated = order_and_cap(&mut refs, key, ascending, names, &jiff::tz::TimeZone::UTC);
+    let truncated = order_and_cap(&mut refs, key, ascending, names);
     (
         refs.iter()
             .map(|row| (row.core, row.problem.kind))

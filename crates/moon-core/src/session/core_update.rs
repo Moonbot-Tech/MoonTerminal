@@ -515,14 +515,11 @@ impl SessionManager {
         Some(endpoint.address)
     }
 
-    /// Whether `core` has a live (non-`Done`) update attempt tracked. The single definition of
-    /// "this core has a live update attempt", shared by every caller that must not double-track
-    /// a core.
     fn is_in_flight(&self, core: CoreId) -> bool {
-        matches!(
-            self.core_updates.phases.get(&core),
-            Some(phase) if !matches!(phase, CoreUpdatePhase::Done(_))
-        )
+        self.core_updates
+            .phases
+            .get(&core)
+            .is_some_and(CoreUpdatePhase::is_live)
     }
 
     /// Whether `phase` carries an attempt genuinely in flight, and if so, the baseline build it
@@ -1367,17 +1364,12 @@ impl SessionManager {
 
     /// Recompute `held` on every `Queued` entry in one lane, and report whether any changed.
     fn refresh_held_for_lane(&mut self, addr: IpAddr) -> bool {
-        let Some(stalled) = self.core_updates.lanes.get(&addr).map(|lane| lane.stalled) else {
+        let Some(lane) = self.core_updates.lanes.get(&addr) else {
             return false;
         };
-        let cores: Vec<CoreId> = self
-            .core_updates
-            .lanes
-            .get(&addr)
-            .map(|lane| lane.order.iter().copied().collect())
-            .unwrap_or_default();
+        let stalled = lane.stalled;
         let mut changed = false;
-        for core in cores {
+        for &core in &lane.order {
             if let Some(CoreUpdatePhase::Queued { held, .. }) =
                 self.core_updates.phases.get_mut(&core)
             {

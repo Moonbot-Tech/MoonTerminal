@@ -144,32 +144,10 @@ pub fn apply_group_exit_edit(exit: &mut GroupExitSettings, edit: ClientSettingsE
             } else {
                 TakeProfitMode::Normal
             };
-            let Some(pct) = mode.canonical_take_profit_pct(pct) else {
-                return false;
-            };
-            exit.take_profit_mode = mode;
-            exit.take_profit_pct = pct;
-            for fixed_pct in &mut exit.fixed_sell_pcts {
-                *fixed_pct = exit
-                    .take_profit_mode
-                    .canonical_fixed_sell_pct(*fixed_pct)
-                    .unwrap_or_default();
-            }
-            exit.fixed_sell_slot = None;
+            return set_take_profit(exit, mode, pct);
         }
         ClientSettingsEdit::ScalpTakeProfit(pct) => {
-            let Some(pct) = TakeProfitMode::Scalp.canonical_take_profit_pct(pct) else {
-                return false;
-            };
-            exit.take_profit_mode = TakeProfitMode::Scalp;
-            exit.take_profit_pct = pct;
-            for fixed_pct in &mut exit.fixed_sell_pcts {
-                *fixed_pct = exit
-                    .take_profit_mode
-                    .canonical_fixed_sell_pct(*fixed_pct)
-                    .unwrap_or_default();
-            }
-            exit.fixed_sell_slot = None;
+            return set_take_profit(exit, TakeProfitMode::Scalp, pct);
         }
         ClientSettingsEdit::StopLossPct(pct) => {
             let Some(pct) = GroupExitSettings::canonical_stop_loss_pct(pct) else {
@@ -191,6 +169,22 @@ pub fn apply_group_exit_edit(exit: &mut GroupExitSettings, edit: ClientSettingsE
         ClientSettingsEdit::PanicIfPriceDrop(on) => exit.stop_loss_enabled = on,
         _ => return false,
     }
+    true
+}
+
+/// Selecting the main target also requantizes the fixed presets in its new mode.
+fn set_take_profit(exit: &mut GroupExitSettings, mode: TakeProfitMode, pct: f64) -> bool {
+    let Some(pct) = mode.canonical_take_profit_pct(pct) else {
+        return false;
+    };
+    exit.take_profit_mode = mode;
+    exit.take_profit_pct = pct;
+    for fixed_pct in &mut exit.fixed_sell_pcts {
+        *fixed_pct = mode
+            .canonical_fixed_sell_pct(*fixed_pct)
+            .unwrap_or_default();
+    }
+    exit.fixed_sell_slot = None;
     true
 }
 

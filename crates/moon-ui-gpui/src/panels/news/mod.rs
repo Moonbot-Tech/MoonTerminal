@@ -308,9 +308,8 @@ impl NewsView {
 
     /// The badge state this panel renders from: the read watermark plus the two display switches.
     ///
-    /// Deliberately NOT folded into [`Self::news_sig`]: the settings revision behind it is global,
-    /// so a read-mark in one window group would re-run every other group's cross-core merge. This
-    /// is compared field by field instead, and a change costs a recount of the list already built.
+    /// Compare these separately from [`Self::news_sig`] so marking a tab read only
+    /// recounts its existing list, without repeating the cross-core merge.
     fn badge_state(&self, b: &Backend) -> (i64, bool, bool) {
         (
             b.tab_badges.watermark(PANEL_NAME, &self.group),
@@ -1127,17 +1126,12 @@ impl Render for NewsView {
         let now = crate::chartdx::now_unix_ms() as i64;
         let translate = self.translate;
         let settings = self.backend.read(cx).news_tag_settings.clone();
-        let expanded = self.expanded.clone();
-        // Small by construction (at most FLASH_BATCH_MAX live entries), so this snapshot keeps the
-        // card loop free of borrowing self while `cx` is used mutably.
-        let flash = self.flash.snapshot();
         let q = self.query.read(cx).value().trim().to_lowercase();
         // Apply the coin / tag / search filters (small N, cheap to materialize).
-        let visible: Vec<NewsItem> = self
+        let visible: Vec<&NewsItem> = self
             .cached
             .iter()
             .filter(|it| self.passes(it, &q, &settings))
-            .cloned()
             .collect();
 
         let controls = h_flex()
@@ -1196,16 +1190,14 @@ impl Render for NewsView {
                 .w_full()
                 .min_h(px(0.0))
                 .overflow_y_scroll()
-                .children(visible.iter().map(|it| {
-                    let exp = expanded.contains(&it.id);
-                    let arrived = flash.get(&it.id).copied();
+                .children(visible.into_iter().map(|it| {
                     render::news_card(
                         it,
                         translate,
                         &settings,
                         now,
-                        exp,
-                        arrived,
+                        self.expanded.contains(&it.id),
+                        self.flash.get(&it.id),
                         &self.display_zone,
                         p,
                         cx,

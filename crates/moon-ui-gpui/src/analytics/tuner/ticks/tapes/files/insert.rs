@@ -398,7 +398,6 @@ impl Insert {
                     let label = t!("backtest_files.take", fits = words::better_label(&better));
                     MoonButton::new(("an-tapes-better", at * 100 + nth))
                         .variant(MoonButtonVariant::Soft)
-                        .size(MoonButtonSize::density(cx))
                         .mono(false)
                         .label(label.to_string())
                         .on_click(cx.listener(move |this, _, _, cx| {

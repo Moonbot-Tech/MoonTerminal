@@ -51,7 +51,7 @@ fn made(percent: f64, open: bool, remarks: Vec<Remark>) -> Option<Answer> {
         },
         reason: None,
         spent: 1.0,
-        money: 0.0,
+        money: percent * 2.0,
         percent,
     };
     Some(Arc::new(Ok(TapeAnswer {
@@ -79,6 +79,33 @@ fn a_stopped_count_compares_the_columns_over_the_same_tapes() {
     assert_eq!((seen.now.open, seen.now.open_profit), (1, 2.0));
     let v1 = seen.v1.expect("the second column");
     assert_eq!((v1.stats.n, v1.worst), (2, Some(-3.0)));
+}
+
+#[test]
+fn one_ready_strategy_contributes_before_the_tape_is_done() {
+    use moon_backtest::tuner::Refused;
+    let mut runs = [placed(0), placed(0)];
+    runs[1].play = 1;
+    runs[1].task.percent = false;
+    let first = Refused::Missing(Missing::PriceStep);
+    let mut answers = [
+        [made(4.0, false, vec![]), Some(Arc::new(Err(first.clone())))],
+        [made(9.0, false, vec![]), None],
+    ];
+    let partial = figures(&runs, &answers, 2);
+    assert_eq!((partial.seen.done, partial.now.stats.n), (0, 1));
+    assert_eq!(partial.v1.unwrap().why.as_ref(), Some(&first));
+
+    let single = figures(&runs, &answers, 1);
+    assert!(single.v1.is_none());
+    assert_eq!((single.seen.done, single.now.stats.n), (1, 2));
+    assert_eq!(single.now.stats.profit, 22.0, "the second run counts money");
+
+    answers[1][1] = Some(Arc::new(Err(Refused::Missing(Missing::Candles))));
+    let complete = figures(&runs, &answers, 2);
+    assert_eq!((complete.seen.done, complete.seen.refused), (1, 1));
+    assert_eq!((complete.now.stats.n, complete.now.stats.profit), (2, 22.0));
+    assert_eq!(complete.v1.unwrap().why, Some(first));
 }
 
 /// Two strategies on one tape are one tape, and it is done when both have answered.

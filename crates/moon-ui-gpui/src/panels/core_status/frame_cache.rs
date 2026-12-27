@@ -194,16 +194,6 @@ pub(super) struct ProblemsModel {
     pub(super) zone: jiff::tz::TimeZone,
 }
 
-/// One visible core a footer bulk update could enqueue.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct UpdateCandidate {
-    pub(super) core: CoreId,
-    /// Server lane the update would run on.
-    pub(super) lane: IpAddr,
-    /// Whether the core offers a newer release of its own (`SessionManager::cores_behind`).
-    pub(super) behind: bool,
-}
-
 /// Snapshot inputs of the optional Updates header.
 pub(super) struct LatestModel {
     /// Highest release any core in the fleet offers of its own (`core_release_offer`).
@@ -233,24 +223,17 @@ pub(super) struct UpdatesModel {
     pub(super) zone: jiff::tz::TimeZone,
 }
 
-/// Plan counts for the footer: how many cores either bulk button would enqueue.
-///
-/// Mirrors `fleet_update_plan` over [`UpdateCandidate`]s with nothing selected: the whole visible
-/// list counts.
-///
-/// Args:
-///     candidates: Offerable visible cores from the snapshot.
-///
-/// Returns:
-///     `(all, behind)`: how many cores "update all" and "update behind" would enqueue.
-pub(super) fn plan_counts(candidates: &[UpdateCandidate]) -> (usize, usize) {
+/// The footer counts only the visible cores accepted by the same gate as the fleet plan.
+fn plan_counts(cores: &[TestCore<'_>], behind: &HashSet<CoreId>) -> (usize, usize) {
     let mut all = 0;
-    let mut behind = 0;
-    for candidate in candidates {
-        all += 1;
-        behind += usize::from(candidate.behind);
+    let mut lagging = 0;
+    for core in cores {
+        if core.availability == TestAvailability::Available {
+            all += 1;
+            lagging += usize::from(behind.contains(&core.id));
+        }
     }
-    (all, behind)
+    (all, lagging)
 }
 
 /// Whether each history record is the newest one of its core; history is newest-first.
@@ -427,13 +410,13 @@ impl CoreStatusView {
 
     /// Server cards the grid draws for the current search, already in card order.
     pub(super) fn frame_server_cards(&self) -> Rc<Vec<ServerStatusGroup>> {
-        let groups = self.cached_groups.clone();
-        let query = self.search_query.clone();
-        let ip_masked = self.ip_masked;
-        let key = (self.rows_generation, query.clone(), ip_masked);
+        let key = (
+            self.rows_generation,
+            self.search_query.clone(),
+            self.ip_masked,
+        );
         self.frame.borrow_mut().servers.get_or_build(key, || {
-            let shown = servers_view::shown_server_groups(&groups, &query, ip_masked);
-            servers_view::card_order(&shown)
+            servers_view::card_order(&self.cached_groups, &self.search_query, self.ip_masked)
                 .into_iter()
                 .cloned()
                 .collect()
@@ -568,28 +551,14 @@ impl CoreStatusView {
         // The VPS Ubuntu faults, built here in the reader's language and borrowed beside the
         // cores' own findings. Independent of a core's problem-list support: a host can fail an
         // update on a core too old to report anything else.
-        let scope_vec: Vec<CoreId> = scope_ids.to_vec();
-        let linux_rows = super::linux::problem_rows(&scope_vec, |id| b.session.store().core(id));
+        let linux_rows = super::linux::problem_rows(scope_ids, |id| b.session.store().core(id));
         let mut refs: Vec<problems::ProblemRef<'_>> = Vec::new();
         let mut silent: Vec<String> = Vec::new();
-        // `matched` counts the cores in scope whatever their connection, `targets` only the
-        // reachable ones: the command channel outlives a disconnect, so a command queued for a
-        // core that is down waits there and fires on reconnect — for the reset, against findings
-        // gathered during the outage that nobody ever saw. The difference is what lets a shut gate
-        // say "the core you picked is down" rather than "pick one".
-        let mut matched = 0usize;
-        let mut matched_only = None;
         let mut targets = 0usize;
         // The same dash the table uses for an unnamed core, so one core cannot appear under two
         // different spellings on the one surface.
         let name_of = |core: CoreId| problems::core_label(&core_names, core);
         for core in scope_ids.iter().copied() {
-            // Counted for EVERY core in scope, before anything can skip the rest of the body. A
-            // core with no store entry is still a core this panel covers, and counting only the
-            // ones that have connected would let a twenty-six-core scope report "exactly one core"
-            // and open the test on a core nobody chose.
-            matched += 1;
-            matched_only = (matched == 1).then_some(core);
             let Some(data) = b.session.store().core(core) else {
                 // No retained state at all is the same "not known" case as an answer without
                 // support: named, never read as clean.
@@ -605,7 +574,12 @@ impl CoreStatusView {
                 silent.push(name_of(core));
                 continue;
             }
-            problems::extend_supported(&mut refs, core, &data.problems);
+            refs.extend(
+                data.problems
+                    .items
+                    .iter()
+                    .map(|problem| problems::ProblemRef { core, problem }),
+            );
         }
         refs.extend(
             linux_rows
@@ -618,8 +592,7 @@ impl CoreStatusView {
         // Sort first, then cut. The notice states a cut list rather than shortening it in
         // silence, for the same reason a silent core is named. Only the rows that survive the cut
         // are cloned.
-        let truncated =
-            problems::order_and_cap(&mut refs, &sort_key, sort_ascending, &core_names, &zone);
+        let truncated = problems::order_and_cap(&mut refs, &sort_key, sort_ascending, &core_names);
         let rows: Vec<problems::ProblemRow> = refs
             .into_iter()
             .map(|row| problems::ProblemRow {
@@ -639,26 +612,25 @@ impl CoreStatusView {
         let picked = self
             .problems_picked
             .filter(|core| rows.iter().any(|row| row.core == *core));
-        let (matched, matched_only, targets) = match picked {
-            None => (matched, matched_only, targets),
-            Some(core) => {
-                let online = b
-                    .session
+        // Count every configured core in the action scope, including disconnected ones.
+        let matched = picked.as_ref().map_or(scope_ids, std::slice::from_ref);
+        if let Some(core) = picked {
+            targets = usize::from(
+                b.session
                     .store()
                     .core(core)
-                    .is_some_and(|d| moon_core::session::CoreRunState::from_core(d).online);
-                (1, Some(core), usize::from(online))
-            }
-        };
+                    .is_some_and(|d| moon_core::session::CoreRunState::from_core(d).online),
+            );
+        }
         let scope = problems::ProblemsScope {
             cores: scope_ids.len(),
             silent,
             truncated,
             // The test needs ONE core and says which reason it lacks: nothing narrowed to one, or
             // the one it has is down.
-            actions: match (matched, matched_only, targets) {
-                (1, Some(core), 1) => problems::ActionGate::Ready(core),
-                (1, Some(_), _) => problems::ActionGate::NotConnected,
+            actions: match (matched, targets) {
+                ([core], 1) => problems::ActionGate::Ready(*core),
+                ([_], _) => problems::ActionGate::NotConnected,
                 _ => problems::ActionGate::NoSingleChoice,
             },
             // A live pick answers for ITSELF, so a scope that still holds connected cores must not
@@ -695,23 +667,7 @@ impl CoreStatusView {
     fn build_updates(&self, b: &Backend) -> UpdatesModel {
         let rows = &self.cached_rows;
         let groups = &self.cached_groups;
-        // Updates draws every scoped row, so its on-screen order is the snapshot's own
-        // (`interactions::updates_scope_ids`).
-        let visible: Vec<CoreId> = rows.iter().map(|row| row.id).collect();
         let behind: HashSet<CoreId> = b.session.cores_behind().into_iter().collect();
-        let candidates: Vec<UpdateCandidate> = visible
-            .iter()
-            .filter_map(|&core| {
-                interactions::update_lane(b, core).map(|lane| UpdateCandidate {
-                    core,
-                    lane,
-                    behind: behind.contains(&core),
-                })
-            })
-            .collect();
-        let counts = plan_counts(&candidates);
-        let offerable: HashSet<CoreId> =
-            candidates.iter().map(|candidate| candidate.core).collect();
         let store = b.session.store();
         let release = latest_facts::release_line(
             store
@@ -722,14 +678,9 @@ impl CoreStatusView {
             .iter()
             .map(|row| {
                 let data = store.core(row.id);
-                let availability = if offerable.contains(&row.id) {
+                let availability = if interactions::update_lane(b, row.id).is_some() {
                     TestAvailability::Available
-                } else if matches!(
-                    row.update,
-                    Some(CoreUpdatePhase::Queued { .. })
-                        | Some(CoreUpdatePhase::Sent { .. })
-                        | Some(CoreUpdatePhase::Waiting { .. })
-                ) {
+                } else if row.update.as_ref().is_some_and(CoreUpdatePhase::is_live) {
                     TestAvailability::Updating
                 } else {
                     TestAvailability::Offline
@@ -743,6 +694,7 @@ impl CoreStatusView {
                 }
             })
             .collect();
+        let counts = plan_counts(&test_cores, &behind);
         let latest = LatestModel {
             release,
             builds: latest_facts::fold_test_builds(&test_cores),
@@ -759,14 +711,7 @@ impl CoreStatusView {
         // record, and a core the queue has never touched has nothing to show.
         let live_rows: Vec<CoreStatusRow> = rows
             .iter()
-            .filter(|row| {
-                matches!(
-                    row.update,
-                    Some(CoreUpdatePhase::Queued { .. })
-                        | Some(CoreUpdatePhase::Sent { .. })
-                        | Some(CoreUpdatePhase::Waiting { .. })
-                )
-            })
+            .filter(|row| row.update.as_ref().is_some_and(CoreUpdatePhase::is_live))
             .cloned()
             .collect();
         // Admit a record when EITHER its core is still configured and in `core_ids` -- so a

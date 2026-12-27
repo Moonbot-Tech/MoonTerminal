@@ -99,7 +99,7 @@ impl gpui::Render for BenchStatusGrid {
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         use gpui::{ParentElement, Styled};
-        let ordered = super::servers_view::card_order(&self.0);
+        let ordered = super::servers_view::card_order(&self.0, "", false);
         assert_eq!(
             ordered.iter().map(|group| group.cores.len()).sum::<usize>(),
             200

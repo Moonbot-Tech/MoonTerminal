@@ -45,7 +45,7 @@ static FIRST_RUN_WINDOW_PLACED: std::sync::atomic::AtomicBool =
 pub(crate) fn groups(cfg: &AppConfig) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for s in &cfg.servers {
-        if s.active && cfg.group(&s.group).active && !out.contains(&s.group) {
+        if s.active && cfg.group_active(&s.group) && !out.contains(&s.group) {
             out.push(s.group.clone());
         }
     }

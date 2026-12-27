@@ -528,12 +528,9 @@ fn op_dialog_body(
             let destinations = {
                 let backend = backend.read(cx);
                 let store = backend.session.store();
-                let rows = store
-                    .core(core)
-                    .map(|cd| cd.strategies.clone())
-                    .unwrap_or_default();
-                let reported = store
-                    .core(core)
+                let data = store.core(core);
+                let rows = data.map(|cd| cd.strategies.as_slice()).unwrap_or_default();
+                let reported = data
                     .map(|cd| {
                         cd.folders
                             .paths
@@ -545,10 +542,10 @@ fn op_dialog_body(
                 let local = view.read(cx).ui_folder_paths(core);
                 // A folder cannot move into itself or its own subtree; strategies exclude nothing.
                 let exclude = match &sources {
-                    ops::MoveSources::Folders(folders) => folders.clone(),
-                    ops::MoveSources::Strategies(_) => Vec::new(),
+                    ops::MoveSources::Folders(folders) => folders.as_slice(),
+                    ops::MoveSources::Strategies(_) => &[],
                 };
-                ops::move_destinations(&rows, &reported, &local, &exclude)
+                ops::move_destinations(rows, &reported, &local, exclude)
             };
             let what = match &sources {
                 ops::MoveSources::Strategies(ids) => {

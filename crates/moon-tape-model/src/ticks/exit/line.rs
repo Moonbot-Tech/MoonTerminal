@@ -421,9 +421,6 @@ pub(in crate::ticks) fn walk_with_series(
     if let Some(clock) = clock {
         walked.custom_ema_short = clock.short_history;
         walked.custom_ema_path = clock.history_path;
-        if walked.exit.kind == ExitKind::CustomEma {
-            walked.custom_ema_fired_ms = clock.fired_ms;
-        }
     }
     walked
 }
@@ -472,7 +469,15 @@ fn walk_with_clock(
     });
     let mut last_t = fill.t_ms;
     let post_fill = ticks.partition_point(|tick| tick.time_ms as i64 <= fill.t_ms);
-    for (index, tick) in ticks.iter().enumerate() {
+    // On the prefix only prevailing and last_print can change. One valid print
+    // at or before both cutoffs overwrites both, including ties at the fill.
+    let first = ticks[..post_fill]
+        .iter()
+        .rposition(|tick| {
+            tick.time_ms as i64 <= line.live_at && tick.price.is_finite() && tick.price > 0.0
+        })
+        .unwrap_or(0);
+    for (index, tick) in ticks.iter().enumerate().skip(first) {
         let t_ms = tick.time_ms as i64;
         let price = f64::from(tick.price);
         if !price.is_finite() || price <= 0.0 {

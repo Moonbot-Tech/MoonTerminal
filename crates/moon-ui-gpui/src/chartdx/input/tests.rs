@@ -107,8 +107,7 @@ fn the_break_speed_scales_with_the_display() {
 /// Passing the plain floor from either wheel branch or the hotkey loses the 0.6-second view.
 #[test]
 fn super_zoom_wheel_and_hotkey_share_the_plot_floor() {
-    use crate::chartdx::pane::ContainerKind;
-    let mut container = Container::new(ContainerKind::Main);
+    let mut container = Container::default();
     container.open_manual(42, "TESTUSDT", now_unix_ms());
     let mut input = ChartInput {
         hovered_pane: Some(0),
@@ -164,9 +163,8 @@ fn super_zoom_wheel_and_hotkey_share_the_plot_floor() {
 /// must not, because it never changes how much history is on screen.
 #[test]
 fn time_zoom_records_the_window_and_a_pan_does_not() {
-    use crate::chartdx::pane::ContainerKind;
     use moon_chart::view::{record_zoom_window, remembered_zoom_window};
-    let mut container = Container::new(ContainerKind::Main);
+    let mut container = Container::default();
     container.open_manual(42, "TESTUSDT", now_unix_ms());
     let mut input = ChartInput {
         hovered_pane: Some(0),
@@ -224,8 +222,7 @@ fn time_zoom_records_the_window_and_a_pan_does_not() {
 /// Returns:
 ///     The input routed at pane 0, its container, and the plot width the wheel zooms against.
 fn wheel_chart() -> (ChartInput, Container, f32) {
-    use crate::chartdx::pane::ContainerKind;
-    let mut container = Container::new(ContainerKind::Main);
+    let mut container = Container::default();
     container.open_manual(42, "TESTUSDT", now_unix_ms());
     let input = ChartInput {
         hovered_pane: Some(0),
@@ -350,8 +347,6 @@ fn a_pan_notch_moves_its_share_of_the_step_and_keeps_the_scale() {
 /// pins Live when the user zoomed into an old move.
 #[test]
 fn plain_wheel_keeps_live_and_ctrl_wheel_lets_go() {
-    use crate::chartdx::pane::ContainerKind;
-
     let rect = Rect {
         x: 0.0,
         y: 0.0,
@@ -363,7 +358,7 @@ fn plain_wheel_keeps_live_and_ctrl_wheel_lets_go() {
         pane_rects: vec![(0, rect)],
         ..Default::default()
     };
-    let mut container = Container::new(ContainerKind::Main);
+    let mut container = Container::default();
     container.open_manual(42, "TESTUSDT", now_unix_ms());
     let plot = input.areas_of(&rect, 1.0, moon_chart::PRICE_AXIS_W).plot;
     input.last_ptr = (plot.x + plot.w * 0.5, plot.y + plot.h * 0.5);
@@ -409,7 +404,7 @@ fn plain_wheel_keeps_live_and_ctrl_wheel_lets_go() {
         last_ptr: input.last_ptr,
         ..Default::default()
     };
-    let mut ctrl = Container::new(ContainerKind::Main);
+    let mut ctrl = Container::default();
     ctrl.open_manual(42, "TESTUSDT", now_unix_ms());
     {
         let view = ctrl.view_mut(0).unwrap();
@@ -510,7 +505,6 @@ fn measured_price_axis_geometry() {
 
 /// A live Main chart with the pointer a quarter of the way into the plot, at a 60-second window.
 fn pinch_fixture() -> (ChartInput, Container, f32, f32) {
-    use crate::chartdx::pane::ContainerKind;
     let rect = Rect {
         x: 0.0,
         y: 0.0,
@@ -522,7 +516,7 @@ fn pinch_fixture() -> (ChartInput, Container, f32, f32) {
         pane_rects: vec![(0, rect)],
         ..Default::default()
     };
-    let mut container = Container::new(ContainerKind::Main);
+    let mut container = Container::default();
     container.open_manual(42, "TESTUSDT", now_unix_ms());
     let plot = input.areas_of(&rect, 1.0, moon_chart::PRICE_AXIS_W).plot;
     input.last_ptr = (plot.x + plot.w * 0.25, plot.y + plot.h * 0.5);

@@ -256,7 +256,7 @@ impl Profile {
         let plan = self
             .state
             .switch_plan(GROUP, mode, id, captured, |id| factory(mode, id));
-        self.apply(&plan.apply);
+        self.apply(&plan);
     }
 
     /// Write each valid section to its own store, then lay the window out again.

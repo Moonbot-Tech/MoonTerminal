@@ -243,7 +243,7 @@ fn flat_lines_partitions_each_input_row_once_by_venue_identity() {
     let sections = lines
         .iter()
         .filter_map(|line| match line {
-            FlatLine::Section(section) => Some((section.section, section.members)),
+            FlatLine::Section(section) => Some((section.section, section.aggregate.cores)),
             FlatLine::Core(_) => None,
         })
         .collect::<Vec<_>>();

@@ -246,6 +246,10 @@ pub(super) fn remembered_geometry(
     next
 }
 
+fn display_axis(backend: &Backend) -> Arc<moon_core::db::ReportAxis> {
+    backend.report_axis_arc(&crate::chartdx::axes::display_zone())
+}
+
 /// Lift a record's core-local entry/exit stamps onto the true-UTC axis, in milliseconds.
 ///
 /// A free function, and a pure one, so the rule can be exercised without a window. This window is
@@ -746,10 +750,7 @@ impl TradeWindowView {
 
     /// Format the entry and exit again for the display zone in force, as the chart's axis does.
     fn follow_display_time(&mut self, cx: &mut Context<Self>) {
-        let axis = self
-            .backend
-            .read(cx)
-            .report_axis(&crate::chartdx::axes::display_zone());
+        let axis = display_axis(self.backend.read(cx));
         self.stamps = open_record::trade_stamps(&self.record, &axis);
         cx.notify();
     }
@@ -761,13 +762,8 @@ impl TradeWindowView {
     /// Returns:
     ///     The interval and the padding to show it with, or `None` when the stamps describe none.
     fn wanted_frame(&self, cx: &App) -> Option<((i64, i64), f32)> {
-        let (buy_utc_ms, close_utc_ms) = utc_stamps_ms(
-            &self.record,
-            &self
-                .backend
-                .read(cx)
-                .report_axis(&crate::chartdx::axes::display_zone()),
-        );
+        let (buy_utc_ms, close_utc_ms) =
+            utc_stamps_ms(&self.record, &display_axis(self.backend.read(cx)));
         let fitted = if self.fit_trade && self.fit_engaged {
             self.fit_frame
         } else {
@@ -972,18 +968,13 @@ impl TradeWindowView {
         // Resolved exactly ONCE here and carried through `apply` into `publish`, rather than
         // re-resolved in `publish`: `fetch` starts an async REST request whose result reaches
         // `publish` later, and if a core's offset were adopted or changed WHILE that request is in
-        // flight, a second independent `Backend::report_axis()` read there could disagree with this
+        // flight, a second independent axis read there could disagree with this
         // one — the downloaded candles would be fetched for one window while the viewport/arrows
         // frame a different one. Re-resolving here on every `fetch` (including a manual Retry) is
         // still intentional: a Retry after the offset was finally measured should use the fresh
         // number, and `fetch` is exactly the point where a NEW request is about to be made.
-        let (buy_utc_ms, close_utc_ms) = utc_stamps_ms(
-            &self.record,
-            &self
-                .backend
-                .read(cx)
-                .report_axis(&crate::chartdx::axes::display_zone()),
-        );
+        let (buy_utc_ms, close_utc_ms) =
+            utc_stamps_ms(&self.record, &display_axis(self.backend.read(cx)));
         let Some(window) = replay_window_ms(
             buy_utc_ms,
             close_utc_ms,

@@ -266,14 +266,13 @@ impl BotMenu {
 
 /// See [`BotMenu::normalized`].
 fn normalize_keyboard(rows: Vec<Vec<MenuEntry>>) -> Vec<Vec<MenuEntry>> {
-    let allowed = &MenuItem::ALL;
     let mut seen = Vec::new();
     let mut out: Vec<Vec<MenuEntry>> = Vec::new();
     for row in rows {
         let kept: Vec<MenuEntry> = row
             .into_iter()
             .filter(|entry| {
-                let fresh = allowed.contains(&entry.item) && !seen.contains(&entry.item);
+                let fresh = !seen.contains(&entry.item);
                 if fresh {
                     seen.push(entry.item);
                 }
@@ -282,16 +281,16 @@ fn normalize_keyboard(rows: Vec<Vec<MenuEntry>>) -> Vec<Vec<MenuEntry>> {
             .collect();
         out.extend(kept.chunks(MAX_ROW).map(<[MenuEntry]>::to_vec));
     }
-    let missing: Vec<MenuEntry> = allowed
+    if seen.len() == MenuItem::ALL.len() {
+        return out;
+    }
+    let defaults = BotMenu::default();
+    let missing: Vec<MenuEntry> = MenuItem::ALL
         .iter()
         .filter(|item| !seen.contains(item))
         .map(|&item| MenuEntry {
             item,
-            show: BotMenu::default()
-                .keyboard
-                .iter()
-                .flatten()
-                .any(|entry| entry.item == item && entry.show),
+            show: defaults.shows(item),
         })
         .collect();
     out.extend(missing.chunks(MAX_ROW).map(<[MenuEntry]>::to_vec));

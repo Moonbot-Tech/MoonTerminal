@@ -177,7 +177,7 @@ pub(super) fn row_keys(
             }
             let db_id = id_index
                 .and_then(|column| row.get(column))
-                .and_then(integer_value)?;
+                .and_then(columns::as_i64)?;
             Some(ReportRowKey::Legacy { core_uid, db_id })
         })
         .collect()
@@ -288,21 +288,6 @@ pub(super) fn selected_tsv(
         );
     }
     lines.join("\r\n")
-}
-
-/// Convert one SQLite number to a stable signed identifier.
-///
-/// Args:
-///     value: SQLite value from a legacy `id` column.
-///
-/// Returns:
-///     The integer identity, accepting SQLite real storage for historical databases.
-fn integer_value(value: &Value) -> Option<i64> {
-    match value {
-        Value::Integer(value) => Some(*value),
-        Value::Real(value) => Some(*value as i64),
-        _ => None,
-    }
 }
 
 /// Flatten delimiter characters that would split one clipboard cell into extra rows or columns.

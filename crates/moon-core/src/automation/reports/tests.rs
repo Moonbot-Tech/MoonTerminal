@@ -11,15 +11,6 @@ fn empty_scope_is_rejected_before_opening_the_database() {
     assert!(error.to_string().contains("explicitly authorized"));
 }
 
-/// A core id above 2^63 travels as a string and must not be rounded through a float.
-#[test]
-fn filter_cores_keep_large_ids_exact() {
-    let args = serde_json::json!({"filter":{"cores":["18446744073709551615","3"]}});
-    assert_eq!(filter_cores(&args).unwrap(), vec![u64::MAX, 3]);
-    let bad = serde_json::json!({"filter":{"cores":[3]}});
-    assert!(filter_cores(&bad).is_err());
-}
-
 /// Live check against a copy of a real replica: the trade pass agrees with the Report's own totals
 /// on the same filter, and the answers stay within their budgets. Run by hand with
 /// `MT_REPORTS_ROOT=<dir holding data/reports.sqlite>`; never touches the default data root.

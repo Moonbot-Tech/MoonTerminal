@@ -60,10 +60,8 @@ fn axis_selector_row(
             it
         })
         .collect();
-    let row_selector = format!("{id}-row");
-    let caption_selector = format!("{id}-caption");
-    let seg_selector = format!("{id}-seg");
-    let seg = MoonSegmentedControl::new(id)
+    let id = SharedString::from(id);
+    let seg = MoonSegmentedControl::new(id.clone())
         .accent(MoonAccent::Blue)
         .items(items)
         .on_click(move |ix, _, _, cx| {
@@ -73,19 +71,19 @@ fn axis_selector_row(
         })
         .render();
     h_flex()
-        .debug_selector(move || row_selector)
+        .debug_selector(|| format!("{id}-row"))
         .w_full()
         .items_center()
         .gap(design::ui_px(cx, 6.0))
         .child(
             div()
-                .debug_selector(move || caption_selector)
+                .debug_selector(|| format!("{id}-caption"))
                 .flex_1()
                 .text_size(design::t_caption(cx))
                 .text_color(rgb(p.text))
                 .child(caption),
         )
-        .child(div().debug_selector(move || seg_selector).child(seg))
+        .child(div().debug_selector(|| format!("{id}-seg")).child(seg))
 }
 
 /// Slot-size bounds in pixels; values below MIN or above MAX are invalid except Fit zero for stretch.
@@ -571,18 +569,12 @@ where
         .child(
             popup_group("frame-display", t!("chart.layout.frame_display")).child(
                 v_flex()
-                    .debug_selector({
-                        let id = id.to_string();
-                        move || format!("{id}-display-body")
-                    })
+                    .debug_selector(|| format!("{id}-display-body"))
                     .gap(design::ui_px(cx, 6.0))
                     .child(price_axis_row)
                     .child(
                         div()
-                            .debug_selector({
-                                let id = id.to_string();
-                                move || format!("{id}-time-axis-row")
-                            })
+                            .debug_selector(|| format!("{id}-time-axis-row"))
                             .child(time_axis_cb),
                     )
                     .child(line_labels_cb)

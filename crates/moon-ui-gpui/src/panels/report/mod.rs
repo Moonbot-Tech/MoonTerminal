@@ -637,17 +637,10 @@ pub struct ReportScope {
 impl ReportScope {
     /// Build the independent all-time scope opened from a strategy's context menu.
     pub fn for_strategy(strategy: ReportStrategyKey, strategy_name: String) -> Self {
-        let filter = strategy_trades_filter(&ReportFilter::default(), strategy);
-        Self {
-            subject: ReportScopeSubject::Strategy {
-                key: strategy,
-                name: strategy_name,
-            },
-            date_from: filter.date_from,
-            date_to: filter.date_to,
-            side: filter.side,
-            emulator: filter.emulator,
-        }
+        Self::all_time(ReportScopeSubject::Strategy {
+            key: strategy,
+            name: strategy_name,
+        })
     }
 
     /// Build the independent all-time scope opened from a coin's context menu.
@@ -662,17 +655,10 @@ impl ReportScope {
     /// Returns:
     ///     A coin scope over every strategy of that core.
     pub fn for_coin(core_uid: u64, coin: &str) -> Self {
-        let filter = ReportFilter::default();
-        Self {
-            subject: ReportScopeSubject::Coin {
-                core_uid,
-                coin: coin.trim().to_string(),
-            },
-            date_from: None,
-            date_to: None,
-            side: SideFilter::All,
-            emulator: filter.emulator,
-        }
+        Self::all_time(ReportScopeSubject::Coin {
+            core_uid,
+            coin: coin.trim().to_string(),
+        })
     }
 
     /// Build an all-time Report over a nonempty set of exact tickers and source cores.
@@ -685,13 +671,17 @@ impl ReportScope {
             .into_iter()
             .filter(|&core| seen.insert(core))
             .collect();
-        Some(Self {
-            subject: ReportScopeSubject::Coins { cores, coins },
+        Some(Self::all_time(ReportScopeSubject::Coins { cores, coins }))
+    }
+
+    fn all_time(subject: ReportScopeSubject) -> Self {
+        Self {
+            subject,
             date_from: None,
             date_to: None,
             side: SideFilter::All,
             emulator: ReportFilter::default().emulator,
-        })
+        }
     }
 
     /// Return the first source core for placing and grouping this Report window.
@@ -775,20 +765,6 @@ pub(super) fn exact_coin_field_text(coin: &str) -> String {
     } else {
         format!("{coin} ")
     }
-}
-
-/// Clone a filter into a strategy-window preset without changing the source Report state.
-fn strategy_trades_filter(base: &ReportFilter, strategy: ReportStrategyKey) -> ReportFilter {
-    let mut preset = base.clone();
-    preset.core_uids = vec![strategy.core_uid];
-    preset.strategies = Some(vec![strategy]);
-    preset.strategy_name_mask.clear();
-    preset.date_from = None;
-    preset.date_to = None;
-    preset.coin.clear();
-    preset.exact_coins = None;
-    preset.side = SideFilter::All;
-    preset
 }
 
 /// Resolve the coin-search group for one Report core.
@@ -974,19 +950,19 @@ pub struct ReportPanel {
     ///
     /// A DIFFERENT axis from [`Self::kind`] — that one is a trade's ORIGIN (real or emulated),
     /// this one is its LIFECYCLE — which is why the two are independently selectable rather than
-    /// rows of one list. [`Self::closed_only`] still wins outright over it; the precedence is
+    /// rows of one list. [`Self::scoped`] still wins outright over it; the precedence is
     /// spelled once, in [`row_scope_for`].
     pub(super) show_open: bool,
     /// Remember the last host so leaving Autopilot restores the dock's own switch.
     autopilot: bool,
     /// Which timestamp the period bounds apply to: close date by default, open date on the user's
-    /// pick. Persisted beside [`Self::side`]; [`Self::closed_only`] forces the close date, spelled
+    /// pick. Persisted beside [`Self::side`]; [`Self::scoped`] forces the close date, spelled
     /// once in [`period_basis_for`].
     pub(super) period_basis: db::PeriodBasis,
     /// Whether a caller owns this panel's strategy- or coin-scoped filters.
     ///
     /// A scoped standalone window is handed its side, kind and dates by its caller and forces
-    /// `Period::All`; persisted values neither apply to it nor are written from it, or reopening a
+    /// closed trades under `Period::All`; persisted values neither apply to it nor are written from it, or reopening a
     /// strategy would show something other than that strategy. Set from the constructor's scope
     /// argument and by `apply_scope`, never from `detached` or `standalone` — the first is a host
     /// class, and the second is assigned after the host change has already read the store.
@@ -1001,13 +977,6 @@ pub struct ReportPanel {
     preference_revisions: state::ReportPreferenceRevisions,
     /// Retained owner-scoped dropdown whose popup invalidations never rebuild the Report body.
     scope_control: Entity<ReportScopeControl>,
-    /// Whether this strategy- or coin-scoped panel excludes undated/non-positive close timestamps.
-    ///
-    /// Today it is written from the same fact as [`Self::scoped`] and always equals it. They are
-    /// kept apart because they answer different questions — this one is a QUERY predicate that a
-    /// future control could offer on an ordinary Report, while `scoped` is the ownership fact that
-    /// decides persistence. Route a new scope entry point through both.
-    closed_only: bool,
     /// Controlled multi-selection keyed by stable report row identity.
     selection: ReportSelection,
     /// Per-core hide/restore refusal count (`CoreData::report_rows_rejected`) this panel last

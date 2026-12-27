@@ -55,10 +55,9 @@ fn select_kept(
     rules: &RowRules<'_>,
     ref_price: f64,
     at_ms: f64,
-    scratch: &mut Vec<moon_chart::auto_figures::events::EventSet>,
 ) -> Vec<KeptLine> {
     let picked = select::pick(outcome, rules, ref_price, at_ms, &[]);
-    select::kept_lines(outcome, rules, &picked, ref_price, at_ms, scratch)
+    select::kept_lines(outcome, rules, &picked, ref_price, at_ms)
 }
 /// A UTC midnight (day 20 780 since the epoch), so every grid below — up to D1 — is aligned by
 /// construction.
@@ -428,13 +427,7 @@ fn level_row(levels: &[f64]) -> AutoRowDrawn {
 /// A set of one level row selected against `price`, the way the panel publishes it.
 fn published(levels: &[f64], hidden: Vec<LineKey>, price: f64) -> AutoPaneFigures {
     let mut row = level_row(levels);
-    row.kept = select_kept(
-        &row.outcome,
-        &rules(&row, &hidden),
-        price,
-        0.0,
-        &mut Vec::new(),
-    );
+    row.kept = select_kept(&row.outcome, &rules(&row, &hidden), price, 0.0);
     AutoPaneFigures::new(vec![row], hidden)
 }
 
@@ -568,7 +561,7 @@ fn captions_are_rebuilt_only_when_a_printed_value_moves() {
         place: CaptionPlace::RightEnd,
         show: CaptionShow::Always,
     };
-    row.kept = select_kept(&row.outcome, &rules(&row, &[]), 100.0, 0.0, &mut Vec::new());
+    row.kept = select_kept(&row.outcome, &rules(&row, &[]), 100.0, 0.0);
     let set = Rc::new(AutoPaneFigures::new(vec![row], Vec::new()));
     let (mut zones, mut hlines, mut segs, mut markers, mut labels) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -697,13 +690,7 @@ fn redrawing_the_segment_equals_a_full_rebuild() {
     for f in &mut Arc::make_mut(&mut band.outcome).found {
         f.tolerance_frac = 0.005;
     }
-    band.kept = select_kept(
-        &band.outcome,
-        &rules(&band, &[]),
-        100.0,
-        0.0,
-        &mut Vec::new(),
-    );
+    band.kept = select_kept(&band.outcome, &rules(&band, &[]), 100.0, 0.0);
     let before = Rc::new(AutoPaneFigures::new(vec![band.clone()], Vec::new()));
     let after = Rc::new(
         before
@@ -945,13 +932,7 @@ fn a_hidden_poc_stays_hidden_when_it_turns_naked() {
     let mut row = level_row(&[100.0]);
     Arc::make_mut(&mut row.outcome).found = vec![naked];
     let hidden = [LineKey::of(0, &plain)];
-    let kept = select_kept(
-        &row.outcome,
-        &rules(&row, &hidden),
-        99.0,
-        0.0,
-        &mut Vec::new(),
-    );
+    let kept = select_kept(&row.outcome, &rules(&row, &hidden), 99.0, 0.0);
     assert!(kept.is_empty(), "the hidden POC came back as a naked one");
 }
 
@@ -1408,7 +1389,7 @@ fn a_formation_is_kept_drawn_and_pinned_by_its_nearer_side() {
         vec![formation(LineTag::Channel, 3_600_000.0, 7_200_000.0, 0)];
     let at = 9.0 * 3_600_000.0;
     row.ref_ms = at;
-    row.kept = select_kept(&row.outcome, &rules(&row, &[]), 101.0, at, &mut Vec::new());
+    row.kept = select_kept(&row.outcome, &rules(&row, &[]), 101.0, at);
     assert_eq!(row.kept.len(), 1);
     assert_eq!(row.kept[0].side, Some(PairSide::Lower));
     assert!(!row.kept[0].above);
@@ -1448,16 +1429,7 @@ fn a_formation_is_kept_drawn_and_pinned_by_its_nearer_side() {
     assert_eq!(pinned, [110.0, 100.0]);
 
     let hidden = [rec.key];
-    assert!(
-        select_kept(
-            &row.outcome,
-            &rules(&row, &hidden),
-            101.0,
-            at,
-            &mut Vec::new()
-        )
-        .is_empty()
-    );
+    assert!(select_kept(&row.outcome, &rules(&row, &hidden), 101.0, at).is_empty());
 }
 
 /// Draw `set` into fresh buffers, returning what the pane recorded and the event marks appended.
@@ -1522,7 +1494,7 @@ fn every_reader_of_a_kept_formation_reads_the_side_it_was_kept_by() {
         place: CaptionPlace::RightEnd,
         show: CaptionShow::Always,
     };
-    row.kept = select_kept(&row.outcome, &rules(&row, &[]), 101.0, at, &mut Vec::new());
+    row.kept = select_kept(&row.outcome, &rules(&row, &[]), 101.0, at);
     assert_eq!(row.kept.len(), 1);
     assert_eq!(row.kept[0].side, Some(PairSide::Lower));
     // An event to mark, so the mark is drawn.
@@ -1588,7 +1560,7 @@ fn a_triangles_caption_is_placed_and_priced_on_its_drawn_side() {
         place: CaptionPlace::RightEnd,
         show: CaptionShow::Always,
     };
-    row.kept = select_kept(&row.outcome, &rules(&row, &[]), 95.0, now, &mut Vec::new());
+    row.kept = select_kept(&row.outcome, &rules(&row, &[]), 95.0, now);
     assert_eq!(row.kept.len(), 1);
 
     let (mut drawn, _) = draw_set(&Rc::new(AutoPaneFigures::new(vec![row], Vec::new())));
@@ -1931,26 +1903,14 @@ fn the_sets_opacity_fades_every_line_and_its_caption() {
 fn a_pinned_line_is_at_full_opacity_whatever_the_blocks() {
     use moon_chart::auto_figures::LineTag;
     let mut levels = level_row(&[99.0, 101.0]);
-    levels.kept = select_kept(
-        &levels.outcome,
-        &rules(&levels, &[]),
-        100.0,
-        0.0,
-        &mut Vec::new(),
-    );
+    levels.kept = select_kept(&levels.outcome, &rules(&levels, &[]), 100.0, 0.0);
     let mut pair = level_row(&[]);
     pair.row_ix = 1;
     Arc::make_mut(&mut pair.outcome).found =
         vec![formation(LineTag::Channel, 3_600_000.0, 7_200_000.0, 0)];
     let at = 9.0 * 3_600_000.0;
     pair.ref_ms = at;
-    pair.kept = select_kept(
-        &pair.outcome,
-        &rules(&pair, &[]),
-        101.0,
-        at,
-        &mut Vec::new(),
-    );
+    pair.kept = select_kept(&pair.outcome, &rules(&pair, &[]), 101.0, at);
     let mut set = AutoPaneFigures::new(vec![levels, pair], Vec::new());
     set.opacity = 0.6;
     let set = Rc::new(set);
@@ -1994,13 +1954,7 @@ fn a_captions_name_and_rest_are_built_with_it() {
 
     let mut bare = level_row(&[101.0]);
     bare.caption.parts = vec![CaptionPart::Price];
-    bare.kept = select_kept(
-        &bare.outcome,
-        &rules(&bare, &[]),
-        100.0,
-        0.0,
-        &mut Vec::new(),
-    );
+    bare.kept = select_kept(&bare.outcome, &rules(&bare, &[]), 100.0, 0.0);
     let (mut drawn, _) = draw_set(&Rc::new(AutoPaneFigures::new(vec![bare], Vec::new())));
     assert!(refresh_auto_captions(&mut drawn, Some(100.0), 0.0, None));
     assert_eq!(drawn.lines[0].name, None);

@@ -57,8 +57,6 @@ const LATENCY_PCT_DEN: u32 = 100;
 /// A latency stays CRITICAL this many consecutive seconds before its episode/badge opens, so a
 /// single slow sample does not flag.
 const LATENCY_SUSTAIN_SECS: u32 = 3;
-/// Closed episodes kept in memory before the oldest is dropped (the disk store arrives with badges).
-const EPISODE_CAP: usize = 2048;
 /// An exchange API key warns from this many days before it expires, until it is replaced.
 const API_EXPIRY_WARN_DAYS: i32 = 7;
 
@@ -193,53 +191,7 @@ impl LatencyTrack {
 /// warning state, no tab badge), and the read paths drop its already-recorded history. The counters
 /// keep advancing regardless, so re-enabling an axis reacts on the next second rather than needing to
 /// re-accumulate its whole sustain window.
-#[derive(Clone, Copy)]
-pub(crate) struct WarnEnabled {
-    /// Sustained system-CPU axis on.
-    pub(crate) cpu: bool,
-    /// Memory-growth axis on.
-    pub(crate) mem: bool,
-    /// Connectivity axis on.
-    pub(crate) conn: bool,
-    /// Client↔core ping axis on.
-    pub(crate) ping: bool,
-    /// Core→exchange ping (order-API latency) axis on.
-    pub(crate) exch: bool,
-    /// Expiring exchange API-key axis on.
-    pub(crate) api: bool,
-    /// Exhausting API-request-quota axis on.
-    pub(crate) api_quota: bool,
-}
-
-impl Default for WarnEnabled {
-    /// Every axis on, matching the behaviour before the toggles existed.
-    fn default() -> Self {
-        Self {
-            cpu: true,
-            mem: true,
-            conn: true,
-            ping: true,
-            exch: true,
-            api: true,
-            api_quota: true,
-        }
-    }
-}
-
-impl WarnEnabled {
-    /// Whether one axis is currently enabled, used to filter persisted episodes on the read paths.
-    pub(crate) fn allows(&self, axis: WarnAxis) -> bool {
-        match axis {
-            WarnAxis::SysCpu => self.cpu,
-            WarnAxis::MemGrowth => self.mem,
-            WarnAxis::Unreachable => self.conn,
-            WarnAxis::Ping => self.ping,
-            WarnAxis::ExchPing => self.exch,
-            WarnAxis::ApiExpiry => self.api,
-            WarnAxis::ApiQuota => self.api_quota,
-        }
-    }
-}
+pub(crate) type WarnEnabled = moon_core::config::layout::WarnAxesCfg;
 
 /// Numeric detection thresholds, mirrored from the persisted `WarnParams` each tick. Defaults
 /// reproduce the engine's former hard-coded constants, so an un-tuned engine behaves exactly as
@@ -331,6 +283,21 @@ pub(crate) enum WarnAxis {
     /// The core's remaining exchange API request quota is at or below the configured floor (per
     /// core). Only HyperLiquid cores report one.
     ApiQuota,
+}
+
+impl WarnAxis {
+    /// Whether one axis is currently enabled, used to filter persisted episodes on the read paths.
+    pub(crate) fn enabled_in(self, flags: WarnEnabled) -> bool {
+        match self {
+            WarnAxis::SysCpu => flags.cpu,
+            WarnAxis::MemGrowth => flags.mem,
+            WarnAxis::Unreachable => flags.conn,
+            WarnAxis::Ping => flags.ping,
+            WarnAxis::ExchPing => flags.exch,
+            WarnAxis::ApiExpiry => flags.api,
+            WarnAxis::ApiQuota => flags.api_quota,
+        }
+    }
 }
 
 /// The subject a chart-history ring sample belongs to.
@@ -535,7 +502,7 @@ pub(crate) fn axis_has_series(axis: WarnAxis) -> bool {
     !matches!(axis, WarnAxis::ApiExpiry | WarnAxis::ApiQuota)
 }
 
-/// Backend warning engine: rolling per-core history, current warning state, and the episode log.
+/// Backend warning engine: rolling per-core history and current warning state.
 #[derive(Default)]
 pub(crate) struct CoreWarnEngine {
     /// Per-core CPU, memory and latency history.
@@ -546,8 +513,6 @@ pub(crate) struct CoreWarnEngine {
     enabled: WarnEnabled,
     /// Currently-open warnings, keyed by subject.
     open: HashMap<WarnKey, OpenWarn>,
-    /// Closed episodes, oldest first, capped.
-    episodes: VecDeque<WarnEpisode>,
     /// Next episode id.
     next_id: u64,
     /// Bumped whenever an episode opens or closes, so chart mark caches know to rebuild.
@@ -904,7 +869,7 @@ impl CoreWarnEngine {
         let mut closed = Vec::new();
         for key in to_close {
             let open = self.open.remove(&key).expect("key came from open");
-            let episode = WarnEpisode {
+            closed.push(WarnEpisode {
                 id: open.id,
                 axis: axis_of(&key),
                 server_ip: open.server_ip,
@@ -913,20 +878,10 @@ impl CoreWarnEngine {
                 end_ms: Some(open.start_ms + (elapsed_ms - open.started_at_ms)),
                 peak: open.peak,
                 snap: open.snap,
-            };
-            closed.push(episode.clone());
-            self.push_episode(episode);
+            });
             self.episode_rev += 1;
         }
         (closed, opened)
-    }
-
-    /// Append a closed episode, dropping the oldest past the cap.
-    fn push_episode(&mut self, episode: WarnEpisode) {
-        self.episodes.push_back(episode);
-        while self.episodes.len() > EPISODE_CAP {
-            self.episodes.pop_front();
-        }
     }
 
     /// Averaged `(process, system)` CPU for one core, for the panel's smoothed display.
@@ -1000,12 +955,6 @@ impl CoreWarnEngine {
     /// episode opened or closed, so nothing else would invalidate the cached marks.
     pub(crate) fn bump_rev(&mut self) {
         self.episode_rev += 1;
-    }
-
-    /// Closed episodes, oldest first. Consumed by the upcoming chart-badge/persistence phase.
-    #[allow(dead_code)]
-    pub(crate) fn episodes(&self) -> impl Iterator<Item = &WarnEpisode> {
-        self.episodes.iter()
     }
 
     /// Currently-open warnings materialized as episodes with no end yet (for a live badge).

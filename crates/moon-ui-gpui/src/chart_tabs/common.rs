@@ -261,7 +261,7 @@ impl StackSetting {
 
     /// Whether this setting means anything on a tab described by these two facts.
     ///
-    /// Applicability lives on the SETTING, beside `global_slot` and `rebuilds_orderbook_demand`,
+    /// Applicability lives on the SETTING, beside `global_slot`,
     /// rather than in the popup that draws it — the popup is only one of the places that decides.
     /// The ⧉ walk is the other, and it addresses tabs by KIND: a custom tab that is not detached is
     /// kind `AddTo` like any other, so a press that skipped the control on screen would still have
@@ -278,14 +278,6 @@ impl StackSetting {
             StackSetting::MainDetects(_) => is_main,
             _ => true,
         }
-    }
-
-    /// Whether applying this setting can change which markets need an order book.
-    ///
-    /// One definition for both callers: the single-setting path below and the ⧉ walk, which rebuilds
-    /// demand once for a whole press.
-    pub(crate) fn rebuilds_orderbook_demand(&self) -> bool {
-        matches!(self, StackSetting::Orderbook(_))
     }
 
     /// Write the value to a tab spec (the persistence half of `apply_*`, shared by both hosts).
@@ -644,20 +636,18 @@ pub(super) trait LayoutPopupHost: super::apply_row::ApplyRowHost + Sized + 'stat
 
     // --- Shared default logic ---
 
-    /// Apply a setting to the target and persist it to the spec, rebuilding order-book demand for
-    /// an Orderbook change.
+    /// The live panels retain or release their own book subscriptions on a setting change.
     fn apply_tab_setting(&mut self, v: StackSetting, cx: &mut Context<Self>) {
-        let rebuild = v.rebuilds_orderbook_demand();
         self.set_on_stacks(v.clone(), cx);
         let (num, bucket) = self.spec_key();
-        let backend = self.backend().clone();
-        upsert_spec(&backend, self.spec_group(), num, &bucket, cx, move |s| {
-            v.write_spec(s)
-        });
-        if rebuild {
-            // Rebuild the set of markets requiring an order book because demand may have changed.
-            backend.update(cx, |b, _| b.rebuild_orderbook_wanted());
-        }
+        upsert_spec(
+            self.backend(),
+            self.spec_group(),
+            num,
+            &bucket,
+            cx,
+            move |s| v.write_spec(s),
+        );
         cx.notify();
     }
 

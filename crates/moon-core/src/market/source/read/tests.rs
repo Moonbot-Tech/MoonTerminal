@@ -7,7 +7,7 @@ fn quote_source(code: u8) -> MarketDataSource {
     use std::collections::HashMap;
     let source = MarketDataSource::new(crate::market::MarketStore::shared(0.0));
     source.set_provider_map(&HashMap::from([(1, 1), (2, 1), (3, 3)]));
-    source.set_provider_exchanges(&HashMap::from([
+    source.set_provider_exchanges(HashMap::from([
         (1, crate::feed::ExchangeId::new(code)),
         (3, crate::feed::ExchangeId::new(code)),
     ]));
@@ -113,7 +113,7 @@ fn cross_quote_orderbook_reads_the_routed_store_view() {
 fn currency_providers_keep_the_coarse_replay_exchange_key() {
     let source = MarketDataSource::new(crate::market::MarketStore::shared(0.0));
     source.set_provider_map(&std::collections::HashMap::from([(1, 1), (2, 1), (3, 3)]));
-    source.set_provider_exchanges(&std::collections::HashMap::from([
+    source.set_provider_exchanges(std::collections::HashMap::from([
         (1, crate::feed::ExchangeId::new(1)),
         (3, crate::feed::ExchangeId::new(1)),
     ]));

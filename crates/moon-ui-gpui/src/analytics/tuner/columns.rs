@@ -193,6 +193,14 @@ pub(super) fn metric_header_tooltip(key: &str) -> Option<String> {
     }
 }
 
+/// The currency shown after a raw amount, shared by the cell and its condition caption.
+pub(super) fn amount_quote(group: &GroupStat, value: f64) -> Option<moon_core::db::QuoteCurrency> {
+    match group.quote {
+        moon_core::db::QuoteScope::Single(currency) if value.is_finite() => Some(currency),
+        _ => None,
+    }
+}
+
 /// Format active-lens profit with its exact quote ticker in the raw-money lens.
 ///
 /// Args:
@@ -205,18 +213,13 @@ fn tuner_profit_text(group: &GroupStat) -> String {
     if super::super::pnl_is_pct() {
         return fmt_signed(group.profit);
     }
-    match group.quote {
-        moon_core::db::QuoteScope::Single(currency) if group.profit.is_finite() => {
-            format!(
-                "{} {}",
-                signed_quote_amount(group.profit, currency),
-                currency.ticker()
-            )
-        }
-        moon_core::db::QuoteScope::Empty
-        | moon_core::db::QuoteScope::Single(_)
-        | moon_core::db::QuoteScope::Mixed
-        | moon_core::db::QuoteScope::Unknown => "—".to_string(),
+    match amount_quote(group, group.profit) {
+        Some(currency) => format!(
+            "{} {}",
+            signed_quote_amount(group.profit, currency),
+            currency.ticker()
+        ),
+        None => "—".to_string(),
     }
 }
 
@@ -228,16 +231,13 @@ fn tuner_profit_text(group: &GroupStat) -> String {
 /// Returns:
 ///     Quote amount and ticker, or an em dash for mixed, unknown, or non-finite data.
 fn tuner_avg_order_text(group: &GroupStat) -> String {
-    match group.quote {
-        moon_core::db::QuoteScope::Single(currency) if group.avg_order.is_finite() => format!(
+    match amount_quote(group, group.avg_order) {
+        Some(currency) => format!(
             "{} {}",
             quote_amount(group.avg_order, currency),
             currency.ticker()
         ),
-        moon_core::db::QuoteScope::Empty
-        | moon_core::db::QuoteScope::Single(_)
-        | moon_core::db::QuoteScope::Mixed
-        | moon_core::db::QuoteScope::Unknown => "—".to_string(),
+        None => "—".to_string(),
     }
 }
 

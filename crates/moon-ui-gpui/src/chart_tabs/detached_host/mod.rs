@@ -18,7 +18,7 @@ use super::{AddChartStack, chart_pane_label, coin_search};
 use crate::Backend;
 use crate::chart_tabs::labels_popup::LabelsPopupHost as _;
 use crate::hotkeys::WindowTarget;
-use crate::persistence::chart_persist::{self, StackLayoutMode, StackOrientation};
+use crate::persistence::chart_persist::{StackLayoutMode, StackOrientation};
 use moon_core::config::ChartBucket;
 use moon_core::session::CoreId;
 
@@ -662,16 +662,7 @@ impl DetachedChartHost {
 
     /// Save restore bounds and native state through the existing debounced chart-spec writer.
     fn persist_geometry(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let saved = crate::window::windowing::window_geom_rect(window, cx);
-        let mut geom = chart_persist::WinGeom {
-            x: saved.x,
-            y: saved.y,
-            w: saved.w,
-            h: saved.h,
-            maximized: saved.maximized,
-            fullscreen: saved.fullscreen,
-            display_uuid: saved.display_uuid,
-        };
+        let mut geom = crate::window::windowing::window_geom_rect(window, cx);
         let (group, num, bucket) = (self.group.clone(), self.num, self.bucket.clone());
         let found = self.backend.update(cx, |bk, _| {
             if let Some(s) = bk
@@ -871,13 +862,6 @@ impl super::apply_row::ApplyRowHost for DetachedChartHost {
     }
     fn apply_press_mut(&mut self) -> &mut super::apply_row::ApplyPress {
         &mut self.apply_press
-    }
-    fn apply_row_counts(
-        &self,
-        values: &[StackSetting],
-        cx: &App,
-    ) -> [usize; moon_core::config::ChartTabKind::ALL.len()] {
-        apply_all::override_counts(&self.backend.read(cx).chart_specs, values)
     }
     fn perform_apply(&mut self, apply: ApplyAll, cx: &mut Context<Self>) {
         self.queue_apply_all(apply, cx);

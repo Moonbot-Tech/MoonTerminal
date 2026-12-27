@@ -167,18 +167,17 @@ pub(super) fn range_cells_el(
 ) -> AnyElement {
     let selector = format!("an-ticks-range-{key}");
     let mut cells = h_flex()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
+        .debug_selector(|| selector.clone())
+        .id(SharedString::from(selector))
         .flex_none()
         .items_center()
         .gap(design::ui_px(cx, RANGE_GAP))
         .tooltip(crate::panels::common::text_tooltip(tip));
     for (slot, input) in Slot::ALL.into_iter().zip(inputs) {
         let bad = error || parse_cell(input.read(cx).value().as_ref()).is_err();
-        let selector = format!("an-ticks-range-cell-{}-{key}", slot.id());
         cells = cells.child(
             div()
-                .debug_selector(move || selector.clone())
+                .debug_selector(|| format!("an-ticks-range-cell-{}-{key}", slot.id()))
                 .w(design::font_w_px(cx, RANGE_W))
                 .flex_none()
                 .font_family(design::mono())

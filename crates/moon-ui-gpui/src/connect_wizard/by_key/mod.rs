@@ -355,7 +355,7 @@ impl ConnectWizardView {
         if let Some((uid, _)) = known {
             let config = &self.backend.read(cx).config;
             if let Some(row) = config.servers.iter().find(|row| row.uid == uid)
-                && (!row.active || !config.group(&row.group).active)
+                && (!row.active || !config.group_active(&row.group))
             {
                 self.error = Some(
                     t!(
@@ -430,7 +430,7 @@ impl ConnectWizardView {
             let backend = self.backend.read(cx);
             let core = backend.session.store().core(uid);
             (
-                backend.session.status_map().get(&uid).cloned(),
+                core.map(|data| data.status.clone()),
                 core.and_then(|core| {
                     moon_core::feed::diagnose(&core.status, core.fault.as_ref(), &core.startup)
                 }),

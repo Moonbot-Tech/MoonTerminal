@@ -229,7 +229,7 @@ impl SettingsView {
         let mut col = v_flex().gap(design::ui_px(cx, 8.0));
         col = match details.qr_link.as_deref().filter(|s| !s.is_empty()) {
             Some(link) => match qr::encode(link) {
-                Some(matrix) => col.child(qr::qr_element(&matrix, cx)),
+                Some(matrix) => col.child(qr::qr_element(matrix, cx)),
                 None => col
                     .child(
                         div()

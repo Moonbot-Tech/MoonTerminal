@@ -23,6 +23,12 @@ use moon_core::db::tuner::ticks::{Deal, Deltas, ModelSettings};
 
 mod real_data;
 
+impl ReadyPass {
+    fn begin(&mut self, key: ReadyKey, now: Instant) -> (u64, Arc<ReadyProgress>) {
+        self.start(key, now, None)
+    }
+}
+
 /// Removing the warm-up or completion guards would show unstable or finished-pass estimates.
 #[test]
 fn eta_waits_for_work_and_warmup_and_stops_at_completion() {
@@ -379,7 +385,7 @@ fn a_filing_recounts_only_the_strategies_waiting_on_it() {
         .stale_strategies(&moved, &refiled, 0)
         .expect("same scope");
     assert_eq!(stale, HashSet::from(["1@1".to_string()]));
-    let (seq, progress) = pass.begin_partial(moved, Instant::now(), &stale);
+    let (seq, progress) = pass.start(moved, Instant::now(), Some(&stale));
     assert_eq!(pass.counts.len(), 2, "the kept counts stay on screen");
     assert_eq!(
         progress.counts(),
@@ -427,7 +433,7 @@ fn a_refusal_change_recounts_only_the_strategies_on_its_market() {
     );
     stale.extend(pass.trading_on(&HashSet::from([market("XALPHA")])));
     assert_eq!(stale, HashSet::from(["1@1".to_string()]));
-    let (seq, _) = pass.begin_partial(moved, Instant::now(), &stale);
+    let (seq, _) = pass.start(moved, Instant::now(), Some(&stale));
     assert_eq!(pass.counts.len(), 2, "no clear");
     assert_eq!(pass.class("2@1"), ReadyClass::of(&ready(40, 40)));
     assert_eq!(
@@ -1048,7 +1054,7 @@ fn a_report_move_recounts_only_the_strategies_whose_deals_changed() {
     let stale = pass.stale_strategies(&moved, &none, 0).expect("same scope");
     assert!(stale.is_empty());
     assert!(!pass.stands(&moved, Some(&stale)), "the deals must be read");
-    let (seq, progress) = pass.begin_partial(moved, Instant::now(), &stale);
+    let (seq, progress) = pass.start(moved, Instant::now(), Some(&stale));
     let second = group_by_strategy(
         vec![deal(1, 1, 1), deal(3, 1, 1), deal(2, 2, 1)],
         &HashMap::new(),
@@ -1064,7 +1070,7 @@ fn a_report_move_recounts_only_the_strategies_whose_deals_changed() {
 
     let moved = key(1, 3);
     let stale = pass.stale_strategies(&moved, &none, 0).expect("same scope");
-    let (_, progress) = pass.begin_partial(moved, Instant::now(), &stale);
+    let (_, progress) = pass.start(moved, Instant::now(), Some(&stale));
     let third = group_by_strategy(vec![deal(1, 1, 1), deal(3, 1, 1)], &HashMap::new(), &[]);
     assert_eq!(
         pass.recount_set(&third, Some(&stale), &progress),
@@ -1201,7 +1207,7 @@ fn an_unsettled_read_keeps_its_strategy_stale() {
     assert_eq!(pass.next_deadline(), Some(5_000));
     let moved = key(1, 2);
     let stale = pass.stale_strategies(&moved, &none, 0).expect("same scope");
-    let (_, progress) = pass.begin_partial(moved, Instant::now(), &stale);
+    let (_, progress) = pass.start(moved, Instant::now(), Some(&stale));
     assert_eq!(
         pass.recount_set(&groups, Some(&stale), &progress),
         Some(HashSet::from(["1@1".to_string()])),

@@ -7,7 +7,6 @@ use super::{
     Period, ReportKind, ReportPeriodBucket, ReportScope, SideFilter, apply_period_from_prefs,
     next_prefs_for_period_pick, period_basis_caption_key, period_basis_for,
     period_bucket_for_scope, row_scope_for, side_id, strategy_name_mask_enabled,
-    strategy_trades_filter,
 };
 use crate::workspace::{RetainedCoreScope, resolve_group_scope};
 use moon_core::config::{WorkspaceMode, paths};
@@ -1348,49 +1347,16 @@ fn the_constructor_restores_persisted_filters_before_loading_metadata() {
     );
 }
 
-/// The shared strategy action receives an independent all-time, exact-identity preset. Building it
-/// must not mutate the main Report filter used as the transform's source.
+/// The strategy action supplies its own all-time scope, independent of the main Report.
 #[test]
-fn strategy_trades_preset_leaves_the_main_report_filter_unchanged() {
+fn strategy_trades_preset_uses_all_time_and_the_default_kind() {
     let strategy = moon_core::db::ReportStrategyKey {
         core_uid: 42,
         strategy_id: 7,
     };
-    let main = ReportFilter {
-        core_uids: vec![1, 2],
-        date_from: Some(100),
-        date_to: Some(200),
-        coin: "BTC ".to_string(),
-        exact_coins: Some(vec!["BTC".to_string()]),
-        side: SideFilter::Short,
-        emulator: Some(true),
-        strategies: Some(vec![moon_core::db::ReportStrategyKey {
-            core_uid: 1,
-            strategy_id: 99,
-        }]),
-        strategy_name_mask: "scalper".to_string(),
-        ..ReportFilter::default()
-    };
-    let before = main.clone();
-
-    let preset = strategy_trades_filter(&main, strategy);
-
-    assert_eq!(preset.core_uids, vec![42]);
-    assert_eq!(preset.strategies, Some(vec![strategy]));
-    assert!(preset.strategy_name_mask.is_empty());
-    assert_eq!((preset.date_from, preset.date_to), (None, None));
-    assert!(preset.coin.is_empty());
-    assert_eq!(preset.exact_coins, None);
-    assert_eq!(preset.side, SideFilter::All);
-    assert_eq!(
-        preset.emulator,
-        Some(true),
-        "unrelated kind state is retained"
-    );
-    assert_eq!(main, before, "the main Report filter must not be mutated");
-
     let scope = ReportScope::for_strategy(strategy, "Momentum".to_string());
     assert_eq!(scope.strategy(), Some(strategy));
+    assert_eq!(scope.emulator, ReportFilter::default().emulator);
     assert_eq!(scope.core_uid(), 42);
     assert_eq!(scope.title_subject(), "Momentum");
     assert_eq!(

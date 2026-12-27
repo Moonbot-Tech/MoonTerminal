@@ -47,7 +47,7 @@ pub(crate) enum CmdError {
 }
 
 /// The lifecycle of one command for a core.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) enum CmdPhase {
     Idle,
     Running {

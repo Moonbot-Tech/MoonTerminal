@@ -146,7 +146,6 @@ fn page(
         .collect();
     let stats = ScanStats {
         folder_files: 4,
-        numbered: 2,
         ..ScanStats::default()
     };
     let folder = folder_el(

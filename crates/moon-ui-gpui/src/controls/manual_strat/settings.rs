@@ -18,7 +18,6 @@
 //! beside the button it changes the meaning of.
 
 use gpui::*;
-use moon_core::config::MANUAL_STRAT_SLOTS;
 use moon_core::session::CoreId;
 use moon_ui::{
     MoonButton, MoonButtonIconSlot, MoonButtonVariant, MoonCheckbox, MoonDropdown, MoonMenuItem,
@@ -69,7 +68,7 @@ const MENU_MAX_H: f32 = 220.0;
 /// Returns:
 ///     `(strategy column, hook column)` in design units.
 fn column_widths(core: CoreId, b: &Backend, cx: &App) -> (f32, f32) {
-    let slots = b.strat_slots(core).unwrap_or_default();
+    let slots = b.strat_slots(core);
     let strategies = b
         .session
         .store()
@@ -80,7 +79,7 @@ fn column_widths(core: CoreId, b: &Backend, cx: &App) -> (f32, f32) {
     let no_hook = t!("header.ms_hook_none").to_string();
     let mut names = vec![none];
     let mut hooks = vec![no_hook];
-    for slot in slots.iter().take(MANUAL_STRAT_SLOTS) {
+    for slot in slots.into_iter().flatten() {
         let assigned = slot.strategy.trim().to_string();
         if let Some(sid) = manual_strategy_id(strategies, &assigned) {
             let hook = b.strategy_hook_shown(core, sid);
@@ -172,8 +171,7 @@ pub(super) fn slot_settings_content(
     let gap = design::ui_px(cx, 6.0);
 
     let mut rows = v_flex().gap(gap).w_full();
-    for slot in 0..MANUAL_STRAT_SLOTS {
-        let current = slots.get(slot).cloned().unwrap_or_default();
+    for (slot, current) in slots.into_iter().enumerate() {
         let assigned = current.strategy.trim().to_string();
         // The id this slot actually fires, through the shared resolver the button and the hotkey
         // use — a name the core no longer has resolves to nothing, and its hook picker is then

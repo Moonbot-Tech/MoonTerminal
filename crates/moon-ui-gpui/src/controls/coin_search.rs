@@ -54,10 +54,7 @@ pub(crate) use suggest::*;
 
 pub(crate) use tabs::{CoinActRow, CoinTab, CoinTabsCfg, banned, favorites};
 
-use ranking::{
-    MOVER_VOL_REF, Mover, SUGGEST_ROW_CAP, merge_ranked_heads, mover_score,
-    neutralize_blind_provider, turnover_usd,
-};
+use ranking::{Mover, SUGGEST_ROW_CAP, merge_ranked_heads, mover_score, turnover_usd};
 
 /// Maximum number of MoonProto search results requested per core.
 pub(crate) const COIN_SEARCH_LIMIT: usize = 8;

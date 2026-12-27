@@ -107,7 +107,7 @@ impl Render for ChartPanel {
         // so macOS/Linux do not depend on this fallback staying exact forever.
         let monitor_rate_hz = chart_bootstrap_present_rate_hz();
         let fast_divisor = (monitor_rate_hz / 60.0).round().max(1.0) as u32;
-        let effective_present_rate_hz = if self.fast {
+        let effective_present_rate_hz = if self.num.is_none() {
             monitor_rate_hz / fast_divisor as f32
         } else {
             60.0
@@ -127,6 +127,7 @@ impl Render for ChartPanel {
             chart_labels,
             arb_view,
             report_axis,
+            probe_chart,
         ) = {
             let b = self.backend.read(cx);
             let eff = b.preview.as_ref().unwrap_or(&b.config);
@@ -181,6 +182,7 @@ impl Render for ChartPanel {
                 chart_labels,
                 arb_view,
                 report_axis,
+                self.num.is_none() && b.firetest.is_some(),
             )
         };
         // The cursor's mode badge is published by `sync_fig_visual` off the backend observer, which
@@ -549,8 +551,7 @@ impl Render for ChartPanel {
             })
             // FireTest targets the engine's plot, excluding the axes and order-book control zone.
             // Hovering a trading button legitimately renders its GPUI owner and is a different test.
-            .child({
-                let is_main = self.num.is_none();
+            .children(probe_chart.then(|| {
                 let backend = self.backend.clone();
                 let chart = self.chart.data_handle();
                 let entity = cx.entity();
@@ -576,7 +577,7 @@ impl Render for ChartPanel {
                             plot.h / platform_sf,
                             platform_sf,
                         );
-                        if is_main && let Some(probe) = firetest_probe {
+                        if let Some(probe) = firetest_probe {
                             backend.update(cx, |b, _| {
                                 crate::firetest::observe_chart_probe(b, probe, chart.clone());
                             });
@@ -585,7 +586,7 @@ impl Render for ChartPanel {
                 )
                 .absolute()
                 .size_full()
-            })
+            }))
             .children(zone_markers.into_iter().map(|(_idx, left, top, w, h)| {
                 // Faintly shade the control zone while the order book is hidden, without a border line.
                 div()

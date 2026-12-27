@@ -66,7 +66,7 @@ impl SessionManager {
     pub fn automation_positions(&self, core: u64, offset: usize) -> Result<Value> {
         let client = self.automation_client(core)?;
         let snapshot = client.snapshot().context("snapshot unavailable")?;
-        let positions: Vec<_> = snapshot
+        let mut positions = snapshot
             .markets()
             .iter()
             .filter_map(|market| {
@@ -74,17 +74,16 @@ impl SessionManager {
                 (position.pos_size != 0.0
                     || position.long_pos_size != 0.0
                     || position.short_pos_size != 0.0)
-                    .then(|| (market.name().to_owned(), position))
+                    .then(|| (market.name(), position))
             })
-            .collect();
-        let rows: Vec<_> = positions
+            .skip(offset);
+        let page: Vec<_> = positions.by_ref().take(100).collect();
+        let has_more = positions.next().is_some();
+        let next = offset.saturating_add(page.len());
+        let rows: Vec<_> = page
             .iter()
-            .skip(offset)
-            .take(100)
             .map(|(market, value)| json!({"market":market,"position":position(value)}))
             .collect();
-        let next = offset.saturating_add(rows.len());
-        let has_more = positions.len() > next;
         let mut answer = json!({"hedge_mode":snapshot.account().hedge_mode(),"rows":rows,
             "next_offset":next,"has_more":has_more,"read_at_ms":crate::util::now_unix_ms_i64(),
             "coverage":{"source":"retained account per-market balance positions","includes_emulator_workers":false,

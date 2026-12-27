@@ -190,19 +190,13 @@ pub fn coin_lists(targets: &[(i64, Option<u64>)]) -> ReadResult<CoinListRows> {
             // A known date from one strategy stands for the pair; the row's claim is
             // "this core's list last gained the coin then", and that is still the most
             // recent thing actually known about it.
-            slot.since = match (slot.since, since) {
-                (Some(a), Some(b)) => Some(a.max(b)),
-                (a, b) => a.or(b),
-            };
+            slot.since = slot.since.max(since);
             // The bound comes ONLY from strategies that never observed the addition — for
             // the others the exact date is what we have. MIN, because the earliest strategy
             // still carrying the coin proves the strongest true statement: it has been
             // listed here since at least then.
             if since.is_none() {
-                slot.before = match (slot.before, seen) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (a, b) => a.or(b),
-                };
+                slot.before = [slot.before, seen].into_iter().flatten().min();
             }
         }
     }

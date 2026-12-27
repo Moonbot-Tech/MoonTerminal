@@ -406,10 +406,10 @@ impl MarketDataSource {
     /// identifies one core. The coordinator calls this during reconciliation.
     pub fn set_provider_exchanges(
         &self,
-        map: &HashMap<crate::session::CoreId, crate::feed::ExchangeId>,
+        map: HashMap<crate::session::CoreId, crate::feed::ExchangeId>,
     ) {
         let mut inner = self.inner.write().expect("market source poisoned");
-        inner.provider_exchange = map.clone();
+        inner.provider_exchange = map;
     }
 
     pub fn store(&self) -> SharedMarketStore {

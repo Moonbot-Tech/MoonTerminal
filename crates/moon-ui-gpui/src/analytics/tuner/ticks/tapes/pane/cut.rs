@@ -10,7 +10,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_core::db::backtest_sets::{SetMarket, Stretch};
 use moon_core::market::trade_replay::Coverage;
-use moon_ui::{MoonButton, MoonButtonSize, MoonButtonVariant, MoonPalette, h_flex};
+use moon_ui::{MoonButton, MoonButtonVariant, MoonPalette, h_flex};
 use rust_i18n::t;
 
 use super::super::super::axis::TicksAxis;
@@ -329,7 +329,6 @@ impl AnalyticsView {
         let button = |id: &'static str, variant: MoonButtonVariant, label: String| {
             MoonButton::new(id)
                 .variant(variant)
-                .size(MoonButtonSize::density(cx))
                 .mono(false)
                 .label(label)
                 .disabled(parts.is_empty())

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::controls::{CoinMenuCtx, CoinMenuOrigin};
-use moon_core::feed::order_math::{self, MONEY_DECIMALS};
+use moon_core::feed::order_math::MONEY_DECIMALS;
 use moon_core::feed::{OrderRow, OrderStopKind};
 use moon_core::session::CoreId;
 use moon_core::util::fmt;
@@ -312,9 +312,9 @@ fn cell_for(
             }
         }
         OrdCol::Fill => MoonDataCell::text(format!("{:.0}%", r.fill_pct)).tone(MoonTone::Muted),
-        OrdCol::Pnl => pnl_cell(r),
-        OrdCol::PnlPct => pnl_pct_cell(r),
-        OrdCol::PnlTp => pnl_tp_cell(r),
+        OrdCol::Pnl => pnl_cell(e),
+        OrdCol::PnlPct => pnl_pct_cell(e),
+        OrdCol::PnlTp => pnl_tp_cell(e),
         OrdCol::Strat => strat_cell(e, view, p),
         OrdCol::StratName => strat_name_cell(e, view, p),
     }
@@ -329,15 +329,18 @@ fn cell_for(
 /// - `SELL`: long entry is executed and the sell exit leg is active;
 /// - `Short-S`: short sell-to-open entry is pending;
 /// - `Short-B`: short entry is executed and the buy-to-close exit leg is active.
-///
-/// Emulated orders add the `(E)` suffix.
-pub(super) fn side_label(r: &OrderRow) -> (String, MoonTone) {
-    let (side, tone) = match (r.is_short, executed(r)) {
+pub(in crate::panels) fn side_word(r: &OrderRow, executed: bool) -> (&'static str, MoonTone) {
+    match (r.is_short, executed) {
         (false, false) => ("BUY", MoonTone::Negative),
         (false, true) => ("SELL", MoonTone::Info),
         (true, false) => ("Short-S", MoonTone::Negative),
         (true, true) => ("Short-B", MoonTone::Info),
-    };
+    }
+}
+
+/// The table and the dialog body show the emulator suffix. The dialog title omits it.
+pub(in crate::panels) fn side_label(r: &OrderRow, executed: bool) -> (String, MoonTone) {
+    let (side, tone) = side_word(r, executed);
     let side = if r.emulator {
         format!("{side}(E)")
     } else {
@@ -347,8 +350,8 @@ pub(super) fn side_label(r: &OrderRow) -> (String, MoonTone) {
 }
 
 /// Build the PNL TP cell as a signed colored delta, or a dash without a position or target.
-fn pnl_tp_cell(r: &OrderRow) -> MoonDataCell {
-    match order_math::order_pnl_at_tp(r).and_then(|v| fmt::signed_fixed(v, MONEY_DECIMALS)) {
+fn pnl_tp_cell(e: &OrderEntry) -> MoonDataCell {
+    match e.pnl_tp.and_then(|v| fmt::signed_fixed(v, MONEY_DECIMALS)) {
         Some((text, sign)) => MoonDataCell::text(text)
             .tone(design::delta_tone(sign))
             .weight(500.0),
@@ -357,10 +360,10 @@ fn pnl_tp_cell(r: &OrderRow) -> MoonDataCell {
 }
 
 /// Build the PnL cell as a signed green or red delta, or a dash without a position.
-fn pnl_cell(r: &OrderRow) -> MoonDataCell {
+fn pnl_cell(e: &OrderEntry) -> MoonDataCell {
     // Fixed decimals without `$`; this is a currency amount in a right-aligned column, not an
     // adaptive price — `fmt::signed_amount` would trim `12.00` to `12` and break the alignment.
-    match order_math::order_pnl(r).and_then(|v| fmt::signed_fixed(v, MONEY_DECIMALS)) {
+    match e.pnl.and_then(|v| fmt::signed_fixed(v, MONEY_DECIMALS)) {
         Some((text, sign)) => MoonDataCell::text(text)
             .tone(design::delta_tone(sign))
             .weight(500.0),
@@ -369,8 +372,8 @@ fn pnl_cell(r: &OrderRow) -> MoonDataCell {
 }
 
 /// Build the PnL-percent cell as a signed green or red value with two decimals, or a dash.
-fn pnl_pct_cell(r: &OrderRow) -> MoonDataCell {
-    match order_math::order_pnl_pct(r).and_then(|v| fmt::signed_pct(v, MONEY_DECIMALS)) {
+fn pnl_pct_cell(e: &OrderEntry) -> MoonDataCell {
+    match e.pnl_pct.and_then(|v| fmt::signed_pct(v, MONEY_DECIMALS)) {
         Some((text, sign)) => MoonDataCell::text(text)
             .tone(design::delta_tone(sign))
             .weight(500.0),
@@ -571,7 +574,7 @@ fn side_cell(
     view: &Entity<OrdersPanel>,
     p: MoonPalette,
 ) -> impl IntoElement + 'static {
-    let (side, tone) = side_label(&e.row);
+    let (side, tone) = side_label(&e.row, executed(&e.row));
     let core = e.core;
     let uid = e.row.uid;
     let view = view.clone();

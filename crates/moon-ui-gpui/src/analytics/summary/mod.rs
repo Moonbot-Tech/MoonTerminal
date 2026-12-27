@@ -127,14 +127,7 @@ impl AnalyticsView {
     ) -> AnyElement {
         let scale = design::ui_value(cx, 1.0);
         let cols = kpi::kpi_cols(chrome_width - 2.0 * states::PAGE_PAD * scale, scale);
-        let marker = || {
-            self.summary_scope_marker().map(|m| {
-                // `line`, not `facts`: the caption is its own flex child.
-                let line = m.line();
-                let tip = m.tooltip(std::slice::from_ref(&line));
-                (line, tip)
-            })
-        };
+        let marker = || self.summary_scope_marker()?.note();
         let face = states::face_of(&derived);
         let body: AnyElement = match (face, derived) {
             (states::Face::Data, Ok(derived)) => {
@@ -147,13 +140,7 @@ impl AnalyticsView {
                 self.summary_filters_line(),
                 // An empty result under a scope the viewing preset or the Auto rail narrowed must
                 // still say so, or every core hidden reads as "nothing happened".
-                self.summary_scope_marker()
-                    .filter(|m| m.hides_anything())
-                    .map(|m| {
-                        let line = m.line();
-                        let tip = m.tooltip(std::slice::from_ref(&line));
-                        (line, tip)
-                    }),
+                marker(),
                 &self.state_acts(cx),
                 p,
                 cx,

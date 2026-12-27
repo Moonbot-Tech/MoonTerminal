@@ -122,7 +122,8 @@ fn sample_exch(id: CoreId, ip: [u8; 4], exch: Option<u16>) -> CoreSample {
 fn seed_ping_baseline(engine: &mut CoreWarnEngine, from_sec: i64, id: CoreId, rtt: u32) -> i64 {
     let mut sec = from_sec;
     for _ in 0..62 {
-        engine.tick(&[sample_rtt(id, IP, Some(rtt))], sec * 1000);
+        let tick = engine.tick(&[sample_rtt(id, IP, Some(rtt))], sec * 1000);
+        assert!(tick.closed.is_empty());
         sec += 1;
     }
     sec
@@ -153,8 +154,8 @@ fn tick_one(
     ip: [u8; 4],
     cpu: Option<u8>,
     used: Option<u16>,
-) {
-    engine.tick(&[sample(id, ip, cpu, used)], sec * 1000);
+) -> super::TickResult {
+    engine.tick(&[sample(id, ip, cpu, used)], sec * 1000)
 }
 
 const IP: [u8; 4] = [10, 0, 0, 1];
@@ -167,30 +168,29 @@ fn sustained_cpu_opens_then_closes_one_episode() {
     let ip = IpAddr::V4(Ipv4Addr::from(IP));
 
     // One high second is not yet a warning.
-    tick_one(&mut engine, 1, 1, IP, Some(85), Some(500));
+    let mut closed = tick_one(&mut engine, 1, 1, IP, Some(85), Some(500)).closed;
     assert!(!engine.server_cpu_warn(ip), "one high second must not warn");
 
     // Stay high well past the sustain threshold.
     for sec in 2..=(CPU_SUSTAIN_SECS as i64 + 3) {
-        tick_one(&mut engine, sec, 1, IP, Some(85), Some(500));
+        closed.extend(tick_one(&mut engine, sec, 1, IP, Some(85), Some(500)).closed);
     }
     assert!(engine.server_cpu_warn(ip), "sustained high CPU must warn");
     assert_eq!(engine.open_episodes().len(), 1);
-    assert!(engine.episodes().next().is_none(), "nothing closed yet");
+    assert!(closed.is_empty(), "nothing closed yet");
 
     // Drop CPU; the averaging window needs a few low seconds to fall under the threshold.
     let mut sec = CPU_SUSTAIN_SECS as i64 + 4;
     // `sec` is the simulated clock, stepped beside each tick. Folding it into the header hides that.
     #[allow(clippy::explicit_counter_loop)]
     for _ in 0..5 {
-        tick_one(&mut engine, sec, 1, IP, Some(5), Some(500));
+        closed.extend(tick_one(&mut engine, sec, 1, IP, Some(5), Some(500)).closed);
         sec += 1;
     }
     assert!(
         !engine.server_cpu_warn(ip),
         "CPU dropped, warning must clear"
     );
-    let closed: Vec<_> = engine.episodes().collect();
     assert_eq!(closed.len(), 1);
     assert_eq!(closed[0].axis, WarnAxis::SysCpu);
     assert_eq!(closed[0].server_ip, Some(ip));
@@ -206,9 +206,10 @@ fn memory_growth_opens_then_closes_per_core_episode() {
     let mut engine = CoreWarnEngine::default();
 
     // Flat baseline, then a clear rise above the window minimum.
+    let mut closed = Vec::new();
     let rise = [400u16, 400, 400, 400, 420, 460, 500];
     for (i, used) in rise.iter().enumerate() {
-        tick_one(&mut engine, i as i64 + 1, 7, IP, Some(10), Some(*used));
+        closed.extend(tick_one(&mut engine, i as i64 + 1, 7, IP, Some(10), Some(*used)).closed);
     }
     assert!(engine.core_mem_warn(7), "sustained rise must warn");
     assert_eq!(engine.open_episodes().len(), 1);
@@ -218,14 +219,13 @@ fn memory_growth_opens_then_closes_per_core_episode() {
     // `sec` is the simulated clock, stepped beside each tick. Folding it into the header hides that.
     #[allow(clippy::explicit_counter_loop)]
     for _ in 0..3 {
-        tick_one(&mut engine, sec, 7, IP, Some(10), Some(400));
+        closed.extend(tick_one(&mut engine, sec, 7, IP, Some(10), Some(400)).closed);
         sec += 1;
     }
     assert!(
         !engine.core_mem_warn(7),
         "footprint returned, warning must clear"
     );
-    let closed: Vec<_> = engine.episodes().collect();
     assert_eq!(closed.len(), 1);
     assert_eq!(closed[0].axis, WarnAxis::MemGrowth);
     assert_eq!(closed[0].core_id, Some(7));
@@ -257,9 +257,10 @@ fn same_second_tick_is_ignored() {
 #[test]
 fn open_episode_closes_when_its_core_vanishes() {
     let mut engine = CoreWarnEngine::default();
+    let mut closed = Vec::new();
     let rise = [400u16, 400, 400, 400, 420, 460, 500];
     for (i, used) in rise.iter().enumerate() {
-        tick_one(&mut engine, i as i64 + 1, 7, IP, Some(10), Some(*used));
+        closed.extend(tick_one(&mut engine, i as i64 + 1, 7, IP, Some(10), Some(*used)).closed);
     }
     assert_eq!(
         engine.open_episodes().len(),
@@ -268,12 +269,11 @@ fn open_episode_closes_when_its_core_vanishes() {
     );
 
     // The core disappears from the live set while its warning is still active.
-    engine.tick(&[], (rise.len() as i64 + 1) * 1000);
+    closed.extend(engine.tick(&[], (rise.len() as i64 + 1) * 1000).closed);
     assert!(
         engine.open_episodes().is_empty(),
         "a vanished core must close its open episode, not leak it"
     );
-    let closed: Vec<_> = engine.episodes().collect();
     assert_eq!(closed.len(), 1);
     assert_eq!(closed[0].core_id, Some(7));
     assert!(closed[0].end_ms.is_some());
@@ -425,7 +425,7 @@ fn dropped_core_opens_then_recovery_closes_connectivity_episode() {
     let ip = IpAddr::V4(Ipv4Addr::from(IP));
 
     // Both cores come up first, so a later drop reads as a real disconnect (not never-connected).
-    engine.tick(
+    let up = engine.tick(
         &[
             sample_conn(1, IP, ConnStatus::Ready),
             sample_conn(2, IP, ConnStatus::Ready),
@@ -435,7 +435,7 @@ fn dropped_core_opens_then_recovery_closes_connectivity_episode() {
     assert!(!engine.server_conn_warn(ip), "both up must not warn");
 
     // core 2 drops.
-    engine.tick(
+    let dropped = engine.tick(
         &[
             sample_conn(1, IP, ConnStatus::Ready),
             CoreSample {
@@ -457,7 +457,7 @@ fn dropped_core_opens_then_recovery_closes_connectivity_episode() {
     assert_eq!(open_conn, 1);
 
     // The dropped core recovers.
-    engine.tick(
+    let recovered = engine.tick(
         &[
             sample_conn(1, IP, ConnStatus::Ready),
             sample_conn(2, IP, ConnStatus::Ready),
@@ -468,8 +468,9 @@ fn dropped_core_opens_then_recovery_closes_connectivity_episode() {
         !engine.server_conn_warn(ip),
         "recovery must clear the warning"
     );
-    let closed: Vec<_> = engine
-        .episodes()
+    let closed: Vec<_> = [up, dropped, recovered]
+        .into_iter()
+        .flat_map(|tick| tick.closed)
         .filter(|e| e.axis == WarnAxis::Unreachable)
         .collect();
     assert_eq!(closed.len(), 1);
@@ -562,13 +563,19 @@ fn ping_spike_above_baseline_opens_then_closes_per_core_episode() {
     let mut sec = seed_ping_baseline(&mut engine, 1, 4, 40);
 
     // One high sample is not yet a warning (needs the sustain window). 500 ms is well past ×10 of 40.
-    engine.tick(&[sample_rtt(4, IP, Some(2000))], sec * 1000);
+    let mut closed = engine
+        .tick(&[sample_rtt(4, IP, Some(2000))], sec * 1000)
+        .closed;
     sec += 1;
     assert!(!engine.core_ping_warn(4), "one spike second must not warn");
 
     // Stay high past the sustain threshold.
     for _ in 0..(LATENCY_SUSTAIN_SECS as i64 + 1) {
-        engine.tick(&[sample_rtt(4, IP, Some(2000))], sec * 1000);
+        closed.extend(
+            engine
+                .tick(&[sample_rtt(4, IP, Some(2000))], sec * 1000)
+                .closed,
+        );
         sec += 1;
     }
     assert!(engine.core_ping_warn(4), "sustained spike must warn");
@@ -579,15 +586,19 @@ fn ping_spike_above_baseline_opens_then_closes_per_core_episode() {
 
     // Ping returns to its baseline.
     for _ in 0..3 {
-        engine.tick(&[sample_rtt(4, IP, Some(40))], sec * 1000);
+        closed.extend(
+            engine
+                .tick(&[sample_rtt(4, IP, Some(40))], sec * 1000)
+                .closed,
+        );
         sec += 1;
     }
     assert!(
         !engine.core_ping_warn(4),
         "ping back at baseline must clear the warning"
     );
-    let closed: Vec<_> = engine
-        .episodes()
+    let closed: Vec<_> = closed
+        .into_iter()
         .filter(|e| e.axis == WarnAxis::Ping)
         .collect();
     assert_eq!(closed.len(), 1);

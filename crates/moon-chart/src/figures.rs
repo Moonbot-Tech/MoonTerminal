@@ -392,20 +392,9 @@ pub fn build_figure_geometry<'a>(
     if let Some(d) = draft {
         // Preview of the figure being drawn: brighter and thicker, using the style's base line
         // kind, and already showing its readout so a trend line can be aimed while drawing.
-        let ctx = BuildCtx {
-            stroke: Stroke {
-                color: stroke_color(d, 1.0),
-                thickness: d.thickness * FIG_ACTIVE_THICKNESS,
-                kind: d.line_kind,
-            },
-            // A BAND being drawn paints its fill, in the style the finished figure will have: the
-            // Zone and the rectangle ARE areas, and two bare lines do not show the area being
-            // chosen. Every other tool keeps the old empty fill, so a Fibonacci preview does not
-            // push ten moving bands through the zone signature.
-            fill: rgba(d.fill, 1.0),
-            hot: true,
-            handles: false,
-        };
+        let ctx = fig_ctx(d, true, false);
+        // Only the band tools need a fill while drawing the area. In particular,
+        // a Fibonacci preview must not add moving bands to the zone signature.
         // Set, never inherited: the loop above leaves this false when the LAST figure was the one
         // being dragged, and the draft's own fill must not depend on which figure came last.
         //

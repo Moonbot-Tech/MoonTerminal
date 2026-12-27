@@ -14,7 +14,6 @@ pub(super) fn deleted_strategy_row(
     id: u64,
     name: &str,
     kind: &str,
-    _is_short: bool,
     highlighted: bool,
     indent: Pixels,
     step: f32,
@@ -123,7 +122,6 @@ pub(super) fn deleted_strategy_row(
 ///     staged: Visible retained checkbox override, when one exists for this row.
 ///     active: Execution state confirmed by the core for this strategy.
 ///     highlighted: Whether filtering should emphasize the row.
-///     is_short: Whether the strategy trades the short side.
 ///     cut: Whether a pending Cut dims the strategy caption.
 ///     indent: Tree indentation for the row.
 ///     step: Local unscaled text-size step read from the tree's own preference.
@@ -145,7 +143,6 @@ pub(super) fn strategy_row(
     staged: Option<bool>,
     active: Option<bool>,
     highlighted: bool,
-    _is_short: bool,
     cut: bool,
     keys: Option<&crate::strategies::triggers::chips::StrategyChips>,
     indent: Pixels,
@@ -240,8 +237,7 @@ pub(super) fn strategy_row(
                     cx.notify();
                     return;
                 }
-                let order = this.flat_order.clone();
-                if this.apply_click(key, &order, shift, cmd) {
+                if this.apply_click(key, shift, cmd) {
                     this.clamp_selected_section(cx);
                     this.persist_session(cx);
                     cx.notify();

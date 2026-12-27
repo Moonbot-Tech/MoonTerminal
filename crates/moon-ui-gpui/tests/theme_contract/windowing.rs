@@ -46,8 +46,7 @@ fn terminal_windowing_separates_detached_panel_and_chart_contracts() {
         "windowing.rs must expose separate detached panel/chart factories, not one ambiguous detached_window_options"
     );
     assert!(
-        windowing
-            .contains("owned_window_options(title, window_bounds, display_id, None, owner, true)"),
+        windowing.contains("owned_window_options(title, window_bounds, display_id, None, owner)"),
         "detached panel windows must keep owner-aware owned-window semantics"
     );
     // Scoped to the chart factory's own body: the independent Profit Monitor factory now sets the
@@ -1394,9 +1393,11 @@ fn detached_chart_state_uses_the_existing_geometry_and_flush_paths() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let host = fs::read_to_string(root.join("chart_tabs/detached_host/mod.rs")).unwrap();
     let persist = code_only(braced_body(&host, "fn persist_geometry("));
-    assert!(persist.contains("window_geom_rect(window, cx)"));
-    assert!(persist.contains("maximized: saved.maximized"));
-    assert!(persist.contains("fullscreen: saved.fullscreen"));
+    assert!(
+        persist.contains("let mut geom = crate::window::windowing::window_geom_rect(window, cx)")
+    );
+    assert!(persist.contains("geom = geom.keeping_display_of(s.detached)"));
+    assert!(persist.contains("s.detached = Some(geom)"));
     assert!(persist.contains("bk.chart_specs_dirty = true"));
     assert!(!persist.contains("::window_geom(window)"));
 

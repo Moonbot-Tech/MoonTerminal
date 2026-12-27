@@ -111,14 +111,12 @@ impl TradeWindowView {
                 self.record.record_id
             );
             self.traces = TraceState::NotAskable;
-            cx.notify();
             return;
         };
         let core = self.core;
         self.backend.update(cx, |backend, cx| {
             backend.ensure_traces(core, vec![report_uid], 1, cx);
         });
-        self.sync_traces(true, cx);
     }
 
     /// Ask the core again for the subject, past whatever the archive holds.
@@ -258,10 +256,7 @@ impl TradeWindowView {
         neighbours: &[(ChartTradeRecord, Arc<[ArchivedOrderTrace]>)],
         cx: &mut Context<Self>,
     ) {
-        let axis = self
-            .backend
-            .read(cx)
-            .report_axis(&crate::chartdx::axes::display_zone());
+        let axis = super::display_axis(self.backend.read(cx));
         let input = |record: &ChartTradeRecord| {
             let (buy_utc_ms, close_utc_ms) = super::utc_stamps_ms(record, &axis);
             ArchivedOrdersInput {

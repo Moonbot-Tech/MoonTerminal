@@ -291,21 +291,25 @@ impl TapeColumn {
     /// Count the answers of `tasks`, one each and in their order. A page that runs its tapes piece
     /// by piece counts what it has with this.
     pub fn of(tasks: &[TapeTask], answers: Vec<Result<TapeAnswer, Refused>>) -> Self {
-        let counted = |marked: bool| {
-            let results = tasks
-                .iter()
-                .zip(&answers)
-                .flat_map(|(task, answer)| match answer {
-                    Ok(answer) => answer.counted(task.percent, marked),
-                    Err(_) => vec![ReplayedDeal::failed()],
-                });
-            fold(results.collect())
-        };
+        let runs = tasks.iter().zip(&answers);
         Self {
-            closed: counted(false),
-            marked: counted(true).tally,
+            closed: Self::score(runs.clone(), false),
+            marked: Self::score(runs, true).tally,
             answers,
         }
+    }
+
+    /// Score borrowed runs in task order. A search marks open trades at the end of the tape,
+    /// while a displayed column keeps them apart.
+    pub fn score<'a>(
+        runs: impl Iterator<Item = (&'a TapeTask, &'a Result<TapeAnswer, Refused>)>,
+        marked: bool,
+    ) -> VariantScore {
+        let results = runs.flat_map(|(task, answer)| match answer {
+            Ok(answer) => answer.counted(task.percent, marked),
+            Err(_) => vec![ReplayedDeal::failed()],
+        });
+        fold(results.collect())
     }
 }
 
@@ -423,17 +427,30 @@ where
         variants: &[Changes],
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Option<Vec<TapeColumn>> {
+        let columns = self.answer_columns(tasks, variants, cancelled)?;
+        Some(
+            columns
+                .into_iter()
+                .map(|answers| TapeColumn::of(tasks, answers))
+                .collect(),
+        )
+    }
+
+    /// Answers in task order for each variant, without scoring an incomplete batch.
+    /// Returns `None` when cancelled.
+    pub fn answer_columns(
+        &self,
+        tasks: &[TapeTask],
+        variants: &[Changes],
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Option<Vec<Vec<Result<TapeAnswer, Refused>>>> {
         let mut of_variant: Vec<Vec<_>> = variants.iter().map(|_| Vec::new()).collect();
         for of_task in self.answers(tasks, variants, true, cancelled)? {
             for (column, answer) in of_variant.iter_mut().zip(of_task) {
                 column.push(answer);
             }
         }
-        Some(
-            (of_variant.into_iter())
-                .map(|answers| TapeColumn::of(tasks, answers))
-                .collect(),
-        )
+        Some(of_variant)
     }
 
     /// One variant on one tape with the paths of its orders.

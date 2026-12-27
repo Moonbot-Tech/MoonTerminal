@@ -647,7 +647,7 @@ fn coin_chart_empty_source_and_busy_admission() {
         moon_core::market::MarketDataSource::new(moon_core::market::MarketStore::shared(0.0));
     source.set_provider_map(&[(1, 1)].into_iter().collect());
     source.set_provider_exchanges(
-        &[(1, moon_core::feed::ExchangeId::with_dex(1, ""))]
+        [(1, moon_core::feed::ExchangeId::with_dex(1, ""))]
             .into_iter()
             .collect(),
     );
@@ -1116,8 +1116,8 @@ fn chart_quote_volume_matches_replay_slots() {
     let replay = vec![(1000, 100.0, 180.0)];
     assert_eq!(recorder, replay);
     assert_eq!(
-        super::charts::volume(Some(&recorder)),
-        super::charts::volume(Some(&replay))
+        super::charts::volume(&recorder),
+        super::charts::volume(&replay)
     );
 }
 
@@ -1285,7 +1285,7 @@ fn chart_volume_sums_raw_prints_and_keeps_bucket_bound() {
         })
         .collect();
     let slots = super::charts::quote_slots(&ticks);
-    let (_, buckets) = super::charts::volume(Some(&slots));
+    let (_, buckets) = super::charts::volume(&slots);
     assert!(buckets.len() <= 600);
     assert_eq!(buckets.iter().map(|(_, buy, _)| buy).sum::<f64>(), 100000.0);
     assert_eq!(
@@ -1411,7 +1411,7 @@ fn chart_report_lookup_uses_display_id_and_carries_recorder_identity() {
                 qty: 1.0,
                 side: moon_core::feed::Side::Buy,
             }],
-            Some(slots),
+            slots,
             "exchange",
             "UNIT_01".into(),
             moon_core::market::trade_replay::TickThinning::Whole { bucket_ms: 100 },
@@ -1712,8 +1712,8 @@ fn by_section_groups_by_exchange_then_natural_name() {
         (5, "lost".to_string()),
         (4, "A".to_string()),
     ];
-    let ordered = by_section(rows, &venues, |(id, _)| *id, |(_, name)| name);
-    let ids: Vec<u64> = ordered.iter().map(|(_, (id, _))| *id).collect();
+    let ordered = by_section(rows, &venues);
+    let ids: Vec<u64> = ordered.iter().map(|(id, _, _)| *id).collect();
     assert_eq!(ids[0], 5, "the unidentified core leads, as in the terminal");
     // Section order oracle: the terminal's own partition of the two venues.
     let terminal = moon_core::session::core_order::exchange_sections([
@@ -1731,8 +1731,8 @@ fn by_section_groups_by_exchange_then_natural_name() {
         &expected,
         "terminal section order, natural names inside"
     );
-    assert_eq!(ordered[1].0, ordered[2].0);
-    assert_ne!(ordered[2].0, ordered[3].0);
+    assert_eq!(ordered[1].2, ordered[2].2);
+    assert_ne!(ordered[2].2, ordered[3].2);
 }
 
 /// `mini_app/dto.rs:strategy_pending` keeps a toggle Pending inside the 45 s window, then TimedOut

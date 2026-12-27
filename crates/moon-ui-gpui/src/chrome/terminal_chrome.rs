@@ -61,11 +61,8 @@ pub(super) fn gear_trigger() -> MoonButton {
 ///     ticker_sel: Optional core and market selected for the ticker readout.
 ///     core_selector_open: Whether the active-core selector is open.
 ///     market_open: Whether the market badge's picker (currency or deployer) is open.
-///     core_settings_open: Whether the core-settings popover is open.
 ///     core_settings_content: Lazily built content for the open core-settings popover.
-///     quiet_settings_open: Whether the quiet-mode ("sleep") settings popover is open.
 ///     quiet_settings_content: Lazily built content for the open quiet-mode popover.
-///     lite_settings_open: Whether the window preset popover is open.
 ///     lite_settings_content: Lazily built content for the open preset popover.
 ///     lite: This frame's Lite view: which controls are drawn and which one flashes.
 ///     strat_room: Width the previous frame laid the manual-strategy stretch out at
@@ -87,11 +84,8 @@ pub fn header(
     workspace_mode_open: bool,
     core_selector_open: bool,
     market_open: bool,
-    core_settings_open: bool,
     core_settings_content: Option<AnyElement>,
-    quiet_settings_open: bool,
     quiet_settings_content: Option<AnyElement>,
-    lite_settings_open: bool,
     lite_settings_content: Option<AnyElement>,
     lite: &LiteView,
     strat_slot_menu: Option<(moon_core::session::CoreId, usize)>,
@@ -190,7 +184,6 @@ pub fn header(
                 shell.clone(),
                 preset.clone(),
                 backend.read(cx).presets.highlight_picker,
-                lite_settings_open,
                 lite_settings_content,
                 chrome_width,
                 cx,
@@ -302,7 +295,6 @@ pub fn header(
                         "core-gear",
                         MoonPopoverPlacement::BottomStart,
                         crate::shell::core_settings_popup::CONTENT_W,
-                        core_settings_open,
                         core_settings_content,
                         gear_trigger().render(),
                         move |open, window, cx| {
@@ -374,7 +366,6 @@ pub fn header(
         ticker_sel,
         &backend,
         shell,
-        quiet_settings_open,
         quiet_settings_content,
         lite,
         fit,
@@ -447,7 +438,6 @@ fn scoped_readouts(
 ///     ticker_sel: Core and market the ticker reads.
 ///     backend: Shared terminal state.
 ///     shell: Shell owning the popups.
-///     quiet_settings_open: Whether the sleep popover is open.
 ///     quiet_settings_content: Its lazily built content.
 ///     lite: This frame's Lite view.
 ///     shown: The fit shared with the popup.
@@ -463,7 +453,6 @@ fn ambient_readouts(
     ticker_sel: Option<(moon_core::session::CoreId, String)>,
     backend: &Entity<Backend>,
     shell: Entity<Shell>,
-    quiet_settings_open: bool,
     quiet_settings_content: Option<AnyElement>,
     lite: &LiteView,
     shown: HeaderFit,
@@ -499,7 +488,6 @@ fn ambient_readouts(
             crate::chrome::quiet::header_quiet_cluster(
                 backend,
                 shell.clone(),
-                quiet_settings_open,
                 quiet_settings_content,
                 p,
                 cx,
@@ -1264,20 +1252,17 @@ fn core_selector(
 ///     id: Stable element identity; the popover derives its own id from it.
 ///     placement: Which corner of the trigger the popup hangs from.
 ///     content_width: Font-scaled content width the popup declares.
-///     open: Whether the popup is up.
-///     content: Lazily built content, present only while `open`.
+///     content: Present exactly while the popup is open.
 ///     trigger: The button that opens it — the header core gear keeps its own Action-sized button,
 ///         while the quiet-mode gear reuses the panels' shared `popup_gear_trigger`.
 ///     on_open_change: Handler that records the requested open state on Shell.
 ///
 /// Returns:
 ///     The given trigger with its popover attached.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn header_gear_popover(
     id: &'static str,
     placement: MoonPopoverPlacement,
     content_width: f32,
-    open: bool,
     content: Option<AnyElement>,
     trigger: impl IntoElement,
     on_open_change: impl Fn(bool, &mut Window, &mut App) + 'static,
@@ -1285,7 +1270,7 @@ pub(crate) fn header_gear_popover(
     MoonPopover::new(SharedString::from(format!("{id}-popover")))
         .placement(placement)
         .content_width_font(content_width)
-        .open(open)
+        .open(content.is_some())
         .on_open_change(on_open_change)
         .trigger(trigger)
         .content(content.unwrap_or_else(|| div().into_any_element()))

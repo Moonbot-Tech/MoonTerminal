@@ -136,7 +136,7 @@ pub(super) fn slider_specs(
     }
 }
 
-/// The body of one page, or `None` while that page has not been ported yet.
+/// The body of one page.
 ///
 /// Args:
 ///     tab: Page to draw.
@@ -147,7 +147,7 @@ pub(super) fn slider_specs(
 ///     cx: Application context used for font-scaled geometry and for reading control states.
 ///
 /// Returns:
-///     The page body, or `None` when the window should render its own placeholder note instead.
+///     The page body for the selected tab.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn page(
     tab: ExpertTab,
@@ -157,9 +157,9 @@ pub(super) fn page(
     ctx: &PageCtx<'_>,
     p: MoonPalette,
     cx: &App,
-) -> Option<AnyElement> {
+) -> AnyElement {
     match tab {
-        ExpertTab::General => Some(general::body(
+        ExpertTab::General => general::body(
             view,
             store,
             draft,
@@ -167,18 +167,11 @@ pub(super) fn page(
             ctx.streamer.clone(),
             p,
             cx,
-        )),
-        ExpertTab::Login => Some(login::body(view, store, ctx.exchange_key, p, cx)),
-        ExpertTab::Telegram => Some(telegram::body(
-            view,
-            store,
-            draft,
-            ctx.selected_channel,
-            p,
-            cx,
-        )),
-        ExpertTab::AutoBuy => Some(autobuy::body(view, store, draft, p, cx)),
-        ExpertTab::AutoStart => Some(autostart::body(
+        ),
+        ExpertTab::Login => login::body(view, store, ctx.exchange_key, p, cx),
+        ExpertTab::Telegram => telegram::body(view, store, draft, ctx.selected_channel, p, cx),
+        ExpertTab::AutoBuy => autobuy::body(view, store, draft, p, cx),
+        ExpertTab::AutoStart => autostart::body(
             view,
             store,
             draft,
@@ -187,18 +180,16 @@ pub(super) fn page(
             ctx.profit,
             p,
             cx,
-        )),
-        // Moonbot's appearance block sits under its Interface page, on the same tab.
-        ExpertTab::Interface => Some(
-            moon_ui::v_flex()
-                .w_full()
-                .gap(crate::design::ui_px(cx, 12.0))
-                .child(interface::body(view, store, draft, p, cx))
-                .child(view::body(view, store, draft, ctx.view_section, p, cx))
-                .into_any_element(),
         ),
-        ExpertTab::Hotkeys => Some(hotkeys::body(view, ctx.hotkeys_sub, draft, p, cx)),
-        ExpertTab::Special => Some(special::body(
+        // Moonbot's appearance block sits under its Interface page, on the same tab.
+        ExpertTab::Interface => moon_ui::v_flex()
+            .w_full()
+            .gap(crate::design::ui_px(cx, 12.0))
+            .child(interface::body(view, store, draft, p, cx))
+            .child(view::body(view, store, draft, ctx.view_section, p, cx))
+            .into_any_element(),
+        ExpertTab::Hotkeys => hotkeys::body(view, ctx.hotkeys_sub, draft, p, cx),
+        ExpertTab::Special => special::body(
             view,
             store,
             draft,
@@ -207,6 +198,6 @@ pub(super) fn page(
             ctx.remote.as_ref(),
             p,
             cx,
-        )),
+        ),
     }
 }

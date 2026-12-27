@@ -230,7 +230,6 @@ impl ChartTabs {
                 self.backend.clone(),
                 self.group.clone(),
                 num,
-                bucket.clone(),
                 self.epoch,
                 self.theme.clone(),
             )
@@ -587,7 +586,6 @@ impl ChartTabs {
                 self.backend.clone(),
                 self.group.clone(),
                 num,
-                bucket.clone(),
                 self.epoch,
                 self.theme.clone(),
             )
@@ -780,7 +778,6 @@ impl ChartTabs {
                     self.backend.clone(),
                     self.group.clone(),
                     num,
-                    bucket.clone(),
                     self.epoch,
                     self.theme.clone(),
                 )

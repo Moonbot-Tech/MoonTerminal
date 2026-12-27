@@ -79,10 +79,6 @@ pub(crate) struct ScanStats {
     pub dir: std::path::PathBuf,
     /// Entries whose bytes come from a file in the folder, replacements of embedded ones included.
     pub folder_files: usize,
-    /// Of those, the ones holding a number past Moonbot's eighteen — claimed by name
-    /// (`19_x.wav`), or inherited from such a claim by a later `x.wav` replacing its bytes. A
-    /// replacement of an embedded sound inherits 1–18 and is not counted.
-    pub numbered: usize,
     pub rejected: Vec<Rejected>,
 }
 
@@ -165,10 +161,10 @@ impl Catalog {
             (None, None) => a.stem.cmp(&b.stem),
         });
         self.entries.extend(extras);
-        let folder = || self.entries.iter().filter(|e| e.source == Source::Folder);
-        stats.folder_files = folder().count();
-        stats.numbered = folder()
-            .filter(|e| e.ordinal.is_some_and(|n| n >= Self::FIRST_USER_ORDINAL))
+        stats.folder_files = self
+            .entries
+            .iter()
+            .filter(|entry| entry.source == Source::Folder)
             .count();
         self.scanned = true;
         self.stats = stats;

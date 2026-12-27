@@ -21,7 +21,7 @@ use crate::design;
 
 use super::CoreStatusView;
 use super::chart::paint_series;
-use super::ip_cell::{ip_cell, ip_text};
+use super::ip_cell::ip_text;
 use super::model::{ServerKey, ServerStatusGroup};
 use super::ordering::natural_cmp;
 use super::presentation::{
@@ -38,11 +38,20 @@ const CARD_MIN_W: f32 = 260.0;
 ///
 /// Args:
 ///     groups: Server snapshots. Address order from the cache is not the card order.
+///     query: Search text. An empty query keeps every card.
+///     ip_masked: Whether addresses are hidden from search.
 ///
 /// Returns:
-///     The same groups, borrowed, in the order the grid paints.
-pub(super) fn card_order(groups: &[ServerStatusGroup]) -> Vec<&ServerStatusGroup> {
-    let mut ordered: Vec<&ServerStatusGroup> = groups.iter().collect();
+///     Matching groups, borrowed, in the order the grid paints.
+pub(super) fn card_order<'a>(
+    groups: &'a [ServerStatusGroup],
+    query: &str,
+    ip_masked: bool,
+) -> Vec<&'a ServerStatusGroup> {
+    let mut ordered: Vec<_> = groups
+        .iter()
+        .filter(|group| super::cache::card_matches_query(group, query, ip_masked))
+        .collect();
     ordered.sort_by(|a, b| {
         b.has_warn()
             .cmp(&a.has_warn())
@@ -57,38 +66,16 @@ pub(super) fn card_order(groups: &[ServerStatusGroup]) -> Vec<&ServerStatusGroup
 /// is a core.
 ///
 /// Args:
-///     groups: Server snapshots, in any order. This function sorts them.
+///     groups: Matching snapshots already in card order.
 ///
 /// Returns:
 ///     Core ids in the order the cards paint their chips.
-pub(super) fn card_core_order(groups: &[ServerStatusGroup]) -> Vec<Option<CoreId>> {
-    card_order(groups)
+pub(super) fn card_core_order<'a>(
+    groups: impl IntoIterator<Item = &'a ServerStatusGroup>,
+) -> Vec<Option<CoreId>> {
+    groups
         .into_iter()
         .flat_map(|group| group.cores.iter().map(|core| Some(core.id)))
-        .collect()
-}
-
-/// Server cards the grid draws for this search.
-///
-/// Selection and both chip handlers read this same filter, so a hidden card cannot stay
-/// selected or sit in the bulk range.
-///
-/// Args:
-///     groups: Cached server snapshots.
-///     query: Toolbar search, already stored by the panel. Empty keeps every card.
-///     ip_masked: Whether addresses are hidden from search.
-///
-/// Returns:
-///     The groups [`servers_view`] paints, in the cached order.
-pub(super) fn shown_server_groups(
-    groups: &[ServerStatusGroup],
-    query: &str,
-    ip_masked: bool,
-) -> Vec<ServerStatusGroup> {
-    groups
-        .iter()
-        .filter(|group| super::cache::card_matches_query(group, query, ip_masked))
-        .cloned()
         .collect()
 }
 
@@ -301,9 +288,7 @@ fn server_card(
     let server_menu_view = weak_view.clone();
     let name = group.display_name.clone();
     let editing_this = editing == Some(key);
-    let cell = ip_cell(group.address, ip_masked);
-    let ip_unknown = matches!(cell, super::ip_cell::IpCell::Unknown);
-    let ip_label = ip_text(cell);
+    let ip_label = ip_text(group.address, ip_masked);
 
     let designed = design::ui_px(cx, CARD_MIN_W);
     // Grid padding is 12 on each side. A measured dock narrower than the design minimum
@@ -319,10 +304,9 @@ fn server_card(
     } else {
         designed
     };
-    let card_selector = format!("cs-server-{}", key.tree_id());
     v_flex()
         .id(SharedString::from(format!("cs-server-{}", key.tree_id())))
-        .debug_selector(move || card_selector)
+        .debug_selector(|| format!("cs-server-{}", key.tree_id()))
         .min_w(min_w)
         .max_w_full()
         .overflow_hidden()
@@ -414,7 +398,7 @@ fn server_card(
                         .font_family(design::mono())
                         .text_size(design::t_caption(cx))
                         .text_color(rgb(p.text_muted))
-                        .when(ip_unknown, |cell| {
+                        .when(group.address.is_none(), |cell| {
                             cell.tooltip(crate::panels::common::text_tooltip(
                                 t!("core_status.ip_unknown").to_string(),
                             ))
@@ -514,10 +498,8 @@ fn metric_row(
     p: MoonPalette,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let selector = id.to_string();
-    let figure = format!("cs-fig-{id}");
     h_flex()
-        .debug_selector(move || selector)
+        .debug_selector(|| id.to_string())
         .w_full()
         .min_w(px(0.0))
         .items_center()
@@ -532,7 +514,7 @@ fn metric_row(
         )
         .child(
             div().flex_1().min_w_0().child(
-                MoonProgress::new(id)
+                MoonProgress::new(id.clone())
                     .value(value.clamp(0.0, 100.0))
                     .color(color)
                     .height(5.0),
@@ -540,7 +522,7 @@ fn metric_row(
         )
         .child(
             div()
-                .debug_selector(move || figure)
+                .debug_selector(|| format!("cs-fig-{id}"))
                 .flex_none()
                 .font_family(design::mono())
                 .text_size(design::t_caption(cx))
@@ -598,10 +580,9 @@ fn core_chips(
         } else {
             MoonTag::new()
         };
-        let chip_selector = format!("cs-chip-{id}");
         div()
             .id(SharedString::from(format!("cs-chip-{id}")))
-            .debug_selector(move || chip_selector)
+            .debug_selector(|| format!("cs-chip-{id}"))
             .max_w_full()
             .overflow_hidden()
             .tooltip(crate::panels::common::text_tooltip(name.clone()))
@@ -612,14 +593,11 @@ fn core_chips(
                     return;
                 };
                 let (backend, rows, order_cores) = view.update(app, |this, _cx| {
-                    let order_cores: Vec<CoreId> = card_core_order(&shown_server_groups(
-                        &this.cached_groups,
-                        &this.search_query,
-                        this.ip_masked,
-                    ))
-                    .into_iter()
-                    .flatten()
-                    .collect();
+                    let order_cores: Vec<CoreId> =
+                        card_core_order(this.frame_server_cards().iter())
+                            .into_iter()
+                            .flatten()
+                            .collect();
                     (this.backend.clone(), this.cached_rows.clone(), order_cores)
                 });
                 let cores = core_update::resolve_menu_scope(id, &order_cores, &menu_selection);
@@ -643,11 +621,7 @@ fn core_chips(
                     return;
                 };
                 view.update(app, |this, cx| {
-                    let order = card_core_order(&shown_server_groups(
-                        &this.cached_groups,
-                        &this.search_query,
-                        this.ip_masked,
-                    ));
+                    let order = card_core_order(this.frame_server_cards().iter());
                     this.select_core_row(Some(id), &order, modifiers, cx);
                 });
             })
@@ -656,9 +630,8 @@ fn core_chips(
                     .child(div().max_w_full().overflow_hidden().truncate().child(name)),
             )
     });
-    let selector = format!("cs-cores-{}", group.key.tree_id());
     div()
-        .debug_selector(move || selector)
+        .debug_selector(|| format!("cs-cores-{}", group.key.tree_id()))
         .flex()
         .flex_wrap()
         .gap(design::ui_px(cx, 6.0))

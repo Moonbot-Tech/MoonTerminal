@@ -3,7 +3,7 @@
 
 use super::support::*;
 
-/// Replacing `Backend::live_workspace_scope`'s pre-retained `cores.len()` membership count
+/// Replacing `Backend::membership_scope`'s pre-retained `cores.len()` membership count
 /// with the final retained scope count makes a money panel claim that its workspace preset hid
 /// cores that its local filter actually removed.
 #[test]
@@ -14,7 +14,10 @@ fn marker_counts_come_from_the_membership_boundary() {
         "EffectiveCoreScope documents that membership counts precede retained filtering"
     );
     let backend = read_backend();
-    let scope = code_only(braced_body(&backend, "fn live_workspace_scope("));
+    for caller in ["fn live_workspace_scope(", "fn configured_workspace_scope("] {
+        assert!(code_only(braced_body(&backend, caller)).contains("self.membership_scope("));
+    }
+    let scope = code_only(braced_body(&backend, "fn membership_scope("));
     assert!(
         scope.contains("let membership_shown = cores.len();"),
         "shown count must come from membership-filtered cores, not retained IDs"
@@ -246,7 +249,9 @@ fn auto_dock_is_modular_attached_and_charts_first() {
             && preset.contains("horizontal: false")
             && preset.contains(".filter(|name| *name != \"Orders\")")
             && preset.contains("name: \"Orders\".to_string()")
-            && preset.contains("sizes: vec![None, Some(260.0 + 4.0 * design::TABLE_ROW_H)]"),
+            && workspace
+                .contains("const AUTO_ORDERS_HEIGHT: f32 = 260.0 + 4.0 * design::TABLE_ROW_H;")
+            && preset.contains("sizes: vec![None, Some(AUTO_ORDERS_HEIGHT)]"),
         "first-run Auto must keep Log in the flexible upper tabs and reserve four more rows for Orders"
     );
     assert!(

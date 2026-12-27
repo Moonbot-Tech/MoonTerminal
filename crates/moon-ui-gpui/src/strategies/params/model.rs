@@ -104,7 +104,7 @@ impl StrategiesView {
             .collect();
         // Each core's notes come off ITS OWN cursor: two selected cores must never share one
         // watermark, or dismissing one core's notice would silently drop the other's.
-        let mut edit_notes: Vec<(CoreId, StrategyEditNote)> = Vec::new();
+        let mut edit_notes: Vec<(CoreId, &StrategyEditNote)> = Vec::new();
         let mut cores_seen: HashSet<CoreId> = HashSet::new();
         for (core, _) in row_pairs.iter().map(|(key, _)| *key) {
             if !cores_seen.insert(core) {
@@ -112,11 +112,27 @@ impl StrategiesView {
             }
             if let Some(cd) = store.core(core) {
                 let since = self.last_edit_note_seq.get(&core).copied().unwrap_or(0);
-                edit_notes.extend(
-                    cd.strategy_edit_notes_since(since)
-                        .cloned()
-                        .map(|note| (core, note)),
-                );
+                edit_notes.extend(cd.strategy_edit_notes_since(since).map(|note| (core, note)));
+            }
+        }
+        // The newest result for each pair wins, even when it clears a previous adjustment.
+        // Preserve selection order within each severity and copy only the displayed note.
+        let mut edit_note = None;
+        for (core, id) in row_pairs.iter().map(|(key, _)| *key) {
+            let Some(note) = edit_notes
+                .iter()
+                .filter(|(note_core, n)| *note_core == core && n.id == id)
+                .map(|(_, n)| *n)
+                .max_by_key(|n| n.seq)
+            else {
+                continue;
+            };
+            if note.result == StrategyEditResult::Superseded {
+                edit_note = Some((core, note));
+                break;
+            }
+            if edit_note.is_none() && note.result == StrategyEditResult::Adjusted {
+                edit_note = Some((core, note));
             }
         }
         ParamsPanelModel::Content {
@@ -127,7 +143,7 @@ impl StrategiesView {
             common,
             differ,
             pending,
-            edit_notes,
+            edit_note: edit_note.map(|(core, note)| (core, note.clone())),
         }
     }
 }

@@ -66,7 +66,9 @@ fn comparison(way: Way, tabs: &Entity<ChartTabs>, cx: &mut App) -> Entity<AddCha
         }
         s.restore_compare(Some(key(LEAD)), true, c);
         assert_eq!(s.compare_anchor(), Some(key(LEAD)));
-        assert!(s.compare_y.is_some(), "the lead shares its price scale");
+        let window = s.charts[0].panel.read(c).y_window();
+        assert!(window.is_some(), "the lead shares its price scale");
+        assert_eq!(s.charts[1].panel.read(c).comparison_window(), window);
         assert_eq!(roles(s), [Anchor, Follower, Follower]);
         assert_eq!(s.default_kind(), ChartTabKind::Compare);
     });
@@ -117,7 +119,6 @@ fn lose_lead(way: Way, stack: &Entity<AddChartStack>, visual: &mut VisualTestCon
 fn assert_ended(way: Way, stack: &Entity<AddChartStack>, cx: &App) {
     let s = stack.read(cx);
     assert_eq!(s.compare_anchor(), None, "{way:?}");
-    assert_eq!(s.compare_y, None, "{way:?}");
     assert!(!s.compare_orderbook_only(), "{way:?}");
     assert_ne!(s.default_kind(), ChartTabKind::Compare, "{way:?}");
     assert!(roles(s).iter().all(|role| *role == Normal), "{way:?}");

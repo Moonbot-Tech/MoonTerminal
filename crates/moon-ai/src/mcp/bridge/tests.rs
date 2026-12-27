@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// Explicit report ids stay exact and subject to the subsequent access check.
+#[test]
+fn filter_cores_keep_large_ids_exact() {
+    let cfg = AppConfig::headless(Vec::new());
+    let named = json!(["18446744073709551615", "3"]);
+    assert_eq!(
+        readable(&cfg, |_| false, &named).unwrap(),
+        vec![u64::MAX, 3]
+    );
+    assert!(readable(&cfg, |_| true, &json!([3])).is_err());
+    assert!(readable(&cfg, |_| true, &json!([])).unwrap().is_empty());
+}
+
 #[test]
 fn observed_start_state_preserves_unknown_and_independent_agreement() {
     let unknown = trading_observation(true, 1, None, Some(true));

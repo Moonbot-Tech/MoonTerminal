@@ -7,7 +7,7 @@ use super::*;
 /// Compared as a whole when deciding whether a move is worth persisting: the display is part of the
 /// placement, and on macOS — where coordinates are relative to the window's own screen — the same
 /// x/y on a different monitor is a real move that a coordinates-only comparison would discard.
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GeomRect {
     pub x: i32,
     pub y: i32,

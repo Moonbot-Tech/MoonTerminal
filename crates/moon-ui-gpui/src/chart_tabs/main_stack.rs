@@ -76,21 +76,13 @@ pub(crate) struct MainChartStack {
     /// The kind last pushed down to the panels, so an unchanged one costs nothing.
     pushed_kind: Option<moon_core::config::ChartTabKind>,
     compare_anchor: Option<(CoreId, String)>,
-    /// Shared comparison Y range copied from the anchor's current Y window.
-    compare_y: Option<(f32, f32)>,
     /// Broom mode makes the anchor's neighbors show only their order books.
     compare_orderbook_only: bool,
     /// The crowd statistics drawn on the empty screen, while at least one of their tables is
     /// switched on and there is an empty screen to draw them on. See [`empty`].
     ///
-    /// Held rather than rebuilt per frame because it owns the market feed: it exists exactly while
-    /// it is visible, and dropping it is what closes the connections. The set of tables it was
-    /// built for is kept beside it, because that set decides which connections exist — a change
-    /// there rebuilds the view rather than being passed to it.
-    crowd: Option<(
-        crate::crowd::CrowdParts,
-        Entity<crate::crowd::CrowdStatsView>,
-    )>,
+    /// The view holds the feed lease and remembers which boards are enabled, even while covered.
+    crowd: Option<Entity<crate::crowd::CrowdStatsView>>,
     /// Whether the empty screen's ⚙ popup is open.
     empty_settings_open: bool,
     /// The crowd rule's two threshold fields, built the first time that popup is opened. See

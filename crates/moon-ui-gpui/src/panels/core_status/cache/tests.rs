@@ -30,11 +30,11 @@ fn warning(id: u64) -> WarnEpisode {
 
 /// Build a persisted-read key with one server and the requested cores.
 fn warn_key(revision: u64, cores: &[u64]) -> WarnReadKey {
-    WarnReadKey::new(
-        Some(revision),
-        &cores.iter().copied().collect(),
-        &std::collections::HashSet::from(["10.0.0.1".parse().unwrap()]),
-    )
+    WarnReadKey {
+        revision: Some(revision),
+        core_ids: cores.iter().copied().collect(),
+        server_ips: std::collections::HashSet::from(["10.0.0.1".parse().unwrap()]),
+    }
 }
 
 /// An unchanged key must not requery; a revision or effective-scope change must start a new read.
@@ -252,7 +252,7 @@ fn line_signature(lines: &[FlatLine]) -> Vec<String> {
             FlatLine::Core(index) => format!("core:{index}"),
             FlatLine::Section(section) => format!(
                 "section:{:?}:{}:{:?}:{}",
-                section.section, section.label, section.brand, section.members
+                section.section, section.label, section.brand, section.aggregate.cores
             ),
         })
         .collect()

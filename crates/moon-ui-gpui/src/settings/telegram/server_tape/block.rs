@@ -1,8 +1,8 @@
 //! The production tape page composition, shared by Settings and fixture-only GPUI tests.
 
-use super::keep::{KeepState, db_tile, keep_note, keep_state, period, purge_counts};
+use super::keep::{KeepState, keep_note, keep_state, period, purge_counts};
 use super::{
-    TapeEd, catchup_breakdown, catchup_sentence, catchup_state, catchup_tiles, plural_key,
+    TapeEd, catchup_breakdown, catchup_sentence, catchup_state, plural_key, station_tiles,
     tape_breakdown, tape_status_strip, tape_tiles,
 };
 use crate::design;
@@ -198,10 +198,7 @@ pub(super) fn server_tape_block(
         || ed.awaiting_keep.is_some()
         || matches!(state, KeepState::Old | KeepState::Purging { .. });
     let kind = catchup_state(c);
-    let mut tiles = c.map(|c| catchup_tiles(kind, c)).unwrap_or_default();
-    if let Some(c) = c {
-        tiles.push(db_tile(c));
-    }
+    let tiles = station_tiles(kind, c);
     let keep = ed.draft_keep.unwrap_or(TapeKeep {
         max_age_days: DEFAULT_MAX_AGE_DAYS,
         record_emulator: true,

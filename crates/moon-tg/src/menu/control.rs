@@ -185,15 +185,16 @@ pub(super) fn answer_text(
 }
 
 /// The question for a coin: which one, how to spell it, and the way back.
-fn ask_coin(host: &dyn TgHost, core: CoreId, lift: bool, said: Option<String>) -> Rendered {
+fn ask_coin(host: &dyn TgHost, core: CoreId, lift: bool) -> Rendered {
     let question = match lift {
         true => t!("telegram.control.ask_coin_lift", core = name(host, core)),
         false => t!("telegram.control.ask_coin_ban", core = name(host, core)),
     };
-    let mut lines: Vec<String> = said.into_iter().collect();
-    lines.push(question.to_string());
-    lines.push(t!("telegram.control.ask_coin_hint").to_string());
-    lines.push(blacklist_now(host, core));
+    let lines = vec![
+        question.to_string(),
+        t!("telegram.control.ask_coin_hint").to_string(),
+        blacklist_now(host, core),
+    ];
     (
         t!("telegram.control.blacklist").to_string(),
         lines,
@@ -354,7 +355,7 @@ fn screen(
 ) -> Rendered {
     use ControlAction as A;
     match action {
-        A::Cores(page) => cores(host, usize::from(page), None),
+        A::Cores(page) => cores(host, usize::from(page)),
         A::Core(core) => core_card(host, core, None),
         A::All => all_card(host, None),
         A::Run {
@@ -483,7 +484,7 @@ fn screen(
             host.state_mut()
                 .awaiting_coin
                 .insert(chat, (core, lift, Instant::now() + ASK_FOR));
-            ask_coin(host, core, lift, None)
+            ask_coin(host, core, lift)
         }
         A::Strategies { core, page } => strategies(host, core, usize::from(page), None),
         A::StrategyToggle { core, id, on, page } => {
@@ -502,7 +503,7 @@ fn screen(
             };
             strategies(host, core, usize::from(page), said)
         }
-        A::Orders { core, page } => orders(host, core, usize::from(page), None),
+        A::Orders { core, page } => orders(host, core, usize::from(page)),
         A::Order { core, uid } => order_card(host, core, uid, None),
         A::OrderPanic { core, uid, .. } => {
             if !take_confirmation(host, chat, action) {
@@ -591,12 +592,32 @@ fn confirm(question: String, action: ControlAction, back: ControlAction) -> Rend
     )
 }
 
+fn page_nav(
+    page: usize,
+    pages: usize,
+    action: impl Fn(u16) -> ControlAction,
+) -> Vec<InlineKeyboardButton> {
+    let to = |page: usize| action(u16::try_from(page).unwrap_or(u16::MAX));
+    let mut nav = Vec::new();
+    if page > 0 {
+        nav.push(button("\u{25c0}".into(), to(page - 1)));
+    }
+    nav.push(InlineKeyboardButton::callback(
+        format!("{}/{pages}", page + 1),
+        MenuAction::Noop.callback(),
+    ));
+    if page + 1 < pages {
+        nav.push(button("\u{25b6}".into(), to(page + 1)));
+    }
+    nav
+}
+
 /// The cores, `page` of them, with "all cores" on top.
-fn cores(host: &dyn TgHost, page: usize, said: Option<String>) -> Rendered {
+fn cores(host: &dyn TgHost, page: usize) -> Rendered {
     let all = control::owner_cores(host);
     let pages = all.len().div_ceil(PAGE).max(1);
     let page = page.min(pages - 1);
-    let mut lines: Vec<String> = said.into_iter().collect();
+    let mut lines = Vec::new();
     let mut rows = vec![vec![button(
         format!("\u{1f310} {}", t!("telegram.control.all")),
         ControlAction::All,
@@ -615,19 +636,7 @@ fn cores(host: &dyn TgHost, page: usize, said: Option<String>) -> Rendered {
         )]);
     }
     if pages > 1 {
-        let to = |page: usize| ControlAction::Cores(u16::try_from(page).unwrap_or(u16::MAX));
-        let mut nav = Vec::new();
-        if page > 0 {
-            nav.push(button("\u{25c0}".into(), to(page - 1)));
-        }
-        nav.push(InlineKeyboardButton::callback(
-            format!("{}/{pages}", page + 1),
-            MenuAction::Noop.callback(),
-        ));
-        if page + 1 < pages {
-            nav.push(button("\u{25b6}".into(), to(page + 1)));
-        }
-        rows.push(nav);
+        rows.push(page_nav(page, pages, ControlAction::Cores));
     }
     (t!("telegram.button_control").to_string(), lines, rows)
 }
@@ -887,22 +896,10 @@ fn strategies(host: &dyn TgHost, core: CoreId, page: usize, said: Option<String>
         })
         .collect();
     if pages > 1 {
-        let to = |page: usize| ControlAction::Strategies {
+        rows.push(page_nav(page, pages, |page| ControlAction::Strategies {
             core,
-            page: u16::try_from(page).unwrap_or(u16::MAX),
-        };
-        let mut nav = Vec::new();
-        if page > 0 {
-            nav.push(button("\u{25c0}".into(), to(page - 1)));
-        }
-        nav.push(InlineKeyboardButton::callback(
-            format!("{}/{pages}", page + 1),
-            MenuAction::Noop.callback(),
-        ));
-        if page + 1 < pages {
-            nav.push(button("\u{25b6}".into(), to(page + 1)));
-        }
-        rows.push(nav);
+            page,
+        }));
     }
     rows.push(vec![button(
         format!("\u{2b05}\u{fe0f} {}", name(host, core)),
@@ -912,18 +909,17 @@ fn strategies(host: &dyn TgHost, core: CoreId, page: usize, said: Option<String>
 }
 
 /// One core's open positions, `page` of them, newest first.
-fn orders(host: &dyn TgHost, core: CoreId, page: usize, said: Option<String>) -> Rendered {
+fn orders(host: &dyn TgHost, core: CoreId, page: usize) -> Rendered {
     let all = control::open_orders(host, core);
     let pages = all.len().div_ceil(PAGE).max(1);
     let page = page.min(pages - 1);
-    let mut lines: Vec<String> = said.into_iter().collect();
-    lines.push(
+    let lines = vec![
         match all.is_empty() {
             true => t!("telegram.control.no_orders"),
             false => t!("telegram.control.pick_order"),
         }
         .to_string(),
-    );
+    ];
     let mut rows: Vec<Vec<InlineKeyboardButton>> = all
         .iter()
         .skip(page * PAGE)
@@ -939,22 +935,10 @@ fn orders(host: &dyn TgHost, core: CoreId, page: usize, said: Option<String>) ->
         })
         .collect();
     if pages > 1 {
-        let to = |page: usize| ControlAction::Orders {
+        rows.push(page_nav(page, pages, |page| ControlAction::Orders {
             core,
-            page: u16::try_from(page).unwrap_or(u16::MAX),
-        };
-        let mut nav = Vec::new();
-        if page > 0 {
-            nav.push(button("\u{25c0}".into(), to(page - 1)));
-        }
-        nav.push(InlineKeyboardButton::callback(
-            format!("{}/{pages}", page + 1),
-            MenuAction::Noop.callback(),
-        ));
-        if page + 1 < pages {
-            nav.push(button("\u{25b6}".into(), to(page + 1)));
-        }
-        rows.push(nav);
+            page,
+        }));
     }
     rows.push(vec![button(
         format!("\u{2b05}\u{fe0f} {}", name(host, core)),

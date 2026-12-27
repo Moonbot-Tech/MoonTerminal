@@ -41,7 +41,6 @@ impl ChartDataState {
             orders: OrdersStyle::default(),
             draw_take_profit: true,
             show_position_age: true,
-            follow: true,
             present_rate_hz: 60.0,
             w: 1024,
             h: 576,

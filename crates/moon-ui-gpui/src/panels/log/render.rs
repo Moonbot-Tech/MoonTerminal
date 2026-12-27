@@ -305,6 +305,22 @@ fn coin_at_head(msg: &str) -> Option<Range<usize>> {
     (bytes.get(tail) == Some(&b'[')).then_some(start..at)
 }
 
+/// Byte ranges of maximal ASCII ticker tokens, in message order.
+fn ticker_ranges(msg: &str) -> impl Iterator<Item = Range<usize>> {
+    let bytes = msg.as_bytes();
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        while i < bytes.len() && !is_tick(bytes[i]) {
+            i += 1;
+        }
+        let start = i;
+        while i < bytes.len() && is_tick(bytes[i]) {
+            i += 1;
+        }
+        (start < i).then_some(start..i)
+    })
+}
+
 /// Collect coin names that any line in the buffer states outright: at its head, or as a
 /// market-shaped token.
 ///
@@ -316,18 +332,8 @@ pub(super) fn collect_coin_bases(lines: &[LogLine]) -> HashSet<String> {
         if let Some(head) = coin_at_head(&l.msg) {
             set.insert(l.msg[head].to_string());
         }
-        let bytes = l.msg.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if !is_tick(bytes[i]) {
-                i += 1;
-                continue;
-            }
-            let start = i;
-            while i < bytes.len() && is_tick(bytes[i]) {
-                i += 1;
-            }
-            if let Some(base) = market_base(&l.msg[start..i]) {
+        for range in ticker_ranges(&l.msg) {
+            if let Some(base) = market_base(&l.msg[range]) {
                 set.insert(base);
             }
         }
@@ -345,23 +351,13 @@ pub(super) fn find_coin(msg: &str, known: &HashSet<String>) -> Option<(Range<usi
     if let Some(head) = coin_at_head(msg) {
         return Some((head.clone(), msg[head].to_string()));
     }
-    let bytes = msg.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if !is_tick(bytes[i]) {
-            i += 1;
-            continue;
-        }
-        let start = i;
-        while i < bytes.len() && is_tick(bytes[i]) {
-            i += 1;
-        }
-        let word = &msg[start..i];
+    for range in ticker_ranges(msg) {
+        let word = &msg[range.clone()];
         if let Some(base) = market_base(word) {
-            return Some((start..i, base));
+            return Some((range, base));
         }
         if word.len() >= 2 && known.contains(word) {
-            return Some((start..i, word.to_string()));
+            return Some((range, word.to_string()));
         }
     }
     None

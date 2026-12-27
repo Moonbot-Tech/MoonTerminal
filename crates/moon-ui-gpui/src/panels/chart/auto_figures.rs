@@ -63,8 +63,8 @@ const READ_RETRY: [Duration; 3] = [
 ];
 
 /// How often a row whose newest bucket the cache had not filled yet is rechecked. The job stops
-/// reporting it as lagging [`job::LAG_CAP_MS`] after the bucket's close, which bounds the rechecks
-/// to about twenty per bar.
+/// reporting it as lagging [`moon_chart::auto_figures::scan::LAG_CAP_MS`] after the bucket closes,
+/// which bounds the rechecks to about twenty per bar.
 const LAG_RECHECK: Duration = Duration::from_secs(15);
 
 /// How long an `Auto` row's span has to stay past a hysteresis threshold before the row switches

@@ -274,23 +274,6 @@
     100% { opacity: 1; }
 }
 
-.chart-actions .order-actions {
-    padding: var(--sp-3) var(--sp-4) var(--sp-1);
-}
-
-.chart-actions .order-actions .cmd {
-    flex: 1;
-    min-height: var(--tap);
-    padding: 0 var(--sp-3-5);
-    font-size: var(--fs-label);
-    font-weight: 500;
-    border-radius: var(--r-ctl);
-}
-
-.chart-actions .order-actions .cmd-cancel {
-    color: var(--ink);
-}
-
 @media (prefers-reduced-motion: reduce) {
     .chart-skeleton,
     .live-dot {

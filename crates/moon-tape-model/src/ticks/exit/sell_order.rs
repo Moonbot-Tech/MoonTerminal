@@ -615,6 +615,7 @@ impl<'a> SellLevel<'a> {
         let mut bars: Vec<_> = deal
             .bars
             .as_deref()
+            .filter(|_| sl_on)
             .unwrap_or_default()
             .iter()
             .filter(|b| {
@@ -712,8 +713,7 @@ impl<'a> SellLevel<'a> {
             .bars
             .iter()
             .filter(|b| b.from_ms >= from && b.to_ms <= due)
-            .map(|b| if side.long { b.high } else { b.low })
-            .filter(|p| p.is_finite() && *p > 0.0);
+            .map(|b| if side.long { b.high } else { b.low });
         let prints = side.extreme_between(seen, from, due);
         side.extreme(prints.into_iter().chain(bars))
     }
