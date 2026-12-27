@@ -728,15 +728,7 @@ impl Making {
                 TradeReplaySource::Ticks
             },
             venue: self.venue,
-            window: ReplayWindow {
-                from_ms,
-                to_ms,
-                open_ms: from_ms,
-                close_ms: to_ms,
-                margin_ms: 0,
-                long_position_ms: i64::MAX,
-                over_budget: false,
-            },
+            window: ReplayWindow::symmetric(from_ms, to_ms, 0, i64::MAX),
             tf_ms,
             candles,
             ticks,

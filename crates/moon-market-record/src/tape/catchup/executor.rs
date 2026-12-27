@@ -233,15 +233,7 @@ fn rest_plan(missing: &Coverage, route: TradeRoute, now_ms: i64) -> TickPlan {
     };
     // The planner already shaped the focus. This window admits every missing span before the
     // intersection below removes held islands, without re-reading mutable recording settings.
-    let window = ReplayWindow {
-        from_ms: from,
-        to_ms: to,
-        open_ms: from,
-        close_ms: to,
-        margin_ms: 0,
-        long_position_ms: i64::MAX,
-        over_budget: false,
-    };
+    let window = ReplayWindow::symmetric(from, to, 0, i64::MAX);
     let earliest = route.retention_ms().map(|retention| {
         now_ms
             .saturating_sub(retention)

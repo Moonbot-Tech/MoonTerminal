@@ -79,15 +79,8 @@ impl Trade {
                     .saturating_add(self.long_position_ms.max(margin)),
             )),
             Some(close_ms) => {
-                let window = ReplayWindow {
-                    from_ms: self.open_ms.saturating_sub(margin),
-                    to_ms: close_ms.saturating_add(margin),
-                    open_ms: self.open_ms,
-                    close_ms,
-                    margin_ms: margin,
-                    long_position_ms: self.long_position_ms,
-                    over_budget: false,
-                };
+                let window =
+                    ReplayWindow::symmetric(self.open_ms, close_ms, margin, self.long_position_ms);
                 moon_tape_model::ticks::tail::focus_with_tail(&window, self.tail_ms)
             }
         }

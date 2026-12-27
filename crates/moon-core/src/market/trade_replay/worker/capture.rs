@@ -15,15 +15,12 @@ use super::*;
 ///     The stretches to copy, ascending; one or two.
 pub(super) fn capture_spans(request: &CaptureRequest, settle: bool) -> Coverage {
     let margin = request.margin_ms.max(0);
-    let window = ReplayWindow {
-        from_ms: request.open_ms.saturating_sub(margin),
-        to_ms: request.close_ms.saturating_add(margin),
-        open_ms: request.open_ms,
-        close_ms: request.close_ms,
-        margin_ms: margin,
-        long_position_ms: request.long_position_ms,
-        over_budget: false,
-    };
+    let window = ReplayWindow::symmetric(
+        request.open_ms,
+        request.close_ms,
+        margin,
+        request.long_position_ms,
+    );
     let spans = window.focus_spans();
     match settle {
         true => spans,

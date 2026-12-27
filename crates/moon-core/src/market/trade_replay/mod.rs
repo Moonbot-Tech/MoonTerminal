@@ -401,16 +401,8 @@ pub fn fit_for_chart(
     close_ms: i64,
     budget: usize,
 ) -> (Vec<Tick>, TickThinning) {
-    let keep = ReplayWindow {
-        from_ms: open_ms.saturating_sub(KEEP_RAW_MS),
-        to_ms: close_ms.saturating_add(KEEP_RAW_MS),
-        open_ms,
-        close_ms,
-        margin_ms: KEEP_RAW_MS,
-        long_position_ms: long_position_ms(),
-        over_budget: false,
-    }
-    .raw_spans();
+    let keep =
+        ReplayWindow::symmetric(open_ms, close_ms, KEEP_RAW_MS, long_position_ms()).raw_spans();
     fit_ticks_around(ticks, budget, &keep)
 }
 

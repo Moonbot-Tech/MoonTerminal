@@ -126,15 +126,7 @@ pub enum Latch {
 /// Shape exactly the same focus as live recording, using the settings of this planning pass.
 pub fn needed(trade: &CatchupTrade, shape: &Shape) -> Coverage {
     let margin = shape.margin_ms.max(0);
-    let window = ReplayWindow {
-        from_ms: trade.open_ms.saturating_sub(margin),
-        to_ms: trade.close_ms.saturating_add(margin),
-        open_ms: trade.open_ms,
-        close_ms: trade.close_ms,
-        margin_ms: margin,
-        long_position_ms: shape.long_ms,
-        over_budget: false,
-    };
+    let window = ReplayWindow::symmetric(trade.open_ms, trade.close_ms, margin, shape.long_ms);
     focus_with_tail(&window, shape.tail_ms)
 }
 

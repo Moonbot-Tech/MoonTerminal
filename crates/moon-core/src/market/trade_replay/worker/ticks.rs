@@ -217,27 +217,7 @@ pub(super) fn serve_ticks_with(
                                     && tick.time_ms <= to_ms as f64
                             })
                             .collect();
-                        if let Some(cache) = persisted {
-                            cache.insert(
-                                &key.0,
-                                &key.1,
-                                from_ms,
-                                to_ms,
-                                inside.clone(),
-                                TileSource::Venue,
-                            );
-                        }
-                        let gained = !inside.is_empty();
-                        lock_tiles(tiles).insert(
-                            key.clone(),
-                            from_ms,
-                            to_ms,
-                            inside,
-                            TileSource::Venue,
-                        );
-                        if gained {
-                            super::super::trade_cache::note_filed(&key.0, &key.1);
-                        }
+                        file_venue_ticks(tiles, persisted, &key, from_ms, to_ms, inside);
                     }
                     fill.deferred
                 }
@@ -549,26 +529,7 @@ pub(super) fn serve_ticks_with(
                     time_ms >= from_ms && time_ms <= to_ms
                 })
                 .collect();
-            if let Some(cache) = &persisted {
-                cache.insert(
-                    &request.address.exchange_key,
-                    &request.market,
-                    from_ms,
-                    to_ms,
-                    inside.clone(),
-                    TileSource::Venue,
-                );
-            }
-            let gained = !inside.is_empty();
-            lock_tiles(tiles).insert(key.clone(), from_ms, to_ms, inside, TileSource::Venue);
-            // After the tiles hold them, whatever became of the file write: held queries read
-            // the tiles, so a reader that refused this market asks again (`filed_since`).
-            if gained {
-                super::super::trade_cache::note_filed(
-                    &request.address.exchange_key,
-                    &request.market,
-                );
-            }
+            file_venue_ticks(tiles, persisted, &key, from_ms, to_ms, inside);
         }
     }
     if ticks.is_empty() {
@@ -604,6 +565,32 @@ pub(super) fn serve_ticks_with(
         retry_on_reopen = true;
     }
     Ok((series, retry_on_reopen))
+}
+
+/// Preserve empty coverage, but wake readers only after new prints are present in the tiles.
+fn file_venue_ticks(
+    tiles: &Mutex<TickTileStore>,
+    persisted: Option<&super::trade_cache::TradeCache>,
+    key: &TileKey,
+    from_ms: i64,
+    to_ms: i64,
+    ticks: Vec<Tick>,
+) {
+    if let Some(cache) = persisted {
+        cache.insert(
+            &key.0,
+            &key.1,
+            from_ms,
+            to_ms,
+            ticks.clone(),
+            TileSource::Venue,
+        );
+    }
+    let gained = !ticks.is_empty();
+    lock_tiles(tiles).insert(key.clone(), from_ms, to_ms, ticks, TileSource::Venue);
+    if gained {
+        super::super::trade_cache::note_filed(&key.0, &key.1);
+    }
 }
 
 /// Use at most two UTC days per trade endpoint and keep any intervening gap as candles.
