@@ -19,7 +19,7 @@ use super::super::super::shell::{ToolbarActs, ToolbarWrite, toolbar_el};
 use super::super::auto::{AutoCardActs, AutoCardModel, AutoView, auto_card_el};
 use super::super::coin_kpi_labels;
 use super::super::fields::{
-    ChipKind, FieldChip, ListFieldActs, ListFieldModel, list_field_el, pending_text,
+    ChipKind, ListFieldActs, ListFieldModel, PickCoin, list_field_el, pending_text,
 };
 use super::super::filter_bar::{FilterBarActs, FilterBarModel, filter_bar_el};
 use super::super::rows::CoinCounts;
@@ -515,13 +515,14 @@ fn long_token() -> String {
     format!("X{}", "W".repeat(3 * MAX_TOKEN_LEN))
 }
 
-fn chip(token: &str, kind: ChipKind) -> FieldChip {
-    FieldChip {
+fn chip(token: &str, kind: ChipKind) -> PickCoin {
+    PickCoin {
         token: token.into(),
         text: token.to_string().into(),
         tip: "tip".into(),
         id: format!("an-pick-chip-{token}").into(),
         kind,
+        at: None,
         alpha: 1.0,
     }
 }
@@ -559,7 +560,7 @@ fn delta() -> PendingDelta {
 }
 
 /// The short entries every length check reads.
-fn short_chips() -> Vec<FieldChip> {
+fn short_chips() -> Vec<PickCoin> {
     vec![
         chip("XAAA", ChipKind::Saved),
         chip("XBBB", ChipKind::Added),
