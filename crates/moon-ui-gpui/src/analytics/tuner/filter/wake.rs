@@ -177,7 +177,12 @@ fn after(f: &StratFilters, flags: &[(&'static str, bool)]) -> StratFilters {
             "IgnoreVolume" => after.ignore_volume = ignore,
             "IgnoreBase" => after.ignore_base = ignore,
             "UseBV_SV_Filter" => after.use_bvsv = !ignore,
-            _ => {}
+            _ if ignore => {
+                after.other_ignores.insert(flag);
+            }
+            _ => {
+                after.other_ignores.remove(flag);
+            }
         }
     }
     after
@@ -347,8 +352,9 @@ pub(super) fn with_woken(
 
 /// The Ignore flags a finished change list writes, as `(flag, ignore)`.
 fn flags_in(changes: &[(String, String)]) -> Vec<(&'static str, bool)> {
-    const FLAGS: [&str; 6] = [
+    const FLAGS: [&str; 7] = [
         "IgnoreFilters",
+        "IgnoreTime",
         "IgnorePing",
         "IgnoreDelta",
         "IgnoreVolume",
@@ -377,7 +383,7 @@ fn flags_in(changes: &[(String, String)]) -> Vec<(&'static str, bool)> {
 ///     strat: The anchor strategy's card.
 ///     changes: The change list the dialog confirms.
 ///     bulk: Whether the save fans out to several strategies.
-pub(super) fn warnings(
+pub(in crate::analytics::tuner) fn warnings(
     strat: &StratFilters,
     changes: &[(String, String)],
     bulk: bool,

@@ -460,6 +460,7 @@ analytics.time.by_hour: "按小时"
 analytics.time.field_week: "WorkingWeekTime"
 analytics.time.field_day: "WorkingTime(d)"
 analytics.time.field_hour: "WorkingTime(h)"
+analytics.time.kept: "以下时段限制仍然有效，未纳入估算 — %{list}"
 # Current strategy-field value column containing the raw WorkingTime or WorkingWeekTime string.
 analytics.time.cur: "策略中"
 analytics.time.cur_varies: "各不相同"

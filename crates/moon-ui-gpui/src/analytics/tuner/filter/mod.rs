@@ -18,7 +18,7 @@ pub(in crate::analytics::tuner) mod schema_fit;
 /// Its own state: the threshold grid, the staged ignore flags, the suggestion settings.
 pub(in crate::analytics::tuner) mod state;
 /// What a save wakes besides the bounds it writes.
-mod wake;
+pub(super) mod wake;
 
 use std::collections::HashMap;
 use std::sync::Arc;

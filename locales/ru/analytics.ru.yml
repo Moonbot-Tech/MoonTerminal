@@ -462,6 +462,7 @@ analytics.time.by_hour: "По часам"
 analytics.time.field_week: "WorkingWeekTime"
 analytics.time.field_day: "WorkingTime(d)"
 analytics.time.field_hour: "WorkingTime(h)"
+analytics.time.kept: "Сохранится и это ограничение, его нет в расчёте — %{list}"
 # Current strategy-field value column containing the raw WorkingTime or WorkingWeekTime string.
 analytics.time.cur: "в стратегии"
 analytics.time.cur_varies: "разное"

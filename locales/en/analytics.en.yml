@@ -460,6 +460,7 @@ analytics.time.by_hour: "By hour"
 analytics.time.field_week: "WorkingWeekTime"
 analytics.time.field_day: "WorkingTime(d)"
 analytics.time.field_hour: "WorkingTime(h)"
+analytics.time.kept: "This schedule also applies and was excluded from the estimate — %{list}"
 # Current strategy-field value column containing the raw WorkingTime or WorkingWeekTime string.
 analytics.time.cur: "in strategy"
 analytics.time.cur_varies: "varies"

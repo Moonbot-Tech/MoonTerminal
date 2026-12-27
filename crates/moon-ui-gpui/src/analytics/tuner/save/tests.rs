@@ -19,6 +19,11 @@ fn live_core(values: Vec<(String, String)>) -> CoreData {
         ("Comment", ""),
         ("MinVolume", "100"),
         ("MaxVolume", "100000"),
+        ("WorkingTime", ""),
+        ("WorkingWeekTime", ""),
+        ("IgnoreTime", "No"),
+        ("FundingBefore", "0"),
+        ("IgnoreFilters", "Yes"),
     ]
     .map(|(name, default)| SchemaField {
         name: name.into(),
@@ -330,6 +335,48 @@ fn latest_coin_list_and_pending_comment_survive_confirmation_and_copy() {
         .collect();
     assert_eq!(copied["Comment"], "latest");
     assert_eq!(copied["CoinsBlackList"], "BTC,SOL_0626");
+}
+
+#[test]
+fn a_weekday_edit_keeps_each_live_daily_window_and_wakes_stored_limits() {
+    use crate::analytics::tuner::{filter::wake, time::state::TimeTunerState};
+    let _locale = crate::test_locale::force("en");
+    let mut grid = TimeTunerState::load();
+    grid.bounds[0][0] = ("1".into(), "5".into());
+    grid.ign_filters_cur = true;
+    grid.ignore_cur = true;
+    let changes = grid.changes();
+    assert!(!changes.iter().any(|(key, _)| key == "WorkingTime"));
+    for (core, window) in [(11, "10:00-11:00"), (22, "5-10")] {
+        let data = live_core(vec![
+            ("WorkingTime".into(), window.into()),
+            ("IgnoreTime".into(), "YES".into()),
+            ("FundingBefore".into(), "60".into()),
+        ]);
+        let (_, source) = write_source(Some(&data), &target(101, core), None).unwrap();
+        let card = moon_core::db::tuner::StratFilters::from_live(source);
+        assert_eq!(
+            grid.retained_windows(source, &changes),
+            [format!("WorkingTime={window}")]
+        );
+        let warnings = wake::warnings(&card, &changes, false).join(" ");
+        assert!(warnings.contains("MaxVolume"));
+        assert!(warnings.contains("FundingBefore = 60"));
+        for remaining in ["IgnoreFilters", "IgnoreTime"] {
+            let partial = changes
+                .iter()
+                .filter(|(name, _)| name != remaining)
+                .cloned()
+                .collect::<Vec<_>>();
+            assert!(
+                !wake::warnings(&card, &partial, false)
+                    .join(" ")
+                    .contains("FundingBefore")
+            );
+        }
+        assert_eq!(wake::warnings(&card, &changes, true).len(), 1);
+        assert!(grid.retained_windows(source, &[]).is_empty());
+    }
 }
 
 #[test]

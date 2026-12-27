@@ -296,6 +296,16 @@ impl AnalyticsView {
             return self.set_write_error(t!("analytics.save_not_storable").to_string(), cx);
         }
         for (i, item) in checked.iter().enumerate() {
+            if self.strat_mode == super::StratMode::Time {
+                let kept = self.time_tuner.retained_windows(item.source, &item.changes);
+                if !kept.is_empty() {
+                    dlg.warns.push(format!(
+                        "{}: {}",
+                        item.label,
+                        t!("analytics.time.kept", list = kept.join(", "))
+                    ));
+                }
+            }
             if dlg.coins.is_some() {
                 let mut cleared = Vec::new();
                 for (key, value) in &item.changes {

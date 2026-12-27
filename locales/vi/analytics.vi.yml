@@ -462,6 +462,7 @@ analytics.time.by_hour: "Theo giờ"
 analytics.time.field_week: "WorkingWeekTime"
 analytics.time.field_day: "WorkingTime(d)"
 analytics.time.field_hour: "WorkingTime(h)"
+analytics.time.kept: "Giới hạn này vẫn áp dụng nhưng chưa được tính — %{list}"
 # Current strategy-field value column containing the raw WorkingTime or WorkingWeekTime string.
 analytics.time.cur: "trong chiến lược"
 analytics.time.cur_varies: "khác nhau"

@@ -34,20 +34,19 @@ use crate::design::{moon, moon_alpha};
 use moon_core::db::analytics::HourStat;
 
 impl AnalyticsView {
-    fn live_schedule(&self, cx: &gpui::App) -> Option<([String; 2], bool, bool)> {
-        let fields = self.live_fields(cx)?;
+    fn live_schedule(fields: moon_core::feed::StrategySource<'_>) -> ([String; 2], bool, bool) {
         let flag = |name| {
             fields
                 .text(name)
                 .and_then(moon_core::feed::strategy_deps::as_bool)
                 .unwrap_or(false)
         };
-        Some((
+        (
             ["WorkingWeekTime", "WorkingTime"]
                 .map(|name| fields.text(name).unwrap_or_default().to_string()),
             flag("IgnoreTime"),
             flag("IgnoreFilters"),
-        ))
+        )
     }
 
     /// Recompute the time axis after a user-controlled draft or scope change.
@@ -166,7 +165,7 @@ impl AnalyticsView {
             .sel_strategy
             .as_ref()
             .and_then(|(k, _)| super::parse_strat_key(k));
-        let live = self.live_schedule(cx);
+        let live = self.live_fields(cx).map(Self::live_schedule);
         if live.is_some() {
             self.time_tuner.apply_current_read(live.clone(), false);
         }

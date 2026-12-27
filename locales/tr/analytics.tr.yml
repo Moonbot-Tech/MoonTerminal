@@ -462,6 +462,7 @@ analytics.time.by_hour: "Saate göre"
 analytics.time.field_week: "WorkingWeekTime"
 analytics.time.field_day: "WorkingTime(d)"
 analytics.time.field_hour: "WorkingTime(h)"
+analytics.time.kept: "Bu kısıtlama da geçerli olacak, hesaplamaya dahil edilmedi — %{list}"
 # Current strategy-field value column containing the raw WorkingTime or WorkingWeekTime string.
 analytics.time.cur: "stratejide"
 analytics.time.cur_varies: "değişiyor"
