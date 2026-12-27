@@ -46,21 +46,27 @@ pub struct Carried {
 /// Read the complete strategy set of the core at `cfg`.
 pub fn read_set(cfg: ClientConfig, timeout: Duration) -> anyhow::Result<StrategySet> {
     let client = connect(cfg, timeout)?;
-    let set = wait_for(&client, timeout, "the core's strategy list", |strats| {
-        (strats.last_modified() != 0).then(|| StrategySet {
-            strategies: strats
-                .confirmed()
-                .cloned()
-                .map(|mut row| {
-                    row.checked = strats
-                        .confirmed_checked(row.strategy_id)
-                        .unwrap_or(row.checked);
-                    row
-                })
-                .collect(),
-            folders: strats.folders().map(str::to_owned).collect(),
-        })
-    });
+    let set = wait_for(
+        &client,
+        timeout,
+        &|| false,
+        "the core's strategy list",
+        |strats| {
+            (strats.last_modified() != 0).then(|| StrategySet {
+                strategies: strats
+                    .confirmed()
+                    .cloned()
+                    .map(|mut row| {
+                        row.checked = strats
+                            .confirmed_checked(row.strategy_id)
+                            .unwrap_or(row.checked);
+                        row
+                    })
+                    .collect(),
+                folders: strats.folders().map(str::to_owned).collect(),
+            })
+        },
+    );
     let _ = client.disconnect();
     set
 }
@@ -70,9 +76,10 @@ pub fn write_set(
     cfg: ClientConfig,
     set: &StrategySet,
     timeout: Duration,
+    cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<Carried> {
     let client = connect(cfg, timeout)?;
-    let result = write_on(&client, set, timeout);
+    let result = write_on(&client, set, timeout, cancelled);
     let _ = client.disconnect();
     result
 }
@@ -86,19 +93,25 @@ pub fn write_on(
     wire: &impl StrategyWire,
     set: &StrategySet,
     timeout: Duration,
+    cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<Carried> {
     // A core that has never versioned its list — a fresh one holding only the default set it made
     // itself — sends no list on connect at all (measured on a 7.72 core). Give a versioned list a
     // moment to arrive, then go on either way.
-    let _ = wait_for(wire, SETTLE, "the new core's strategy list", |strats| {
-        (strats.last_modified() != 0 || strats.last_server_epoch() != 0).then_some(())
-    });
+    let _ = wait_for(
+        wire,
+        SETTLE,
+        cancelled,
+        "the new core's strategy list",
+        |strats| (strats.last_modified() != 0 || strats.last_server_epoch() != 0).then_some(()),
+    );
     let wanted: HashSet<u64> = set.strategies.iter().map(|s| s.strategy_id).collect();
     // The folder tree can be sent only to a core that versions one; without it every row still
     // carries its folder in `path`, and only folders holding no strategy are left out.
     let has_folder_tree = wire
         .with_view(|strats| strats.folders_last_modified() != 0)
         .unwrap_or(false);
+    anyhow::ensure!(!cancelled(), "move cancelled");
     if has_folder_tree {
         wire.sync_local_strategies_with_folders(set.strategies.clone(), set.folders.clone())?;
     } else {
@@ -108,19 +121,19 @@ pub fn write_on(
     wait_for(
         wire,
         timeout,
+        cancelled,
         "the new core to publish the strategies as sent",
         |view| matching_rows(view, set).then_some(()),
     )?;
     // A snapshot does not transmit the check as a checked delta.
-    let mut refused: Vec<_> = set
-        .strategies
-        .iter()
-        .filter_map(|row| {
-            wire.set_checked(row.strategy_id, row.checked)
-                .err()
-                .map(|error| format!("{}: {error}", row.strategy_id))
-        })
-        .collect();
+    let mut refused = Vec::new();
+    for row in &set.strategies {
+        anyhow::ensure!(!cancelled(), "move cancelled");
+        if let Err(error) = wire.set_checked(row.strategy_id, row.checked) {
+            refused.push(format!("{}: {error}", row.strategy_id));
+        }
+    }
+    anyhow::ensure!(!cancelled(), "move cancelled");
     if let Err(error) = wire.send_checked_delta() {
         refused.push(format!("checked delta: {error}"));
     }
@@ -132,6 +145,7 @@ pub fn write_on(
     let extra = wait_for(
         wire,
         timeout,
+        cancelled,
         "the new core to confirm the strategies as sent",
         |view| {
             confirmed_set(view, set, has_folder_tree).then(|| {
@@ -142,12 +156,13 @@ pub fn write_on(
             })
         },
     )?;
-    // Every extra is asked for before any failure is reported: stopping at the first would leave
-    // the rest on the core.
-    let refused: Vec<String> = extra
-        .iter()
-        .filter_map(|id| wire.delete(*id, "").err().map(|e| format!("{id}: {e}")))
-        .collect();
+    // Report all refused IDs, but never issue a further delete after cancellation.
+    for &id in &extra {
+        anyhow::ensure!(!cancelled(), "move cancelled");
+        if let Err(error) = wire.delete(id, "") {
+            refused.push(format!("{id}: {error}"));
+        }
+    }
     anyhow::ensure!(
         refused.is_empty(),
         "the new core's own strategies were not all deleted ({})",
@@ -157,6 +172,7 @@ pub fn write_on(
     wait_for(
         wire,
         timeout,
+        cancelled,
         "the new core to delete its own strategies",
         |strats| {
             (strats.confirmed().count() == wanted.len()
@@ -210,11 +226,13 @@ pub fn connect(cfg: ClientConfig, timeout: Duration) -> anyhow::Result<MoonClien
 fn wait_for<T>(
     wire: &impl StrategyWire,
     timeout: Duration,
+    cancelled: &dyn Fn() -> bool,
     what: &str,
     mut ready: impl FnMut(StrategyView<'_>) -> Option<T>,
 ) -> anyhow::Result<T> {
     let deadline = Instant::now() + timeout;
     loop {
+        anyhow::ensure!(!cancelled(), "move cancelled");
         if let Some(value) = wire.with_view(&mut ready).flatten() {
             return Ok(value);
         }

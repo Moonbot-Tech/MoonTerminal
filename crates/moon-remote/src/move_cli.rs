@@ -308,7 +308,7 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
         plan.source_still_stopped()?;
     }
     start(&conn, &privilege, dir, say)?;
-    let strategies = plan.carry_strategies(say).with_context(|| {
+    let strategies = plan.carry_strategies(say, &|| false).with_context(|| {
         format!("the new core started at {dir}. Keep both copies. Check the strategies before switching terminals")
     })?;
     core_move::finish(&conn, &privilege, dir, say)

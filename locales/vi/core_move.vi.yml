@@ -70,7 +70,7 @@ core_move.cancel_before_stop: "Chưa gửi yêu cầu dừng. Lõi mới chưa k
 core_move.cancel_stopping: "Lõi cũ vẫn có thể dừng. Lõi mới chưa chạy. Giữ cả hai bản."
 core_move.cancel_stopped: "Lõi cũ đã dừng. Lõi mới chưa chạy. Giữ cả hai bản và kiểm tra tự khởi động."
 core_move.cancel_starting: "Lõi mới có thể đang giao dịch. Giữ hai bản và kiểm tra cả hai dịch vụ trước khi khởi động lại."
-core_move.cancel_running: "Lõi mới đã chạy. Terminal vẫn dùng địa chỉ cũ. Kiểm tra cả hai dịch vụ trước khi giao dịch."
+core_move.cancel_running: "Lõi mới đã chạy. Terminal vẫn dùng địa chỉ cũ. Kiểm tra cả hai dịch vụ trước khi giao dịch. Các chiến lược có thể đã thay đổi một phần."
 core_move.recheck_source: "Kiểm tra cả hai dịch vụ. Chỉ tiếp tục nếu đã tắt lõi cũ và tự khởi động. Nếu không, cả hai lõi có thể giao dịch cùng tài khoản."
 core_move.check_strategies: "Chưa xác nhận chiến lược. Kiểm tra trên lõi mới trước khi đổi địa chỉ."
 core_move.cleanup: "Lõi mới đã chạy. Kiểm tra KeepOrdersAfterCrash trong %{dir}. Dọn dẹp thất bại. %{reason}"

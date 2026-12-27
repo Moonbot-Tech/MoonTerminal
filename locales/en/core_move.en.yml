@@ -70,7 +70,7 @@ core_move.cancel_before_stop: "No shutdown was requested. The new core was not s
 core_move.cancel_stopping: "The old core may still stop. The new one was not started. Keep both copies."
 core_move.cancel_stopped: "The old core was stopped. The new one was not started. Keep both copies and check auto-start."
 core_move.cancel_starting: "The new core may be trading. Keep both copies and check both services before restarting either one."
-core_move.cancel_running: "The new core started. The terminal still points to the old address. Check both services before trading."
+core_move.cancel_running: "The new core started. The terminal still points to the old address. Check both services before trading. Strategy changes may already have been applied in part."
 core_move.recheck_source: "Check both services. The old core and its auto-start must be off before you continue. Otherwise both cores could trade the same account."
 core_move.check_strategies: "Strategies not confirmed. Check them on the new core before switching the terminal."
 core_move.cleanup: "The new core started. Check KeepOrdersAfterCrash in %{dir}. Final cleanup failed. %{reason}"

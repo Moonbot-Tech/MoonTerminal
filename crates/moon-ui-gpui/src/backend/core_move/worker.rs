@@ -534,7 +534,7 @@ fn run_move(
             anyhow::ensure!(!cancelled(), "move cancelled");
             let logged_in = settle(&conn, &privilege, &dir, &send);
             anyhow::ensure!(!cancelled(), "move cancelled");
-            let strategies = plan.carry_strategies(say)?;
+            let strategies = plan.carry_strategies(say, cancelled)?;
             if !strategies {
                 let review = if plan.strategies.is_some() {
                     Review::Either

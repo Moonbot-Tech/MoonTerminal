@@ -395,7 +395,11 @@ impl Plan {
 
     /// True only when the new core confirmed the carried strategies.
     /// No source set or an optional write failure requires manual verification.
-    pub fn carry_strategies(&self, say: &mut dyn FnMut(MoveStep)) -> anyhow::Result<bool> {
+    pub fn carry_strategies(
+        &self,
+        say: &mut dyn FnMut(MoveStep),
+        cancelled: &dyn Fn() -> bool,
+    ) -> anyhow::Result<bool> {
         let Some(set) = &self.strategies else {
             return Ok(false);
         };
@@ -405,7 +409,7 @@ impl Plan {
             .map(|ip| ip.to_string())
             .ok_or_else(|| anyhow::anyhow!("the new packet names no address"))?;
         let cfg = config(&self.packet, &host, self.packet.port)?;
-        match strategies::write_set(cfg, set, CORE_TIMEOUT) {
+        match strategies::write_set(cfg, set, CORE_TIMEOUT, cancelled) {
             Ok(carried) => {
                 say(MoveStep::StrategiesWritten {
                     written: carried.written,
@@ -413,7 +417,7 @@ impl Plan {
                 });
                 Ok(true)
             }
-            Err(e) if !self.carry_required => {
+            Err(e) if !self.carry_required && !cancelled() => {
                 say(MoveStep::Warning(
                     MoveWarning::StrategiesNotConfirmed,
                     format!("{e:#}"),

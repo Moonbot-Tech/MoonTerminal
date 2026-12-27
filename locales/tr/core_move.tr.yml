@@ -70,7 +70,7 @@ core_move.cancel_before_stop: "Durdurma isteği gönderilmedi. Yeni çekirdek ba
 core_move.cancel_stopping: "Eski çekirdek hâlâ durabilir. Yenisi başlatılmadı. İki kopyayı da koruyun."
 core_move.cancel_stopped: "Eski çekirdek durduruldu. Yeni çekirdek başlatılmadı. Her iki kopyayı koruyun ve otomatik başlatmayı denetleyin."
 core_move.cancel_starting: "Yeni çekirdek işlem yapıyor olabilir. İki kopyayı da koruyun ve yeniden başlatmadan önce iki hizmeti denetleyin."
-core_move.cancel_running: "Yeni çekirdek başladı. Terminal hâlâ eski adreste. İşlemden önce iki hizmeti de kontrol edin."
+core_move.cancel_running: "Yeni çekirdek başladı. Terminal hâlâ eski adreste. İşlemden önce iki hizmeti de kontrol edin. Stratejiler kısmen değişmiş olabilir."
 core_move.recheck_source: "İki hizmeti denetleyin. Eski çekirdek ve otomatik başlatması kapalıysa devam edin. Aksi halde iki çekirdek aynı hesapta işlem yapabilir."
 core_move.check_strategies: "Stratejiler doğrulanmadı. Terminali değiştirmeden önce yeni çekirdekte kontrol edin."
 core_move.cleanup: "Yeni çekirdek başladı. %{dir} içindeki KeepOrdersAfterCrash ayarını denetleyin. Son temizleme başarısız. %{reason}"

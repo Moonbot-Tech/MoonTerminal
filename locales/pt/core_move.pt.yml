@@ -70,7 +70,7 @@ core_move.cancel_before_stop: "Não houve pedido de parada. O novo núcleo não 
 core_move.cancel_stopping: "O núcleo antigo ainda pode parar. O novo não foi iniciado. Guarde ambas as cópias."
 core_move.cancel_stopped: "O núcleo antigo parou. O novo não foi iniciado. Guarde as duas cópias e verifique a inicialização automática."
 core_move.cancel_starting: "O novo núcleo pode estar operando. Guarde ambas as cópias e verifique os dois serviços antes de reiniciar."
-core_move.cancel_running: "O novo núcleo iniciou. O terminal ainda usa o endereço antigo. Verifique os dois serviços antes de operar."
+core_move.cancel_running: "O novo núcleo iniciou. O terminal ainda usa o endereço antigo. Verifique os dois serviços antes de operar. Algumas alterações nas estratégias podem ter sido aplicadas."
 core_move.recheck_source: "Confira os dois serviços. Continue só se o núcleo antigo e sua inicialização automática estiverem desativados. Ambos podem operar na mesma conta."
 core_move.check_strategies: "Estratégias não confirmadas. Confira no novo núcleo antes de trocar o terminal."
 core_move.cleanup: "Novo núcleo iniciado. Confira KeepOrdersAfterCrash em %{dir}. Falha na limpeza final. %{reason}"
