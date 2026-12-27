@@ -243,6 +243,12 @@ fn a_queued_start_reply_cannot_overrule_cancellation_or_restart_the_move() {
                             job.station.as_deref(),
                             Some(rust_i18n::t!("core_move.station.none").as_ref())
                         );
+                        b.station.hosts_unreadable = true;
+                        b.station_follow_core(uid, cx);
+                        assert_eq!(
+                            b.core_moves.get(uid).unwrap().station.as_deref(),
+                            Some(rust_i18n::t!("telegram.server.records_unreadable").as_ref())
+                        );
                     })
                 });
             });

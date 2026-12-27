@@ -1152,7 +1152,12 @@ impl Backend {
     /// runs now. A terminal with no station of its own says so to the core's move and sends nothing.
     pub(crate) fn station_follow_core(&mut self, uid: u64, cx: &mut Context<Self>) {
         let Some(target) = self.station.known.clone() else {
-            self.core_move_note(uid, t!("core_move.station.none").to_string());
+            if self.station.hosts_unreadable {
+                self.core_move_note(uid, t!("telegram.server.records_unreadable").to_string());
+                self.key_change_station_failed(uid);
+            } else {
+                self.core_move_note(uid, t!("core_move.station.none").to_string());
+            }
             return;
         };
         if self.station.running {

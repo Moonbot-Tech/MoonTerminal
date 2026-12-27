@@ -988,40 +988,45 @@ fn run(
             let here = saved_local_cores(&all, &[uid]);
             let fresh = cores_sync::reconcile(&here, &listing, status.core_uid_high_water);
             let row = fresh.iter().find(|row| row.terminal_uid == Some(uid));
-            let wanted = match row {
+            let outcome = match row {
                 Some(row) if row.state == cores_sync::RowState::Same => {
-                    say(Progress::Text(
-                        rust_i18n::t!("core_move.station.same").to_string(),
-                    ));
-                    None
+                    // Legacy listings compare the address in the key, even after a move.
+                    if here.iter().any(|core| !core.endpoint_override.is_empty())
+                        && listing.iter().any(|core| {
+                            Some(core.uid) == row.station_uid && core.endpoint_override.is_none()
+                        })
+                    {
+                        Progress::step(Step::EndpointNotSent, &row.name)
+                    } else {
+                        Progress::Text(t!("core_move.station.same").to_string())
+                    }
                 }
                 Some(cores_sync::Row {
                     state: cores_sync::RowState::KeyDiffers | cores_sync::RowState::NameDiffers,
                     station_uid: Some(station_uid),
                     ..
-                }) => Some(Upsert {
-                    terminal_uid: uid,
-                    station_uid: *station_uid,
-                    add: false,
-                }),
-                _ => {
-                    say(Progress::Text(
-                        rust_i18n::t!("core_move.station.not_followed").to_string(),
-                    ));
-                    None
+                }) => {
+                    let mut key = picked_core_key(&all, uid)?;
+                    key.uid = *station_uid;
+                    let mut outcome = Progress::Text(t!("core_move.station.sent").to_string());
+                    station::push_cores_with_add_flags(
+                        &target,
+                        &[key],
+                        &[false],
+                        None,
+                        &mut |event| match event {
+                            Progress::Step {
+                                step: Step::EndpointNotSent,
+                                ..
+                            } => outcome = event,
+                            _ => say(event),
+                        },
+                    )?;
+                    outcome
                 }
+                _ => Progress::Text(t!("core_move.station.not_followed").to_string()),
             };
-            if let Some(wanted) = wanted {
-                let selected =
-                    cores_sync::selected_changes(&[wanted], &fresh).ok_or(CoresChanged)?;
-                if !selected.is_empty() {
-                    let keys = upsert_keys(&all, &selected)?;
-                    station::push_cores_with_add_flags(&target, &keys, &[false], None, say)?;
-                }
-                say(Progress::Text(
-                    rust_i18n::t!("core_move.station.sent").to_string(),
-                ));
-            }
+            say(outcome);
             Ok(Done::Ok {
                 transferred: false,
                 bot: None,
