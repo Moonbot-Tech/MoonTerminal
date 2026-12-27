@@ -329,6 +329,7 @@ impl AnalyticsView {
             return;
         }
         if !self.ticks.tape_reading
+            && probe::armed()
             && self.ticks.data.data().is_some_and(|d| d.fit() > 0)
             && probe::fire()
         {

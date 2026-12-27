@@ -1540,7 +1540,8 @@ impl TicksState {
     /// in the column for one of its own.
     pub(in crate::analytics::tuner) fn variant_changes(&self) -> Vec<(String, String)> {
         let mut changes = changes_of(&self.variant);
-        if self.axis == TicksAxis::Backtest
+        if !changes.is_empty()
+            && self.axis == TicksAxis::Backtest
             && let Some(data) = self.data.data()
         {
             let mut rows = (data.grid.iter())

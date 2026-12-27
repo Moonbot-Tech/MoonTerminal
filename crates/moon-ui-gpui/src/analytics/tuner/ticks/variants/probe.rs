@@ -38,7 +38,7 @@ pub(super) fn restarts() -> Option<usize> {
 }
 
 /// Whether the channel is armed.
-fn armed() -> bool {
+pub(super) fn armed() -> bool {
     armed_delay().is_some()
 }
 
