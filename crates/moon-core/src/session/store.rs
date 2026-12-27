@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::applog::LogLine;
+use crate::feed::StrategyEditCursor;
 use crate::feed::{
     AssetsSnapshot, ChartAlertUpdate, ChartTextRows, ClientSettings, ConnStatus, CoreFeatures,
     CoreTelegramState, CoreTgEvent, DetectRow, EngineActionKind, EngineActionResult,
@@ -1239,31 +1240,41 @@ impl CoreData {
             .filter(move |note| note.seq > seq)
     }
 
-    /// Classify one pending strategy edit against notes pushed since `since` and this core's open
-    /// rows.
-    ///
-    /// The three-way rule this codifies -- a resolving note wins, else a `TimedOut` open row,
-    /// else still pending -- used to be reimplemented at every call site that watches a submitted
-    /// edit; keeping it here means the two watchers (the coin-menu toast queue and the tuner's
-    /// bulk-write banner) can never drift apart on what counts as resolved. `TimedOut` is derived
-    /// only from the open row's phase, never from the note ring: upstream marks a timeout in
-    /// place and emits no resolved note for it.
-    ///
-    /// Args:
-    ///     id: Strategy id the caller submitted an edit for.
-    ///     since: The caller's own per-core note cursor (`0` to scan the whole retained ring).
-    ///         Not read or mutated by this call -- callers own their own cursor bookkeeping.
-    ///
-    /// Returns:
-    ///     The classification; see [`StrategyEditOutcome`].
-    pub fn resolve_strategy_edit(&self, id: u64, since: u64) -> StrategyEditOutcome {
-        if let Some(note) = self.strategy_edit_notes_since(since).find(|n| n.id == id) {
-            return StrategyEditOutcome::Resolved(note.result);
+    /// Capture the boundary between earlier replies and a new edit, including any
+    /// timeout still visible until the feed publishes the replacement open row.
+    pub fn strategy_edit_cursor(&self, id: u64) -> StrategyEditCursor {
+        StrategyEditCursor {
+            id,
+            incarnation: self.operation_incarnation,
+            since: self.strategy_edit_note_seq,
+            previous_timeout: self
+                .strategy_edit(id)
+                .filter(|row| row.phase == StrategyEditPhase::TimedOut)
+                .map(|row| row.submitted_at_ms),
         }
-        if self.strategy_edit(id).map(|row| row.phase) == Some(StrategyEditPhase::TimedOut) {
-            return StrategyEditOutcome::TimedOut;
+    }
+
+    /// An open edit can be newer than a reply delivered in the same batch.
+    /// Once the strategy settles, use the last echo since submission.
+    pub fn resolve_strategy_edit(&self, cursor: StrategyEditCursor) -> StrategyEditOutcome<'_> {
+        if self.operation_incarnation != cursor.incarnation {
+            return StrategyEditOutcome::Interrupted;
         }
-        StrategyEditOutcome::Pending
+        if let Some(row) = self.strategy_edit(cursor.id) {
+            return if row.phase == StrategyEditPhase::TimedOut
+                && Some(row.submitted_at_ms) != cursor.previous_timeout
+            {
+                StrategyEditOutcome::TimedOut
+            } else {
+                StrategyEditOutcome::Pending
+            };
+        }
+        self.strategy_edit_notes
+            .iter()
+            .rev()
+            .take_while(|n| n.seq > cursor.since)
+            .find(|n| n.id == cursor.id)
+            .map_or(StrategyEditOutcome::Pending, StrategyEditOutcome::Resolved)
     }
 
     /// Begin a replacement feed without carrying endpoint-scoped telemetry across connections.

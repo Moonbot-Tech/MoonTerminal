@@ -603,10 +603,6 @@ impl AnalyticsView {
         self.coins.invalidate();
         self.ticks.invalidate();
         self.coin_lists.invalidate();
-        // The write banner speaks about an edit that was kept for a retry. `invalidate` has
-        // just thrown that edit away with the scope it belonged to, so the banner would go on
-        // promising something recoverable that no longer exists.
-        self.write_error = None;
         self.reload_axis(self.strat_mode, cx);
         cx.notify();
     }

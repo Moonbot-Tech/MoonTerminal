@@ -142,7 +142,7 @@ impl AnalyticsView {
         // needed here, and only here among these three, because a clean resolution pushes a
         // window-level toast.
         cx.observe_in(&backend, window, |this, _backend, window, cx| {
-            this.drain_strategy_edit_watch(window, cx);
+            this.drain_strategy_edit_watch(Some(window), cx);
             this.catch_up_with_cleaning(cx);
             this.name_core_exchanges(cx);
         })
@@ -393,7 +393,7 @@ impl AnalyticsView {
             undated_error: None,
             undated_expanded: session.undated_expanded,
             write_error: None,
-            strategy_edit_watch: None,
+            strategy_edit_watch: HashMap::new(),
             strat_purge: None,
             purge_seq: 0,
             busy_ops: 0,

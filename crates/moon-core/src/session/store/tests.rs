@@ -2242,6 +2242,71 @@ fn coalesced_partial_turns_after_a_gap_do_not_close_unrelated_orders() {
     }
 }
 
+#[test]
+fn strategy_watches_ignore_past_replies_and_follow_one_shared_echo() {
+    use crate::feed::{
+        StrategyEditOutcome::*, StrategyEditPhase, StrategyEditRow, StrategyEditSnapshot,
+    };
+
+    let mut core = CoreData::new();
+    core.apply(resolutions(7..8));
+    let timeout = |submitted_at_ms| {
+        FeedMsg::StrategyEdits(StrategyEditSnapshot {
+            open: vec![StrategyEditRow {
+                id: 7,
+                phase: StrategyEditPhase::TimedOut,
+                submitted_at_ms,
+                fields: Vec::new(),
+            }],
+            resolved: Vec::new(),
+        })
+    };
+    core.apply(timeout(10));
+    let first = core.strategy_edit_cursor(7);
+    assert_eq!(core.resolve_strategy_edit(first), Pending);
+    let second = core.strategy_edit_cursor(7);
+    let other = core.strategy_edit_cursor(8);
+    core.apply(timeout(20));
+    assert_eq!(core.resolve_strategy_edit(first), TimedOut);
+    core.begin_connection_attempt();
+    core.apply(resolutions(7..8));
+    for watch in [first, second] {
+        assert!(matches!(core.resolve_strategy_edit(watch), Resolved(note) if note.seq == 2));
+    }
+    assert_eq!(core.resolve_strategy_edit(other), Pending);
+    core.apply(FeedMsg::CoreProcessRestarted);
+    core.apply(resolutions(8..9));
+    assert_eq!(core.resolve_strategy_edit(other), Interrupted);
+}
+
+#[test]
+fn same_batch_reply_does_not_hide_a_newer_edit() {
+    use crate::feed::{
+        StrategyEditOutcome::*, StrategyEditPhase, StrategyEditResult, StrategyEditRow,
+    };
+    let mut core = CoreData::new();
+    let cursor = core.strategy_edit_cursor(7);
+    let FeedMsg::StrategyEdits(mut batch) = resolutions(7..8) else {
+        unreachable!()
+    };
+    batch.open.push(StrategyEditRow {
+        id: 7,
+        phase: StrategyEditPhase::Pending,
+        submitted_at_ms: 100,
+        fields: Vec::new(),
+    });
+    core.apply(FeedMsg::StrategyEdits(batch.clone()));
+    assert_eq!(core.resolve_strategy_edit(cursor), Pending);
+    batch.open.clear();
+    let mut adjusted = batch.resolved[0].clone();
+    adjusted.result = StrategyEditResult::Adjusted;
+    batch.resolved.push(adjusted);
+    core.apply(FeedMsg::StrategyEdits(batch));
+    assert!(
+        matches!(core.resolve_strategy_edit(cursor), Resolved(note) if note.result == StrategyEditResult::Adjusted)
+    );
+}
+
 /// A resolution message of `ids`, each confirming revision `(1, id)`.
 fn resolutions(ids: std::ops::Range<u64>) -> FeedMsg {
     let actual = Arc::new(moonproto::StrategySnapshot::new(

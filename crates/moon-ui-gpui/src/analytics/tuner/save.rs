@@ -26,6 +26,15 @@ use moon_core::db::tuner::ticks::params::{
 #[cfg(test)]
 mod tests;
 
+/// Keep a large bulk failure short enough for the dismiss button to remain reachable.
+fn target_preview(targets: &[String]) -> String {
+    if targets.len() > 3 {
+        format!("{} +{}", targets[..3].join(", "), targets.len() - 3)
+    } else {
+        targets.join(", ")
+    }
+}
+
 /// The dimmed area behind the write dialog. It occludes, so the click that closes the dialog does
 /// not also press the control under it.
 fn save_backdrop(p: MoonPalette) -> Stateful<Div> {
@@ -296,7 +305,6 @@ impl AnalyticsView {
         write: InlineWrite,
         cx: &mut Context<Self>,
     ) {
-        self.write_error = None;
         let authority_current =
             self.save_authority_is_current(&write.authority, &write.targets, cx);
         if inline_write_decision(
@@ -572,9 +580,6 @@ impl AnalyticsView {
         let Some(dlg) = self.tuner.save_dialog.take() else {
             return;
         };
-        // A new attempt supersedes the previous complaint — it is about to be answered by
-        // this write's own outcome.
-        self.write_error = None;
         if !self.save_authority_is_current(&dlg.authority, &dlg.targets, cx) {
             log::info!("analytics: stale Save/Copy confirmation refused before dispatch");
             return;
@@ -738,9 +743,7 @@ impl AnalyticsView {
             "analytics: 'Make a copy' — cores {}/{total}",
             total - failed.len()
         );
-        if failed.is_empty() {
-            self.write_error = None;
-        } else {
+        if !failed.is_empty() {
             // Report partial delivery separately when at least one core accepted the command.
             let err = failed.join("; ");
             let msg = if landed.is_some() {
@@ -930,45 +933,34 @@ impl AnalyticsView {
                                 .push((t.sid as u64, payload));
                         }
                     }
-                    // Per-core resolved-note cursor, captured BEFORE the first send: installed
-                    // after dispatch, a fast resolution lands before the cursor exists and the
-                    // outcome is missed entirely. Fixed for the watch's whole life — each drain
-                    // rescans from it rather than advancing it, since the ring keeps every note
-                    // until eviction.
-                    let mut since: HashMap<u64, u64> = HashMap::new();
-                    {
-                        let store = this.backend.read(cx).session.store();
-                        for core in by_core.keys() {
-                            let cursor = store
-                                .core(*core)
-                                .and_then(|cd| {
-                                    cd.strategy_edit_notes_since(0).last().map(|n| n.seq)
-                                })
-                                .unwrap_or(0);
-                            since.insert(*core, cursor);
-                        }
-                    }
+                    // Collect replies already published before replacing any watch for the same pair.
+                    this.drain_strategy_edit_watch(None, cx);
                     let mut sent_cores = 0usize;
                     let mut failed: Vec<String> = Vec::new();
-                    // Only successful queues enter the watch — a pair whose send failed would
-                    // hang there forever.
-                    let mut pending: Vec<(u64, u64)> = Vec::new();
-                    {
-                        let b = this.backend.read(cx);
-                        for (core, edits) in &by_core {
-                            let n = edits.len();
-                            match b.session.edit_strategies(*core, edits.clone()) {
-                                Ok(()) => {
-                                    sent_cores += 1;
-                                    pending.extend(edits.iter().map(|(sid, _)| (*core, *sid)));
-                                }
-                                Err(e) => {
-                                    log::warn!(
-                                        "analytics: changes → core {core} ({n} strategies) \
-                                         not sent: {e:#}"
-                                    );
-                                    failed.push(format!("{core}: {e:#}"));
-                                }
+                    let b = this.backend.read(cx);
+                    for (core, edits) in by_core {
+                        let Some(data) = b.session.store().core(core) else {
+                            failed.push(format!("{core}: {}", t!("analytics.write_failed_stale", n = edits.len())));
+                            continue;
+                        };
+                        let watches = edits.iter().map(|(sid, _)| {
+                            let name = data.strategies.iter().find(|s| s.id == *sid)
+                                .map_or_else(|| sid.to_string(), |s| s.name.clone());
+                            let target = format!("{} / {name}", this.core_names.resolve(core, &core.to_string()));
+                            ((core, *sid), StrategyEditWatch {
+                                cursor: data.strategy_edit_cursor(*sid),
+                                target,
+                                submitted: std::time::Instant::now(),
+                            })
+                        }).collect::<Vec<_>>();
+                        match b.session.edit_strategies(core, edits) {
+                            Ok(()) => {
+                                sent_cores += 1;
+                                this.strategy_edit_watch.extend(watches);
+                            }
+                            Err(e) => {
+                                let names: Vec<_> = watches.into_iter().map(|(_, watch)| watch.target).collect();
+                                failed.push(format!("{}: {e:#}", target_preview(&names)));
                             }
                         }
                     }
@@ -1014,34 +1006,7 @@ impl AnalyticsView {
                             parts.push(t!("analytics.write_skipped", n = skipped).to_string());
                         }
                         this.set_write_error(parts.join(" · "), cx);
-                    } else {
-                        // WHAT "sent" ACTUALLY PROVES, so nobody reads more into it than it
-                        // carries: `edit_strategies` returns as soon as the command is queued
-                        // on the core's channel (`session::commands::send_core_cmd`). It
-                        // catches a core that is gone from the session set and a closed
-                        // channel — not a connected core that receives the command and never
-                        // applies it. For that, the only real evidence is the edit-resolution
-                        // watch installed below.
-                        //
-                        // A clean write clears the previous complaint; leaving it up would
-                        // outlive the problem it describes.
-                        this.write_error = None;
                     }
-                    // `pending` is never empty here (`sent_cores > 0` guaranteed at least one
-                    // entry). A bulk write is rare enough, and simple enough to reason about,
-                    // that replacing any still-open watch from an earlier write outright — rather
-                    // than merging — is the right trade here.
-                    this.strategy_edit_watch = Some(StrategyEditWatch {
-                        pending,
-                        since,
-                        submitted: std::time::Instant::now(),
-                    });
-                    // The snapshot echo will refresh strategies.sqlite — re-read the ACTIVE axis
-                    // (filters, time, or the coin lists). Honest for a different reason than
-                    // before: it re-reads whatever is already on disk, and the watch installed
-                    // above is what drives the LATER re-read once core evidence arrives — the
-                    // banner it raises covers the case where the core outcome disagrees with what
-                    // was asked.
                     this.reload_active_tuner(cx);
                     cx.notify();
                     true
@@ -1052,117 +1017,74 @@ impl AnalyticsView {
         .detach();
     }
 
-    /// Drain core evidence for the active bulk-write watch, if any.
-    ///
-    /// Called from `AnalyticsView`'s general backend observer on every session update. A no-op
-    /// when no watch is active, and cheap otherwise — bounded by the small watched-pair set and
-    /// each core's capped resolved-note ring.
-    ///
-    /// Keys on BOTH `strategy_edit_rev` and `strategy_edit_note_rev`, by reading both the
-    /// resolved-note ring (`strategy_edit_notes_since`) and each still-open row's own phase
-    /// (`strategy_edit`): a `TimedOut` marks the edit IN PLACE and pushes no note, so it bumps
-    /// only `strategy_edit_rev` — reading notes alone would make that outcome unreachable.
-    ///
-    /// Args:
-    ///     window: Owning window, used only to push the clean-resolution success toast.
-    ///     cx: View context used to read session state and raise the write-error banner.
-    ///
-    /// Returns:
-    ///     Nothing; mutates `self.strategy_edit_watch`, `self.write_error`, and re-reads the
-    ///     active tuner axis after a core outcome or the watch timeout.
+    /// Also drain before reusing a target, in case the observer has yet to run.
     pub(in crate::analytics) fn drain_strategy_edit_watch(
         &mut self,
-        window: &mut Window,
+        window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        let Some(watch) = self.strategy_edit_watch.as_ref() else {
-            return;
-        };
-        let submitted = watch.submitted;
-        if watch.pending.is_empty() {
-            // Defensive only: a watch is always cleared the moment its last pair resolves.
-            self.strategy_edit_watch = None;
+        if self.strategy_edit_watch.is_empty() {
             return;
         }
-        let mut confirmed = 0u32;
-        let mut adjusted = 0u32;
-        let mut superseded = 0u32;
-        let mut timed_out = 0u32;
-        let mut still_open = Vec::with_capacity(watch.pending.len());
-        {
-            let store = self.backend.read(cx).session.store();
-            for (core, sid) in &watch.pending {
-                let Some(cd) = store.core(*core) else {
-                    // Core vanished from the session entirely; nothing more will ever arrive for
-                    // it, but there is no fresh resolution either — leave it open rather than
-                    // guessing at an outcome.
-                    still_open.push((*core, *sid));
-                    continue;
-                };
-                let cursor = watch.since.get(core).copied().unwrap_or(0);
-                match cd.resolve_strategy_edit(*sid, cursor) {
-                    StrategyEditOutcome::Resolved(StrategyEditResult::Confirmed) => confirmed += 1,
-                    StrategyEditOutcome::Resolved(StrategyEditResult::Adjusted) => adjusted += 1,
-                    StrategyEditOutcome::Resolved(StrategyEditResult::Superseded) => {
-                        superseded += 1
+        let store = self.backend.read(cx).session.store();
+        let mut confirmed = 0usize;
+        let mut adjusted = Vec::new();
+        let mut superseded = Vec::new();
+        let mut timed_out = Vec::new();
+        let mut interrupted = Vec::new();
+        self.strategy_edit_watch.retain(|&(core, _), watch| {
+            let issue = match store
+                .core(core)
+                .map(|data| data.resolve_strategy_edit(watch.cursor))
+            {
+                Some(StrategyEditOutcome::Resolved(note)) => match note.result {
+                    StrategyEditResult::Confirmed => {
+                        confirmed += 1;
+                        return false;
                     }
-                    StrategyEditOutcome::TimedOut => timed_out += 1,
-                    StrategyEditOutcome::Pending => still_open.push((*core, *sid)),
+                    StrategyEditResult::Adjusted => &mut adjusted,
+                    StrategyEditResult::Superseded => &mut superseded,
+                },
+                Some(StrategyEditOutcome::Pending)
+                    if watch.submitted.elapsed() < STRATEGY_EDIT_WATCH_TIMEOUT =>
+                {
+                    return true;
                 }
+                Some(StrategyEditOutcome::Pending | StrategyEditOutcome::TimedOut) => {
+                    &mut timed_out
+                }
+                Some(StrategyEditOutcome::Interrupted) | None => &mut interrupted,
+            };
+            issue.push(std::mem::take(&mut watch.target));
+            false
+        });
+        let mut issues = Vec::new();
+        for (targets, key) in [
+            (adjusted, "analytics.edit_adjusted"),
+            (superseded, "analytics.edit_superseded"),
+            (timed_out, "analytics.edit_timeout"),
+            (interrupted, "strat.edit_timeout"),
+        ] {
+            if !targets.is_empty() {
+                issues.push(format!(
+                    "{}: {}",
+                    target_preview(&targets),
+                    t!(key, n = targets.len())
+                ));
             }
         }
-        // A watch must not be able to hang forever: past the ceiling, any pair still
-        // unresolved -- neither a note nor even a core-reported `TimedOut` phase -- is reported
-        // as not confirmed using the same wording, and dropped, rather than left open with no
-        // core evidence ever arriving.
-        if submitted.elapsed() >= STRATEGY_EDIT_WATCH_TIMEOUT && !still_open.is_empty() {
-            timed_out += still_open.len() as u32;
-            still_open.clear();
-        }
-        if confirmed == 0 && adjusted == 0 && superseded == 0 && timed_out == 0 {
-            // Nothing new resolved this tick — no state changed, so no repaint is owed beyond
-            // whatever else this backend-dirty notify already triggers elsewhere in the view.
+        let clean = issues.is_empty();
+        if !clean {
+            self.set_write_error(issues.join(" · "), cx);
+        } else if confirmed == 0 {
             return;
         }
-        let bad = adjusted > 0 || superseded > 0 || timed_out > 0;
-        if bad {
-            let mut parts = Vec::new();
-            if adjusted > 0 {
-                parts.push(t!("analytics.edit_adjusted", n = adjusted).to_string());
+        if let Some(window) = window {
+            if clean {
+                let msg = t!("analytics.edit_confirmed", n = confirmed).to_string();
+                window.push_notification(MoonNotification::success(msg), cx);
             }
-            if superseded > 0 {
-                parts.push(t!("analytics.edit_superseded", n = superseded).to_string());
-            }
-            if timed_out > 0 {
-                parts.push(t!("analytics.edit_timeout", n = timed_out).to_string());
-            }
-            let msg = parts.join(" · ");
-            // Append rather than replace: an earlier drain of the SAME watch, or an unrelated
-            // complaint already up, must not be silently overwritten by this one.
-            let combined = match self.write_error.take() {
-                Some(prev) => format!("{prev} · {msg}"),
-                None => msg,
-            };
-            self.set_write_error(combined, cx);
-        }
-        let done = still_open.is_empty();
-        if let Some(watch) = self.strategy_edit_watch.as_mut() {
-            watch.pending = still_open;
-        }
-        if done && !bad {
-            let msg = t!("analytics.edit_confirmed", n = confirmed).to_string();
-            window.push_notification(MoonNotification::success(msg), cx);
-        }
-        if done {
-            self.strategy_edit_watch = None;
-            log::info!(
-                "analytics: bulk-write watch settled after {:.1}s (confirmed {confirmed}, \
-                 adjusted {adjusted}, superseded {superseded}, timed out {timed_out})",
-                submitted.elapsed().as_secs_f32()
-            );
-        }
-        self.reload_active_tuner(cx);
-        if !bad {
+            self.reload_active_tuner(cx);
             cx.notify();
         }
     }

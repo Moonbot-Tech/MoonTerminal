@@ -64,10 +64,7 @@ impl Render for AnalyticsView {
         // internally, so there is no outer scroll.
         let body_scrolls = false;
         let integrity = self.integrity_note(cx);
-        let edit_pending = self
-            .strategy_edit_watch
-            .as_ref()
-            .map(|watch| watch.pending.len());
+        let edit_pending = self.strategy_edit_watch.len();
         let write_error = self.write_error.clone();
         let busy_overlay = self.busy_overlay_due();
         v_flex()
@@ -113,14 +110,14 @@ impl Render for AnalyticsView {
             // A bulk write whose queue succeeded but whose real outcome is still unknown. Above
             // `write_error` deliberately: once any watched pair turns out bad it is reported
             // there instead, and this banner should not sit below a complaint about itself.
-            .when_some(edit_pending, |el, n| {
+            .when(edit_pending != 0, |el| {
                 el.child(
                     div()
                         .px(design::ui_px(cx, 10.0))
                         .pb(design::ui_px(cx, 6.0))
                         .child(MoonAlert::info(
                             "an-edit-pending",
-                            t!("analytics.edit_pending", n = n).to_string(),
+                            t!("analytics.edit_pending", n = edit_pending).to_string(),
                         )),
                 )
             })

@@ -88,8 +88,6 @@ impl AnalyticsView {
             log::warn!("analytics: 'Save' (coins) — an edit is pending but no field changed");
             return;
         }
-        // A new attempt answers the previous complaint.
-        self.write_error = None;
         // THE EDIT ITSELF, as tokens: what the user ticked and what they unticked, measured
         // against the snapshot the panel was showing.
         //

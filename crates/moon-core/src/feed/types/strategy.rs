@@ -345,21 +345,24 @@ pub const STRATEGY_EDIT_NOTE_CAP: usize = 64;
 /// stays until the core resolves another edit — bounded by one batch.
 pub const STRATEGY_EDIT_NOTE_KEEP_MS: i64 = 10_000;
 
-/// Classification of one pending strategy edit against a core's resolved notes and open rows,
-/// returned by [`crate::session::store::CoreData::resolve_strategy_edit`].
-///
-/// Shared by every caller that watches a submitted edit for its terminal outcome, so the
-/// three-way rule -- a resolving note wins, else a `TimedOut` open row, else still pending --
-/// lives in exactly one place instead of being reimplemented per caller.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StrategyEditOutcome {
-    /// A resolved note for this id was pushed since the caller's cursor.
-    Resolved(StrategyEditResult),
-    /// No resolving note, but the still-open row reports `TimedOut` -- marked in place on the
-    /// row, never carried by a note of its own.
+/// State already visible at dispatch. The core can merge consecutive edits into one echo.
+#[derive(Debug, Clone, Copy)]
+pub struct StrategyEditCursor {
+    pub(crate) id: u64,
+    pub(crate) incarnation: u64,
+    pub(crate) since: u64,
+    pub(crate) previous_timeout: Option<i64>,
+}
+
+/// Evidence for a submitted strategy edit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StrategyEditOutcome<'a> {
+    Resolved(&'a StrategyEditNote),
+    /// The open row timed out. A late echo can still resolve it.
     TimedOut,
-    /// Neither a resolving note nor a `TimedOut` row: still awaiting a verdict.
     Pending,
+    /// The core process changed before a verdict was observed.
+    Interrupted,
 }
 
 /// Schema for one strategy kind and its sections.

@@ -579,7 +579,6 @@ pub(crate) fn new_backend(
         config_dirty: false,
         quitting: false,
         strategy_edit_watches: Vec::new(),
-        strategy_edit_note_cursor: HashMap::new(),
     });
     (backend, feed_wake_rx)
 }
