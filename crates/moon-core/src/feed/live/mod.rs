@@ -408,9 +408,9 @@ pub(super) fn run(
     // `idle_since`, not `new`: the table starts life up to date, and arming the cooldown here
     // keeps the first publication of a connection where it has always been rather than one
     // interval earlier.
+    let mut orders_table = CoalescedDeadline::idle_since(ORDERS_TABLE_PERIOD, Instant::now());
     // A settings change can publish a table before the new connection supplies any orders.
     let mut order_snapshot_pending = false;
-    let mut orders_table = CoalescedDeadline::idle_since(ORDERS_TABLE_PERIOD, Instant::now());
     let mut orders_lines = CoalescedDeadline::new(ORDER_LINES_PERIOD);
     let mut pending_turns = pending_turns::PendingTurns::default();
     // One per order that ended since the last publication, so bounded by the orders like the turns.
@@ -1564,10 +1564,6 @@ pub(super) fn run(
                     )
                 )
             });
-        order_snapshot_pending |= !unproven_pass
-            && events
-                .iter()
-                .any(|ev| matches!(ev, Event::Order(OrderEvent::Snapshot)));
         let has_orders_table_event = settings_moved_stops
             || events.iter().any(|ev| {
                 matches!(
@@ -1742,6 +1738,9 @@ pub(super) fn run(
         let mut entry_corrections: Vec<crate::feed::EntryPriceCorrection> = Vec::new();
         for ev in &events {
             match ev {
+                Event::Order(OrderEvent::Snapshot) if !unproven_pass => {
+                    order_snapshot_pending = true
+                }
                 // MoonBot 7.73 N2: a manual entry price moved onto an exchange limit. A chart
                 // hint only — the order itself arrives through the order updates as usual.
                 Event::EntryPriceCorrection(notice) => {
