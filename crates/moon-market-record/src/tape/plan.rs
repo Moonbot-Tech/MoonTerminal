@@ -308,12 +308,12 @@ impl KeyTask {
 
     /// Protect watched history and live plain or unclassified trades before the listing catches up.
     pub fn real_needed(&self) -> Coverage {
-        let mut needed = Coverage::from_spans(
-            self.trades
-                .iter()
-                .filter(|t| t.emulator != Some(true))
-                .flat_map(|t| t.needed().spans().to_vec()),
-        );
+        let mut needed = Coverage::none();
+        for trade in self.trades.iter().filter(|t| t.emulator != Some(true)) {
+            for &span in trade.needed().spans() {
+                needed.add(span);
+            }
+        }
         if let Some(watch) = self.watch {
             needed.add((watch.from_ms, watch.until_ms));
         }
