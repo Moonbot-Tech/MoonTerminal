@@ -53,6 +53,7 @@ mod dirty;
 mod identity_refresh;
 mod linux_update;
 mod market_role;
+pub(crate) mod parked;
 mod pending_turns;
 mod ping_clock;
 mod report_sync;
