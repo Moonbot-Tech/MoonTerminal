@@ -90,8 +90,9 @@ fn rail_inputs<'a, 'b>(
     let is_ready = |id| get_core(id).is_some_and(|core| core.status == ConnStatus::Ready);
     // Fed the WHOLE fleet: hidden cores still contribute transport evidence.
     let modes = crate::conn_diag::FleetModeIndex::new(fleet, is_ready);
-    let mut inputs: Vec<_> = servers
-        .iter()
+    servers.retain(|server| live.displayed(Some(WorkspaceMode::AutoTrading), server.id));
+    servers
+        .into_iter()
         .map(|server| {
             let core = get_core(server.id);
             let resolved = live.server(&server.group, server.id);
@@ -113,9 +114,7 @@ fn rail_inputs<'a, 'b>(
                 server: machine(server),
             }
         })
-        .collect();
-    inputs.retain(|input| live.displayed(Some(WorkspaceMode::AutoTrading), input.core));
-    inputs
+        .collect()
 }
 
 mod rail_item;

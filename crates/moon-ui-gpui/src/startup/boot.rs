@@ -318,8 +318,7 @@ pub(crate) fn new_backend(
     let market_catalog_revision = cx.new(|_| crate::MarketCatalogRevision);
     let display_time_revision = cx.new(|_| crate::DisplayTimeRevision);
     let workspace_revision = cx.new(|_| crate::workspace::WorkspaceRevision::default());
-    let auto_workspace_layout_revision =
-        cx.new(|_| crate::workspace::AutoWorkspaceLayoutRevision::default());
+    let auto_workspace_layout_revision = cx.new(|_| crate::workspace::AutoWorkspaceLayoutRevision);
     let core_filter_revision = cx.new(|_| crate::CoreFilterRevision);
     let traces_revision = cx.new(|_| crate::backend::traces::TracesRevision);
     let price_imports = cx.new(|_| crate::backend::station::prices_pull::PriceImports);

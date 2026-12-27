@@ -154,29 +154,12 @@ impl WorkspaceRevision {
     }
 }
 
-/// Notification generation for the process-wide Auto layout authority.
+/// Notification channel for the process-wide Auto layout authority.
 ///
 /// The one channel covers both the shared dock topology and shared rail width. Shells observe it,
 /// compare the Backend values they last applied, and never publish an observed remote update back
 /// into the authority.
-#[derive(Default)]
-pub(crate) struct AutoWorkspaceLayoutRevision {
-    generation: u64,
-}
-
-impl AutoWorkspaceLayoutRevision {
-    /// Advance the shared Auto-layout generation and notify every open Shell.
-    ///
-    /// Args:
-    ///     cx: GPUI entity context used to publish the coherent update.
-    ///
-    /// Returns:
-    ///     Nothing; the wrapping generation advances before observers are notified.
-    pub(crate) fn advance(&mut self, cx: &mut Context<Self>) {
-        self.generation = self.generation.wrapping_add(1);
-        cx.notify();
-    }
-}
+pub(crate) struct AutoWorkspaceLayoutRevision;
 
 /// Resolve whether a requested global Auto rail width changes the persisted normalized value.
 ///
@@ -518,16 +501,12 @@ pub(crate) fn resolve_group_scope(
     group_cores: &[CoreId],
     retained: RetainedCoreScope<'_>,
 ) -> EffectiveCoreScope {
-    // `SessionManager` owns one session per stable CoreId, and `CoreOrder::from_sessions` preserves
-    // that uniqueness. Cloning the canonical slice avoids an unnecessary quadratic dedup pass.
-    let valid = group_cores.to_vec();
-
     if mode == WorkspaceMode::AutoTrading {
         // The Auto branch below and [`is_auto_overview_scope`] state ONE rule in two places, and
-        // they must move together: this one filters the selection against `valid` itself, while
+        // they must move together: this one filters the selection against `group_cores` itself, while
         // the predicate is handed an already-valid selection. Change either and the header's
         // hidden figures and this scope's own label can start disagreeing about the same group.
-        if let Some(core) = selected_core.filter(|core| valid.contains(core)) {
+        if let Some(core) = selected_core.filter(|core| group_cores.contains(core)) {
             return EffectiveCoreScope {
                 kind: EffectiveScopeKind::AutoCore,
                 ids: vec![core],
@@ -537,28 +516,25 @@ pub(crate) fn resolve_group_scope(
         }
         return EffectiveCoreScope {
             kind: EffectiveScopeKind::AutoOverview,
-            ids: valid,
+            ids: group_cores.to_vec(),
             membership_shown: 0,
             membership_total: 0,
         };
     }
 
-    match retained {
-        RetainedCoreScope::All => EffectiveCoreScope {
-            kind: EffectiveScopeKind::RetainedAll,
-            ids: valid,
-            membership_shown: 0,
-            membership_total: 0,
-        },
-        RetainedCoreScope::Explicit(retained_ids) => EffectiveCoreScope {
-            kind: EffectiveScopeKind::RetainedSelection,
-            ids: valid
-                .into_iter()
-                .filter(|core| retained_ids.contains(core))
-                .collect(),
-            membership_shown: 0,
-            membership_total: 0,
-        },
+    let mut ids = group_cores.to_vec();
+    let kind = match retained {
+        RetainedCoreScope::All => EffectiveScopeKind::RetainedAll,
+        RetainedCoreScope::Explicit(retained_ids) => {
+            ids.retain(|core| retained_ids.contains(core));
+            EffectiveScopeKind::RetainedSelection
+        }
+    };
+    EffectiveCoreScope {
+        kind,
+        ids,
+        membership_shown: 0,
+        membership_total: 0,
     }
 }
 

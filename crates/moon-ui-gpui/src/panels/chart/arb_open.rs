@@ -227,18 +227,20 @@ impl ChartPanel {
             // refuse — hidden by its workspace, or outside an Auto selection — is not a target.
             |group, core| b.workspace_action_allows_core(Some(group), core),
         );
-        let mut cores: Vec<CoreId> = scope.iter().map(|(core, _)| *core).collect();
+        let mut cores: Vec<CoreId> = scope
+            .iter()
+            .map(|(core, _)| *core)
+            .filter(|core| {
+                venues
+                    .get(core)
+                    .is_some_and(|venue| venue.matches_arb(code, dex))
+            })
+            .collect();
         moon_core::session::core_order::CoreOrder::new(&b.config).sort_by(&mut cores, |id| *id);
         // Every hit this core offers for the coin, so the identity rule picks among them rather
         // than taking whichever the search ranked first.
         let mut per_core: Vec<(CoreId, Vec<(String, moon_core::market::MarketLabel)>)> = Vec::new();
         for hit in coin_search::search_in_cores(b, cores, &wanted, coin_search::COIN_MATCH_LIMIT) {
-            let Some(venue) = venues.get(&hit.core) else {
-                continue;
-            };
-            if !venue.matches_arb(code, dex) {
-                continue;
-            }
             match per_core.iter_mut().find(|(core, _)| *core == hit.core) {
                 Some((_, hits)) => hits.push((hit.market, hit.label)),
                 None => per_core.push((hit.core, vec![(hit.market, hit.label)])),

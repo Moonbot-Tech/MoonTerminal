@@ -3,7 +3,7 @@
 
 use super::support::*;
 
-/// Replacing `Backend::live_workspace_scope`'s pre-retained `cores.len()` membership count
+/// Replacing `Backend::membership_scope`'s pre-retained `cores.len()` membership count
 /// with the final retained scope count makes a money panel claim that its workspace preset hid
 /// cores that its local filter actually removed.
 #[test]
@@ -14,7 +14,10 @@ fn marker_counts_come_from_the_membership_boundary() {
         "EffectiveCoreScope documents that membership counts precede retained filtering"
     );
     let backend = read_backend();
-    let scope = code_only(braced_body(&backend, "fn live_workspace_scope("));
+    for caller in ["fn live_workspace_scope(", "fn configured_workspace_scope("] {
+        assert!(code_only(braced_body(&backend, caller)).contains("self.membership_scope("));
+    }
+    let scope = code_only(braced_body(&backend, "fn membership_scope("));
     assert!(
         scope.contains("let membership_shown = cores.len();"),
         "shown count must come from membership-filtered cores, not retained IDs"

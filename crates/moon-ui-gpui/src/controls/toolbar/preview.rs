@@ -29,7 +29,7 @@ pub(crate) fn lite_preview(
     let display_core = effective_chart_display_core(backend, group, cx);
     let (has_core, state) = {
         let b = backend.read(cx);
-        let has_core = !b.is_auto_overview_scope(group) && b.active_trade_core(group).is_some();
+        let has_core = b.scoped_trade_core(group).is_some();
         (
             has_core,
             RowState::read(b, group, display_core, manual_core),
