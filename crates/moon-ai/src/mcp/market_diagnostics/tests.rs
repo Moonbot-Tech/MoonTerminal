@@ -104,3 +104,17 @@ fn chart_cooldown_never_hands_out_another_markets_receipt() {
     assert_eq!(ready["readback"]["tool"], "market_catalogue");
     assert!(ready.get("market").is_none());
 }
+
+#[test]
+fn retained_diagnostics_for_other_cores_do_not_block_the_next_core() {
+    let mut diagnostics = Diagnostics::default();
+    let actor = ActionIdentity::Mcp("owner".into());
+    for core in 1..=65 {
+        let answer = diagnostics
+            .start(&actor, core, "market_stats_refresh", None, |_| {
+                Ok(((), mpsc::channel().1))
+            })
+            .unwrap();
+        assert_eq!(answer["result"]["status"], "pending");
+    }
+}
