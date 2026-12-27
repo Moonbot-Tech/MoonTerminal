@@ -14,6 +14,7 @@
 //! (`ManualStratState::mb_logic`, on by default): with it on the strategy owns the stop and the
 //! toolbar only reports it; with it off the visible stop is written to the order after placement.
 
+use gpui::prelude::FluentBuilder;
 use gpui::*;
 use rust_i18n::t;
 
@@ -215,6 +216,10 @@ pub fn manual_strategy_controls(
             .collect::<Vec<_>>()
     });
 
+    let selected_slot = buttons
+        .as_deref()
+        .and_then(|slots| slots.iter().position(|(_, _, sid, _, _)| *sid == Some(id)));
+
     // Resolve the narrow-window clip once, from real measured widths, before building either the
     // button row or the pill text below — the two share one decision.
     // Before the first measurement the header reserves only the reduced picker. Even when
@@ -278,14 +283,6 @@ pub fn manual_strategy_controls(
             + pill_w_full
             + summary_w
             + gap;
-        // Which rendered slot is the active one, so the ladder measures it the way it draws it.
-        let selected_slot = on
-            .then(|| {
-                slots
-                    .iter()
-                    .position(|(_, _, sid, _, _)| sid.is_some() && *sid == Some(id))
-            })
-            .flatten();
         resolve_strat_fit(
             room,
             design::ui_value(cx, BTN_GAP),
@@ -295,33 +292,12 @@ pub fn manual_strategy_controls(
         )
     });
 
-    // Capped like the core selector beside it: a strategy name is arbitrary user text and this
-    // pill sizes to its content, so an uncapped one pushes the header's right cluster off-window.
-    // The cap narrows once the fit ladder has already dropped every quick-select button.
-    // Only ASSIGNED slots replace the picker. A row of empty slots chooses nothing — clicking one
-    // is a no-op — so hiding the dropdown behind it would leave no way to pick a strategy at all.
-    // The picker also stays whenever the selection resolves to nothing, because its `?` and its
-    // danger dot are the only thing on screen saying why every order is being refused.
-    let assigned_shown = match (buttons.as_deref(), fit) {
-        (Some(slots), Some(fit)) => slots
-            .iter()
-            .take(fit.visible_count)
-            .any(|(_, _, sid, _, _)| sid.is_some()),
-        _ => false,
-    };
-    // The selected strategy has to be visible SOMEWHERE. A button carries it only if one of the
-    // rendered slots fires it; otherwise the picker is the only thing naming the selection, and
-    // hiding it would leave the trader with no highlighted button, no name, and no way to pick a
-    // strategy that is not in a slot.
-    let selection_on_a_button = match (buttons.as_deref(), fit) {
-        (Some(slots), Some(fit)) => slots
-            .iter()
-            .take(fit.visible_count)
-            .any(|(_, _, sid, _, _)| sid.is_some() && *sid == Some(id)),
-        _ => false,
-    };
-    let buttons_shown =
-        assigned_shown && selection_on_a_button && b.manual_strat_unresolved(core).is_none();
+    // Slots resolve only to nonzero Manual IDs. The picker must still name an unresolved
+    // selection or one whose button fell outside the visible prefix.
+    let buttons_shown = selected_slot
+        .zip(fit)
+        .is_some_and(|(ix, fit)| ix < fit.visible_count)
+        && b.manual_strat_unresolved(core).is_none();
     let pill_cap = if fit.is_none_or(|f| f.pill_reduced) {
         design::font_w(cx, REDUCED_PILL_MAX_W)
     } else {
@@ -342,11 +318,9 @@ pub fn manual_strategy_controls(
         p.text_muted
     };
 
-    let mut items = Vec::with_capacity(manuals.len());
-    for (sid, name) in &manuals {
-        let sid = *sid;
-        let backend = backend.clone();
-        items.push(
+    let items = (on && !buttons_shown).then(|| {
+        manuals.iter().map(|&(sid, ref name)| {
+            let backend = backend.clone();
             MoonMenuItem::with_key(format!("ms-{sid}"), name.clone())
                 .selected(id == sid)
                 .checked(id == sid)
@@ -356,9 +330,9 @@ pub fn manual_strategy_controls(
                         set_manual(b, core, true, sid);
                         bcx.notify();
                     });
-                }),
-        );
-    }
+                })
+        })
+    });
 
     let toggle_backend = backend.clone();
     let mut row = h_flex()
@@ -395,7 +369,11 @@ pub fn manual_strategy_controls(
             crate::chrome::terminal_chrome::header_gear_popover(
                 "ms-slots",
                 MoonPopoverPlacement::BottomStart,
-                settings::settings_width(SLOT_SETTINGS_W, core, backend.read(cx), cx),
+                if slots_open {
+                    settings::settings_width(SLOT_SETTINGS_W, core, b, cx)
+                } else {
+                    SLOT_SETTINGS_W
+                },
                 slots_open,
                 content,
                 MoonButton::new("ms-slots-gear")
@@ -415,7 +393,7 @@ pub fn manual_strategy_controls(
         // nothing it selects reaches an order, so it leaves the row entirely rather than sitting
         // there naming a strategy nothing will fire. With the mode on it yields to the quick-select
         // buttons — the same choice, one click away — and returns the moment none are shown.
-        .children((on && !buttons_shown).then(|| {
+        .children(items.map(|items| {
             MoonPopover::new("header-ms-selector")
                 .placement(MoonPopoverPlacement::BottomStart)
                 .fit_content()
@@ -454,9 +432,6 @@ pub fn manual_strategy_controls(
     if let (Some(slots), Some(fit)) = (buttons, fit)
         && fit.visible_count > 0
     {
-        // One list for all ten assign menus, built before the loop: it does not vary by slot, and
-        // rebuilding it per button clones every strategy name ten times on every header repaint.
-        let slot_names = slot_strategy_names(&manuals);
         let mut btn_row = h_flex().flex_none().gap(design::ui_px(cx, BTN_GAP));
         for (i, strategy, sid, caption, numeric_label) in slots.into_iter().take(fit.visible_count)
         {
@@ -525,50 +500,7 @@ pub fn manual_strategy_controls(
             // has to catch the right button.
             let menu_shell = shell.clone();
             let close_shell = shell.clone();
-            let clear_backend = backend.clone();
-            let clear_shell = shell.clone();
-            let mut menu_items = Vec::with_capacity(slot_names.len() + 1);
-            menu_items.push(
-                MoonMenuItem::with_key(
-                    format!("ms-slot-{i}-clear"),
-                    t!("header.ms_slot_clear").to_string(),
-                )
-                .selected(strategy.is_empty())
-                .on_click(move |_, _, app| {
-                    clear_backend.update(app, |b, bcx| {
-                        b.set_strat_slot_strategy(core, i, String::new());
-                        bcx.notify();
-                    });
-                    clear_shell.update(app, |shell, cx| {
-                        shell.close_strat_slot_menu();
-                        cx.notify();
-                    });
-                }),
-            );
-            for (ix, name) in slot_names.iter().enumerate() {
-                let assigned = *name == strategy;
-                let assign_name = name.clone();
-                let assign_backend = backend.clone();
-                let assign_shell = shell.clone();
-                menu_items.push(
-                    // Keyed by POSITION: the key identifies the row to the menu, and a name is
-                    // arbitrary user text that two strategies can share.
-                    MoonMenuItem::with_key(format!("ms-slot-{i}-strat-{ix}"), name.clone())
-                        .selected(assigned)
-                        .checked(assigned)
-                        .on_click(move |_, _, app| {
-                            let assign_name = assign_name.clone();
-                            assign_backend.update(app, |b, bcx| {
-                                b.set_strat_slot_strategy(core, i, assign_name);
-                                bcx.notify();
-                            });
-                            assign_shell.update(app, |shell, cx| {
-                                shell.close_strat_slot_menu();
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
+            let menu_open = slot_menu == Some((core, i));
             // The menu hangs off a ZERO-SIZE anchor beside the button rather than wrapping it.
             // `MoonPopover` toggles itself on a left mouse-down on its trigger, so making the
             // button the trigger would open this menu on the very click that fires the strategy —
@@ -619,7 +551,7 @@ pub fn manual_strategy_controls(
                                     .placement(MoonPopoverPlacement::BottomStart)
                                     .fit_content()
                                     .close_on_content_click(true)
-                                    .open(slot_menu == Some((core, i)))
+                                    .open(menu_open)
                                     .on_open_change(move |open, _, app| {
                                         if !open {
                                             close_shell.update(app, |shell, cx| {
@@ -629,15 +561,11 @@ pub fn manual_strategy_controls(
                                         }
                                     })
                                     .trigger(div().w(px(0.0)).h(px(0.0)))
-                                    .content(
-                                        MoonPopupMenu::new(SharedString::from(format!(
-                                            "ms-slot-list-{i}"
-                                        )))
-                                        .fit_width(160.0, 420.0)
-                                        .size(MoonSize::Xs)
-                                        .items(menu_items)
-                                        .render(),
-                                    ),
+                                    .when(menu_open, |menu| {
+                                        menu.content(slot_menu_content(
+                                            core, i, &strategy, &manuals, backend, shell,
+                                        ))
+                                    }),
                             ),
                     ),
             );
@@ -658,6 +586,66 @@ pub fn manual_strategy_controls(
         );
     }
     Some((row.into_any_element(), minimum))
+}
+
+/// Build rows only for the open slot. Hidden popovers still own their triggers and close events.
+fn slot_menu_content(
+    core: CoreId,
+    i: usize,
+    strategy: &str,
+    manuals: &[(u64, String)],
+    backend: &Entity<Backend>,
+    shell: &Entity<Shell>,
+) -> impl IntoElement + use<> {
+    let slot_names = slot_strategy_names(manuals);
+    let clear_backend = backend.clone();
+    let clear_shell = shell.clone();
+    let mut menu_items = Vec::with_capacity(slot_names.len() + 1);
+    menu_items.push(
+        MoonMenuItem::with_key(
+            format!("ms-slot-{i}-clear"),
+            t!("header.ms_slot_clear").to_string(),
+        )
+        .selected(strategy.is_empty())
+        .on_click(move |_, _, app| {
+            clear_backend.update(app, |b, bcx| {
+                b.set_strat_slot_strategy(core, i, String::new());
+                bcx.notify();
+            });
+            clear_shell.update(app, |shell, cx| {
+                shell.close_strat_slot_menu();
+                cx.notify();
+            });
+        }),
+    );
+    for (ix, name) in slot_names.into_iter().enumerate() {
+        let assigned = name == strategy;
+        let assign_backend = backend.clone();
+        let assign_shell = shell.clone();
+        menu_items.push(
+            // Keyed by POSITION: the key identifies the row to the menu, and a name is
+            // arbitrary user text that two strategies can share.
+            MoonMenuItem::with_key(format!("ms-slot-{i}-strat-{ix}"), name.clone())
+                .selected(assigned)
+                .checked(assigned)
+                .on_click(move |_, _, app| {
+                    let assign_name = name.clone();
+                    assign_backend.update(app, |b, bcx| {
+                        b.set_strat_slot_strategy(core, i, assign_name);
+                        bcx.notify();
+                    });
+                    assign_shell.update(app, |shell, cx| {
+                        shell.close_strat_slot_menu();
+                        cx.notify();
+                    });
+                }),
+        );
+    }
+    MoonPopupMenu::new(SharedString::from(format!("ms-slot-list-{i}")))
+        .fit_width(160.0, 420.0)
+        .size(MoonSize::Xs)
+        .items(menu_items)
+        .render()
 }
 
 /// The distinct strategy NAMES a quick-select slot can be assigned.
