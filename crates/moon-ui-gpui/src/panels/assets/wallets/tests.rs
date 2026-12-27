@@ -1,51 +1,65 @@
 //! Transfer-target regressions for Assets workspace scope changes.
 
-use moon_core::feed::WalletKind;
+use super::qty_text;
 
-use super::{PendingTransfer, pending_transfer_matches_wallet_core, qty_text};
-
-/// Build one pending transfer captured for `core`.
-///
-/// Args:
-///     core: Core identity captured when the dialog opened.
-///
-/// Returns:
-///     Minimal transfer suitable for target-validation tests.
-fn pending(core: u64) -> PendingTransfer {
-    PendingTransfer {
-        core,
-        incarnation: 1,
-        asset: "USDT".to_string(),
-        from: WalletKind::Spot,
-        to: WalletKind::Futures,
-        free: 1.0,
-    }
-}
-
-/// `wallets.rs:pending_transfer_matches_wallet_core` must refuse Overview and another Auto core.
-///
-/// Mutation: accept any `Some` wallet core or treat Overview as the retained Classic core. The
-/// corresponding assertion then permits a transfer captured before workspace navigation.
+/// Use an invalid amount to exercise the real dialog checks without sending any transfer.
 #[test]
-fn stale_pending_transfer_cannot_dispatch_after_workspace_change() {
-    let transfer = pending(7);
+fn returning_to_the_same_wallet_does_not_restore_an_old_confirmation() {
+    use super::{AssetDrag, AssetsScope, AssetsView, WalletKind};
+    use crate::test_support::fixtures;
+    use gpui::{AppContext as _, px, size};
 
-    assert!(pending_transfer_matches_wallet_core(&transfer, Some(7)));
-    assert!(!pending_transfer_matches_wallet_core(&transfer, None));
-    assert!(!pending_transfer_matches_wallet_core(&transfer, Some(9)));
-}
-
-/// `wallets.rs:AssetsView::confirm_transfer` must invoke target validation at dispatch time.
-///
-/// Mutation: remove the `pending_transfer_matches_wallet_core` call from `confirm_transfer`. The
-/// structural assertion fails even though the pure decision helper remains correct but bypassed.
-#[test]
-fn confirm_transfer_revalidates_pending_core_at_dispatch() {
-    let source = include_str!("../wallets.rs");
-    let compact: String = source.chars().filter(|ch| !ch.is_whitespace()).collect();
-
-    assert!(
-        compact.contains("ifself.wallet_revision!=revision||!pending_transfer_matches_wallet_core(pt,effective_wallet_core)||")
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::returning_to_the_same_wallet_does_not_restore_an_old_confirmation"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let _locale = crate::test_locale::force("en");
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend_with_cores(2, cx));
+                let _window = app.open_window(size(px(800.), px(600.)), |window, cx| {
+                    let view = cx.new(|cx| {
+                        AssetsView::new(backend.clone(), AssetsScope::All, true, true, window, cx)
+                    });
+                    view.update(cx, |view, cx| {
+                        let b = backend.read(cx);
+                        view.selected_core = Some(1);
+                        view.rebuild_wallet_cache(b);
+                        let drag = AssetDrag {
+                            core: 1,
+                            revision: view.wallet_revision,
+                            incarnation: b.session.store().core(1).unwrap().operation_incarnation(),
+                            from: WalletKind::Spot,
+                            asset: "USDT".into(),
+                            free: 1.0,
+                        };
+                        let refusal = |view: &AssetsView, source: &AssetDrag| {
+                            view.confirm_transfer(source, WalletKind::Futures, "", cx)
+                                .unwrap_err()
+                                .to_string()
+                        };
+                        let bad_amount = rust_i18n::t!("assets.order_dialog.bad_size");
+                        let changed = rust_i18n::t!("assets.transfer_changed");
+                        assert_eq!(refusal(view, &drag), bad_amount);
+                        let stale = AssetDrag {
+                            incarnation: drag.incarnation.wrapping_add(1),
+                            ..drag.clone()
+                        };
+                        assert_eq!(refusal(view, &stale), changed);
+                        view.selected_core = Some(2);
+                        assert_eq!(refusal(view, &drag), changed);
+                        view.rebuild_wallet_cache(b);
+                        view.selected_core = Some(1);
+                        view.rebuild_wallet_cache(b);
+                        assert_eq!(refusal(view, &drag), changed);
+                    });
+                    moon_ui::Root::new(view, window, cx)
+                });
+            })
+        },
     );
 }
 

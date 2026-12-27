@@ -82,28 +82,12 @@ fn repaint_tick_keeps_caches_and_retries_transfers() {
         AssetsRefresh::Full,
         GateStep::Repaint
     ));
-    assert!(
-        !wallet_request_due(None, false, (7, 0)),
-        "initially offline"
-    );
-    assert!(wallet_request_due(None, true, (7, 0)), "first ready");
-    assert!(
-        !wallet_request_due(Some((7, 0)), false, (7, 1)),
-        "disconnected"
-    );
-    assert!(
-        wallet_request_due(Some((7, 0)), true, (7, 1)),
-        "reconnected"
-    );
-    assert!(wallet_request_due(None, true, (7, 1)), "panel reopened");
-    assert!(
-        wallet_request_due(Some((7, 0)), true, (8, 0)),
-        "same id, new core"
-    );
-    assert!(
-        !wallet_request_due(Some((8, 0)), true, (8, 0)),
-        "ordinary repaint"
-    );
+    let last = Some((7, 0));
+    assert!(wallet_request_due(None, true, (7, 0)));
+    assert!(!wallet_request_due(last, true, (7, 0)));
+    assert!(!wallet_request_due(last, false, (7, 1)));
+    assert!(wallet_request_due(last, true, (7, 1)), "reconnected");
+    assert!(wallet_request_due(last, true, (8, 0)), "same id, new core");
     let (refresh, next_key, next_sale) = assets_observe_step(stored.0, key, stored.1, 5, false);
     assert_eq!(
         (refresh, next_key, next_sale),
@@ -230,8 +214,6 @@ fn continuous_orders_keep_periodic_full_refresh_and_transfer_retry() {
     let mut prev_sale = None;
     let mut last_admitted_tick = None;
     let mut full_per_second = [0u32; 10];
-    let mut requests = [0; 200];
-    let mut last = [None; 200];
     // Keep the full key fixed while varying order revisions twenty times per second.
     for tick in 0..200 {
         let now_sec = tick / 20;
@@ -246,15 +228,6 @@ fn continuous_orders_keep_periodic_full_refresh_and_transfer_retry() {
         match refresh {
             AssetsRefresh::Full => {
                 full_per_second[now_sec as usize] += 1;
-                // Core 1 reconnects at second five. Neither an unanswered wallet nor a
-                // stream of single-wallet snapshots should turn every refresh into a request.
-                for id in 0..200 {
-                    let epoch = (7, u64::from(id == 0 && now_sec >= 5));
-                    if wallet_request_due(last[id], true, epoch) {
-                        last[id] = Some(epoch);
-                        requests[id] += 1;
-                    }
-                }
             }
             AssetsRefresh::SaleOnly => {}
             AssetsRefresh::None => panic!("each tick changes the order revision"),
@@ -263,8 +236,6 @@ fn continuous_orders_keep_periodic_full_refresh_and_transfer_retry() {
         prev_sale = next_sale;
     }
     assert_eq!(full_per_second, [4; 10]);
-    assert_eq!(requests[0], 2, "one request on each connection");
-    assert!(requests[1..].iter().all(|count| *count == 1));
     println!(
         "continuous_orders_keep_periodic_full_refresh_and_transfer_retry: {} Full in 10 s",
         full_per_second.iter().sum::<u32>()

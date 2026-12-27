@@ -192,31 +192,6 @@ fn rebuild_cache_wires_full_scope_into_retained_state_reconciliation() {
     ));
 }
 
-/// Workspace revision handling must reach pending-transfer invalidation through `rebuild_cache`.
-///
-/// Mutation: remove either the revision observer's rebuild or cache.rs's invalidation call. The
-/// corresponding structural edge disappears and a dialog captured for the prior core stays armed.
-#[test]
-fn workspace_revision_reconciles_pending_transfer_target() {
-    let panel_source = include_str!("mod.rs");
-    let cache_source = include_str!("cache.rs");
-    let panel_compact: String = panel_source
-        .chars()
-        .filter(|ch| !ch.is_whitespace())
-        .collect();
-    let cache_compact: String = cache_source
-        .chars()
-        .filter(|ch| !ch.is_whitespace())
-        .collect();
-
-    assert!(panel_compact.contains(
-        "cx.observe(&workspace_revision,|this,_revision,cx|{letbackend=this.backend.clone();this.rebuild_cache(backend.read(cx));"
-    ));
-    assert!(cache_compact.contains(
-        "ifself.cached_wallet_key.map(|k|(k.0,k.4))!=Some((key.0,key.4)){self.wallet_revision=self.wallet_revision.wrapping_add(1);"
-    ));
-}
-
 /// `mod.rs:resolve_workspace_wallet_core` must overlay without falling back under Auto ownership.
 ///
 /// Mutation: append `.or(retained_core)` to Auto's result. Overview exposes core 1 instead of no

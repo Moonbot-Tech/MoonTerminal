@@ -17,40 +17,14 @@ mod tests;
 
 /// Drag-and-drop payload for moving an asset between wallets.
 #[derive(Clone)]
-pub(super) struct AssetDrag {
-    pub(super) core: CoreId,
-    incarnation: u64,
-    pub(super) asset: String,
-    pub(super) from: WalletKind,
-    /// Raw available quantity, seeded into the dialog input through [`transfer_amount`].
-    pub(super) free: f64,
-}
-
-/// Transfer awaiting confirmation while its amount dialog is open.
-#[derive(Clone)]
-pub(super) struct PendingTransfer {
+struct AssetDrag {
     core: CoreId,
+    revision: u64,
     incarnation: u64,
     asset: String,
     from: WalletKind,
-    to: WalletKind,
-    /// Raw available quantity, shown and seeded into the input through [`transfer_amount`].
+    /// Raw available quantity, seeded into the dialog input through [`transfer_amount`].
     free: f64,
-}
-
-/// Return whether a pending transfer still targets the currently effective wallet core.
-///
-/// Args:
-///     pending: Transfer captured when the amount dialog opened.
-///     effective_wallet_core: Current Auto or Classic wallet target at validation time.
-///
-/// Returns:
-///     `true` only when the pending core remains the exact effective wallet core.
-fn pending_transfer_matches_wallet_core(
-    pending: &PendingTransfer,
-    effective_wallet_core: Option<CoreId>,
-) -> bool {
-    effective_wallet_core == Some(pending.core)
 }
 
 /// Format a wallet heading count, exposing a dust-filtered subset without obscuring its total.
@@ -222,6 +196,7 @@ impl AssetsView {
         }
         for a in &snapshot.rows {
             let drag = AssetDrag {
+                revision: self.wallet_revision,
                 incarnation: self.cached_wallet_key.map_or(0, |key| key.4),
                 core,
                 asset: a.currency.clone(),
@@ -380,21 +355,15 @@ impl AssetsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.effective_wallet_core(self.backend.read(cx)) != Some(drag.core) {
+        if self.wallet_revision != drag.revision
+            || self.effective_wallet_core(self.backend.read(cx)) != Some(drag.core)
+        {
             return;
         }
         let brand = core_brand(self.backend.read(cx), drag.core);
         let default_qty = transfer_amount(drag.free);
         let input = cx.new(|cx| MoonInputState::new(window, cx).default_value(&default_qty));
-        let pending = PendingTransfer {
-            core: drag.core,
-            incarnation: drag.incarnation,
-            asset: drag.asset.clone(),
-            from: drag.from,
-            to,
-            free: drag.free,
-        };
-        let revision = self.wallet_revision;
+        let pending = drag.clone();
         let name = moon_core::feed::core_label(pending.core).to_string();
         let view = cx.entity();
         window.open_unique_moon_dialog("assets-transfer-dialog", cx, move |dialog, _window, cx| {
@@ -403,7 +372,7 @@ impl AssetsView {
                 "assets.transfer_title",
                 coin = pending.asset,
                 from = wallet_kind_label(pending.from, brand),
-                to = wallet_kind_label(pending.to, brand)
+                to = wallet_kind_label(to, brand)
             )
             .to_string();
             let title = format!("{name} · {title}");
@@ -411,7 +380,7 @@ impl AssetsView {
             let input = input.clone();
             let pt = pending.clone();
             let footer_confirm_view = view.clone();
-            let stale = view.read(cx).wallet_revision != revision;
+            let stale = view.read(cx).wallet_revision != pending.revision;
             dialog
                 .w(px(320.0))
                 .close_button(true)
@@ -482,7 +451,7 @@ impl AssetsView {
                                     .on_click(move |_, window, cx| {
                                         match footer_confirm_view.read(cx).confirm_transfer(
                                             &pt,
-                                            revision,
+                                            to,
                                             &input.read(cx).value(),
                                             cx,
                                         ) {
@@ -505,15 +474,14 @@ impl AssetsView {
     /// Validate the captured dialog against the live wallet before sending any amount.
     fn confirm_transfer(
         &self,
-        pt: &PendingTransfer,
-        revision: u64,
+        pt: &AssetDrag,
+        to: WalletKind,
         amount: &str,
         cx: &App,
     ) -> Result<()> {
         let b = self.backend.read(cx);
-        let effective_wallet_core = self.effective_wallet_core(b);
-        if self.wallet_revision != revision
-            || !pending_transfer_matches_wallet_core(pt, effective_wallet_core)
+        if self.wallet_revision != pt.revision
+            || self.effective_wallet_core(b) != Some(pt.core)
             || b.session
                 .store()
                 .core(pt.core)
@@ -524,7 +492,7 @@ impl AssetsView {
         let qty = parse_decimal(amount, DecimalPolicy::FinitePositive)
             .ok_or_else(|| anyhow::anyhow!(t!("assets.order_dialog.bad_size").to_string()))?;
         b.session
-            .transfer_asset(pt.core, pt.asset.clone(), qty, pt.from, pt.to)
+            .transfer_asset(pt.core, pt.asset.clone(), qty, pt.from, to)
             .map_err(|error| {
                 log::warn!(
                     "wallet transfer to core {} failed: {error:#}",
