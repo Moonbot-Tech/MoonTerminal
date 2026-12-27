@@ -142,13 +142,21 @@ pub(in crate::analytics) struct VisibleRows {
     key: VisibleKey,
     idx: Vec<usize>,
     enabled_filter_available: bool,
-    /// Rows passing every filter but the auto-pick and tuning ones: the counter's "of M", so
-    /// turning either on cannot move the denominator.
-    pub(in crate::analytics) pool: usize,
+    pool: ListCounts,
     /// The footer's aggregate over every index in `idx` — the whole filtered list, past the
     /// draw cap too. Folded here, with the order it describes, so hover and scroll redraws reuse
     /// it and the total can never describe a different set than the rows above it.
     pub(in crate::analytics::tuner) totals: StratTotals,
+}
+
+/// Counts over the pool left by search, type, list membership and enabled status.
+/// The popup also needs the number passing both column filters before numeric conditions.
+#[derive(Clone, Copy, Default)]
+pub(in crate::analytics) struct ListCounts {
+    total: usize,
+    found: usize,
+    tunable: usize,
+    before_conditions: usize,
 }
 
 /// Sort only as deep as the list can draw.
@@ -186,7 +194,7 @@ pub(in crate::analytics::tuner) fn partial_sort<T>(
 pub(in crate::analytics) fn filter_sort_indices(
     all: &[GroupStat],
     key: &VisibleKey,
-) -> (Vec<usize>, bool, usize) {
+) -> (Vec<usize>, bool, ListCounts) {
     let query = moon_core::strategy_query::StrategyQuery::parse(&key.search);
     // Type and name are always known from the report groups, so apply them before filters that
     // depend on the optional strategies replica.
@@ -218,14 +226,22 @@ pub(in crate::analytics) fn filter_sort_indices(
     } else {
         base
     };
-    let pool = out.len();
-    out.retain(|i| conditions::keeps(&all[*i], &key.conditions));
-    if key.auto.filter != AutoFilter::All {
-        out.retain(|i| key.auto.filter.keeps(key.auto.class(&all[*i].key)));
-    }
-    if key.ready.filter != ReadyFilter::All {
-        out.retain(|i| key.ready.filter.keeps(key.ready.class(&all[*i].key)));
-    }
+    let mut pool = ListCounts {
+        total: out.len(),
+        ..Default::default()
+    };
+    out.retain(|&i| {
+        let row = &all[i];
+        let auto = key.auto.class(&row.key);
+        let ready = key.ready.class(&row.key);
+        pool.found += usize::from(AutoFilter::Found.keeps(auto));
+        pool.tunable += usize::from(ReadyFilter::Can.keeps(ready));
+        if !key.auto.filter.keeps(auto) || !key.ready.filter.keeps(ready) {
+            return false;
+        }
+        pool.before_conditions += 1;
+        conditions::keeps(row, &key.conditions)
+    });
     if let Some((sort_key, desc)) = &key.sort {
         let desc = *desc;
         // A numeric metric column sorts by its `sort` value; the name/kind/core columns
@@ -295,16 +311,8 @@ pub(in crate::analytics) fn filter_sort_indices(
 /// Offer the conditions reset only when it would restore rows under every other active filter.
 /// The caller already knows the current list is empty. A running classifier keeps its computing
 /// explanation even after partial results arrive: an unseen strategy may still match later.
-pub(super) fn conditions_clear_restores_rows(
-    all: &[GroupStat],
-    mut key: VisibleKey,
-    computing: bool,
-) -> bool {
-    if computing {
-        return false;
-    }
-    key.conditions.clear();
-    !filter_sort_indices(all, &key).0.is_empty()
+fn conditions_clear_restores_rows(pool: ListCounts, computing: bool) -> bool {
+    !computing && pool.before_conditions > 0
 }
 
 /// The rows a readiness pass counts first, in order: the list's own filters and sort with every

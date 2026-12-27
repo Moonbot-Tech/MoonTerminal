@@ -40,6 +40,20 @@ fn eta_waits_for_work_and_warmup_and_stops_at_completion() {
     );
 }
 
+/// A filtered list of 120 rows still reports one complete background batch.
+#[test]
+fn readiness_progress_uses_the_running_batch_even_with_a_short_list() {
+    let _locale = crate::test_locale::force("en");
+    let mut pass = ReadyPass::default();
+    let (_, progress) = pass.begin(key(1, 1), Instant::now());
+    progress.total.store(450, Ordering::Relaxed);
+    progress.done.store(450, Ordering::Relaxed);
+    assert_eq!(
+        pass.status(30, 120).unwrap().0,
+        rust_i18n::t!("analytics.ready.progress", k = 450, m = 450).to_string()
+    );
+}
+
 /// Kept strategies must not inflate measured speed during a partial readiness pass.
 #[test]
 fn partial_eta_excludes_kept_strategies() {
@@ -339,7 +353,7 @@ fn a_tape_move_that_touches_no_tapeless_row_keeps_the_finished_pass() {
     assert!(matches!(pass.run, ReadyRun::Done));
     assert_eq!(pass.counts.len(), 2);
     assert_eq!(
-        pass.status(2),
+        pass.status(1, 2),
         Some((
             rust_i18n::t!("analytics.ready.done", n = 1, m = 2).to_string(),
             false
@@ -1449,7 +1463,7 @@ fn automatic_readiness_waits_for_tape_without_hiding_uncounted_rows() {
     assert!(pass.chosen.is_none());
     for language in moon_core::config::Language::ALL {
         let _locale = crate::test_locale::force(language.code());
-        let (text, warn) = pass.status(10).unwrap();
+        let (text, warn) = pass.status(0, 10).unwrap();
         assert!(!warn && !text.is_empty() && !text.contains("analytics."));
         assert_eq!(
             text,
@@ -1467,7 +1481,7 @@ fn automatic_readiness_waits_for_tape_without_hiding_uncounted_rows() {
     ));
     pass.chosen = None;
     assert!(!pass.pause_for_tape(&mut reads, false, || false, pending));
-    assert!(pass.status(10).is_none());
+    assert!(pass.status(0, 10).is_none());
     assert_eq!(pass.filter(true), ReadyFilter::All);
     let (seq, progress) = pass.begin(same, Instant::now());
     assert_eq!(pass.filter(true), ReadyFilter::All);

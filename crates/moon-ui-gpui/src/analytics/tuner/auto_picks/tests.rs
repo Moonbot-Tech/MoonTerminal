@@ -187,7 +187,7 @@ fn only_a_busy_database_is_retried() {
     let mut auto = AutoPicks::default();
     let (seq, _) = auto.begin(key(1));
     assert_eq!(auto.land(seq, 30, Err(fail(FailKind::Busy))), (true, true));
-    assert!(auto.status(5).is_some_and(|(_, warn)| warn));
+    assert!(auto.status(0, 5).is_some_and(|(_, warn)| warn));
 
     let (seq, _) = auto.begin(key(2));
     assert_eq!(
@@ -252,7 +252,7 @@ fn the_done_line_uses_the_list_total_it_is_given() {
         pick(&["XALPHA"], &[], PickVerdict::Useful),
     );
     assert_eq!(auto.land(seq, 30, Ok(Some(picks))), (true, false));
-    let (text, warn) = auto.status(595).expect("done");
+    let (text, warn) = auto.status(1, 595).expect("done");
     assert!(!warn);
     assert!(
         text.contains("595"),

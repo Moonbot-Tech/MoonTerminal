@@ -1142,48 +1142,42 @@ impl ReadyPass {
     /// The waiting or progress sentence and whether it is a warning.
     ///
     /// Args:
-    ///     total: The strategies the pass counts, as the caller has them: the strategy list after
-    ///         every filter but this one — the header's "of Y" — or, under "recount on request
-    ///         only", the selected strategies.
+    ///     tunable: Matching results in the filtered list or explicit selection.
+    ///     total: Size of that same set.
     ///
     /// Returns:
     ///     `None` before the first pass, or when the database is simply absent.
-    pub(in crate::analytics) fn status(&self, total: usize) -> Option<(String, bool)> {
+    pub(in crate::analytics) fn status(
+        &self,
+        tunable: usize,
+        total: usize,
+    ) -> Option<(String, bool)> {
         if self.waiting_for_tape() {
             return Some((t!("analytics.ready.waiting_tape").to_string(), false));
         }
         match &self.run {
             ReadyRun::Idle => None,
             ReadyRun::Running { progress } => {
-                let (done, _) = progress.counts();
+                let (done, total) = progress.counts();
                 let remaining = self
                     .started
                     .and_then(|start| progress.remaining(start.elapsed()));
                 let text = match remaining {
                     Some(remaining) => t!(
                         "analytics.ready.progress_eta",
-                        k = done.min(total),
+                        k = done,
                         m = total,
                         eta = super::ticks::estimate::duration_text(remaining)
                     )
                     .to_string(),
-                    None => {
-                        t!("analytics.ready.progress", k = done.min(total), m = total).to_string()
-                    }
+                    None => t!("analytics.ready.progress", k = done, m = total).to_string(),
                 };
                 Some((text, false))
             }
-            ReadyRun::Done => {
-                let n = self
-                    .classes
-                    .values()
-                    .filter(|c| ReadyFilter::Can.keeps(**c))
-                    .count();
-                Some((
-                    t!("analytics.ready.done", n = n, m = total).to_string(),
-                    false,
-                ))
-            }
+            ReadyRun::Done => Some((
+                t!("analytics.ready.done", n = tunable, m = total).to_string(),
+                false,
+            )),
             ReadyRun::Failed {
                 fail: ReadFail::NotReady,
                 ..
@@ -1850,7 +1844,7 @@ impl AnalyticsView {
         // The selected rows this pass covers, so one without a trade in the scope still reads
         // as examined when it lands (`ReadyPass::land`).
         self.ready.counted_selection = if self.ticks.manual_refresh {
-            self.selected_row_keys()
+            self.selected_row_keys().cloned().collect()
         } else {
             HashSet::new()
         };

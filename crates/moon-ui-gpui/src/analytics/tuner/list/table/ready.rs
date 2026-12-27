@@ -21,8 +21,7 @@ impl AnalyticsView {
     ///
     /// Args:
     ///     p: Active palette.
-    ///     total: The header's "of Y": rows passing every filter but this one — replaced by the
-    ///         selected strategies under "recount on request only", which counts them alone.
+    ///     pool: Counts before the Tuning filter.
     ///     cx: View context, for sizing.
     ///
     /// Returns:
@@ -31,22 +30,27 @@ impl AnalyticsView {
     pub(super) fn ready_progress_el(
         &self,
         p: MoonPalette,
-        total: usize,
+        pool: super::super::ListCounts,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         if !self.strat_mode.shows_ready() {
             return None;
         }
-        // "Recount on request only" counts the selected strategies alone: "of Y" is them.
-        let total = if self.ticks.manual_refresh {
-            self.visible_target_count(self.read_core_ids())
+        let (can, total) = if self.ticks.manual_refresh {
+            let total = self.visible_target_count(self.read_core_ids());
+            if total == 0 {
+                return None;
+            }
+            let view = self.ready.view(true);
+            let can = self
+                .selected_row_keys()
+                .filter(|key| ReadyFilter::Can.keeps(view.class(key)))
+                .count();
+            (can, total)
         } else {
-            total
+            (pool.tunable, pool.total)
         };
-        if self.ticks.manual_refresh && total == 0 {
-            return None;
-        }
-        let (text, warn) = self.ready.status(total)?;
+        let (text, warn) = self.ready.status(can, total)?;
         Some(progress_row(text, warn, self.ready.fraction(), true, p, cx))
     }
 

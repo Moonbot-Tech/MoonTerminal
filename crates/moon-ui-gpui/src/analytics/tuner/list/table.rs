@@ -143,19 +143,22 @@ impl AnalyticsView {
             .strategy_data
             .view(|d| d.strategies.is_empty())
             .map(Arc::clone);
-        let (list, total, shown, pool): (AnyElement, usize, usize, usize) = match data {
+        let (list, total, shown, pool): (AnyElement, usize, usize, super::ListCounts) = match data {
             Ok(d) => {
                 // Filter + sort per the bar, memoized; count reflects the filtered set.
                 let total = self.ensure_visible(&d.strategies).len();
-                let pool = self.strat_visible.as_ref().map_or(total, |v| v.pool);
+                let pool = self
+                    .strat_visible
+                    .as_ref()
+                    .map(|v| v.pool)
+                    .unwrap_or_default();
                 let shown = total.min(MAX_ROWS);
                 let empty_face = self.auto_picks.empty_face(self.auto_filter());
                 let ready_face = self.ready.empty_face(self.ready_filter());
                 if shown == 0
                     && self.strat_conditions.applied() > 0
                     && super::conditions_clear_restores_rows(
-                        &d.strategies,
-                        self.strat_visible_key(&d.strategies),
+                        pool,
                         ready_face == Some(AutoEmpty::Computing)
                             || empty_face == Some(AutoEmpty::Computing),
                     )
@@ -245,13 +248,13 @@ impl AnalyticsView {
                 ),
                 0,
                 0,
-                0,
+                Default::default(),
             ),
             Err(note) => (
                 super::super::super::note_el("an-strat-list-note", note, 18.0, p, cx),
                 0,
                 0,
-                0,
+                Default::default(),
             ),
         };
 
@@ -272,19 +275,24 @@ impl AnalyticsView {
 
         let progress = self.auto_progress_el(p, pool, cx);
         let progress = progress.or_else(|| self.ready_progress_el(p, pool, cx));
-        let counter = if self.is_multi() {
-            let text = t!("analytics.strat.selected_n", n = self.sel_extra.len() + 1).to_string();
+        let selected = self.visible_target_count(self.read_core_ids());
+        let counter = if selected > 1 {
+            let text = t!("analytics.strat.selected_n", n = selected).to_string();
             Some((text.clone(), text, p.amber))
         } else if total > shown
             || self.auto_filter() != AutoFilter::All
             || self.ready_filter() != ReadyFilter::All
             || self.strat_conditions.applied() > 0
         {
-            // The "of M" is the list after every filter BUT the auto-pick one,
-            // so turning that filter on changes only the "shown" half.
+            // Numeric conditions and the two column filters change only the shown half.
             Some((
-                t!("analytics.strat.shown_compact", shown = shown, total = pool).to_string(),
-                t!("analytics.strat.shown", shown = shown, total = pool).to_string(),
+                t!(
+                    "analytics.strat.shown_compact",
+                    shown = shown,
+                    total = pool.total
+                )
+                .to_string(),
+                t!("analytics.strat.shown", shown = shown, total = pool.total).to_string(),
                 p.text_muted,
             ))
         } else {
@@ -1001,7 +1009,7 @@ impl AnalyticsView {
     ///
     /// Args:
     ///     p: Active palette.
-    ///     total: The header's "of Y": rows passing every filter but the auto-pick one.
+    ///     pool: Counts before the Auto filter.
     ///     cx: View context, for sizing.
     ///
     /// Returns:
@@ -1009,13 +1017,13 @@ impl AnalyticsView {
     fn auto_progress_el(
         &self,
         p: MoonPalette,
-        total: usize,
+        pool: super::ListCounts,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         if !self.strat_mode.shows_auto() {
             return None;
         }
-        let (text, warn) = self.auto_picks.status(total)?;
+        let (text, warn) = self.auto_picks.status(pool.found, pool.total)?;
         Some(progress_row(
             text,
             warn,

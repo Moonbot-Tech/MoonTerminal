@@ -433,33 +433,29 @@ impl AutoPicks {
     /// The auto-pick progress sentence and whether it is a warning.
     ///
     /// Args:
-    ///     total: The strategy list after every filter but the auto-pick one. Both sentences
-    ///         use it as "of M", the same population the list header calls "of Y". The batch's
-    ///         own count is a different set (every strategy the scan fits) and must not replace it.
+    ///     found: Matching results in the filtered list or explicit selection.
+    ///     total: Size of that same set.
     ///
     /// Returns:
     ///     `None` before the first batch, or when the database is simply absent.
-    pub(in crate::analytics) fn status(&self, total: usize) -> Option<(String, bool)> {
+    pub(in crate::analytics) fn status(
+        &self,
+        found: usize,
+        total: usize,
+    ) -> Option<(String, bool)> {
         match &self.run {
             AutoRun::Idle => None,
             AutoRun::Running { progress } => {
-                let (done, _) = progress.counts();
+                let (done, total) = progress.counts();
                 Some((
                     t!("analytics.auto.progress", k = done, m = total).to_string(),
                     false,
                 ))
             }
-            AutoRun::Done => {
-                let n = self
-                    .classes
-                    .values()
-                    .filter(|c| AutoFilter::Found.keeps(**c))
-                    .count();
-                Some((
-                    t!("analytics.auto.done", n = n, m = total).to_string(),
-                    false,
-                ))
-            }
+            AutoRun::Done => Some((
+                t!("analytics.auto.done", n = found, m = total).to_string(),
+                false,
+            )),
             AutoRun::Failed {
                 fail: ReadFail::NotReady,
                 ..

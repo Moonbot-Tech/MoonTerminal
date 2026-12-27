@@ -133,7 +133,7 @@ fn numeric_conditions_filter_visible_rows_and_invalidate_the_memo() {
     let (idx, available, pool) = filter_sort_indices(&all, &key);
     assert_eq!(idx, vec![1]);
     assert!(available);
-    assert_eq!(pool, 2);
+    assert_eq!((pool.total, pool.before_conditions), (2, 2));
     let cached = VisibleRows {
         key: key_with(&key),
         idx,
@@ -161,7 +161,10 @@ fn conditions_empty_message_requires_rows_restorable_by_its_reset() {
     let mut state = key();
     state.conditions.push(numeric.clone());
     assert!(filter_sort_indices(&all, &state).0.is_empty());
-    assert!(super::conditions_clear_restores_rows(&all, state, false));
+    assert!(super::conditions_clear_restores_rows(
+        filter_sort_indices(&all, &state).2,
+        false
+    ));
 
     for cause in ["search", "auto-pending", "ready-pending"] {
         let mut state = key();
@@ -173,7 +176,7 @@ fn conditions_empty_message_requires_rows_restorable_by_its_reset() {
         }
         assert!(filter_sort_indices(&all, &state).0.is_empty());
         assert!(
-            !super::conditions_clear_restores_rows(&all, state, false),
+            !super::conditions_clear_restores_rows(filter_sort_indices(&all, &state).2, false),
             "resetting conditions cannot resolve {cause}"
         );
     }
@@ -204,7 +207,7 @@ fn partial_readiness_keeps_computing_before_a_conditions_empty_message() {
     without_conditions.conditions.clear();
     assert_eq!(filter_sort_indices(&all, &without_conditions).0, vec![0]);
     assert!(
-        !super::conditions_clear_restores_rows(&all, state, true),
+        !super::conditions_clear_restores_rows(filter_sort_indices(&all, &state).2, true),
         "the uncounted row may still pass both readiness and numeric conditions"
     );
 }
@@ -220,7 +223,10 @@ fn the_memo_is_reused_only_while_nothing_changed() {
         key: key(),
         idx: vec![0, 1, 2],
         enabled_filter_available: true,
-        pool: 3,
+        pool: super::ListCounts {
+            total: 3,
+            ..Default::default()
+        },
         totals: Default::default(),
     });
     assert!(
@@ -386,6 +392,11 @@ fn unavailable_money_sorts_after_comparable_values() {
     assert_eq!(filter_sort_indices(&all, &ascending).0, vec![1, 2, 0]);
 }
 
+fn by_enabled(rows: &[GroupStat], key: &VisibleKey) -> (Vec<usize>, bool, usize) {
+    let (idx, available, pool) = filter_sort_indices(rows, key);
+    (idx, available, pool.total)
+}
+
 /// Reverting to alive >= 1 keeps unchecked strategies visible with enabled-only selected.
 #[test]
 fn enabled_only_hides_unchecked_deleted_and_unknown_strategies() {
@@ -396,10 +407,10 @@ fn enabled_only_hides_unchecked_deleted_and_unknown_strategies() {
         g("unknown", "K", None, 0, 4.0),
     ];
     let mut k = key();
-    assert_eq!(filter_sort_indices(&all, &k), (vec![0, 1, 2, 3], true, 4));
+    assert_eq!(by_enabled(&all, &k), (vec![0, 1, 2, 3], true, 4));
     k.active_only = true;
-    assert_eq!(filter_sort_indices(&all, &k), (vec![2], true, 1));
-    assert_eq!(filter_sort_indices(&all[..2], &k), (vec![], true, 0));
+    assert_eq!(by_enabled(&all, &k), (vec![2], true, 1));
+    assert_eq!(by_enabled(&all[..2], &k), (vec![], true, 0));
 }
 
 /// Checking availability before other filters leaves an enabled checkbox silently bypassed
@@ -412,16 +423,16 @@ fn enabled_availability_matches_the_filtered_candidates() {
     ];
     let mut k = key();
     k.active_only = true;
-    assert_eq!(filter_sort_indices(&all, &k), (vec![0], true, 1));
+    assert_eq!(by_enabled(&all, &k), (vec![0], true, 1));
     k.search = "unknown".into();
-    assert_eq!(filter_sort_indices(&all, &k), (vec![1], false, 1));
+    assert_eq!(by_enabled(&all, &k), (vec![1], false, 1));
     k.search.clear();
     k.kind = Some("Unknown".into());
-    assert_eq!(filter_sort_indices(&all, &k), (vec![1], false, 1));
+    assert_eq!(by_enabled(&all, &k), (vec![1], false, 1));
     k.kind = None;
     k.lists = StratListFilter::Black;
-    assert_eq!(filter_sort_indices(&all, &k), (vec![1], false, 1));
-    assert_eq!(filter_sort_indices(&[], &k), (vec![], false, 0));
+    assert_eq!(by_enabled(&all, &k), (vec![1], false, 1));
+    assert_eq!(by_enabled(&[], &k), (vec![], false, 0));
 }
 
 /// Four rows with one batch class each: a noise row, a confirmed one, a bare one, an unread one.
@@ -474,10 +485,10 @@ fn the_counter_denominator_ignores_only_the_auto_filter() {
     k.auto = view;
     k.search = "n".into();
     let (idx, _, pool) = filter_sort_indices(&all, &k);
-    assert_eq!((idx.len(), pool), (3, 3));
+    assert_eq!((idx.len(), pool.total, pool.found), (3, 3, 1));
     for filter in [AutoFilter::Found, AutoFilter::Confirmed] {
         k.auto.filter = filter;
-        assert_eq!(filter_sort_indices(&all, &k).2, 3, "{filter:?}");
+        assert_eq!(filter_sort_indices(&all, &k).2.total, 3, "{filter:?}");
     }
 }
 
@@ -508,7 +519,7 @@ fn a_new_batch_generation_misses_the_memo() {
         key: key(),
         idx: vec![],
         enabled_filter_available: false,
-        pool: 0,
+        pool: Default::default(),
         totals: Default::default(),
     };
     let mut k = key();
@@ -588,7 +599,7 @@ fn the_ready_filter_keeps_tunable_and_sorts_them_first() {
     assert_eq!(filter_sort_indices(&all, &k).0, vec![0, 1, 2, 3]);
     k.ready.filter = ReadyFilter::Can;
     let (idx, _, pool) = filter_sort_indices(&all, &k);
-    assert_eq!((idx, pool), (vec![1, 2], 4));
+    assert_eq!((idx, pool.total, pool.tunable), (vec![1, 2], 4, 2));
     k.ready.filter = ReadyFilter::All;
     k.sort = Some((SORT_READY.to_string(), true));
     assert_eq!(filter_sort_indices(&all, &k).0, vec![2, 1, 0, 3]);
@@ -695,7 +706,7 @@ fn bench_s_tuner_list_filter_2k() {
         7,
         || {
             let result = filter_sort_indices(&all, &key);
-            assert_eq!(result.2, all.len());
+            assert_eq!(result.2.total, all.len());
             assert!(!result.0.is_empty());
             result
         },

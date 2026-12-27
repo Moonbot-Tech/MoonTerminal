@@ -536,21 +536,12 @@ impl AnalyticsView {
                 }))
                 .render(),
         );
+        // The filter bar already refreshed the memo for this frame.
         let (matched, total) = self
             .strategy_data
             .data()
-            .map(|data| {
-                let key = self.strat_visible_key(&data.strategies);
-                let matched = super::filter_sort_indices(&data.strategies, &key).0.len();
-                let mut without = key;
-                without.conditions.clear();
-                (
-                    matched,
-                    super::filter_sort_indices(&data.strategies, &without)
-                        .0
-                        .len(),
-                )
-            })
+            .and(self.strat_visible.as_ref())
+            .map(|rows| (rows.idx.len(), rows.pool.before_conditions))
             .unwrap_or_default();
         body.child(conditions_footer(
             MoonButton::new("condition-reset-all")
