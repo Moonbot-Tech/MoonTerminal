@@ -470,15 +470,21 @@ impl SessionManager {
 
     /// Create new core strategies directly or from the clipboard. The feed adds them to the full
     /// set with new IDs and one sync. Send one batch per core.
-    pub fn create_strategies(&self, core: CoreId, specs: Vec<NewStrategySpec>) -> Result<()> {
-        if specs.is_empty() {
-            return Ok(());
+    /// The reply identifies queued rows and omitted fields. The core confirms each ID separately.
+    pub fn create_strategies(
+        &self,
+        core: CoreId,
+        specs: Vec<NewStrategySpec>,
+    ) -> Result<std::sync::mpsc::Receiver<moon_strategy_ops::ops::create::CreateOutcome>> {
+        let (reply, rx) = std::sync::mpsc::channel();
+        if !specs.is_empty() {
+            self.send_core_cmd(
+                core,
+                CoreCmd::CreateStrategies { specs, reply },
+                "create strategies",
+            )?;
         }
-        self.send_core_cmd(
-            core,
-            CoreCmd::CreateStrategies { specs },
-            "create strategies",
-        )
+        Ok(rx)
     }
 
     /// Restore a deleted strategy under its previous ID so version history and order-profit joins

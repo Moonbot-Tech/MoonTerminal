@@ -139,8 +139,8 @@ fn apply_latest_market_role(
 }
 
 /// Report the same terminal log line for a shared full-list submission.
-fn log_sync(server_id: u64, action: &str, outcome: ops::SyncOutcome) {
-    match outcome.submission {
+fn log_sync(server_id: u64, action: &str, outcome: &ops::SyncOutcome) {
+    match &outcome.submission {
         Some(Ok(())) => log::info!(
             "core {} {action} {} strategies",
             crate::feed::core_label(server_id),
@@ -481,7 +481,7 @@ fn handle_edit_fields(
             ),
         }
     }
-    log_sync(server_id, "edit", outcome.sync);
+    log_sync(server_id, "edit", &outcome.sync);
     for id in outcome.edited_ids {
         local_strat_edits.mark(id);
     }
@@ -508,7 +508,7 @@ fn handle_create(
     now: u64,
     specs: &[NewStrategySpec],
     local: &mut LocalStratEdits,
-) {
+) -> ops::create::CreateOutcome {
     let outcome = ops::create::create_batch(wire, server_id, strategy_placements, now, specs);
     for (spec, item) in specs.iter().zip(&outcome.items) {
         if let ops::create::CreateItem::Queued(id) = item {
@@ -521,10 +521,11 @@ fn handle_create(
             );
         }
     }
-    for refusal in outcome.refusals {
+    for refusal in &outcome.refusals {
         log_omitted_fields(server_id, "create", refusal.id, &refusal.fields);
     }
-    log_sync(server_id, "create", outcome.sync);
+    log_sync(server_id, "create", &outcome.sync);
+    outcome
 }
 
 /// Log the restore attempt and let the drain mark local origin only on acceptance.
@@ -539,7 +540,7 @@ fn handle_restore(
     let outcome = ops::create::restore(wire, strategy_placements, now, restore);
     log_omitted_fields(server_id, "restore", id, &outcome.refusals);
     let queued = outcome.sync.queued();
-    log_sync(server_id, "restore", outcome.sync);
+    log_sync(server_id, "restore", &outcome.sync);
     queued
 }
 
@@ -596,7 +597,7 @@ fn handle_move(
             crate::feed::core_label(server_id)
         );
     }
-    log_sync(server_id, "move", outcome.sync);
+    log_sync(server_id, "move", &outcome.sync);
 }
 
 /// Report a standalone folder-tree operation using the terminal's action text.
@@ -787,10 +788,10 @@ pub(super) fn drain_commands(
                     crate::feed::core_label(server.id)
                 );
             }
-            Ok(CoreCmd::CreateStrategies { specs }) => {
+            Ok(CoreCmd::CreateStrategies { specs, reply }) => {
                 strategy_placements
                     .reserve_strategy_ids(crate::strat_db::known_strategy_ids(server.uid));
-                handle_create(
+                let outcome = handle_create(
                     client,
                     server.id,
                     strategy_placements,
@@ -798,6 +799,7 @@ pub(super) fn drain_commands(
                     &specs,
                     local_strat_edits,
                 );
+                let _ = reply.send(outcome);
             }
             Ok(CoreCmd::RestoreStrategy {
                 id,
@@ -836,7 +838,7 @@ pub(super) fn drain_commands(
             }
             Ok(CoreCmd::ReorderStrategies { order }) => {
                 let outcome = ops::reorder::reorder(client, strategy_placements, &order);
-                log_sync(server.id, "reorder", outcome);
+                log_sync(server.id, "reorder", &outcome);
             }
             Ok(CoreCmd::TransferAsset {
                 asset,

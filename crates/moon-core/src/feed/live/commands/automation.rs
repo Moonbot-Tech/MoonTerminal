@@ -102,7 +102,7 @@ pub(super) fn execute(
                 outcome.as_ref().map_or(0, |(_, sent)| sent.len())
             });
             let queued = sync.queued();
-            log_sync(server.id, "automation", sync);
+            log_sync(server.id, "automation", &sync);
             let (_, sent) = outcome?;
             ensure!(queued, "ActiveLib rejected the strategy submission");
             for revision in &sent {

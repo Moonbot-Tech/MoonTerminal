@@ -48,6 +48,8 @@ pub enum CreateItem {
 #[derive(Debug)]
 #[must_use]
 pub struct CreateOutcome {
+    /// Exact last_date sent with every queued creation in this batch.
+    pub last_date: u64,
     pub sync: SyncOutcome,
     pub items: Vec<CreateItem>,
     pub refusals: Vec<CreateRefusal>,
@@ -132,6 +134,7 @@ pub(crate) fn create_batch_with_draw(
         None => specs.iter().map(|_| CreateItem::StateUnavailable).collect(),
     };
     CreateOutcome {
+        last_date: now,
         sync,
         items,
         refusals,

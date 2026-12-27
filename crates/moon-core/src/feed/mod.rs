@@ -615,6 +615,7 @@ pub enum CoreCmd {
     /// and sends one `sync_local_strategies` per core.
     CreateStrategies {
         specs: Vec<NewStrategySpec>,
+        reply: std::sync::mpsc::Sender<moon_strategy_ops::ops::create::CreateOutcome>,
     },
     /// Restore a deleted strategy under its previous ID, preserving version history and
     /// order-profit joins through `strategyid`. The feed inserts a snapshot carrying that ID into

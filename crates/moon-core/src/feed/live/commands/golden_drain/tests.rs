@@ -255,7 +255,7 @@ fn marks_only_the_newly_queued_ids_as_local() {
             wire.rejecting_sync()
         };
         let mut local = LocalStratEdits::new();
-        handle_create(
+        let result = handle_create(
             &wire,
             CORE,
             &mut PlacementGuard::new(),
@@ -268,7 +268,15 @@ fn marks_only_the_newly_queued_ids_as_local() {
         let [WireCall::Sync { rows }] = calls.as_slice() else {
             panic!("one batch")
         };
-        assert_eq!(local.is_local(rows[1].strategy_id), accepted);
+        let id = rows[1].strategy_id;
+        assert_eq!(local.is_local(id), accepted);
+        assert_eq!(rows[1].last_date, result.last_date);
+        let expected = if accepted {
+            ops::create::CreateItem::Queued(id)
+        } else {
+            ops::create::CreateItem::Rejected(id)
+        };
+        assert_eq!(result.items, [expected]);
     }
 }
 
