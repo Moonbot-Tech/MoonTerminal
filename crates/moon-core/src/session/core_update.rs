@@ -725,7 +725,6 @@ impl SessionManager {
     /// Step 2 of [`Self::tick_core_updates`]: advance every in-flight core, per the transition
     /// table.
     fn advance_in_flight_updates(&mut self, now: UpdateTime) -> bool {
-        let now_ms = now.unix_ms;
         let mut transitions: Vec<(CoreId, Transition)> = Vec::new();
         for (&core, phase) in &self.core_updates.phases {
             match phase {
@@ -763,7 +762,6 @@ impl SessionManager {
                                 from_suffix: from_suffix.clone(),
                                 epoch0: *epoch0,
                                 sent_at: *sent_at,
-                                left_at_ms: now_ms,
                                 addressed: latest,
                             },
                         ));
@@ -997,7 +995,6 @@ impl SessionManager {
                     from_suffix,
                     epoch0,
                     sent_at,
-                    left_at_ms,
                     addressed,
                 } => {
                     // The departure tick may be the first to see a stage (often `Closing`).
@@ -1018,7 +1015,6 @@ impl SessionManager {
                             from_suffix,
                             epoch0,
                             sent_at,
-                            left_at_ms,
                             addressed,
                         },
                     );

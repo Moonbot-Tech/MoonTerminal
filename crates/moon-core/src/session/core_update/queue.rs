@@ -72,7 +72,6 @@ pub(super) enum Transition {
         from_suffix: Option<String>,
         epoch0: u64,
         sent_at: UpdateTime,
-        left_at_ms: i64,
         addressed: Option<AddressedUpdate>,
     },
     /// An addressed update reported something new while still `Sent`: record it in place.

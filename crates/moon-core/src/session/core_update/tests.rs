@@ -277,7 +277,6 @@ fn waiting_settles_on_the_build_the_kept_client_reports() {
             from_suffix: None,
             epoch0: 11,
             sent_at: tick(0),
-            left_at_ms: 1,
             addressed: None,
         },
     );
@@ -354,7 +353,6 @@ fn waiting_core_blocks_a_ready_sibling_on_its_new_ip() {
             from_suffix: None,
             epoch0: 11,
             sent_at: tick(0),
-            left_at_ms: 1,
             addressed: None,
         },
     );
@@ -427,7 +425,6 @@ fn settled_waiting_core_releases_its_lane_to_a_ready_sibling() {
             from_suffix: None,
             epoch0: 11,
             sent_at: tick(0),
-            left_at_ms: 1,
             addressed: None,
         },
     );
@@ -526,11 +523,7 @@ fn departed_named_update_enters_waiting_before_a_later_rejection_is_considered()
     assert!(
         matches!(
             manager.core_update_phase(core),
-            Some(CoreUpdatePhase::Waiting {
-                epoch0: 42,
-                left_at_ms: 1,
-                ..
-            })
+            Some(CoreUpdatePhase::Waiting { epoch0: 42, .. })
         ),
         "a moved connection epoch proves departure, so a simultaneous rejection cannot release the in-flight IP lane"
     );
@@ -768,7 +761,6 @@ fn a_named_install_is_judged_from_the_restarted_process_letter() {
             from_suffix: Some("R2".to_string()),
             epoch0: 41,
             sent_at: tick(0),
-            left_at_ms: 1,
             addressed: None,
         },
     );
@@ -1343,7 +1335,6 @@ fn a_dropped_link_back_on_the_same_downloading_process_returns_to_sent() {
             from_suffix: Some("N5".to_string()),
             epoch0: 4,
             sent_at: tick(0),
-            left_at_ms: 1,
             addressed: Some(AddressedUpdate {
                 sends0: 0,
                 uid: Some(0xD1),
@@ -1388,7 +1379,6 @@ fn a_request_dropped_with_the_link_closes_as_not_sent_while_waiting() {
             from_suffix: Some("N5".to_string()),
             epoch0: 4,
             sent_at: tick(0),
-            left_at_ms: 1,
             addressed: Some(AddressedUpdate::sent(0)),
         },
     );
@@ -1757,7 +1747,6 @@ fn a_planned_update_hides_loss_only_until_the_wait_ends() {
             from_suffix: Some("N5".into()),
             epoch0: 0,
             sent_at: tick(0),
-            left_at_ms: 1,
             addressed: None,
         },
     );

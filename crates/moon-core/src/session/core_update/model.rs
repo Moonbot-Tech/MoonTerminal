@@ -16,8 +16,7 @@ use super::*;
 pub(super) const SEND_TO_DROP_TIMEOUT_MS: i64 = 180_000;
 
 /// How long a `Waiting` core may stay away before this gives up (`Failed(Timeout)`, which stalls
-/// the lane). Measured from `sent_at`, never from `left_at_ms` -- a core that takes its time
-/// leaving `Ready` must not effectively earn extra time to come back.
+/// the lane). Measure from `sent_at` so a slow shutdown cannot extend the wait.
 ///
 /// Same measurement as [`SEND_TO_DROP_TIMEOUT_MS`].
 pub(super) const DROP_TO_READY_TIMEOUT_MS: i64 = 900_000;
@@ -112,7 +111,6 @@ pub enum CoreUpdatePhase {
         from_suffix: Option<String>,
         epoch0: u64,
         sent_at: UpdateTime,
-        left_at_ms: i64,
         /// Carried from `Sent`: a link that drops and returns to the SAME process still reports
         /// the request's stage, which is how a mere network drop is told from the update.
         addressed: Option<AddressedUpdate>,
