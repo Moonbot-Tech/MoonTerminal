@@ -455,80 +455,16 @@ fn core_row(
         .into_any_element()
 }
 
-/// One core a delete may touch. `group` decides whether its reports come back.
-struct DeleteTarget {
-    uid: u64,
-    group: Group,
-}
-
-/// Selectable cores whose uid is in `selected`, in list order.
-///
-/// A core whose catch-up is running is left out even when its uid is in the set: selecting it
-/// would let a page from the old download land under the new one.
-///
-/// Args:
-///     lines: The table, including group and section rows.
-///     selected: Uids the checkboxes have on.
-///
-/// Returns:
-///     The cores the delete will name.
-fn deletion_targets(lines: &[Line], selected: &BTreeSet<u64>) -> Vec<DeleteTarget> {
+/// Recheck the confirmed IDs against current rows. A core that has started syncing must wait.
+fn deletion_targets<'a>(lines: &'a [Line], selected: &BTreeSet<u64>) -> Vec<&'a CoreLine> {
     lines
         .iter()
         .filter_map(|line| match line {
             Line::Core(core) if core.selectable() && selected.contains(&core.counts.uid) => {
-                Some(DeleteTarget {
-                    uid: core.counts.uid,
-                    group: core.group,
-                })
+                Some(core)
             }
             _ => None,
         })
-        .collect()
-}
-
-/// One per-core store the table can delete from, in column order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
-    Reports,
-    Strategies,
-    Traces,
-    Warnings,
-}
-
-/// Kinds that are on, in column order: reports, strategies, traces, warnings.
-///
-/// Args:
-///     kinds: Which stores the request names.
-///
-/// Returns:
-///     The on kinds. Empty when every box is off.
-fn active_kinds(kinds: Kinds) -> Vec<Kind> {
-    [
-        (kinds.reports, Kind::Reports),
-        (kinds.strategies, Kind::Strategies),
-        (kinds.traces, Kind::Traces),
-        (kinds.warnings, Kind::Warnings),
-    ]
-    .into_iter()
-    .filter_map(|(on, kind)| on.then_some(kind))
-    .collect()
-}
-
-/// The delete request: each selected selectable core crossed with each kind that is on.
-///
-/// Args:
-///     lines: The table the checkboxes were drawn from.
-///     selected: Uids the user ticked, including ones a catch-up has since made untouchable.
-///     kinds: Which stores the request names.
-///
-/// Returns:
-///     `(uid, kind)` in list order, then kind order. A syncing core contributes nothing.
-fn deletion_pairs(lines: &[Line], selected: &BTreeSet<u64>, kinds: Kinds) -> Vec<(u64, Kind)> {
-    let kinds = active_kinds(kinds);
-    deletion_targets(lines, selected)
-        .into_iter()
-        .flat_map(|target| kinds.iter().copied().map(move |kind| (target.uid, kind)))
         .collect()
 }
 
@@ -782,12 +718,15 @@ pub(super) fn core_section_el(core: &CoreView, s: &super::StorageCtx, cx: &App) 
             _ => None,
         })
         .collect();
-    let selected = core.selected.clone();
-    let chosen = deletion_targets(&lines, &selected);
-    let all_selected = !selectable.is_empty() && selectable.iter().all(|u| selected.contains(u));
+    let selected = &core.selected;
+    let chosen = selectable
+        .iter()
+        .filter(|uid| selected.contains(*uid))
+        .count();
+    let all_selected = chosen > 0 && chosen == selectable.len();
     let kinds = core.kinds;
     let busy = core.busy;
-    let can_delete = !busy && kinds.any() && !chosen.is_empty();
+    let can_delete = !busy && kinds.any() && chosen > 0;
 
     let kind_box = |id: &'static str, label: String, on: bool, set: fn(&mut Kinds, bool)| {
         MoonCheckbox::new(id).checked(on).label(label).on_change({
@@ -819,7 +758,7 @@ pub(super) fn core_section_el(core: &CoreView, s: &super::StorageCtx, cx: &App) 
         .gap(design::ui_px(cx, 12.0))
         .items_center()
         .flex_wrap()
-        .child(div().text_color(muted).child(selected_label(chosen.len())))
+        .child(div().text_color(muted).child(selected_label(chosen)))
         .child(
             div()
                 .text_color(muted)

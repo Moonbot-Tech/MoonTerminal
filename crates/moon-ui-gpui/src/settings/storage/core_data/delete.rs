@@ -8,9 +8,7 @@ use rust_i18n::t;
 
 use super::super::super::common::{Confirm, ConfirmBtn, ConfirmKind, confirm, count_label};
 use super::super::super::{SettingsView, StatusMsg};
-use super::{
-    CoreCounts, CoreLine, Group, Kind, Kinds, Line, WRITER_WAIT, deletion_pairs, deletion_targets,
-};
+use super::{CoreCounts, CoreLine, Group, Kinds, WRITER_WAIT, deletion_targets};
 
 impl SettingsView {
     /// Ask before deleting. The shared confirm dialog closes itself, then the delete runs.
@@ -25,18 +23,10 @@ impl SettingsView {
         if targets.is_empty() || !kinds.any() {
             return;
         }
-        let wanted: BTreeSet<u64> = targets.iter().map(|target| target.uid).collect();
-        let chosen: Vec<CoreLine> = lines
-            .into_iter()
-            .filter_map(|line| match line {
-                Line::Core(core) if wanted.contains(&core.counts.uid) => Some(core),
-                _ => None,
-            })
-            .collect();
-        let summary = confirm_text(&chosen, kinds);
+        let summary = confirm_text(&targets, kinds);
         let body = format!("{}\n\n{}", t!("storage.core_data.delete_body"), summary);
         let view = cx.entity().downgrade();
-        let uids: Vec<u64> = targets.iter().map(|target| target.uid).collect();
+        let uids: BTreeSet<u64> = targets.iter().map(|target| target.counts.uid).collect();
         confirm(
             window,
             cx,
@@ -53,7 +43,6 @@ impl SettingsView {
                         label: t!("storage.core_data_delete_yes").to_string(),
                         kind: ConfirmKind::DangerSolid,
                         on: Rc::new(move |_, app| {
-                            let uids = uids.clone();
                             let _ = view.update(app, |this, cx| {
                                 this.core_data_delete(&uids, kinds, cx);
                             });
@@ -68,7 +57,7 @@ impl SettingsView {
     ///
     /// Everything that needs the backend — the live report handles, the warnings store, which it
     /// owns on this thread — is taken here; the writers are then waited for off the UI thread.
-    fn core_data_delete(&mut self, uids: &[u64], kinds: Kinds, cx: &mut Context<Self>) {
+    fn core_data_delete(&mut self, wanted: &BTreeSet<u64>, kinds: Kinds, cx: &mut Context<Self>) {
         // Checked before anything is touched: `storage_op` refuses while busy, and a delete that
         // ran half here and not at all there would report nothing.
         if self.storage.busy {
@@ -82,25 +71,8 @@ impl SettingsView {
         // The request the test pins, re-read at "Yes": a catch-up that started while the dialog
         // was open drops that core.
         let lines = self.core_data_lines(cx);
-        let wanted: BTreeSet<u64> = uids.iter().copied().collect();
-        let pairs = deletion_pairs(&lines, &wanted, kinds);
-        let archived: BTreeSet<u64> = deletion_targets(&lines, &wanted)
-            .into_iter()
-            .filter(|target| target.group == Group::Archive)
-            .map(|target| target.uid)
-            .collect();
-        let of_kind = |kind: Kind| -> Vec<u64> {
-            pairs
-                .iter()
-                .filter(|(_, k)| *k == kind)
-                .map(|(uid, _)| *uid)
-                .collect()
-        };
-        let mut uids: Vec<u64> = pairs.iter().map(|(uid, _)| *uid).collect();
-        uids.dedup();
-        let strategy_uids = of_kind(Kind::Strategies);
-        let trace_uids = of_kind(Kind::Traces);
-        if pairs.is_empty() {
+        let targets = deletion_targets(&lines, wanted);
+        if targets.is_empty() || !kinds.any() {
             self.status = Some((
                 StatusMsg::Text(t!("storage.core_data_nothing").to_string()),
                 true,
@@ -110,28 +82,34 @@ impl SettingsView {
         }
         // `(uid, live report handle, forget)`; the handle's type stays inferred — it is
         // moonproto's, which this crate reaches only through moon-core.
+        let uids: Vec<_> = targets.iter().map(|core| core.counts.uid).collect();
         let mut report_jobs = Vec::new();
         let mut warnings_deleted = 0usize;
         let mut warnings_failed: Option<String> = None;
         let report_sink = {
             let b = self.backend.read(cx);
-            for uid in of_kind(Kind::Reports) {
-                let server = b.config.servers.iter().find(|s| s.uid == uid);
-                // Only a core that replicates reports downloads them again; a core with the
-                // report feed off keeps an empty replica, as it asked for.
-                let resync = server
-                    .filter(|s| s.feed.reports)
-                    .and_then(|_| b.session.live_reports(uid));
-                report_jobs.push((uid, resync, archived.contains(&uid)));
+            if kinds.reports {
+                for core in targets {
+                    let uid = core.counts.uid;
+                    let server = b.config.servers.iter().find(|s| s.uid == uid);
+                    // Only a core that replicates reports downloads them again; a core with the
+                    // report feed off keeps an empty replica, as it asked for.
+                    let resync = server
+                        .filter(|s| s.feed.reports)
+                        .and_then(|_| b.session.live_reports(uid));
+                    report_jobs.push((uid, resync, core.group == Group::Archive));
+                }
             }
-            for uid in of_kind(Kind::Warnings) {
-                // On this thread because the backend owns the store's connection here, like every
-                // episode it inserts: 16 ms for the core with the most episodes (480) on a real
-                // store.
-                match b.warn_store.as_ref().map(|w| w.forget_core(uid)) {
-                    Some(Ok(n)) => warnings_deleted += n,
-                    Some(Err(e)) => warnings_failed = Some(e.to_string()),
-                    None => {}
+            if kinds.warnings {
+                for &uid in &uids {
+                    // On this thread because the backend owns the store's connection here, like every
+                    // episode it inserts: 16 ms for the core with the most episodes (480) on a real
+                    // store.
+                    match b.warn_store.as_ref().map(|w| w.forget_core(uid)) {
+                        Some(Ok(n)) => warnings_deleted += n,
+                        Some(Err(e)) => warnings_failed = Some(e.to_string()),
+                        None => {}
+                    }
                 }
             }
             b.reports.as_ref().map(|h| h.tx.clone())
@@ -176,11 +154,11 @@ impl SettingsView {
                     }
                 }
             }
-            if !strategy_uids.is_empty() {
+            if kinds.strategies {
                 match moon_core::strat_db::sink() {
                     None => failed.push(t!("storage.core_data_col_strategies").to_string()),
                     Some(sink) => {
-                        for uid in &strategy_uids {
+                        for uid in &uids {
                             let ok = sink.forget_core(*uid).is_some_and(|rx| {
                                 matches!(rx.recv_timeout(WRITER_WAIT), Ok(Some(_)))
                             });
@@ -192,19 +170,18 @@ impl SettingsView {
                     }
                 }
             }
-            if !trace_uids.is_empty() {
+            if kinds.traces {
                 let traces = moon_core::db::order_traces::sink();
-                let ok =
-                    delete_archives(&trace_uids, moon_core::db::exit_fills::forget_core, |uid| {
-                        traces.as_ref().is_some_and(|sink| {
-                            let (done, rx) = std::sync::mpsc::sync_channel(1);
-                            sink.send(moon_core::db::order_traces::TraceDbMsg::ForgetCore {
-                                core_uid: uid,
-                                done,
-                            });
-                            rx.recv_timeout(WRITER_WAIT) == Ok(true)
-                        })
-                    });
+                let ok = delete_archives(&uids, moon_core::db::exit_fills::forget_core, |uid| {
+                    traces.as_ref().is_some_and(|sink| {
+                        let (done, rx) = std::sync::mpsc::sync_channel(1);
+                        sink.send(moon_core::db::order_traces::TraceDbMsg::ForgetCore {
+                            core_uid: uid,
+                            done,
+                        });
+                        rx.recv_timeout(WRITER_WAIT) == Ok(true)
+                    })
+                });
                 if !ok {
                     failed.push(t!("storage.core_data_col_traces").to_string());
                 }
@@ -242,7 +219,7 @@ pub(super) fn delete_archives(
 }
 
 /// The confirmation text: what goes, for how many cores, and what comes back.
-fn confirm_text(chosen: &[CoreLine], kinds: Kinds) -> String {
+fn confirm_text(chosen: &[&CoreLine], kinds: Kinds) -> String {
     let sum = |f: fn(&CoreCounts) -> u64| chosen.iter().map(|c| f(&c.counts)).sum::<u64>();
     let mut out = t!("storage.core_data_confirm_cores", n = chosen.len()).to_string();
     let names: Vec<String> = chosen
