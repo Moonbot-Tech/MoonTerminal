@@ -54,10 +54,7 @@ pub(super) fn descend(
         passes += 1;
         let mut improved = false;
         for (at, field) in order.iter().enumerate() {
-            if handle.is_cancelled() {
-                handle.note_abandoned();
-                return None;
-            }
+            handle.continue_restart()?;
             if coupling.inert(field, &point) {
                 continue;
             }
@@ -83,10 +80,7 @@ pub(super) fn descend(
                         if current.as_deref() == Some(candidate.as_str()) {
                             continue;
                         }
-                        if handle.is_cancelled() {
-                            handle.note_abandoned();
-                            return None;
-                        }
+                        handle.continue_restart()?;
                         point.insert(field.key, candidate);
                         scored.push((index, quick(&point)));
                         restore(&mut point, field.key, current.clone());
@@ -122,10 +116,7 @@ pub(super) fn descend(
             if let Some(quick) = screen {
                 let mut scored = Vec::new();
                 for (at, &(down, up)) in moves.iter().enumerate() {
-                    if handle.is_cancelled() {
-                        handle.note_abandoned();
-                        return None;
-                    }
+                    handle.continue_restart()?;
                     evaluate.ahead(&mut pair_moves(&point, grids, &moves[at..], start));
                     if let Some(moved) = pair_moved(&point, grids, (down, up), start) {
                         scored.push(((down, up), quick(&moved)));
@@ -136,10 +127,7 @@ pub(super) fn descend(
             for (at, &(down, up)) in moves.iter().enumerate() {
                 // Each pair is a replay of the sample: a stop is noticed between two of them,
                 // not after a whole row.
-                if handle.is_cancelled() {
-                    handle.note_abandoned();
-                    return None;
-                }
+                handle.continue_restart()?;
                 // Read where the point stands now: a pair kept earlier in this pass moved it.
                 let Some(moved) = pair_moved(&point, grids, (down, up), start) else {
                     continue;

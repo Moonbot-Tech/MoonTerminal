@@ -112,6 +112,15 @@ impl SearchHandle {
         self.0.cancelled.load(Ordering::Acquire)
     }
 
+    /// Record an incomplete restart when a stop interrupts its work.
+    pub(crate) fn continue_restart(&self) -> Option<()> {
+        if self.is_cancelled() {
+            self.note_abandoned();
+            return None;
+        }
+        Some(())
+    }
+
     /// Whether both handles control the SAME run.
     ///
     /// A caller that keeps one handle per run needs this to tell its own search from the one that
