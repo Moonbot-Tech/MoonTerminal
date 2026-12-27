@@ -1050,22 +1050,18 @@ impl ChartTabs {
         stack: &Entity<AddChartStack>,
         cx: &mut Context<Self>,
     ) {
-        cx.observe(stack, |this, stack, cx| {
-            let is_active = this
-                .active_stack()
-                .is_some_and(|active| active.entity_id() == stack.entity_id());
-            // Only the ACTIVE tab's edit is taken, and only it is persisted here. A DETACHED
-            // stack carries this observer too and is never active — its edits belong to the
-            // window's own host, which relays them itself, so taking one here would swallow it.
-            if is_active && let Some(cfg) = stack.update(cx, |stack, _| stack.take_pending_labels())
-            {
-                this.apply_labels(cfg, cx);
-            }
-            if is_active {
-                this.sync_main_chart_target(cx);
-            }
-        })
-        .detach();
+        cx.observe(stack, Self::sync_active_stack).detach();
+    }
+
+    fn sync_active_stack(&mut self, stack: Entity<AddChartStack>, cx: &mut Context<Self>) {
+        // A detached stack keeps this observer. Its own host takes its edits.
+        if self.active_stack().as_ref() != Some(&stack) {
+            return;
+        }
+        if let Some(cfg) = stack.update(cx, |stack, _| stack.take_pending_labels()) {
+            self.apply_labels(cfg, cx);
+        }
+        self.sync_main_chart_target(cx);
     }
 
     /// Seed Backend with the restored target without replacing a durable header selection.

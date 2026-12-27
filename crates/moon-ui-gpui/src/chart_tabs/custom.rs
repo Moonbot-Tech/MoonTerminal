@@ -657,11 +657,9 @@ impl ChartTabs {
         cx: &mut Context<Self>,
     ) {
         let bk = bucket.clone();
-        cx.observe(stack, move |this, _stack, cx| {
+        cx.observe(stack, move |this, stack, cx| {
             this.sync_custom_coins(num, &bk, cx);
-            // A lock click may have changed the comparison anchor, so update the group's trading
-            // target. Hotkeys and `cancel_buy` address the locked anchor like fullscreen Main.
-            this.sync_main_chart_target(cx);
+            this.sync_active_stack(stack, cx);
         })
         .detach();
     }
