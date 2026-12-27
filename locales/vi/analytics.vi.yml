@@ -1401,5 +1401,5 @@ analytics.fresh_replica_unavailable: "Hiện chưa thể bắt đầu bản sao 
 analytics.recording_off_settings: "việc ghi đang tắt trong phiên này, xem thông báo trong Báo cáo hoặc Phân tích"
 analytics.purge.state_unavailable: "Lõi chưa xác nhận danh sách chiến lược đầy đủ hoặc trạng thái chạy. Nếu dữ liệu không cập nhật, hãy kết nối lại lõi trong Terminal rồi thử lại. Các giao dịch vẫn còn trong báo cáo."
 analytics.purge.selection_conflict: "Lựa chọn đã thay đổi hoặc không khớp với các chiến lược đang chạy. Trong mục Chiến lược, hãy kiểm tra các ô khác của lõi này và chờ xác nhận thay đổi. Đã hủy thao tác xóa."
-analytics.purge.last_active: "Đây là chiến lược cuối cùng đang chạy trên lõi này. Terminal đã hủy thao tác xóa để tránh tự động dừng giao dịch trên toàn bộ lõi. Hãy dừng chiến lược theo cách thủ công rồi thử lại."
+analytics.purge.last_active: "Đây là chiến lược cuối cùng đang chạy trên core này. Terminal đã hủy thao tác xóa để tránh tự động dừng giao dịch trên toàn bộ core. Hãy dừng chiến lược theo cách thủ công rồi thử lại."
 analytics.writer_stopped: "Đã dừng ghi báo cáo. Xem nguyên nhân trong Nhật ký."

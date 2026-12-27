@@ -25,7 +25,7 @@ station.error.BotAlreadyPresent: "Trạm đã có bot. Gỡ bot đó trước kh
 station.error.BotStopped: "Trạm dừng sau khi giao bot. Kiểm tra nhật ký ở tab Trạm."
 station.error.BotNotReady: "Bot trạm chưa xác nhận sẵn sàng đúng hạn. Hãy kiểm tra trạng thái trạm, cài đặt thông báo và nhật ký."
 station.error.NotifyPending: "Vẫn còn thông báo chưa gửi. Hãy thử chuyển lại sau khi bot hiện tại gửi xong."
-station.error.NotifyScope: "Không thể đối chiếu một lõi trong quy tắc thông báo của cuộc trò chuyện %{chat}. Hãy kiểm tra các lõi đã chọn trước khi thử lại."
+station.error.NotifyScope: "Không thể đối chiếu một core trong quy tắc thông báo của cuộc trò chuyện %{chat}. Hãy kiểm tra các core đã chọn trước khi thử lại."
 station.error.HostKeyUnconfirmed: "Chưa xác nhận khóa máy chủ; không gửi gì lên đó."
 station.error.NoAptGet: "Hệ thống máy chủ này không được hỗ trợ: cần Debian hoặc Ubuntu. Không có gì bị đổi."
 station.error.SshdNoInclude: "Cài đặt SSH của máy chủ này có bố cục lạ, nên trình cài không thể sửa an toàn. Không có gì bị đổi."

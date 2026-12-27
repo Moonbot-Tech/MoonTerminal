@@ -25,7 +25,7 @@ station.error.BotAlreadyPresent: "服务站上已有机器人。请先将其从�
 station.error.BotStopped: "移交机器人后服务站停止了。请在“服务站”标签页中查看其日志。"
 station.error.BotNotReady: "服务站机器人未能及时确认就绪。请检查服务站状态、通知设置和日志。"
 station.error.NotifyPending: "仍有待发送的通知。请等当前机器人发送完毕后再重试转移。"
-station.error.NotifyScope: "无法匹配聊天 %{chat} 通知规则中的某个核心。请检查所选核心后重试。"
+station.error.NotifyScope: "无法匹配聊天 %{chat} 通知规则中的某个内核。请检查所选内核后重试。"
 station.error.HostKeyUnconfirmed: "服务器密钥未确认；没有向服务器发送任何内容。"
 station.error.NoAptGet: "不支持此服务器的系统：需要 Debian 或 Ubuntu。未做任何更改。"
 station.error.SshdNoInclude: "此服务器的 SSH 设置结构不常见，安装程序无法安全地修改它。未做任何更改。"

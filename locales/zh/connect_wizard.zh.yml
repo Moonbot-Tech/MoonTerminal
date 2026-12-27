@@ -345,7 +345,7 @@ connect_wizard.move.waiting_sub: "向导将在 30 秒后再次请求旧内核停
 connect_wizard.move.done_title: "内核已迁移"
 connect_wizard.move.failed_title: "迁移失败"
 connect_wizard.move.cancelled_title: "迁移已取消"
-connect_wizard.move.cancelled_sub: "已停止后续步骤。之前的请求仍可能生效。请检查两个核心并保留数据。"
+connect_wizard.move.cancelled_sub: "已停止后续步骤。之前的请求仍可能生效。请检查两个内核并保留数据。"
 connect_wizard.move.choices_title: "可以执行的操作"
 connect_wizard.move.check_now: "立即检查"
 connect_wizard.move.done_head: "已保存地址 %{address}"

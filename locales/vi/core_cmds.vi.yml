@@ -165,4 +165,4 @@ core_cmds.error.no_mb_more: "Nhật ký và điều khiển dịch vụ vẫn ho
 core_cmds.error.no_login: "Ứng dụng chưa có thông tin đăng nhập máy chủ này."
 core_cmds.error.add_login: "Thêm đăng nhập máy chủ…"
 core_cmds.error.failed: "Lệnh thất bại: %{reason}"
-core_cmds.error.port_not_saved: "Lõi đã chuyển sang cổng %{port}. Terminal không lưu được. Nhập cổng mới trong cài đặt kết nối."
+core_cmds.error.port_not_saved: "Core đã chuyển sang cổng %{port}. Terminal không lưu được. Nhập cổng mới trong cài đặt kết nối."

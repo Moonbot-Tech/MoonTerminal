@@ -850,7 +850,7 @@ telegram.server.address_in_use: "Địa chỉ này đã thuộc một máy chủ
 telegram.server.no_fingerprint: "Không có vân tay để xác nhận. Kiểm tra địa chỉ mới lần nữa."
 telegram.server.forget_confirm: "Quên máy chủ %{addr}? Terminal sẽ mất quyền vào; máy chủ vẫn giữ khóa core và bot. Chỉ dùng sau khi đã cài lại máy chủ. Nếu không, hãy dùng Gỡ trạm trước."
 telegram.server.remove: "Gỡ trạm"
-telegram.server.remove_confirm: "Xóa trạm khỏi %{addr}? Dịch vụ sẽ dừng và bị tắt. Mọi khóa lõi và token bot sẽ bị xóa. Giữ đăng nhập quản trị viên."
+telegram.server.remove_confirm: "Xóa trạm khỏi %{addr}? Dịch vụ sẽ dừng và bị tắt. Mọi khóa core và token bot sẽ bị xóa. Giữ đăng nhập quản trị viên."
 telegram.server.remove_bot_confirm: "Bot của trạm và các chat đã ghép cũng sẽ bị gỡ. Để đưa bot về terminal, hãy dùng Gỡ bot khỏi máy chủ trước."
 telegram.server.remove_unsupported: "Trình hỗ trợ đã cài không gỡ được trạm. Dùng Cập nhật dịch vụ (hoặc Thiết lập lại) trước, rồi thử gỡ lại."
 telegram.server.removed: "Đã xóa trạm và dữ liệu bí mật. Vẫn giữ đăng nhập máy chủ."
