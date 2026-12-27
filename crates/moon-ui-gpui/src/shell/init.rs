@@ -250,10 +250,11 @@ impl Shell {
         // Shared Auto topology, rail width and rail folds have a separate channel: edits in one
         // group must update every other open Auto Shell without waking all scoped panel queries.
         let auto_layout_revision = backend.read(cx).auto_workspace_layout_revision();
-        cx.observe(&auto_layout_revision, |this, _, cx| {
-            // The shared rail and edits made by another group have no local drag event.
+        cx.observe_in(&auto_layout_revision, window, |this, _, window, cx| {
+            // Market updates must not reinstall the last saved layout during a divider drag.
             this.picker.invalidate();
-            this.defer_workspace_window_sync(cx);
+            this.sync_auto_dock_topology(None, window, cx);
+            this.sync_auto_rail_width(window, cx);
             cx.notify();
         })
         .detach();
