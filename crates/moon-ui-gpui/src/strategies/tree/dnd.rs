@@ -2,15 +2,12 @@
 //! strategies through `move_strategies`; dropping across cores copies them through
 //! `create_strategies`. [`super::ops`] owns the pure path and collection logic.
 
-use super::super::actions::strategy_action_authorized;
+use super::super::creation::connection;
 use super::super::*;
 use super::ops;
-use super::ui::{FolderDrag, StratDrag};
-use moon_core::feed::strategy_path;
-use moon_strategy_ops::{
-    names::STRATEGY_NAME_FIELD,
-    plan::{copy_folder, copy_rows, move_folder, move_to, paste_plan},
-};
+use super::ui::{CutFollowUp, FolderDrag, StratDrag, TreeNote};
+use moon_core::feed::{CreatedStrategy, strategy_path};
+use moon_strategy_ops::plan::{copy_folder, copy_rows, move_folder, move_to, paste_plan};
 
 #[cfg(test)]
 mod tests;
@@ -128,7 +125,7 @@ impl StrategiesView {
             // never selected — a wrong-data paste dressed as a working one.
             self.clipboard = None;
             self.cut = None;
-            self.pending_notes.push(tree::ui::TreeNote::NothingToCopy);
+            self.pending_notes.push(TreeNote::NothingToCopy);
             cx.notify();
             return;
         }
@@ -158,11 +155,16 @@ impl StrategiesView {
         self.copy_selection(cx);
         let marked = marks.len();
         self.cut = Some(ops::CutOrigin {
+            group: self
+                .backend
+                .read(cx)
+                .singleton_workspace()
+                .map(|workspace| workspace.group),
             rows: marks,
             folders: Vec::new(),
         });
         cx.notify();
-        Some(tree::ui::TreeNote::Cut { marked })
+        Some(TreeNote::Cut { marked })
     }
 
     /// Mark the selected folders for a move.
@@ -181,7 +183,7 @@ impl StrategiesView {
         // A core root has no parent to move into, so cutting one means nothing. Refused with a
         // reason rather than silently dropped from the set.
         if folders.iter().any(|(_, path)| path.is_empty()) {
-            return Some(tree::ui::TreeNote::CoreNotCut);
+            return Some(TreeNote::CoreNotCut);
         }
         self.copy_folders(folders, cx);
         self.clipboard.as_ref()?;
@@ -191,11 +193,16 @@ impl StrategiesView {
             .collect();
         let marked = marks.len();
         self.cut = Some(ops::CutOrigin {
+            group: self
+                .backend
+                .read(cx)
+                .singleton_workspace()
+                .map(|workspace| workspace.group),
             rows: Vec::new(),
             folders: marks,
         });
         cx.notify();
-        Some(tree::ui::TreeNote::Cut { marked })
+        Some(TreeNote::Cut { marked })
     }
 
     /// Stores an internal clipboard and a textual copy in the system clipboard.
@@ -235,58 +242,37 @@ impl StrategiesView {
         self.cut = None;
     }
 
-    /// An echo hands the name to the live list. A failed creation cannot reserve it forever.
-    pub(in crate::strategies) fn release_names(&mut self, store: &CoreStore) {
-        self.pending_names.retain(|(core, name), at| {
-            at.elapsed() < tree::ui::CUT_ECHO_WINDOW
-                && store
-                    .core(*core)
-                    .is_some_and(|cd| !ops::name_taken(&cd.strategies, 0, name))
-        });
-    }
-
     /// Clipboard, cut and drag share per-core reservations, including a previous rapid click.
     fn send_copies(
         &mut self,
         core: CoreId,
         clip: &[ops::ClipItem],
         target: &[String],
-        cx: &App,
-    ) -> Vec<String> {
-        let session = &self.backend.read(cx).session;
-        let store = session.store();
-        self.release_names(store);
-        let Some(data) = store.core(core) else {
-            return Vec::new();
+        select: bool,
+        cut: Option<CutFollowUp>,
+        cx: &Context<Self>,
+    ) -> usize {
+        let backend = self.backend.read(cx);
+        let Some(data) = backend.session.store().core(core) else {
+            return 0;
         };
-        let mut taken: HashSet<_> = data.strategies.iter().map(|row| row.name.clone()).collect();
-        taken.extend(
-            self.pending_names
-                .keys()
-                .filter(|(id, _)| *id == core)
-                .map(|(_, n)| n.clone()),
-        );
+        let taken = data
+            .strategies
+            .iter()
+            .map(|row| row.name.clone())
+            .chain(backend.pending_strategy_names(core))
+            .collect();
         let specs = paste_plan(clip, target, &taken);
         if specs.is_empty() {
-            return Vec::new();
+            return 0;
         }
-        let names: Vec<_> = specs
-            .iter()
-            .filter_map(|s| {
-                s.fields
-                    .iter()
-                    .find(|(key, _)| key == STRATEGY_NAME_FIELD)
-                    .map(|(_, name)| name.clone())
-            })
-            .collect();
-        if let Err(error) = session.create_strategies(core, specs) {
-            log::warn!("copy strategies failed: {error}");
-            return Vec::new();
+        match backend.submit_creations(cx.entity_id(), core, specs, select, cut) {
+            Ok(n) => n,
+            Err(error) => {
+                log::warn!("copy strategies failed: {error}");
+                0
+            }
         }
-        let sent = std::time::Instant::now();
-        self.pending_names
-            .extend(names.iter().map(|n| ((core, n.clone()), sent)));
-        names
     }
 
     /// Paste into a target only while its captured core remains workspace-visible.
@@ -309,7 +295,6 @@ impl StrategiesView {
         if !action_cores_visible(self.workspace_cores.as_deref(), [core]) {
             return 0;
         }
-        self.retire_replaced_cut(cx);
         // A pending CUT is a move, not a create, and it takes precedence over the clipboard the
         // cut itself wrote.
         if self.cut.is_some() {
@@ -319,13 +304,18 @@ impl StrategiesView {
         let Some(clip) = clip else {
             return 0;
         };
-        let names = self.send_copies(core, &clip, &strategy_path::split_path(&target), cx);
-        let landed = names.len();
-        let Some(name) = names.into_iter().next() else {
+        let landed = self.send_copies(
+            core,
+            &clip,
+            &strategy_path::split_path(&target),
+            true,
+            None,
+            cx,
+        );
+        if landed == 0 {
             return 0;
-        };
+        }
         self.expanded_cores.insert(core);
-        self.queue_pending_name(core, name, cx);
         self.persist_session(cx);
         cx.notify();
         landed
@@ -338,8 +328,8 @@ impl StrategiesView {
     /// created new rows would silently detach both.
     ///
     /// Across cores nothing can move, because ids are per core. The copies go out first and the
-    /// source is retired only once the destination echoes their names back
-    /// (`reconcile_cut_followups`); until then the rows exist in both places, which is the only
+    /// source is retired only once the destination confirms the submitted IDs
+    /// (`reconcile_creates`); until then the rows exist in both places, which is the only
     /// failure direction that loses nothing.
     ///
     /// Returns:
@@ -349,140 +339,122 @@ impl StrategiesView {
             return 0;
         };
         let segments = strategy_path::split_path(target);
-        let generation = self.action_workspace_generation(cx);
+        let backend = self.backend.read(cx);
+        let sources = cut.cores();
+        if backend.singleton_workspace().map(|w| w.group) != cut.group
+            || !sources.iter().all(|src| match cut.group.as_deref() {
+                Some(group) => backend.strategy_group_allows(group, *src),
+                None => action_cores_visible(self.workspace_cores.as_deref(), [*src]),
+            })
+        {
+            self.pending_notes.push(TreeNote::CutScopeMoved);
+            return 0;
+        }
 
         // Planned inside one store borrow, dispatched outside it.
         let (moves, carries) = {
-            let store = self.backend.read(cx).session.store();
+            let store = backend.session.store();
             let here = store
                 .core(core)
                 .map(|cd| ops::cut_move_plan(&cd.strategies, &cut, core, &segments))
                 .unwrap_or_default();
-            let owned: Vec<(CoreId, Vec<StrategyRow>)> = cut
-                .cores()
+            let borrowed: Vec<_> = sources
                 .into_iter()
-                .filter_map(|c| store.core(c).map(|cd| (c, cd.strategies.clone())))
-                .collect();
-            let borrowed: Vec<(CoreId, &[StrategyRow])> = owned
-                .iter()
-                .map(|(c, rows)| (*c, rows.as_slice()))
+                .filter_map(|c| store.core(c).map(|cd| (c, cd.strategies.as_slice())))
                 .collect();
             (here, ops::cut_carry_plan(&borrowed, &cut, core))
         };
 
         let mut moved = 0usize;
         for intent in moves {
-            moved += intent.moves.len();
-            if let Err(error) =
-                self.backend
-                    .read(cx)
-                    .session
-                    .move_strategies(core, intent.moves, intent.rebase)
+            let count = intent.moves.len();
+            match backend
+                .session
+                .move_strategies(core, intent.moves, intent.rebase)
             {
-                log::warn!("cut move failed: {error}");
+                Ok(()) => moved += count,
+                Err(error) => log::warn!("cut move failed: {error}"),
             }
         }
 
         let mut carried = 0usize;
         for carry in carries {
-            if !action_cores_visible(self.workspace_cores.as_deref(), [carry.src, core]) {
+            let Some(connection) = connection(self.backend.read(cx).session.store(), carry.src)
+            else {
+                self.pending_notes.push(TreeNote::CutSourceGone);
                 continue;
-            }
-            let names = self.send_copies(core, &carry.clip, &segments, cx);
-            if names.is_empty() {
-                continue;
-            }
-            carried += names.len();
-            // The source is NOT touched here. It waits for these exact names to come back.
-            self.cut_followups.push(tree::ui::CutFollowUp {
-                dst: core,
-                names,
+            };
+            let follow = CutFollowUp {
                 src: carry.src,
                 rows: carry.rows,
                 folders: carry.folders,
-                workspace_generation: generation,
-                sent: std::time::Instant::now(),
-            });
+                connection,
+            };
+            carried += self.send_copies(core, &carry.clip, &segments, false, Some(follow), cx);
+        }
+        if carried + moved == 0 {
+            return 0;
         }
 
         self.cut = None;
         self.expanded_cores.insert(core);
         self.persist_session(cx);
         cx.notify();
-        if carried > 0 {
-            self.pending_notes.push(tree::ui::TreeNote::CutWaiting);
-        }
         moved + carried
     }
 
-    /// Retire the source of every cross-core cut the destination has now confirmed.
-    ///
-    /// Called from the store observer and from render, so a core that goes quiet still lets the
-    /// give-up window expire. Returns whether anything changed.
-    pub(in crate::strategies) fn reconcile_cut_followups(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.cut_followups.is_empty() {
-            return false;
-        }
-        let mut settled: Vec<usize> = Vec::new();
-        let mut notes: Vec<tree::ui::TreeNote> = Vec::new();
-        let mut plans: Vec<(CoreId, ops::CutRetire)> = Vec::new();
-
-        for (at, follow) in self.cut_followups.iter().enumerate() {
-            let echoed = {
-                let store = self.backend.read(cx).session.store();
-                store
-                    .core(follow.dst)
-                    .is_some_and(|cd| ops::names_echoed(&cd.strategies, &follow.names))
+    /// The backend observer also runs when a destination is quiet or no longer selected.
+    pub(in crate::strategies) fn reconcile_creates(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut notes = Vec::new();
+        let mut plans = Vec::new();
+        let mut reveal = None;
+        let backend = self.backend.read(cx);
+        let store = backend.session.store();
+        let ready = backend.take_creations(cx.entity_id(), &mut notes);
+        let settled = !notes.is_empty() || !ready.is_empty();
+        for (mut pending, echoes) in ready {
+            if pending.select
+                && let Some(CreatedStrategy::Confirmed(id)) = echoes.first()
+            {
+                reveal = Some((pending.dst, *id, pending.group.take()));
+            }
+            let Some(cut) = pending.cut.take() else {
+                continue;
             };
-            if !echoed {
-                if follow.sent.elapsed() >= tree::ui::CUT_ECHO_WINDOW {
-                    // Nothing is deleted. The copies stand and the source is untouched.
-                    settled.push(at);
-                    notes.push(tree::ui::TreeNote::CutTimedOut);
+            let allowed = |core| match pending.group.as_deref() {
+                Some(group) => backend.strategy_group_allows(group, core),
+                None => strategy_core_is_visible(self.workspace_cores.as_deref(), core),
+            };
+            if !allowed(pending.dst) || !allowed(cut.src) {
+                notes.push(TreeNote::CutScopeMoved);
+                continue;
+            }
+            let Some(src) = store
+                .core(cut.src)
+                .filter(|_| connection(store, cut.src) == Some(cut.connection))
+            else {
+                notes.push(TreeNote::CutSourceGone);
+                continue;
+            };
+            let mut carried = Vec::new();
+            let mut editing = 0;
+            for (row, echo) in cut.rows.into_iter().zip(echoes) {
+                if matches!(echo, CreatedStrategy::Confirmed(_)) {
+                    if src.strategy_edit(row.id).is_some() {
+                        editing += 1;
+                    } else {
+                        carried.push(row);
+                    }
                 }
-                continue;
             }
-            // The workspace may have moved under us between dispatch and echo.
-            let targets: Vec<Key> = follow
-                .rows
-                .iter()
-                .map(|carried| (follow.src, carried.id))
-                .collect();
-            if !strategy_action_authorized(
-                follow.workspace_generation,
-                self.action_workspace_generation(cx),
-                self.workspace_cores.as_deref(),
-                &targets,
-            ) {
-                // The destination DID confirm; only the workspace authority moved underneath.
-                // Reporting a timeout here would tell the operator the opposite of what happened.
-                settled.push(at);
-                notes.push(tree::ui::TreeNote::CutScopeMoved);
-                continue;
+            if !carried.is_empty() || editing > 0 {
+                let mut plan = ops::cut_retire_plan(&src.strategies, &carried, &cut.folders);
+                plan.kept_changed += editing;
+                plans.push((cut.src, plan));
             }
-            let plan = {
-                let store = self.backend.read(cx).session.store();
-                store
-                    .core(follow.src)
-                    .map(|cd| ops::cut_retire_plan(&cd.strategies, &follow.rows, &follow.folders))
-            };
-            let Some(plan) = plan else {
-                // The source core has left the store entirely, so nothing can be retired there.
-                // Said out loud: the rows now exist on both cores and only the operator can
-                // reconcile that.
-                settled.push(at);
-                notes.push(tree::ui::TreeNote::CutSourceGone);
-                continue;
-            };
-            settled.push(at);
-            plans.push((follow.src, plan));
         }
-
-        if settled.is_empty() {
-            return false;
+        if let Some((core, id, group)) = reveal {
+            self.reveal_created_row(core, id, group, cx);
         }
         for (src, plan) in plans {
             let mut moved = 0usize;
@@ -509,7 +481,7 @@ impl StrategiesView {
                 }
             }
             notes.push(match failed {
-                0 => tree::ui::TreeNote::CutDone {
+                0 => TreeNote::CutDone {
                     moved,
                     kept_enabled: plan.kept_enabled,
                     kept_changed: plan.kept_changed,
@@ -517,15 +489,11 @@ impl StrategiesView {
                 // Partly retired. Reported as its own outcome rather than as a success with a
                 // small number, because the rows that stayed are now duplicated across two cores
                 // and only the operator can decide what to do about it.
-                failed => tree::ui::TreeNote::CutRetireFailed { moved, failed },
+                failed => TreeNote::CutRetireFailed { moved, failed },
             });
         }
-        for at in settled.into_iter().rev() {
-            self.cut_followups.remove(at);
-        }
         self.pending_notes.extend(notes);
-        cx.notify();
-        true
+        settled
     }
 
     /// Paste the clipboard into the root of EVERY core the tree currently shows.
@@ -541,28 +509,41 @@ impl StrategiesView {
     /// Returns:
     ///     Nothing; the final notice reports whether any visible core accepted a paste.
     pub(super) fn paste_into_all_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let cores: Vec<CoreId> = {
-            let backend = self.backend.read(cx);
-            visible_strategy_cores(self, backend)
-                .iter()
-                .map(|(core, _)| *core)
-                .collect()
-        };
-        let mut strategies = 0usize;
-        let mut reached = 0usize;
-        for core in cores {
-            let landed = self.paste_into(core, String::new(), cx);
-            if landed > 0 {
-                strategies += landed;
-                reached += 1;
+        let cores = visible_strategy_cores(self, self.backend.read(cx))
+            .into_iter()
+            .map(|(core, _)| (core, String::new()))
+            .collect::<Vec<_>>();
+        self.retire_replaced_cut(cx);
+        // Even with one visible core, the explicit fan-out action creates copies only.
+        self.cut = None;
+        self.paste_all(cores, window, cx);
+    }
+
+    /// All paste gestures report dispatch once. A cross-core move settles asynchronously.
+    pub(super) fn paste_all(
+        &mut self,
+        targets: impl IntoIterator<Item = (CoreId, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let moving = self.cut.is_some();
+        let before = self.backend.read(cx).pending_creates.borrow().len();
+        let mut strategies = 0;
+        let mut cores = 0;
+        for (core, path) in targets {
+            let n = self.paste_into(core, path, cx);
+            if n > 0 {
+                strategies += n;
+                cores += 1;
             }
         }
-        let note = match strategies {
-            0 => tree::ui::TreeNote::nothing_pasted(cx),
-            _ => tree::ui::TreeNote::Pasted {
-                strategies,
-                cores: reached,
-            },
+        let note = match (strategies, moving) {
+            (0, _) => TreeNote::nothing_pasted(cx),
+            (_, true) if self.backend.read(cx).pending_creates.borrow().len() > before => {
+                TreeNote::CutWaiting
+            }
+            (_, true) => TreeNote::Moved { strategies },
+            (_, false) => TreeNote::Pasted { strategies, cores },
         };
         note.say(window, cx);
     }
@@ -627,7 +608,7 @@ impl StrategiesView {
                     .unwrap_or_default();
                 copy_rows(&rows)
             };
-            self.send_copies(target_core, &clip, &target, cx);
+            self.send_copies(target_core, &clip, &target, false, None, cx);
         }
         self.expanded_cores.insert(target_core);
         self.persist_session(cx);
@@ -686,7 +667,7 @@ impl StrategiesView {
                 .core(drag.core)
                 .map(|c| copy_folder(&c.strategies, &path))
                 .unwrap_or_default();
-            self.send_copies(target_core, &clip, &target, cx);
+            self.send_copies(target_core, &clip, &target, false, None, cx);
         }
         self.expanded_cores.insert(target_core);
         self.persist_session(cx);

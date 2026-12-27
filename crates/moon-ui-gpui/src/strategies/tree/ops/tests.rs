@@ -206,6 +206,7 @@ fn chart_wall_text_roundtrips_unchanged_but_cannot_be_pasted() {
         fields: Vec::new(),
     };
     let cut = CutOrigin {
+        group: None,
         rows: vec![(7, 9)],
         folders: Vec::new(),
     };
@@ -288,6 +289,7 @@ fn cut_move_plan_preserves_original_ids_and_refuses_recursive_folder_targets() {
         row(22, "folder-b", "source/folder/nested", false),
     ];
     let cut = CutOrigin {
+        group: None,
         rows: vec![(core, 11)],
         folders: vec![(core, split_path("source/folder"))],
     };
@@ -308,6 +310,7 @@ fn cut_move_plan_preserves_original_ids_and_refuses_recursive_folder_targets() {
     }));
 
     let folder_only = CutOrigin {
+        group: None,
         rows: vec![],
         folders: vec![(core, split_path("source/folder"))],
     };

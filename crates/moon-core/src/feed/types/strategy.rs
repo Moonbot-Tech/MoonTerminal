@@ -261,6 +261,14 @@ impl StrategyRow {
     }
 }
 
+/// Per-row result of a paste, in the order in which the user requested the copies.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CreatedStrategy {
+    Confirmed(u64),
+    /// Fields missing at conversion or adjusted by the core. Empty on outright refusal.
+    Unverified(Vec<String>),
+}
+
 /// Phase of a strategy edit that has not yet reached a terminal outcome.
 ///
 /// Pollable from `strategy_edits()`, unlike a resolution: moonproto keeps a `Pending`/`TimedOut`

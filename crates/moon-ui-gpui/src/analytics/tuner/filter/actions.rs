@@ -584,15 +584,15 @@ impl AnalyticsView {
         let [target] = dlg.targets.as_slice() else {
             return self.set_write_error(t!("analytics.ticks.sum.confirm_stale").to_string(), cx);
         };
-        let taken = self
-            .backend
-            .read(cx)
+        let backend = self.backend.read(cx);
+        let taken = backend
             .session
             .store()
             .core(target.core)
             .into_iter()
             .flat_map(|data| &data.strategies)
             .map(|row| row.name.clone())
+            .chain(backend.pending_strategy_names(target.core))
             .collect();
         let proposed = moon_strategy_ops::names::unique_name(&taken, &target.name);
         self.tuner.copy_name = proposed.clone();

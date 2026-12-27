@@ -365,50 +365,34 @@ fn focus_reveal_scope(backend: &Entity<Backend>, destination: Option<&str>, cx: 
     });
 }
 
-/// Ask an ALREADY-OPEN Strategies window to reveal a strategy by name.
-///
-/// The feed allocates a new ID later, when it builds the batch. Render clears any
-/// hiding tree filter before selecting the echoed row.
-///
-/// Deliberately does NOT open the window. A dialog in another window that spawns a second window
-/// is a surprise, and a request parked on `Backend` for a window that is never opened would fire
-/// hours later and yank the user's selection out from under them.
-///
-/// Liveness is proved by UPDATING the handle rather than by `is_some()`: nothing clears
-/// `strategies_window` when the user closes the window, so the handle outlives it.
-///
-/// Args:
-///     backend: Shared state and existing Strategies window handle.
-///     core: Core that should own the echoed strategy.
-///     name: Requested strategy name.
-///     cx: Application context used to validate and queue the reveal.
-///
-/// Returns:
-///     Whether a live window accepted a still-authorized request.
-pub fn reveal_name(backend: &Entity<Backend>, core: CoreId, name: String, cx: &mut App) -> bool {
+/// Reveal a verified copy only in an already-open window still authorized for its source.
+pub fn reveal_created(
+    backend: &Entity<Backend>,
+    core: CoreId,
+    id: u64,
+    group: Option<String>,
+    cx: &mut App,
+) {
     let Some(handle) = backend.read(cx).strategies_window else {
-        return false;
+        return;
     };
     if handle.update(cx, |_, _, _| ()).is_err() {
-        return false;
+        return;
     }
-    let queued = backend.update(cx, |b, bcx| {
-        let workspace_group = b.singleton_workspace().map(|workspace| workspace.group);
-        if !workspace_allows_reveal(b, workspace_group.as_deref(), core) {
-            return false;
+    backend.update(cx, |b, bcx| {
+        if b.strategies_goto.is_some()
+            || b.singleton_workspace().map(|w| w.group) != group
+            || !workspace_allows_reveal(b, group.as_deref(), core)
+        {
+            return;
         }
         b.strategies_goto = Some(StrategyRevealRequest::new(
             core,
-            RevealTarget::Name(name),
-            workspace_group,
+            RevealTarget::Id(id),
+            group,
         ));
         bcx.notify();
-        true
     });
-    if !queued {
-        return false;
-    }
-    true
 }
 
 /// Open the Strategies tool window, deduplicated through `Backend`.

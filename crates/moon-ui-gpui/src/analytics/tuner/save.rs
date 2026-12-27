@@ -399,12 +399,12 @@ impl AnalyticsView {
         self.send_bulk_changes(&write, cx);
     }
 
-    pub(super) fn confirm_save_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn confirm_save_dialog(&mut self, cx: &mut Context<Self>) {
         let Some(dlg) = self.tuner.save_dialog.take() else {
             return;
         };
         if dlg.copy {
-            self.create_strategy_copy(&dlg, window, cx);
+            self.create_strategy_copy(&dlg, cx);
         } else {
             self.send_bulk_changes(&dlg, cx);
         }
@@ -412,12 +412,7 @@ impl AnalyticsView {
     }
 
     /// Queue a disabled copy beside the selected row in this core's root.
-    fn create_strategy_copy(
-        &mut self,
-        dlg: &SaveDialog,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn create_strategy_copy(&mut self, dlg: &SaveDialog, cx: &mut Context<Self>) {
         use crate::strategies::tree::ops::{LAST_EDIT_DATE_FIELD, edit_date_now};
         use moon_strategy_ops::names::{STRATEGY_NAME_FIELD, set_field, unique_name};
         let item = match self.checked_targets(dlg, cx) {
@@ -431,6 +426,7 @@ impl AnalyticsView {
             .strategies
             .iter()
             .map(|row| row.name.clone())
+            .chain(self.backend.read(cx).pending_strategy_names(item.core))
             .collect();
         let name = unique_name(
             &taken,
@@ -461,24 +457,47 @@ impl AnalyticsView {
             fields,
             insert_after: Some((core, source.row.id)),
         };
-        if let Err(error) = self
-            .backend
-            .read(cx)
-            .session
-            .create_strategies(core, vec![spec])
+        if let Err(error) =
+            self.backend
+                .read(cx)
+                .submit_creations(cx.entity_id(), core, vec![spec], true, None)
         {
             let err = format!("{}: {error:#}", item.label);
-            return self.set_write_error(t!("analytics.copy_failed", err = err).to_string(), cx);
+            self.set_write_error(t!("analytics.copy_failed", err = err).to_string(), cx);
         }
-        let core_name = self.core_names.resolve(core, &core.to_string()).to_string();
-        let note = t!(
-            "analytics.copy_created_root",
-            name = name.as_str(),
-            core = core_name
-        )
-        .to_string();
-        crate::strategies::reveal_name(&self.backend, core, name, cx);
-        window.push_notification(MoonNotification::success(note), cx);
+    }
+
+    /// A same-name strategy or a queued command is no proof that a copy was saved.
+    pub(in crate::analytics) fn drain_strategy_copies(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut notes = Vec::new();
+        let copies = self
+            .backend
+            .read(cx)
+            .take_creations(cx.entity_id(), &mut notes);
+        for note in notes {
+            window.push_notification(note.notification(), cx);
+        }
+        for (copy, echoes) in copies {
+            let [moon_core::feed::CreatedStrategy::Confirmed(id)] = echoes.as_slice() else {
+                continue;
+            };
+            let core = copy.dst;
+            let core_name = self.core_names.resolve(core, &core.to_string()).to_string();
+            let note = t!(
+                "analytics.copy_created_root",
+                name = copy.names[0].as_str(),
+                core = core_name
+            )
+            .to_string();
+            if copy.select {
+                crate::strategies::reveal_created(&self.backend, core, *id, copy.group, cx);
+            }
+            window.push_notification(MoonNotification::success(note), cx);
+        }
     }
 
     /// The feed syncs a complete set, so edits for the same core travel together.
@@ -887,8 +906,8 @@ impl AnalyticsView {
                                     MoonButton::new("an-save-yes")
                                         .variant(MoonButtonVariant::Blue)
                                         .label(t!("analytics.tuner.save_yes").to_string())
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.confirm_save_dialog(window, cx);
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm_save_dialog(cx);
                                         }))
                                         .render(),
                                 ),

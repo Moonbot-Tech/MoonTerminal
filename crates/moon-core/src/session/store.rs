@@ -1277,6 +1277,57 @@ impl CoreData {
             .filter(move |note| note.seq > seq)
     }
 
+    /// A freshly allocated ID belongs to this batch, but queue acceptance alone cannot
+    /// authorize deleting a source or checking a copy. Wait for the matching saved revision.
+    pub fn created_strategies(
+        &self,
+        batch: &moon_strategy_ops::ops::create::CreateOutcome,
+    ) -> Option<Vec<crate::feed::CreatedStrategy>> {
+        use crate::feed::{CreatedStrategy::*, StrategyEditResult};
+        use moon_strategy_ops::{fields::FieldOmission, ops::create::CreateItem};
+        let notes: HashMap<_, _> = self
+            .strategy_edit_notes
+            .iter()
+            .map(|note| (note.id, note))
+            .collect();
+        let rows: HashMap<_, _> = self.strategies.iter().map(|row| (row.id, row)).collect();
+        let mut omitted: HashMap<u64, Vec<String>> = HashMap::new();
+        for refusal in &batch.refusals {
+            for field in &refusal.fields {
+                if field.reason != FieldOmission::Service {
+                    omitted
+                        .entry(refusal.id)
+                        .or_default()
+                        .push(field.name.clone());
+                }
+            }
+        }
+        batch
+            .items
+            .iter()
+            .map(|item| {
+                let CreateItem::Queued(id) = item else {
+                    return Some(Unverified(Vec::new()));
+                };
+                let mut fields = omitted.remove(id).unwrap_or_default();
+                if !fields.is_empty() {
+                    return Some(Unverified(fields));
+                }
+                let note = notes.get(id)?;
+                fields.extend(note.changes.iter().map(|change| change.name.clone()));
+                if !fields.is_empty()
+                    || note.result == StrategyEditResult::Superseded
+                    || note.sent_revision.1 != batch.last_date
+                    || self.strategy_edit(*id).is_some()
+                    || rows.get(id)?.last_edit_ms != note.actual.last_edit_time().unix_millis()
+                {
+                    return Some(Unverified(fields));
+                }
+                Some(Confirmed(*id))
+            })
+            .collect()
+    }
+
     /// Capture the boundary between earlier replies and a new edit, including any
     /// timeout still visible until the feed publishes the replacement open row.
     pub fn strategy_edit_cursor(&self, id: u64) -> StrategyEditCursor {

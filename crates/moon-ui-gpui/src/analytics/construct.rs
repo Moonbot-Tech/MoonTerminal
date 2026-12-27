@@ -137,12 +137,17 @@ impl AnalyticsView {
         })
         .detach();
 
+        let owner = cx.entity_id();
+        cx.on_release(move |this, app| this.backend.read(app).cancel_creations(owner))
+            .detach();
+
         // Drain the active bulk-write watch on the same general signal every other panel already
         // reacts to for session data — never a timer of its own. `observe_in` (not `observe`) is
         // needed here, and only here among these three, because a clean resolution pushes a
         // window-level toast.
         cx.observe_in(&backend, window, |this, _backend, window, cx| {
             this.drain_strategy_edit_watch(Some(window), cx);
+            this.drain_strategy_copies(window, cx);
             this.catch_up_with_cleaning(cx);
             this.name_core_exchanges(cx);
         })

@@ -496,6 +496,8 @@ struct Backend {
     settings_window: Option<WindowHandle<Root>>,
     /// Application-wide Strategies OS window handle for deduplication and focus.
     strategies_window: Option<WindowHandle<Root>>,
+    /// Outstanding tree and tuner creations, polled by the originating view only.
+    pending_creates: std::cell::RefCell<Vec<strategies::creation::PendingCreate>>,
     /// Atomic Strategies reveal request carrying its core, target, and immutable producer group.
     /// Set from a chart order-line context menu or Orders-table strategy cell, then revalidated by
     /// `StrategiesView` before it disables filters, expands folders, and selects the row.

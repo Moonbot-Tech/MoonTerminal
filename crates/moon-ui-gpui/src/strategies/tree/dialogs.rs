@@ -1545,14 +1545,14 @@ impl StrategiesView {
             return Ok(());
         }
         let name = name.trim().to_owned();
-        let session = &self.backend.read(cx).session;
-        let store = session.store();
-        self.release_names(store);
+        let backend = self.backend.read(cx);
+        let store = backend.session.store();
         let Some(data) = store.core(core) else {
             return Ok(());
         };
-        let key = (core, name.clone());
-        if ops::name_taken(&data.strategies, 0, &name) || self.pending_names.contains_key(&key) {
+        if ops::name_taken(&data.strategies, 0, &name)
+            || backend.pending_strategy_names(core).contains(&name)
+        {
             return Err(anyhow::anyhow!(
                 t!("strat.rename_taken", name = name).to_string()
             ));
@@ -1565,12 +1565,8 @@ impl StrategiesView {
             return Ok(());
         };
         let spec = ops::new_strategy(kind, &name, &target);
-        session.create_strategies(core, vec![spec])?;
-        self.pending_names.insert(key, std::time::Instant::now());
-        // Expand the core so the created row is visible when it echoes back.
+        backend.submit_creations(cx.entity_id(), core, vec![spec], true, None)?;
         self.expanded_cores.insert(core);
-        // Select it after the core echoes it back.
-        self.queue_pending_name(core, name, cx);
         self.persist_session(cx);
         Ok(())
     }

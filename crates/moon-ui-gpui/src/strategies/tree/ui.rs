@@ -157,37 +157,13 @@ pub(crate) enum TreeOp {
     },
 }
 
-/// A cross-core cut waiting for the destination to confirm what it received.
-///
-/// Ids are per core, so a strategy cannot actually move between cores: it is CREATED at the
-/// destination and only then retired at the source. This record is what holds the two halves
-/// together across the round trip, and it is deliberately process-local - a cut in flight is a
-/// gesture, not state worth surviving a window close. If the window closes first the destination
-/// keeps its copy and the source keeps its rows, which is the safe direction to fail in.
+/// Only a complete destination echo can release the matching source row.
 pub(crate) struct CutFollowUp {
-    /// Core the copies were sent to.
-    pub(crate) dst: CoreId,
-    /// Names the destination must echo back before anything is retired.
-    pub(crate) names: Vec<String>,
-    /// Core the rows came from.
     pub(crate) src: CoreId,
-    /// EVERY row carried across, as it stood when it was copied. The identity travels, not just
-    /// the id, so retirement can refuse to delete a row the operator edited in the meantime.
+    pub(crate) connection: (u64, u64),
     pub(crate) rows: Vec<ops::CarriedRow>,
-    /// Folders carried across whole.
     pub(crate) folders: Vec<Vec<String>>,
-    /// Workspace authority captured when the paste was dispatched.
-    pub(crate) workspace_generation: Option<u64>,
-    /// When the copies went out, for the give-up window.
-    pub(crate) sent: std::time::Instant,
 }
-
-/// How long a cross-core cut waits for its echo before giving up and keeping the source.
-///
-/// Giving up NEVER deletes anything: the destination keeps its copy, the source keeps its rows,
-/// and the operator is told. A cut that silently became a copy is recoverable; a source deleted
-/// against an echo that never came is not.
-pub(crate) const CUT_ECHO_WINDOW: std::time::Duration = std::time::Duration::from_secs(45);
 
 /// Context-menu request containing its target and cursor position; MoonUI Root owns the open menu.
 pub(super) struct ContextMenu {
@@ -235,6 +211,8 @@ pub(crate) enum TreeNote {
     RenameSent { old: String, new: String },
     /// Rows are marked for a move and will travel on the next paste.
     Cut { marked: usize },
+    /// Copies with missing fields, rejected rows or no verifiable saved revision.
+    CopyIncomplete { rows: String, size_unit: bool },
     /// A pending cut was abandoned.
     CutCancelled,
     /// A same-core paste moved rows rather than copying them.
@@ -360,7 +338,7 @@ impl TreeNote {
             Self::ForgetFailed => {
                 MoonNotification::error(t!("strat.note_forget_failed").to_string())
             }
-            Self::Pasted { strategies, cores } => MoonNotification::success(
+            Self::Pasted { strategies, cores } => MoonNotification::info(
                 t!("strat.note_pasted", strategies = strategies, cores = cores).to_string(),
             ),
             Self::NothingToPaste => {
@@ -371,6 +349,14 @@ impl TreeNote {
             }
             Self::Cut { marked } => {
                 MoonNotification::info(t!("strat.note_cut", n = marked).to_string())
+            }
+            Self::CopyIncomplete { rows, size_unit } => {
+                let mut text = t!("strat.copy_incomplete", rows = rows).to_string();
+                if *size_unit {
+                    text.push(' ');
+                    text.push_str(&t!("strat.copy_size_unit"));
+                }
+                MoonNotification::warning(text)
             }
             Self::CutCancelled => {
                 MoonNotification::info(t!("strat.note_cut_cancelled").to_string())
@@ -384,7 +370,7 @@ impl TreeNote {
                 kept_enabled,
                 kept_changed,
             } => match kept_enabled + kept_changed {
-                0 => MoonNotification::success(t!("strat.note_moved", n = moved).to_string()),
+                0 => MoonNotification::info(t!("strat.cut_retire_sent", n = moved).to_string()),
                 _ => MoonNotification::warning(
                     t!(
                         "strat.note_cut_done",
@@ -948,27 +934,7 @@ impl StrategiesView {
             self.paste_section(cx).say(window, cx);
             return;
         }
-        let moving = self.cut.is_some();
-        let targets = self.paste_targets(cx);
-        let mut strategies = 0usize;
-        let mut reached = 0usize;
-        for (core, path) in targets {
-            let landed = self.paste_into(core, path, cx);
-            if landed > 0 {
-                strategies += landed;
-                reached += 1;
-            }
-        }
-        let note = match (strategies, moving) {
-            (0, _) => tree::ui::TreeNote::nothing_pasted(cx),
-            // A cross-core cut reports through its own follow-up, so it is not double-announced.
-            (n, true) => tree::ui::TreeNote::Moved { strategies: n },
-            (n, false) => tree::ui::TreeNote::Pasted {
-                strategies: n,
-                cores: reached,
-            },
-        };
-        note.say(window, cx);
+        self.paste_all(self.paste_targets(cx), window, cx);
     }
 
     /// Mark whatever the tree addresses for a move: the folder set if there is one, else the

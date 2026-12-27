@@ -2307,6 +2307,91 @@ fn same_batch_reply_does_not_hide_a_newer_edit() {
     );
 }
 
+/// A same-name row cannot authorize a cut. A dropped sizing unit survives even a clean echo.
+#[test]
+fn a_created_row_needs_its_own_complete_echo() {
+    use crate::feed::{CreatedStrategy::*, StrategyEditResult, StrategyRow};
+    use moon_strategy_ops::{
+        fields::{FieldOmission, OmittedField},
+        ops::create::{CreateItem, CreateOutcome, CreateRefusal},
+    };
+    let mut core = CoreData::new();
+    let row = |id| StrategyRow {
+        id,
+        name: "same".into(),
+        kind: "Manual".into(),
+        kind_ordinal: 0,
+        folder_path: String::new(),
+        checked: false,
+        last_edit_ms: 7,
+        active: Some(false),
+        is_short: false,
+        fields: Vec::new(),
+    };
+    let mut batch = CreateOutcome {
+        last_date: 7,
+        sync: Default::default(),
+        items: vec![CreateItem::Queued(7)],
+        refusals: Vec::new(),
+    };
+    core.apply(FeedMsg::Strategies(vec![row(8)]));
+    core.apply(resolutions(8..9));
+    assert_eq!(core.created_strategies(&batch), None);
+    let FeedMsg::StrategyEdits(mut replies) = resolutions(7..8) else {
+        unreachable!()
+    };
+    let actual = Arc::make_mut(&mut replies.resolved[0].actual);
+    actual.strategy_id = 7;
+    actual.last_date = 7;
+    core.apply(FeedMsg::StrategyEdits(replies.clone()));
+    assert_eq!(core.created_strategies(&batch), None);
+    core.apply(FeedMsg::Strategies(vec![row(8), row(7)]));
+    let omitted = |name: &str, reason| CreateRefusal {
+        id: 7,
+        fields: vec![OmittedField {
+            name: name.into(),
+            value: "YES".into(),
+            reason,
+        }],
+    };
+    batch.refusals = vec![omitted("Active", FieldOmission::Service)];
+    assert_eq!(core.created_strategies(&batch), Some(vec![Confirmed(7)]));
+    batch.refusals = vec![omitted("OrderSizePercent", FieldOmission::Absent)];
+    assert_eq!(
+        core.created_strategies(&batch),
+        Some(vec![Unverified(vec!["OrderSizePercent".into()])])
+    );
+    batch.refusals.clear();
+    batch.last_date = 8;
+    assert_eq!(
+        core.created_strategies(&batch),
+        Some(vec![Unverified(Vec::new())])
+    );
+    batch.last_date = 7;
+    replies.resolved[0].result = StrategyEditResult::Adjusted;
+    core.apply(FeedMsg::StrategyEdits(replies.clone()));
+    assert_eq!(core.created_strategies(&batch), Some(vec![Confirmed(7)]));
+    replies.resolved[0]
+        .changes
+        .push(crate::feed::StrategyFieldChange {
+            name: "OrderSize".into(),
+            sent: "100".into(),
+            saved: "10".into(),
+        });
+    core.apply(FeedMsg::StrategyEdits(replies.clone()));
+    assert_eq!(
+        core.created_strategies(&batch),
+        Some(vec![Unverified(vec!["OrderSize".into()])])
+    );
+    replies.resolved[0].changes.clear();
+    replies.resolved[0].result = StrategyEditResult::Superseded;
+    core.apply(FeedMsg::StrategyEdits(replies));
+    assert_eq!(
+        core.created_strategies(&batch),
+        Some(vec![Unverified(Vec::new())])
+    );
+}
+
 /// A resolution message of `ids`, each confirming revision `(1, id)`.
 fn resolutions(ids: std::ops::Range<u64>) -> FeedMsg {
     let actual = Arc::new(moonproto::StrategySnapshot::new(

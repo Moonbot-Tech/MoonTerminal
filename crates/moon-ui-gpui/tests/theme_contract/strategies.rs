@@ -27,22 +27,26 @@ fn analytics_copy_places_and_reveals_the_new_strategy() {
     // unrelated match elsewhere in the file kept this green.
     let body = braced_body(&save, "fn create_strategy_copy(");
     assert!(
-        body.contains("insert_after: Some((cid, row.id))"),
+        body.contains("insert_after: Some((core, source.row.id))"),
         "the copy must be placed after the strategy it was copied from"
     );
     assert!(
         body.contains("folder_path: String::new()") && !body.contains("folder_path: row."),
         "the copy must be sent to the core root, never inheriting its source's folder"
     );
+    let confirmed = braced_body(&save, "fn drain_strategy_copies(");
     assert!(
-        body.contains("crate::strategies::reveal_name(")
-            && body.contains("\"analytics.copy_created_root\""),
+        body.contains("submit_creations(")
+            && confirmed.contains("CreatedStrategy::Confirmed(id)")
+            && confirmed.contains("crate::strategies::reveal_created(")
+            && confirmed.contains("\"analytics.copy_created_root\""),
         "the copy must be revealed in the Strategies window and named where it went"
     );
     // #1256: the copied fields carry the source's LastEditDate, which the core keeps.
     assert!(
         body.contains("LAST_EDIT_DATE_FIELD,")
-            && body.contains("edit_date_now(now_ms, cd.time_offset.offset_secs)"),
+            && body.contains("edit_date_now(")
+            && body.contains("item.data.time_offset.offset_secs"),
         "the copy must be dated now on its core's clock, not with the source's last edit"
     );
 }
@@ -910,14 +914,14 @@ fn strategies_settings_own_restore_persistence_and_reveal_visibility() {
         set_active.contains("self.write_pref(&ACTIVE_ONLY, value, cx)"),
         "the reveal path and the filter-row toggle must share one persisted writer"
     );
-    for function in ["fn clear_filters_for_reveal(", "fn queue_pending_name("] {
+    for function in ["fn clear_filters_for_reveal(", "fn reveal_created_row("] {
         assert!(
             braced_body(&selection, function).contains("disable_active_only_for_reveal(cx)"),
             "{function} must clear active-only through the persisted setter"
         );
     }
-    assert!(dialogs.contains("queue_pending_name(core, name, cx)"));
-    assert!(dnd.contains("queue_pending_name(core, name, cx)"));
+    assert!(dialogs.contains("submit_creations("));
+    assert!(dnd.contains("reveal_created_row("));
 
     let panel = code_only(braced_body(
         &read_src("strategies/tree/mod.rs"),

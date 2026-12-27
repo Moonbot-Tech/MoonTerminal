@@ -307,7 +307,7 @@ impl StrategiesView {
         cx.notify();
     }
 
-    /// Resolve a pending create/paste/copy selection after the core echoes the named strategy.
+    /// Reveal an echoed creation by ID or resolve a pending external name request.
     ///
     /// Expands the core and complete folder chain, then queues the resolved key for render because
     /// only render owns the tree item index required by `MoonTreeState::scroll_to_item`.
@@ -323,16 +323,15 @@ impl StrategiesView {
             return false;
         }
         let core = request.core;
-        let RevealTarget::Name(name) = request.target else {
-            self.pending_select = None;
-            return false;
-        };
         let found = {
             let store = self.backend.read(cx).session.store();
             store.core(core).and_then(|cd| {
                 cd.strategies
                     .iter()
-                    .find(|row| row.name == name)
+                    .find(|row| match &request.target {
+                        RevealTarget::Id(id) => row.id == *id,
+                        RevealTarget::Name(name) => row.name == *name,
+                    })
                     .map(|row| ((core, row.id), row.folder_path.clone()))
             })
         };
@@ -353,44 +352,24 @@ impl StrategiesView {
         true
     }
 
-    /// Queue a local create/paste echo selection with the current singleton workspace authority.
-    /// Active-only is disabled through the persisted preference setter before the unchecked echo
-    /// can arrive hidden; a process-only exchange selection is cleared when it hides the target
-    /// core.
-    ///
-    /// Args:
-    ///     core: Core expected to echo the new strategy.
-    ///     name: Exact strategy name to resolve from the future snapshot.
-    ///     cx: View context used to persist visibility and capture singleton ownership.
-    ///
-    /// Returns:
-    ///     Nothing; the request remains pending until an authorized matching row arrives.
-    pub(super) fn queue_pending_name(
+    /// Only a verified creation in the current workspace may change the selection or filters.
+    pub(super) fn reveal_created_row(
         &mut self,
         core: CoreId,
-        name: String,
+        id: u64,
+        group: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let request = StrategyRevealRequest::new(core, RevealTarget::Id(id), group);
+        if !request.is_authorized(self.backend.read(cx)) {
+            return;
+        }
         self.disable_active_only_for_reveal(cx);
-        // Cleared HERE, at the queue, for the same reason active-only is: the echo lands on `core`,
-        // and nothing between here and `sync_pending_select` re-checks visibility. A create or
-        // paste whose target came from a retained selection can name a core this filter hides, and
-        // the reveal would then focus and scroll to a row the tree pruned — a request that appears
-        // to do nothing at all.
         if !self.core_shown_by_exchange(core, cx) {
             self.filter.exchange = None;
-            self.persist_session(cx);
         }
-        let workspace_group = self
-            .backend
-            .read(cx)
-            .singleton_workspace()
-            .map(|workspace| workspace.group);
-        self.pending_select = Some(StrategyRevealRequest::new(
-            core,
-            RevealTarget::Name(name),
-            workspace_group,
-        ));
+        self.pending_select = Some(request);
+        self.sync_pending_select(cx);
     }
 
     /// Return whether one core survives the exchange filter, against the live venue map.

@@ -395,13 +395,12 @@ impl StrategiesView {
             // Beside it for the same reason: a destination core that has gone quiet raises no
             // notify of its own, and a cross-core cut waiting on its echo has a deadline that has
             // to elapse. Render alone would leave it pending until something repainted the window.
-            let settle_cut = !this.cut_followups.is_empty();
+            let settle_creates = !b.pending_creates.borrow().is_empty();
             // Draft cleanup follows the store, not a delete gesture or the visible signature:
             // folder/drag/core deletes and changes on hidden cores all retire the same keys.
             let drafts_dropped = this.reconcile_field_edits(b.session.store());
             if strategies_changed || goto {
                 if strategies_changed {
-                    this.release_names(b.session.store());
                     this.reconcile_ui_folders(b.session.store());
                 }
                 this.last_sig = sig;
@@ -422,8 +421,8 @@ impl StrategiesView {
             // quiet raises no notify of its own, and a cross-core cut waiting on its echo has a
             // deadline that has to elapse. Render alone would leave it pending until something
             // unrelated repainted the window.
-            if settle_cut {
-                this.reconcile_cut_followups(cx);
+            if settle_creates && this.reconcile_creates(cx) {
+                cx.notify();
             }
         })
         .detach();
@@ -547,7 +546,9 @@ impl StrategiesView {
             .detach();
         }
 
-        cx.on_release(|this, app| {
+        let owner = cx.entity_id();
+        cx.on_release(move |this, app| {
+            this.backend.read(app).cancel_creations(owner);
             this.persist_session(app);
             // The window is gone. Stamp the wall clock after the snapshot so the next
             // open can measure how long it stayed closed. `persist_session` does not
@@ -633,7 +634,6 @@ impl StrategiesView {
                 .unwrap_or_default(),
             rules: Rules::load(),
             clipboard: None,
-            pending_names: HashMap::new(),
             folder_sel: session
                 .as_ref()
                 .map(|s| s.folder_sel.clone())
@@ -648,7 +648,6 @@ impl StrategiesView {
             // Deliberately not restored: a pending cut, the drawn order and undelivered notices
             // all belong to the frame that produced them.
             cut: None,
-            cut_followups: Vec::new(),
             nav_order: Vec::new(),
             pending_notes: Vec::new(),
             ui_folders: session

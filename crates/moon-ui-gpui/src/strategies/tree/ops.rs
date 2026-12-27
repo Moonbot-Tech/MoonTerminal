@@ -455,6 +455,8 @@ pub fn folder_range(
 /// folder expanded into individual rows would arrive flat and lose the subtree.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct CutOrigin {
+    /// The group that owned the cut before a rail click selected its destination.
+    pub group: Option<String>,
     /// Strategies cut one by one.
     pub rows: Vec<(CoreId, u64)>,
     /// Folders cut whole. An empty path never appears: a core root is not something to cut.
@@ -728,9 +730,7 @@ pub fn cut_retire_plan(
     carried: &[CarriedRow],
     carry_folders: &[Vec<String>],
 ) -> CutRetire {
-    // Indexed once: `reconcile_cut_followups` calls this every frame while a cross-core cut is
-    // waiting on its echo, and a per-id scan of the core's whole list would pay for that wait
-    // over and over.
+    // Check a whole folder against one live index.
     let by_id: std::collections::HashMap<u64, &StrategyRow> =
         rows.iter().map(|row| (row.id, row)).collect();
 
@@ -774,17 +774,6 @@ pub fn cut_retire_plan(
         kept_enabled,
         kept_changed,
     }
-}
-
-/// Whether every name a paste sent has come back in the destination core's rows.
-///
-/// The echo is what makes a cross-core cut safe: until the destination reports the names, the
-/// source must not lose anything.
-pub fn names_echoed(rows: &[StrategyRow], names: &[String]) -> bool {
-    // Indexed rather than re-scanned per name: this is polled every frame for as long as the echo
-    // is outstanding, against a core that may hold hundreds of rows.
-    let present: HashSet<&str> = rows.iter().map(|row| row.name.as_str()).collect();
-    names.iter().all(|name| present.contains(name.as_str()))
 }
 
 // --- Copying a whole selection of folders ---------------------------------
