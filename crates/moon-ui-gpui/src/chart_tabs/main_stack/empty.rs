@@ -350,31 +350,26 @@ impl MainChartStack {
             self.crowd = None;
             return None;
         }
-        match &self.crowd {
-            Some((had, view)) if *had != parts => {
-                view.update(cx, |view, cx| view.show(parts, cx));
-                let view = view.clone();
-                self.crowd = Some((parts, view));
-            }
+        if self.crowd.is_none() && drawn {
             // Built only once the screen is actually SHOWN. A profile that opted in and spent the
             // session on a chart would otherwise hold a live connection for a screen it never
             // looked at; once built, it stays and keeps reading under a chart.
-            None if drawn => {
-                let backend = self.backend.clone();
-                let group = self.group.clone();
-                let view = cx.new(|cx| CrowdStatsView::new(parts, backend, group, cx));
-                // The view is COMPOSED by the empty screen rather than drawn as a child of it: its
-                // boards have to stack with the brand in a shared cell, which they could not do
-                // from a layer of their own. Nothing therefore re-renders when the view notifies,
-                // so this stack listens and repaints itself — which is what carries the view's
-                // twelve-a-second frame chain, and its wake from the service, on to the screen.
-                cx.observe(&view, |_, _view, cx| cx.notify()).detach();
-                self.crowd = Some((parts, view));
-            }
-            _ => {}
+            let backend = self.backend.clone();
+            let group = self.group.clone();
+            let view = cx.new(|cx| CrowdStatsView::new(parts, backend, group, cx));
+            // The view is COMPOSED by the empty screen rather than drawn as a child of it: its
+            // boards have to stack with the brand in a shared cell, which they could not do
+            // from a layer of their own. Nothing therefore re-renders when the view notifies,
+            // so this stack listens and repaints itself — which is what carries the view's
+            // twelve-a-second frame chain, and its wake from the service, on to the screen.
+            cx.observe(&view, |_, _view, cx| cx.notify()).detach();
+            self.crowd = Some(view);
         }
-        let view = self.crowd.as_ref().map(|(_, view)| view.clone())?;
-        view.update(cx, |view, cx| view.set_drawn(drawn, cx));
+        let view = self.crowd.clone()?;
+        view.update(cx, |view, cx| {
+            view.show(parts, cx);
+            view.set_drawn(drawn, cx);
+        });
         drawn.then_some(view)
     }
 

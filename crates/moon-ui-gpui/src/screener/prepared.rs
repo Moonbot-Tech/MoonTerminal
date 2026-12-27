@@ -127,6 +127,7 @@ impl SelectedRow {
 }
 
 /// The selected display rows and market and core counts for the control bar.
+#[derive(Default)]
 pub(super) struct Selection {
     pub rows: Vec<SelectedRow>,
     pub total: usize,
@@ -489,13 +490,7 @@ impl Prepared {
     ) -> Selection {
         let allowed = ranks.iter().filter(|rank| rank.is_some()).count();
         if allowed == 0 {
-            return Selection {
-                rows: Vec::new(),
-                total: 0,
-                shown: 0,
-                cores_shown: 0,
-                filters: FilterMatches::default(),
-            };
+            return Selection::default();
         }
         let all_visible = allowed == self.cores.len();
         let cached_sort = key == self.sort_key && desc == self.sort_desc;

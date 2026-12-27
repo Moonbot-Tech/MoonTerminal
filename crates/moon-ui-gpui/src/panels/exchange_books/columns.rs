@@ -130,15 +130,12 @@ pub(crate) fn build_columns(
     at_charts: &HashSet<VenueKey>,
 ) -> (Vec<ColumnSpec>, PanelState) {
     let chart_only = matches!(cores, [only] if only.core == chart.core);
-    let mut others: Vec<_> = cores
+    let (mut viewed, mut own): (Vec<_>, Vec<_>) = cores
         .iter()
         .filter(|c| !at_charts.contains(&c.venue))
-        .collect();
-    others.sort_by_key(|c| c.order);
-
-    let (viewed, own): (Vec<_>, Vec<_>) = others
-        .into_iter()
         .partition(|c| c.access == CoreAccess::View);
+    own.sort_by_key(|c| c.order);
+    viewed.sort_by_key(|c| c.order);
     let (mut columns, mut excluded) = group_venues(chart, own);
     let (viewed, unfit) = group_venues(chart, viewed);
     excluded.extend(unfit);
