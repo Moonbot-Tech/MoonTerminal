@@ -493,29 +493,27 @@ pub(crate) fn core_blacklist_state(host: &dyn TgHost, core: CoreId) -> Option<(b
     Some((settings.use_blacklist, coins))
 }
 
-/// `core`'s open positions — entries filled and not yet closed — newest first.
-pub(crate) fn open_orders(host: &dyn TgHost, core: CoreId) -> Vec<OrderRow> {
-    let mut orders: Vec<OrderRow> = host
-        .session()
+fn open_positions(host: &dyn TgHost, core: CoreId) -> impl Iterator<Item = &OrderRow> {
+    host.session()
         .store()
         .core(core)
-        .map(|data| {
-            data.orders
-                .iter()
-                .filter(|order| order.filled && !order.job_is_done)
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
+        .into_iter()
+        .flat_map(|data| data.orders.iter())
+        .filter(|order| order.filled && !order.job_is_done)
+}
+
+/// `core`'s open positions — entries filled and not yet closed — newest first.
+pub(crate) fn open_orders(host: &dyn TgHost, core: CoreId) -> Vec<OrderRow> {
+    let mut orders: Vec<_> = open_positions(host, core).cloned().collect();
     orders.sort_by_key(|order| std::cmp::Reverse(order.uid));
     orders
 }
 
 /// One of `core`'s open positions by its uid.
 pub(crate) fn open_order(host: &dyn TgHost, core: CoreId, uid: u64) -> Option<OrderRow> {
-    open_orders(host, core)
-        .into_iter()
+    open_positions(host, core)
         .find(|order| order.uid == uid)
+        .cloned()
 }
 
 /// An open position of a connected core the owner sees, for a command on it.
