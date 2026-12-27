@@ -101,4 +101,4 @@ import.preview.warning.fixed_sell_selection: "sbNum = %{value} está fuera de 1.
 import.preview.value.extended_take_profit: "Modo TP: ampliado ×10"
 
 import.preview.value.take_profit: "TP %{pct}%"
-import.save_connections: "Las conexiones elegidas cambiaron. Guárdelas y vuelva a importar."
+import.save_connections: "Las conexiones elegidas cambiaron. Guárdalas y vuelve a importar."

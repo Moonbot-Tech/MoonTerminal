@@ -74,7 +74,7 @@ toolbar.lev_unset_no_core: "Chọn một máy chủ để hiện đòn bẩy."
 toolbar.lev_unset_no_market: "Đòn bẩy được đặt cho từng coin. Hãy mở coin đó trên biểu đồ Main hoặc trong một tab riêng."
 toolbar.lev_unset_unreported: "Sàn không báo đòn bẩy của thị trường này."
 toolbar.sl_unset_tip: "Cắt lỗ do chiến lược đặt, nhưng core hiện chưa gửi giá trị đó."
-toolbar.tp_core: "TP lõi"
+toolbar.tp_core: "TP core"
 toolbar.tp_main_active_hint: "TP chính đang bật. Chọn ô S sẽ chuyển viền xanh sang ô đó."
 toolbar.tp_fixed_active_hint: "S%{n} đang bật. Nhấp TP để trả chốt lời chính."
 toolbar.scale: "Tỷ lệ"
@@ -209,7 +209,7 @@ toolbar.lev_preset_blocked: "×%{x} không dùng được: tối đa của coin 
 
 # --- Core-settings popup (⚙ button beside the core selector) ---
 core_settings.title: "Cài đặt core"
-core_settings.not_sent: "Chưa gửi cài đặt lõi. Kiểm tra kết nối và thử lại."
+core_settings.not_sent: "Chưa gửi cài đặt core. Kiểm tra kết nối và thử lại."
 core_settings.no_core: "Không có core đang hoạt động"
 core_settings.runtime_started: "Đã chạy"
 core_settings.runtime_auto: "AutoDetect"
