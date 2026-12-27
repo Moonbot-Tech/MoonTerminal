@@ -260,20 +260,6 @@ fn workspace_action_allows_cores(backend: &Backend, group: Option<&str>, cores: 
 
 // Blacklist read and write helpers.
 
-/// Returns the current core-wide blacklist as `(enabled, list text)`. A missing settings snapshot
-/// yields `(false, "")`.
-fn core_blacklist(b: &Backend, core: CoreId) -> (bool, String) {
-    if let Some(sent) = b.session.pending_blacklists(core).remove(&None) {
-        return sent;
-    }
-    b.session
-        .store()
-        .core(core)
-        .and_then(|cd| cd.client_settings.as_ref())
-        .map(|cs| (cs.use_blacklist, cs.blacklist_text.clone()))
-        .unwrap_or((false, String::new()))
-}
-
 /// Writes one token onto or off a core-wide blacklist.
 ///
 /// Adding enables the list so the new entry affects trading: the command sends the flag and text
@@ -308,20 +294,6 @@ pub(crate) fn write_core_blacklist(
         );
     }
     result
-}
-
-/// Returns the strategy's read-only `CoinsBlackList` snapshot. The server omits fields equal to the
-/// schema default, so a missing value is treated as empty and the first token starts a new list.
-fn strategy_blacklist(b: &Backend, core: CoreId, sid: u64) -> String {
-    if let Some((_, text)) = b.session.pending_blacklists(core).remove(&Some(sid)) {
-        return text;
-    }
-    b.session
-        .store()
-        .core(core)
-        .and_then(|data| data.strategies.iter().find(|row| row.id == sid))
-        .map(|row| places::coins_black_list(row).to_string())
-        .unwrap_or_default()
 }
 
 /// Writes one token onto or off the strategy's `CoinsBlackList` through the shared field editor.

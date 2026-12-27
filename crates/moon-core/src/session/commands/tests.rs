@@ -143,10 +143,13 @@ fn menu_follows_queued_add_lift_expiry_and_external_edits() {
     let mut session = fixture(true, "XBETA");
     session.write_core_blacklist(CORE, "XALPHA", false).unwrap();
     assert!(session.pending_blacklists(CORE)[&None].1.contains("XALPHA"));
+    assert_eq!(session.blacklist_text(CORE, None), "XBETA,XALPHA");
+    assert_eq!(session.blacklist_text(CORE, Some(1)), "");
     session.write_core_blacklist(CORE, "XALPHA", true).unwrap();
     assert!(session.pending_blacklists(CORE).is_empty());
     echo(&mut session, true, "XBETA,XALPHA");
     assert_eq!(session.pending_blacklists(CORE)[&None].1, "XBETA");
+    assert_eq!(session.blacklist_text(CORE, None), "XBETA");
     echo(&mut session, true, "XOTHER");
     assert!(session.pending_blacklists(CORE).is_empty());
     session.write_core_blacklist(CORE, "XALPHA", false).unwrap();
@@ -159,6 +162,7 @@ fn menu_follows_queued_add_lift_expiry_and_external_edits() {
         .unwrap()
         .at -= BLACKLIST_ECHO_WAIT;
     assert!(session.pending_blacklists(CORE).is_empty());
+    assert_eq!(session.blacklist_text(CORE, None), "XOTHER");
 }
 
 #[test]

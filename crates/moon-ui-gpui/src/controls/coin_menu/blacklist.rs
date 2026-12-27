@@ -32,8 +32,8 @@ use super::places;
 use super::state::{BlState, HeldBan, bl_right_label, permanent_count};
 use super::undo::{UndoRecord, UndoStep, show_undo_toast};
 use super::{
-    CoinMenuCtx, blacklist_contains, core_blacklist, strategy_blacklist, where_listed_item,
-    with_hint, workspace_action_allows_cores, write_core_blacklist, write_strategy_blacklist,
+    CoinMenuCtx, blacklist_contains, where_listed_item, with_hint, workspace_action_allows_cores,
+    write_core_blacklist, write_strategy_blacklist,
 };
 use crate::Backend;
 use crate::display_text::plural_key;
@@ -98,11 +98,10 @@ fn permanent_rows(
         t!("coin_menu.bl_permanent").to_string(),
     )];
 
-    let (_, held) = core_blacklist(b, core);
     rows.push(target_row(
         "coin-bl-core",
         t!("coin_menu.target_core", core = ctx.core_name.clone()).to_string(),
-        blacklist_contains(&held, coin),
+        blacklist_contains(&b.session.blacklist_text(core, None), coin),
         backend.clone(),
         ctx.workspace_group.clone(),
         vec![core],
@@ -119,7 +118,7 @@ fn permanent_rows(
     if targets.len() > 1 {
         let all_in = targets
             .iter()
-            .all(|(core, token)| blacklist_contains(&core_blacklist(b, *core).1, token));
+            .all(|(core, token)| blacklist_contains(&b.session.blacklist_text(*core, None), token));
         rows.push(target_row(
             "coin-bl-cores",
             t!("coin_menu.target_cores", n = targets.len()).to_string(),
@@ -144,7 +143,7 @@ fn permanent_rows(
         let label = t!("coin_menu.target_strategy", name = name.as_str()).to_string();
         // A strategy list takes spaces between coins (`ANC GALA`); the comma-only
         // `blacklist_contains` above would show a listed coin unchecked and add it again.
-        let in_strategy = strategy_contains(&strategy_blacklist(b, core, sid), coin);
+        let in_strategy = strategy_contains(&b.session.blacklist_text(core, Some(sid)), coin);
         rows.push(target_row(
             "coin-bl-strat",
             label,
@@ -160,7 +159,10 @@ fn permanent_rows(
                         // Re-checked inside the click for the same reason the workspace is:
                         // the schema can change between the menu opening and the press.
                         if b.session.strategy_has_blacklist(core, sid) {
-                            let lift = strategy_contains(&strategy_blacklist(b, core, sid), &coin);
+                            let lift = strategy_contains(
+                                &b.session.blacklist_text(core, Some(sid)),
+                                &coin,
+                            );
                             if lift {
                                 let _ = write_strategy_blacklist(b, core, sid, &coin, lift);
                             } else if let Some(step) = add_step(b, core, Some(sid), &coin) {
@@ -302,7 +304,7 @@ fn core_blacklist_writer(
     move |b, _cores| {
         let lift = targets
             .iter()
-            .all(|(core, token)| blacklist_contains(&core_blacklist(b, *core).1, token));
+            .all(|(core, token)| blacklist_contains(&b.session.blacklist_text(*core, None), token));
         UndoRecord::new(
             write_core_blacklist_targets(b, &targets, lift),
             |steps| match steps {

@@ -129,7 +129,7 @@ pub(crate) fn find_coin_places<'a>(
 ///
 /// Returns:
 ///     The field text, or `""` when the row has no `CoinsBlackList` entry.
-pub(super) fn coins_black_list(row: &StrategyRow) -> &str {
+fn coins_black_list(row: &StrategyRow) -> &str {
     row.fields
         .iter()
         .find(|(key, _)| key == FIELD_COINS_BLACK_LIST)
