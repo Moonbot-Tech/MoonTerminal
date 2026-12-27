@@ -199,24 +199,17 @@ impl ChartTabs {
             .get(&self.group)
             .copied()
             .map(Into::into);
+        let saved = remembered.then_some(Bounds {
+            origin,
+            size: size(px(geom.w as f32), px(geom.h as f32)),
+        });
         let display_id = crate::window::windowing::saved_or_owner_display_id(
             geom.display_uuid,
-            remembered.then_some(Bounds {
-                origin,
-                size: size(px(geom.w as f32), px(geom.h as f32)),
-            }),
+            saved,
             owner,
             owner_display,
             cx,
         );
-        // The cascade point is relative to a display, and Windows reads window coordinates as
-        // global: left as-is against a non-primary `display_id` it falls outside that display, and
-        // the platform layer replaces the whole rectangle — 900x620 included — with default bounds.
-        let origin = if remembered {
-            origin
-        } else {
-            crate::window::windowing::cascade_origin_on(origin, display_id, cx)
-        };
         // A first-open size is design pixels; the window API takes the platform's.
         let zoom = moon_ui::MoonTheme::content_zoom(cx);
         let fallback = crate::window::windowing::detached_fallback_bounds(
@@ -228,11 +221,12 @@ impl ChartTabs {
             ),
             cx,
         );
+        let bounds = saved.unwrap_or_else(|| Bounds {
+            origin: crate::window::windowing::cascade_origin_on(origin, display_id, cx),
+            ..fallback
+        });
         let bounds = crate::window::windowing::reachable_window_bounds(
-            Bounds {
-                origin,
-                size: size(px(geom.w as f32), px(geom.h as f32)),
-            },
+            bounds,
             display_id,
             Some(fallback),
             cx,
