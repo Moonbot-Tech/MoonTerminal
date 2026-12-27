@@ -58,7 +58,7 @@ impl StrategiesView {
             common,
             differ,
             pending,
-            edit_notes,
+            edit_note,
         } = model
         else {
             if matches!(model, ParamsPanelModel::NoSelection) {
@@ -253,7 +253,7 @@ impl StrategiesView {
             div().w_full().h(px(1.0)).bg(moon(p.border)),
         ));
 
-        if let Some(banner) = self.edit_state_banner(&row_pairs, &pending, &edit_notes, cx) {
+        if let Some(banner) = self.edit_state_banner(&row_pairs, &pending, edit_note, cx) {
             col = col.child(banner);
         }
 
@@ -346,7 +346,7 @@ impl StrategiesView {
     /// `Superseded > Adjusted > TimedOut`, `Pending` gets no banner at all (its badge alone is
     /// enough, see `field_row`) — never a stack and never one per row.
     ///
-    /// `edit_notes` already carries only what is unacknowledged for EACH note's own core cursor
+    /// `edit_note` comes from its own core cursor
     /// (`params_model` reads `strategy_edit_notes_since` per core); dismissing here advances that
     /// same core's `last_edit_note_seq`, never a shared scalar, so acknowledging one core's
     /// notice can never suppress another core's still-unseen one.
@@ -354,42 +354,19 @@ impl StrategiesView {
         &mut self,
         row_pairs: &[(Key, Arc<StrategyRow>)],
         pending: &HashMap<Key, StrategyEditRow>,
-        edit_notes: &[(CoreId, StrategyEditNote)],
+        edit_note: Option<(CoreId, StrategyEditNote)>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let mut note_banner: Option<(StrategyEditResult, CoreId, u64, Vec<StrategyFieldChange>)> =
-            None;
-        for (core, id) in row_pairs.iter().map(|(key, _)| *key) {
-            let Some(note) = edit_notes
-                .iter()
-                .filter(|(note_core, n)| *note_core == core && n.id == id)
-                .map(|(_, n)| n)
-                .max_by_key(|n| n.seq)
-            else {
-                continue;
-            };
-            if note.result == StrategyEditResult::Confirmed {
-                continue;
-            }
-            let outranks = match note_banner {
-                None => true,
-                Some((StrategyEditResult::Superseded, ..)) => false,
-                Some(_) => note.result == StrategyEditResult::Superseded,
-            };
-            if outranks {
-                note_banner = Some((note.result, core, note.seq, note.changes.clone()));
-            }
-        }
-
-        if let Some((result, core, seq, changes)) = note_banner {
-            let message = match result {
+        if let Some((core, note)) = edit_note {
+            let seq = note.seq;
+            let message = match note.result {
                 StrategyEditResult::Adjusted => t!(
                     "strat.edit_adjusted",
-                    diffs = super::adjusted_diff_suffix(&changes)
+                    diffs = super::adjusted_diff_suffix(&note.changes)
                 )
                 .to_string(),
                 StrategyEditResult::Superseded => t!("strat.edit_superseded").to_string(),
-                StrategyEditResult::Confirmed => unreachable!("filtered above"),
+                StrategyEditResult::Confirmed => unreachable!("filtered in params_model"),
             };
             return Some(
                 h_flex()

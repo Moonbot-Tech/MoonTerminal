@@ -66,7 +66,7 @@ use crate::design::{moon, moon_alpha};
 use crate::{Backend, design};
 use moon_core::feed::{
     SchemaField, SchemaFieldUi, SchemaSection, StrategyEditNote, StrategyEditPhase,
-    StrategyEditResult, StrategyEditRow, StrategyFieldChange, StrategyRow,
+    StrategyEditResult, StrategyEditRow, StrategyRow,
 };
 use moon_core::session::{CoreId, CoreStore};
 use moon_core::strategy_query::StrategyQuery;
