@@ -952,9 +952,8 @@ fn read_mini_report_on(
         venue
     })
     .collect::<Vec<_>>();
-    let sections =
-        crate::mini_app::by_section(cores.clone(), &venues, |(id, _)| *id, |(_, name)| name);
-    for (_, (id, _)) in &sections {
+    let sections = crate::mini_app::by_section(cores, &venues);
+    for (id, _, _) in &sections {
         slices.push(whole(Some(vec![*id])));
     }
     let mut day_dates = Vec::new();
@@ -1000,7 +999,7 @@ fn read_mini_report_on(
         }
     }
     let mut by_core = Vec::new();
-    for ((section, (id, name)), quotes) in sections.into_iter().zip(sliced.by_ref()) {
+    for ((id, name, section), quotes) in sections.into_iter().zip(sliced.by_ref()) {
         if quotes.orders > 0 {
             by_core.push((id.to_string(), name, section, quotes));
         }
