@@ -143,7 +143,6 @@ pub(super) fn render_row(
             staged,
             active,
             highlighted,
-            is_short,
             cut,
             keys,
             ..
@@ -158,7 +157,6 @@ pub(super) fn render_row(
             *staged,
             *active,
             *highlighted,
-            *is_short,
             *cut,
             keys.as_deref(),
             indent,
@@ -196,7 +194,6 @@ pub(super) fn render_row(
             id,
             name,
             kind,
-            is_short,
             highlighted,
         } => deleted_strategy_row(
             view,
@@ -204,7 +201,6 @@ pub(super) fn render_row(
             *id,
             name,
             kind,
-            *is_short,
             *highlighted,
             indent,
             step,

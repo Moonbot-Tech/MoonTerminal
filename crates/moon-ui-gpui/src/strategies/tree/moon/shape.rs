@@ -252,7 +252,6 @@ pub(super) fn convert_node(
                         staged,
                         active: r.active,
                         highlighted,
-                        is_short: r.is_short,
                         cut,
                         drag_ids: in_sel.then(|| selected_ids.clone()),
                         keys: key_map.as_ref().and_then(|map| {

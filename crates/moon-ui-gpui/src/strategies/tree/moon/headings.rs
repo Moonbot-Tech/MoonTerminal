@@ -93,7 +93,6 @@ pub(super) fn core_folder_row(
     // into the previous indent, which stacked a folder caret on its core.
     let (folder_icon, caret) = heading_chrome(&target, fill, expanded);
     let edge = design::ui_px(app, design::DISCLOSURE_BOX + step);
-    let caret_left = design::ui_px(app, disclosure_caret_shift(folder_icon.is_some(), step));
     heading_row(indent, compact, step, app)
         // The node's own id, NEVER the rendered text. GPUI keeps `pending_mouse_down` in element
         // state looked up by `ElementId`, so an id derived from the caption ("core  3/10  (2)")
@@ -110,7 +109,7 @@ pub(super) fn core_folder_row(
         .child(
             disclosure_slot(edge, compact, app).when_some(caret, |slot, expanded| {
                 slot.child(
-                    div().absolute().left(caret_left).top_0().child(
+                    div().absolute().left_0().top_0().child(
                         MoonDisclosure::glyph(expanded)
                             .size(design::DISCLOSURE_GLYPH_MARKER + step)
                             .box_size(design::DISCLOSURE_BOX + step),

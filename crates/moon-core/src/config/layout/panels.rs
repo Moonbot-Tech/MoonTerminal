@@ -71,7 +71,7 @@ pub struct BookCore {
 
 /// "Strategies" window panels: widths, their ownership, and the Versions collapsed state.
 /// Width values are clamped by the window when applied.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StrategiesPanels {
     pub tree_w: f32,

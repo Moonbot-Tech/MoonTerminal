@@ -58,7 +58,6 @@ pub(crate) enum NodeData {
         staged: Option<bool>,
         active: Option<bool>,
         highlighted: bool,
-        is_short: bool,
         /// Marked by Cut and waiting for the paste that moves it, so the row draws dimmed.
         cut: bool,
         /// The whole selection of this core when the row belongs to it, else `None` — a row
@@ -78,7 +77,6 @@ pub(crate) enum NodeData {
         id: u64,
         name: String,
         kind: String,
-        is_short: bool,
         highlighted: bool,
     },
 }

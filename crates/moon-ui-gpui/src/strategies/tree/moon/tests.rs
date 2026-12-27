@@ -5,8 +5,8 @@ use moon_core::session::CoreId;
 use moon_core::venue::CoreVenue;
 
 use super::{
-    CountValue, EnginePill, FolderFill, NodeData, RowCounts, ToggleTarget, disclosure_caret_shift,
-    disclosure_caret_x, drop_dest, heading_chrome, id_exchange, tree_row_indent,
+    CountValue, EnginePill, FolderFill, NodeData, RowCounts, ToggleTarget, drop_dest,
+    heading_chrome, id_exchange, tree_row_indent,
 };
 
 /// Hiding empty folders during search would lose both a matching empty folder and an empty child
@@ -234,41 +234,26 @@ fn folder_caret_sits_one_indent_step_right_of_its_parent() {
     // the gap.
     const INSET: f32 = 6.0;
     const STEP: f32 = 12.0;
-    let steps = [0.0_f32, 1.0, 4.0];
     for depth in 0..6u32 {
-        for step in steps {
-            for icon in [false, true] {
-                let caret = disclosure_caret_x(depth as f32, icon, step);
-                assert_eq!(caret, INSET + STEP * depth as f32);
-                assert_eq!(caret, disclosure_caret_x(depth as f32, !icon, 0.0));
-            }
-            let parent = disclosure_caret_x(depth as f32, false, step);
-            let folder = disclosure_caret_x(depth as f32 + 1.0, true, step);
-            assert_eq!(folder - parent, STEP);
-            // The reported column: indent step minus the disclosure box and the
-            // text step. That difference is zero at the default text size.
-            let stacked = STEP - (crate::design::DISCLOSURE_BOX + step);
-            assert_ne!(folder - parent, stacked);
-        }
+        let parent = tree_row_indent(depth as f32);
+        let folder = tree_row_indent(depth as f32 + 1.0);
+        assert_eq!(parent, INSET + STEP * depth as f32);
+        assert_eq!(folder - parent, STEP);
     }
-    assert_eq!(tree_row_indent(0.0), INSET);
-    assert_eq!(tree_row_indent(3.0), INSET + STEP * 3.0);
-    assert_eq!(disclosure_caret_shift(true, 4.0), 0.0);
-    assert_eq!(disclosure_caret_shift(false, 0.0), 0.0);
 }
 
-/// `core_folder_row` must place the glyph with `disclosure_caret_shift`. Putting
-/// the caret back at the left of the previous indent stacks folder carets on
-/// the core again, and the geometry test above would stay green.
+/// The slot already carries the indent. Neither text size nor the folder icon moves the glyph.
 #[test]
-fn core_folder_row_places_the_caret_with_the_geometry_helper() {
+fn core_folder_row_keeps_the_caret_at_the_start_of_its_slot() {
     let start = SRC
         .find("fn core_folder_row(")
         .expect("core_folder_row must exist");
     let body = &SRC[start..];
     assert!(
-        body.contains("disclosure_caret_shift(folder_icon.is_some(), step)"),
-        "the folder caret must use the geometry helper"
+        body.split_whitespace()
+            .collect::<String>()
+            .contains("div().absolute().left_0().top_0().child(MoonDisclosure::glyph("),
+        "the folder caret must start at the slot origin"
     );
     assert!(
         body.contains(".when_some(folder_icon,"),
@@ -369,7 +354,6 @@ fn strategy_node(core: CoreId) -> NodeData {
         staged: None,
         active: None,
         highlighted: false,
-        is_short: false,
         cut: false,
         drag_ids: None,
         keys: None,
@@ -403,7 +387,6 @@ fn drop_dest_keeps_folder_and_core_targets() {
             id: 1,
             name: "gone".into(),
             kind: "Demo".into(),
-            is_short: false,
             highlighted: false,
         }),
         None
