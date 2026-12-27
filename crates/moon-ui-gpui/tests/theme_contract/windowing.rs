@@ -46,8 +46,7 @@ fn terminal_windowing_separates_detached_panel_and_chart_contracts() {
         "windowing.rs must expose separate detached panel/chart factories, not one ambiguous detached_window_options"
     );
     assert!(
-        windowing
-            .contains("owned_window_options(title, window_bounds, display_id, None, owner, true)"),
+        windowing.contains("owned_window_options(title, window_bounds, display_id, None, owner)"),
         "detached panel windows must keep owner-aware owned-window semantics"
     );
     // Scoped to the chart factory's own body: the independent Profit Monitor factory now sets the

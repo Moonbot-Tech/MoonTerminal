@@ -668,17 +668,16 @@ pub(crate) fn header_preset_picker(
     shell: Entity<Shell>,
     name: String,
     highlight: bool,
-    open: bool,
     content: Option<AnyElement>,
     width: f32,
     cx: &App,
 ) -> AnyElement {
+    let open = content.is_some();
     let content_width = crate::shell::lite_popup::popup_width(width, cx) - 14.;
     crate::chrome::terminal_chrome::header_gear_popover(
         "header-presets",
         MoonPopoverPlacement::BottomStart,
         content_width,
-        open,
         content,
         preset_trigger(name, highlight, open, width, cx),
         move |open, window, cx| {

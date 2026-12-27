@@ -59,8 +59,7 @@ pub(crate) fn header_quiet_width(cx: &App) -> f32 {
 /// Args:
 ///     backend: Shared authority for the quiet state and its persistence.
 ///     shell: Header owner holding the settings popover's open state and editors.
-///     open: Whether the settings popover is open.
-///     content: Lazily built settings content, present only while `open`.
+///     content: Present exactly while the settings popover is open.
 ///     p: Active palette, supplying the amber that marks the sleeping state.
 ///     cx: Application context used to read state and scale metrics.
 ///
@@ -69,11 +68,11 @@ pub(crate) fn header_quiet_width(cx: &App) -> f32 {
 pub(crate) fn header_quiet_cluster(
     backend: &Entity<Backend>,
     shell: Entity<Shell>,
-    open: bool,
     content: Option<AnyElement>,
     p: moon_ui::MoonPalette,
     cx: &App,
 ) -> AnyElement {
+    let open = content.is_some();
     let sleeping = backend.read(cx).quiet_sleeping();
     let tooltip = if sleeping {
         t!("quiet.tip_on")
@@ -125,7 +124,6 @@ pub(crate) fn header_quiet_cluster(
             "header-quiet-gear",
             MoonPopoverPlacement::BottomEnd,
             crate::shell::quiet_popup::CONTENT_W,
-            open,
             content,
             // Control-tier icon-only gear: this cluster sits in the header row, not a dense strip.
             popup_gear_trigger("header-quiet-gear", t!("quiet.gear_tip").to_string(), open),

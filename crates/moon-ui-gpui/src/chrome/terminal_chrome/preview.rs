@@ -86,7 +86,7 @@ pub(crate) fn lite_preview(
             .into_any_element()
         }),
         LiteControl::Quiet => Some(crate::chrome::quiet::header_quiet_cluster(
-            backend, shell, false, None, p, cx,
+            backend, shell, None, p, cx,
         )),
         LiteControl::Clock => Some(crate::chrome::clock::header_clock(backend, p, cx)),
         _ => None,

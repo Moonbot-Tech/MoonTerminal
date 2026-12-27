@@ -373,7 +373,6 @@ pub fn manual_strategy_controls(
                 } else {
                     SLOT_SETTINGS_W
                 },
-                slots_open,
                 content,
                 MoonButton::new("ms-slots-gear")
                     .variant(MoonButtonVariant::Ghost)
