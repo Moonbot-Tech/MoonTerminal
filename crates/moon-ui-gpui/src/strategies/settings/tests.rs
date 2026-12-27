@@ -153,11 +153,13 @@ fn a_stored_formula_helper_choice_survives_restore() {
 fn the_parameters_pane_gates_the_helper_column_on_its_preference() {
     let panel = include_str!("../params/panel.rs");
     let attach = panel
-        .find("self.formula_helper(cx)")
+        .find("self.formula_helper(keys, field, cx)")
         .expect("the parameters pane attaches the formula helper");
-    let gate = &panel[attach.saturating_sub(200)..attach];
+    let gate = &panel[panel.find("let mut formula = None;").unwrap()..attach];
     assert!(
-        gate.contains("!self.prefs.params_full") && gate.contains("self.prefs.formula_helper"),
+        gate.contains("!self.prefs.params_full")
+            && gate.contains("self.prefs.formula_helper")
+            && gate.contains("!self.viewing_version()"),
         "the helper column must be gated on per-section mode and on its own preference"
     );
 }
