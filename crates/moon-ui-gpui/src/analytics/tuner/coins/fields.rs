@@ -207,27 +207,28 @@ pub(in crate::analytics::tuner) fn list_field_el(
     cx: &App,
 ) -> AnyElement {
     let side = if m.black { "bl" } else { "wl" };
-    if m.count.is_none() {
-        return v_flex()
-            .debug_selector(move || format!("an-coin-{side}-field"))
-            .w_full()
-            .min_w_0()
-            .flex_none()
-            .px(design::ui_px(cx, 12.0))
-            .py(design::ui_px(cx, 10.0))
-            .gap(design::ui_px(cx, 6.0))
-            .when(!m.black, |el| el.border_t_1().border_color(moon(p.border)))
-            .when(!m.black && design::is_facet(cx), |el| {
-                design::facet_top_rule(el, design::facet_ink(p, design::FACET_PANEL_RULE))
-            })
+    let frame = v_flex()
+        .debug_selector(move || format!("an-coin-{side}-field"))
+        .w_full()
+        .min_w_0()
+        .flex_none()
+        .px(design::ui_px(cx, 12.0))
+        .py(design::ui_px(cx, 10.0))
+        .gap(design::ui_px(cx, 6.0))
+        .when(!m.black, |el| el.border_t_1().border_color(moon(p.border)))
+        // Facet skin: the rule between the two list fields fades toward the card's edges.
+        .when(!m.black && design::is_facet(cx), |el| {
+            design::facet_top_rule(el, design::facet_ink(p, design::FACET_PANEL_RULE))
+        });
+    let title = div()
+        .debug_selector(move || format!("an-coin-{side}-title"))
+        .text_size(design::t_body(cx))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(m.title.clone());
+    let Some(n) = m.count else {
+        return frame
             .font_family(design::ui_font())
-            .child(
-                div()
-                    .debug_selector(move || format!("an-coin-{side}-title"))
-                    .text_size(design::t_body(cx))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(m.title.clone()),
-            )
+            .child(title)
             .child(list_hint_el(
                 m.empty.as_deref().unwrap_or_default(),
                 side,
@@ -235,11 +236,8 @@ pub(in crate::analytics::tuner) fn list_field_el(
                 cx,
             ))
             .into_any_element();
-    }
-    let key = match m.count {
-        Some(n) => format!("{} · {n}", m.key),
-        None => m.key.to_string(),
     };
+    let key = format!("{} · {n}", m.key);
     let button = |id: String, label: String, tip: String, enabled: bool, act: Act| {
         let el = MoonButton::new(SharedString::from(id.clone()))
             .variant(MoonButtonVariant::Soft)
@@ -257,14 +255,7 @@ pub(in crate::analytics::tuner) fn list_field_el(
         .items_center()
         .gap(design::ui_px(cx, 8.0))
         .font_family(design::ui_font())
-        .child(
-            div()
-                .flex_none()
-                .text_size(design::t_body(cx))
-                .font_weight(FontWeight::SEMIBOLD)
-                .debug_selector(move || format!("an-coin-{side}-title"))
-                .child(m.title.clone()),
-        )
+        .child(title.flex_none())
         .child(
             div()
                 .flex_1()
@@ -360,20 +351,8 @@ pub(in crate::analytics::tuner) fn list_field_el(
                 .gap(design::ui_px(cx, 4.0))
                 .children(items),
         );
-    v_flex()
+    frame
         .id(SharedString::from(format!("an-coin-{side}-field")))
-        .debug_selector(move || format!("an-coin-{side}-field"))
-        .w_full()
-        .min_w_0()
-        .flex_none()
-        .px(design::ui_px(cx, 12.0))
-        .py(design::ui_px(cx, 10.0))
-        .gap(design::ui_px(cx, 6.0))
-        .when(!m.black, |el| el.border_t_1().border_color(moon(p.border)))
-        // Facet skin: the rule between the two list fields fades toward the card's edges.
-        .when(!m.black && design::is_facet(cx), |el| {
-            design::facet_top_rule(el, design::facet_ink(p, design::FACET_PANEL_RULE))
-        })
         .child(header)
         .child(well)
         .child(list_hint_el(&m.legend, side, p, cx))
