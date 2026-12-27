@@ -1,7 +1,5 @@
 //! Pure action tests guard the operations shared by drag and keyboard handlers.
-use super::{
-    LayoutAction, apply_action, column_drop_index, dirty, drop_target_index, segment_index,
-};
+use super::{LayoutAction, apply_action, dirty, segment_index};
 use moon_core::config::{CardField, CardLayout, MessageLayout, ReportColumn};
 
 /// Raw duplicates and future-only columns must show the same drawable fallback as Telegram.
@@ -70,7 +68,7 @@ fn tray_restore_appends_to_last_line_or_creates_first() {
     let line = super::restore_target(&draft.card);
     apply_action(
         &mut draft,
-        LayoutAction::Field(CardField::Prices, line, usize::MAX),
+        LayoutAction::Field(CardField::Prices, line, None),
     );
     assert_eq!(draft.card.lines.len(), 3);
     assert_eq!(
@@ -114,7 +112,10 @@ fn presets_compare_lines_and_preserve_hashtags() {
     apply_action(&mut draft, LayoutAction::Preset(true));
     assert_eq!(segment_index(&draft.card), Some(1));
     assert!(!draft.card.coin_hashtag);
-    apply_action(&mut draft, LayoutAction::Field(CardField::Coin, 0, 0));
+    apply_action(
+        &mut draft,
+        LayoutAction::Field(CardField::Coin, 0, Some(CardField::Core)),
+    );
     assert_eq!(segment_index(&draft.card), None);
 }
 /// Appending at the new row and dropping before an existing field must honor original indices.
@@ -122,14 +123,15 @@ fn presets_compare_lines_and_preserve_hashtags() {
 fn card_drop_creates_new_line_and_inserts_before_target() {
     let mut draft = MessageLayout::default();
     let line = draft.card.lines.len();
-    let index = drop_target_index(&draft.card, line, None);
     apply_action(
         &mut draft,
-        LayoutAction::Field(CardField::Prices, line, index),
+        LayoutAction::Field(CardField::Prices, line, None),
     );
     assert_eq!(draft.card.lines.last(), Some(&vec![CardField::Prices]));
-    let index = drop_target_index(&draft.card, 0, Some(&CardField::Profit));
-    apply_action(&mut draft, LayoutAction::Field(CardField::Coin, 0, index));
+    apply_action(
+        &mut draft,
+        LayoutAction::Field(CardField::Coin, 0, Some(CardField::Profit)),
+    );
     assert_eq!(
         &draft.card.lines[0][..3],
         &[CardField::Mark, CardField::Coin, CardField::Profit]
@@ -153,23 +155,13 @@ fn column_actions_refuse_last_hide_and_use_drop_target() {
         &mut draft,
         LayoutAction::RestoreColumn(ReportColumn::Volume),
     );
-    let self_drop = column_drop_index(
-        &draft.report.columns,
-        &ReportColumn::Profit,
-        Some(&ReportColumn::Profit),
-    );
     assert!(!apply_action(
         &mut draft,
-        LayoutAction::Column(ReportColumn::Profit, self_drop)
+        LayoutAction::DropColumn(ReportColumn::Profit, Some(ReportColumn::Profit))
     ));
-    let index = column_drop_index(
-        &draft.report.columns,
-        &ReportColumn::Profit,
-        Some(&ReportColumn::Volume),
-    );
     apply_action(
         &mut draft,
-        LayoutAction::Column(ReportColumn::Profit, index),
+        LayoutAction::DropColumn(ReportColumn::Profit, Some(ReportColumn::Volume)),
     );
     assert_eq!(
         draft.report.columns,
