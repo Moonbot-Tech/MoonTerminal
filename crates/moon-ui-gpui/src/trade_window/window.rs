@@ -249,11 +249,10 @@ fn new_view(
     // explicit Auto pick. Applied onto the new panel after construction, so a fresh window
     // opens on the last chosen zoom rather than on the panel's default Auto.
     let saved_scale = crate::controls::remembered_scale(owner.read(vcx).layout.trade_window_scale);
-    // Resolved HERE, while the session is in hand: naming the strategy is a session lookup. Whether
-    // it could be named travels with it — a core still connecting has no list yet, and the window
-    // keeps asking until it does.
-    let (resolved, named) = super::trade_labels(owner.read(vcx), core, record.strategy_id, &meta);
-    let labels = std::rc::Rc::new(resolved);
+    let live_strategy_name = record
+        .strategy_id
+        .and_then(|id| super::strategy_name(owner.read(vcx), core, id))
+        .map(str::to_owned);
     // Whether they are printed at all, per host like the rail: a window prints them unless told
     // not to, the tuner's pane only when told to.
     let show_labels = {
@@ -318,11 +317,9 @@ fn new_view(
         if let Some(((start_ms, end_ms), pad)) = frame {
             panel.show_time_range(start_ms, end_ms, pad);
         }
-        // THE TRADE'S OWN CAPTIONS, published before the first fetch answers like the
-        // timeframe pin above: they come from the replica, not from the network, so the window
-        // states what this trade WAS even while the picture behind it is still loading — and
-        // never has to swap one set of captions for another once it lands.
-        panel.attach_trade_labels(show_labels.then(|| labels.clone()), pcx);
+        let labels = show_labels
+            .then(|| super::trade_labels(record.strategy_id, live_strategy_name.as_deref(), &meta));
+        panel.attach_trade_labels(labels, pcx);
         // The remembered scale is a trade's; a ticker opens fitted to its prices.
         if ticker.is_none() {
             restore_price_frame(panel, saved_scale, &record, pcx);
@@ -384,9 +381,13 @@ fn new_view(
         state: TradeWindowState::Loading,
         framed_this_sequence: false,
         meta,
-        strategy_pending: !named,
-        // Nothing searched yet; the first notification does the walk.
-        strategies_rev: None,
+        live_strategy_name,
+        strategies_rev: owner
+            .read(vcx)
+            .session
+            .store()
+            .core(core)
+            .map(|core| core.strategies_rev),
         strategy_lookup: None,
         // Asked for below, once the observers are in place to hear the answer.
         traces: super::traces::TraceState::Pending,
@@ -461,14 +462,9 @@ fn new_view(
         })
         .detach();
     }
-    // What the view watches the application for: the strategy list of a core that was still
-    // connecting when it opened — a revision compare per notification, see
-    // `retry_strategy_name`, and nothing at all once the name is in...
-    // ...and the trade-window candle and graphics settings, which any trade view's popup moves,
-    // with the main chart's cross size beside them: a compare per notification, a re-pin only
-    // when one changed (captions reach the panel on their own, since it holds no override).
+    // Follow the strategy list and the shared trade settings while the window is open.
     vcx.observe(owner, |this: &mut TradeWindowView, _backend, cx| {
-        this.retry_strategy_name(cx);
+        this.follow_strategy_name(cx);
         this.retry_saved_chart(cx);
         this.follow_candle_default(cx);
         this.follow_graphics(cx);
