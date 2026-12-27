@@ -132,27 +132,7 @@ impl DiagCfg {
     /// Whether anything at all is switched on, which is what decides if the startup warning is
     /// worth printing. `filter` counts: a directive string is a switch like any other.
     pub fn any_active(&self) -> bool {
-        let l = &self.log;
-        let c = &self.channels;
-        l.balances
-            || l.kline_cache
-            || l.market_sources
-            || l.chart_input
-            || l.hotkeys
-            || !l.filter.trim().is_empty()
-            || c.render
-            || c.ui_stall
-            || c.detect
-            || c.assets
-            || c.markets
-            || c.hl_limit
-            || c.settings
-            || c.arb_coverage
-            || c.candles_5m
-            || c.tape_recorder
-            || !c.orders.trim().is_empty()
-            || !c.coin_naming.trim().is_empty()
-            || !c.auto_figures.trim().is_empty()
+        self.active_summary().is_some()
     }
 
     /// Human-readable list of active switches for the warning line, or `None` when all are off.
@@ -160,9 +140,6 @@ impl DiagCfg {
     /// The names match the file's keys rather than prose, so a reader can go straight from the
     /// warning to the line to edit.
     pub fn active_summary(&self) -> Option<String> {
-        if !self.any_active() {
-            return None;
-        }
         let mut on: Vec<String> = Vec::new();
         let mut flag = |name: &str, v: bool| {
             if v {
@@ -202,7 +179,7 @@ impl DiagCfg {
         if !filter.is_empty() {
             on.push(format!("log.filter={filter}"));
         }
-        Some(on.join(", "))
+        (!on.is_empty()).then(|| on.join(", "))
     }
 
     /// Bound the log ring capacity and keep the UI stall threshold within its supported range.

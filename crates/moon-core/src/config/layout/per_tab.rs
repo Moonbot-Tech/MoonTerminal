@@ -77,10 +77,7 @@ impl WindowLayout {
             |l, k| l.candle_view_for(k),
             |_| false,
         );
-        let moved = match self.kind_defaults_mut(kind) {
-            Some(d) => d.candle_view.replace(value) != Some(value),
-            None => std::mem::replace(&mut self.candle_view, value) != value,
-        };
+        let moved = self.store_candle_view(kind, value);
         split || moved
     }
 
@@ -95,10 +92,7 @@ impl WindowLayout {
             |l, k| l.chart_graphics_for(k),
             |_| false,
         );
-        let moved = match self.kind_defaults_mut(kind) {
-            Some(d) => d.chart_graphics.replace(value) != Some(value),
-            None => std::mem::replace(&mut self.chart_graphics, value) != value,
-        };
+        let moved = self.store_chart_graphics(kind, value);
         split || moved
     }
 

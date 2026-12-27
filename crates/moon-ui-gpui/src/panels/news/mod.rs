@@ -311,9 +311,8 @@ impl NewsView {
 
     /// The badge state this panel renders from: the read watermark plus the two display switches.
     ///
-    /// Deliberately NOT folded into [`Self::news_sig`]: the settings revision behind it is global,
-    /// so a read-mark in one window group would re-run every other group's cross-core merge. This
-    /// is compared field by field instead, and a change costs a recount of the list already built.
+    /// Compare these separately from [`Self::news_sig`] so marking a tab read only
+    /// recounts its existing list, without repeating the cross-core merge.
     fn badge_state(&self, b: &Backend) -> (i64, bool, bool) {
         (
             b.tab_badges.watermark(PANEL_NAME, &self.group),
