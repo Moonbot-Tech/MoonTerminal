@@ -361,15 +361,12 @@ impl ChartTabs {
             out
         });
         for (n, bucket) in reqs {
-            // `custom_coins` alone classifies the tab as Custom; retrieve its optional label afterward.
-            let (is_custom, custom_label) = {
-                let specs = &self.backend.read(cx).chart_specs;
-                let spec = specs.iter().find(|s| s.matches(&self.group, n, &bucket));
-                (
-                    spec.is_some_and(|s| s.custom_coins.is_some()),
-                    spec.and_then(|s| s.custom_label.clone()),
-                )
-            };
+            let is_custom = self
+                .backend
+                .read(cx)
+                .chart_specs
+                .iter()
+                .any(|s| s.matches(&self.group, n, &bucket) && s.custom_coins.is_some());
             if let Some(p) = self
                 .detached
                 .iter()
@@ -380,9 +377,6 @@ impl ChartTabs {
                 pnl.update(cx, |s, c| s.set_detached(false, c));
                 if is_custom {
                     self.custom.push((num, c, pnl));
-                    if let Some(label) = custom_label {
-                        self.custom_labels.entry(n).or_insert(label);
-                    }
                 } else {
                     self.add.push((num, c, pnl));
                     self.add.sort_by_key(|(num, c, _)| (*num, c.clone()));
@@ -469,7 +463,6 @@ impl ChartTabs {
                     #[allow(clippy::type_complexity)]
                     let custom: Option<(
                         Vec<(CoreId, String)>,
-                        Option<String>,
                         (Option<StackLayoutMode>, Option<u16>, Option<u16>),
                         Option<StackOrientation>,
                         Option<bool>,
@@ -493,7 +486,6 @@ impl ChartTabs {
                                 s.custom_coins.clone().map(|coins| {
                                     (
                                         coins,
-                                        s.custom_label.clone(),
                                         (
                                             s.layout_mode,
                                             s.layout_height_fit,
@@ -522,7 +514,6 @@ impl ChartTabs {
                     };
                     if let Some((
                         coins,
-                        label,
                         layout,
                         orientation,
                         ob,
@@ -590,9 +581,6 @@ impl ChartTabs {
                         });
                         if anchor.is_some() || broom {
                             panel.update(cx, |s, c| s.restore_compare(anchor.clone(), broom, c));
-                        }
-                        if let Some(label) = label {
-                            this.custom_labels.insert(n, label);
                         }
                         this.next_custom_num = this.next_custom_num.max(n + 1);
                         // This membership subscription is ineffective while the stack is detached;

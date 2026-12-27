@@ -300,10 +300,8 @@ pub struct ChartTabs {
     /// AddToChart tabs as `(number, bucket, chart stack)`, sorted by `(number, bucket)`.
     add: Vec<(u32, ChartBucket, Entity<AddChartStack>)>,
     /// Custom tabs from multi-market selection, using the same tuple shape.
-    /// Specs persist them while detect ingest does not populate them; `custom_labels` stores labels.
+    /// Specs persist them while detect ingest does not populate them.
     custom: Vec<(u32, ChartBucket, Entity<AddChartStack>)>,
-    /// Custom-tab labels by tab number for display in the strip.
-    custom_labels: HashMap<u32, String>,
     /// Next custom-tab number.
     next_custom_num: u32,
     /// Markets checked in the search dropdown for Open in New Tab, each once, in the order they
@@ -737,7 +735,6 @@ impl ChartTabs {
             main,
             add: Vec::new(),
             custom: Vec::new(),
-            custom_labels: HashMap::new(),
             next_custom_num: CUSTOM_NUM_BASE,
             coin_selected: Vec::new(),
             custom_gate_gen: HashMap::new(),

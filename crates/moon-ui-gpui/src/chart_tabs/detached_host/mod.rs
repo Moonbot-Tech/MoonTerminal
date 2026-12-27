@@ -142,7 +142,14 @@ impl DetachedChartHost {
             if let Some(cfg) = panel.update(cx, |stack, _| stack.take_pending_labels()) {
                 this.apply_labels(cfg, cx);
             }
-            this.persist_custom_coins_if_any(cx);
+            super::custom::save_custom_charts(
+                &this.backend,
+                &this.group,
+                this.num,
+                &this.bucket,
+                &panel,
+                cx,
+            );
         })
         .detach();
         // Closing requests repinning into the strip, drained by `ChartTabs`. During app shutdown the
@@ -637,42 +644,6 @@ impl DetachedChartHost {
         cx.notify();
     }
 
-    /// Rewrite a Custom tab spec's tickers from the current panel composition only when changed.
-    ///
-    /// The observer calls this frequently. It applies only when `custom_coins.is_some()` and no-ops
-    /// for ordinary AddToChart windows.
-    fn persist_custom_coins_if_any(&self, cx: &mut Context<Self>) {
-        let (group, num, bucket) = (self.group.clone(), self.num, self.bucket.clone());
-        let is_custom = {
-            let specs = &self.backend.read(cx).chart_specs;
-            specs
-                .iter()
-                .any(|s| s.matches(&group, num, &bucket) && s.custom_coins.is_some())
-        };
-        if !is_custom {
-            return;
-        }
-        let (coins, anchor, broom) = {
-            let p = self.panel.read(cx);
-            (p.coins(cx), p.compare_anchor(), p.compare_orderbook_only())
-        };
-        self.backend.update(cx, |b, _| {
-            if let Some(s) = b
-                .chart_specs
-                .iter_mut()
-                .find(|s| s.matches(&group, num, &bucket))
-                && (s.custom_coins.as_deref() != Some(coins.as_slice())
-                    || s.compare_anchor != anchor
-                    || s.compare_orderbook_only != broom)
-            {
-                s.custom_coins = Some(coins);
-                s.compare_anchor = anchor;
-                s.compare_orderbook_only = broom;
-                b.chart_specs_dirty = true;
-            }
-        });
-    }
-
     /// Return this window panel's current per-tab layout as `(mode, height_fit, height_scroll)`.
     fn panel_layout(&self, cx: &App) -> (Option<StackLayoutMode>, Option<u16>, Option<u16>) {
         let p = self.panel.read(cx);
@@ -938,9 +909,6 @@ impl CoinPopupHost for DetachedChartHost {
         self.panel.update(cx, |p, c| {
             p.add_coin(core, &market, coin_search::MANUAL_COIN_TTL_MS, c)
         });
-        // If this is a detached Custom tab, keep its charts.json ticker list synchronized so a
-        // market added in the window persists across restart.
-        self.persist_custom_coins_if_any(cx);
         cx.notify();
     }
 }

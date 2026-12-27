@@ -18,6 +18,42 @@ use moon_core::config::auto_figures::TfId;
 use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
 
+/// A delayed stack notification can update the composition of an existing tab only.
+/// The name belongs to the saved spec, including while the tab is detached.
+pub(super) fn save_custom_charts(
+    backend: &Entity<Backend>,
+    group: &str,
+    num: u32,
+    bucket: &ChartBucket,
+    stack: &Entity<AddChartStack>,
+    cx: &mut App,
+) {
+    let Some(spec) = backend
+        .read(cx)
+        .chart_specs
+        .iter()
+        .find(|s| s.matches(group, num, bucket) && s.custom_coins.is_some())
+    else {
+        return;
+    };
+    let panel = stack.read(cx);
+    let (coins, anchor, broom) = (
+        panel.coins(cx),
+        panel.compare_anchor(),
+        panel.compare_orderbook_only(),
+    );
+    if spec.custom_coins.as_deref() != Some(coins.as_slice())
+        || spec.compare_anchor != anchor
+        || spec.compare_orderbook_only != broom
+    {
+        super::common::upsert_spec(backend, group, num, bucket, cx, |s| {
+            s.custom_coins = Some(coins);
+            s.compare_anchor = anchor;
+            s.compare_orderbook_only = broom;
+        });
+    }
+}
+
 impl ChartTabs {
     /// Switch the coin dropdown to another tab, emptying the field it belongs to.
     ///
@@ -144,10 +180,6 @@ impl ChartTabs {
                 }
             }
         }
-        // Re-persist tickers after changing a custom tab's composition.
-        if self.active_is_custom() {
-            self.persist_custom_active(cx);
-        }
         self.sync_main_chart_target(cx);
         cx.notify();
     }
@@ -220,9 +252,8 @@ impl ChartTabs {
         // Pin charts immediately to protect them from TTL closure.
         stack.update(cx, |s, c| s.pin_all(c));
         self.custom.push((num, bucket.clone(), stack.clone()));
-        self.custom_labels.insert(num, label.clone());
         self.active = Tab::Custom(num, bucket.clone());
-        self.persist_custom(cx, num, &bucket, &coins, &label);
+        self.persist_custom(cx, num, &bucket, coins, label);
         // Watch composition and re-persist whenever a chart is closed or added.
         self.watch_custom_stack(num, &bucket, &stack, cx);
         // Clear the field and popup; the selection went into the tab.
@@ -445,7 +476,12 @@ impl ChartTabs {
     ) -> Option<(u32, ChartBucket, Entity<AddChartStack>)> {
         let ms = self.backend.read(cx).session.market_source();
         let wanted = ms.market_label(clicked.0, &clicked.1).identity();
-        self.tabs_named(label)
+        let key = moon_core::symbol::coin_match_key(label);
+        self.custom
+            .iter()
+            .filter(|(n, bucket, _)| {
+                moon_core::symbol::coin_match_key(&self.add_label(*n, bucket, cx)) == key
+            })
             .filter_map(|tab| {
                 let held = tab.2.read(cx).coins(cx);
                 held.iter()
@@ -454,18 +490,6 @@ impl ChartTabs {
             })
             .min_by_key(|(lacks_clicked, _)| *lacks_clicked)
             .map(|(_, tab)| tab.clone())
-    }
-
-    /// The strip's custom tabs that bear this coin's name, through the shared match key so a tab
-    /// saved under an older spelling still counts.
-    fn tabs_named(
-        &self,
-        label: &str,
-    ) -> impl Iterator<Item = &(u32, ChartBucket, Entity<AddChartStack>)> {
-        let key = moon_core::symbol::coin_match_key(label);
-        self.custom.iter().filter(move |(n, _, _)| {
-            moon_core::symbol::coin_match_key(&self.custom_label(*n)) == key
-        })
     }
 
     /// Make a custom tab the active one and bring everything that follows the active tab along.
@@ -581,22 +605,13 @@ impl ChartTabs {
             s.restore_compare(Some(anchor.clone()), broom, c);
         });
         self.custom.push((num, bucket.clone(), stack.clone()));
-        self.custom_labels.insert(num, label.clone());
-        self.persist_custom(cx, num, &bucket, &coins, &label);
+        self.persist_custom(cx, num, &bucket, coins, label);
         self.upsert_spec(cx, num, &bucket, move |s| {
             s.compare_anchor = Some(anchor);
             s.compare_orderbook_only = broom;
         });
         self.watch_custom_stack(num, &bucket, &stack, cx);
         self.show_custom_tab(num, bucket, cx);
-    }
-
-    /// Custom-tab label: the user-supplied name or the localized default set label.
-    pub(super) fn custom_label(&self, n: u32) -> String {
-        self.custom_labels
-            .get(&n)
-            .cloned()
-            .unwrap_or_else(|| t!("chart.tab.custom", n = n - CUSTOM_NUM_BASE + 1).to_string())
     }
 
     /// Rename the active custom tab from the ⚙ popup's name field and persist the change.
@@ -606,23 +621,20 @@ impl ChartTabs {
             return;
         }
         if let Tab::Custom(n, b) = self.active.clone() {
-            self.custom_labels.insert(n, name.clone());
             self.upsert_spec(cx, n, &b, move |s| s.custom_label = Some(name));
             cx.notify();
         }
     }
 
     /// Write a custom-tab spec (tickers, name, and horizontal orientation) to `charts.json`.
-    pub(super) fn persist_custom(
+    fn persist_custom(
         &self,
         cx: &mut Context<Self>,
         num: u32,
         bucket: &ChartBucket,
-        coins: &[(CoreId, String)],
-        label: &str,
+        coins: Vec<(CoreId, String)>,
+        label: String,
     ) {
-        let coins = coins.to_vec();
-        let label = label.to_string();
         self.upsert_spec(cx, num, bucket, move |s| {
             s.custom_coins = Some(coins);
             s.custom_label = Some(label);
@@ -647,7 +659,7 @@ impl ChartTabs {
 
     /// Observe custom-stack changes and re-persist tickers when its composition changes, updating
     /// `custom_coins` after a chart is closed or added on a saved tab. While the stack is detached
-    /// into `self.detached`, `sync_custom_coins` writes nothing because the window host owns it;
+    /// into `self.detached`, the window host owns the changes;
     /// after repinning into the strip, this subscription becomes relevant again.
     pub(super) fn watch_custom_stack(
         &self,
@@ -658,53 +670,12 @@ impl ChartTabs {
     ) {
         let bk = bucket.clone();
         cx.observe(stack, move |this, stack, cx| {
-            this.sync_custom_coins(num, &bk, cx);
+            if this.add_stack(num, &bk).as_ref() == Some(&stack) {
+                save_custom_charts(&this.backend, &this.group, num, &bk, &stack, cx);
+            }
             this.sync_active_stack(stack, cx);
         })
         .detach();
-    }
-
-    /// Compare the custom tab's current composition (tickers, comparison anchor, and broom mode)
-    /// with saved state, rewriting the spec ONLY after a change. Otherwise the observer callback
-    /// would perform a redundant write on every data tick.
-    fn sync_custom_coins(&mut self, num: u32, bucket: &ChartBucket, cx: &mut Context<Self>) {
-        let Some(stack) = self.add_stack(num, bucket) else {
-            return;
-        };
-        let (coins, anchor, broom) = {
-            let s = stack.read(cx);
-            (s.coins(cx), s.compare_anchor(), s.compare_orderbook_only())
-        };
-        let changed = {
-            let specs = &self.backend.read(cx).chart_specs;
-            specs
-                .iter()
-                .find(|s| s.matches(&self.group, num, bucket))
-                .is_none_or(|s| {
-                    s.custom_coins.as_deref() != Some(coins.as_slice())
-                        || s.compare_anchor != anchor
-                        || s.compare_orderbook_only != broom
-                })
-        };
-        if changed {
-            let label = self.custom_label(num);
-            self.persist_custom(cx, num, bucket, &coins, &label);
-            self.upsert_spec(cx, num, bucket, move |s| {
-                s.compare_anchor = anchor;
-                s.compare_orderbook_only = broom;
-            });
-        }
-    }
-
-    /// Re-persist the active custom tab's tickers after its composition changes.
-    pub(super) fn persist_custom_active(&mut self, cx: &mut Context<Self>) {
-        if let Tab::Custom(n, b) = self.active.clone()
-            && let Some(stack) = self.add_stack(n, &b)
-        {
-            let coins = stack.read(cx).coins(cx);
-            let label = self.custom_label(n);
-            self.persist_custom(cx, n, &b, &coins, &label);
-        }
     }
 
     /// Restore custom tabs from `charts.json` specs containing `custom_coins`: create each stack,
@@ -725,7 +696,6 @@ impl ChartTabs {
             u32,
             ChartBucket,
             Vec<(CoreId, String)>,
-            Option<String>,
             Option<f32>,
             (Option<StackLayoutMode>, Option<u16>, Option<u16>),
             Option<StackOrientation>,
@@ -760,7 +730,6 @@ impl ChartTabs {
                             s.num,
                             s.bucket(),
                             coins,
-                            s.custom_label.clone(),
                             s.scale,
                             (s.layout_mode, s.layout_height_fit, s.layout_height_scroll),
                             s.layout_orientation,
@@ -788,7 +757,6 @@ impl ChartTabs {
             num,
             bucket,
             coins,
-            label,
             scale,
             layout,
             orientation,
@@ -877,9 +845,6 @@ impl ChartTabs {
             }
             self.watch_custom_stack(num, &bucket, &stack, cx);
             self.custom.push((num, bucket, stack));
-            if let Some(label) = label {
-                self.custom_labels.insert(num, label);
-            }
             self.next_custom_num = self.next_custom_num.max(num.saturating_add(1));
         }
         if !self.custom.is_empty() {

@@ -245,8 +245,7 @@ impl Render for ChartTabs {
             .map(|(tab, panel)| {
                 let label = match &tab {
                     Tab::Main => "Main".to_string(),
-                    Tab::Add(n, bucket) => self.add_label(*n, bucket, cx),
-                    Tab::Custom(n, _) => self.custom_label(*n),
+                    Tab::Add(n, bucket) | Tab::Custom(n, bucket) => self.add_label(*n, bucket, cx),
                 };
                 let badge = match (&tab, panel) {
                     (Tab::Add(n, bucket), Some(panel)) => {
@@ -328,7 +327,6 @@ impl Render for ChartTabs {
                         drop_tab(&mut this.add, &mut this.custom, &mut this.active, &tab_id);
                         // Fully close a custom tab: its label and persisted spec go with its stack.
                         if let Tab::Custom(n, _) = tab_id {
-                            this.custom_labels.remove(&n);
                             this.remove_custom_spec(n, cx);
                         }
                         this.sync_strip_selection(cx);

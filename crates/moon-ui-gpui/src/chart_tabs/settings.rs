@@ -460,8 +460,8 @@ impl LayoutPopupHost for ChartTabs {
     }
     /// Return the custom tab name for the popup's rename field, available only for Custom tabs.
     fn seed_rename_input(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Tab::Custom(n, _) = &self.active {
-            let name = self.custom_label(*n);
+        if let Tab::Custom(n, bucket) = &self.active {
+            let name = self.add_label(*n, bucket, cx);
             self.custom_name_input
                 .update(cx, |input, c| input.set_value(name, window, c));
         }
