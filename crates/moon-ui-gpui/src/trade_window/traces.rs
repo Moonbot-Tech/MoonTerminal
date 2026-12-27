@@ -256,10 +256,7 @@ impl TradeWindowView {
         neighbours: &[(ChartTradeRecord, Arc<[ArchivedOrderTrace]>)],
         cx: &mut Context<Self>,
     ) {
-        let axis = self
-            .backend
-            .read(cx)
-            .report_axis(&crate::chartdx::axes::display_zone());
+        let axis = super::display_axis(self.backend.read(cx));
         let input = |record: &ChartTradeRecord| {
             let (buy_utc_ms, close_utc_ms) = super::utc_stamps_ms(record, &axis);
             ArchivedOrdersInput {

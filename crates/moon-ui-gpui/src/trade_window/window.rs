@@ -266,12 +266,8 @@ fn new_view(
     // The entry instant on the terminal's clock, for the strategy-version lookup: `fetch` resolves
     // the same pair again for the REST window, but that one is re-resolved on every Retry and the
     // version placement has no reason to follow it.
-    let (buy_utc_ms, _) = super::utc_stamps_ms(
-        &record,
-        &owner
-            .read(vcx)
-            .report_axis(&crate::chartdx::axes::display_zone()),
-    );
+    let (buy_utc_ms, close_utc_ms) =
+        super::utc_stamps_ms(&record, &super::display_axis(owner.read(vcx)));
     // The chart's time origin sits at the ENTRY, not at the moment the window opens. GPU geometry
     // is f32 milliseconds from this origin, whose step grows with the distance: a deal a week old
     // measured from now lands on a 64 ms grid, which the millisecond time axis (#1345) would print
@@ -334,13 +330,6 @@ fn new_view(
         // `publish`, so a window opened with toolbar Live on sat on `now` for the whole load
         // and the closed trade was off the left edge. The 1-minute pin above is the bar width
         // this first frame uses; a later tick upgrade keeps it (`first_publish` is false).
-        let (buy_utc_ms, close_utc_ms) = super::utc_stamps_ms(
-            &record,
-            &owner
-                .read(pcx)
-                .report_axis(&crate::chartdx::axes::display_zone()),
-        );
-        // The trade itself, by the one opening rule `publish` and "Show trade" apply too.
         let frame = match &ticker {
             Some(_) => Some(((buy_utc_ms, close_utc_ms), 0.0)),
             None => super::frame::opening_frame(buy_utc_ms, close_utc_ms, None),
