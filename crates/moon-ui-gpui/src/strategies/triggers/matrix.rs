@@ -66,39 +66,57 @@ fn badge_colors(role: ChipRole, p: &MoonPalette) -> (u32, u32) {
 /// The roles a key carries on one core, each with how many strategies and whether all of them
 /// are quiet (off or never running).
 fn cell_roles(map: &CoreKeys, u: &KeyUse) -> Vec<(ChipRole, usize, bool)> {
-    let quiet = |id: &u64| map.strategies.get(id).is_none_or(|s| !s.runs());
-    let mut out = Vec::new();
-    let mut push = |role: ChipRole, ids: Vec<&u64>| {
-        if !ids.is_empty() {
-            let all_quiet = ids.iter().all(|id| quiet(id));
-            out.push((role, ids.len(), all_quiet));
+    fn push<'a>(
+        out: &mut Vec<(ChipRole, usize, bool)>,
+        map: &CoreKeys,
+        role: ChipRole,
+        ids: impl Iterator<Item = &'a u64>,
+    ) {
+        let mut count = 0;
+        let mut all_quiet = true;
+        for id in ids {
+            count += 1;
+            all_quiet = all_quiet && map.strategies.get(id).is_none_or(|s| !s.runs());
         }
-    };
+        if count != 0 {
+            out.push((role, count, all_quiet));
+        }
+    }
+    let mut out = Vec::new();
     for via in [SetVia::Signal, SetVia::Buy, SetVia::Profit, SetVia::Loss] {
         push(
+            &mut out,
+            map,
             ChipRole::Set(via),
             u.setters
                 .iter()
                 .filter(|(_, v)| *v == via)
-                .map(|(id, _)| id)
-                .collect(),
+                .map(|(id, _)| id),
         );
     }
     push(
+        &mut out,
+        map,
         ChipRole::Start,
-        u.starters.iter().map(|(id, _)| id).collect(),
+        u.starters.iter().map(|(id, _)| id),
     );
     push(
+        &mut out,
+        map,
         ChipRole::Block { sell: false },
-        u.blockers.iter().filter(|b| !b.2).map(|b| &b.0).collect(),
+        u.blockers.iter().filter(|b| !b.2).map(|b| &b.0),
     );
     push(
+        &mut out,
+        map,
         ChipRole::Block { sell: true },
-        u.blockers.iter().filter(|b| b.2).map(|b| &b.0).collect(),
+        u.blockers.iter().filter(|b| b.2).map(|b| &b.0),
     );
     push(
+        &mut out,
+        map,
         ChipRole::Clear,
-        u.clearers.iter().chain(u.wipers.iter()).collect(),
+        u.clearers.iter().chain(u.wipers.iter()),
     );
     out
 }
@@ -469,8 +487,9 @@ impl StrategiesView {
             let this = view.read(app);
             let mut cells = vec![MoonDataCell::text(key.to_string())];
             let gap = model.is_gap(key);
-            for ((core, map, _), core_name) in model.cores.iter().zip(names.iter()) {
-                cells.push(match model.has_cell(*core, key) {
+            for ((core, map, narrow), core_name) in model.cores.iter().zip(names.iter()) {
+                let included = narrow.as_ref().is_none_or(|n| n.keys.contains(&key));
+                cells.push(match included {
                     true => MoonDataCell::element(this.cell(
                         &view,
                         *core,
@@ -511,7 +530,7 @@ impl StrategiesView {
             .py(design::ui_px(cx, 8.0))
             .gap(design::ui_px(cx, 12.0));
         for scoped in &model.cores {
-            let (core, map, _): &ScopedCore = scoped;
+            let (core, map, narrow): &ScopedCore = scoped;
             let core_name = name(*core);
             let mut block = v_flex().flex_none().gap(design::ui_px(cx, 2.0)).child(
                 div()
@@ -524,8 +543,12 @@ impl StrategiesView {
             );
             // The same rows as the table's column for this core: free keys included, so a key can
             // be armed here on a core that does not use it yet.
-            for key in model.keys.iter().filter(|k| model.has_cell(*core, **k)) {
-                let gap = model.is_gap(*key) && !map.keys.contains_key(key);
+            for key in model
+                .keys
+                .iter()
+                .filter(|k| narrow.as_ref().is_none_or(|n| n.keys.contains(*k)))
+            {
+                let gap = !map.keys.contains_key(key) && model.is_gap(*key);
                 block = block.child(
                     h_flex()
                         .gap(design::ui_px(cx, 8.0))
