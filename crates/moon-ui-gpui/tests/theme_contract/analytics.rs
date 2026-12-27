@@ -2685,6 +2685,8 @@ fn profit_monitor_display_preferences_and_open_state_stay_wired() {
         "profit_monitor_exchange_icons",
         "profit_monitor_compact_badge",
         "profit_monitor_last_trade",
+        "profit_monitor_win_rate",
+        "profit_monitor_profit_factor",
         "profit_monitor_flash",
         "profit_monitor_group_sections",
         "profit_monitor_idle_cores",
@@ -2729,6 +2731,8 @@ fn profit_monitor_display_preferences_and_open_state_stay_wired() {
     for key in [
         "profit_monitor.settings.exchange_icons",
         "profit_monitor.settings.last_trade",
+        "profit_monitor.settings.win_rate",
+        "profit_monitor.settings.profit_factor",
         "profit_monitor.settings.flash",
         "profit_monitor.settings.group_sections",
         "profit_monitor.settings.idle_cores",

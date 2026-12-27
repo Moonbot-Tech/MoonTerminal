@@ -82,6 +82,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "panels::core_status::table::tests::core_name_uses_numeric_slack_before_truncating",
     "panels::core_status::table::tests::core_name_survives_a_problem_reason",
     "analytics::profit_monitor::tests::win_rate_fits_sorted_heading",
+    "analytics::profit_monitor::tests::optional_columns_follow_the_popup_across_every_table",
     "analytics::summary::layout::tests::profit_scope_is_whole_or_absent",
     "strategies::tree::moon::tests::core_row_layout::core_caption_preserves_the_identifying_tail",
     "panels::assets::table::tests::dock_assets_coin_holds_icon_sale_and_order_count",

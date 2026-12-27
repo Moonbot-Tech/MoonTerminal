@@ -56,6 +56,246 @@ fn win_rate_fits_sorted_heading(cx: &mut gpui::TestAppContext) {
     }
 }
 
+/// A real monitor over an isolated layout. Switching either checkbox must move every numeric
+/// line together and suspend only its own sort, even on a profile saved before the switches.
+#[test]
+fn optional_columns_follow_the_popup_across_every_table() {
+    use crate::test_support::fixtures;
+
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::optional_columns_follow_the_popup_across_every_table"
+        ),
+        || fixtures::on_visual_stack(check_optional_columns),
+    );
+}
+
+/// Draw after a preference change, including the cached table and deferred popup.
+fn draw_monitor(visual: &mut gpui::VisualTestContext) {
+    for _ in 0..2 {
+        visual.update(|window, app| {
+            window.refresh();
+            let _ = window.draw(app);
+        });
+    }
+}
+
+/// A blank slot still charges its width and a gap. Check both the rendered edges and the
+/// independent budget offered to the profit formatter before the name takes the remainder.
+fn check_ratio_bounds(
+    visual: &mut gpui::VisualTestContext,
+    monitor: &gpui::Entity<super::ProfitMonitorView>,
+    width: f32,
+    win: bool,
+    factor: bool,
+) {
+    use gpui::px;
+
+    let trades = visual
+        .debug_bounds("profit-monitor-heading-trades")
+        .unwrap();
+    let mut right = trades.right();
+    let mut available = width - 20.0 - 128.0 - 16.0 - f32::from(trades.size.width);
+    for (shown, heading, cells) in [
+        (
+            win,
+            "profit-monitor-heading-win-rate",
+            [
+                "profit-monitor-row-1-win-rate",
+                "profit-monitor-row-2-win-rate",
+                "profit-monitor-subtotal-0-win-rate",
+                "profit-monitor-row-total-win-rate",
+            ],
+        ),
+        (
+            factor,
+            "profit-monitor-heading-profit-factor",
+            [
+                "profit-monitor-row-1-profit-factor",
+                "profit-monitor-row-2-profit-factor",
+                "profit-monitor-subtotal-0-profit-factor",
+                "profit-monitor-row-total-profit-factor",
+            ],
+        ),
+    ] {
+        let header = visual.debug_bounds(heading);
+        assert_eq!(header.is_some(), shown, "{heading}");
+        for cell in cells {
+            let bounds = visual.debug_bounds(cell);
+            assert_eq!(bounds.is_some(), shown, "{cell}");
+            if let (Some(cell), Some(header)) = (bounds, header) {
+                assert_eq!((cell.left(), cell.right()), (header.left(), header.right()));
+            }
+        }
+        if let Some(header) = header {
+            assert_eq!(header.left(), right + px(8.0));
+            right = header.right();
+            available -= f32::from(header.size.width) + 8.0;
+        }
+    }
+    assert_eq!(right, px(width - 10.0));
+    let budget = visual.update(|_, app| monitor.read(app).profit_width.get().available);
+    assert_eq!(budget, available);
+}
+
+/// The canonical order is 2 then 1. Both descending ratios deliberately reverse it.
+fn check_monitor_order(visual: &mut gpui::VisualTestContext, sorted: bool) {
+    let first = visual.debug_bounds("profit-monitor-row-1").unwrap();
+    let second = visual.debug_bounds("profit-monitor-row-2").unwrap();
+    assert_eq!(first.top() < second.top(), sorted);
+}
+
+/// Exercise the real checkboxes and the sort restored by the window constructor.
+fn check_optional_columns() {
+    use crate::test_support::fixtures;
+    use gpui::{AppContext, Modifiers, VisualTestContext, px, size};
+    use moon_core::config::{CoreGroup, Language};
+
+    let mut app = fixtures::visual_app();
+    app.update(moon_ui::init);
+    let backend = app.update(|cx| fixtures::backend(Vec::new(), cx));
+    let saved = Some(("win-rate".to_string(), true));
+    app.update(|cx| {
+        backend.update(cx, |state, _| {
+            state.layout.profit_monitor_sort = saved.clone();
+        });
+    });
+    let mut built = None;
+    let window = app.open_window(size(px(620.0), px(720.0)), |window, cx| {
+        let monitor = cx.new(|cx| {
+            let mut view = super::ProfitMonitorView::new(backend.clone(), window, cx);
+            // Supersede the initial empty read with a deterministic two-member section and
+            // an ungrouped core, so the subtotal and grand total are both on screen.
+            view.seq += 1;
+            view.live.core_order = vec![2, 1, 3];
+            view.live.core_groups = vec![CoreGroup {
+                name: "Group A".into(),
+                cores: vec![1, 2],
+            }];
+            view.group = GroupMode::Core;
+            let mut data = summary();
+            data.cores.push(ProfitMonitorCore {
+                core_uid: 3,
+                report_name: "Third".into(),
+                ..Default::default()
+            });
+            view.data = super::ProfitLoadState::Ready {
+                unit: Some(ProfitUnit::Quote(QuoteCurrency::usdt())),
+                data: data.into(),
+            };
+            view.settings_open = true;
+            view
+        });
+        built = Some(monitor.clone());
+        moon_ui::Root::new(monitor, window, cx)
+    });
+    let monitor = built.unwrap();
+    let mut visual = VisualTestContext::from_window(window.into(), &app);
+    let win = "profit-monitor-pref-win-rate:label";
+    let pf = "profit-monitor-pref-profit-factor:label";
+    for language in Language::ALL {
+        let _locale = crate::test_locale::force(language.code());
+        draw_monitor(&mut visual);
+        let last = visual
+            .debug_bounds("profit-monitor-pref-last-trade:label")
+            .unwrap();
+        let rate = visual.debug_bounds(win).unwrap();
+        let factor = visual.debug_bounds(pf).unwrap();
+        assert!(last.bottom() <= rate.top() && rate.bottom() <= factor.top());
+        assert_eq!(rate.size.height, factor.size.height, "{}", language.code());
+        check_ratio_bounds(&mut visual, &monitor, 620.0, false, false);
+        check_monitor_order(&mut visual, false);
+        for (toggle, rate, factor) in [
+            (win, true, false),
+            (pf, true, true),
+            (win, false, true),
+            (pf, false, false),
+        ] {
+            let point = visual.debug_bounds(toggle).unwrap().center();
+            visual.simulate_click(point, Modifiers::none());
+            draw_monitor(&mut visual);
+            check_ratio_bounds(&mut visual, &monitor, 620.0, rate, factor);
+            check_monitor_order(&mut visual, rate);
+            visual.update(|_, cx| {
+                let layout = &backend.read(cx).layout;
+                assert_eq!(layout.profit_monitor_sort, saved);
+                assert_eq!(layout.profit_monitor_win_rate, Some(rate));
+                assert_eq!(
+                    layout.profit_monitor_profit_factor.unwrap_or_default(),
+                    factor
+                );
+            });
+        }
+    }
+
+    visual.simulate_resize(size(px(620.0), px(320.0)));
+    draw_monitor(&mut visual);
+    let groups = visual
+        .debug_bounds("profit-monitor-settings-groups")
+        .unwrap();
+    assert!(groups.top() >= px(0.0) && groups.bottom() <= px(320.0));
+    visual.simulate_event(gpui::ScrollWheelEvent {
+        position: groups.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-1000.0))),
+        ..Default::default()
+    });
+    draw_monitor(&mut visual);
+    let end = visual
+        .debug_bounds("profit-monitor-pref-header-controls:label")
+        .unwrap();
+    assert!(end.top() >= groups.top() && end.bottom() <= groups.bottom());
+
+    visual.simulate_resize(size(px(619.0), px(720.0)));
+    visual.update(|_, app| {
+        monitor.update(app, |view, cx| {
+            view.settings_open = false;
+            view.prefs.win_rate = true;
+            view.prefs.profit_factor = true;
+            view.invalidate_content(cx);
+            cx.notify();
+        });
+    });
+    draw_monitor(&mut visual);
+    check_ratio_bounds(&mut visual, &monitor, 619.0, false, false);
+    check_monitor_order(&mut visual, true);
+
+    visual.simulate_resize(size(px(720.0), px(720.0)));
+    draw_monitor(&mut visual);
+    let heading = visual
+        .debug_bounds("profit-monitor-heading-profit-factor")
+        .unwrap();
+    visual.simulate_click(heading.center(), Modifiers::none());
+    visual.update(|_, cx| {
+        assert_eq!(
+            backend.read(cx).layout.profit_monitor_sort,
+            Some(("profit-factor".into(), true))
+        );
+    });
+    for split in [false, true] {
+        for enabled in [false, true] {
+            visual.update(|_, app| {
+                monitor.update(app, |view, cx| {
+                    view.prefs.group_sections = false;
+                    view.prefs.profit_factor = enabled;
+                    if split {
+                        view.data = super::ProfitLoadState::Split(
+                            moon_core::db::QuoteBreakdown::from_groups([(Some(0), 10.0, 4)]),
+                        );
+                        view.currencies = vec![super::ProfitMonitorCurrency {
+                            currency: Some(QuoteCurrency::usdt()),
+                            data: summary(),
+                        }];
+                    }
+                    view.invalidate_content(cx);
+                });
+            });
+            draw_monitor(&mut visual);
+            check_monitor_order(&mut visual, enabled);
+        }
+    }
+}
+
 /// Every part printed: the form a column takes whenever the room allows it.
 const FULL: ProfitForm = ProfitForm {
     suffix: true,
@@ -337,6 +577,7 @@ fn responsive_layout_degrades_at_the_documented_boundaries() {
             status_label: false,
             trades: false,
             win_rate: false,
+            profit_factor: false,
             average_order: false,
         },
         "the minimum window width must exercise the tier below Trades instead of restoring 390px"
@@ -351,6 +592,7 @@ fn responsive_layout_degrades_at_the_documented_boundaries() {
             status_label: false,
             trades: true,
             win_rate: false,
+            profit_factor: false,
             average_order: false,
         }
     );
@@ -362,6 +604,7 @@ fn responsive_layout_degrades_at_the_documented_boundaries() {
             status_label: false,
             trades: true,
             win_rate: false,
+            profit_factor: false,
             average_order: false,
         }
     );
@@ -377,6 +620,7 @@ fn responsive_layout_degrades_at_the_documented_boundaries() {
             status_label: true,
             trades: true,
             win_rate: true,
+            profit_factor: true,
             average_order: false,
         }
     );
@@ -388,6 +632,7 @@ fn responsive_layout_degrades_at_the_documented_boundaries() {
             status_label: true,
             trades: true,
             win_rate: true,
+            profit_factor: true,
             average_order: true,
         }
     );
@@ -399,6 +644,7 @@ fn responsive_layout_degrades_at_the_documented_boundaries() {
             status_label: false,
             trades: true,
             win_rate: false,
+            profit_factor: false,
             average_order: false,
         }
     );
@@ -410,6 +656,7 @@ fn responsive_layout_degrades_at_the_documented_boundaries() {
             status_label: false,
             trades: true,
             win_rate: false,
+            profit_factor: false,
             average_order: false,
         }
     );
@@ -417,6 +664,8 @@ fn responsive_layout_degrades_at_the_documented_boundaries() {
     assert!(MonitorLayout::for_width(487.5, 1.25).trades);
     assert!(!MonitorLayout::for_width(774.9, 1.25).win_rate);
     assert!(MonitorLayout::for_width(775.0, 1.25).win_rate);
+    assert!(!MonitorLayout::for_width(774.9, 1.25).profit_factor);
+    assert!(MonitorLayout::for_width(775.0, 1.25).profit_factor);
     assert!(!MonitorLayout::for_width(874.9, 1.25).status_label);
     assert!(MonitorLayout::for_width(875.0, 1.25).status_label);
     assert!(!MonitorLayout::for_width(949.9, 1.25).average_order);
@@ -1290,6 +1539,15 @@ fn display_preferences_separate_unset_from_disabled() {
         super::MonitorPrefs::default()
     );
     assert!(super::MonitorPrefs::default().last_trade);
+    let restored = super::MonitorPrefs::restore(&layout);
+    assert!(!restored.win_rate && !restored.profit_factor);
+    layout.profit_monitor_profit_factor = Some(true);
+    let restored = super::MonitorPrefs::restore(&layout);
+    assert!(!restored.win_rate && restored.profit_factor);
+    layout.profit_monitor_win_rate = Some(true);
+    layout.profit_monitor_profit_factor = Some(false);
+    let restored = super::MonitorPrefs::restore(&layout);
+    assert!(restored.win_rate && !restored.profit_factor);
 
     layout.profit_monitor_last_trade = Some(false);
     let restored = super::MonitorPrefs::restore(&layout);
