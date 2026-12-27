@@ -305,7 +305,17 @@ impl TapesState {
         } else {
             self.tree.open.remove(coin);
         }
+        let previous = self.rev;
         self.touch();
+        // Expanding a coin only changes rows. Other owners keep their previous view.
+        if let Some((rev, shown)) = self.shown.get_mut()
+            && *rev == previous
+            && let Some(shown) = Arc::get_mut(shown)
+            && let Some(listed) = self.listed.data()
+        {
+            shown.rows = self.tree.rows(&shown.tickers, listed);
+            *rev = self.rev;
+        }
     }
 
     /// Show the stretches nobody entered on, or hide them again.

@@ -72,13 +72,13 @@ impl AnalyticsView {
         let (Some(last), Some(listed)) = (selection.last.clone(), tapes.data().cloned()) else {
             return;
         };
-        let shown = tapes.shown();
         let mut go = None;
         match ev.keystroke.key.as_str() {
             "space" => {
                 let on = match &last {
                     Picked::Stretch(key) => !tapes.is_checked(key),
                     Picked::Coin(coin) => {
+                        let shown = tapes.shown();
                         let ticker = shown.tickers.iter().find(|ticker| ticker.key == *coin);
                         ticker.is_some_and(|ticker| ticker.checked < ticker.held)
                     }
@@ -90,6 +90,7 @@ impl AnalyticsView {
             }
             "up" | "down" => {
                 let step = if ev.keystroke.key == "up" { -1 } else { 1 };
+                let shown = tapes.shown();
                 let mut row = shown.place_of(&listed, &last);
                 // The row that tells how many are hidden is walked over.
                 while let Some(next) = row.and_then(|row| row.checked_add_signed(step)) {
@@ -116,6 +117,7 @@ impl AnalyticsView {
                 }
                 Picked::Stretch(key) => {
                     let coin = Picked::Coin(coin_of(key));
+                    let shown = tapes.shown();
                     go = shown.place_of(&listed, &coin).map(|row| (row, coin));
                 }
             },

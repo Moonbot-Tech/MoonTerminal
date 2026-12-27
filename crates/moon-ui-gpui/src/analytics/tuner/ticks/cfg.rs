@@ -187,9 +187,7 @@ impl AnalyticsView {
         let input = self.shell_cfg_input(axis.kind(), CfgInput::Restarts, &placeholder, window, cx);
         let settings = self.ticks_search_settings(axis, p, window, cx);
         let (one_tip, mut all_tip) = self.ticks_search_tips(axis);
-        if let Some(estimate) = self.ticks_estimate_tip(axis) {
-            all_tip.push_str(&format!("\n\n{estimate}"));
-        }
+        let estimate = self.ticks_estimate(axis, &mut all_tip);
         let model = PickBarModel {
             one_enabled: loaded
                 && !running
@@ -198,9 +196,7 @@ impl AnalyticsView {
             all_enabled: loaded && !running && !too_few,
             one_tip,
             all_tip,
-            all_label: super::estimate::pick_all_label(
-                self.ticks_estimate_time_text(axis).as_deref(),
-            ),
+            all_label: super::estimate::pick_all_label(estimate.as_deref()),
         };
         let view = cx.entity();
         let one = view.clone();

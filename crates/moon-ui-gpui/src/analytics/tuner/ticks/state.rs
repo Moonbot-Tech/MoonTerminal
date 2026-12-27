@@ -84,6 +84,25 @@ pub(in crate::analytics::tuner) struct DealRow {
 }
 
 impl DealRow {
+    pub(in crate::analytics::tuner) fn unread(
+        deal: Deal,
+        address: Option<Arc<RowAddress>>,
+    ) -> Self {
+        Self {
+            deal,
+            tape: if address.is_some() {
+                TapeStatus::Missing
+            } else {
+                TapeStatus::NoAddress
+            },
+            verdict: None,
+            address,
+            ticks: None,
+            entry_line: None,
+            held: None,
+        }
+    }
+
     /// Classify a short tail against the pass's shared admission inputs.
     pub(in crate::analytics::tuner) fn short_tail_with(
         &self,

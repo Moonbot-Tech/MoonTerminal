@@ -308,8 +308,11 @@ fn trade_row(
     p: MoonPalette,
     cx: &App,
 ) -> AnyElement {
-    let focused = pane.focused();
-    let is_focus = row.trades().any(|of| Some(of) == focused);
+    // Only a matching row needs the full lookup, which keeps the first match if IDs repeat.
+    let focused = row
+        .trades()
+        .find(|&of| Some(pane.trades[of].id) == pane.focus_on && pane.focused() == Some(of));
+    let is_focus = focused.is_some();
     let first = row.trades().next().map(|of| &pane.trades[of]);
     let ran = |side: Side| match side.column() {
         // Of one strategy on one tape, whichever of its trades tells it.

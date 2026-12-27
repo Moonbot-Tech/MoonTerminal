@@ -501,19 +501,7 @@ impl AnalyticsView {
                             report_hook_depths.insert(deal.key(), depth);
                         }
                         let before = reuse.lookup(&deal, address.as_deref()).cloned();
-                        let mut row = DealRow {
-                            deal,
-                            tape: if address.is_some() {
-                                TapeStatus::Missing
-                            } else {
-                                TapeStatus::NoAddress
-                            },
-                            verdict: None,
-                            address,
-                            ticks: None,
-                            entry_line: None,
-                            held: None,
-                        };
+                        let mut row = DealRow::unread(deal, address);
                         if let Some(before) = before {
                             carried.insert(row.deal.key());
                             row.take_replay(before);
@@ -1006,20 +994,8 @@ pub(in crate::analytics::tuner) fn replay_bounded(
     }
 }
 
-/// What one readiness pass reads once and shares across its rows and threads: the strategies'
-/// values ([`StrategyValuesReader`]). The card's own load reads each row afresh.
-pub(in crate::analytics::tuner) struct PassReads {
-    pub(in crate::analytics::tuner) values: StrategyValuesReader,
-}
-
-impl PassReads {
-    /// Fresh reads for one pass.
-    pub(in crate::analytics::tuner) fn new() -> Self {
-        Self {
-            values: StrategyValuesReader::new(),
-        }
-    }
-}
+/// Strategy values shared across a single replay pass.
+pub(in crate::analytics::tuner) type PassReads = StrategyValuesReader;
 
 /// What a batch's replay reads before the model runs: the rows, still without their tape,
 /// each one's held tape and archived lines by deal key, and the rows whose held
@@ -1061,15 +1037,7 @@ pub(in crate::analytics::tuner) fn fetch_batch(
 fn blank_rows(targets: Vec<(Deal, Arc<RowAddress>)>) -> Vec<DealRow> {
     targets
         .into_iter()
-        .map(|(deal, address)| DealRow {
-            deal,
-            tape: TapeStatus::Missing,
-            verdict: None,
-            address: Some(address),
-            ticks: None,
-            entry_line: None,
-            held: None,
-        })
+        .map(|(deal, address)| DealRow::unread(deal, Some(address)))
         .collect()
 }
 
@@ -1569,7 +1537,7 @@ pub(super) fn replay_row_with(
             row.deal.buy_ms,
         );
         match reads {
-            Some(reads) => reads.values.values_at(sid, core, at, &keys),
+            Some(reads) => reads.values_at(sid, core, at, &keys),
             None => strategy_values_at(sid, core, at, &keys),
         }
     })

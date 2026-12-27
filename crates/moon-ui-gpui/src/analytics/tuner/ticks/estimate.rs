@@ -358,19 +358,14 @@ impl AnalyticsView {
         Some(key.estimate(starts, observed))
     }
 
-    /// Format the shared throughput prediction for the button using the existing rounding.
-    pub(super) fn ticks_estimate_time_text(&self, axis: TicksAxis) -> Option<String> {
-        self.ticks_search_time(axis, &self.ticks_search_size(axis, None)?, None)
-            .map(duration_text)
-    }
-
-    /// Keep the point-count breakdown on hover instead of a separate clipped estimate row.
-    pub(super) fn ticks_estimate_tip(&self, axis: TicksAxis) -> Option<String> {
+    /// Use one grid and throughput sample for the button and its point-count breakdown.
+    pub(super) fn ticks_estimate(&self, axis: TicksAxis, tip: &mut String) -> Option<String> {
         let size = self.ticks_search_size(axis, None)?;
-        let time = self.ticks_search_time(axis, &size, None).map_or_else(
-            || t!("analytics.ticks.est_time_pending").to_string(),
-            duration_text,
-        );
+        let estimate = self.ticks_search_time(axis, &size, None).map(duration_text);
+        let time = estimate
+            .as_deref()
+            .map(std::borrow::Cow::Borrowed)
+            .unwrap_or_else(|| t!("analytics.ticks.est_time_pending"));
         let text = if size.nested() {
             t!(
                 "analytics.ticks.est_nested",
@@ -385,7 +380,8 @@ impl AnalyticsView {
                 time = time
             )
         };
-        Some(format!("{text}\n\n{}", t!("analytics.ticks.est_tip")))
+        tip.push_str(&format!("\n\n{text}\n\n{}", t!("analytics.ticks.est_tip")));
+        estimate
     }
 
     /// Ask before a search estimated past [`LONG_SEARCH`] — or a nested one without a sample —
