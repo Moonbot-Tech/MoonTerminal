@@ -4,7 +4,7 @@
 //! build the request path; errors, retries, and `Debug` never carry the token or a Bot API URL.
 //! There is no webhook path and no async runtime.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -78,12 +78,11 @@ pub struct BotApi {
     flood: FloodWait,
 }
 
-/// Capped exponential retry bookkeeping, overwritten by Telegram `retry_after` when present.
-#[derive(Clone, Copy, Debug)]
+/// Client-local transport failures. Telegram deadlines live in the shared FloodWait.
+#[derive(Default)]
 struct RetryState {
     failures: u32,
-    /// Wait to honor before the next attempt, including the next public method call.
-    pending: Option<Duration>,
+    not_before: Option<Instant>,
 }
 
 /// Classified Bot API failure. Display and debug forms never include a URL or the token.
@@ -91,7 +90,7 @@ struct RetryState {
 pub enum ApiError {
     /// The call exceeded its bounded timeout.
     Timeout,
-    /// TLS, DNS, or connect failed. No host or path is retained.
+    /// Network failure or temporary HTTP refusal without a retry deadline.
     Transport,
     /// Telegram returned `ok=false`, or an HTTP error with a parsed description.
     Telegram {
@@ -316,38 +315,19 @@ fn send_html_request<'a>(chat_id: i64, html: &'a str) -> SendMessageReq<'a> {
 }
 
 impl RetryState {
-    /// Start with no prior failures or deferred retry deadline.
-    fn new() -> Self {
-        Self {
-            failures: 0,
-            pending: None,
-        }
-    }
-
-    /// Clear retry history after a successful API call.
-    fn reset(&mut self) {
-        self.failures = 0;
-        self.pending = None;
-    }
-
-    /// Consume the deferred retry deadline before the next public API call.
-    fn take_pending(&mut self) -> Option<Duration> {
-        self.pending.take()
-    }
-
-    /// Next wait after a retryable failure.
-    ///
-    /// Telegram `retry_after` is used as-is when present. Otherwise the wait doubles from
-    /// [`BACKOFF_INITIAL`] up to [`BACKOFF_CAP`].
-    fn wait_after_failure(&mut self, retry_after_secs: Option<u32>) -> Duration {
-        let exp = BACKOFF_INITIAL
+    fn defer(&mut self, now: Instant) {
+        let wait = BACKOFF_INITIAL
             .saturating_mul(1u32 << self.failures.min(5))
             .min(BACKOFF_CAP);
+        self.not_before = Some(now + wait);
         self.failures = self.failures.saturating_add(1);
-        match retry_after_secs {
-            Some(secs) => Duration::from_secs(u64::from(secs)),
-            None => exp,
-        }
+    }
+
+    fn remaining(&self, now: Instant, flood: &FloodWait) -> Option<Duration> {
+        self.not_before
+            .and_then(|at| at.checked_duration_since(now))
+            .filter(|wait| !wait.is_zero())
+            .max(flood.remaining(now))
     }
 }
 
@@ -373,7 +353,7 @@ impl BotApi {
             request_agent: build_agent(REQUEST_TIMEOUT),
             long_poll_agent: build_agent(LONG_POLL_TIMEOUT),
             offset: 0,
-            retry: RetryState::new(),
+            retry: RetryState::default(),
             flood,
         }
     }
@@ -423,27 +403,12 @@ impl BotApi {
         &mut self,
         commands: &[(String, String)],
     ) -> Result<Option<bool>, ApiError> {
-        if !self.running()
-            || self.retry.pending.is_some()
-            || self.flood.remaining(std::time::Instant::now()).is_some()
-        {
-            return Ok(None);
-        }
-        let commands: Vec<_> = commands
-            .iter()
-            .map(|(command, description)| {
+        self.post_quiet("setMyCommands", || {
+            let commands: Vec<_> = commands.iter().map(|(command, description)| {
                 serde_json::json!({"command": command, "description": description})
-            })
-            .collect();
-        let body = serde_json::json!({"commands": commands});
-        self.post_once("setMyCommands", false, &|request| request.send_json(&body))
-            .map(Some)
-            .map_err(|failure| {
-                if let Some(secs) = retry_after_of(&failure.error) {
-                    self.retry.pending = Some(Duration::from_secs(u64::from(secs)));
-                }
-                failure.error
-            })
+            }).collect();
+            serde_json::json!({"commands": commands})
+        })
     }
 
     /// Replace a private chat's menu using the same redacted, cancellable transport as replies.
@@ -583,20 +548,25 @@ impl BotApi {
     /// Returns:
     ///     `Ok(false)` when skipped; Telegram's answer otherwise.
     pub fn tidy_message(&mut self, chat: i64, message: i64) -> Result<bool, ApiError> {
-        if !self.running()
-            || self.retry.pending.is_some()
-            || self.flood.remaining(std::time::Instant::now()).is_some()
-        {
-            return Ok(false);
+        self.post_quiet(
+            "deleteMessage",
+            || serde_json::json!({"chat_id": chat, "message_id": message}),
+        )
+        .map(Option::unwrap_or_default)
+    }
+
+    /// One optional request. Never sleep or publish a health error on its behalf.
+    fn post_quiet(
+        &self,
+        method: &str,
+        body: impl FnOnce() -> serde_json::Value,
+    ) -> Result<Option<bool>, ApiError> {
+        if !self.running() || self.retry.remaining(Instant::now(), &self.flood).is_some() {
+            return Ok(None);
         }
-        let body = serde_json::json!({"chat_id": chat, "message_id": message});
-        self.post_once("deleteMessage", false, &|request| request.send_json(&body))
-            .map_err(|failure| {
-                if let Some(secs) = retry_after_of(&failure.error) {
-                    self.retry.pending = Some(Duration::from_secs(u64::from(secs)));
-                }
-                failure.error
-            })
+        let body = body();
+        self.post_once(method, false, &|request| request.send_json(&body))
+            .map(Some)
     }
 
     /// Dismiss Telegram's callback spinner before waiting for report computation.
@@ -627,71 +597,46 @@ impl BotApi {
     where
         T: DeserializeOwned,
     {
-        let mut last_error = ApiError::Transport;
-        for attempt in 0..MAX_ATTEMPTS {
-            if !self.running() {
-                return Err(ApiError::Transport);
-            }
-            if let Some(wait) = self.retry.take_pending() {
-                let start = std::time::Instant::now();
-                while start.elapsed() < wait {
-                    if !self.running() {
-                        return Err(ApiError::Transport);
-                    }
-                    std::thread::sleep(
-                        (wait - start.elapsed().min(wait)).min(Duration::from_millis(100)),
-                    );
-                }
-            }
-            while let Some(wait) = self.flood.remaining(std::time::Instant::now()) {
+        let mut attempts = 0;
+        loop {
+            while let Some(wait) = self.retry.remaining(Instant::now(), &self.flood) {
                 if !self.running() {
                     return Err(ApiError::Transport);
                 }
                 std::thread::sleep(wait.min(Duration::from_millis(100)));
             }
-            let result = self.post_once(method, long_poll, send);
-            if let (Err(failure), Some(observer)) = (&result, &self.error_observer) {
-                // A chat out of reach says nothing about the bot's own health.
-                if !is_unchanged_edit(method, &failure.error)
-                    && !is_unavailable_delete(method, &failure.error)
-                    && !is_unreachable_chat(&failure.error)
-                {
-                    observer(&failure.error);
-                }
+            if !self.running() {
+                return Err(ApiError::Transport);
             }
-            match result {
+            attempts += 1;
+            let error = match self.post_once(method, long_poll, send) {
                 Ok(value) => {
-                    self.retry.reset();
+                    self.retry = RetryState::default();
                     return Ok(value);
                 }
-                Err(failure) if is_attempt_retryable(&failure) && attempt + 1 < MAX_ATTEMPTS => {
-                    let wait = self
-                        .retry
-                        .wait_after_failure(retry_after_of(&failure.error));
-                    self.retry.pending = Some(wait);
-                    last_error = failure.error;
-                }
-                Err(failure) => {
-                    if is_attempt_retryable(&failure) {
-                        let wait = self
-                            .retry
-                            .wait_after_failure(retry_after_of(&failure.error));
-                        self.retry.pending = Some(wait);
-                    }
-                    return Err(failure.error);
+                Err(error) => error,
+            };
+            if let Some(observer) = &self.error_observer {
+                if !is_unchanged_edit(method, &error)
+                    && !is_unavailable_delete(method, &error)
+                    && !is_unreachable_chat(&error)
+                {
+                    observer(&error);
                 }
             }
+            if !is_retryable(&error) {
+                return Err(error);
+            }
+            if matches!(error, ApiError::Timeout | ApiError::Transport) {
+                self.retry.defer(Instant::now());
+            }
+            if attempts == MAX_ATTEMPTS {
+                return Err(error);
+            }
         }
-        Err(last_error)
     }
 
-    /// Send one bounded request without sleeping, publishing explicit flood deadlines for peers.
-    fn post_once<T>(
-        &self,
-        method: &str,
-        long_poll: bool,
-        send: SendBody<'_>,
-    ) -> Result<T, AttemptError>
+    fn post_once<T>(&self, method: &str, long_poll: bool, send: SendBody<'_>) -> Result<T, ApiError>
     where
         T: DeserializeOwned,
     {
@@ -705,29 +650,21 @@ impl BotApi {
         } else {
             &self.request_agent
         };
-        let response = match send(agent.post(&url)) {
-            Ok(response) => response,
-            Err(err) => {
-                drop(url);
-                return Err(AttemptError {
-                    error: classify_ureq(&err),
-                    http_retry: false,
-                });
-            }
-        };
+        let response = send(agent.post(&url)).map_err(|err| classify_ureq(&err))?;
         drop(url);
         let status = response.status().as_u16();
-        let http_retry = is_http_retryable_status(status);
+        let malformed = if is_http_retryable_status(status) {
+            ApiError::Transport
+        } else {
+            ApiError::Protocol
+        };
         let envelope: Result<Envelope<T>, _> = response
             .into_body()
             .with_config()
             .limit(MAX_BODY_BYTES)
             .read_json();
         match envelope {
-            Ok(envelope) if envelope.ok => envelope.result.ok_or(AttemptError {
-                error: ApiError::Protocol,
-                http_retry,
-            }),
+            Ok(envelope) if envelope.ok => envelope.result.ok_or(malformed),
             Ok(envelope) => {
                 let description = redact_secret(
                     envelope.description.as_deref().unwrap_or("ok=false"),
@@ -735,27 +672,12 @@ impl BotApi {
                 );
                 let retry_after_secs = envelope.parameters.and_then(|p| p.retry_after);
                 let error = refusal(status, description, retry_after_secs);
-                self.flood.observe(&error, std::time::Instant::now());
-                Err(AttemptError { error, http_retry })
+                self.flood.observe(&error, Instant::now());
+                Err(error)
             }
-            Err(_) if http_retry => Err(AttemptError {
-                error: ApiError::Transport,
-                http_retry: true,
-            }),
-            Err(_) => Err(AttemptError {
-                error: ApiError::Protocol,
-                http_retry: false,
-            }),
+            Err(_) => Err(malformed),
         }
     }
-}
-
-/// Classified HTTP attempt. `http_retry` is true for 429 and 5xx even when the body decoded
-/// as a typed Telegram envelope, so those statuses back off without collapsing other API
-/// errors into transport failures.
-struct AttemptError {
-    error: ApiError,
-    http_retry: bool,
 }
 
 /// Empty JSON request body for Bot API methods with no parameters.
@@ -809,10 +731,14 @@ const CONFLICT_STATUS: u16 = 409;
 ///     retry_after_secs: `parameters.retry_after`, when present.
 ///
 /// Returns:
-///     [`ApiError::Conflict`] for 409, otherwise [`ApiError::Telegram`].
+///     A conflict, temporary transport failure, or the typed Telegram refusal.
 fn refusal(status: u16, description: String, retry_after_secs: Option<u32>) -> ApiError {
     if status == CONFLICT_STATUS {
         return ApiError::Conflict;
+    }
+    // A temporary HTTP error without an explicit delay is not a refusal of this chat.
+    if is_http_retryable_status(status) && retry_after_secs.is_none() {
+        return ApiError::Transport;
     }
     ApiError::Telegram {
         description,
@@ -825,7 +751,7 @@ fn is_http_retryable_status(status: u16) -> bool {
     status == 429 || (500..600).contains(&status)
 }
 
-/// Return whether an error class can be retried without an HTTP status override.
+/// Whether to retry this refusal before returning it to the caller.
 fn is_retryable(err: &ApiError) -> bool {
     match err {
         ApiError::Timeout | ApiError::Transport => true,
@@ -833,21 +759,6 @@ fn is_retryable(err: &ApiError) -> bool {
             retry_after_secs, ..
         } => retry_after_secs.is_some(),
         ApiError::Protocol | ApiError::Conflict => false,
-    }
-}
-
-/// Retry on transport/timeout/`retry_after`, and on HTTP 429/5xx typed envelopes.
-fn is_attempt_retryable(attempt: &AttemptError) -> bool {
-    attempt.http_retry || is_retryable(&attempt.error)
-}
-
-/// Extract Telegram's requested retry delay when the failure includes one.
-fn retry_after_of(err: &ApiError) -> Option<u32> {
-    match err {
-        ApiError::Telegram {
-            retry_after_secs, ..
-        } => *retry_after_secs,
-        _ => None,
     }
 }
 

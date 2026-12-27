@@ -197,7 +197,7 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
         text: false,
         entry: quantile_field.into_iter().collect(),
     };
-    let (loaded, ()) = trade::load(scope, &args.filter, &want, |_| Ok(()))?;
+    let (loaded, ()) = trade::load(scope, &args.filter, &want, |_, _| Ok(()))?;
     let bounds = quantile_field.map(|_| {
         quantile_bounds(
             &loaded.trades,

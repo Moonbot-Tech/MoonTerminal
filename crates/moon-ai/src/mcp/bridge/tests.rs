@@ -216,7 +216,7 @@ fn a_batch_reports_its_worst_outcome_and_names_every_strategy() {
         (1, json!({"status":"confirmed"})),
         (
             2,
-            json!({"status":"adjusted","kept_by_core":[{"field":"OrderSize"}]}),
+            json!({"status":"adjusted","kept_by_core":[{"field":"OrderSize"}],"kept_by_core_count":19}),
         ),
     ]);
     let result = strategy_result(&[sent(1), sent(2), sent(3)], &outcomes, Some("timeout"));
@@ -226,6 +226,7 @@ fn a_batch_reports_its_worst_outcome_and_names_every_strategy() {
     assert_eq!(result["strategies"]["adjusted"], json!(["2"]));
     assert_eq!(result["strategies"]["unknown"], json!(["3"]));
     assert_eq!(result["adjusted"][0]["id"], "2");
+    assert_eq!(result["adjusted"][0]["kept_by_core_count"], 19);
     assert_eq!(result["reason"], "timeout");
     let absent = BTreeMap::from([(
         1,
@@ -279,6 +280,15 @@ fn a_space_separated_list_is_compared_coin_by_coin() {
     assert_eq!(list["2:7"]["items"], 41);
     assert_eq!(list["2:7"]["missing_from_first"], json!(["GALA"]));
     assert_eq!(list["2:7"]["not_in_first"], json!([]));
+    let mut different = found.clone();
+    different[1].1 = strategy(rest.replace('C', "D"));
+    let answer = compare("Night", &different, false);
+    let diff = &answer["differing_fields"]["CoinsBlackList"]["2:7"];
+    assert_eq!(diff["not_in_first_count"], 40);
+    assert_eq!(diff["missing_from_first_count"], 42);
+    for key in ["not_in_first", "missing_from_first"] {
+        assert_eq!(diff[key].as_array().unwrap().len(), 20);
+    }
 }
 
 /// A long free-text field is not a coin list: two comments of words without commas compare as one
@@ -860,18 +870,19 @@ fn operation_event_pages_observe_scope_and_current_incarnation() {
     let (main, scoped) = owner.read_events(0, &mine, |core| core == 79, &store);
     assert_eq!(scoped, vec![79]);
     assert_eq!(main["events"].as_array().unwrap().len(), 100);
-    assert_eq!(main["next_cursor"], 100);
+    let cursor = main["events"][99]["cursor"].as_u64().unwrap();
+    assert_eq!(main["next_cursor"], cursor);
     assert_eq!(main["gap"], false);
-    let second = |store: &CoreStore| owner.read_events(100, &mine, |core| core == 79, store).0;
+    let second = |store: &CoreStore| owner.read_events(cursor, &mine, |core| core == 79, store).0;
     let read = second(&store);
     assert_eq!(read["events"].as_array().unwrap().len(), 1);
-    assert_eq!(read["next_cursor"], 102);
+    assert_eq!(read["next_cursor"], cursor + 2);
     let live = &read["events"][0]["event"];
     assert_eq!(live["operation_id"], "operation");
     assert_eq!(live["same_core_incarnation"], true);
     assert_eq!(live["result"]["runtime_read"]["tool"], "strategy_list");
     assert!(
-        owner.read_events(100, &mine, |_| false, &store).0["events"]
+        owner.read_events(cursor, &mine, |_| false, &store).0["events"]
             .as_array()
             .unwrap()
             .is_empty()
@@ -896,6 +907,30 @@ fn operation_event_pages_observe_scope_and_current_incarnation() {
     store.ensure(79);
     assert_ne!(store.core(79).unwrap().operation_incarnation(), initial);
     historical(&store);
+}
+
+#[test]
+fn stale_event_cursors_restart_from_the_first_visible_row() {
+    let store = CoreStore::default();
+    let actor = ActionIdentity::Mcp("test".into());
+    let mut owner = Owner::default();
+    let read = |owner: &Owner, after| owner.read_events(after, &actor, |id| id == 1, &store).0;
+    let empty = read(&owner, 300);
+    assert_eq!(empty["gap"], true);
+    assert_eq!(empty["next_cursor"], 0);
+    for i in 0..400 {
+        owner.event(1, None, None, json!({"row":i}));
+    }
+    for stale in [300, owner.sequence + 1] {
+        let page = read(&owner, stale);
+        assert_eq!(page["gap"], true);
+        assert_eq!(page["events"][0]["event"]["row"], 0);
+        let cursor = page["next_cursor"].as_u64().unwrap();
+        assert!(cursor < 1 << 53);
+        let next = read(&owner, cursor);
+        assert_eq!(next["gap"], false);
+        assert_eq!(next["events"][0]["event"]["row"], 100);
+    }
 }
 
 #[test]

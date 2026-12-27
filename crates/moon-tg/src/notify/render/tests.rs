@@ -208,7 +208,7 @@ fn cards_and_outages_share_coin_and_core_hashtags() {
     assert!(
         down_line(&row.core_name, 0, &TimeZone::UTC).starts_with("\u{1f534} #Desk_F_2_v1_test ")
     );
-    assert!(back_line(&row.core_name, 60).starts_with("\u{1f7e2} #Desk_F_2_v1_test "));
+    assert!(back_line(&row.core_name, Some(60)).starts_with("\u{1f7e2} #Desk_F_2_v1_test "));
     assert_only_allowed_tags(&card);
 
     row.coin = "12345".into();
@@ -216,7 +216,7 @@ fn cards_and_outages_share_coin_and_core_hashtags() {
     let fallback = trade_card(&row, false, &CardLayout::default());
     assert!(fallback.starts_with("\u{1f7e2} <b>12345</b> "));
     assert_eq!(fallback.lines().nth(1), Some("&lt;&amp;&gt;&quot;"));
-    assert!(back_line(&row.core_name, 60).starts_with("\u{1f7e2} &lt;&amp;&gt;&quot; "));
+    assert!(back_line(&row.core_name, Some(60)).starts_with("\u{1f7e2} &lt;&amp;&gt;&quot; "));
     assert_only_allowed_tags(&fallback);
 }
 
@@ -336,11 +336,15 @@ fn duration_and_sign_follow_the_rounded_figure() {
     assert!(line_ends_with_duration(&row, "45s"));
     assert!(!trade_card(&row, false, &CardLayout::default()).contains("Duration"));
     assert_eq!(
-        back_line("alpha", 3 * 86_400 + 4 * 3_600),
+        back_line("alpha", Some(3 * 86_400 + 4 * 3_600)),
         "\u{1f7e2} #alpha \u{2014} connection restored (3d)"
     );
     assert_eq!(
-        back_line("alpha", -5),
+        back_line("alpha", None),
+        "\u{1f7e2} #alpha \u{2014} connection restored"
+    );
+    assert_eq!(
+        back_line("alpha", Some(-5)),
         "\u{1f7e2} #alpha \u{2014} connection restored (0s)"
     );
 }
@@ -374,7 +378,7 @@ fn hold_duration_shows_one_largest_unit() {
     row.close_utc = 42;
     assert!(line_ends_with_duration(&row, "42s"));
     assert_eq!(
-        back_line("alpha", 135),
+        back_line("alpha", Some(135)),
         "\u{1f7e2} #alpha \u{2014} connection restored (2m)"
     );
 }

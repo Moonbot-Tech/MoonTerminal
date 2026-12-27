@@ -4,7 +4,7 @@
 //! real replica only half the losing coin+strategy pairs of three weeks lost again afterwards, so a
 //! figure fitted on the whole window alone would read as more certain than it is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, ensure};
 use serde::Deserialize;
@@ -84,7 +84,7 @@ pub fn whatif(scope: &Scope, args: WhatIfArgs) -> Result<Value> {
         text: false,
         entry: entry.clone(),
     };
-    let (loaded, ()) = trade::load(scope, &args.filter, &want, |_| Ok(()))?;
+    let (loaded, ()) = trade::load(scope, &args.filter, &want, |_, _| Ok(()))?;
     // The variant is matched on the same trades; its entry values sit at the front of each
     // trade's list, in the order requested above.
     let removed = super::filter::residual(&args.variant, &entry)?;
@@ -171,16 +171,13 @@ pub fn blacklist(scope: &Scope, args: BlacklistArgs) -> Result<Value> {
     ensure!(args.holdout_pct <= 90, "holdout_pct must be 0..90");
     ensure!(args.min_trades >= 1, "min_trades must be at least 1");
     let want = Want::default();
-    let (loaded, lists) = trade::load(scope, &args.filter, &want, |conn| {
-        Ok(conn_lists(conn, scope))
-    })?;
-    let lists = lists?;
+    let (loaded, lists) = trade::load(scope, &args.filter, &want, conn_lists)?;
     let mut keyed = Vec::new();
     let mut unvalued = 0;
     let mut funding = 0;
     // The loaded rows are already ordered by close across all cores. Equal-time tie order
     // inside the tuner cannot affect the reported boundary time.
-    let mut closes: HashMap<(u64, u64), Vec<i64>> = HashMap::new();
+    let mut groups = HashMap::new();
     for t in &loaded.trades {
         if t.reason == super::filter::Reason::Funding {
             funding += 1;
@@ -190,9 +187,12 @@ pub fn blacklist(scope: &Scope, args: BlacklistArgs) -> Result<Value> {
             unvalued += 1;
             continue;
         };
-        closes.entry((t.core, t.sid)).or_default().push(t.close_ms);
+        let key = key(t.core, t.sid);
+        let (latest, times) = groups.entry(key.clone()).or_insert((t, Vec::new()));
+        *latest = t;
+        times.push(t.close_ms);
         keyed.push(crate::db::tuner::coin_pick::KeyedTrade {
-            key: key(t.core, t.sid),
+            key,
             trade: crate::db::tuner::coin_pick::CoinTrade {
                 token: t.coin.to_string(),
                 close: t.close_ms,
@@ -200,11 +200,6 @@ pub fn blacklist(scope: &Scope, args: BlacklistArgs) -> Result<Value> {
             },
         });
     }
-    let names: HashMap<String, (u64, u64, String)> = loaded
-        .trades
-        .iter()
-        .map(|t| (key(t.core, t.sid), (t.core, t.sid, t.name.to_string())))
-        .collect();
     let settings = crate::db::tuner::coin_pick::PickSettings {
         min_trades: args.min_trades,
         holdout_pct: args.holdout_pct,
@@ -218,12 +213,11 @@ pub fn blacklist(scope: &Scope, args: BlacklistArgs) -> Result<Value> {
     let mut out: Vec<(bool, Value)> = picks
         .into_iter()
         .map(|(k, pick)| {
-            let (core, sid, name) = names.get(&k).cloned().unwrap_or_default();
-            let times = &closes[&(core, sid)];
+            let (strategy, times) = &groups[&k];
             let useful = matches!(pick.verdict, crate::db::tuner::coin_pick::PickVerdict::Useful);
             let tally = |t: &crate::db::metrics::Tally| json!({"trades":t.n,"profit_usdt":stats::round(t.profit,2),"winrate_pct":stats::round(t.winrate(),2)});
             (useful, json!({
-                "core": core.to_string(), "strategy_id": sid.to_string(), "strategy_name": name,
+                "core": strategy.core.to_string(), "strategy_id": strategy.sid.to_string(), "strategy_name": strategy.name.as_ref(),
                 "verdict": format!("{:?}", pick.verdict),
                 "candidates": pick.black.iter().map(|c| json!({"coin":c.token,"trades":c.n,"profit_usdt":stats::round(c.profit,2)})).collect::<Vec<_>>(),
                 "last_train_close_ms": pick.train_n.checked_sub(1).and_then(|i| times.get(i)),
@@ -254,16 +248,17 @@ fn key(core: u64, sid: u64) -> String {
     format!("{sid}@{core}")
 }
 
-/// Saved blacklists of every strategy on the scope's cores, from the archive in the read snapshot.
+/// Read just the strategies in this report, within its original snapshot.
 fn conn_lists(
     conn: &rusqlite::Connection,
-    scope: &Scope,
+    trades: &[Trade],
 ) -> Result<HashMap<String, crate::db::tuner::coin_pick::ManualLists>> {
-    let names = crate::db::archive_strategy_names(conn).map_err(super::read_error)?;
-    let pairs: HashMap<String, (i64, i64)> = names
-        .keys()
-        .filter(|(core, _)| scope.cores.contains(core))
-        .map(|(core, sid)| (key(*core, *sid as u64), (*core as i64, *sid)))
+    let pairs = trades
+        .iter()
+        .map(|t| (t.sid, t.core))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .map(|(sid, core)| (key(core, sid), (sid as i64, core as i64)))
         .collect();
     crate::db::tuner::coin_pick::saved_lists_for(conn, &pairs).map_err(super::read_error)
 }
@@ -324,7 +319,7 @@ pub fn effect(scope: &Scope, args: EffectArgs) -> Result<Value> {
         source: vec!["emulator"],
         ..Want::default()
     };
-    let (loaded, ()) = trade::load(scope, &filter, &want, |_| Ok(()))?;
+    let (loaded, ()) = trade::load(scope, &filter, &want, |_, _| Ok(()))?;
     Ok(effect_windows(&loaded, args))
 }
 

@@ -1741,3 +1741,29 @@ fn stop_wakes_the_waiter_at_once() {
     assert!(started.elapsed() < std::time::Duration::from_millis(500));
     join.join().unwrap();
 }
+
+#[test]
+fn an_outage_does_not_turn_into_a_ten_minute_chat_delay() {
+    use super::{ApiError, CHAT_BACKOFF_START, failure_delay};
+    let mut delays = std::collections::HashMap::new();
+    for _ in 0..40 {
+        for error in [ApiError::Transport, ApiError::Timeout, ApiError::Protocol] {
+            assert_eq!(failure_delay(&mut delays, 1, &error), CHAT_BACKOFF_START);
+        }
+    }
+    let flood = ApiError::Telegram {
+        description: "Slow down".into(),
+        retry_after_secs: Some(20),
+    };
+    assert!(failure_delay(&mut delays, 1, &flood).is_zero());
+    let refused = ApiError::Telegram {
+        description: "Rejected".into(),
+        retry_after_secs: None,
+    };
+    assert_eq!(failure_delay(&mut delays, 1, &refused), CHAT_BACKOFF_START);
+    assert_eq!(
+        failure_delay(&mut delays, 1, &refused),
+        CHAT_BACKOFF_START * 2
+    );
+    assert_eq!(failure_delay(&mut delays, 2, &refused), CHAT_BACKOFF_START);
+}

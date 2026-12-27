@@ -294,31 +294,27 @@ impl TelegramService {
     /// Issue a ten-minute code without waiting on network operations.
     pub fn pairing_code(&self) -> Option<String> {
         self.authorization
-            .try_lock()
+            .lock()
             .ok()?
             .issue_pairing_code(Instant::now())
             .ok()
     }
     /// Publish persisted authorization and Mini App intent independently of bot reply delivery.
-    pub fn configure(&self, config: &TelegramConfig) -> bool {
-        let Ok(mut saved) = self.mini_config.try_lock() else {
-            return false;
-        };
-        let Ok(mut ledger) = self.authorization.try_lock() else {
-            return false;
-        };
-        ledger.sync_persisted_chats(&config.authorized_chat_ids);
-        *saved = config.clone();
-        true
+    pub fn configure(&self, config: &TelegramConfig) {
+        // These locks cover snapshots only. Release one before publishing the next.
+        if let Ok(mut ledger) = self.authorization.lock() {
+            ledger.sync_persisted_chats(&config.authorized_chat_ids);
+        }
+        if let Ok(mut saved) = self.mini_config.lock() {
+            *saved = config.clone();
+        }
     }
 
     /// Publish a locale change without restarting bot polling.
-    pub fn set_labels(&self, labels: std::collections::BTreeMap<String, String>) -> bool {
-        let Ok(mut current) = self.labels.try_lock() else {
-            return false;
-        };
-        *current = labels;
-        true
+    pub fn set_labels(&self, labels: std::collections::BTreeMap<String, String>) {
+        if let Ok(mut current) = self.labels.lock() {
+            *current = labels;
+        }
     }
     /// Revoke liveness, join every transport, and checkpoint receipts before owners disappear.
     pub fn stop(&mut self) {

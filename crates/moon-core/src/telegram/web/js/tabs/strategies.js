@@ -12,7 +12,7 @@
 import { clear, el } from "../core/dom.js";
 import { hapticSelection } from "../core/haptics.js";
 import { pluralForm, tr, trf } from "../core/i18n.js";
-import { prefJson, prefRead, prefWrite } from "../core/storage.js";
+import { storedSet } from "../core/storage.js";
 import { payloads } from "../core/store.js";
 import { button } from "../ui/button.js";
 import { showCmdLine } from "../ui/cmd-line.js";
@@ -123,20 +123,12 @@ function strategiesOf(core) {
     return out;
 }
 
-function strategyCoreProblem(core) {
-    var list = strategiesOf(core);
-    var i;
-    for (i = 0; i < list.length; i++) {
-        if (list[i].pending === "timed_out") return true;
-    }
-    return false;
-}
-
 /** Show checked and running counts together. Older stations omit the running state. */
 function strategyGroupSummary(items) {
     var on = 0;
     var total = 0;
     var running = 0;
+    var timedOut = 0;
     var reported = false;
     var i;
     var j;
@@ -145,6 +137,7 @@ function strategyGroupSummary(items) {
         for (j = 0; j < list.length; j++) {
             total += 1;
             if (list[j].checked) on += 1;
+            if (list[j].pending === "timed_out") timedOut += 1;
             if (list[j].active === true || list[j].active === false) reported = true;
             if (list[j].active === true) running += 1;
         }
@@ -152,6 +145,7 @@ function strategyGroupSummary(items) {
     var summary = el("span", "strategy-sum num");
     summary.appendChild(el("span", "", trf("mini_on_of", { on, total })));
     if (reported) summary.appendChild(el("span", "", trf("mini_strategies_running", { n: running })));
+    if (timedOut) summary.appendChild(el("span", "neg", trf("mini_strategies_unconfirmed", { n: timedOut }))).title = tr("mini_strategy_timed_out");
     return summary;
 }
 
@@ -357,31 +351,12 @@ function strategyCoreTools(core) {
 
 // Folders the user folded, by core and the folder's encoded path (the host's key), kept for the
 // next open.
-const FOLDED_DIRS_KEY = "mt_strategies_folded_dirs";
-
-let foldedDirs = readFoldedDirs();
-
-function readFoldedDirs() {
-    // Before the key took Telegram's characters it was "mini.strategies.folded_dirs", kept only
-    // locally (the cloud refused the dot).
-    var list = prefJson(prefRead(FOLDED_DIRS_KEY) || prefRead("mini.strategies.folded_dirs"));
-    var out = {};
-    var i;
-    if (Array.isArray(list)) {
-        for (i = 0; i < list.length; i++) if (typeof list[i] === "string") out[list[i]] = true;
-    }
-    return out;
-}
+const foldedDirs = storedSet("mt_strategies_folded_dirs", () => {
+    if (listBox?.isConnected && payloads.strategies) paintStrategies();
+});
 
 function dirKey(core, path) {
     return String(core.core) + "|" + path;
-}
-
-function toggleDir(core, path) {
-    var key = dirKey(core, path);
-    if (foldedDirs[key]) delete foldedDirs[key];
-    else foldedDirs[key] = true;
-    prefWrite(FOLDED_DIRS_KEY, JSON.stringify(Object.keys(foldedDirs)));
 }
 
 // The host decodes every folder path with MoonProto and sends, beside the encoded `path`, the
@@ -408,12 +383,12 @@ function folderStrategies(core, path) {
 // While the core is selecting, a tick at the right selects everything in it.
 function folderRow(core, node, depth, all) {
     var path = node.path;
-    var shut = !!foldedDirs[dirKey(core, path)];
+    var shut = foldedDirs.has(dirKey(core, path));
     var row = el("div", "strategy-folder");
     row.style.setProperty("--depth", String(depth - 1));
     var head = button("strategy-folder-head", "", function () {
         hapticSelection();
-        toggleDir(core, path);
+        foldedDirs.toggle(dirKey(core, path));
         paintStrategies();
     });
     head.setAttribute("aria-expanded", shut ? "false" : "true");
@@ -471,7 +446,7 @@ function appendFolder(box, core, node, depth, canControl, all) {
     for (i = 0; i < node.children.length; i++) {
         var child = node.children[i];
         box.appendChild(folderRow(core, child, depth + 1, all));
-        if (!foldedDirs[dirKey(core, child.path)]) appendFolder(box, core, child, depth + 1, canControl, all);
+        if (!foldedDirs.has(dirKey(core, child.path))) appendFolder(box, core, child, depth + 1, canControl, all);
     }
 }
 
@@ -525,7 +500,6 @@ function paintStrategies() {
             host,
             "strategies",
             sectionsOf[s].items,
-            strategyCoreProblem,
             function (core) { return strategyCoreBody(core, !!data.can_control); },
             paintStrategies,
             strategyCoreKey,

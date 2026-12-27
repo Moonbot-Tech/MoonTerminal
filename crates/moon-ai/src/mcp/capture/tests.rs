@@ -161,6 +161,15 @@ fn shared_capture_windows_keep_owner_scope_and_new_lines() {
     let second = second["capture_id"].as_str().unwrap();
     assert_ne!(first, second);
 
+    // The original request token has gone away. The same grant reads this
+    // capture with a current token, while the old one cannot start new work.
+    let original = &mut captures.captures.get_mut(second).unwrap().who;
+    let Caller::Mcp(principal) = original else {
+        unreachable!()
+    };
+    principal.token_hash.clear();
+    assert!(original.check(&shared, Scope::Read, &[79]).is_err());
+
     for text in ["Needle alpha", "noise", "nEEdle beta"] {
         emit(&mut store, text);
     }

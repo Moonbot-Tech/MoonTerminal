@@ -10,6 +10,7 @@ struct StationHost {
     /// Whether the last status was asked from the Settings section.
     status_from_settings: Option<bool>,
     update_calls: usize,
+    repaints: usize,
 }
 
 impl StationHost {
@@ -28,6 +29,7 @@ impl StationHost {
             status_calls: 0,
             status_from_settings: None,
             update_calls: 0,
+            repaints: 0,
         }
     }
 
@@ -111,8 +113,9 @@ impl crate::TgHost for StationHost {
     fn spawn(&mut self, _: crate::Job) {
         panic!("no background reads")
     }
-    /// No display exists in this fixture.
-    fn repaint(&mut self) {}
+    fn repaint(&mut self) {
+        self.repaints += 1;
+    }
     /// Count a station status call and return a synthetic answer.
     fn station_status(
         &mut self,
@@ -383,7 +386,9 @@ fn pairing_initializes_new_chat_rules_for_both_hosts() {
         drop(guard);
         let rows = crate::notify_rows(&host.state, &host.config.telegram).unwrap();
         assert_eq!(rows[&40].settings, stored.chats[&40].settings);
-        assert_eq!(rows[&20].settings, NotifySettings::new_chat());
+        assert!(!rows[&20].settings.trades.on);
+        assert!(!rows[&20].settings.down.on);
+        assert_eq!(rows[&20].settings.trades.profit_at_least_usd, Some(100.0));
         assert_eq!(rows[&20].revision, 0);
         assert_eq!(
             crate::mini_app::chat_notify(&host, 11),
@@ -391,7 +396,7 @@ fn pairing_initializes_new_chat_rules_for_both_hosts() {
         );
         assert_eq!(
             crate::mini_app::chat_notify(&host, 20),
-            Some(NotifySettings::new_chat())
+            Some(rows[&20].settings.clone())
         );
         let (reply, _) = std::sync::mpsc::sync_channel(1);
         super::pair(&mut host, 40, reply);
@@ -437,10 +442,10 @@ fn first_settings_routes_share_new_rules_for_both_hosts() {
             chat: None,
             query_id: None,
         };
-        for (chat, expected, revision) in [
-            (10, NotifySettings::default(), 4),
-            (20, NotifySettings::new_chat(), 0),
-        ] {
+        let mut suggested = NotifySettings::new_chat();
+        suggested.trades.on = false;
+        suggested.down.on = false;
+        for (chat, expected, revision) in [(10, NotifySettings::default(), 4), (20, suggested, 0)] {
             let (reply, receive) = std::sync::mpsc::sync_channel(1);
             super::mini_request(
                 &mut host,
@@ -451,6 +456,7 @@ fn first_settings_routes_share_new_rules_for_both_hosts() {
                 },
             );
             let draft = receive.try_recv().unwrap().unwrap();
+            assert_eq!(host.repaints, 0);
             assert_eq!(draft.settings, expected);
             assert_eq!(draft.revision, revision);
             assert!(
@@ -471,13 +477,14 @@ fn first_settings_routes_share_new_rules_for_both_hosts() {
         );
         let saved = receive.try_recv().unwrap().unwrap();
         assert!(saved.error.is_none());
+        assert_eq!(host.repaints, 1);
         assert_eq!(saved.settings, NotifySettings::new_chat());
         assert_eq!(saved.revision, 1);
         let bot = crate::mini_app::save_chat_notify(&host, 30, |settings| {
             settings.trades.usd_followup = true
         })
         .unwrap();
-        assert!(bot.trades.on && bot.down.on && bot.trades.usd_followup);
+        assert!(!bot.trades.on && !bot.down.on && bot.trades.usd_followup);
         assert_eq!(bot.trades.profit_at_least_usd, Some(100.0));
         let mut rows = crate::notify_rows(&host.state, &host.config.telegram).unwrap();
         assert_eq!(rows[&10].settings, NotifySettings::default());
@@ -492,9 +499,9 @@ fn first_settings_routes_share_new_rules_for_both_hosts() {
         let guard = store.lock().unwrap();
         assert!(!guard.file.chats[&10].settings.trades.on);
         assert!(!guard.file.chats[&10].settings.down.on);
-        for chat in [20, 30] {
-            assert!(guard.file.chats[&chat].ledger.trades_enabled_utc.is_some());
-            assert!(guard.file.chats[&chat].settings.down.on);
-        }
+        assert!(guard.file.chats[&20].ledger.trades_enabled_utc.is_some());
+        assert!(guard.file.chats[&20].settings.down.on);
+        assert!(guard.file.chats[&30].ledger.trades_enabled_utc.is_none());
+        assert!(!guard.file.chats[&30].settings.down.on);
     }
 }

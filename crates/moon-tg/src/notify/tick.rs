@@ -121,6 +121,7 @@ pub(crate) fn run(host: &mut dyn TgHost, now_utc: i64) {
         // The core events' cursors and what waited for a batch go with the last switch: one
         // turned on later starts at what happens from then on.
         let state = host.state_mut();
+        state.down_trackers.clear();
         state.events_cursor.clear();
         state.events_waiting.clear();
         state.chart_queue.clear();

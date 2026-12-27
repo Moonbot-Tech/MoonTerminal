@@ -9,6 +9,45 @@ use super::*;
 use crate::mcp::ActionIdentity;
 
 /// The validator of one of the tools.
+#[tokio::test]
+async fn cancelling_a_reader_wait_releases_the_calculator() {
+    use crate::mcp::{auth, local_fixture::read_binding};
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    let (shared, _calls) =
+        Shared::channel(String::new(), auth::Auth::inactive(), Default::default());
+    let who = Caller::Local(read_binding(7, 997));
+    let one = shared.report_slots.clone().try_acquire_owned().unwrap();
+    let _other = shared.report_slots.clone().try_acquire_owned().unwrap();
+    let calculator = shared
+        .backtests
+        .calculator
+        .clone()
+        .try_acquire_owned()
+        .unwrap();
+    let OwnerReply::Report(read) = report(&shared, &who, vec![7], move || {
+        drop(calculator);
+        panic!("cancelled plan was started")
+    }) else {
+        unreachable!()
+    };
+    assert!(timeout(Duration::from_millis(5), read).await.is_err());
+    assert_eq!(shared.backtests.calculator.available_permits(), 1);
+
+    let OwnerReply::Report(mut read) = report(&shared, &who, vec![7], || Ok(json!(7))) else {
+        unreachable!()
+    };
+    assert!(timeout(Duration::from_millis(5), &mut read).await.is_err());
+    drop(one);
+    assert_eq!(read.await.unwrap(), 7);
+    let OwnerReply::Report(read) = report(&shared, &who, vec![7, 8], || panic!("outside scope"))
+    else {
+        unreachable!()
+    };
+    assert!(read.await.unwrap_err().is::<auth::Denied>());
+}
+
 fn schema(name: &str) -> jsonschema::Validator {
     let core = json!({"type":"string","pattern":"^[1-9][0-9]{0,19}$"});
     let offset = json!({"type":"integer","minimum":0});

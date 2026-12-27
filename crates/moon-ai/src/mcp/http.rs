@@ -467,6 +467,7 @@ async fn token(
             .get("resource")
             .is_some_and(|r| *r != shared.resource())
     {
+        log::info!("MCP refresh refused: resource mismatch");
         return oauth_error("invalid_target", "resource must equal the station MCP URL");
     }
     let result = (|| -> anyhow::Result<_> {
@@ -494,7 +495,17 @@ async fn token(
     })();
     match result {
         Ok(tokens) => Json(tokens).into_response(),
-        Err(e) => oauth_error("invalid_grant", &e.to_string()),
+        Err(e) => {
+            if refresh {
+                // Only literal reasons. Decoding and storage errors may include private data.
+                let reason = e
+                    .downcast_ref::<&'static str>()
+                    .copied()
+                    .unwrap_or("invalid request or storage failure");
+                log::info!("MCP refresh refused: {reason}");
+            }
+            oauth_error("invalid_grant", &e.to_string())
+        }
     }
 }
 

@@ -3,7 +3,7 @@
 //
 // Owns: the keys the user changed in this popup (prefTouched).
 // Exports: prefRead, prefWrite, prefJson, cloudStorage, deviceStorage, prefWriteDevice,
-//   prefReadDevice, prefTouched (read-only).
+//   prefReadDevice, storedSet, prefTouched (read-only).
 // Must not: know what a preference means: its owner parses it.
 
 import { webapp } from "./telegram.js";
@@ -108,4 +108,26 @@ export function prefJson(text) {
     } catch (err) {
         return null;
     }
+}
+
+/** A device-local set. Restore the whole saved selection unless the user changed it first. */
+export function storedSet(key, restored) {
+    let items = new Set();
+    function read(text) {
+        const list = prefJson(text);
+        if (!Array.isArray(list)) return;
+        items = new Set(list.filter(value => typeof value === "string"));
+    }
+    read(prefRead(key));
+    prefReadDevice(key, text => {
+        read(text);
+        restored();
+    });
+    return {
+        has: value => items.has(value),
+        toggle(value) {
+            if (!items.delete(value)) items.add(value);
+            prefWriteDevice(key, JSON.stringify([...items]));
+        },
+    };
 }

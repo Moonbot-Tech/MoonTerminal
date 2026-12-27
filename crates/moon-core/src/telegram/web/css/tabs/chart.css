@@ -214,7 +214,7 @@ section.chart-screen:not([hidden]) {
     overflow-y: auto;
 }
 
-.chart-close, .chart-screen :is(.market-pick, .empty .retry, .market-tab-close, .mode-chip) {
+.chart-close, .chart-screen .empty .retry, .chart-screen :is(.market-pick, .market-tab-close, .mode-chip) {
     display: flex;
     align-items: center;
     justify-content: center;

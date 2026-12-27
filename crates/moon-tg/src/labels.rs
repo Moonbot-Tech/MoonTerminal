@@ -570,6 +570,7 @@ const MINI_LABEL_KEYS: &[&str] = &[
     "mini_stop_all",
     "mini_on_of",
     "mini_strategies_running",
+    "mini_strategies_unconfirmed",
     "mini_strategies_start_confirm",
     "mini_strategies_stop_confirm",
     "mini_select",

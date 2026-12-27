@@ -350,7 +350,7 @@ function paintCores() {
     if (data.can_control) list.appendChild(massActions(cores));
     list.appendChild(el("h2", "section-label", tr("mini_picker_exchange")));
     ensureCollapse("cores", cores, null);
-    appendGroups(list, "cores", cores, coreProblem, coreBlock, paintCores, null, null, null, coreGroupSummary);
+    appendGroups(list, "cores", cores, coreBlock, paintCores, null, null, null, coreGroupSummary);
     if (shown) paintCoreDetail(detail, shown, data);
     else if (split) {
         detail.appendChild(el("p", "choose-item", tr(missingCore ? "mini_core_removed" : "mini_choose_core")));

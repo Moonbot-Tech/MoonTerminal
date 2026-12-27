@@ -369,7 +369,7 @@ section[data-tab="trades"] .list-caption {
 .tape-plot .chart-state { overflow-y: auto; justify-content: safe center; }
 .trade-detail .sheet-result { padding: var(--sp-1) var(--sp-3); border-top: 1px solid var(--shell-line); }
 .trade-detail .sheet-result .hero-value { font-size: calc(18 * var(--px)); }
-.trade-detail .trade-meta { padding: 0 var(--sp-3) var(--sp-2); }
+.side-nav .trade-detail .sheet-scroll > .trade-meta { padding: 0 var(--sp-3) var(--sp-2); }
 
 /* The sheet and the list show the core name in full. */
 .trade-meta {

@@ -529,6 +529,10 @@ fn down_after_the_delay_is_enqueued_once() {
     host.state.injected_reads = Some(empty_reads());
     host.state.down_links_override = Some(vec![(1, "AlphaCore".to_string(), Link::Lost)]);
 
+    host.tick(-90);
+    host.edit(|file| file.chats.get_mut(&CHAT).unwrap().settings.down.on = false);
+    host.tick(-30);
+    host.edit(|file| file.chats.get_mut(&CHAT).unwrap().settings.down.on = true);
     host.tick(0);
     assert!(
         host.outbox().is_empty(),

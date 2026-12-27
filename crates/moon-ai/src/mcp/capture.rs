@@ -152,7 +152,7 @@ impl Captures {
         for capture in self.captures.values_mut().filter(|c| c.ended.is_none()) {
             if capture
                 .who
-                .check(shared, Scope::Read, &capture.cores)
+                .still(shared, Scope::Read, &capture.cores)
                 .is_err()
             {
                 capture.ended = Some("authorization_expired_or_revoked".into());

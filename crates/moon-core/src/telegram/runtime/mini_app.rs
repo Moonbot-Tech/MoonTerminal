@@ -21,6 +21,8 @@ mod poll;
 const MINI_APP_RETRY_INITIAL: Duration = Duration::from_secs(1);
 /// Cap for Mini App restart backoff on unchanged desired configuration.
 const MINI_APP_RETRY_CAP: Duration = Duration::from_secs(32);
+/// Release discovery shares the public GitHub request budget with updates.
+const DOWNLOAD_RETRY_CAP: Duration = Duration::from_secs(600);
 
 /// Typed Mini App runtime status for Settings, the UI adapter and the station's control API.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -74,6 +76,7 @@ pub struct MiniAppOwner {
     events_rx: Receiver<MiniAppEvent>,
     api_rx: Option<Receiver<MiniAppApiRequest>>,
     status: MiniAppStatus,
+    last_failure: Option<String>,
 }
 
 impl MiniAppOwner {
@@ -87,6 +90,7 @@ impl MiniAppOwner {
             events_rx,
             api_rx: None,
             status: MiniAppStatus::Stopped,
+            last_failure: None,
         }
     }
 
@@ -143,26 +147,16 @@ impl MiniAppOwner {
             },
             labels,
         )
-        .map_err(|_| {
-            self.set_status(MiniAppStatus::Failed {
-                reason: MiniAppFailReason::Server,
-            });
-            MiniAppFailReason::Server
-        })?;
+        .map_err(|error| self.failed(MiniAppFailReason::Server, error.kind()))?;
         let port = server.port();
         let Some(api_rx) = server.take_events() else {
             server.stop();
-            self.set_status(MiniAppStatus::Failed {
-                reason: MiniAppFailReason::Server,
-            });
-            return Err(MiniAppFailReason::Server);
+            return Err(self.failed(MiniAppFailReason::Server, "missing receiver"));
         };
         let tunnel = match TunnelProcess::spawn_quick_tunnel(cloudflared_bin, port) {
             Ok(tunnel) => tunnel,
-            Err(_) => {
-                self.set_status(MiniAppStatus::Failed {
-                    reason: MiniAppFailReason::Tunnel,
-                });
+            Err(error) => {
+                self.failed(MiniAppFailReason::Tunnel, error.kind());
                 self.server = Some(server);
                 self.api_rx = Some(api_rx);
                 self.stop();
@@ -183,9 +177,7 @@ impl MiniAppOwner {
             .as_mut()
             .is_some_and(|tunnel| !tunnel.is_running())
         {
-            self.set_status(MiniAppStatus::Failed {
-                reason: MiniAppFailReason::Tunnel,
-            });
+            self.failed(MiniAppFailReason::Tunnel, "tunnel exited");
             self.stop();
             return;
         }
@@ -195,6 +187,7 @@ impl MiniAppOwner {
         let Some(url) = self.tunnel.as_ref().and_then(TunnelProcess::public_url) else {
             return;
         };
+        self.last_failure = None;
         self.set_status(MiniAppStatus::Tunneling {
             port,
             url: url.clone(),
@@ -252,6 +245,21 @@ impl Drop for MiniAppOwner {
 }
 
 impl MiniAppOwner {
+    /// Keep retry logs useful without including any launch credentials or tunnel URL.
+    fn failed(
+        &mut self,
+        reason: MiniAppFailReason,
+        cause: impl std::fmt::Debug,
+    ) -> MiniAppFailReason {
+        let detail = format!("{reason:?}: {cause:?}");
+        if self.last_failure.as_ref() != Some(&detail) {
+            log::warn!("Mini App unavailable: {detail}");
+            self.last_failure = Some(detail);
+        }
+        self.set_status(MiniAppStatus::Failed { reason });
+        reason
+    }
+
     /// Publish the latest non-secret Mini App lifecycle state.
     fn set_status(&mut self, status: MiniAppStatus) {
         self.status = status.clone();
@@ -317,31 +325,36 @@ pub(super) fn run_service(
                 &current_labels,
             );
             owner.stop();
-            retry_at = None;
+            retry_at = (desired.0 && has_token).then(Instant::now);
             retry_failures = 0;
-            if desired.0 && has_token {
-                let Ok(saved) = config.lock().map(|cfg| cfg.clone()) else {
-                    break;
-                };
-                match start_desired(
-                    &mut owner,
-                    &saved,
-                    &desired.1,
-                    &current_labels,
-                    &config,
-                    &alive,
-                    &tx,
-                ) {
-                    StartOutcome::Shutdown => break,
-                    StartOutcome::ConfigChanged => continue,
-                    StartOutcome::Started => {}
-                    StartOutcome::Failed => {
-                        schedule_mini_app_retry(&mut retry_at, &mut retry_failures);
-                    }
-                }
-            }
             previous = Some(desired.clone());
             previous_labels = current_labels;
+        }
+        if retry_at.is_some_and(|at| Instant::now() >= at) {
+            retry_at = None;
+            let Ok(saved) = config.lock().map(|cfg| cfg.clone()) else {
+                break;
+            };
+            publish_status(&tx, &mut last_status, &MiniAppStatus::Starting);
+            match start_desired(
+                &mut owner,
+                &saved,
+                &desired.1,
+                &previous_labels,
+                &config,
+                &alive,
+            ) {
+                StartOutcome::Shutdown => break,
+                StartOutcome::ConfigChanged => {
+                    previous = None;
+                    continue;
+                }
+                StartOutcome::Started => retry_failures = 0,
+                StartOutcome::Failed => {}
+                StartOutcome::DownloadFailed => {
+                    schedule_mini_app_retry(&mut retry_at, &mut retry_failures, DOWNLOAD_RETRY_CAP)
+                }
+            }
         }
         owner.poll_url();
         super::menu::MenuIntent::publish(
@@ -351,47 +364,14 @@ pub(super) fn run_service(
             &owner.status(),
             &previous_labels,
         );
-        if desired.0 && has_token && matches!(owner.status(), MiniAppStatus::Failed { .. }) {
-            if retry_at.is_none() {
-                schedule_mini_app_retry(&mut retry_at, &mut retry_failures);
-            } else if retry_at.is_some_and(|at| Instant::now() >= at) {
-                let Ok(saved) = config.lock().map(|cfg| cfg.clone()) else {
-                    break;
-                };
-                match start_desired(
-                    &mut owner,
-                    &saved,
-                    &desired.1,
-                    &previous_labels,
-                    &config,
-                    &alive,
-                    &tx,
-                ) {
-                    StartOutcome::Shutdown => break,
-                    StartOutcome::ConfigChanged => {
-                        retry_at = None;
-                        retry_failures = 0;
-                        continue;
-                    }
-                    StartOutcome::Started => {
-                        retry_at = None;
-                        retry_failures = 0;
-                    }
-                    StartOutcome::Failed => {
-                        // Force the later status publish: last_status may already be Failed
-                        // from the previous attempt, and Starting was just pushed.
-                        last_status = MiniAppStatus::Starting;
-                        schedule_mini_app_retry(&mut retry_at, &mut retry_failures);
-                    }
-                }
-            }
+        if desired.0
+            && has_token
+            && retry_at.is_none()
+            && matches!(owner.status(), MiniAppStatus::Failed { .. })
+        {
+            schedule_mini_app_retry(&mut retry_at, &mut retry_failures, MINI_APP_RETRY_CAP);
         }
-        if owner.status() != last_status {
-            let status = owner.status();
-            if tx.try_send(super::Work::MiniStatus(status.clone())) {
-                last_status = status;
-            }
-        }
+        publish_status(&tx, &mut last_status, &owner.status);
         let idle = polls.idle_interval(idle_interval(
             desired.0,
             owner.api_rx.is_some(),
@@ -460,6 +440,7 @@ fn change_of(
 enum StartOutcome {
     Started,
     Failed,
+    DownloadFailed,
     ConfigChanged,
     Shutdown,
 }
@@ -472,9 +453,7 @@ fn start_desired(
     current_labels: &std::collections::BTreeMap<String, String>,
     config: &Arc<Mutex<crate::config::TelegramConfig>>,
     alive: &Weak<()>,
-    tx: &super::WorkSender,
 ) -> StartOutcome {
-    let _ = tx.try_send(super::Work::MiniStatus(MiniAppStatus::Starting));
     match crate::telegram::cloudflared::ensure_verified_cloudflared() {
         Ok(binary) if alive.upgrade().is_some() => {
             let still_wanted = config.lock().is_ok_and(|current| {
@@ -494,25 +473,34 @@ fn start_desired(
             }
         }
         Ok(_) => StartOutcome::Shutdown,
-        Err(_) => {
-            owner.set_status(MiniAppStatus::Failed {
-                reason: MiniAppFailReason::Tunnel,
-            });
-            StartOutcome::Failed
+        Err(error) => {
+            owner.failed(MiniAppFailReason::Tunnel, error);
+            StartOutcome::DownloadFailed
         }
     }
 }
 
+/// Remember exactly the status the owner could see, including a repeated startup.
+fn publish_status(tx: &super::WorkSender, last: &mut MiniAppStatus, status: &MiniAppStatus) {
+    if last != status && tx.try_send(super::Work::MiniStatus(status.clone())) {
+        *last = status.clone();
+    }
+}
+
 /// Exponential wait for the next Mini App restart of unchanged desired configuration.
-fn mini_app_retry_wait(failures: u32) -> Duration {
+fn mini_app_retry_wait(failures: u32, cap: Duration) -> Duration {
     MINI_APP_RETRY_INITIAL
-        .saturating_mul(1u32 << failures.min(5))
-        .min(MINI_APP_RETRY_CAP)
+        .saturating_mul(1u32 << failures.min(10))
+        .min(cap)
 }
 
 /// Arm the next bounded retry without blocking the owner loop.
-fn schedule_mini_app_retry(retry_at: &mut Option<Instant>, retry_failures: &mut u32) {
-    let wait = mini_app_retry_wait(*retry_failures);
+fn schedule_mini_app_retry(
+    retry_at: &mut Option<Instant>,
+    retry_failures: &mut u32,
+    cap: Duration,
+) {
+    let wait = mini_app_retry_wait(*retry_failures, cap);
     *retry_failures = retry_failures.saturating_add(1);
     *retry_at = Some(Instant::now() + wait);
 }

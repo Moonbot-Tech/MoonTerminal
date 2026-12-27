@@ -61,18 +61,13 @@ export function revealGroups(pane, keys) {
     }
 }
 
-export function appendGroups(parent, pane, items, isProblem, renderRow, repaint, keyFn, labelFn, nameClass, summaryFn) {
+export function appendGroups(parent, pane, items, renderRow, repaint, keyFn, labelFn, nameClass, summaryFn) {
     var groups = groupBy(items, function (item) { return groupKeyOf(item, keyFn); });
     var g;
     for (g = 0; g < groups.length; g++) {
         var group = groups[g];
         // The server already sends rows by exchange section, then by name.
         var ordered = group.items;
-        var problems = 0;
-        var j;
-        for (j = 0; j < ordered.length; j++) {
-            if (isProblem(ordered[j])) problems += 1;
-        }
         var slot = "k:" + group.key;
         var collapsed = !!collapse[pane][slot];
         var card = el("div", "card");
@@ -89,12 +84,7 @@ export function appendGroups(parent, pane, items, isProblem, renderRow, repaint,
         } else {
             head.appendChild(el("span", nameClass || "name grow", title || ""));
         }
-        var summary = typeof summaryFn === "function" ? summaryFn(ordered) : null;
-        if (summary) head.appendChild(summary);
-        else {
-            head.appendChild(el("span", "count num", String(ordered.length)));
-            if (problems > 0) head.appendChild(el("span", "num neg", String(problems)));
-        }
+        head.appendChild(summaryFn(ordered));
         (function (key) {
             head.addEventListener("click", function () {
                 hapticSelection();
@@ -105,7 +95,7 @@ export function appendGroups(parent, pane, items, isProblem, renderRow, repaint,
         })(slot);
         card.appendChild(head);
         if (!collapsed) {
-            for (j = 0; j < ordered.length; j++) card.appendChild(renderRow(ordered[j]));
+            for (let j = 0; j < ordered.length; j++) card.appendChild(renderRow(ordered[j]));
         }
         parent.appendChild(card);
     }

@@ -772,7 +772,7 @@ impl SettingsView {
             let p = MoonPalette::active(cx);
             let view = view.clone();
             dialog
-                .w(px(380.0))
+                .w(design::ui_px(cx, 380.0))
                 .close_button(true)
                 .overlay(true)
                 .overlay_closable(true)

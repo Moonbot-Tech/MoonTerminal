@@ -15,7 +15,6 @@ use super::{auth, bridge::ActionIdentity};
 const WAIT: Duration = Duration::from_secs(8);
 const COOLDOWN: Duration = Duration::from_secs(20);
 const RETENTION: Duration = Duration::from_secs(180);
-const LIMIT: usize = 64;
 const POLL_AFTER_MS: u64 = 1000;
 
 struct Diagnostic<S> {
@@ -104,12 +103,6 @@ impl<S> Diagnostics<S> {
                 answer["next_poll"] = followup(tool, core, id);
             }
             return Ok(with_market(answer, market));
-        }
-        if self.active.len() >= LIMIT {
-            return Ok(with_market(
-                json!({"core":core.to_string(),"result":{"status":"busy","reason":"Station diagnostic receipt capacity reached"}}),
-                market,
-            ));
         }
         let id = auth::random()?;
         let (scope, reply) = dispatch(now + WAIT)?;

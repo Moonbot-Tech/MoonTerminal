@@ -156,8 +156,6 @@ pub struct TelegramState {
     pub mini_status: MiniAppStatus,
     pub pairing: Option<(String, Instant)>,
     pub revision: u64,
-    /// Retry a briefly contended worker configuration publication on the next owner tick.
-    pub(crate) configuration_pending: bool,
     /// Retirement runs off the owner thread; the next saved service starts only after the old one
     /// joins.
     pub(crate) retiring: Option<JoinHandle<()>>,
@@ -291,7 +289,6 @@ impl TelegramState {
             mini_status: MiniAppStatus::Stopped,
             pairing: None,
             revision: 0,
-            configuration_pending: false,
             retiring: None,
             retired_menu_chats,
             suspended: false,

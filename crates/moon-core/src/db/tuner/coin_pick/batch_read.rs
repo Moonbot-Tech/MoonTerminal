@@ -98,7 +98,7 @@ pub(super) fn read_keyed(
 ///
 /// Args:
 ///     conn: Report reader with the strategy database attached as `strat` when present.
-///     pairs: Caller key to stored `(core_uid, strategy_id)`.
+///     pairs: Caller key to stored `(strategy_id, core_uid)`.
 ///
 /// Errors:
 ///     A strategy database that is attached but unreadable.

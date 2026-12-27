@@ -233,23 +233,17 @@ pub(crate) fn down_line(core_name: &str, since_utc: i64, zone: &TimeZone) -> Str
     )
 }
 
-/// One line: the core is back, with how long the announced outage lasted.
-///
-/// Args:
-///     core_name: Configured core name, mapped to the card's hashtag or escaped fallback.
-///     down_for_secs: Seconds from the recorded loss to now. Negative becomes
-///         zero seconds (`0s`).
-///
-/// Returns:
-///     A single plain line with a leading gain mark. The duration sits in
-///     parentheses.
-pub(crate) fn back_line(core_name: &str, down_for_secs: i64) -> String {
-    format!(
-        "\u{1f7e2} {} \u{2014} {} ({})",
+/// A recovery after restart has no measured start. Omit the duration in that case.
+pub(crate) fn back_line(core_name: &str, down_for_secs: Option<i64>) -> String {
+    let mut line = format!(
+        "\u{1f7e2} {} \u{2014} {}",
         name_tag(core_name, TAG_NAME_CHARS, false),
         escape(&t!("telegram.notify_back")),
-        human_duration(down_for_secs)
-    )
+    );
+    if let Some(secs) = down_for_secs {
+        line.push_str(&format!(" ({})", human_duration(secs)));
+    }
+    line
 }
 
 /// Raw strategy text shared by italic card spans and their production HTML encoding.

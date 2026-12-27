@@ -90,7 +90,10 @@ impl HeldCall {
         read: impl Future<Output = Result<Value>> + Send + 'static,
     ) -> bool {
         let result = self.call.runtime.spawn(read);
-        self.reply(Ok(OwnerReply::ScopedRead { core, result }))
+        self.reply(Ok(OwnerReply::ScopedRead {
+            cores: vec![core],
+            result,
+        }))
     }
 
     fn reply(self, result: Result<OwnerReply>) -> bool {

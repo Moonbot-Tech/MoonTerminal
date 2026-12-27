@@ -51,16 +51,14 @@ pub(crate) enum DownEvent {
     Back {
         /// Core id.
         core: u64,
-        /// Seconds from the recorded loss to now, or 0 when the loss time was not kept.
-        down_for_secs: i64,
+        /// Seconds from the recorded loss to now, absent when the loss predates this process.
+        down_for_secs: Option<i64>,
     },
 }
 
 /// In-memory loss timers. Not written to the ledger.
 ///
-/// After a restart this map is empty. A core that is still lost starts its
-/// timer at the restart observation, and a core already in `down_announced`
-/// does not emit a second down notice.
+/// After a restart only unannounced losses start new timers.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DownTracker {
     lost_since: BTreeMap<u64, i64>,
@@ -127,9 +125,13 @@ impl DownTracker {
         now_utc: i64,
         delay_secs: i64,
     ) {
+        if ledger.down_announced.contains(&core) {
+            return;
+        }
         let since = *self.lost_since.entry(core).or_insert(now_utc);
         let elapsed = now_utc.saturating_sub(since);
-        if elapsed >= delay_secs && ledger.down_announced.insert(core) {
+        if elapsed >= delay_secs {
+            ledger.down_announced.insert(core);
             events.push(DownEvent::Down {
                 core,
                 since_utc: since,
@@ -147,7 +149,7 @@ impl DownTracker {
     ) {
         let since = self.lost_since.remove(&core);
         if ledger.down_announced.remove(&core) {
-            let down_for_secs = since.map_or(0, |since| now_utc.saturating_sub(since));
+            let down_for_secs = since.map(|since| now_utc.saturating_sub(since));
             events.push(DownEvent::Back {
                 core,
                 down_for_secs,

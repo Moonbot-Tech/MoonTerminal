@@ -66,7 +66,7 @@ impl Books {
         self.0.retain(|_, entry| {
             if entry
                 .caller
-                .check(shared, Scope::Read, &[entry.core])
+                .still(shared, Scope::Read, &[entry.core])
                 .is_err()
             {
                 entry.end("revoked", false);
@@ -166,7 +166,7 @@ impl Books {
             let selection = entry.selection.clone();
             let id = id.to_owned();
             return Ok(OwnerReply::ScopedRead {
-                core,
+                cores: vec![core],
                 result: runtime.spawn(async move {
                     let _permit = permit;
                     let notice = tokio::time::timeout(

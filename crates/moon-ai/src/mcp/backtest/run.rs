@@ -344,7 +344,7 @@ pub(super) fn start(
             let _calculator = calculator;
             let allowed = || {
                 let shared = shared.upgrade();
-                shared.is_some_and(|shared| who.still(&shared, Right::Read, &run.cores))
+                shared.is_some_and(|shared| who.still(&shared, Right::Read, &run.cores).is_ok())
             };
             let stage = run.calculate(ground, &allowed);
             log::info!(

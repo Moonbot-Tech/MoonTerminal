@@ -31,10 +31,16 @@ pub(super) fn settings_row(file: &NotifyFile, chat: i64) -> moon_core::station_a
             settings: row.settings.clone(),
             revision: row.revision,
         },
-        None => moon_core::station_api::ChatNotifyRow {
-            settings: NotifySettings::new_chat(),
-            revision: 0,
-        },
+        None => {
+            // Keep the suggested thresholds. Only an actual pairing or save enables delivery.
+            let mut settings = NotifySettings::new_chat();
+            settings.trades.on = false;
+            settings.down.on = false;
+            moon_core::station_api::ChatNotifyRow {
+                settings,
+                revision: 0,
+            }
+        }
     }
 }
 
@@ -531,7 +537,7 @@ pub(super) fn mini_notify(host: &dyn TgHost, chat_id: i64) -> Result<NotifyDto, 
 ///     [`MiniAppApiError::Rejected`] when the Mini App is off or the chat is not paired.
 ///     [`MiniAppApiError::ReadFailed`] when the bot has no notifications store.
 pub(super) fn mini_notify_save(
-    host: &dyn TgHost,
+    host: &mut dyn TgHost,
     chat_id: i64,
     mut settings: NotifySettings,
     revision: u64,
@@ -551,7 +557,12 @@ pub(super) fn mini_notify_save(
     let (current, stored_revision) = (row.settings, row.revision);
     drop(guard);
     match outcome {
-        SaveResult::Saved => Ok(dto_of(current, &view.cores, stored_revision, None, None)),
+        SaveResult::Saved => {
+            let state = host.state_mut();
+            state.revision = state.revision.wrapping_add(1);
+            host.repaint();
+            Ok(dto_of(current, &view.cores, stored_revision, None, None))
+        }
         SaveResult::Refused(fault) => {
             let code = fault_code(&fault).to_string();
             Ok(dto_of(
