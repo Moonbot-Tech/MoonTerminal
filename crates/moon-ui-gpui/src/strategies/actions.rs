@@ -480,16 +480,10 @@ impl StrategiesView {
         )
     }
 
-    /// Reconcile unsent drafts with the live store and retire widgets holding removed values.
-    ///
-    /// Called on store refresh, including hidden cores, and after a racing Apply is refused.
-    /// Returns whether the action bar needs repainting; surviving drafts are preserved.
+    /// Retire vanished drafts without taking the caret from an unrelated editor.
+    /// Retained widgets resync from the live value or draft when next rendered.
     pub(super) fn reconcile_field_edits(&mut self, store: &CoreStore) -> bool {
-        if !retain_live_field_edits(&mut self.field_edits, store) {
-            return false;
-        }
-        self.clear_field_editor_cache();
-        true
+        retain_live_field_edits(&mut self.field_edits, store)
     }
 
     /// The drafts among `keys` that the core would actually accept.
