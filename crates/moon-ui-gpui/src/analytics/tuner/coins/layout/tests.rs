@@ -13,7 +13,7 @@ use moon_core::db::tuner::coin_pick::{CoinPick, CoinSuggestion, NoiseReason, Pic
 use moon_ui::{MoonInputState, MoonPalette, MoonTheme, v_flex};
 use rust_i18n::t;
 
-use super::super::super::kpi::{VarLabel, kpi_matrix_body};
+use super::super::super::kpi::{VarLabel, kpi_matrix_body_with};
 use super::super::super::shared::TunerKind;
 use super::super::super::shell::{ToolbarActs, ToolbarWrite, toolbar_el};
 use super::super::auto::{AutoCardActs, AutoCardModel, AutoView, auto_card_el};
@@ -734,7 +734,7 @@ impl Render for CoinsLayoutProbe {
                 p,
                 cx,
             ),
-            kpi_matrix_body(
+            kpi_matrix_body_with(
                 &kpi_stats(),
                 "XSTRAT".to_string(),
                 &base,
@@ -743,6 +743,7 @@ impl Render for CoinsLayoutProbe {
                 noop.clone(),
                 p,
                 cx,
+                Default::default(),
             ),
             auto_card_el(
                 &auto_model(self.face),
