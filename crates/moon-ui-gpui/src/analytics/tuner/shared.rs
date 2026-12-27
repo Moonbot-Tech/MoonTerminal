@@ -31,37 +31,12 @@ pub(super) enum TunerKind {
     Ticks(super::TicksAxis),
 }
 
-/// A write target: a strategy ON A SPECIFIC core. `core` is the list row's `core_uid`,
-/// which equals the live store's `CoreId` (identity verified: the report ingest writes
-/// `core_uid: server.uid`, and strategies.sqlite `core_uid` is already used as a CoreId).
-/// `None` is a legacy key without a core: write to every core of the strategy (back-compat).
+/// A report row names one strategy on one core.
 #[derive(Clone)]
 pub(super) struct SaveTarget {
     pub(super) sid: i64,
-    pub(super) core: Option<u64>,
+    pub(super) core: u64,
     pub(super) name: String,
-}
-
-/// Immutable authority carried from Save/Copy preparation through final command dispatch.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct SaveAuthority {
-    /// Selection that produced this confirmation.
-    pub(super) producer: super::save::SaveProducer,
-    /// Dialog/draft sequence captured before any asynchronous preview or live-core read.
-    pub(super) dialog_seq: u64,
-    /// Workspace generation for Auto, or `None` for intentionally unscoped Classic behavior.
-    pub(super) workspace_generation: Option<u64>,
-    /// Complete concrete Auto scope captured with the producer, normalized for comparison.
-    pub(super) workspace_cores: Option<Vec<u64>>,
-    /// Ordered strategy identities; order is significant for per-target edit payloads.
-    pub(super) targets: Vec<(i64, Option<u64>)>,
-}
-
-/// An inline confirmation's immutable producer authority and exact write payload.
-pub(in crate::analytics::tuner) struct InlineWrite {
-    pub(in crate::analytics::tuner) authority: SaveAuthority,
-    pub(in crate::analytics::tuner) targets: Vec<SaveTarget>,
-    pub(in crate::analytics::tuner) changes: Vec<(String, String)>,
 }
 
 /// Wrap a control in a content-sized, non-shrinking box carrying a layout-probe selector.
@@ -72,9 +47,13 @@ pub(in crate::analytics::tuner) fn tagged(sel: impl Into<String>, el: impl IntoE
 
 /// A prepared save: target(s) + the list of changes. Single selection = 1 target;
 /// Ctrl- or Shift-built multi-selection = N targets with shared or individual edits. Copy = 1.
+#[derive(Default)]
 pub(super) struct SaveDialog {
-    /// Producer identity that must still match before any target is dispatched.
-    pub(super) authority: SaveAuthority,
+    pub(super) formula: Option<moon_core::db::tuner::ticks::params::FormulaIdentity>,
+    /// A list is edited by token. Its replacement text is built only against its own core.
+    pub(super) coins: Option<super::coins::state::PendingDelta>,
+    /// Empty lists explicitly previewed, in the same order as the captured targets.
+    pub(super) cleared_lists: Vec<Vec<String>>,
     pub(super) targets: Vec<SaveTarget>,
     pub(super) changes: Vec<(String, String)>,
     /// Current parameter values of the FIRST (anchor) target, indexed like `changes`
@@ -89,21 +68,10 @@ pub(super) struct SaveDialog {
     pub(super) warns: Vec<String>,
     /// One value set PER TARGET, indexed like `targets`. `None` — every target gets `changes`.
     ///
-    /// Mixed-kind threshold saves and the coin axis need distinct payloads. A coin value is a
-    /// SET the strategies do not share: edits apply to each strategy's OWN list. With
-    /// one shared value, ticking a single coin on a multi-select copied the whole working
-    /// list — itself the union of the selected strategies' lists — onto every one of them.
+    /// A mixed group may have different fields available on each core.
     pub(super) per_target: Option<Vec<Vec<(String, String)>>>,
     /// Current values aligned with each per-target edit list; missing values stay unknown.
     pub(super) per_target_olds: Vec<Vec<Option<String>>>,
-    /// What actually changed, in words, indexed like `changes`. `None` — nothing to add
-    /// beyond the value itself.
-    ///
-    /// Exists because "now → next" cannot be read for a SET. A coin list runs to hundreds of
-    /// entries, and two walls of them differing by one coin are indistinguishable by eye —
-    /// the dialog was showing the change without ever showing WHAT the change was. The axis
-    /// that understands the field computes the sentence; the dialog only prints it.
-    pub(super) notes: Vec<Option<String>>,
 }
 
 /// A card with a title and a subtitle (the shared look of the Analytics cards). `accessory`

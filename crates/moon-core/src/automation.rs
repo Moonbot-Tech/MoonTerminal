@@ -497,7 +497,7 @@ impl SessionManager {
         let snapshot = client.snapshot().context("no live snapshot")?;
         ensure!(
             self.automation_strategy_snapshot_current(core, &client, &snapshot),
-            "no full saved strategy snapshot observed on the current connection"
+            SAVED_SNAPSHOT_REQUIRED
         );
         Ok(snapshot
             .strategy_snapshots()
@@ -1075,6 +1075,10 @@ pub(crate) fn preview(
     }
 }
 
+const SAVED_SNAPSHOT_REQUIRED: &str = "saved strategy state is unverified on this connection. \
+    Wait for a full saved snapshot. If MoonTerminal still lacks one after a link loss, \
+    finish pending edits before using Reconnect, then read strategy_list or strategy_read again.";
+
 /// A strategy mutation needs the saved base. Retained rows cannot qualify it.
 pub(crate) fn require_strategy_edit_base(action: &Action, current: bool) -> Result<()> {
     ensure!(
@@ -1084,7 +1088,7 @@ pub(crate) fn require_strategy_edit_base(action: &Action, current: bool) -> Resu
                 | Action::StrategyCreate { .. }
                 | Action::StrategyDelete { .. }
         ) || current,
-        "saved strategy state is unverified on this connection; await a current saved snapshot, then read strategy_list or strategy_read before preparing a write"
+        SAVED_SNAPSHOT_REQUIRED
     );
     Ok(())
 }

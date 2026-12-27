@@ -152,42 +152,18 @@ pub(crate) enum TreeOp {
         core: CoreId,
         path: Vec<String>,
         label: String,
-        targets: Vec<(u64, bool)>,
+        targets: Vec<u64>,
         workspace_generation: Option<u64>,
     },
 }
 
-/// A cross-core cut waiting for the destination to confirm what it received.
-///
-/// Ids are per core, so a strategy cannot actually move between cores: it is CREATED at the
-/// destination and only then retired at the source. This record is what holds the two halves
-/// together across the round trip, and it is deliberately process-local - a cut in flight is a
-/// gesture, not state worth surviving a window close. If the window closes first the destination
-/// keeps its copy and the source keeps its rows, which is the safe direction to fail in.
+/// Only a complete destination echo can release the matching source row.
 pub(crate) struct CutFollowUp {
-    /// Core the copies were sent to.
-    pub(crate) dst: CoreId,
-    /// Names the destination must echo back before anything is retired.
-    pub(crate) names: Vec<String>,
-    /// Core the rows came from.
     pub(crate) src: CoreId,
-    /// EVERY row carried across, as it stood when it was copied. The identity travels, not just
-    /// the id, so retirement can refuse to delete a row the operator edited in the meantime.
+    pub(crate) connection: (u64, u64),
     pub(crate) rows: Vec<ops::CarriedRow>,
-    /// Folders carried across whole.
     pub(crate) folders: Vec<Vec<String>>,
-    /// Workspace authority captured when the paste was dispatched.
-    pub(crate) workspace_generation: Option<u64>,
-    /// When the copies went out, for the give-up window.
-    pub(crate) sent: std::time::Instant,
 }
-
-/// How long a cross-core cut waits for its echo before giving up and keeping the source.
-///
-/// Giving up NEVER deletes anything: the destination keeps its copy, the source keeps its rows,
-/// and the operator is told. A cut that silently became a copy is recoverable; a source deleted
-/// against an echo that never came is not.
-pub(crate) const CUT_ECHO_WINDOW: std::time::Duration = std::time::Duration::from_secs(45);
 
 /// Context-menu request containing its target and cursor position; MoonUI Root owns the open menu.
 pub(super) struct ContextMenu {
@@ -217,6 +193,8 @@ pub(super) enum MenuTarget {
 /// whole family exists to remove.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TreeNote {
+    /// A rendered action no longer owns the same targets.
+    ListStale,
     /// A delete was refused because the core still runs some of the targets.
     DeleteBlocked { enabled: usize, total: usize },
     /// A core row cannot be deleted from the tree at all.
@@ -235,10 +213,18 @@ pub(crate) enum TreeNote {
     RenameSent { old: String, new: String },
     /// Rows are marked for a move and will travel on the next paste.
     Cut { marked: usize },
+    /// Copies with missing fields, rejected rows or no verifiable saved revision.
+    CopyIncomplete {
+        rows: String,
+        size_unit: bool,
+        cut: bool,
+    },
+    /// Verified folder copies could not receive the original checkboxes.
+    CopyChecksFailed,
     /// A pending cut was abandoned.
     CutCancelled,
-    /// A same-core paste moved rows rather than copying them.
-    Moved { strategies: usize },
+    /// A move was refused or had no destination change.
+    MoveFailed,
     /// Copies reached another core; the source waits for that core to confirm them.
     CutWaiting,
     /// A cross-core move finished. Rows stay behind when the core still runs them, or when they
@@ -256,8 +242,6 @@ pub(crate) enum TreeNote {
     CutScopeMoved,
     /// Every selected folder was empty, so there was nothing to put on the clipboard.
     NothingToCopy,
-    /// The destination never confirmed, so the source was left exactly as it was.
-    CutTimedOut,
     /// A core root cannot be cut - there is nothing above it to move it into.
     CoreNotCut,
     /// A move was dispatched to the core.
@@ -290,9 +274,18 @@ pub(crate) enum TreeNote {
 }
 
 impl TreeNote {
+    pub(super) fn move_sent(strategies: usize, target: &[String]) -> Self {
+        let folder = target
+            .last()
+            .cloned()
+            .unwrap_or_else(|| t!("strat.root").to_string());
+        Self::MoveSent { strategies, folder }
+    }
+
     /// The notification to push, with its wording resolved from the active dictionary.
     pub(crate) fn notification(&self) -> MoonNotification {
         match self {
+            Self::ListStale => MoonNotification::warning(t!("strat.list_stale").to_string()),
             Self::DeleteBlocked { enabled, total } => MoonNotification::warning(
                 t!(
                     "strat.note_delete_blocked",
@@ -360,7 +353,7 @@ impl TreeNote {
             Self::ForgetFailed => {
                 MoonNotification::error(t!("strat.note_forget_failed").to_string())
             }
-            Self::Pasted { strategies, cores } => MoonNotification::success(
+            Self::Pasted { strategies, cores } => MoonNotification::info(
                 t!("strat.note_pasted", strategies = strategies, cores = cores).to_string(),
             ),
             Self::NothingToPaste => {
@@ -372,19 +365,37 @@ impl TreeNote {
             Self::Cut { marked } => {
                 MoonNotification::info(t!("strat.note_cut", n = marked).to_string())
             }
+            Self::CopyChecksFailed => {
+                MoonNotification::warning(t!("strat.copy_checks_failed").to_string())
+            }
+            Self::CopyIncomplete {
+                rows,
+                size_unit,
+                cut,
+            } => {
+                let mut text = String::new();
+                if *size_unit {
+                    text.push_str(&t!("strat.copy_size_unit"));
+                    text.push(' ');
+                }
+                if *cut {
+                    text.push_str(&t!("strat.note_cut_timeout"));
+                    text.push(' ');
+                }
+                text.push_str(&t!("strat.copy_incomplete", rows = rows));
+                MoonNotification::warning(text)
+            }
             Self::CutCancelled => {
                 MoonNotification::info(t!("strat.note_cut_cancelled").to_string())
             }
-            Self::Moved { strategies } => {
-                MoonNotification::success(t!("strat.note_moved", n = strategies).to_string())
-            }
+            Self::MoveFailed => MoonNotification::warning(t!("strat.move_failed").to_string()),
             Self::CutWaiting => MoonNotification::info(t!("strat.note_cut_waiting").to_string()),
             Self::CutDone {
                 moved,
                 kept_enabled,
                 kept_changed,
             } => match kept_enabled + kept_changed {
-                0 => MoonNotification::success(t!("strat.note_moved", n = moved).to_string()),
+                0 => MoonNotification::info(t!("strat.cut_retire_sent", n = moved).to_string()),
                 _ => MoonNotification::warning(
                     t!(
                         "strat.note_cut_done",
@@ -412,13 +423,10 @@ impl TreeNote {
             Self::NothingToCopy => {
                 MoonNotification::info(t!("strat.note_nothing_to_copy").to_string())
             }
-            Self::CutTimedOut => {
-                MoonNotification::warning(t!("strat.note_cut_timeout").to_string())
-            }
             Self::CoreNotCut => {
                 MoonNotification::warning(t!("strat.note_core_not_cut").to_string())
             }
-            Self::MoveSent { strategies, folder } => MoonNotification::success(
+            Self::MoveSent { strategies, folder } => MoonNotification::info(
                 t!("strat.note_move_sent", n = strategies, folder = folder).to_string(),
             ),
             Self::MoveNeedsOneCore => {
@@ -681,6 +689,29 @@ impl Render for DragChip {
     }
 }
 
+/// On older cores these local markers are the only record of an empty folder.
+pub(super) fn rebase_ui_folder(
+    folders: &mut HashSet<(CoreId, String)>,
+    core: CoreId,
+    old_key: &str,
+    new_key: &str,
+) {
+    if old_key.is_empty() || old_key == new_key {
+        return;
+    }
+    let prefix = format!("{old_key}/");
+    let affected: Vec<String> = folders
+        .iter()
+        .filter(|(c, p)| *c == core && (p == old_key || p.starts_with(&prefix)))
+        .map(|(_, p)| p.clone())
+        .collect();
+    for p in affected {
+        let rebased = p.replacen(old_key, new_key, 1);
+        folders.remove(&(core, p));
+        folders.insert((core, rebased));
+    }
+}
+
 impl StrategiesView {
     // ── Utilities ─────────────────────────────────────────────────────────────
 
@@ -799,50 +830,6 @@ impl StrategiesView {
             .retain(|(c, p)| !(*c == core && (p == &key || p.starts_with(&format!("{key}/")))));
     }
 
-    pub(super) fn rename_ui_folder(&mut self, core: CoreId, old_path: &[String], new_name: &str) {
-        if old_path.is_empty() {
-            return;
-        }
-        let mut np = old_path.to_vec();
-        *np.last_mut().unwrap() = new_name.to_string();
-        self.rebase_ui_folder(
-            core,
-            &strategy_path::join_path(old_path),
-            &strategy_path::join_path(&np),
-        );
-    }
-
-    /// Move every UI-only folder at or below `old_key` to sit under `new_key` instead.
-    ///
-    /// A rename is one case of this and a move to another parent is the other; both rewrite the
-    /// same prefix, so they share the walk rather than keeping two copies of it. Empty folders
-    /// live only here until their first strategy arrives, so a move that skipped them would leave
-    /// the folder behind at its old place.
-    ///
-    /// Args:
-    ///     core: Core whose local folder markers are rebased.
-    ///     old_key: Canonical prefix being replaced.
-    ///     new_key: Canonical prefix that replaces it.
-    ///
-    /// Returns:
-    ///     Nothing; an empty or unchanged source prefix has no local folders to rebase.
-    pub(super) fn rebase_ui_folder(&mut self, core: CoreId, old_key: &str, new_key: &str) {
-        if old_key.is_empty() || old_key == new_key {
-            return;
-        }
-        let affected: Vec<String> = self
-            .ui_folders
-            .iter()
-            .filter(|(c, p)| *c == core && (p == old_key || p.starts_with(&format!("{old_key}/"))))
-            .map(|(_, p)| p.clone())
-            .collect();
-        for p in affected {
-            self.ui_folders.remove(&(core, p.clone()));
-            let rebased = p.replacen(old_key, new_key, 1);
-            self.ui_folders.insert((core, rebased));
-        }
-    }
-
     /// Returns empty UI-only folder paths for a core, in the order the tree appends them.
     ///
     /// SORTED here rather than by the caller: these come out of a `HashSet`, whose iteration order
@@ -948,27 +935,7 @@ impl StrategiesView {
             self.paste_section(cx).say(window, cx);
             return;
         }
-        let moving = self.cut.is_some();
-        let targets = self.paste_targets(cx);
-        let mut strategies = 0usize;
-        let mut reached = 0usize;
-        for (core, path) in targets {
-            let landed = self.paste_into(core, path, cx);
-            if landed > 0 {
-                strategies += landed;
-                reached += 1;
-            }
-        }
-        let note = match (strategies, moving) {
-            (0, _) => tree::ui::TreeNote::nothing_pasted(cx),
-            // A cross-core cut reports through its own follow-up, so it is not double-announced.
-            (n, true) => tree::ui::TreeNote::Moved { strategies: n },
-            (n, false) => tree::ui::TreeNote::Pasted {
-                strategies: n,
-                cores: reached,
-            },
-        };
-        note.say(window, cx);
+        self.paste_all(self.paste_targets(cx), window, cx);
     }
 
     /// Mark whatever the tree addresses for a move: the folder set if there is one, else the
@@ -1115,6 +1082,7 @@ impl StrategiesView {
         let Some(next) = ops::nav_step(&order, self.nav_cursor().as_ref(), step) else {
             return;
         };
+        self.cancel_pending_reveal(cx);
         match next {
             ops::NavNode::Strategy(core, id) => {
                 let key = (core, id);
@@ -1137,7 +1105,7 @@ impl StrategiesView {
                 self.apply_folder_click((core, path), &order, shift, false);
             }
             ops::NavNode::DeletedStrategy(core, id) => {
-                self.select_deleted_strategy((core, id), cx);
+                self.select_deleted_strategy((core, id), None, cx);
             }
             // `nav_step` never lands on one.
             ops::NavNode::DeletedFolder(_) => return,

@@ -102,22 +102,23 @@ impl StrategiesView {
 
     pub(super) fn append_formula_snippet(
         &mut self,
+        keys: &[Key],
         field: &str,
         snippet: &str,
         cx: &mut Context<Self>,
     ) {
-        let needle = field_id(field);
-        let state = self
-            .field_memos
-            .iter()
-            .find_map(|(id, state)| id.contains(&needle).then_some(state.clone()));
-        let current = state
-            .as_ref()
-            .map(|state| state.read(cx).value().to_string())
-            .unwrap_or_default();
-        let next = append_snippet(&current, snippet);
-        if let Some(state) = state {
-            state.update(cx, |state, cx| state.sync_value(next, cx));
+        let store = self.backend.read(cx).session.store();
+        if self.focused_field.as_deref() != Some(field)
+            || !multi_row_pairs(self, store)
+                .iter()
+                .map(|(key, _)| *key)
+                .eq(keys.iter().copied())
+        {
+            return;
+        }
+        if let Some(state) = self.field_memos.get(&editor_state_id(keys, field)) {
+            let next = append_snippet(&state.read(cx).value(), snippet);
+            self.stage_field_value(keys, field, next, cx);
         }
     }
 }

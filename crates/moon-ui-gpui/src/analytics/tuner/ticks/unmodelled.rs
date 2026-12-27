@@ -148,7 +148,7 @@ impl AnalyticsView {
         let selected: HashMap<(i64, Option<u64>), String> = self
             .selected_targets()
             .into_iter()
-            .map(|t| ((t.sid, t.core), t.name))
+            .map(|t| ((t.sid, Some(t.core)), t.name))
             .collect();
         let mut seen = Vec::new();
         let mut out = Vec::new();
@@ -202,7 +202,7 @@ impl AnalyticsView {
         let mut keys: Vec<(i64, Option<u64>)> = self
             .selected_targets()
             .into_iter()
-            .map(|t| (t.sid, t.core))
+            .map(|t| (t.sid, Some(t.core)))
             .collect();
         if let Some(data) = self.ticks.data.data() {
             let mut own: Vec<(i64, Option<u64>)> = data
@@ -315,7 +315,7 @@ impl AnalyticsView {
         cx: &App,
     ) -> Vec<String> {
         let (rows, unread) =
-            self.ticks_unmodelled_rows(targets.iter().map(|t| (t.sid, t.core)), cx);
+            self.ticks_unmodelled_rows(targets.iter().map(|t| (t.sid, Some(t.core))), cx);
         warn_lines(rows, unread)
     }
 }

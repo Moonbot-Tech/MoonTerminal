@@ -5,57 +5,84 @@
 use gpui::{Context, Window};
 
 use super::super::super::AnalyticsView;
+use super::super::shared::SaveDialog;
 
 impl AnalyticsView {
-    /// "To strategy" for the "By time" axis: writes v1 into the `WorkingWeekTime`
-    /// (day span) and `WorkingTime` (time window) fields of the selected strategy through
-    /// the SAME confirmation dialog (`open_change_dialog`) as the thresholds. Only
-    /// NON-EMPTY and changed fields are written (an empty field is left alone, the
-    /// schedule is never wiped). The MoonBot field formats are unconfirmed — the strings
-    /// are visible in the confirmation dialog.
-    pub(in crate::analytics::tuner) fn time_open_save_dialog(&mut self, cx: &mut Context<Self>) {
-        if !self.axis_write_ready(super::super::shared::TunerKind::Time) {
-            return;
-        }
+    /// Share the live schedule, ignore flags and wake warnings between Save and Copy.
+    fn time_dialog(&mut self, copy: bool, cx: &Context<Self>) -> Option<SaveDialog> {
         let targets = self.selected_targets();
-        if targets.is_empty() {
-            return;
-        }
-        // Single: same fields that light "Save" amber (`is_dirty`) so the button state and
-        // the write permission agree. Multi: the forced set pushes the schedule to every
-        // target regardless of the anchor's current values, and disables IgnoreTime/
-        // IgnoreFilters so it actually applies.
         let bulk = targets.len() > 1;
-        let changes = if bulk {
+        let source = self.live_fields(cx)?;
+        let card = moon_core::db::tuner::StratFilters::from_live(source);
+        self.time_tuner
+            .apply_current_read(Some(Self::live_schedule(source)), false);
+        let mut changes = if bulk {
             self.time_tuner.changes_forced()
         } else {
             self.time_tuner.changes()
         };
-        if changes.is_empty() {
-            log::info!("analytics: 'Save' (time) — nothing to write (fields empty or = current)");
-            return;
+        if copy {
+            changes.push(self.analyzer_comment(&card.comment));
+        } else if changes.is_empty() {
+            return None;
         }
-        self.open_change_dialog(targets, changes, None, Vec::new(), Vec::new(), false, cx);
+        let warns = super::super::filter::wake::warnings(&card, &changes, bulk);
+        Some(SaveDialog {
+            targets,
+            changes,
+            warns,
+            ..Default::default()
+        })
     }
 
-    /// "Make a copy" for the "By time" axis: the same changes as Save (schedule +
-    /// IgnoreTime/IgnoreFilters), but the target is a NEW strategy (a copy of the selected
-    /// one). Shares the filter path through `open_copy_with`; empty changes are fine (a
-    /// plain duplicate).
+    pub(in crate::analytics::tuner) fn time_open_save_dialog(&mut self, cx: &mut Context<Self>) {
+        if !self.axis_write_ready(super::super::shared::TunerKind::Time, cx) {
+            return;
+        }
+        if let Some(dlg) = self.time_dialog(false, cx) {
+            self.open_change_dialog(dlg, cx);
+        }
+    }
+
     pub(in crate::analytics::tuner) fn time_open_copy_dialog(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.axis_write_ready(super::super::shared::TunerKind::Time) {
+        if !self.axis_write_ready(super::super::shared::TunerKind::Time, cx) {
             return;
         }
-        // Copy is single-target only (button hidden in multi-select) — take the anchor.
-        let Some(target) = self.selected_targets().into_iter().next() else {
-            return;
-        };
-        let mut changes = self.time_tuner.changes();
-        changes.push(self.analyzer_comment());
-        self.open_copy_with(target, changes, Vec::new(), window, cx);
+        if let Some(dlg) = self.time_dialog(true, cx) {
+            self.open_copy_with(dlg, window, cx);
+        }
+    }
+}
+
+impl super::state::TimeTunerState {
+    /// An empty grid row leaves that target's old window in force if the checks are enabled.
+    pub(in crate::analytics::tuner) fn retained_windows(
+        &self,
+        source: moon_core::feed::StrategySource<'_>,
+        changes: &[(String, String)],
+    ) -> Vec<String> {
+        for gate in ["IgnoreTime", "IgnoreFilters"] {
+            let value = changes
+                .iter()
+                .find(|(name, _)| name == gate)
+                .map(|(_, value)| value.as_str())
+                .or_else(|| source.text(gate));
+            if value.and_then(moon_core::feed::strategy_deps::as_bool) == Some(true) {
+                return Vec::new();
+            }
+        }
+        ["WorkingWeekTime", "WorkingTime"]
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| self.field_value(0, *i).is_empty())
+            .filter_map(|(_, key)| {
+                let value = source.text(key)?.trim();
+                (!value.is_empty()).then(|| format!("{key}={value}"))
+            })
+            .collect()
     }
 }

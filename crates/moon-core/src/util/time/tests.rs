@@ -25,7 +25,8 @@ fn week_endpoint_shortening_depends_on_start_or_end() {
         (1439, true, "1"),
         (1424, false, "1.23:44"),
         (10079, true, "7"),
-        (1440, true, "2.00:00"),
+        (1440, true, "2.00:01"),
+        (10078, true, "7.23:59"),
     ] {
         assert_eq!(format_week_endpoint(minute, is_end), expected);
     }

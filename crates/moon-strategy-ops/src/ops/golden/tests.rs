@@ -20,8 +20,6 @@ use super::super::{
 const NOW: u64 = 100;
 const CORE: u64 = 1;
 
-type Placement = (u64, String);
-
 /// Separate sends would lose an edit, and a field-only SignalType edit would leave the old kind.
 #[test]
 fn edit_two_rows() {
@@ -227,7 +225,7 @@ fn start_without_checks() {
     golden("automation_trading_start", core);
 }
 
-/// A stopped row may be deleted, while a running row or queued placement drift must block deletion.
+/// A stopped row may be deleted, while a running row or changed target must block deletion.
 #[test]
 fn guarded_deletes() {
     let core = RecordingCore::new(StrategyState {
@@ -240,18 +238,19 @@ fn guarded_deletes() {
         last_modified: 10,
         ..StrategyState::default()
     });
-    let mut guard = PlacementGuard::new();
-    let live: Vec<Placement> = vec![(10, "dir/a".into()), (20, "".into()), (30, "".into())];
     let running = delete::delete_stopped(&core, 20).expect_err("running row");
     assert!(running.stop_first);
     delete::delete_stopped(&core, 30).expect("stopped row");
-    guard.note_queued_sync(
-        vec![(10, "dir/b".into()), (20, "".into()), (30, "".into())],
-        vec![10, 20, 30],
-        10,
+    assert!(
+        delete::DeleteTarget {
+            id: 10,
+            name: "alpha".into(),
+            folder_path: "dir/b".into(),
+            last_edit_ms: 50,
+        }
+        .submit(&core, &PlacementGuard::new(), "dir/b")
+        .is_err()
     );
-    assert!(delete::delete_if_unchanged(&core, &mut guard, 10, live.clone()).is_none());
-    assert!(delete::delete_empty_folder(&core, &mut guard, "dir/a", live).is_none());
     golden("guarded_deletes", core);
 }
 
@@ -275,15 +274,9 @@ fn allowed_deletes() {
         active_strategy_ids: Some(vec![].into()),
         ..StrategyState::default()
     });
-    let mut guard = PlacementGuard::new();
-    let live = vec![(10, "dir/a".into())];
     delete::delete_folder(&core, "dir/b").expect("folder delete");
-    delete::delete_if_unchanged(&core, &mut guard, 10, live.clone())
-        .expect("matching placements")
-        .expect("strategy delete");
-    delete::delete_empty_folder(&core, &mut guard, "dir/c", live)
-        .expect("matching placements")
-        .expect("empty folder delete");
+    delete::delete_stopped(&core, 10).expect("strategy delete");
+    delete::delete_folder(&core, "dir/c").expect("empty folder delete");
     golden("allowed_deletes", core);
 }
 
@@ -411,4 +404,27 @@ fn schema_paste() {
         [("StrategyName", "gamma"), ("Amount", "8")]
     );
     golden("schema_paste", core);
+}
+
+/// Equivalent quoting changes neither the strategy revision nor the server folder tree.
+#[test]
+fn dropping_a_strategy_on_its_folder_submits_nothing() {
+    let core = RecordingCore::new(StrategyState {
+        confirmed: vec![row(10, "A", "dir/a")],
+        folders: vec!["dir/a".into()],
+        folders_last_modified: 11,
+        ..Default::default()
+    });
+    let mut guard = PlacementGuard::new();
+    let same = r#"dir/"a""#;
+    let outcome = folders::move_strategies(
+        &core,
+        &mut guard,
+        NOW,
+        &[(10, same.into())],
+        Some(("dir/a".into(), same.into())),
+    );
+    assert_eq!(outcome.sync.changed, 0);
+    assert!(!guard.edited_after(10, 50));
+    assert!(core.into_calls().is_empty());
 }

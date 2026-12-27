@@ -390,9 +390,11 @@ invalidates previous query identities, and Report export after path selection co
 workspace generation and the effective core IDs. Deferred, mutating and destructive paths
 (`Strategies`, tuner Save/Copy, order edit, Assets Market Sell, wallet transfer, Report export,
 Report delete/restore, Analytics purge) re-check the effective core immediately before
-the write or send;
-a long purge does the same check
-between waits and each next command. A refusal does not move the action onto a new core: a stale
+the write or send. Report-only cleanup rechecks that scope after every wait. Once a whole
+strategy purge is confirmed, selecting another core on the rail does not cancel it. Each
+continuation still requires the original group's access, the same connection and the
+confirmed strategy revision until removal, then the strategy must stay absent.
+A refusal does not move the action onto a new core: a stale
 Market Sell does not send the command, shows a warning and closes the confirmation; a stale wallet
 transfer clears the pending dialog without a command; a stale Report export writes a cancellation to the log and does not
 create a file; a purge stays in the visible failed state.
@@ -416,7 +418,8 @@ page base, sharing an exact foreground request and yielding to new foreground wo
 Queued user refreshes cancel unpromoted speculation before entering the shared cancellation-
 acknowledgement gate; a joined foreground base keeps its ownership.
 Speculation never starts tuner replay. A ready strategy list remains interactive while its axis
-loads; new Save/Copy actions require settled current axis data in both rendering and dispatch.
+loads. Save and Copy use the selected core's live strategy and schema. Coin list edits also
+require a baseline for that selection. A report refresh alone does not retire these inputs.
 Initial replaceable reads use page-local loading feedback, keeping tab, filter and Calendar
 navigation accessible; writes and explicit blocking operations retain the delayed modal overlay.
 Switching tuner axes retires only the hidden axis' ordinary reads and their publication identities,
@@ -424,10 +427,11 @@ leaving searches, picks and drafts owned by their original requests. Local By-ti
 rescore only KPIs while the retained profiles have the exact certified source identity and remain
 within their original 60-second freshness window; all other cases use a complete read.
 
-Multi-target actions are not silently narrowed to the cores that remain visible. `Strategies` keeps the exact
-Start/Stop, Apply or Delete plan, and Analytics Tuner Save/Copy — the generation and the full ordered target
-set. If even one target, payload or scope changed before dispatch, the whole batch is cancelled before
-the first command; saved Classic drafts and staging are not cleared.
+Multi-target actions keep the complete selection. `Strategies` retains the exact Start/Stop, Apply
+or Delete plan. Analytics Tuner checks each strategy on its selected core at preview and again
+at confirmation, before queueing any command. Inline confirmations also compare the editable
+variant and ordered targets. Coin edits apply additions and removals to each current list. A
+scope refusal leaves saved Classic drafts and staging intact.
 
 Each group keeps one `DockArea`, but Classic and Auto have separate authorities. Classic persists
 `docks.json` and `detached.json` as one transaction through `window-state.pending.json`; startup

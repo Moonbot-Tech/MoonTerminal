@@ -34,6 +34,21 @@ use crate::design::{moon, moon_alpha};
 use moon_core::db::analytics::HourStat;
 
 impl AnalyticsView {
+    fn live_schedule(fields: moon_core::feed::StrategySource<'_>) -> ([String; 2], bool, bool) {
+        let flag = |name| {
+            fields
+                .text(name)
+                .and_then(moon_core::feed::strategy_deps::as_bool)
+                .unwrap_or(false)
+        };
+        (
+            ["WorkingWeekTime", "WorkingTime"]
+                .map(|name| fields.text(name).unwrap_or_default().to_string()),
+            flag("IgnoreTime"),
+            flag("IgnoreFilters"),
+        )
+    }
+
     /// Recompute the time axis after a user-controlled draft or scope change.
     ///
     /// Args:
@@ -62,7 +77,6 @@ impl AnalyticsView {
             return;
         }
         self.report_busy_retries.reset();
-        self.tuner.mark_dialog_draft_changed();
         let req = self.time_tuner.begin_draft_rescore();
         let variants = self.time_tuner.variants();
         self.spawn_latest_db(
@@ -94,7 +108,6 @@ impl AnalyticsView {
                     this.time_tuner.profile_basis = None;
                 }
                 let stats_outcome = CatchUpOutcome::of_read(&stats);
-                this.time_tuner.sample_snapshot.observe(stats.as_ref().ok());
                 this.time_tuner.stats.apply(stats);
                 this.settle_report_refresh_retry(stats_outcome.is_transient(), cx);
                 cx.notify();
@@ -130,7 +143,6 @@ impl AnalyticsView {
         let show_overlay = self.axis_read_overlay(show_overlay);
         if !after_report {
             self.report_busy_retries.reset();
-            self.tuner.mark_dialog_draft_changed();
         }
         self.time_tuner.dirty = false;
         self.time_tuner.profile_basis = None;
@@ -153,8 +165,10 @@ impl AnalyticsView {
             .sel_strategy
             .as_ref()
             .and_then(|(k, _)| super::parse_strat_key(k));
-        let sid = sid_core.map(|(s, _)| s);
-        let core = sid_core.and_then(|(_, c)| c);
+        let live = self.live_fields(cx).map(Self::live_schedule);
+        if live.is_some() {
+            self.time_tuner.apply_current_read(live.clone(), false);
+        }
         self.spawn_latest_db(
             &[crate::analytics::bg::ReadLane::Time],
             show_overlay,
@@ -162,8 +176,9 @@ impl AnalyticsView {
             move || {
                 let report = moon_core::db::tuner::time_tuner_data(&base, &variants);
                 // Raw field values + the ignore flags (for display and the Save logic).
-                let current: Option<([String; 2], bool, bool)> = match sid {
-                    Some(sid) => moon_core::db::tuner::strategy_current_values_opt(
+                let current = match (live, sid_core) {
+                    (Some(live), _) => Some(live),
+                    (None, Some((sid, core))) => moon_core::db::tuner::strategy_current_values_opt(
                         sid,
                         core,
                         &[
@@ -189,7 +204,7 @@ impl AnalyticsView {
                             truthy("IgnoreFilters"),
                         )
                     }),
-                    None => Some(Default::default()),
+                    (None, None) => Some(Default::default()),
                 };
                 (report.profiles, report.stats, current, report.slider)
             },
@@ -225,7 +240,6 @@ impl AnalyticsView {
                     .profiles
                     .apply_or_keep(profiles, keep_profiles);
                 this.time_tuner.slider.apply_or_keep(slider, keep_slider);
-                this.time_tuner.sample_snapshot.observe(stats.as_ref().ok());
                 this.time_tuner.stats.apply_or_keep(stats, keep_stats);
                 this.time_tuner.apply_current_read(current, after_report);
                 this.time_tuner.profile_basis = complete_basis.then_some((basis, basis_at));

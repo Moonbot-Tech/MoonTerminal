@@ -11,6 +11,7 @@
 
 mod actions;
 mod adjusted;
+pub(crate) mod creation;
 mod distribution;
 mod fields;
 mod filter;
@@ -41,7 +42,7 @@ use split::{PanelResizeDrag, PanelSplit};
 use tree::pane_cache::{LeftPaneFrame, PaneCache};
 pub(crate) use window::StrategyRevealRequest;
 pub(crate) use window::{RevealField, open_goto_field, open_goto_named_field};
-pub use window::{RevealTarget, open, open_goto, open_goto_version, reveal_name};
+pub use window::{RevealTarget, open, open_goto, open_goto_version, reveal_created};
 use window::{STRATEGIES_HEADER_H, strategies_header};
 
 use std::cell::Cell;
@@ -198,19 +199,16 @@ pub struct StrategiesView {
     rules: Rules,
     /// Copied strategy or folder source data, retained for cross-core pasting.
     clipboard: Option<tree::ops::Clipboard>,
-    /// Names submitted for creation but not yet echoed by the core, keyed by core and name.
-    /// Reserving them prevents rapid pastes from reading one store snapshot and generating the same
-    /// name repeatedly. A reservation is cleared once the name appears in the store.
-    pending_names: HashSet<(CoreId, String)>,
     /// Click-selected folders and core roots, for highlighting and every set action: copy, cut,
     /// delete, move-to-folder, and paste-into-each. An empty path identifies a core root.
     ///
     /// A strategy selection empties this set; a plain non-root folder click retires strategy
     /// selection. Modified and core-root clicks preserve it, with folders taking paste precedence.
     folder_sel: HashSet<(CoreId, String)>,
-    /// The folder node last clicked or keyed to: the Shift anchor for `folder_sel`, and the
-    /// keyboard cursor while it is `Some`.
+    /// The keyboard cursor and target of paste and create.
     folder_anchor: Option<(CoreId, String)>,
+    /// The fixed end of the current Shift selection.
+    folder_range_start: Option<(CoreId, String)>,
     /// Pending selection prune for the search text, replaced on every keystroke.
     ///
     /// Pruning is irreversible, so a half-typed query must not drop rows keystroke by keystroke;
@@ -231,11 +229,6 @@ pub struct StrategiesView {
     /// Distinct from `flat_order`, which holds strategies alone because Shift ranges over
     /// strategies are what it was built for. Same writer discipline: render owns it.
     nav_order: Vec<tree::ops::NavNode>,
-    /// Cross-core cuts whose destination has not confirmed the copies yet.
-    ///
-    /// The source is retired only once every name comes back, so this is the queue that keeps a
-    /// move from becoming a deletion against an echo that never arrived.
-    cut_followups: Vec<tree::ui::CutFollowUp>,
     /// Notices raised away from a `Window`, drained by the next render.
     ///
     /// A background echo or a task completion has no `Window` to push a notification through, and
@@ -255,7 +248,7 @@ pub struct StrategiesView {
     op_input: Option<Entity<MoonInputState>>,
     /// Initial value used when rendering the next `op_input` instance.
     op_input_init: String,
-    /// Strategy expected from a core echo after create/paste, keyed by core and name.
+    /// A pending strategy reveal, keyed by ID after a creation or by name for an external request.
     /// Selected in the tree when it arrives, then cleared.
     pending_select: Option<StrategyRevealRequest>,
     /// An id reveal that found no live row while the Deleted branch was still loading.
@@ -334,10 +327,6 @@ impl Render for StrategiesView {
             .with_window(|| window.window_handle().window_id().as_u64());
         crate::diag::bump(&crate::diag::STRAT_RENDER);
         crate::hotkeys::restore_root_focus(&self.focus, window, cx);
-        // A cross-core cut is settled HERE as well as from the store observer, so a destination
-        // core that goes quiet still lets the give-up window expire instead of leaving the source
-        // waiting forever.
-        self.reconcile_cut_followups(cx);
         // Notices raised without a `Window` — a background echo, a finished purge — are delivered
         // here. OUTSIDE the tree's shape guard on purpose: a notice must not depend on whether the
         // forest happened to change this frame.
@@ -346,7 +335,7 @@ impl Render for StrategiesView {
         }
         // Drain navigation from an order-line context menu or Orders Strat click before building
         // the tree so filter, expansion, and selection changes appear in this frame.
-        // A reveal by name may precede the core echo that assigns its id. Both immediate and
+        // A reveal may precede the echo that publishes the new row. Both immediate and
         // echo-resolved targets feed the same scroll path so selection and visibility stay coupled.
         let direct = self.drain_goto(window, cx);
         // Take the queued target even when a direct request wins; otherwise a later repaint could

@@ -164,6 +164,7 @@ impl StrategiesView {
     ) {
         match click {
             OverviewClick::Core(core) => {
+                self.cancel_pending_reveal(cx);
                 // A core the filters hide has no row to select or scroll to: clear them the way a
                 // strategy reveal does, quick filter included.
                 if self.core_hidden_by_filters(core, cx) {

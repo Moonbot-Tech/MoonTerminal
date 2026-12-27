@@ -2,54 +2,19 @@
 
 use moon_core::db::tuner::VarStats;
 
-/// A completed run's scoped baseline, established from its sample or its first fresh KPI reply.
+/// A completed run's own sample count and period end, before the first KPI refresh.
 #[derive(Clone, Copy, Default)]
-pub(super) struct SampleSnapshot {
-    sample: Option<(i64, i64)>,
-    pending_end: Option<i64>,
-}
+pub(super) struct SampleSnapshot(Option<(i64, i64)>);
 
 impl SampleSnapshot {
-    /// Capture the Fact column, which includes all closed trades in the selected scope.
-    pub(super) fn capture(stats: Option<&Vec<VarStats>>, end: i64) -> Self {
-        Self {
-            sample: stats.and_then(|s| s.first()).map(|s| (s.n, end)),
-            pending_end: None,
-        }
-    }
-
-    /// Use a pick's already returned sample count without reading the database again.
     pub(super) fn from_count(n: i64, end: i64) -> Self {
-        Self {
-            sample: Some((n, end)),
-            pending_end: None,
-        }
-    }
-
-    /// Ignore pre-fit cached counts until the existing post-fit KPI refresh publishes.
-    pub(super) fn after_run(end: i64) -> Self {
-        Self {
-            sample: None,
-            pending_end: Some(end),
-        }
-    }
-
-    /// Establish the baseline once, using only a successful new KPI response, never retained data.
-    pub(super) fn observe(&mut self, stats: Option<&Vec<VarStats>>) {
-        if let Some(end) = self.pending_end
-            && stats.is_some_and(|stats| !stats.is_empty())
-        {
-            *self = Self::capture(stats, end);
-        }
+        Self(Some((n, end)))
     }
 
     /// Warn after at least five new scoped trades and five percent growth, or a new period day.
     /// Without a completed run's baseline there is no evidence of a material change.
     pub(super) fn materially_changed(self, stats: Option<&Vec<VarStats>>, end: i64) -> bool {
-        if self.pending_end.is_some() {
-            return false;
-        }
-        let Some((sample, previous_end)) = self.sample else {
+        let Some((sample, previous_end)) = self.0 else {
             return false;
         };
         let threshold = 5.max(sample.saturating_add(19) / 20);

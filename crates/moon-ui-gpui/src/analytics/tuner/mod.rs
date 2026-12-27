@@ -333,42 +333,43 @@ impl AnalyticsView {
         );
     }
 
+    /// The last successful search may have covered only a subset of the editable fields.
+    fn last_v1_pick(&self) -> Option<String> {
+        let source = match self.strat_mode {
+            StratMode::Filters => self.tuner.last_pick.as_ref(),
+            StratMode::Time => self.time_tuner.last_pick.as_ref(),
+            StratMode::Coins => None,
+            StratMode::Ticks | StratMode::Backtest => {
+                self.ticks[self.strat_mode.ticks_axis()?].last_pick.as_ref()
+            }
+        }?;
+        Some(t!("analytics.tuner.last_pick", name = source).to_string())
+    }
+
     /// Change the selected strategy: detail + tuner scope.
     ///
     /// Args:
     ///     sel: New anchor strategy key and display name, or `None` for all strategies.
     ///     cx: GPUI context used to start replacement axis reads and repaint.
     fn set_sel_strategy(&mut self, sel: Option<(String, String)>, cx: &mut Context<Self>) {
-        self.cancel_axis_reads();
         self.sel_strategy = sel;
-        // The tuner/profile scope changed — the old computations (suggest included) are wrong.
-        self.tuner.invalidate();
-        // The "By time" schedule grid is PER strategy: reset it so the previous strategy's
-        // v1 does not leak onto the new one (otherwise Save would write foreign values).
-        self.time_tuner.reset_grid();
-        self.time_tuner.invalidate();
-        // The coin lists were edited against the PREVIOUS strategy; carried over they would
-        // read as "this strategy's coins". `invalidate` retires them along with the numbers.
-        self.coins.invalidate();
-        self.ticks.invalidate();
-        self.coin_lists.invalidate();
-        self.reload_axis(self.strat_mode, cx);
-        cx.notify();
+        self.time_tuner.change_strategy();
+        self.selection_scope_changed(cx);
     }
 
-    /// All currently selected strategies as write targets: the anchor first, then the
-    /// Additional Ctrl- or Shift-selected targets. Each key `strategyid@core_uid` maps to
-    /// `(sid, core, name)`.
-    ///
-    /// Gated by the ACTION authority, so it never offers a core the focused Auto group may not
-    /// write to. Read and display callers use [`Self::visible_targets`] with
-    /// [`Self::read_core_ids`] instead — the two answers differ on Auto+Overview, where the
-    /// unpinned core filter can put an out-of-group row on screen.
-    ///
-    /// Returns:
-    ///     Action-authorized targets only; refused retained rows are omitted without mutation.
+    /// Capture the entire visible selection. Write authority is checked for every
+    /// target together, so a mixed selection cannot silently shrink to a subset.
     fn selected_targets(&self) -> Vec<shared::SaveTarget> {
-        self.targets_visible_in(self.action_core_ids())
+        self.visible_targets(self.read_core_ids())
+            .map(|(sid, core, name)| {
+                Some(shared::SaveTarget {
+                    sid,
+                    core: core?,
+                    name: name.to_string(),
+                })
+            })
+            .collect::<Option<_>>()
+            .unwrap_or_default()
     }
 
     /// Walk the retained selection ONCE, anchor first, keeping the rows one core scope admits.
@@ -421,23 +422,6 @@ impl AnalyticsView {
             .collect()
     }
 
-    /// Resolve the retained selection against one concrete core scope, with owned names.
-    ///
-    /// Args:
-    ///     workspace: Core ids the caller admits, or `None` to admit every selected row.
-    ///
-    /// Returns:
-    ///     Anchor-first targets whose cores pass, leaving the retained selection untouched.
-    fn targets_visible_in(&self, workspace: Option<&[u64]>) -> Vec<shared::SaveTarget> {
-        self.visible_targets(workspace)
-            .map(|(sid, core, name)| shared::SaveTarget {
-                sid,
-                core,
-                name: name.to_string(),
-            })
-            .collect()
-    }
-
     /// Return action-authorized selected row keys without changing retained selection state.
     ///
     /// Returns:
@@ -453,21 +437,6 @@ impl AnalyticsView {
             .filter(|(key, _)| strategy_selection_visible(key, workspace))
             .map(|(key, _)| key.clone())
             .collect()
-    }
-
-    /// Retire tuner state whose retained selection became hidden by an Auto workspace change.
-    ///
-    /// Returns:
-    ///     Nothing; retained selection fields remain untouched for Classic restoration.
-    pub(in crate::analytics) fn reconcile_workspace_strategy_scope(&mut self) {
-        self.cancel_axis_reads();
-        self.tuner.invalidate();
-        self.time_tuner.reset_grid();
-        self.time_tuner.invalidate();
-        self.coins.invalidate();
-        self.ticks.invalidate();
-        self.coin_lists.invalidate();
-        self.write_error = None;
     }
 
     /// Shared filters over the Strategies period WITHOUT the selected strategy scope.
@@ -582,13 +551,8 @@ impl AnalyticsView {
         (self.visible_target_count(self.read_core_ids()) == 1).then_some(value)
     }
 
-    /// The SET of selected strategies changed while the anchor stayed put. Every number on the
-    /// page — the KPI matrix, histogram, and time profile — is computed over that set by
-    /// `tuner_query`, so Ctrl toggles and Shift range replacements make all of it stale.
-    ///
-    /// Deliberately NOT `set_sel_strategy`: that resets the schedule grid, and multi-select
-    /// exists precisely to tune values once and write them to many strategies. The anchor's
-    /// own coin detail does not change either.
+    /// Invalidate all calculations on a selection change. The editable variants
+    /// survive so a completed search can be tried on another selection.
     ///
     /// Args:
     ///     cx: GPUI context used to start replacement axis reads and repaint.
@@ -602,10 +566,6 @@ impl AnalyticsView {
         self.coins.invalidate();
         self.ticks.invalidate();
         self.coin_lists.invalidate();
-        // The write banner speaks about an edit that was kept for a retry. `invalidate` has
-        // just thrown that edit away with the scope it belonged to, so the banner would go on
-        // promising something recoverable that no longer exists.
-        self.write_error = None;
         self.reload_axis(self.strat_mode, cx);
         cx.notify();
     }
@@ -854,6 +814,24 @@ impl AnalyticsView {
                     (self.tapes_kpi(p, cx), grid)
                 }),
             };
+            let kpi = match self.last_v1_pick() {
+                None => kpi,
+                Some(label) => v_flex()
+                    .w_full()
+                    .flex_none()
+                    .child(kpi)
+                    .child(
+                        div()
+                            .id("tuner-v1-source")
+                            .w_full()
+                            .truncate()
+                            .text_size(design::t_caption(cx))
+                            .text_color(design::moon(p.text_soft))
+                            .tooltip(crate::panels::common::text_tooltip(label.clone()))
+                            .child(label),
+                    )
+                    .into_any_element(),
+            };
             if is_big {
                 let gap = layout::gap(cx);
                 let head = v_flex().w_full().gap(gap).child(kpi).child(params);
@@ -964,29 +942,34 @@ impl AnalyticsView {
         requested && self.strategy_data.data().is_none()
     }
 
-    /// Require a settled current baseline before preparing a new Save or Copy payload.
-    ///
-    /// Stale results remain useful on screen while cards refresh, but must not supply a
-    /// previous strategy's thresholds or coin lists to a write after selection changes.
-    ///
-    /// "Entry/Exit" is judged by scope, not by report freshness: its write sends the variant's
-    /// own values, so a report that moved under the same selection does not hold it back — on a
-    /// strategy that keeps trading, no reload ever ended on the generation it started with and
-    /// the buttons never lit (issue #1332). The other axes still wait for a settled read.
-    /// Coins waits for current per-coin stats, but not its display-only KPI matrix: a local
-    /// list edit re-arms that matrix before the same click requests the Save dialog.
-    pub(in crate::analytics::tuner) fn axis_write_ready(&self, kind: shared::TunerKind) -> bool {
+    /// A saved report can be analysed offline. Writing needs the selected core's own row and schema.
+    fn live_fields<'a>(&self, cx: &'a App) -> Option<moon_core::feed::StrategySource<'a>> {
+        let (sid, core, _) = self.visible_targets(self.read_core_ids()).next()?;
+        let data = self.backend.read(cx).session.store().core(core?)?;
+        if data.status != moon_core::feed::ConnStatus::Ready
+            || !data.strategy_rows_current
+            || !data.strategy_schema_current
+        {
+            return None;
+        }
+        let row = data.strategies.iter().find(|row| row.id == sid as u64)?;
+        data.strategy_fields(row, data.strategy_edit(row.id))
+    }
+
+    /// A report refresh cannot make edits to live settings stale. The lists, unlike
+    /// their KPIs, belong to the selection and are cleared by scope changes.
+    pub(in crate::analytics::tuner) fn axis_write_ready(
+        &self,
+        kind: shared::TunerKind,
+        cx: &App,
+    ) -> bool {
         if self.strategy_data.data().is_none() {
             return false;
         }
         match kind {
             shared::TunerKind::Ticks(axis) => self.ticks[axis].write_scope_settled(),
-            _ if self.strategy_dirty => false,
-            shared::TunerKind::Filter => fresh_tuner_data(&self.tuner.stats, self.tuner.dirty),
-            shared::TunerKind::Time => {
-                fresh_tuner_data(&self.time_tuner.stats, self.time_tuner.dirty)
-            }
-            shared::TunerKind::Coins => coins_write_ready(&self.coins),
+            shared::TunerKind::Filter | shared::TunerKind::Time => self.live_fields(cx).is_some(),
+            shared::TunerKind::Coins => coins_write_ready(&self.coin_lists),
         }
     }
 
@@ -1080,14 +1063,8 @@ impl AnalyticsView {
     }
 }
 
-/// Renderable stale data is insufficient authority for a new write while a read is pending.
-fn fresh_tuner_data<T>(state: &crate::load_state::LoadState<T>, dirty: bool) -> bool {
-    !dirty && matches!(state, crate::load_state::LoadState::Ready(_))
-}
-
-/// Check the Coins baseline independently of the window and its shared strategy-list guard.
-fn coins_write_ready(coins: &CoinsState) -> bool {
-    fresh_tuner_data(&coins.stats, coins.dirty)
+fn coins_write_ready(lists: &CoinListsState) -> bool {
+    lists.rows.data().is_some()
 }
 
 /// Retire only ordinary reads of the axis being left, preserving its edits and explicit jobs.

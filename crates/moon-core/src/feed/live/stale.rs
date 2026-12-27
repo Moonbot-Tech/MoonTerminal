@@ -124,14 +124,11 @@ pub(super) fn is_live_action(cmd: &CoreCmd) -> bool {
         | CoreCmd::SetMarket { .. }
         | CoreCmd::EditStrategyFields { .. }
         | CoreCmd::DeleteStrategy { .. }
-        | CoreCmd::DeleteStrategyIfUnchanged { .. }
         | CoreCmd::DeleteFolder { .. }
-        | CoreCmd::DeleteEmptyFolder { .. }
         | CoreCmd::CreateStrategies { .. }
         | CoreCmd::RestoreStrategy { .. }
         | CoreCmd::MoveStrategies { .. }
         | CoreCmd::AddFolder { .. }
-        | CoreCmd::RemoveFolder { .. }
         | CoreCmd::ReorderStrategies { .. }
         | CoreCmd::RefreshTransferAssets
         | CoreCmd::SetReportRowsDeleted { .. }

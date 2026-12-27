@@ -19,7 +19,7 @@ dialogs.operation: "Операция"
 
 # --- Dialog fields and hints ---
 dialogs.name_ph: "имя"
-dialogs.name_required: "Введите имя стратегии"
+dialogs.name_required: "Введите имя"
 dialogs.folder_prefix: "папка: %{path}"
 dialogs.into_prefix: "в: %{path}"
 dialogs.delete_confirm: "Удалить %{what}? Действие необратимо."

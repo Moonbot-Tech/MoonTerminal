@@ -1,22 +1,66 @@
-//! Atomic identity tests for delayed Analytics Tuner writes.
+//! Confirmation and dispatch of concrete strategy targets.
 
+use super::{inline_current, write_source};
+use crate::analytics::tuner::shared::{SaveDialog, SaveTarget};
+use moon_core::feed::{
+    ConnStatus, FeedMsg, SchemaField, SchemaFieldUi, SchemaKind, SchemaSection, StrategyEditPhase,
+    StrategyEditRow, StrategyRow, StrategySchemaModel,
+};
+use moon_core::session::store::CoreData;
 use std::collections::HashMap;
 
-use super::{
-    InlineWriteDecision, inline_write_decision, resolve_complete_target_cores,
-    save_authority_matches,
-};
-use crate::analytics::tuner::shared::{SaveAuthority, SaveDialog, SaveTarget};
+fn live_core(values: Vec<(String, String)>) -> CoreData {
+    let mut data = CoreData::new();
+    data.apply(FeedMsg::Status(ConnStatus::Ready));
+    let fields = [
+        ("SellByCustomEMA", ""),
+        ("CoinsBlackList", ""),
+        ("CoinsWhiteList", ""),
+        ("Comment", ""),
+        ("MinVolume", "100"),
+        ("MaxVolume", "100000"),
+        ("WorkingTime", ""),
+        ("WorkingWeekTime", ""),
+        ("IgnoreTime", "No"),
+        ("FundingBefore", "0"),
+        ("IgnoreFilters", "Yes"),
+    ]
+    .map(|(name, default)| SchemaField {
+        name: name.into(),
+        type_name: "String".into(),
+        ui: SchemaFieldUi::Edit,
+        picklist: vec![],
+        default: Some(default.into()),
+    });
+    data.apply(FeedMsg::StrategySchema(StrategySchemaModel {
+        kinds: vec![SchemaKind {
+            ordinal: 1,
+            name: "Test".into(),
+            sections: vec![SchemaSection {
+                title: "Test".into(),
+                fields: fields.to_vec(),
+            }],
+        }],
+    }));
+    data.apply(FeedMsg::Strategies(vec![StrategyRow {
+        id: 101,
+        name: "A".into(),
+        kind: "Test".into(),
+        kind_ordinal: 1,
+        folder_path: String::new(),
+        checked: false,
+        last_edit_ms: 0,
+        active: None,
+        is_short: false,
+        fields: values,
+    }]));
+    data
+}
 
 /// Classic's shared strategy id must keep each core's unedited formula digits on save and copy.
 #[test]
 fn classic_custom_ema_save_and_copy_keep_each_cores_formula() {
-    let targets = vec![SaveTarget {
-        sid: 101,
-        core: None,
-        name: "UNIT_01".into(),
-    }];
-    let live = HashMap::from([(101, vec![11, 22])]);
+    let targets = [target(101, 11), target(101, 22)];
     let sources = HashMap::from([
         (
             11,
@@ -44,35 +88,31 @@ fn classic_custom_ema_save_and_copy_keep_each_cores_formula() {
         &sources[&11].iter().cloned().collect(),
     )
     .unwrap();
-    let cores = resolve_complete_target_cores(&targets, &live).unwrap();
-    for (core, expected_formula, stop) in [
-        (11, "EMA(5s,1s)>0.4 AND EMA(15s,1s)<-0.5", "2"),
-        (22, "EMA(5s,1s)>0.4 AND EMA(15s,1s)<-0.8", "3"),
+    for (target, expected_formula, stop) in [
+        (&targets[0], "EMA(5s,1s)>0.4 AND EMA(15s,1s)<-0.5", "2"),
+        (&targets[1], "EMA(5s,1s)>0.4 AND EMA(15s,1s)<-0.8", "3"),
     ] {
-        assert!(cores[0].contains(&core));
-        let own = sources[&core].iter().cloned().collect();
-        assert!(super::target_slots_valid(&own, &edits, Some(&expected)));
+        let core = target.core;
+        let data = live_core(sources[&core].clone());
+        let (_, source) = write_source(Some(&data), target, None).unwrap();
+        let changes = super::target_changes(
+            &super::formula_source(source, &edits),
+            &edits,
+            Some(&expected),
+        )
+        .unwrap();
         assert_eq!(edits[0].0, "SellByCustomEMA#1");
         assert_eq!(
-            super::target_changes(&own, &edits, Some(&expected)).unwrap(),
+            changes,
             vec![("SellByCustomEMA".into(), expected_formula.into())]
         );
-        let copied: HashMap<_, _> =
-            super::copy_target_fields(&sources[&core], &edits, Some(&expected))
-                .unwrap()
-                .into_iter()
-                .collect();
+        let copied: HashMap<_, _> = super::copy_target_fields(source, &changes, None)
+            .into_iter()
+            .collect();
         assert_eq!(copied["SellByCustomEMA"], expected_formula);
         assert_eq!(copied["StopLoss"], stop);
         assert!(!copied.contains_key("SellByCustomEMA#1"));
     }
-    let stale = vec![("SellByCustomEMA".into(), "EMA(5s,1s)>888".into())];
-    assert!(!super::target_slots_valid(
-        &stale.iter().cloned().collect(),
-        &edits,
-        Some(&expected)
-    ));
-    assert!(super::copy_target_fields(&stale, &edits, Some(&expected)).is_none());
 }
 
 /// Folding a shared draft before choosing its target would overwrite other targets' thresholds.
@@ -112,13 +152,7 @@ fn custom_ema_save_and_copy_refuse_changed_formula_identity() {
     let mut draft = crate::analytics::tuner::ticks::state::TicksState::default();
     draft.capture_formula_identity(Some(expected.clone()));
     draft.set_variant("SellByCustomEMA#1", "0.4".into());
-    let targets = vec![SaveTarget {
-        sid: 101,
-        core: None,
-        name: "UNIT_01".into(),
-    }];
-    let cores =
-        resolve_complete_target_cores(&targets, &HashMap::from([(101, vec![11, 22])])).unwrap();
+    let targets = [target(101, 11), target(101, 22)];
     for changed in ["EMA(60s,1s) < 0.2", "EMA(60s,1s) > 0.2", "EMA(5s,1s) < 0.2"] {
         let sources = HashMap::from([
             (11, source.clone()),
@@ -130,24 +164,18 @@ fn custom_ema_save_and_copy_refuse_changed_formula_identity() {
         draft.capture_formula_identity(moon_core::db::tuner::ticks::params::formula_identity(
             &sources[&22],
         ));
-        let producer = super::SaveProducer::FormulaSelection(draft.formula_identity.clone());
-        assert_eq!(producer.formula_identity(), Some(&expected));
-        let saved: Option<Vec<_>> = cores[0]
+        assert_eq!(draft.formula_identity.as_ref(), Some(&expected));
+        let saved: Option<Vec<_>> = targets
             .iter()
-            .map(|core| super::target_changes(&sources[core], &edits, producer.formula_identity()))
-            .collect();
-        let copied: Option<Vec<_>> = cores[0]
-            .iter()
-            .map(|core| {
-                let fields: Vec<_> = sources[core]
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
-                super::copy_target_fields(&fields, &edits, producer.formula_identity())
+            .map(|target| {
+                super::target_changes(
+                    &sources[&target.core],
+                    &edits,
+                    draft.formula_identity.as_ref(),
+                )
             })
             .collect();
-        assert!(saved.is_none(), "stale save accepted: {changed}");
-        assert!(copied.is_none(), "stale copy accepted: {changed}");
+        assert!(saved.is_none(), "stale save or copy accepted: {changed}");
     }
     let original = HashMap::from([(
         "SellByCustomEMA".into(),
@@ -167,7 +195,6 @@ fn custom_ema_save_and_copy_refuse_changed_formula_identity() {
 fn seam_mixed_save_preview_lists_every_targets_exact_rows() {
     let targets = vec![target(101, 11), target(202, 22)];
     let dlg = SaveDialog {
-        authority: authority(3, 7, vec![11, 22], &targets),
         targets,
         changes: Vec::new(),
         olds: Vec::new(),
@@ -179,9 +206,7 @@ fn seam_mixed_save_preview_lists_every_targets_exact_rows() {
             vec![("MinVolume".into(), "20".into())],
         ]),
         per_target_olds: vec![vec![Some("2".into()), None], vec![Some("10".into())]],
-        notes: Vec::new(),
-        warns: Vec::new(),
-        copy: false,
+        ..Default::default()
     };
     let groups = super::save_preview_groups(&dlg).expect("aligned payload");
     let rows: Vec<_> = groups
@@ -222,142 +247,219 @@ fn seam_mixed_save_preview_lists_every_targets_exact_rows() {
 fn target(sid: i64, core: u64) -> SaveTarget {
     SaveTarget {
         sid,
-        core: Some(core),
+        core,
         name: format!("strategy-{sid}"),
     }
 }
 
-/// Build the Auto authority for an ordered target set and concrete workspace.
-fn authority(
-    dialog_seq: u64,
-    generation: u64,
-    workspace_cores: Vec<u64>,
-    targets: &[SaveTarget],
-) -> SaveAuthority {
-    SaveAuthority {
-        producer: super::SaveProducer::Selection,
-        dialog_seq,
-        workspace_generation: Some(generation),
-        workspace_cores: Some(workspace_cores),
-        targets: targets.iter().map(|t| (t.sid, t.core)).collect(),
+#[test]
+fn check_every_address_against_its_own_core_before_any_dispatch() {
+    let a = live_core(vec![]);
+    let mut b = CoreData::new();
+    let targets = [target(101, 11), target(101, 22)];
+    let plan = |b: &CoreData, allowed: Option<&[u64]>| {
+        targets
+            .iter()
+            .zip([&a, b])
+            .map(|(target, data)| write_source(Some(data), target, allowed).map(|_| target.core))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    assert_eq!(plan(&b, None), Err("analytics.purge.gate_offline"));
+    b.apply(FeedMsg::Status(ConnStatus::Ready));
+    assert_eq!(plan(&b, None), Err("strat.tree_empty_loading"));
+    b.apply(FeedMsg::Strategies(a.strategies.clone()));
+    assert_eq!(plan(&b, None), Err("strat.no_schema"));
+    b.apply(FeedMsg::StrategySchema(a.schema.clone().unwrap()));
+    assert_eq!(
+        plan(&b, Some(&[11])),
+        Err("analytics.purge.gate_out_of_workspace")
+    );
+    assert_eq!(plan(&b, Some(&[11, 22])), Ok(vec![11, 22]));
+    b.apply(FeedMsg::Strategies(vec![]));
+    assert_eq!(plan(&b, None), Err("analytics.write_missing"));
+}
+
+#[test]
+fn a_new_client_must_publish_its_own_lists_even_after_ready() {
+    let mut data = live_core(vec![("CoinsBlackList".into(), "ETH".into())]);
+    let target = target(101, 11);
+    let list = |data: &CoreData| {
+        write_source(Some(data), &target, None)
+            .ok()
+            .and_then(|(_, source)| source.text("CoinsBlackList").map(str::to_owned))
+    };
+    data.strategy_edits.push(StrategyEditRow {
+        id: 101,
+        phase: StrategyEditPhase::Pending,
+        submitted_at_ms: 0,
+        fields: vec![("CoinsBlackList".into(), "ETH,XRP".into())],
+    });
+    data.apply(FeedMsg::Status(ConnStatus::Stage("reconnecting".into())));
+    data.apply(FeedMsg::Status(ConnStatus::Ready));
+    assert_eq!(list(&data).as_deref(), Some("ETH,XRP"));
+
+    data.apply(FeedMsg::Status(ConnStatus::Connecting));
+    data.apply(FeedMsg::Status(ConnStatus::Ready));
+    assert_eq!(list(&data), None);
+    assert_eq!(data.strategies.len(), 1);
+    assert!(data.strategy_edits.is_empty());
+    let fresh = live_core(vec![("CoinsBlackList".into(), "ETH,SOL".into())]);
+    data.apply(FeedMsg::Strategies(fresh.strategies.clone()));
+    assert_eq!(list(&data), None, "retained schema");
+    data.apply(FeedMsg::StrategySchema(fresh.schema.unwrap()));
+    assert_eq!(list(&data).as_deref(), Some("ETH,SOL"));
+
+    data.apply(FeedMsg::CoreProcessRestarted);
+    assert_eq!(list(&data), None);
+    let mut retained = fresh.strategies.clone();
+    retained[0].name = "partial".into();
+    data.apply(FeedMsg::StrategiesRetained(retained));
+    assert_eq!(data.strategies[0].name, "partial");
+    assert_eq!(list(&data), None);
+    data.apply(FeedMsg::Strategies(fresh.strategies));
+    assert_eq!(list(&data).as_deref(), Some("ETH,SOL"));
+}
+
+#[test]
+fn losing_the_last_other_coin_needs_an_explicit_clear_on_this_target() {
+    use crate::analytics::tuner::coins::state::PendingDelta;
+    let delta = PendingDelta {
+        removed_wl: vec!["BTC".into()],
+        ..Default::default()
+    };
+    let apply = |coins: &str, previewed| {
+        let data = live_core(vec![("CoinsWhiteList".into(), coins.into())]);
+        let (_, source) = write_source(Some(&data), &target(101, 11), None).unwrap();
+        delta.apply_to(source, None, previewed)
+    };
+    assert_eq!(apply("BTC,ETH", None).unwrap()[0].1, "ETH");
+    assert!(apply("BTC", Some(&[])).is_none());
+    let black = ["CoinsBlackList".to_string()];
+    let white = ["CoinsWhiteList".to_string()];
+    assert!(apply("BTC", Some(&black)).is_none());
+    assert_eq!(apply("BTC", Some(&white)).unwrap()[0].1, "");
+    assert_eq!(apply("BTC,SOL", Some(&[])).unwrap()[0].1, "SOL");
+}
+
+#[test]
+fn latest_coin_list_and_pending_comment_survive_confirmation_and_copy() {
+    use crate::analytics::tuner::coins::state::PendingDelta;
+    let mut data = live_core(vec![
+        ("CoinsBlackList".into(), "ETH".into()),
+        ("Comment".into(), "first".into()),
+    ]);
+    let target = target(101, 11);
+    let delta = PendingDelta {
+        added_bl: vec!["BTC".into()],
+        removed_bl: vec!["ETH".into()],
+        ..Default::default()
+    };
+    let (_, source) = write_source(Some(&data), &target, None).unwrap();
+    assert_eq!(delta.apply_to(source, None, None).unwrap()[0].1, "BTC");
+    let card = moon_core::db::tuner::StratFilters::from_live(source);
+    assert_eq!(card.bounds["dvol"], (Some(100.), Some(100000.)));
+    assert!(card.factory.contains("dvol"));
+    data.strategy_edits.push(StrategyEditRow {
+        id: 101,
+        submitted_at_ms: 1,
+        phase: StrategyEditPhase::Pending,
+        fields: vec![
+            ("CoinsBlackList".into(), "ETH,SOL_0626".into()),
+            ("Comment".into(), "latest".into()),
+        ],
+    });
+    let (_, source) = write_source(Some(&data), &target, None).unwrap();
+    let edits = delta.apply_to(source, None, None).unwrap();
+    assert_eq!(edits, [("CoinsBlackList".into(), "BTC,SOL_0626".into())]);
+    let copied: HashMap<_, _> = super::copy_target_fields(source, &edits, None)
+        .into_iter()
+        .collect();
+    assert_eq!(copied["Comment"], "latest");
+    assert_eq!(copied["CoinsBlackList"], "BTC,SOL_0626");
+
+    data.strategy_edits[0].phase = StrategyEditPhase::TimedOut;
+    let (_, source) = write_source(Some(&data), &target, None).unwrap();
+    assert_eq!(delta.apply_to(source, None, None).unwrap(), edits);
+    let latest = "ETH,SOL_0626,XRP";
+    let copied: HashMap<_, _> = super::copy_target_fields(source, &[], Some(latest))
+        .into_iter()
+        .collect();
+    assert_eq!(copied["Comment"], "latest");
+    assert_eq!(copied["CoinsBlackList"], latest);
+    let edits = delta.apply_to(source, Some(latest), None).unwrap();
+    let copied: HashMap<_, _> = super::copy_target_fields(source, &edits, Some(latest))
+        .into_iter()
+        .collect();
+    assert_eq!(copied["CoinsBlackList"], "BTC,SOL_0626,XRP");
+}
+
+#[test]
+fn a_weekday_edit_keeps_each_live_daily_window_and_wakes_stored_limits() {
+    use crate::analytics::tuner::{filter::wake, time::state::TimeTunerState};
+    let _locale = crate::test_locale::force("en");
+    let mut grid = TimeTunerState::load();
+    grid.bounds[0][0] = ("1".into(), "5".into());
+    grid.ign_filters_cur = true;
+    grid.ignore_cur = true;
+    let changes = grid.changes();
+    assert!(!changes.iter().any(|(key, _)| key == "WorkingTime"));
+    for (core, window) in [(11, "10:00-11:00"), (22, "5-10")] {
+        let data = live_core(vec![
+            ("WorkingTime".into(), window.into()),
+            ("IgnoreTime".into(), "YES".into()),
+            ("FundingBefore".into(), "60".into()),
+        ]);
+        let (_, source) = write_source(Some(&data), &target(101, core), None).unwrap();
+        let card = moon_core::db::tuner::StratFilters::from_live(source);
+        assert_eq!(
+            grid.retained_windows(source, &changes),
+            [format!("WorkingTime={window}")]
+        );
+        let warnings = wake::warnings(&card, &changes, false).join(" ");
+        assert!(warnings.contains("MaxVolume"));
+        assert!(warnings.contains("FundingBefore = 60"));
+        for remaining in ["IgnoreFilters", "IgnoreTime"] {
+            let partial = changes
+                .iter()
+                .filter(|(name, _)| name != remaining)
+                .cloned()
+                .collect::<Vec<_>>();
+            assert!(
+                !wake::warnings(&card, &partial, false)
+                    .join(" ")
+                    .contains("FundingBefore")
+            );
+        }
+        assert_eq!(wake::warnings(&card, &changes, true).len(), 1);
+        assert!(grid.retained_windows(source, &[]).is_empty());
     }
 }
 
-/// `save.rs:save_authority_matches` must compare the complete target list and workspace scope;
-/// replacing equality with surviving-target filtering would turn an A+B Save into a B-only write.
 #[test]
-fn a_multi_core_save_is_refused_whole_when_one_target_becomes_hidden() {
-    let captured = vec![target(101, 11), target(202, 22)];
-    let auth = authority(3, 7, vec![11, 22], &captured);
-    let surviving = vec![target(202, 22)];
-
-    assert!(!save_authority_matches(
-        &auth,
-        3,
-        Some(7),
-        Some(&[22]),
-        &surviving
-    ));
-    assert!(save_authority_matches(
-        &auth,
-        3,
-        Some(7),
-        Some(&[22, 11]),
-        &captured
-    ));
-}
-
-/// `save.rs:save_authority_matches` must retain the generation check even when scope and targets
-/// look identical again; removing it resurrects an old confirmation after A -> B -> A.
-#[test]
-fn returning_to_the_same_scope_does_not_resurrect_an_old_save() {
-    let targets = vec![target(101, 11)];
-    let auth = authority(3, 7, vec![11], &targets);
-
-    assert!(!save_authority_matches(
-        &auth,
-        3,
-        Some(9),
-        Some(&[11]),
-        &targets
-    ));
-}
-
-/// `save.rs:resolve_complete_target_cores` must collect with `Option`; changing a missing concrete
-/// target to `continue` would produce and dispatch the surviving B plan.
-#[test]
-fn live_target_drift_returns_no_plan_instead_of_a_partial_plan() {
-    let targets = vec![target(101, 11), target(202, 22)];
-    let live = HashMap::from([(101, Vec::new()), (202, vec![22])]);
-
-    assert_eq!(resolve_complete_target_cores(&targets, &live), None);
-}
-
-/// `save.rs:resolve_complete_target_cores` must preserve `None`-core fan-out in Classic; forcing
-/// concrete authority there would stop the existing legacy all-live-copies Save behavior.
-#[test]
-fn classic_aggregate_target_remains_intentionally_unscoped() {
-    let targets = vec![SaveTarget {
-        sid: 101,
-        core: None,
-        name: "legacy".to_string(),
-    }];
-    let live = HashMap::from([(101, vec![11, 22])]);
-
-    assert_eq!(
-        resolve_complete_target_cores(&targets, &live),
-        Some(vec![vec![11, 22]])
-    );
-}
-
-/// `save.rs:resolve_complete_target_cores` must reject an empty legacy target before grouping;
-/// returning an empty vector would still let another target in the same Classic batch dispatch.
-#[test]
-fn missing_classic_aggregate_target_also_refuses_the_complete_batch() {
-    let targets = vec![
-        SaveTarget {
-            sid: 101,
-            core: None,
-            name: "missing".to_string(),
-        },
-        target(202, 22),
-    ];
-    let live = HashMap::from([(101, Vec::new()), (202, vec![22])]);
-
-    assert_eq!(resolve_complete_target_cores(&targets, &live), None);
-}
-
-/// Removing either inline guard would allow stale authority or an edited V1 to be sent.
-#[test]
-fn ticks_inline_write_refuses_stale_authority_and_changed_v1_without_clearing_the_draft() {
-    let targets = vec![target(303, 33)];
-    let auth = authority(4, 8, vec![33], &targets);
-    let confirm = vec![("StopLoss".to_string(), "1.7".to_string())];
+fn inline_confirmation_checks_the_whole_selection_and_variant() {
     let mut draft = crate::analytics::tuner::ticks::state::TicksState::default();
     draft.set_variant("StopLoss", "1.7".into());
+    let write = SaveDialog {
+        targets: vec![target(303, 33), target(303, 44)],
+        changes: draft.variant_changes(),
+        ..Default::default()
+    };
     let current = draft.variant_changes();
-    let stale = save_authority_matches(&auth, 4, Some(10), Some(&[33]), &targets);
-    assert_eq!(
-        inline_write_decision(&confirm, &current, stale),
-        InlineWriteDecision::Drop
-    );
-    assert_eq!(draft.variant_changes(), confirm);
-    let valid = save_authority_matches(&auth, 4, Some(8), Some(&[33]), &targets);
-    assert_eq!(
-        inline_write_decision(&confirm, &current, valid),
-        InlineWriteDecision::Send
-    );
+    assert!(inline_current(&write, &write.targets, &current));
+    assert!(!inline_current(&write, &write.targets[..1], &current));
+    assert!(!inline_current(
+        &write,
+        &[target(303, 33), target(304, 44)],
+        &current
+    ));
     draft.set_variant("StopLoss", "2.6".into());
-    assert_eq!(
-        inline_write_decision(&confirm, &draft.variant_changes(), valid),
-        InlineWriteDecision::Drop
-    );
-    assert_eq!(
-        draft.variant_changes(),
-        vec![("StopLoss".to_string(), "2.6".to_string())]
-    );
+    assert!(!inline_current(
+        &write,
+        &write.targets,
+        &draft.variant_changes()
+    ));
+    assert_eq!(draft.variant_changes(), [("StopLoss".into(), "2.6".into())]);
 }
-
 /// The dialog's real backdrop over a control of the page, closed by a click or a key.
 struct BackdropProbe {
     focus: gpui::FocusHandle,

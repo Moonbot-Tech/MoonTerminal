@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use crate::applog::LogLine;
+use crate::feed::StrategyEditCursor;
 use crate::feed::{
     AssetsSnapshot, ChartAlertUpdate, ChartTextRows, ClientSettings, ConnStatus, CoreFeatures,
     CoreTelegramState, CoreTgEvent, DetectRow, EngineActionKind, EngineActionResult,
@@ -117,6 +118,10 @@ pub struct CoreData {
     pub tg_opened: VecDeque<i64>,
     /// Latest core strategy snapshot for the Strategies window.
     pub strategies: Vec<StrategyRow>,
+    /// Retained rows stay visible during a client replacement, even if the new feed
+    /// has strategy delivery disabled. A tuner write needs this client's own publications.
+    pub strategy_rows_current: bool,
+    pub strategy_schema_current: bool,
     /// Open (pending or timed-out) strategy edits, FULL REPLACE on every `FeedMsg::StrategyEdits`.
     pub strategy_edits: Vec<StrategyEditRow>,
     /// Advances on every `FeedMsg::StrategyEdits`, gating a surface that renders open edits.
@@ -857,6 +862,8 @@ impl CoreData {
             tg_events_seq: 0,
             tg_opened: VecDeque::new(),
             strategies: Vec::new(),
+            strategy_rows_current: false,
+            strategy_schema_current: false,
             strategy_edits: Vec::new(),
             strategy_edit_rev: 0,
             strategy_edit_notes: VecDeque::new(),
@@ -1246,6 +1253,37 @@ impl CoreData {
         self.strategy_edits.iter().find(|row| row.id == id)
     }
 
+    /// Only pending edits contribute to the displayed value. A timeout is not a confirmation.
+    pub fn pending_strategy_edit(&self, id: u64) -> Option<&StrategyEditRow> {
+        self.strategy_edit(id)
+            .filter(|edit| edit.phase == StrategyEditPhase::Pending)
+    }
+
+    fn publish_strategies(&mut self, rows: Vec<StrategyRow>, current: bool) {
+        self.strategy_rows_current = current;
+        self.strategies = rows;
+        self.refresh_strategy_activity();
+        self.strategies_rev = self.strategies_rev.wrapping_add(1);
+    }
+
+    /// Pair a live strategy with the matching schema, never with one from another core.
+    pub fn strategy_fields<'a>(
+        &'a self,
+        row: &'a StrategyRow,
+        edit: Option<&'a StrategyEditRow>,
+    ) -> Option<crate::feed::StrategySource<'a>> {
+        Some(crate::feed::StrategySource {
+            row,
+            kind: self
+                .schema
+                .as_ref()?
+                .kinds
+                .iter()
+                .find(|kind| kind.ordinal == row.kind_ordinal)?,
+            edit,
+        })
+    }
+
     /// Return resolved strategy-edit notes pushed since `seq`, oldest first.
     ///
     /// `seq` is a value returned by [`StrategyEditNote::seq`] from a previous read, or `0` to read
@@ -1257,31 +1295,94 @@ impl CoreData {
             .filter(move |note| note.seq > seq)
     }
 
-    /// Classify one pending strategy edit against notes pushed since `since` and this core's open
-    /// rows.
-    ///
-    /// The three-way rule this codifies -- a resolving note wins, else a `TimedOut` open row,
-    /// else still pending -- used to be reimplemented at every call site that watches a submitted
-    /// edit; keeping it here means the two watchers (the coin-menu toast queue and the tuner's
-    /// bulk-write banner) can never drift apart on what counts as resolved. `TimedOut` is derived
-    /// only from the open row's phase, never from the note ring: upstream marks a timeout in
-    /// place and emits no resolved note for it.
-    ///
-    /// Args:
-    ///     id: Strategy id the caller submitted an edit for.
-    ///     since: The caller's own per-core note cursor (`0` to scan the whole retained ring).
-    ///         Not read or mutated by this call -- callers own their own cursor bookkeeping.
-    ///
-    /// Returns:
-    ///     The classification; see [`StrategyEditOutcome`].
-    pub fn resolve_strategy_edit(&self, id: u64, since: u64) -> StrategyEditOutcome {
-        if let Some(note) = self.strategy_edit_notes_since(since).find(|n| n.id == id) {
-            return StrategyEditOutcome::Resolved(note.result);
+    /// A freshly allocated ID belongs to this batch, but queue acceptance alone cannot
+    /// authorize deleting a source or checking a copy. Wait for the matching saved revision.
+    pub fn created_strategies(
+        &self,
+        batch: &moon_strategy_ops::ops::create::CreateOutcome,
+    ) -> Option<Vec<crate::feed::CreatedStrategy>> {
+        use crate::feed::{CreatedStrategy::*, StrategyEditResult};
+        use moon_strategy_ops::{fields::FieldOmission, ops::create::CreateItem};
+        let notes: HashMap<_, _> = self
+            .strategy_edit_notes
+            .iter()
+            .map(|note| (note.id, note))
+            .collect();
+        let rows: HashMap<_, _> = self.strategies.iter().map(|row| (row.id, row)).collect();
+        let mut omitted: HashMap<u64, Vec<String>> = HashMap::new();
+        for refusal in &batch.refusals {
+            for field in &refusal.fields {
+                if field.reason != FieldOmission::Service {
+                    omitted
+                        .entry(refusal.id)
+                        .or_default()
+                        .push(field.name.clone());
+                }
+            }
         }
-        if self.strategy_edit(id).map(|row| row.phase) == Some(StrategyEditPhase::TimedOut) {
-            return StrategyEditOutcome::TimedOut;
+        batch
+            .items
+            .iter()
+            .map(|item| {
+                let CreateItem::Queued(id) = item else {
+                    return Some(Unverified(Vec::new()));
+                };
+                // Keep the reservation until the submitted ID actually owns a live row.
+                let row = rows.get(id)?;
+                let mut fields = omitted.remove(id).unwrap_or_default();
+                if !fields.is_empty() {
+                    return Some(Unverified(fields));
+                }
+                let note = notes.get(id)?;
+                fields.extend(note.changes.iter().map(|change| change.name.clone()));
+                if !fields.is_empty()
+                    || note.result == StrategyEditResult::Superseded
+                    || note.sent_revision.1 != batch.last_date
+                    || self.strategy_edit(*id).is_some()
+                    || row.last_edit_ms != note.actual.last_edit_time().unix_millis()
+                {
+                    return Some(Unverified(fields));
+                }
+                Some(Confirmed(*id))
+            })
+            .collect()
+    }
+
+    /// Capture the boundary between earlier replies and a new edit, including any
+    /// timeout still visible until the feed publishes the replacement open row.
+    pub fn strategy_edit_cursor(&self, id: u64) -> StrategyEditCursor {
+        StrategyEditCursor {
+            id,
+            incarnation: self.operation_incarnation,
+            since: self.strategy_edit_note_seq,
+            previous_timeout: self
+                .strategy_edit(id)
+                .filter(|row| row.phase == StrategyEditPhase::TimedOut)
+                .map(|row| row.submitted_at_ms),
         }
-        StrategyEditOutcome::Pending
+    }
+
+    /// An open edit can be newer than a reply delivered in the same batch.
+    /// Once the strategy settles, use the last echo since submission.
+    pub fn resolve_strategy_edit(&self, cursor: StrategyEditCursor) -> StrategyEditOutcome<'_> {
+        if self.operation_incarnation != cursor.incarnation {
+            return StrategyEditOutcome::Interrupted;
+        }
+        if let Some(row) = self.strategy_edit(cursor.id) {
+            return if row.phase == StrategyEditPhase::TimedOut
+                && Some(row.submitted_at_ms) != cursor.previous_timeout
+            {
+                StrategyEditOutcome::TimedOut
+            } else {
+                StrategyEditOutcome::Pending
+            };
+        }
+        self.strategy_edit_notes
+            .iter()
+            .rev()
+            .take_while(|n| n.seq > cursor.since)
+            .find(|n| n.id == cursor.id)
+            .map_or(StrategyEditOutcome::Pending, StrategyEditOutcome::Resolved)
     }
 
     /// Begin a replacement feed without carrying endpoint-scoped telemetry across connections.
@@ -1492,6 +1593,16 @@ impl CoreData {
                 }
             }
             FeedMsg::Status(s) => {
+                // Only a new SDK client starts with Connecting, including a retry after
+                // a failed run. An in-place reconnect uses Stage and keeps its open edits.
+                if s == ConnStatus::Connecting {
+                    self.strategy_rows_current = false;
+                    self.strategy_schema_current = false;
+                    if !self.strategy_edits.is_empty() {
+                        self.strategy_edits.clear();
+                        self.strategy_edit_rev = self.strategy_edit_rev.wrapping_add(1);
+                    }
+                }
                 // Any non-Ready status marks the retained snapshot stale, so a reconnect cannot
                 // promote pre-outage figures on the strength of the status alone. What clears the
                 // marker is documented on `assets_stale` — including what it does NOT prove. The
@@ -1662,11 +1773,8 @@ impl CoreData {
                     self.detects_rev = self.detects_rev.wrapping_add(1);
                 }
             }
-            FeedMsg::Strategies(strategies) => {
-                self.strategies = strategies;
-                self.refresh_strategy_activity();
-                self.strategies_rev = self.strategies_rev.wrapping_add(1);
-            }
+            FeedMsg::Strategies(rows) => self.publish_strategies(rows, true),
+            FeedMsg::StrategiesRetained(rows) => self.publish_strategies(rows, false),
             FeedMsg::ReportRowsOutcome { ticket, confirmed } => {
                 // A purge waits on a handful of tickets at most; 64 keeps every live one.
                 if self.report_rows_outcomes.len() >= 64 {
@@ -1725,6 +1833,7 @@ impl CoreData {
                 }
             }
             FeedMsg::StrategySchema(schema) => {
+                self.strategy_schema_current = true;
                 self.schema = Some(schema);
                 self.schema_rev = self.schema_rev.wrapping_add(1);
             }
@@ -1914,6 +2023,7 @@ impl CoreData {
                 }
             }
             FeedMsg::RunStateForgotten | FeedMsg::CoreProcessRestarted => {
+                self.strategy_rows_current = false;
                 if matches!(msg, FeedMsg::CoreProcessRestarted) {
                     self.orders_confirmed = false;
                     self.report_caught_up = false;

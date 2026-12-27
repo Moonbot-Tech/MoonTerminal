@@ -298,6 +298,14 @@ impl Backend {
         )
     }
 
+    /// A confirmed multi-step strategy operation can outlive a rail selection.
+    /// The originating Auto group still has to own and display the addressed core.
+    pub(crate) fn strategy_group_allows(&self, group: &str, core: CoreId) -> bool {
+        self.workspace_mode(group) == WorkspaceMode::AutoTrading
+            && self.workspace_core_availability(group, core).is_available()
+            && self.core_displayed_in_group(group, core)
+    }
+
     /// Return a saved Auto core only while it remains a live member of the owning group.
     ///
     /// Args:

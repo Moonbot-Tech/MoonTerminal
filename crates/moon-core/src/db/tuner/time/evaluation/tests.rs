@@ -1,5 +1,5 @@
 use super::evaluate;
-use crate::db::tuner::{TimeAxes, TimeWindow};
+use crate::db::tuner::{TimeAxes, TimeWindow, format_working_time};
 
 /// Holdout losses cannot change the trained bounds; positive profit can still trail Fact.
 #[test]
@@ -13,6 +13,7 @@ fn fit_only_oldest_rows_and_compare_same_tail() {
     rows.extend([(0, 1, 2.0, 4), (0, 30, 20.0, 5), (0, 59, 3.0, 6)]);
     rows.reverse();
     let fit = evaluate(rows, Some(1), false, axes, 0.5);
+    assert_eq!(fit.sample_n, 6);
     assert_eq!(fit.suggestion.tod, Some(TimeWindow::Day(59, 1)));
     assert_eq!(fit.train.as_ref().unwrap().profit, 21.0);
     assert_eq!(fit.holdout.as_ref().unwrap().profit, 5.0);
@@ -22,6 +23,7 @@ fn fit_only_oldest_rows_and_compare_same_tail() {
     assert!(full.holdout.is_none());
     let small = evaluate(train, Some(4), false, axes, 1.0);
     assert!(small.train.is_none());
+    assert_eq!(small.sample_n, 3);
 }
 
 /// Equal-close groups stay together and drawdown follows UTC close, never civil schedule time.
@@ -56,10 +58,12 @@ fn rounded_kpi_matches_final_bounds() {
         (0, 1, 20.0, 1),
         (0, 4, -30.0, 2),
         (0, 12, 10.0, 3),
-        (0, 16, -50.0, 4),
+        (0, 15, -50.0, 4),
     ];
     let result = evaluate(rows, Some(1), true, axes, 1.0);
-    assert_eq!(result.suggestion.tod, Some(TimeWindow::Day(10, 15)));
+    let window = result.suggestion.tod.unwrap();
+    assert_eq!(window, TimeWindow::Day(10, 14));
+    assert_eq!(format_working_time(window), "00:10-00:15");
     assert_eq!(result.train.as_ref().unwrap().profit, 10.0);
     assert_eq!(result.train.as_ref().unwrap().n, 1);
 }

@@ -12,7 +12,7 @@ use moon_ui::MoonPalette;
 use rust_i18n::t;
 use std::rc::Rc;
 
-use super::super::shared::InlineWrite;
+use super::super::shared::SaveDialog;
 use super::axis::TicksAxis;
 use super::estimate::{duration_text, remaining_time};
 use super::sections::GridSection;
@@ -26,7 +26,7 @@ pub(super) use card::{SummaryActs, parameters_header, pinned_verdict_el, summary
 
 /// Immutable inline consent, captured before the user presses the final write button.
 pub(in crate::analytics::tuner) struct WriteConfirm {
-    pub write: InlineWrite,
+    pub write: SaveDialog,
     pub name: String,
     pub core: String,
     pub n: usize,
@@ -891,9 +891,9 @@ impl AnalyticsView {
     pub(super) fn ticks_summary_model(&self, axis: TicksAxis, cx: &App) -> SummaryModel {
         let human = crate::strategies::settings::human_labels(&self.backend.read(cx).layout);
         let mut model = SummaryModel::from_state(&self.ticks[axis], self.scope_label(), human);
-        model.write_enabled = !self.selected_targets().is_empty()
+        model.write_enabled = self.visible_target_count(self.action_core_ids()) > 0
             && self.ticks[axis].has_changes()
-            && self.axis_write_ready(axis.kind());
+            && self.axis_write_ready(axis.kind(), cx);
         model.copy_visible = !self.is_multi();
         model.write_error = self.write_error.clone();
         if let Some(data) = self.ticks[axis].data.data() {
@@ -990,7 +990,7 @@ impl AnalyticsView {
 
     /// Prepare inline consent and warning checks once, without opening another dialog.
     pub(super) fn ticks_begin_write(&mut self, axis: TicksAxis, cx: &mut Context<Self>) {
-        if !self.axis_write_ready(axis.kind()) {
+        if !self.axis_write_ready(axis.kind(), cx) {
             return;
         }
         let targets = self.selected_targets();
@@ -1002,17 +1002,30 @@ impl AnalyticsView {
             return;
         }
         let name = crate::analytics::summary::strat_display(&target.name);
-        let core = target
-            .core
-            .map(|uid| self.core_names.resolve(uid, &uid.to_string()).to_string())
-            .unwrap_or_else(|| t!("analytics.cores_all").to_string());
+        let core = self
+            .core_names
+            .resolve(target.core, &target.core.to_string())
+            .to_string();
         let model = self.ticks_summary_model(axis, cx);
         let (verdict, sentence) = consent_verdict(&self.ticks[axis], &model);
         let holdout_worse = matches!(verdict, Verdict::DontApply(Why::HoldoutWorse(_)));
         let reason = (!matches!(verdict, Verdict::Apply)).then_some(sentence);
-        let warns = self.ticks_write_warns(axis, &targets, &changes, cx);
+        let mut warns = self.ticks_write_warns(axis, &targets, &changes, cx);
+        if targets.len() > 1 {
+            warns.push(self.preview_targets(&targets));
+        }
+        warns.extend(self.last_v1_pick());
         let n = changes.len();
-        let write = self.begin_inline_write(targets, changes, cx);
+        let write = SaveDialog {
+            targets,
+            changes,
+            formula: self.ticks[axis].formula_identity.clone(),
+            ..Default::default()
+        };
+        if let Err(error) = self.checked_targets(&write, cx) {
+            self.set_write_error(error, cx);
+            return;
+        }
         self.ticks[axis].write_confirm = Some(WriteConfirm {
             write,
             name,

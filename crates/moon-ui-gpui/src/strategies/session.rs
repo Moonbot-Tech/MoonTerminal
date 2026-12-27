@@ -37,6 +37,8 @@ pub(crate) struct StrategiesSessionState {
     pub(crate) folder_sel: HashSet<(CoreId, String)>,
     /// The folder node last pointed at, which is the paste/create target and the keyboard cursor.
     pub(crate) folder_anchor: Option<(CoreId, String)>,
+    /// Fixed start of a Shift range across a window reopen.
+    pub(crate) folder_range_start: Option<(CoreId, String)>,
     /// Selected schema section index.
     pub(crate) selected_section: usize,
     /// Shift-range selection anchor.
@@ -72,6 +74,7 @@ impl StrategiesSessionState {
             sel: view.sel.clone(),
             folder_sel: view.folder_sel.clone(),
             folder_anchor: view.folder_anchor.clone(),
+            folder_range_start: view.folder_range_start.clone(),
             selected_section: view.selected_section,
             anchor: view.anchor,
             search: view.filter.search.clone(),
@@ -139,6 +142,7 @@ pub(super) fn collapse_strategies_expansion(state: &mut StrategiesSessionState) 
     state.expanded_deleted.clear();
     state.folder_sel.clear();
     state.folder_anchor = None;
+    state.folder_range_start = None;
 }
 
 /// The Auto rail overlay to open with.

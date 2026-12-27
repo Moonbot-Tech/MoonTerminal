@@ -104,30 +104,11 @@ use refresh::{
     visible_refresh,
 };
 
-/// A bulk tuner write still awaiting core evidence: a resolution or a reported `TimedOut` phase.
-///
-/// A timeout is not a rejection; a late core echo can still produce a resolution upstream. This
-/// watch remains active until it observes either a resolution or the reported timeout phase, so a
-/// queued send is not shown as an applied one without core evidence.
-///
-/// Each field is load-bearing:
-/// - `pending` holds exact (core, strategy) PAIRS rather than two parallel lists — a strategy id
-///   repeating across cores is normal here, and two lists would form a false Cartesian product.
-/// - `since` is captured PER CORE rather than as one shared cursor, because
-///   [`moon_core::feed::StrategyEditNote::seq`] is generated per `CoreData`; one scalar cursor
-///   would suppress another core's lower-sequence notes.
-/// - `since` is captured BEFORE the send loop: installed after dispatch, a fast resolution lands
-///   before the cursor exists and the outcome is missed entirely.
-/// - `pending` admits only successful queues: `send_bulk_changes` can fail per core, and waiting
-///   on a pair whose send failed would hang that pair forever.
+/// One queued edit awaiting evidence from its original core.
 pub(super) struct StrategyEditWatch {
-    /// Exact (core, strategy) pairs whose `edit_strategies` call SUCCEEDED.
-    pub(super) pending: Vec<(moon_core::session::CoreId, u64)>,
-    /// Per-core resolved-note cursor, captured before the first send and never advanced: each
-    /// drain rescans from it, since [`moon_core::session::CoreData::strategy_edit_notes_since`]
-    /// keeps its ring until eviction.
-    pub(super) since: HashMap<moon_core::session::CoreId, u64>,
-    pub(super) submitted: std::time::Instant,
+    cursor: moon_core::feed::StrategyEditCursor,
+    target: String,
+    submitted: std::time::Instant,
 }
 
 /// Strategy metric measurements belong to both a font scale and translated headings.
@@ -252,19 +233,10 @@ pub struct AnalyticsView {
     /// Whether the undated-close notice is expanded right now; mirrors
     /// [`AnalyticsSessionState::undated_expanded`], which owns its lifetime.
     pub(super) undated_expanded: bool,
-    /// The last write that did not reach a single core, in the user's words.
-    ///
-    /// A failed `edit_strategies` used to be a log line and nothing else, while the panel
-    /// reloaded and put the strategy's OLD values back — which is exactly what a successful
-    /// write looks like. The edit was gone and the user had been told it was saved.
+    /// Write failures and unconfirmed outcomes remain visible until dismissed.
     pub(super) write_error: Option<String>,
-    /// A bulk write still awaiting core evidence about each edit it queued.
-    ///
-    /// `write_error` alone only ever reported a SEND failure; a write the core silently altered,
-    /// overrode, or never answered rendered as success. This tracks the still-open pairs of the
-    /// most recent bulk write until every pair resolves or reports `TimedOut`, so the panel can
-    /// say what actually happened instead of merely that a command was queued.
-    pub(super) strategy_edit_watch: Option<StrategyEditWatch>,
+    /// Different targets may resolve in any order across multiple submissions.
+    strategy_edit_watch: HashMap<(moon_core::session::CoreId, u64), StrategyEditWatch>,
     /// The open "delete the strategy and its trades from the report" confirmation, if any.
     pub(in crate::analytics) strat_purge: Option<purge::PurgeOp>,
     /// Identity handed to each purge operation.

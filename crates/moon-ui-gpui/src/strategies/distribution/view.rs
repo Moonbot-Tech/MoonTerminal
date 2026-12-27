@@ -554,14 +554,14 @@ impl StrategiesView {
         let zone = self.display_zone.clone();
         let items = Period::ALL.into_iter().map(|period| {
             let view = view.clone();
-            MoonMenuItem::with_key(period.id(), period.title(&zone)).on_click(
-                move |_, _window, app| {
+            MoonMenuItem::with_key(period.id(), period.title(&zone))
+                .selected(self.dist.stats.period == period)
+                .on_click(move |_, _window, app| {
                     view.update(app, |this, cx| {
                         this.dist.stats.period = period;
                         cx.notify();
                     });
-                },
-            )
+                })
         });
         MoonDropdown::new("strat-dist-period")
             .label(self.dist.stats.period.title(&zone))

@@ -231,19 +231,53 @@ fn automation_trading_start() {
     golden("automation_trading_start", core);
 }
 
-/// Match empty-folder deletes against both the live and the submitted placement.
+/// Empty folders use the zero-ID deletion with no whole-tree replacement.
 #[test]
 fn empty_folder_delete() {
     let core = core(vec![row(10, "alpha", "dir/a")]);
-    let mut guard = PlacementGuard::new();
-    handle_delete_empty_folder(&core, &mut guard, "dir/c", vec![(10, "dir/a".into())])
-        .expect("matching placements")
-        .expect("empty folder delete");
+    handle_delete_folder(&core, "dir/c").expect("empty folder delete");
     assert!(matches!(
         core.into_calls().as_slice(),
         [moon_strategy_ops::recording::WireCall::Delete { strategy_id: 0, folder_path }]
             if folder_path == "dir/c"
     ));
+}
+
+/// A simultaneous update to a previously held row must not inherit a paste's origin.
+#[test]
+fn marks_only_the_newly_queued_ids_as_local() {
+    use moon_strategy_ops::recording::{WireCall, golden::spec};
+    for accepted in [true, false] {
+        let wire = core(vec![row(10, "alpha", "")]);
+        let wire = if accepted {
+            wire
+        } else {
+            wire.rejecting_sync()
+        };
+        let mut local = LocalStratEdits::new();
+        let result = handle_create(
+            &wire,
+            CORE,
+            &mut PlacementGuard::new(),
+            NOW,
+            &[spec("beta", None)],
+            &mut local,
+        );
+        assert!(!local.is_local(10));
+        let calls = wire.into_calls();
+        let [WireCall::Sync { rows }] = calls.as_slice() else {
+            panic!("one batch")
+        };
+        let id = rows[1].strategy_id;
+        assert_eq!(local.is_local(id), accepted);
+        assert_eq!(rows[1].last_date, result.last_date);
+        let expected = if accepted {
+            ops::create::CreateItem::Queued(id)
+        } else {
+            ops::create::CreateItem::Rejected(id)
+        };
+        assert_eq!(result.items, [expected]);
+    }
 }
 
 /// Only rows with applied fields claim local origin, and only after a successful submission.

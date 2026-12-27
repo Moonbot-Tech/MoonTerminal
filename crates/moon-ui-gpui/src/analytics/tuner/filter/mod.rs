@@ -2,8 +2,8 @@
 //! a 'Fact vs variants' KPI matrix, a
 //! from/to range builder per field and a profit histogram over the quantile buckets of
 //! the selected field. The scope is the strategy selected in the list (or all). Bounds retain
-//! the raw strings the user typed and start empty on every open because they describe one
-//! strategy's search. Only the search SETTINGS persist — restart count, quantile depth, seed,
+//! the entered text except where the core requires an integer. They start empty when
+//! opening the window. Only the search SETTINGS persist — restart count, quantile depth, seed,
 //! train share, which fields the checkboxes admit, and whether the search composes their set.
 //! The Detect group is offered only when every strategy in the current scope is a Drops detect,
 //! and its parameter is never written onto a strategy of another kind.
@@ -18,7 +18,7 @@ pub(in crate::analytics::tuner) mod schema_fit;
 /// Its own state: the threshold grid, the staged ignore flags, the suggestion settings.
 pub(in crate::analytics::tuner) mod state;
 /// What a save wakes besides the bounds it writes.
-mod wake;
+pub(super) mod wake;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -109,16 +109,6 @@ impl AnalyticsView {
         drops_only_scope(&data.strategies, &selected)
     }
 
-    /// SignalType of one write target, from the strategy list the page already loaded.
-    ///
-    /// `None` when that list is missing or has no row for the target. Save then treats the
-    /// target as not Drops and strips a Detect parameter rather than guessing a kind.
-    fn strategy_kind(&self, sid: i64, core: Option<u64>) -> Option<String> {
-        self.strategy_data
-            .data()
-            .and_then(|data| kind_of(&data.strategies, sid, core).map(str::to_string))
-    }
-
     /// Read numeric strategy-field defaults used to mark the factory bounds among a strategy's
     /// chips (`StratFilters::factory`; they hide nothing) — the same table the Entry/Exit model
     /// fills defaulted fields from
@@ -183,23 +173,13 @@ impl AnalyticsView {
         let show_overlay = self.axis_read_overlay(show_overlay);
         if !after_report {
             self.report_busy_retries.reset();
-            self.tuner.mark_dialog_draft_changed();
         }
         self.tuner.read_after_report = after_report;
         self.tuner.seq = self.tuner.seq.wrapping_add(1);
         let req = self.tuner.seq;
         let report_req = self.current_report_generation();
         let q = self.tuner_query();
-        // The "in strategy" chips are the ANCHOR's own thresholds — a per-strategy value
-        // that only means something for a lone selection (`current_if_single` blanks them
-        // otherwise). So they are read from the anchor, NOT from the multi-strategy scope
-        // of `q`: the diff Save computes must be against the core the write targets.
-        let anchor = self
-            .sel_strategy
-            .as_ref()
-            .and_then(|(k, _)| super::parse_strat_key(k));
-        let sid = anchor.map(|(s, _)| s);
-        let core = anchor.and_then(|(_, c)| c);
+        let strategy = self.filter_reader(cx);
         let drops_only = self.scope_is_drops_only();
         let variants = self.tuner.variants(drops_only);
         let wake = self.wake_inputs();
@@ -209,7 +189,6 @@ impl AnalyticsView {
         self.tuner.hist_loading = true;
         self.tuner.hist.begin();
         let hist_req = self.tuner.hist_seq;
-        let defaults = self.filter_defaults(cx);
         // Starting a KPI recomputation does not by itself retire the auto-suggestion. Input and
         // v1-destination edits retire it at their mutation sites, while unrelated refreshes may
         // carry the last completed verdict until one of those inputs changes.
@@ -224,11 +203,7 @@ impl AnalyticsView {
             show_overlay,
             cx,
             move || {
-                // The card first: the bounds a save would wake belong to THIS scope's strategy,
-                // and the one held from the previous read may be another's.
-                let sf = sid
-                    .map(|sid| moon_core::db::tuner::strategy_filters(sid, core, &defaults))
-                    .unwrap_or_default();
+                let sf = strategy();
                 let variants = match &wake {
                     Some(staged) => wake::with_woken(variants, &sf, staged, drops_only),
                     None => variants,
@@ -266,7 +241,6 @@ impl AnalyticsView {
                 // under a changed period label must belong to it, but a settled snapshot with a
                 // scheduled correction must not blink through the intermediate result.
                 let keep_stats = this.keep_on_catch_up(after_report, stats_outcome, report_req);
-                this.tuner.sample_snapshot.observe(stats.as_ref().ok());
                 this.tuner.stats.apply_or_keep(stats, keep_stats);
                 // `strategy_filters` is intentionally lossy and reports an unreadable row as
                 // `found=false`. An automatic report refresh must not turn that ambiguity into
@@ -282,6 +256,33 @@ impl AnalyticsView {
                 cx.notify();
             },
         );
+    }
+
+    /// Score woken fields and show the card from one source. Historical rows still work offline.
+    fn filter_reader(
+        &mut self,
+        cx: &Context<Self>,
+    ) -> impl FnOnce() -> Arc<StratFilters> + Send + use<> {
+        let live = self
+            .live_fields(cx)
+            .map(|source| Arc::new(StratFilters::from_live(source)));
+        let offline = if let Some(card) = &live {
+            self.tuner.strat = card.clone();
+            None
+        } else {
+            self.sel_strategy
+                .as_ref()
+                .and_then(|(key, _)| super::parse_strat_key(key))
+                .map(|(sid, core)| (sid, core, self.filter_defaults(cx)))
+        };
+        move || {
+            live.or_else(|| {
+                offline.map(|(sid, core, defaults)| {
+                    Arc::new(moon_core::db::tuner::strategy_filters(sid, core, &defaults))
+                })
+            })
+            .unwrap_or_default()
+        }
     }
 
     /// The staged toggles the what-if needs to lay the woken bounds under its variants, or
@@ -308,7 +309,6 @@ impl AnalyticsView {
         let show_overlay = self.axis_read_overlay(show_overlay);
         if user_edit {
             self.report_busy_retries.reset();
-            self.tuner.mark_dialog_draft_changed();
         }
         let retired = self
             .latest_reads
@@ -322,23 +322,14 @@ impl AnalyticsView {
         let drops_only = self.scope_is_drops_only();
         let variants = self.tuner.variants(drops_only);
         let wake = self.wake_inputs();
-        let anchor = self
-            .sel_strategy
-            .as_ref()
-            .and_then(|(key, _)| super::parse_strat_key(key));
-        let sid = anchor.map(|(sid, _)| sid);
-        let core = anchor.and_then(|(_, core)| core);
-        let defaults = self.filter_defaults(cx);
+        let strategy = self.filter_reader(cx);
         self.tuner.stats.begin();
         self.spawn_latest_db(
             &[super::super::bg::ReadLane::FilterKpi],
             show_overlay,
             cx,
             move || {
-                // The card first, as in the full reload: the woken bounds are this scope's.
-                let filters = sid
-                    .map(|sid| moon_core::db::tuner::strategy_filters(sid, core, &defaults))
-                    .unwrap_or_default();
+                let filters = strategy();
                 let variants = match &wake {
                     Some(staged) => wake::with_woken(variants, &filters, staged, drops_only),
                     None => variants,
@@ -353,7 +344,6 @@ impl AnalyticsView {
                 let stats_outcome = CatchUpOutcome::of_read(&stats);
                 let error = stats.as_ref().err().cloned();
                 let keep_stats = this.keep_on_catch_up(after_report, stats_outcome, report_req);
-                this.tuner.sample_snapshot.observe(stats.as_ref().ok());
                 this.tuner.stats.apply_or_keep(stats, keep_stats);
                 this.tuner.apply_strategy_read(filters, after_report);
                 this.tuner.dirty = super::super::refresh::report_result_is_stale(
@@ -504,20 +494,32 @@ impl AnalyticsView {
             slot.0.clone()
         };
         let state = cx.new(|cx| MoonInputState::new(window, cx).default_value(value));
-        cx.subscribe(&state, move |this, state, ev: &MoonInputEvent, cx| {
-            // Typing alone retires a running v1 suggestion, without committing the half-typed
-            // value or recomputing. The joint search runs WITHOUT the blocking overlay, so the
-            // user can type into this box while it works — and its completion overwrites every
-            // enabled v1 bound and drops the input entity. Waiting for Blur to notice would
-            // silently throw that edit away.
-            if vi == 0 && matches!(ev, MoonInputEvent::Change) {
-                this.tuner.invalidate_suggest();
-            }
-            if matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
-                let value = state.read(cx).value().to_string();
-                this.commit_bound(vi, fi, is_to, value, cx);
-            }
-        })
+        cx.subscribe_in(
+            &state,
+            window,
+            move |this, state, ev: &MoonInputEvent, window, cx| {
+                // Typing alone retires a running v1 suggestion, without committing the half-typed
+                // value or recomputing. The joint search runs WITHOUT the blocking overlay, so the
+                // user can type into this box while it works — and its completion overwrites every
+                // enabled v1 bound and drops the input entity. Waiting for Blur to notice would
+                // silently throw that edit away.
+                if vi == 0 && matches!(ev, MoonInputEvent::Change) {
+                    this.tuner.invalidate_suggest();
+                }
+                if matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
+                    let mut value = state.read(cx).value().to_string();
+                    if let Some(v) = parse_num(&value) {
+                        let saved = FIELDS[fi].saved_bound(v, is_to);
+                        if saved != v {
+                            value = fmt_bound(saved);
+                            state
+                                .update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+                        }
+                    }
+                    this.commit_bound(vi, fi, is_to, value, cx);
+                }
+            },
+        )
         .detach();
         self.tuner.inputs.insert(id, state.clone());
         state
@@ -1318,7 +1320,6 @@ impl AnalyticsView {
                         } else {
                             this.tuner.staged_ignore.insert(flag, !now);
                         }
-                        this.tuner.mark_dialog_draft_changed();
                         // The staged flags decide which stored bounds a save wakes, and the
                         // what-if lays those under its variants (`wake::with_woken`) — for a
                         // lone selection only, so a multi-select has nothing to recompute.
@@ -1450,91 +1451,14 @@ fn master_bit(currently: bool, on: bool, mapped: bool, offered: bool) -> bool {
     }
 }
 
-/// Whether `key` is a strategy parameter of a Detect field.
-///
-/// Matched through `FIELDS`, so a second Detect parameter is covered without a hard-coded name.
-fn is_detect_param(key: &str) -> bool {
-    FIELDS.iter().any(|spec| {
-        spec.class == FieldClass::Detect && (spec.p_min == Some(key) || spec.p_max == Some(key))
-    })
-}
-
-/// Change list to write onto a strategy of `kind`.
-///
-/// A Drops strategy keeps every parameter. Any other kind, including an unknown one, loses
-/// Detect parameters. The caller already excludes retained Detect bounds on a mixed read scope;
-/// this target check also protects stale or unknown write targets. The rest is unchanged.
-///
-/// Args:
-///     changes: Shared parameter edits, including a Comment stamp when one was added.
-///     kind: The target's `SignalType`, or `None` when the loaded list has no row for it.
-///
-/// Returns:
-///     The edits that may be written onto that target.
-fn changes_for_kind(changes: &[(String, String)], kind: Option<&str>) -> Vec<(String, String)> {
-    if kind.is_some_and(is_drops_kind) {
-        return changes.to_vec();
-    }
-    changes
-        .iter()
-        .filter(|(key, _)| !is_detect_param(key))
-        .cloned()
-        .collect()
-}
-
-/// Per-target change lists, with Detect parameters removed from every non-Drops target and the
-/// thresholds a target's core cannot store removed from that target ([`schema_fit`]).
-///
-/// When every target receives the same list, that list is the shared payload and the second
-/// value is `None`. A mixed selection has no shared list: the confirmation dialog draws the
-/// shared list as written to every target, and draws one group per target whenever individual
-/// payloads are present. Returning the anchor's list there would show `DropsPriceDelta` on a MoonShot
-/// target the write does not touch.
-///
-/// Args:
-///     changes: Shared edits before the kind filter.
-///     kinds: One kind per target, aligned with the target list. `None` is not Drops.
-///     shown: The fields each target's schema shows ([`schema_fit::shown_fields`]), aligned with
-///         the target list; a missing or `None` entry keeps every field.
-///     staged: The subheader toggles the user staged, which a removed threshold never takes back.
-///
-/// Returns:
-///     The shared payload (empty when the targets differ), and per-target lists when they differ.
+/// Share the preview only when each recipient's own kind, schema and slots led to identical edits.
 fn changes_by_target(
-    changes: &[(String, String)],
-    kinds: &[Option<&str>],
-    shown: &[Option<std::collections::HashSet<String>>],
-    staged: &HashMap<&'static str, bool>,
+    mut tailored: Vec<Vec<(String, String)>>,
 ) -> (Vec<(String, String)>, Option<Vec<Vec<(String, String)>>>) {
-    let tailored: Vec<Vec<(String, String)>> = kinds
-        .iter()
-        .enumerate()
-        .map(|(i, kind)| {
-            let shown = shown.get(i).and_then(Option::as_ref);
-            schema_fit::fit_to_schema(&changes_for_kind(changes, *kind), shown, staged)
-        })
-        .collect();
-    let uniform = tailored.windows(2).all(|pair| pair[0] == pair[1]);
-    if uniform {
-        let preview = tailored.first().cloned().unwrap_or_default();
-        (preview, None)
+    if tailored.windows(2).all(|pair| pair[0] == pair[1]) {
+        (tailored.pop().unwrap_or_default(), None)
     } else {
         (Vec::new(), Some(tailored))
-    }
-}
-
-/// Whether a tailored save still has a parameter to write.
-///
-/// A mixed selection can leave the anchor's preview empty while another target still has
-/// edits. That is a real write. An empty shared list, or a per-target set whose every list
-/// is empty, is not.
-fn changes_remain(
-    preview: &[(String, String)],
-    per_target: Option<&[Vec<(String, String)>]>,
-) -> bool {
-    match per_target {
-        Some(all) => all.iter().any(|row| !row.is_empty()),
-        None => !preview.is_empty(),
     }
 }
 

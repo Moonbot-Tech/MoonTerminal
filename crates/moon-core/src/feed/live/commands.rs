@@ -24,10 +24,7 @@ use moon_strategy_ops::ops::{
     self,
     checked::CheckedFailure,
     create::RestoreStrategy,
-    delete::{
-        DeleteRefused, delete_empty_folder as handle_delete_empty_folder,
-        delete_folder as handle_delete_folder, delete_if_unchanged as handle_delete_if_unchanged,
-    },
+    delete::{DeleteRefused, DeleteTarget, delete_folder as handle_delete_folder},
     edit::{EditRefusal, StrategyFieldEdits},
     folders::FolderOutcome,
 };
@@ -143,8 +140,8 @@ fn apply_latest_market_role(
 }
 
 /// Report the same terminal log line for a shared full-list submission.
-fn log_sync(server_id: u64, action: &str, outcome: ops::SyncOutcome) {
-    match outcome.submission {
+fn log_sync(server_id: u64, action: &str, outcome: &ops::SyncOutcome) {
+    match &outcome.submission {
         Some(Ok(())) => log::info!(
             "core {} {action} {} strategies",
             crate::feed::core_label(server_id),
@@ -485,7 +482,7 @@ fn handle_edit_fields(
             ),
         }
     }
-    log_sync(server_id, "edit", outcome.sync);
+    log_sync(server_id, "edit", &outcome.sync);
     for id in outcome.edited_ids {
         local_strat_edits.mark(id);
     }
@@ -493,8 +490,15 @@ fn handle_edit_fields(
 }
 
 /// Wrap a refused delete so the user command can emit its Engine-action report.
-fn handle_delete(wire: &impl StrategyWire, id: u64) -> Result<(), DeleteNotSent> {
-    ops::delete::delete_stopped(wire, id).map_err(DeleteNotSent)
+fn handle_delete(
+    wire: &impl StrategyWire,
+    target: &DeleteTarget,
+    placements: &PlacementGuard,
+    folder_path: &str,
+) -> Result<(), DeleteNotSent> {
+    target
+        .submit(wire, placements, folder_path)
+        .map_err(DeleteNotSent)
 }
 
 /// Create the requested rows and log the shared submission outcome.
@@ -504,10 +508,13 @@ fn handle_create(
     strategy_placements: &mut PlacementGuard,
     now: u64,
     specs: &[NewStrategySpec],
-) {
+    local: &mut LocalStratEdits,
+) -> ops::create::CreateOutcome {
     let outcome = ops::create::create_batch(wire, server_id, strategy_placements, now, specs);
     for (spec, item) in specs.iter().zip(&outcome.items) {
-        if *item == ops::create::CreateItem::FolderPathTooLong {
+        if let ops::create::CreateItem::Queued(id) = item {
+            local.mark(*id);
+        } else if *item == ops::create::CreateItem::FolderPathTooLong {
             let label = crate::feed::core_label(server_id);
             log::warn!(
                 "core {label} create strategy: not sent, folder path is {} bytes (maximum 255)",
@@ -515,10 +522,11 @@ fn handle_create(
             );
         }
     }
-    for refusal in outcome.refusals {
+    for refusal in &outcome.refusals {
         log_omitted_fields(server_id, "create", refusal.id, &refusal.fields);
     }
-    log_sync(server_id, "create", outcome.sync);
+    log_sync(server_id, "create", &outcome.sync);
+    outcome
 }
 
 /// Log the restore attempt and let the drain mark local origin only on acceptance.
@@ -533,7 +541,7 @@ fn handle_restore(
     let outcome = ops::create::restore(wire, strategy_placements, now, restore);
     log_omitted_fields(server_id, "restore", id, &outcome.refusals);
     let queued = outcome.sync.queued();
-    log_sync(server_id, "restore", outcome.sync);
+    log_sync(server_id, "restore", &outcome.sync);
     queued
 }
 
@@ -590,7 +598,7 @@ fn handle_move(
             crate::feed::core_label(server_id)
         );
     }
-    log_sync(server_id, "move", outcome.sync);
+    log_sync(server_id, "move", &outcome.sync);
 }
 
 /// Report a standalone folder-tree operation using the terminal's action text.
@@ -747,44 +755,26 @@ pub(super) fn drain_commands(
                     local_strat_edits,
                 );
             }
-            Ok(CoreCmd::DeleteStrategy { id }) => match handle_delete(client, id) {
-                Ok(()) => log::info!(
-                    "core {} delete strategy {id}",
-                    crate::feed::core_label(server.id)
-                ),
-                Err(error) => {
-                    log::warn!(
-                        "core {} delete strategy {id} failed: {error}",
-                        crate::feed::core_label(server.id)
-                    );
-                    error.report(tx);
-                }
-            },
-            Ok(CoreCmd::DeleteStrategyIfUnchanged {
-                id,
-                expected_placements,
+            Ok(CoreCmd::DeleteStrategy {
+                target,
+                folder_path,
+                report_failure,
             }) => {
-                if let Some(result) =
-                    handle_delete_if_unchanged(client, strategy_placements, id, expected_placements)
-                {
-                    if let Err(error) = result {
-                        log::warn!(
-                            "core {} delete unchanged strategy {id} failed: {error}",
-                            crate::feed::core_label(server.id)
-                        );
-                        // No toast: the Analytics purge, this command's one sender, waits for
-                        // the row to leave and shows its own failure; a toast would say it twice.
-                    } else {
-                        log::info!(
-                            "core {} delete unchanged strategy {id}",
-                            crate::feed::core_label(server.id)
-                        );
-                    }
-                } else {
-                    log::warn!(
-                        "core {} delete unchanged strategy {id} skipped: live or queued placements changed",
+                let id = target.id;
+                match handle_delete(client, &target, strategy_placements, &folder_path) {
+                    Ok(()) => log::info!(
+                        "core {} delete strategy {id}",
                         crate::feed::core_label(server.id)
-                    );
+                    ),
+                    Err(error) => {
+                        log::warn!(
+                            "core {} delete strategy {id} failed: {error}",
+                            crate::feed::core_label(server.id)
+                        );
+                        if report_failure {
+                            error.report(tx);
+                        }
+                    }
                 }
             }
             Ok(CoreCmd::DeleteFolder { path }) => {
@@ -794,46 +784,18 @@ pub(super) fn drain_commands(
                     handle_delete_folder(client, &path),
                 );
             }
-            Ok(CoreCmd::DeleteEmptyFolder {
-                path,
-                expected_placements,
-            }) => {
-                if let Some(result) = handle_delete_empty_folder(
-                    client,
-                    strategy_placements,
-                    &path,
-                    expected_placements,
-                ) {
-                    if let Err(error) = result {
-                        log::warn!(
-                            "core {} delete empty folder {path} failed: {error}",
-                            crate::feed::core_label(server.id)
-                        );
-                    } else {
-                        log::info!(
-                            "core {} delete empty folder {path}",
-                            crate::feed::core_label(server.id)
-                        );
-                    }
-                } else {
-                    log::warn!(
-                        "core {} delete empty folder {path} skipped: live or queued placements changed",
-                        crate::feed::core_label(server.id)
-                    );
-                }
-            }
-            Ok(CoreCmd::CreateStrategies { specs }) => {
+            Ok(CoreCmd::CreateStrategies { specs, reply }) => {
                 strategy_placements
                     .reserve_strategy_ids(crate::strat_db::known_strategy_ids(server.uid));
-                // The new IDs are assigned by the batch, so mark an edit to any ID.
-                local_strat_edits.mark_all();
-                handle_create(
+                let outcome = handle_create(
                     client,
                     server.id,
                     strategy_placements,
                     now_ms() as u64,
                     &specs,
+                    local_strat_edits,
                 );
+                let _ = reply.send(outcome);
             }
             Ok(CoreCmd::RestoreStrategy {
                 id,
@@ -870,13 +832,9 @@ pub(super) fn drain_commands(
                 let outcome = ops::folders::add_folder(client, strategy_placements, &path);
                 log_folder_edit(server.id, "add", &path, outcome);
             }
-            Ok(CoreCmd::RemoveFolder { path }) => {
-                let outcome = ops::folders::remove_folder(client, strategy_placements, &path);
-                log_folder_edit(server.id, "remove", &path, outcome);
-            }
             Ok(CoreCmd::ReorderStrategies { order }) => {
                 let outcome = ops::reorder::reorder(client, strategy_placements, &order);
-                log_sync(server.id, "reorder", outcome);
+                log_sync(server.id, "reorder", &outcome);
             }
             Ok(
                 ref cmd @ CoreCmd::TransferAsset {

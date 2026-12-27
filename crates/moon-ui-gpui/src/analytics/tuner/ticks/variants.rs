@@ -469,6 +469,9 @@ impl AnalyticsView {
         self.ticks[axis].sugg_refusal = None;
         self.ticks[axis].tapes.searched = false;
         self.ticks[axis].forget_changes();
+        if self.ticks[axis].variant.is_empty() {
+            self.ticks[axis].last_pick = None;
+        }
         self.ticks[axis].clear_var_score();
         self.ticks[axis].plan.clear();
         self.ticks_reset_variant_inputs(axis);
@@ -1006,6 +1009,7 @@ impl AnalyticsView {
                     this.ticks[axis].variant = laid;
                 }
                 if this.ticks[axis].last_result.is_some() || candidate.is_some() {
+                    this.ticks[axis].last_pick = Some(this.pick_source_label());
                     this.ticks_reset_variant_inputs(axis);
                     this.ticks_variant_moved(axis, cx);
                     if axis == TicksAxis::Backtest {
@@ -1119,15 +1123,23 @@ impl AnalyticsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.axis_write_ready(axis.kind()) {
+        if !self.axis_write_ready(axis.kind(), cx) {
             return;
         }
-        let Some(target) = self.selected_targets().into_iter().next() else {
-            return;
-        };
+        let targets = self.selected_targets();
         let changes = self.ticks[axis].variant_changes();
-        let warns = self.ticks_write_warns(axis, std::slice::from_ref(&target), &changes, cx);
-        self.open_copy_with(target, changes, warns, window, cx);
+        let warns = self.ticks_write_warns(axis, &targets, &changes, cx);
+        self.open_copy_with(
+            super::super::shared::SaveDialog {
+                targets,
+                changes,
+                warns,
+                formula: self.ticks[axis].formula_identity.clone(),
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
     }
 
     /// Gather write warnings once when preparing Save, Copy, or an inline confirmation.
@@ -1240,7 +1252,7 @@ impl AnalyticsView {
         };
         let owns: Vec<&HashMap<String, String>> = targets
             .iter()
-            .filter_map(|t| data.own.get(&(t.sid, t.core?)))
+            .filter_map(|t| data.own.get(&(t.sid, t.core)))
             .map(|o| o.as_ref())
             .collect();
         let n = moon_core::db::tuner::ticks::search::unguarded_strategies(

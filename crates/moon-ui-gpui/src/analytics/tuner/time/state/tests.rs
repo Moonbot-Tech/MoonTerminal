@@ -1,7 +1,8 @@
 //! Generation tests for By-time scope and report invalidation.
 
 use super::TimeTunerState;
-use super::{fmt_min, fmt_week_ep};
+use super::fmt_week_ep;
+use moon_core::util::time::format_hhmm as fmt_min;
 
 /// A settled profile fixture uses the same complete source identity as the production loader.
 fn ready_profile() -> (
@@ -137,6 +138,34 @@ fn rapid_draft_rescores_keep_profiles_and_cancel_superseded_kpis() {
     assert_eq!(state.profile_basis.as_ref().unwrap().1, at);
 }
 
+#[test]
+fn schedule_text_excludes_the_first_minute_outside_the_scored_window() {
+    use moon_core::db::tuner::TimeWindow;
+    let mut state = TimeTunerState::load();
+    for (field, from, to, expected) in [
+        (2, "0", "1", Some(TimeWindow::Hour(0, 0))),
+        (2, "59", "0", Some(TimeWindow::Hour(59, 59))),
+        (2, "0", "0", None),
+        (1, "23:59", "00:00", Some(TimeWindow::Day(1439, 1439))),
+        (1, "10:00", "12:30", Some(TimeWindow::Day(600, 749))),
+    ] {
+        state.bounds[0][field] = (from.into(), to.into());
+        assert_eq!(state.tod(0), expected);
+        if expected.is_some() {
+            assert_eq!(state.field_value(0, 1), format!("{from}-{to}"));
+        }
+    }
+    for (from, to, last) in [
+        ("1", "5", 7199),
+        ("7.23:58", "7.23:59", 10078),
+        ("7.23:59", "1.00:00", 10079),
+    ] {
+        state.bounds[0][0] = (from.into(), to.into());
+        assert_eq!(state.week_span(0).unwrap().1, last);
+    }
+    assert_eq!(state.field_value(0, 0), "7.23:59-7");
+}
+
 /// A day wrap or symmetric endpoint shortening changes the strategy schedule input text.
 #[test]
 fn time_inputs_keep_unwrapped_hours_and_asymmetric_week_boundaries() {
@@ -153,7 +182,8 @@ fn time_inputs_keep_unwrapped_hours_and_asymmetric_week_boundaries() {
         (1439, true, "1"),
         (1424, false, "1.23:44"),
         (10079, true, "7"),
-        (1440, true, "2.00:00"),
+        (1440, true, "2.00:01"),
+        (10078, true, "7.23:59"),
     ] {
         assert_eq!(fmt_week_ep(minute, is_end), expected);
     }
@@ -173,20 +203,15 @@ fn scope_change_retires_profile_and_suggestion_requests() {
     assert!(state.dirty);
 }
 
-/// `time/state.rs:TimeTunerState::mark_report_stale` retires suggestions but keeps profile state.
-///
-/// Removing the suggestion-generation bump lets an optimizer pinned before a report commit write
-/// a stale schedule into saveable v1 fields after the report inputs have changed.
+/// Incoming trades need fresh KPIs but cannot retire a search for the same strategy.
 #[test]
-fn report_change_retires_suggestion_but_keeps_profile_generation() {
+fn report_change_keeps_profile_and_suggestion_generations() {
     let mut state = TimeTunerState::load();
     let (seq, sugg_seq) = (state.seq, state.sugg_seq);
-
+    state.sugg_busy = true;
     state.mark_report_stale();
-
-    assert_eq!(state.seq, seq);
-    assert_ne!(state.sugg_seq, sugg_seq);
-    assert!(state.dirty);
+    assert_eq!((state.seq, state.sugg_seq), (seq, sugg_seq));
+    assert!(state.sugg_busy && state.dirty);
 }
 
 /// `time/state.rs:TimeTunerState::apply_current_read` must preserve a confirmed Save baseline
@@ -206,4 +231,32 @@ fn automatic_missing_schedule_read_preserves_the_save_baseline() {
     assert_eq!(state.current_raw[1], "08:00-20:00");
     assert!(state.ignore_cur);
     assert!(state.ign_filters_cur);
+}
+
+#[test]
+fn changing_strategy_retires_the_current_schedule_but_keeps_the_pick() {
+    let mut state = TimeTunerState::load();
+    state.bounds[0][1] = ("08:00".into(), "14:00".into());
+    state.last_pick = Some("A".into());
+    state.apply_current_read(
+        Some((["1-5".into(), "09:00-12:00".into()], true, true)),
+        false,
+    );
+    state.ignore_staged = Some(false);
+    state.sugg_busy = true;
+    let generation = state.sugg_seq;
+
+    state.change_strategy();
+    state.invalidate();
+    assert!(!state.sugg_busy);
+    assert_ne!(state.sugg_seq, generation);
+    assert_eq!(state.current_raw, ["", ""]);
+    assert!(!state.ignore_cur && !state.ign_filters_cur && state.ignore_staged.is_none());
+    state.apply_current_read(
+        Some((["".into(), "07:00-12:00".into()], false, false)),
+        false,
+    );
+    assert_eq!(state.last_pick.as_deref(), Some("A"));
+    assert_eq!(state.field_value(0, 1), "08:00-14:00");
+    assert!(state.has_schedule_change());
 }

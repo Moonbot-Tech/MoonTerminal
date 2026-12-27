@@ -20,10 +20,10 @@ use rust_i18n::t;
 use super::super::super::AnalyticsView;
 use super::super::super::calendar::split_i18n;
 use super::super::bounds::time_name_width;
-use super::state::{WEEK_MIN, fmt_min, fmt_week_ep, parse_moh, parse_time};
+use super::state::{WEEK_MIN, fmt_week_ep};
 use crate::design;
 use crate::design::{moon, moon_alpha};
-use moon_core::db::tuner::SliderProfiles;
+use moon_core::db::tuner::{SliderProfiles, TimeWindow};
 
 /// Split an inclusive circular selection into the visible linear pieces of its track.
 fn selected_bands(from: u16, to: u16, max: u16) -> Vec<(u16, u16)> {
@@ -73,8 +73,8 @@ fn slider_bound_values(field: usize, from: u16, to: u16) -> Option<(String, Stri
     }
     Some(match field {
         0 => (fmt_week_ep(from, false), fmt_week_ep(to, true)),
-        1 => (fmt_min(from), fmt_min(to)),
-        _ => (from.to_string(), to.to_string()),
+        1 => TimeWindow::Day(from, to).field_bounds(),
+        _ => TimeWindow::Hour(from as u8, to as u8).field_bounds(),
     })
 }
 
@@ -197,17 +197,7 @@ impl AnalyticsView {
     fn slider_range(&self, field: usize) -> (u16, u16) {
         match field {
             0 => self.time_tuner.week_span(0).unwrap_or((0, WEEK_MIN - 1)),
-            1 => {
-                let (f, t) = &self.time_tuner.bounds[0][1];
-                (parse_time(f).unwrap_or(0), parse_time(t).unwrap_or(1439))
-            }
-            _ => {
-                let (f, t) = &self.time_tuner.bounds[0][2];
-                (
-                    parse_moh(f).unwrap_or(0) as u16,
-                    parse_moh(t).unwrap_or(59) as u16,
-                )
-            }
+            _ => self.time_tuner.minute_range(0, field),
         }
     }
 
@@ -263,7 +253,6 @@ impl AnalyticsView {
         if !full && field == 2 {
             self.clear_field(0, 1);
         }
-        self.tuner.mark_dialog_draft_changed();
         // While dragging we only move the fields/strip; the KPIs are
         // recomputed ONCE on release (`slider_release`) — otherwise a storm of SQL queries.
         cx.notify();
@@ -271,36 +260,42 @@ impl AnalyticsView {
 
     /// Finish a slider drag: clear the flag and recompute the KPIs ONCE (on release).
     fn slider_release(&mut self, cx: &mut Context<Self>) {
-        if self.time_tuner.slider_drag.take().is_some() {
-            self.rescore_time_draft(cx);
+        if let Some((_, _, press)) = self.time_tuner.slider_drag.take() {
+            if press.is_none() {
+                self.rescore_time_draft(cx);
+            }
             cx.notify();
         }
     }
 
     /// Move one circular endpoint, allowing either handle to cross the other.
-    pub(in crate::analytics::tuner) fn slider_drag_to(
-        &mut self,
-        field: usize,
-        is_from: bool,
-        value: u16,
-        cx: &mut Context<Self>,
-    ) {
-        let (from, to) = dragged_range(
-            self.slider_range(field),
-            is_from,
-            value,
-            Self::slider_max(field),
-        );
-        self.set_slider_range(field, from, to, cx);
+    fn slider_drag_to(&mut self, field: usize, is_from: bool, x: Pixels, cx: &mut Context<Self>) {
+        let range = self.slider_range(field);
+        let value = self.slider_value_at(field, x);
+        let next = dragged_range(range, is_from, value, Self::slider_max(field));
+        if next != range {
+            self.time_tuner.slider_drag = Some((field, is_from, None));
+            self.set_slider_range(field, next.0, next.1, cx);
+        }
     }
 
-    /// LMB down on the track: pick the nearest handle, start the drag and move it at once.
+    /// Pressing a visible handle only grabs it. A track click still moves the nearer endpoint.
     fn slider_mouse_down(&mut self, field: usize, x: Pixels, cx: &mut Context<Self>) {
-        let value = self.slider_value_at(field, x);
+        let Some(track) = self.time_tuner.slider_track[field] else {
+            return;
+        };
         let (from, to) = self.slider_range(field);
-        let is_from = (value as i32 - from as i32).abs() <= (value as i32 - to as i32).abs();
-        self.time_tuner.slider_drag = Some((field, is_from));
-        self.slider_drag_to(field, is_from, value, cx);
+        let max = Self::slider_max(field);
+        let step = f32::from(track.size.width) / f32::from(max);
+        let at = f32::from(x - track.origin.x);
+        let left = (at - f32::from(from) * step).abs();
+        let right = (at - f32::from(to) * step).abs();
+        let is_from = left <= right;
+        self.time_tuner.slider_drag = Some((field, is_from, Some(x)));
+        if (from, to) == (0, max) || left.min(right) > f32::from(design::ui_px(cx, 4.0)) {
+            self.slider_drag_to(field, is_from, x, cx);
+        }
+        cx.notify();
     }
 
     /// Build the block of three schedule sliders below the row grid.
@@ -356,7 +351,7 @@ impl AnalyticsView {
         // restricts nothing) or it is the unused half of the Day/Hour pair, which shares
         // one WorkingTime field.
         let no_window = self.slider_no_window(field);
-        let active = self.time_tuner.active_wt();
+        let active = self.time_tuner.active_wt(0);
         let dim = no_window || matches!((field, active), (1, Some(2)) | (2, Some(1)));
         // Tiling cascade: the mask of the active FINER field is projected onto THIS track —
         // 'In hour' → onto 'Day' AND 'Weekly' (within every hour); 'Day' → onto 'Weekly'
@@ -521,9 +516,10 @@ impl AnalyticsView {
                 .bottom_0()
                 .cursor(CursorStyle::ClosedHand)
                 .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _w, cx| {
-                    if let Some((field, is_from)) = this.time_tuner.slider_drag {
-                        let v = this.slider_value_at(field, e.position.x);
-                        this.slider_drag_to(field, is_from, v, cx);
+                    if let Some((field, is_from, press)) = this.time_tuner.slider_drag
+                        && press != Some(e.position.x)
+                    {
+                        this.slider_drag_to(field, is_from, e.position.x, cx);
                     }
                 }))
                 // Release inside the body AND outside it (`_out`, not hover-gated) — otherwise

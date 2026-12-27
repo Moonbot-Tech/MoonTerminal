@@ -19,7 +19,7 @@ dialogs.operation: "操作"
 
 # --- Dialog fields and hints ---
 dialogs.name_ph: "名称"
-dialogs.name_required: "请输入策略名称"
+dialogs.name_required: "请输入名称"
 dialogs.folder_prefix: "文件夹：%{path}"
 dialogs.into_prefix: "位置：%{path}"
 dialogs.delete_confirm: "删除 %{what}？此操作无法撤销。"

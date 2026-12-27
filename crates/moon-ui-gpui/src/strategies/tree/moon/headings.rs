@@ -197,6 +197,7 @@ pub(super) fn core_folder_row(
             let (shift, cmd) = (m.shift, m.secondary());
             view_click.update(app, |this, cx| {
                 window.focus(&this.focus, cx);
+                this.cancel_pending_reveal(cx);
                 match &target {
                     ToggleTarget::Core(c) => {
                         // A MODIFIED click is selecting, not navigating: Ctrl-clicking a core to
@@ -254,6 +255,7 @@ pub(super) fn core_folder_row(
                             && !this.folder_sel.contains(&key)
                         {
                             let order = this.nav_order.clone();
+                            this.cancel_pending_reveal(cx);
                             this.apply_folder_click(key, &order, false, false);
                             this.persist_session(cx);
                         }

@@ -132,47 +132,17 @@ fn a_delete_not_sent_reports_one_failed_engine_action() {
     assert!(rx.try_recv().is_err(), "exactly one message per failure");
 }
 
-/// The user's own delete hands its failure to the toast; the Analytics purge's conditional
-/// delete does not, because the purge reports a failed Delete step itself.
-///
-/// Mutation: drop `error.report(tx)` from the `DeleteStrategy` arm — the refused delete is a log
-/// line again and the strategy silently stays in the tree — or add it to the
-/// `DeleteStrategyIfUnchanged` arm — one refusal reaches the user twice, once as a sticky toast.
+/// The tree uses a toast, while Analytics already reports a failed Delete step.
 #[test]
 fn only_the_users_delete_arm_reports_a_delete_not_sent() {
-    for (start, end, reports) in [
-        (
-            "Ok(CoreCmd::DeleteStrategy { id })",
-            "Ok(CoreCmd::DeleteStrategyIfUnchanged",
-            1,
-        ),
-        (
-            "Ok(CoreCmd::DeleteStrategyIfUnchanged",
-            "Ok(CoreCmd::DeleteFolder",
-            0,
-        ),
-    ] {
-        let arm = command_arm(SRC, start, end);
-        assert_eq!(
-            arm.matches("error.report(tx)").count(),
-            reports,
-            "{start} must report its failed delete {reports} time(s)"
-        );
-    }
-}
-
-/// The empty-folder adapter must forward the captured placements to the guarded operation.
-#[test]
-fn conditional_folder_handler_requires_a_snapshot_and_unchanged_placements() {
     let arm = command_arm(
         SRC,
-        "Ok(CoreCmd::DeleteEmptyFolder",
-        "Ok(CoreCmd::CreateStrategies",
+        "Ok(CoreCmd::DeleteStrategy",
+        "Ok(CoreCmd::DeleteFolder",
     );
+    assert_eq!(arm.matches("error.report(tx)").count(), 1);
     let body: String = arm.split_whitespace().collect();
-    assert!(body.replace(",)", ")").contains(
-        "handle_delete_empty_folder(client,strategy_placements,&path,expected_placements)"
-    ));
+    assert!(body.contains("ifreport_failure{error.report(tx);}"));
 }
 
 /// Automation create stamps the core format instead of MoonProto's editor format.

@@ -55,7 +55,15 @@ impl AnalyticsView {
     /// miss by looking away.
     pub(super) fn set_write_error(&mut self, msg: String, cx: &mut Context<Self>) {
         log::warn!("analytics: {msg}");
-        self.write_error = Some(msg);
+        // A refusal to queue a second edit must not erase an earlier core reply.
+        match self.write_error.as_mut() {
+            Some(prev) if !prev.contains(&msg) => {
+                prev.push_str(" · ");
+                prev.push_str(&msg);
+            }
+            None => self.write_error = Some(msg),
+            _ => {}
+        }
         cx.notify();
     }
 

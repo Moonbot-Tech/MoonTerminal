@@ -128,6 +128,7 @@ fn collapse_drops_expansion_and_folder_selection_only() {
         sel: HashSet::from([(core, 9)]),
         folder_sel: HashSet::from([(core, "alpha".to_string())]),
         folder_anchor: Some((core, "alpha".to_string())),
+        folder_range_start: Some((core, "alpha".to_string())),
         selected_section: 2,
         anchor: Some((core, 9)),
         search: "ema".to_string(),
@@ -145,6 +146,7 @@ fn collapse_drops_expansion_and_folder_selection_only() {
     assert!(state.expanded_deleted.is_empty());
     assert!(state.folder_sel.is_empty());
     assert_eq!(state.folder_anchor, None);
+    assert_eq!(state.folder_range_start, None);
     assert_eq!(state.search, "ema");
     assert_eq!(state.kind, Some(3));
     assert_eq!(state.dir, Some(true));

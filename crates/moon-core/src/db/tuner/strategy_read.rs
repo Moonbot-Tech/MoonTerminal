@@ -620,42 +620,65 @@ fn filters_of(
 ) -> Option<StratFilters> {
     let json = serde_json::from_str::<serde_json::Value>(raw).ok()?;
     let map = json.as_object()?;
+    Some(filter_card(
+        |key| map.get(key).and_then(serde_json::Value::as_str),
+        |key| map.get(key).and_then(stored_number),
+        |key| defaults.get(&key.to_ascii_lowercase()).copied(),
+        |key| match map.get(key) {
+            Some(serde_json::Value::Bool(b)) => *b,
+            Some(serde_json::Value::String(s)) => is_yes(s),
+            Some(serde_json::Value::Number(n)) => n.as_f64().unwrap_or(0.0) != 0.0,
+            _ => false,
+        },
+    ))
+}
+
+fn is_yes(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_uppercase().as_str(),
+        "YES" | "TRUE" | "1"
+    )
+}
+
+impl StratFilters {
+    /// Build the editable card from this core's pending values, row and schema.
+    pub fn from_live(source: crate::feed::StrategySource<'_>) -> Self {
+        filter_card(
+            |key| source.text(key),
+            |key| source.text(key)?.parse().ok(),
+            |key| source.field(key)?.default.as_deref()?.parse().ok(),
+            |key| source.text(key).is_some_and(is_yes),
+        )
+    }
+}
+
+fn filter_card<'a>(
+    text: impl Fn(&str) -> Option<&'a str>,
+    number: impl Fn(&str) -> Option<f64>,
+    default: impl Fn(&str) -> Option<f64>,
+    truthy: impl Fn(&str) -> bool,
+) -> StratFilters {
     let mut out = StratFilters::default();
     // One side of a bound and whether it is the schema default. `spec` is absent for a slot's
     // thresholds: no slot type reads zero as "off".
     let side =
         |key: Option<&str>, spec: Option<&FieldSpec>, max_side: bool| -> Option<(f64, bool)> {
             let key = key?;
-            let value = stored_number(map.get(key)?)?;
+            let value = number(key)?;
             if spec.is_some_and(|spec| spec.bound_is_off(max_side, value)) {
                 return None;
             }
-            let factory = defaults
-                .get(&key.to_ascii_lowercase())
-                .is_some_and(|d| (value - d).abs() <= f64::EPSILON.max(d.abs() * 1e-9));
+            let factory =
+                default(key).is_some_and(|d| (value - d).abs() <= f64::EPSILON.max(d.abs() * 1e-9));
             Some((value, factory))
         };
     // Ignore flags may be booleans or YES/TRUE/1 strings.
-    let truthy = |key: &str| -> bool {
-        match map.get(key) {
-            Some(serde_json::Value::Bool(b)) => *b,
-            Some(serde_json::Value::String(s)) => {
-                matches!(s.trim().to_ascii_uppercase().as_str(), "YES" | "TRUE" | "1")
-            }
-            Some(serde_json::Value::Number(n)) => n.as_f64().unwrap_or(0.0) != 0.0,
-            _ => false,
-        }
-    };
     out.found = true;
     out.ignore_filters = truthy("IgnoreFilters");
     out.ignore_delta = truthy("IgnoreDelta");
     out.ignore_volume = truthy("IgnoreVolume");
     out.ignore_base = truthy("IgnoreBase");
-    out.comment = map
-        .get("Comment")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
+    out.comment = text("Comment").unwrap_or_default().to_string();
     out.use_bvsv = truthy("UseBV_SV_Filter");
     out.ignore_ping = truthy("IgnorePing");
     for spec in FIELDS {
@@ -674,7 +697,7 @@ fn filters_of(
     }
     // Delta2/Delta3 slots: map a string type ("15m"/"Pump1h"/...) to a report field.
     for (n, prefix) in [(2u8, "Delta2"), (3u8, "Delta3")] {
-        let Some(serde_json::Value::String(t)) = map.get(&format!("{prefix}_Type")) else {
+        let Some(t) = text(&format!("{prefix}_Type")) else {
             continue;
         };
         let t = t.trim();
@@ -702,7 +725,6 @@ fn filters_of(
         }
         out.slots.push((n, field, lo, hi));
     }
-    let number = |key: &str| map.get(key).and_then(stored_number);
     for extra in WAKE_EXTRAS {
         let checked = number(extra.key).filter(|value| {
             extra.live.at(*value)
@@ -719,7 +741,7 @@ fn filters_of(
             }
         }
     }
-    Some(out)
+    out
 }
 
 #[cfg(test)]

@@ -257,6 +257,7 @@ impl StrategiesView {
             col = col.child(banner);
         }
 
+        let mut formula = None;
         let content: AnyElement = match body {
             ParamsBody::Section(section) => {
                 // Preserve schema field order and look up snapshot values by name.
@@ -292,6 +293,15 @@ impl StrategiesView {
                     }
                     let active = self.rules.field_active(&f.name, &values);
                     let merged = merged_value_for_owned(self, &row_pairs, f, &pending);
+                    if self.prefs.formula_helper
+                        && self.focused_field.as_ref() == Some(&f.name)
+                        && active
+                        && merged.is_some()
+                        && is_memo_field(f)
+                        && matches!(f.ui, SchemaFieldUi::Edit)
+                    {
+                        formula = Some(f.name.clone());
+                    }
                     let pending_phase = field_pending_phase(&row_pairs, &pending, f);
                     list = list.child(self.field_row(
                         f,
@@ -324,17 +334,13 @@ impl StrategiesView {
             .items_start()
             .gap_2()
             .child(content);
-        // Per-section mode only. A full-mode formula row is a STATIC preview that creates no
-        // `MoonTextAreaState`, so `append_formula_snippet` would have no editor to write into --
-        // either doing visibly nothing, or, worse, silently staging into a retained state left
-        // over from an earlier per-section visit that this pane is not displaying. Editing a
-        // formula in full mode goes through the row's own edit-in-sections button, which switches back.
-        // In per-section mode the column also waits for its gear checkbox (#1524, off by default).
+        // Only a visible editable memo owns a snippet target. Mixed values and full-mode
+        // previews have no shared formula to append to.
         if !self.prefs.params_full
-            && self.prefs.formula_helper
-            && let Some(helper) = self.formula_helper(cx)
+            && !self.viewing_version()
+            && let Some(field) = formula
         {
-            pane_body = pane_body.child(helper);
+            pane_body = pane_body.child(self.formula_helper(keys, field, cx));
         }
         col = col.child(pane_body);
         col.into_any_element()

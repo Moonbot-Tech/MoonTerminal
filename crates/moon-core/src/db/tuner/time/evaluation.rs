@@ -8,6 +8,8 @@ use crate::db::metrics::Tally;
 /// Fitted schedule and independent validation figures from one pinned report snapshot.
 #[derive(Clone, Debug, Default)]
 pub struct TimeEvaluation {
+    /// All scoped rows before the split and the suggested schedule.
+    pub sample_n: i64,
     /// Bounds to write into the searched fields.
     pub suggestion: TimeSuggest,
     /// Fitted schedule on the oldest share, absent when fitting was refused.
@@ -77,7 +79,10 @@ fn evaluate(
         .count()
         < min_n as usize
     {
-        return TimeEvaluation::default();
+        return TimeEvaluation {
+            sample_n: rows.len() as i64,
+            ..Default::default()
+        };
     }
     let suggestion = time_suggest_from_rows(&train_rows, min_n, 512, round, axes);
     let tally = |part: &[(i64, i64, f64, i64)], fact| {
@@ -97,6 +102,7 @@ fn evaluate(
         tally
     };
     TimeEvaluation {
+        sample_n: rows.len() as i64,
         suggestion,
         train: Some(tally(&rows[..cut], false)),
         holdout: (cut < rows.len()).then(|| tally(&rows[cut..], false)),

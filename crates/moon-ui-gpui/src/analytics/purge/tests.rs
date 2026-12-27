@@ -1,12 +1,9 @@
-//! Purge confirmation wording and safe empty-folder selection. Explicit imports: the parent
+//! Purge confirmation wording and ownership across waits. Explicit imports: the parent
 //! re-exports `gpui::*`, whose own `test` would shadow the built-in attribute.
 
 use moon_core::feed::{StrategyDisable, StrategyRow};
 
-use super::{
-    DisableWait, PurgeFail, PurgeMode, deletable_folder_after, purge_core_visible,
-    purge_summary_lines,
-};
+use super::{DisableWait, PurgeFail, PurgeMode, purge_core_visible, purge_summary_lines};
 
 /// Extract one method from the `PurgeRun` implementation up to the next documented method.
 ///
@@ -48,10 +45,9 @@ fn workspace_switch_before_confirm_refuses_purge_without_dispatch() {
     assert!(!confirm[..running].contains("cx.spawn(async move"));
 }
 
-/// `analytics/purge.rs:PurgeRun::send_empty_folder`: removing its `guard_current` call would let
-/// Auto switch from core A to core B after confirmation, then queue folder deletion on hidden A.
+/// Every continuation must revalidate its owner, including after an await.
 #[test]
-fn workspace_switch_after_confirm_blocks_every_later_operation() {
+fn every_continuation_checks_the_original_authority() {
     assert!(!purge_core_visible(Some(&[22]), 11));
 
     let src = include_str!("../purge.rs");
@@ -59,35 +55,62 @@ fn workspace_switch_after_confirm_blocks_every_later_operation() {
         "fn open_step(",
         "async fn rec_ids(",
         "fn send<",
-        "fn send_empty_folder(",
-        "fn inspect_strategies<",
         "async fn await_rows_gone(",
         "async fn await_strategy(",
     ];
     for anchor in guarded {
         assert!(
-            purge_run_method(src, anchor).contains("self.guard_current(cx)?;"),
+            purge_run_method(src, anchor).contains("self.guard_current(cx, step)?;"),
             "{anchor} must revalidate the live workspace before it advances"
         );
     }
 
-    let still_mine = purge_run_method(src, "fn still_mine(");
-    assert!(still_mine.contains("purge_core_visible(workspace, op.core_uid)"));
     let guard = purge_run_method(src, "fn guard_current(");
-    assert!(guard.contains("Err(PurgeStop::ScopeMoved)"));
-    let outcome = src
-        .rsplit_once("match outcome {")
-        .map(|(_, outcome)| outcome)
-        .expect("running purge outcome must be published");
-    assert!(
-        outcome.contains("Err(PurgeStop::ScopeMoved)")
-            && outcome.contains("PurgeState::CountFailed")
-            && outcome.contains("analytics.write_failed_stale"),
-        "a workspace move must stop visibly instead of abandoning the running dialog"
+    assert!(guard.contains("backend.strategy_group_allows(group, self.core_uid)"));
+    assert!(guard.contains("purge_core_visible(view.action_core_ids(), self.core_uid)"));
+    assert!(guard.contains("PurgeFail::TargetChanged"));
+    assert!(guard.contains("op.seq != self.seq"));
+}
+
+#[test]
+fn a_confirmed_purge_stays_with_one_revision_and_process() {
+    use super::{ConfirmedStrategy, PurgeStep};
+    use moon_core::feed::FeedMsg;
+    let mut core = moon_core::session::store::CoreData::new();
+    core.apply(FeedMsg::Strategies(vec![strategy(7, "root")]));
+    core.strategies[0].checked = true;
+    let target = ConfirmedStrategy {
+        group: Some("desk".into()),
+        connection: (core.operation_incarnation(), core.conn_epoch),
+        row: core.strategies[0].delete_target(),
+    };
+    core.apply(FeedMsg::StrategiesRetained(vec![strategy(7, "root")]));
+    assert_eq!(
+        target.check(&core, PurgeStep::Disable),
+        Err(PurgeFail::CoreLost)
+    );
+    core.apply(FeedMsg::Strategies(vec![strategy(7, "root")]));
+    assert_eq!(target.check(&core, PurgeStep::Disable), Ok(()));
+    core.strategies[0].last_edit_ms += 1;
+    assert_eq!(
+        target.check(&core, PurgeStep::Delete),
+        Err(PurgeFail::TargetChanged)
+    );
+    core.strategies[0].last_edit_ms -= 1;
+    assert_eq!(
+        target.check(&core, PurgeStep::Rows),
+        Err(PurgeFail::TargetChanged)
+    );
+    core.strategies.clear();
+    assert_eq!(target.check(&core, PurgeStep::Rows), Ok(()));
+    core.apply(FeedMsg::CoreProcessRestarted);
+    assert_eq!(
+        target.check(&core, PurgeStep::Rows),
+        Err(PurgeFail::CoreLost)
     );
 }
 
-/// Build the only strategy fields the folder decision reads while keeping the fixture explicit.
+/// A stopped row for purge confirmation.
 fn strategy(id: u64, folder_path: &str) -> StrategyRow {
     StrategyRow {
         id,
@@ -298,7 +321,7 @@ fn report_rows_only_uses_the_exact_confirmation_snapshot() {
     assert!(exact.contains("hide_report_rows_for_purge(self.core_uid, epoch, ids)"));
     assert!(!exact.contains("PURGE_PASSES"));
     let branch = run
-        .split("if self.mode == PurgeMode::RowsOnly")
+        .split("let Some(confirmed) = &self.confirmed else")
         .nth(1)
         .and_then(|tail| tail.split("self.open_step(cx, PurgeStep::Disable)").next())
         .expect("rows-only branch must return before the whole purge");
@@ -313,58 +336,12 @@ fn report_rows_only_uses_the_exact_confirmation_snapshot() {
     }
 }
 
-/// `analytics/purge.rs:deletable_folder_after`: accepting no captured path or a segmentless root
-/// would fabricate a folder command and could target the core root after strategy deletion.
-#[test]
-fn folder_cleanup_requires_a_captured_non_root_folder() {
-    assert_eq!(deletable_folder_after(None, &[]), None);
-    assert_eq!(deletable_folder_after(Some(""), &[]), None);
-    assert_eq!(deletable_folder_after(Some("/"), &[]), None);
-}
-
-/// `analytics/purge.rs:deletable_folder_after`: returning the raw path would ask the core to delete
-/// a needlessly quoted `"a"/b` and leave the actual canonical `a/b` folder behind. A path MoonProto
-/// rejects (`/a//b/`) used to be guessed into `a/b`; folder paths are now decoded only by the
-/// library, so such a path gets no cleanup command rather than one aimed at a guessed folder.
-#[test]
-fn an_empty_folder_uses_the_canonical_protocol_path() {
-    let remaining = vec![strategy(2, "elsewhere")];
-
-    assert_eq!(
-        deletable_folder_after(Some(r#""a"/b"#), &remaining),
-        Some("a/b".to_string())
-    );
-    assert_eq!(
-        deletable_folder_after(Some(r#""a/b"/c"#), &remaining),
-        Some(r#""a/b"/c"#.to_string())
-    );
-    assert_eq!(deletable_folder_after(Some("/a//b/"), &remaining), None);
-}
-
-/// `analytics/purge.rs:deletable_folder_after`: replacing the segment-aware subtree check with raw
-/// equality/prefix logic would delete an occupied folder or let unrelated `alpha2` block `alpha`.
-#[test]
-fn direct_and_descendant_strategies_block_only_their_real_folder() {
-    assert_eq!(
-        deletable_folder_after(Some("alpha"), &[strategy(2, "alpha")]),
-        None
-    );
-    assert_eq!(
-        deletable_folder_after(Some("alpha"), &[strategy(2, "alpha/child")]),
-        None
-    );
-    assert_eq!(
-        deletable_folder_after(Some("alpha"), &[strategy(2, "alpha2")]),
-        Some("alpha".to_string())
-    );
-}
-
 /// A refused core deletion must leave every report row visible.
 #[test]
 fn whole_purge_waits_for_strategy_removal_before_hiding_reports() {
     let run = purge_run_method(include_str!("../purge.rs"), "async fn run(");
     let activity = run.find("Some((ack, checked, Some(false)))").unwrap();
-    let delete = run.find("session.delete_strategy_if_unchanged").unwrap();
+    let delete = run.find("session.delete_strategy(").unwrap();
     let confirmed = run
         .find("self.await_strategy(cx, PurgeStep::Delete")
         .unwrap();

@@ -259,10 +259,39 @@ impl moon_strategy_ops::plan::CopyRow for StrategyRow {
 }
 
 impl StrategyRow {
+    /// Bind a deferred deletion to the row the user saw.
+    pub fn delete_target(&self) -> moon_strategy_ops::ops::delete::DeleteTarget {
+        moon_strategy_ops::ops::delete::DeleteTarget {
+            id: self.id,
+            name: self.name.clone(),
+            folder_path: self.folder_path.clone(),
+            last_edit_ms: self.last_edit_ms,
+        }
+    }
+
+    /// Acknowledged checkbox changes leave the saved strategy revision alone.
+    pub fn matches_delete_target(
+        &self,
+        target: &moon_strategy_ops::ops::delete::DeleteTarget,
+    ) -> bool {
+        self.id == target.id
+            && self.name == target.name
+            && self.folder_path == target.folder_path
+            && self.last_edit_ms == target.last_edit_ms
+    }
+
     /// A selected or still-running strategy cannot be removed from the tree.
     pub fn blocks_deletion(&self) -> bool {
         self.checked || self.active != Some(false)
     }
+}
+
+/// Per-row result of a paste, in the order in which the user requested the copies.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CreatedStrategy {
+    Confirmed(u64),
+    /// Fields missing at conversion or adjusted by the core. Empty on outright refusal.
+    Unverified(Vec<String>),
 }
 
 /// Phase of a strategy edit that has not yet reached a terminal outcome.
@@ -370,21 +399,24 @@ pub const STRATEGY_EDIT_NOTE_CAP: usize = 64;
 /// stays until the core resolves another edit — bounded by one batch.
 pub const STRATEGY_EDIT_NOTE_KEEP_MS: i64 = 10_000;
 
-/// Classification of one pending strategy edit against a core's resolved notes and open rows,
-/// returned by [`crate::session::store::CoreData::resolve_strategy_edit`].
-///
-/// Shared by every caller that watches a submitted edit for its terminal outcome, so the
-/// three-way rule -- a resolving note wins, else a `TimedOut` open row, else still pending --
-/// lives in exactly one place instead of being reimplemented per caller.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StrategyEditOutcome {
-    /// A resolved note for this id was pushed since the caller's cursor.
-    Resolved(StrategyEditResult),
-    /// No resolving note, but the still-open row reports `TimedOut` -- marked in place on the
-    /// row, never carried by a note of its own.
+/// State already visible at dispatch. The core can merge consecutive edits into one echo.
+#[derive(Debug, Clone, Copy)]
+pub struct StrategyEditCursor {
+    pub(crate) id: u64,
+    pub(crate) incarnation: u64,
+    pub(crate) since: u64,
+    pub(crate) previous_timeout: Option<i64>,
+}
+
+/// Evidence for a submitted strategy edit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StrategyEditOutcome<'a> {
+    Resolved(&'a StrategyEditNote),
+    /// The open row timed out. A late echo can still resolve it.
     TimedOut,
-    /// Neither a resolving note nor a `TimedOut` row: still awaiting a verdict.
     Pending,
+    /// The core process changed before a verdict was observed.
+    Interrupted,
 }
 
 /// Schema for one strategy kind and its sections.
@@ -395,6 +427,41 @@ pub struct SchemaKind {
     /// label. Consumed by strategy creation and kind/filter UI.
     pub name: String,
     pub sections: Vec<SchemaSection>,
+}
+
+/// One strategy and the schema and in-flight settings of its own core.
+#[derive(Clone, Copy)]
+pub struct StrategySource<'a> {
+    pub row: &'a StrategyRow,
+    pub kind: &'a SchemaKind,
+    pub edit: Option<&'a StrategyEditRow>,
+}
+
+impl<'a> StrategySource<'a> {
+    pub fn field(&self, name: &str) -> Option<&'a SchemaField> {
+        self.kind
+            .sections
+            .iter()
+            .flat_map(|section| &section.fields)
+            .find(|f| f.name == name)
+    }
+
+    /// The selected edit wins over the stored text. The server omits fields at their defaults.
+    pub fn field_text(&self, field: &'a SchemaField) -> (&'a str, bool) {
+        let find = |(name, _): &&(String, String)| name == &field.name;
+        match self
+            .edit
+            .and_then(|edit| edit.fields.iter().rfind(find))
+            .or_else(|| self.row.fields.iter().rfind(find))
+        {
+            Some((_, text)) => (text, false),
+            None => (field.default.as_deref().unwrap_or_default(), true),
+        }
+    }
+
+    pub fn text(&self, name: &str) -> Option<&'a str> {
+        Some(self.field_text(self.field(name)?).0)
+    }
 }
 
 /// Complete schema for all core strategy kinds, sent when the schema revision changes.

@@ -392,7 +392,10 @@ impl StrategiesView {
             let backend = self.backend.read(cx);
             self.reorder_plan(backend.session.store(), backend.session.core_venues(), step)
         };
-        let mut sent = false;
+        if plan.is_empty() {
+            return;
+        }
+        let mut failed = false;
         for (core, order) in plan {
             // Read per core rather than hoisted: `self.pending_order` is written inside this loop,
             // and the borrow checker is right that the two cannot overlap.
@@ -404,18 +407,21 @@ impl StrategiesView {
             match result {
                 Ok(()) => {
                     self.pending_order.insert(core, PendingOrder::new(order));
-                    sent = true;
                 }
                 // Left OUT of `pending_order` on purpose: an overlay for a command that never
                 // reached the queue would show an arrangement no core will ever confirm. A
                 // multi-core selection applies core by core, so the ones that were queued stay
                 // queued — there is no arrangement spanning two cores to roll back to.
-                Err(error) => log::warn!("reorder strategies failed: {error}"),
+                Err(error) => {
+                    failed = true;
+                    log::warn!("reorder strategies failed: {error}");
+                }
             }
         }
-        if sent {
-            cx.notify();
+        if failed {
+            self.pending_notes.push(super::ui::TreeNote::MoveFailed);
         }
+        cx.notify();
     }
 
     /// Drop overlays the core has answered, or waited long enough for.

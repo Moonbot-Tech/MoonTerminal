@@ -847,9 +847,6 @@ impl AnalyticsView {
             s.data().is_some() && !matches!(s, LoadState::Loading { .. })
         }
         let loaded = settled(&self.coins.stats) && settled(&self.coin_lists.rows);
-        if self.coins.retire_saved_pick() {
-            self.arm_coin_kpi(cx);
-        }
         // The batch already fitted this strategy: show its verdict without a second scan.
         self.adopt_auto_pick(loaded, cx);
         let model = AutoCardModel::new(

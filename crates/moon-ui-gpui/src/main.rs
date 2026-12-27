@@ -487,6 +487,8 @@ struct Backend {
     settings_window: Option<WindowHandle<Root>>,
     /// Application-wide Strategies OS window handle for deduplication and focus.
     strategies_window: Option<WindowHandle<Root>>,
+    /// Outstanding tree and tuner creations, polled by the originating view only.
+    pending_creates: std::cell::RefCell<Vec<strategies::creation::PendingCreate>>,
     /// Atomic Strategies reveal request carrying its core, target, and immutable producer group.
     /// Set from a chart order-line context menu or Orders-table strategy cell, then revalidated by
     /// `StrategiesView` before it disables filters, expands folders, and selects the row.
@@ -749,10 +751,6 @@ struct Backend {
     /// Coin-menu strategy edits awaiting resolution, since `write_strategy_blacklist` has
     /// no window of its own to report from. Drained by `Shell::drain_strategy_edit_toasts`.
     strategy_edit_watches: Vec<backend::PendingStrategyEditWatch>,
-    /// Per-core `StrategyEditNote` read cursor for `strategy_edit_watches`. Keyed by core because
-    /// `StrategyEditNote::seq` is generated per `CoreData`; one shared scalar would suppress
-    /// another core's lower-sequence notes.
-    strategy_edit_note_cursor: HashMap<CoreId, u64>,
 }
 
 /// Notification-only entity for committed report revisions.

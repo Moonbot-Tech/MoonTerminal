@@ -1,10 +1,10 @@
-//! Deletion requests with confirmed activity and placement guards.
+//! Delete only the confirmed, stopped strategy the caller selected.
 
 use moonproto::MoonClientError;
 
 use crate::{
     fields::{strat_display_name, strat_id_name},
-    placement::{PlacementGuard, iter_strategy_placements},
+    folders::sendable,
     view::StrategyView,
     wire::StrategyWire,
 };
@@ -77,86 +77,94 @@ pub fn require_deletable(view: StrategyView<'_>, id: u64) -> Result<(), NotDelet
     .ok_or(NotDeletable)
 }
 
-/// Check a confirmed row and return its name for any subsequent submission error.
-fn stopped_name(view: StrategyView<'_>, id: u64) -> Result<String, DeleteRefused> {
-    let row = view.snapshot(id).ok_or_else(|| DeleteRefused {
-        name: strat_id_name(id),
-        stop_first: false,
-        error: "the core no longer has this strategy".into(),
-    })?;
-    let name = strat_display_name(row);
-    match require_deletable(view, id) {
-        Ok(()) => Ok(name),
-        Err(error) => Err(DeleteRefused {
-            name,
-            stop_first: true,
-            error: error.to_string(),
-        }),
+/// The row selected for deletion. A concurrent change elsewhere on the core is harmless.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeleteTarget {
+    pub id: u64,
+    pub name: String,
+    pub folder_path: String,
+    pub last_edit_ms: i64,
+}
+
+impl DeleteTarget {
+    /// The optional folder travels with each ID. The core removes it only when empty.
+    pub fn submit(
+        &self,
+        wire: &impl StrategyWire,
+        placements: &crate::placement::PlacementGuard,
+        folder: &str,
+    ) -> Result<(), DeleteRefused> {
+        if placements.edited_after(self.id, self.last_edit_ms) {
+            return Err(DeleteRefused {
+                name: self.name.clone(),
+                stop_first: false,
+                error: "a newer strategy edit is queued".into(),
+            });
+        }
+        delete(wire, self.id, Some(self), folder)
     }
 }
 
-/// Submit a checked deletion after the caller has released its snapshot read.
-fn send_delete(
+/// Automation has already checked its own full preview before deleting this single row.
+pub fn delete_stopped(wire: &impl StrategyWire, id: u64) -> Result<(), DeleteRefused> {
+    delete(wire, id, None, "")
+}
+
+fn delete(
     wire: &impl StrategyWire,
     id: u64,
-    name: Result<String, DeleteRefused>,
+    expected: Option<&DeleteTarget>,
+    folder: &str,
 ) -> Result<(), DeleteRefused> {
-    let name = name?;
-    wire.delete(id, "").map_err(|error| DeleteRefused {
+    let name = wire
+        .with_view(|view| {
+            let row = view.snapshot(id).ok_or_else(|| DeleteRefused {
+                name: strat_id_name(id),
+                stop_first: false,
+                error: "the core no longer has this strategy".into(),
+            })?;
+            let name = strat_display_name(row);
+            if expected.is_some_and(|target| {
+                target.name != name
+                    || target.folder_path != row.path.as_ref()
+                    || target.last_edit_ms != row.last_edit_time().unix_millis()
+                    || view.open_edits().any(|(edited, ..)| edited == id)
+            }) {
+                return Err(DeleteRefused {
+                    name,
+                    stop_first: false,
+                    error: "the strategy changed before deletion".into(),
+                });
+            }
+            match require_deletable(view, id) {
+                Ok(()) => Ok(name),
+                Err(error) => Err(DeleteRefused {
+                    name,
+                    stop_first: true,
+                    error: error.to_string(),
+                }),
+            }
+        })
+        .ok_or_else(|| DeleteRefused {
+            name: strat_id_name(id),
+            stop_first: false,
+            error: "no live strategy snapshot".into(),
+        })??;
+    let path = if sendable(std::iter::once(folder)) {
+        folder
+    } else {
+        ""
+    };
+    wire.delete(id, path).map_err(|error| DeleteRefused {
         name,
         stop_first: false,
         error: error.to_string(),
     })
 }
 
-/// Queue deletion only if the latest snapshot confirms the strategy is stopped and unchecked.
-pub fn delete_stopped(wire: &impl StrategyWire, id: u64) -> Result<(), DeleteRefused> {
-    let name = wire
-        .with_view(|view| stopped_name(view, id))
-        .unwrap_or_else(|| {
-            Err(DeleteRefused {
-                name: strat_id_name(id),
-                stop_first: false,
-                error: "no live strategy snapshot".into(),
-            })
-        });
-    send_delete(wire, id, name)
-}
-
-/// Guard the expected placement and the strategy's activity against the same published view.
-pub fn delete_if_unchanged(
-    wire: &impl StrategyWire,
-    placements: &mut PlacementGuard,
-    id: u64,
-    expected: Vec<(u64, String)>,
-) -> Option<Result<(), DeleteRefused>> {
-    let name = wire
-        .with_view(|view| {
-            placements
-                .allows_snapshot(Some(iter_strategy_placements(view.confirmed())), expected)
-                .then(|| stopped_name(view, id))
-        })
-        .flatten()?;
-    Some(send_delete(wire, id, name))
-}
-
 /// Queue deletion of an empty folder using MoonProto's zero strategy ID.
 pub fn delete_folder(wire: &impl StrategyWire, path: &str) -> Result<(), MoonClientError> {
     wire.delete(0, path)
-}
-
-/// Queue folder deletion only while both placement views match.
-pub fn delete_empty_folder(
-    wire: &impl StrategyWire,
-    placements: &mut PlacementGuard,
-    path: &str,
-    expected: Vec<(u64, String)>,
-) -> Option<Result<(), MoonClientError>> {
-    let live = wire.with_view(|view| iter_strategy_placements(view.confirmed()));
-    // MoonProto has no atomic delete-if-empty precondition.
-    placements
-        .allows_snapshot(live, expected)
-        .then(|| delete_folder(wire, path))
 }
 
 #[cfg(test)]

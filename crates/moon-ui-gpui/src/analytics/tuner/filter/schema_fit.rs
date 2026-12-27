@@ -10,41 +10,9 @@
 //! side also takes back the ignore flags the dropped bounds alone had cleared, which the feed
 //! cannot tell from a flag the user asked for.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use moon_core::db::tuner::{FIELDS, FieldClass};
-use moon_core::feed::{StrategyRow, StrategySchemaModel};
-
-/// Lowercase names of the fields a strategy's schema shows for its kind, across every copy of it
-/// a save reaches.
-///
-/// A copy whose core has sent no schema yet, or whose row is not in the list, cannot be judged:
-/// the answer is then `None` and the save keeps every field, as before. Across several copies a
-/// field shown by ANY of them is kept — the feed still leaves it out of the copies that cannot
-/// store it.
-///
-/// Args:
-///     copies: For each core the save writes this strategy to, that core's schema and the
-///         strategy's row there.
-///
-/// Returns:
-///     The shown names, or `None` when some copy cannot be judged or there is none.
-pub(in crate::analytics::tuner) fn shown_fields<'a>(
-    copies: impl IntoIterator<Item = (Option<&'a StrategySchemaModel>, Option<&'a StrategyRow>)>,
-) -> Option<HashSet<String>> {
-    let mut shown: Option<HashSet<String>> = None;
-    for (schema, row) in copies {
-        let ordinal = row?.kind_ordinal;
-        let kind = schema?.kinds.iter().find(|k| k.ordinal == ordinal)?;
-        let names = kind
-            .sections
-            .iter()
-            .flat_map(|section| section.fields.iter())
-            .map(|field| field.name.to_ascii_lowercase());
-        shown.get_or_insert_with(HashSet::new).extend(names);
-    }
-    shown
-}
 
 /// The class of the threshold a parameter writes, `None` for anything else (a flag, a comment).
 fn class_of(key: &str) -> Option<FieldClass> {
@@ -87,50 +55,27 @@ fn enabling(flag: &str) -> &'static str {
     }
 }
 
-/// The change list one target can store.
-///
-/// Thresholds its schema does not show are left out. An ignore flag the save cleared only for
-/// those thresholds goes with them; a flag the user staged on a subheader stays. When nothing
-/// but the analyzer's Comment stamp would be left, the stamp goes too: it would record a save
-/// that wrote nothing.
-///
-/// Args:
-///     changes: The target's edits after the kind filter.
-///     shown: [`shown_fields`] for the target; `None` keeps the list as it is.
-///     staged: The subheader toggles the user staged, by flag name.
-///
-/// Returns:
-///     The edits to write onto the target.
-pub(in crate::analytics::tuner) fn fit_to_schema(
-    changes: &[(String, String)],
-    shown: Option<&HashSet<String>>,
+/// Drop unsupported thresholds and the switches enabled only for them. A flag the user
+/// staged on a subheader stays.
+pub(super) fn fit_to_schema(
+    mut changes: Vec<(String, String)>,
+    shown: impl Fn(&str) -> bool,
     staged: &HashMap<&'static str, bool>,
 ) -> Vec<(String, String)> {
-    let Some(shown) = shown else {
-        return changes.to_vec();
-    };
-    let storable = |key: &str| class_of(key).is_none() || shown.contains(&key.to_ascii_lowercase());
-    if changes.iter().all(|(key, _)| storable(key)) {
-        return changes.to_vec();
-    }
-    let kept: Vec<(String, String)> = changes
-        .iter()
-        .filter(|(key, _)| storable(key))
-        .cloned()
-        .collect();
-    let written: Vec<FieldClass> = kept.iter().filter_map(|(key, _)| class_of(key)).collect();
-    let fitted: Vec<(String, String)> = kept
-        .into_iter()
-        .filter(|(key, value)| {
+    let count = changes.len();
+    changes.retain(|(key, _)| class_of(key).is_none() || shown(key));
+    if changes.len() != count {
+        let written: Vec<_> = changes
+            .iter()
+            .filter_map(|(key, _)| class_of(key))
+            .collect();
+        changes.retain(|(key, value)| {
             staged.contains_key(key.as_str())
                 || value != enabling(key)
                 || flag_needed(key, &written).unwrap_or(true)
-        })
-        .collect();
-    if fitted.iter().all(|(key, _)| key == "Comment") {
-        return Vec::new();
+        });
     }
-    fitted
+    changes
 }
 
 #[cfg(test)]

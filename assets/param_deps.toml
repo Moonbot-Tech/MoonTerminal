@@ -219,7 +219,7 @@
 "SellByCustomEMA" = "AutoSell=YES"
 "SellByFilters" = "AutoSell=YES"
 "SellDelay" = "HODLmode=NO;AutoSell=YES"
-"SellEMACheckEnter" = "AutoSell=YES;IgnoreFilters=NO;IgnoreBase=NO;CustomEMA<>"
+"SellEMACheckEnter" = "SellByCustomEMA<>"
 "SellEMADelay" = "AutoSell=YES;SellByCustomEMA<>"
 "SellFromAssets" = "AutoSell=YES"
 "SellLevelAdjust" = "AutoSell=YES;SellLevelDelay<>0;SellLevelTime<>0"

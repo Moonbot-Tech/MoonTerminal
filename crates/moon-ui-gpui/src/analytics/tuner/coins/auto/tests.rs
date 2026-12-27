@@ -88,7 +88,7 @@ fn adopted_result_keeps_verdict_until_saved_baseline_arrives() {
     s.land_pick(
         seq,
         s.lists_rev,
-        s.report_gen,
+        s.report_end,
         30,
         Ok(pick(PickVerdict::Useful)),
     );
@@ -99,9 +99,13 @@ fn adopted_result_keeps_verdict_until_saved_baseline_arrives() {
         AutoView::Result(super::ResultModel { adopted: true, .. })
     ));
     assert!(m.pending.is_some());
-    assert!(!s.retire_saved_pick(), "unsaved edits retain their verdict");
+    s.settle_filter();
+    assert!(
+        s.suggested().is_some(),
+        "unsaved edits retain their verdict"
+    );
     s.adopt(s.work.duplicate());
-    assert!(s.retire_saved_pick());
+    s.settle_filter();
     assert!(s.suggested().is_none());
     let m = AutoCardModel::new(&s, true, false, true, 551);
     assert!(matches!(m.view, AutoView::Settings));
@@ -124,7 +128,7 @@ fn no_strategy_keeps_batch_settings_without_a_pick_target() {
     s.land_pick(
         seq,
         s.lists_rev,
-        s.report_gen,
+        s.report_end,
         30,
         Ok(pick(PickVerdict::Useful)),
     );
@@ -146,7 +150,7 @@ fn finished_pick_keeps_its_verdict_and_live_settings() {
     s.land_pick(
         seq,
         s.lists_rev,
-        s.report_gen,
+        s.report_end,
         40,
         Ok(pick(PickVerdict::Useful)),
     );
@@ -168,7 +172,7 @@ fn adopted_hint_uses_the_approved_black_and_white_sentences() {
     let mut pick = pick(PickVerdict::Useful);
     pick.black[0].token = "XBETA".into();
     let seq = s.begin_pick();
-    s.land_pick(seq, s.lists_rev, s.report_gen, 30, Ok(pick));
+    s.land_pick(seq, s.lists_rev, s.report_end, 30, Ok(pick));
     s.adopt_pick();
     let AutoView::Result(mut result) = AutoCardModel::new(&s, true, false, true, 551).view else {
         panic!("result")

@@ -26,6 +26,8 @@ const PROFILE_FRESH_FOR: Duration = Duration::from_secs(60);
 
 /// State of the "By time" tuner inside `AnalyticsView`.
 pub(in crate::analytics) struct TimeTunerState {
+    /// Selection of the last search that populated V1, independent of the write target.
+    pub(in crate::analytics::tuner) last_pick: Option<String>,
     /// `[variant 0..TIME_N_VAR][field 0..N_FIELD] = (from, to)` as strings.
     pub(in crate::analytics::tuner) bounds: Vec<[(String, String); N_FIELD]>,
     /// Row checkboxes — "consider this field in the sweep", as in the filter tuner. All
@@ -49,10 +51,8 @@ pub(in crate::analytics) struct TimeTunerState {
     pub(in crate::analytics::tuner) min_trades: String,
     /// Persisted train share, independent of the filter mode.
     pub(in crate::analytics) train_pct: usize,
-    /// Validation belongs to the unedited suggestion; later reports mark its snapshot stale.
-    pub(in crate::analytics::tuner) evaluation: Option<moon_core::db::tuner::TimeEvaluation>,
-    /// New reports arrived after this completed validation snapshot.
-    pub(in crate::analytics::tuner) evaluation_stale: bool,
+    /// A completed sweep or the read failure to show in its place.
+    pub(in crate::analytics::tuner) evaluation: LoadState<moon_core::db::tuner::TimeEvaluation>,
     /// Scoped baseline used to suppress insignificant report-append warnings.
     pub(in crate::analytics::tuner) sample_snapshot: super::super::freshness::SampleSnapshot,
     /// Whether suggested bounds are rounded outward.
@@ -81,14 +81,15 @@ pub(in crate::analytics) struct TimeTunerState {
     /// Track bounds of the three By time sliders (week/day/hour), captured through `canvas`
     /// to convert the mouse coordinate into a value while dragging.
     pub(in crate::analytics::tuner) slider_track: [Option<Bounds<Pixels>>; 3],
-    /// Active slider drag: `(field 0..2, whether the left "from" handle is being dragged)`.
-    pub(in crate::analytics::tuner) slider_drag: Option<(usize, bool)>,
+    /// Field, From/To handle and press position until the first range edit.
+    pub(in crate::analytics::tuner) slider_drag: Option<(usize, bool, Option<Pixels>)>,
 }
 
 impl TimeTunerState {
     /// A fresh tuner: all fields empty.
     pub(in crate::analytics) fn load() -> Self {
         Self {
+            last_pick: None,
             bounds: vec![std::array::from_fn(|_| (String::new(), String::new())); TIME_N_VAR],
             // Everything searched by default: "sweep it all and see what comes out" is the
             // normal way in, and both WorkingTime formats compete for that one field.
@@ -100,8 +101,7 @@ impl TimeTunerState {
             inputs: HashMap::new(),
             min_trades: String::new(),
             train_pct: 100,
-            evaluation: None,
-            evaluation_stale: false,
+            evaluation: Default::default(),
             sample_snapshot: Default::default(),
             round_results: true,
             sugg_busy: false,
@@ -167,19 +167,9 @@ impl TimeTunerState {
         self.dirty = true;
     }
 
-    /// Mark profiles and a completed validation snapshot stale, retiring only an in-flight fit.
-    ///
-    /// A report commit does not change the selected strategy or the user's schedule draft. It does
-    /// change the optimizer input, so a pinned request must not publish into saveable v1 fields.
-    /// A completed result remains useful as a historical snapshot beside those retained bounds;
-    /// its explicit stale note distinguishes it from the refreshed KPI and profiles.
-    ///
-    /// The method has no return value.
+    /// Refresh the profiles and Fact without retiring the sweep over its original sample.
     pub(in crate::analytics) fn mark_report_stale(&mut self) {
         self.dirty = true;
-        self.evaluation_stale = self.evaluation.is_some();
-        self.sugg_seq = self.sugg_seq.wrapping_add(1);
-        self.sugg_busy = false;
     }
 
     /// Apply raw strategy schedule fields while distinguishing a failed read from empty values.
@@ -219,36 +209,38 @@ impl TimeTunerState {
         ))
     }
 
-    /// WorkingTime window of variant `vi`: from the "Day" row (field 1 → `Day`) OR the
-    /// "In hour" row (field 2 → `Hour`). Only one of them ever holds a value — every write
-    /// path clears the sibling — so this reads the live one. Both filled (shouldn't
-    /// happen) → "Day" wins.
+    /// Decode the exclusive text endpoint once, for both slider handles and scoring.
+    pub(super) fn minute_range(&self, vi: usize, field: usize) -> (u16, u16) {
+        let (from, to) = &self.bounds[vi][field];
+        let (f, t, period) = if field == 1 {
+            (parse_time(from), parse_time(to), 1440)
+        } else {
+            (parse_moh(from), parse_moh(to), 60)
+        };
+        (f.unwrap_or(0), (t.unwrap_or(0) + period - 1) % period)
+    }
+
+    /// The day and hour rows are mutually exclusive views of WorkingTime.
     pub(in crate::analytics::tuner) fn tod(&self, vi: usize) -> Option<TimeWindow> {
-        let (df, dt) = &self.bounds[vi][1];
-        if !df.trim().is_empty() || !dt.trim().is_empty() {
-            let w = (parse_time(df).unwrap_or(0), parse_time(dt).unwrap_or(1439));
-            // A full day (00:00–23:59) = no restriction (symmetric with a full week).
-            return (w != (0, 1439)).then_some(TimeWindow::Day(w.0, w.1));
+        let field = self.active_wt(vi)?;
+        let (f, t) = self.minute_range(vi, field);
+        if field == 1 {
+            ((f, t) != (0, 1439)).then_some(TimeWindow::Day(f, t))
+        } else {
+            ((f, t) != (0, 59)).then_some(TimeWindow::Hour(f as u8, t as u8))
         }
-        let (hf, ht) = &self.bounds[vi][2];
-        if !hf.trim().is_empty() || !ht.trim().is_empty() {
-            let w = (parse_moh(hf).unwrap_or(0), parse_moh(ht).unwrap_or(59));
-            // The whole hour (0–59) = no restriction.
-            return (w != (0, 59)).then_some(TimeWindow::Hour(w.0, w.1));
-        }
-        None
     }
 
     /// Which of the Day/In-hour pair currently HOLDS the WorkingTime value (dims the unused
     /// row + its slider): `Some(1)`=Day, `Some(2)`=In hour, `None`=both empty. This follows
     /// the value, not the checkbox — the checkboxes only decide what the sweep may try, and
     /// both of them can be ticked at once.
-    pub(in crate::analytics::tuner) fn active_wt(&self) -> Option<usize> {
-        let d = &self.bounds[0][1];
+    pub(in crate::analytics::tuner) fn active_wt(&self, vi: usize) -> Option<usize> {
+        let d = &self.bounds[vi][1];
         if !d.0.trim().is_empty() || !d.1.trim().is_empty() {
             return Some(1);
         }
-        let h = &self.bounds[0][2];
+        let h = &self.bounds[vi][2];
         if !h.0.trim().is_empty() || !h.1.trim().is_empty() {
             return Some(2);
         }
@@ -374,30 +366,20 @@ impl TimeTunerState {
         out
     }
 
-    /// Reset the grid when the strategy changes (v1/v2 + inputs + current values + the ignore
-    /// switch), and discard an in-flight auto-suggestion.
-    pub(in crate::analytics::tuner) fn reset_grid(&mut self) {
-        self.bounds = vec![std::array::from_fn(|_| (String::new(), String::new())); TIME_N_VAR];
-        self.current_raw = Default::default();
+    /// Only the current schedule and its ignore switch belong to the old strategy.
+    pub(in crate::analytics) fn change_strategy(&mut self) {
+        self.apply_current_read(None, false);
         self.ignore_staged = None;
-        self.inputs.clear();
-        self.invalidate_suggest();
     }
 
     /// Discard an IN-FLIGHT auto-suggestion when the QUERY changes (period/filter) — just like the
     /// filter's `TunerState::invalidate`: bump the generation and clear busy WITHOUT touching
     /// v1. Otherwise a stale result from the old query would land in v1 (and become Saveable).
     pub(in crate::analytics) fn invalidate_suggest(&mut self) {
-        self.evaluation = None;
-        self.evaluation_stale = false;
+        self.evaluation = Default::default();
         self.sugg_seq = self.sugg_seq.wrapping_add(1);
         self.sugg_busy = false;
     }
-}
-
-/// Minutes of the day → "hh:mm".
-pub(in crate::analytics::tuner) fn fmt_min(m: u16) -> String {
-    moon_core::util::time::format_hhmm(m)
 }
 
 /// One edge of a week span `(from, to)` as the input string "day.hh:mm" (or just "day" on a
@@ -416,22 +398,27 @@ fn parse_week_ep(s: &str, is_to: bool) -> Option<u16> {
     }
     let (day_s, tod) = match s.split_once('.') {
         Some((d, t)) => (d, parse_time(t)?),
-        None => (s, if is_to { 1439 } else { 0 }),
+        None => (s, if is_to { 1440 } else { 0 }),
     };
     let day: u16 = day_s.trim().parse().ok()?;
     if !(1..=7).contains(&day) {
         return None;
     }
-    Some((day - 1) * 1440 + tod)
+    let minute = (day - 1) * 1440 + tod;
+    Some(if is_to {
+        (minute + WEEK_MIN - 1) % WEEK_MIN
+    } else {
+        minute
+    })
 }
 
 /// Minute of the hour 0..59 from the field. Empty/garbage → None; above 59 is clamped to 59.
-pub(in crate::analytics::tuner) fn parse_moh(s: &str) -> Option<u8> {
-    s.trim().parse::<u8>().ok().map(|v| v.min(59))
+fn parse_moh(s: &str) -> Option<u16> {
+    s.trim().parse::<u8>().ok().map(|v| v.min(59).into())
 }
 
 /// Time of day from the field: "hh:mm" or minutes of the day; empty/garbage = None.
-pub(in crate::analytics::tuner) fn parse_time(s: &str) -> Option<u16> {
+fn parse_time(s: &str) -> Option<u16> {
     let s = s.trim();
     if s.is_empty() {
         return None;

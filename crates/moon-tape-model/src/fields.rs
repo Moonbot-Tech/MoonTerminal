@@ -85,9 +85,27 @@ impl FieldSpec {
         (if max_side { max } else { min }) && v == 0.0
     }
 
+    /// These thresholds are integral even when the report contains fractional observations.
+    pub fn integer_bounds(&self) -> bool {
+        matches!(self.col, "lev" | "dvol" | "hvol" | "hvolf")
+    }
+
+    /// Widen to a storable bound before scoring, including when optional rounding is off.
+    pub fn saved_bound(&self, value: f64, upper: bool) -> f64 {
+        if !self.integer_bounds() {
+            value
+        } else if upper {
+            value.ceil()
+        } else {
+            value.floor()
+        }
+    }
+
     /// Turn saved zero-off values and an unsavable Max into absent bounds before scoring.
     #[doc(hidden)]
     pub fn canonical_bounds(&self, from: f64, to: f64) -> (Option<f64>, Option<f64>) {
+        let from = self.saved_bound(from, false);
+        let to = self.saved_bound(to, true);
         (
             (!self.bound_is_off(false, from)).then_some(from),
             (!self.min_only() && !self.bound_is_off(true, to)).then_some(to),

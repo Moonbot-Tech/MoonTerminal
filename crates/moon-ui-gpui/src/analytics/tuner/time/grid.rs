@@ -23,7 +23,7 @@ use rust_i18n::t;
 
 use super::super::super::AnalyticsView;
 use super::super::shared::{TunerKind, glyph_btn};
-use super::state::{N_FIELD, fmt_min, fmt_week_ep};
+use super::state::{N_FIELD, fmt_week_ep};
 use crate::design;
 use crate::design::{moon, moon_alpha};
 use moon_core::db::tuner::TimeWindow;
@@ -76,6 +76,7 @@ impl AnalyticsView {
 
     /// Copy the WHOLE v2 column → v1 (the ← in the header) — all fields. Mirror of `time_copy_all`.
     fn time_copy_all_back(&mut self, cx: &mut Context<Self>) {
+        self.time_tuner.last_pick = None;
         for field in 0..N_FIELD {
             let v = self.time_tuner.bounds[1][field].clone();
             self.set_v1_cell(field, v.0, v.1);
@@ -106,8 +107,7 @@ impl AnalyticsView {
         let min_n = self.time_tuner.min_trades.trim().parse::<i64>().ok();
         let round = self.time_tuner.round_results;
         let train_frac = self.time_tuner.train_pct as f64 / 100.0;
-        self.time_tuner.evaluation = None;
-        self.time_tuner.evaluation_stale = false;
+        self.time_tuner.evaluation = Default::default();
         self.spawn_db(
             true,
             cx,
@@ -117,54 +117,56 @@ impl AnalyticsView {
                     return; // stale auto-suggestion (the strategy/scope changed)
                 }
                 this.time_tuner.sugg_busy = false;
-                match sugg {
+                match &sugg {
                     Ok(evaluation) => {
-                        if evaluation.train.is_none() {
-                            this.time_tuner.evaluation = Some(evaluation);
-                            cx.notify();
-                            return;
-                        }
-                        let s = evaluation.suggestion;
-                        // Write ONLY into the FIELDS that were searched. WorkingWeekTime
-                        // is its own field: unchecked → untouched, its value pinned the
-                        // sweep. WorkingTime is one field behind two rows, so if either
-                        // format was searched its answer replaces the pair.
-                        if axes.week {
-                            // Field 0: the week window as "day.hh:mm".
-                            let (w0, w1) = s
-                                .week_span
-                                .map(|(f, t)| (fmt_week_ep(f, false), fmt_week_ep(t, true)))
-                                .unwrap_or_default();
-                            this.set_v1_cell(0, w0, w1);
-                        }
-                        // WorkingTime: the sweep picked the format among the ticked ones,
-                        // so its answer names the row — fill it and clear the other view
-                        // of the same field. Both unticked → the field is left alone.
-                        if axes.day || axes.hour {
-                            match s.tod {
-                                Some(TimeWindow::Day(f, t)) => {
-                                    this.set_v1_cell(1, fmt_min(f), fmt_min(t));
-                                    this.clear_field(0, 2);
-                                }
-                                Some(TimeWindow::Hour(f, t)) => {
-                                    this.set_v1_cell(2, f.to_string(), t.to_string());
-                                    this.clear_field(0, 1);
-                                }
-                                // The sweep owns WorkingTime whenever either format is enabled.
-                                // Clear both views so the saved predicate matches validation.
-                                None => {
-                                    this.clear_field(0, 1);
-                                    this.clear_field(0, 2);
+                        this.time_tuner.sample_snapshot =
+                            super::super::freshness::SampleSnapshot::from_count(
+                                evaluation.sample_n,
+                                sample_end,
+                            );
+                        if evaluation.train.is_some() {
+                            let s = evaluation.suggestion;
+                            // Write ONLY into the FIELDS that were searched. WorkingWeekTime
+                            // is its own field: unchecked → untouched, its value pinned the
+                            // sweep. WorkingTime is one field behind two rows, so if either
+                            // format was searched its answer replaces the pair.
+                            if axes.week {
+                                // Field 0: the week window as "day.hh:mm".
+                                let (w0, w1) = s
+                                    .week_span
+                                    .map(|(f, t)| (fmt_week_ep(f, false), fmt_week_ep(t, true)))
+                                    .unwrap_or_default();
+                                this.set_v1_cell(0, w0, w1);
+                            }
+                            // WorkingTime: the sweep picked the format among the ticked ones,
+                            // so its answer names the row — fill it and clear the other view
+                            // of the same field. Both unticked → the field is left alone.
+                            if axes.day || axes.hour {
+                                match s.tod {
+                                    Some(window) => {
+                                        let (row, other) = match window {
+                                            TimeWindow::Day(..) => (1, 2),
+                                            TimeWindow::Hour(..) => (2, 1),
+                                        };
+                                        let (f, t) = window.field_bounds();
+                                        this.set_v1_cell(row, f, t);
+                                        this.clear_field(0, other);
+                                    }
+                                    // The sweep owns WorkingTime whenever either format is enabled.
+                                    // Clear both views so the saved predicate matches validation.
+                                    None => {
+                                        this.clear_field(0, 1);
+                                        this.clear_field(0, 2);
+                                    }
                                 }
                             }
+                            this.time_tuner.last_pick = Some(this.pick_source_label());
+                            this.rescore_time_draft(cx);
                         }
-                        this.time_tuner.sample_snapshot =
-                            super::super::freshness::SampleSnapshot::after_run(sample_end);
-                        this.rescore_time_draft(cx);
-                        this.time_tuner.evaluation = Some(evaluation);
                     }
                     Err(e) => log::warn!("analytics: time auto-suggestion failed — {e}"),
                 }
+                this.time_tuner.evaluation.apply(sugg);
                 cx.notify();
             },
         );
@@ -194,6 +196,13 @@ impl AnalyticsView {
                 continue;
             }
             self.clear_field(vi, field);
+        }
+        if vi == 0
+            && self.time_tuner.bounds[0]
+                .iter()
+                .all(|(a, b)| a.is_empty() && b.is_empty())
+        {
+            self.time_tuner.last_pick = None;
         }
         self.rescore_time_draft(cx);
         cx.notify();
@@ -229,7 +238,6 @@ impl AnalyticsView {
         let cur = self.time_tuner.ignore_cur;
         let next = !self.time_tuner.ignore_effective();
         self.time_tuner.ignore_staged = (next != cur).then_some(next);
-        self.tuner.mark_dialog_draft_changed();
         cx.notify();
     }
 
@@ -372,16 +380,25 @@ impl AnalyticsView {
         }
         // Three heatmap sliders under the rows (Weekly / Day / In hour).
         let sliders = self.time_sliders(p, cx);
-        let validation = super::validation::summary(
-            self.time_tuner.evaluation.as_ref(),
-            self.time_tuner.evaluation_stale
-                && self.time_tuner.sample_snapshot.materially_changed(
+        let validation = match self.time_tuner.evaluation.view(|_| false) {
+            Ok(result) => super::validation::summary(
+                Some(result),
+                self.time_tuner.sample_snapshot.materially_changed(
                     self.time_tuner.stats.data().map(|s| s.as_ref()),
                     self.tuner_query().to,
                 ),
-            p,
-            cx,
-        );
+                p,
+                cx,
+            ),
+            Err(crate::load_state::Note::Loading) => None,
+            Err(note) => Some(crate::load_state::note_el(
+                "an-time-fit-note",
+                note,
+                8.0,
+                p,
+                cx,
+            )),
+        };
 
         let fixed = v_flex()
             .w_full()
@@ -520,7 +537,7 @@ impl AnalyticsView {
         };
         // Dim whichever of the Day/Hour pair is unused (they are one WorkingTime field).
         let dim = matches!(
-            (field, self.time_tuner.active_wt()),
+            (field, self.time_tuner.active_wt(0)),
             (1, Some(2)) | (2, Some(1))
         );
 

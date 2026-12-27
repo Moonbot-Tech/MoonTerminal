@@ -132,7 +132,8 @@ impl AnalyticsView {
             this.workspace_scope = next_workspace;
             this.display_scope = next_display;
             if this.effective_strategy_selection() != previous_selection {
-                this.reconcile_workspace_strategy_scope();
+                this.time_tuner.change_strategy();
+                this.write_error = None;
             }
             // Retire every pending query identity before rebuilding from the new singleton scope.
             // The retained `sel_cores` and process-lifetime session snapshot are never written.
@@ -141,12 +142,17 @@ impl AnalyticsView {
         })
         .detach();
 
+        let owner = cx.entity_id();
+        cx.on_release(move |this, app| this.backend.read(app).cancel_creations(owner))
+            .detach();
+
         // Drain the active bulk-write watch on the same general signal every other panel already
         // reacts to for session data — never a timer of its own. `observe_in` (not `observe`) is
         // needed here, and only here among these three, because a clean resolution pushes a
         // window-level toast.
         cx.observe_in(&backend, window, |this, _backend, window, cx| {
-            this.drain_strategy_edit_watch(window, cx);
+            this.drain_strategy_edit_watch(Some(window), cx);
+            this.drain_strategy_copies(window, cx);
             this.catch_up_with_cleaning(cx);
             this.name_core_exchanges(cx);
         })
@@ -397,7 +403,7 @@ impl AnalyticsView {
             undated_error: None,
             undated_expanded: session.undated_expanded,
             write_error: None,
-            strategy_edit_watch: None,
+            strategy_edit_watch: HashMap::new(),
             strat_purge: None,
             purge_seq: 0,
             busy_ops: 0,

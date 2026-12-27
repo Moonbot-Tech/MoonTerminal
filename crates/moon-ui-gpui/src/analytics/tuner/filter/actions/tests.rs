@@ -18,6 +18,36 @@ fn suggestion_inputs_clear_open_zero_off_sides() {
     );
 }
 
+/// Keep tiny deltas in the command and send a real zero to clear a disabled side.
+#[test]
+fn saved_ranges_keep_fractional_thresholds_and_explicit_zero() {
+    let mut state = super::super::state::TunerState::load(None, None, None, None, None, false);
+    let index = |col: &str| {
+        moon_core::db::tuner::FIELDS
+            .iter()
+            .position(|f| f.col == col)
+            .unwrap()
+    };
+    state.bounds[0][index("hvolf")] = ("0".into(), "88".into());
+    state.bounds[0][index("d24h")].0 = "0,00567".into();
+    state.bounds[0][index("d1h")].1 = "0.00012345".into();
+    let (changes, _) = state.build_strategy_changes(&state.strat, false, false, "Drops");
+    assert!(changes.contains(&("MinHourlyVolFast".into(), "0".into())));
+    assert!(changes.contains(&("Delta_24h_Min".into(), "0.00567".into())));
+    assert!(
+        changes
+            .iter()
+            .any(|(k, v)| k.ends_with("_Max") && v == "0.00012345")
+    );
+    let fields = std::sync::Arc::make_mut(&mut state.strat);
+    fields.bounds.insert("hvolf", (None, Some(88.0)));
+    fields.bounds.insert("d24h", (Some(0.00567), Some(55.0)));
+    fields.slots.push((2, "d1h", Some(0.0), Some(0.000123)));
+    assert!(state.save_dirty(false));
+    std::sync::Arc::make_mut(&mut state.strat).slots[0].3 = Some(0.00012345);
+    assert!(!state.save_dirty(false));
+}
+
 /// A hidden Detect bound must neither serialize an unscored threshold nor keep Save amber.
 #[test]
 fn seam_scope_expansion_omits_detect_from_the_actual_save_payload() {
@@ -29,16 +59,25 @@ fn seam_scope_expansion_omits_detect_from_the_actual_save_payload() {
     state.bounds[0][detect] = ("3".into(), String::new());
     assert!(state.save_dirty(true));
     assert_eq!(
-        state.build_strategy_changes(false, true).0,
+        state
+            .build_strategy_changes(&state.strat, false, true, "Drops")
+            .0,
         vec![("DropsPriceDelta".into(), "3".into())]
     );
     state.invalidate();
-    assert!(state.build_strategy_changes(true, false).0.is_empty());
+    assert!(
+        state
+            .build_strategy_changes(&state.strat, true, false, "Drops")
+            .0
+            .is_empty()
+    );
     assert!(!state.save_dirty(false));
     state.invalidate();
     assert!(state.save_dirty(true));
     assert_eq!(
-        state.build_strategy_changes(false, true).0,
+        state
+            .build_strategy_changes(&state.strat, false, true, "Drops")
+            .0,
         vec![("DropsPriceDelta".into(), "3".into())]
     );
 }

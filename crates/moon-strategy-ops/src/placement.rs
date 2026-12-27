@@ -65,24 +65,7 @@ pub fn plan_insert_positions(ids: &[u64], anchors: &[Option<u64>]) -> Vec<usize>
     out
 }
 
-/// Compare complete strategy placements without depending on snapshot list order.
-///
-/// Args:
-///     current: Placements in the feed thread's latest MoonProto snapshot.
-///     expected: Placements captured by the caller before a conditional destructive command.
-///
-/// Returns:
-///     `true` only when both snapshots contain the same strategy ids at the same raw paths.
-pub fn strategy_placements_unchanged(
-    mut current: Vec<(u64, String)>,
-    mut expected: Vec<(u64, String)>,
-) -> bool {
-    current.sort_unstable();
-    expected.sort_unstable();
-    current == expected
-}
-
-/// Tracks placements and reserves newly queued IDs and names for one destination connection.
+/// Queued order, folders and creates for one destination connection.
 ///
 /// `MoonClient::snapshot()` changes only when that runtime later handles the queued batch. A guard
 /// that reads only the public snapshot can therefore miss an earlier create or move from this same
@@ -92,10 +75,10 @@ pub fn strategy_placements_unchanged(
 /// A newer full list alone only retires the ordering shadow.
 #[derive(Default)]
 pub struct PlacementGuard {
-    queued_sync: Option<Vec<(u64, String)>>,
     queued_order: Option<QueuedOrder>,
     queued_folders: Option<QueuedFolders>,
     queued_creates: Vec<QueuedCreate>,
+    queued_edits: HashMap<u64, (i64, Instant)>,
     reserved_strategy_ids: HashSet<u64>,
 }
 
@@ -223,13 +206,23 @@ impl PlacementGuard {
         }
     }
 
-    /// Refresh still-reserved rows and reserve any new IDs only after the wire accepted the batch.
-    pub(crate) fn note_queued_creates(
-        &mut self,
-        rows: Vec<StrategySnapshot>,
-        before: &HashSet<u64>,
-    ) {
+    /// A sync can still be in the queue when the next command checks the public snapshot.
+    pub(crate) fn edited_after(&self, id: u64, date: i64) -> bool {
+        self.queued_edits
+            .get(&id)
+            .is_some_and(|&(sent, at)| sent > date && at.elapsed() < CREATE_RESERVATION_TTL)
+    }
+
+    /// Reserve only rows this submission created or changed, after queue acceptance.
+    pub(crate) fn note_queued_rows(&mut self, rows: Vec<StrategySnapshot>, edits: Vec<(u64, i64)>) {
         let submitted_at = Instant::now();
+        self.queued_edits
+            .retain(|_, (_, at)| submitted_at.duration_since(*at) < CREATE_RESERVATION_TTL);
+        self.queued_edits.extend(
+            edits
+                .into_iter()
+                .map(|(id, date)| (id, (date, submitted_at))),
+        );
         for row in rows {
             if let Some(pending) = self
                 .queued_creates
@@ -237,7 +230,7 @@ impl PlacementGuard {
                 .find(|pending| pending.row.strategy_id == row.strategy_id)
             {
                 pending.row = row;
-            } else if !before.contains(&row.strategy_id) {
+            } else {
                 self.reserved_strategy_ids.insert(row.strategy_id);
                 self.queued_creates.push(QueuedCreate {
                     row,
@@ -285,19 +278,8 @@ impl PlacementGuard {
         });
     }
 
-    /// Remember what a full-list synchronization accepted by MoonProto's queue carried.
-    ///
-    /// Args:
-    ///     placements: `(strategy id, raw folder path)` for every row in that list.
-    ///     order: The same rows' ids, in the sequence they were sent.
-    ///     base_modified: The confirmed order's version at the moment of sending.
-    pub fn note_queued_sync(
-        &mut self,
-        placements: Vec<(u64, String)>,
-        order: Vec<u64>,
-        base_modified: u64,
-    ) {
-        self.queued_sync = Some(placements);
+    /// Retain a queued order until the core publishes a replacement.
+    pub fn note_queued_order(&mut self, order: Vec<u64>, base_modified: u64) {
         self.queued_order = Some(QueuedOrder {
             ids: order,
             base_modified,
@@ -328,45 +310,6 @@ impl PlacementGuard {
     pub fn retire_order(&mut self) {
         self.queued_order = None;
     }
-
-    /// Return whether live and still-pending placement views both match the caller's snapshot.
-    ///
-    /// Once the live snapshot catches up exactly, the redundant queued shadow is discarded. A
-    /// later external mutation is then checked solely against the new live snapshot.
-    pub fn allows_snapshot(
-        &mut self,
-        live: Option<Vec<(u64, String)>>,
-        expected: Vec<(u64, String)>,
-    ) -> bool {
-        let Some(live) = live else {
-            return false;
-        };
-        if self
-            .queued_sync
-            .as_ref()
-            .is_some_and(|queued| strategy_placements_unchanged(live.clone(), queued.clone()))
-        {
-            self.queued_sync = None;
-        }
-        strategy_placements_unchanged(live, expected.clone())
-            && self
-                .queued_sync
-                .as_ref()
-                .is_none_or(|queued| strategy_placements_unchanged(queued.clone(), expected))
-    }
-}
-
-/// Capture strategy IDs and raw paths for a placement guard.
-pub fn snapshot_strategy_placements(rows: &[StrategySnapshot]) -> Vec<(u64, String)> {
-    iter_strategy_placements(rows.iter())
-}
-
-/// Capture the placements of borrowed rows without collecting the rows themselves.
-pub(crate) fn iter_strategy_placements<'a>(
-    rows: impl Iterator<Item = &'a StrategySnapshot>,
-) -> Vec<(u64, String)> {
-    rows.map(|row| (row.strategy_id, row.path.to_string()))
-        .collect()
 }
 
 #[cfg(test)]

@@ -14,3 +14,18 @@ fn stale_drag_or_paste_cannot_act_on_hidden_cores() {
         "Classic keeps cross-core drag behavior"
     );
 }
+
+#[test]
+fn incomplete_folder_copies_stay_unchecked() {
+    use moon_core::feed::CreatedStrategy::*;
+    let rows = [
+        Confirmed(21),
+        Unverified(vec!["OrderSizePercent".into()]),
+        Confirmed(32),
+        Confirmed(45),
+    ];
+    assert_eq!(
+        super::confirmed_checks(&[0, 1, 3], &rows),
+        [(21, true), (45, true)]
+    );
+}

@@ -383,45 +383,6 @@ fn black_value(
         .join(", ")
 }
 
-/// The coin-list fields to write, and ONLY the ones that actually changed.
-///
-/// Every write is a whole-field overwrite, so naming a field the user did not touch would
-/// push a snapshot of it back over whatever the core has since put there.
-///
-/// Args:
-///     data: The saved lists, `None` while they have not been read.
-///     work: Current working lists.
-///     saved: Persisted lists.
-///     zone: Display zone (orders nothing written; only the shared fold needs it).
-///     cached: The blacklist field already built for this read and edit, if current.
-///
-/// Returns:
-///     `None` while the saved lists are unread: without them the entries as written are
-///     unknown, and writing folded tokens back would delete every contract-suffixed entry.
-fn list_changes(
-    data: Option<&CoinListRows>,
-    work: &CoinLists,
-    saved: &CoinLists,
-    zone: &jiff::tz::TimeZone,
-    cached: Option<&[PickCoin]>,
-) -> Option<Vec<(String, String)>> {
-    let data = data?;
-    let mut out = Vec::new();
-    if work.black != saved.black {
-        out.push((
-            super::save::FIELD.to_string(),
-            black_value(data, &work.black, &saved.black, zone, cached),
-        ));
-    }
-    if work.white != saved.white {
-        out.push((
-            super::save::WHITE_FIELD.to_string(),
-            white_value(&data.white, &work.white),
-        ));
-    }
-    Some(out)
-}
-
 /// One field entry as the shared chip renderer draws it.
 fn chip_of(c: &PickCoin) -> FieldChip {
     FieldChip {
@@ -442,19 +403,6 @@ fn chip_of(c: &PickCoin) -> FieldChip {
 }
 
 impl AnalyticsView {
-    /// The coin-list fields to write, and ONLY the ones that actually changed (see
-    /// [`list_changes`]). This VALUE is what "Make a copy" writes; Save reads only the KEYS
-    /// and sends the user's edit replayed onto each strategy's own live list instead.
-    pub(in crate::analytics::tuner) fn coin_list_changes(&self) -> Option<Vec<(String, String)>> {
-        list_changes(
-            self.coin_lists.rows.data().map(|d| d.as_ref()),
-            &self.coins.work,
-            &self.coins.saved,
-            &self.display_zone,
-            self.cached_black(),
-        )
-    }
-
     /// The built blacklist field, when it was built for the current read, edit and zone.
     fn cached_black(&self) -> Option<&[PickCoin]> {
         let data = self.coin_lists.rows.data()?;

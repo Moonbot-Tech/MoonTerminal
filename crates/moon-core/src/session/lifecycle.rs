@@ -934,7 +934,7 @@ impl SessionManager {
                     other => {
                         let blacklist_echo = match &other {
                             FeedMsg::ClientSettings(_) => Some(false),
-                            FeedMsg::Strategies(_) => Some(true),
+                            FeedMsg::Strategies(_) | FeedMsg::StrategiesRetained(_) => Some(true),
                             _ => None,
                         };
                         let temp_ban_echo = matches!(&other, FeedMsg::TempBlacklist(_));

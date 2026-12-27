@@ -646,3 +646,18 @@ fn a_report_retained_across_a_link_resume_is_labelled_as_such() {
         assert_eq!(row["active_source"], source);
     }
 }
+
+#[test]
+fn a_bad_folder_on_an_unedited_row_names_its_owner() {
+    let mut full = core_with_manual();
+    let mut other = named(27, StrategyKind::MANUAL, "second");
+    other.path = "A//B".into();
+    full.push(other);
+    let error = validate_paths(&full).unwrap_err().to_string();
+    assert!(
+        error.contains("strategy 27") && error.contains("empty folder name"),
+        "{error}"
+    );
+    full[1].path = "A/B".into();
+    validate_paths(&full).unwrap();
+}

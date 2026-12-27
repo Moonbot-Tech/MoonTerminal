@@ -190,9 +190,7 @@ pub(in crate::analytics::tuner) enum PickState {
     Running {
         seq: u64,
     },
-    /// A finished pick, bound to the inputs it was published against. A later list edit
-    /// or a later report publication leaves it standing but stale (`pick_stale`). A scope
-    /// change (`invalidate`) drops it.
+    /// A scope change drops the pick. Edits and material sample growth leave it visible.
     Done {
         pick: Arc<CoinPick>,
         /// Per-list exclusions belong to this result and disappear with it.
@@ -202,9 +200,6 @@ pub(in crate::analytics::tuner) enum PickState {
         /// An applied result has had an unsaved edit; only its resolution retires the result.
         awaiting_save: bool,
         lists_rev: u64,
-        /// `CoinsState::report_gen` at publication. A later report publication bumps
-        /// that counter and the pick becomes stale without being dropped.
-        report_gen: u64,
         /// The holdout share the pick ran with; the verdict names it even after the
         /// setting moved.
         holdout_pct: u32,
@@ -220,12 +215,11 @@ impl std::fmt::Debug for PickState {
             Self::Running { seq } => write!(f, "Running {{ seq: {seq} }}"),
             Self::Done {
                 lists_rev,
-                report_gen,
                 holdout_pct,
                 ..
             } => write!(
                 f,
-                "Done {{ lists_rev: {lists_rev}, report_gen: {report_gen}, holdout_pct: {holdout_pct} }}"
+                "Done {{ lists_rev: {lists_rev}, holdout_pct: {holdout_pct} }}"
             ),
             Self::Failed(_) => f.write_str("Failed"),
         }
@@ -243,18 +237,16 @@ impl PartialEq for PickState {
                 Self::Done {
                     pick: a,
                     lists_rev: ra,
-                    report_gen: ga,
                     holdout_pct: ha,
                     ..
                 },
                 Self::Done {
                     pick: b,
                     lists_rev: rb,
-                    report_gen: gb,
                     holdout_pct: hb,
                     ..
                 },
-            ) => Arc::ptr_eq(a, b) && ra == rb && ga == gb && ha == hb,
+            ) => Arc::ptr_eq(a, b) && ra == rb && ha == hb,
             _ => false,
         }
     }
@@ -346,9 +338,6 @@ pub(in crate::analytics) struct CoinsState {
     /// instead of rebuilding it over thousands of coins. A finished pick stores the value
     /// it was launched against; differing values make `pick_stale` true.
     pub(in crate::analytics::tuner) lists_rev: u64,
-    /// Bumped on every report publication. A finished pick stores the value it was
-    /// published under; `pick_stale` is true when they differ. Same binding as `lists_rev`.
-    pub(in crate::analytics::tuner) report_gen: u64,
     /// The pick's returned scoped sample count and the latest queried period end.
     pub(in crate::analytics::tuner) sample_snapshot: super::super::freshness::SampleSnapshot,
     pub(in crate::analytics::tuner) report_end: i64,
@@ -373,7 +362,6 @@ impl Default for CoinsState {
             saved: CoinLists::default(),
             work: CoinLists::default(),
             lists_rev: 0,
-            report_gen: 0,
             sample_snapshot: Default::default(),
             report_end: 0,
             search: String::new(),
@@ -446,21 +434,9 @@ impl CoinsState {
         state
     }
 
-    /// Mark report-derived coin statistics stale while preserving working lists and the pick.
-    ///
-    /// Report commits can change the table, KPI, and picked-strategy highlight. They cannot change
-    /// the strategy fields that form `saved`/`work`, so clearing those drafts here would turn live
-    /// refresh into data loss. A finished pick stays on screen, still adoptable, and
-    /// [`Self::pick_stale`] becomes true. The note names the report, unless a list edit is
-    /// also pending, in which case it names the lists. An in-flight
-    /// pick is not retired either: the report commits every few seconds, and dropping it would
-    /// mean a slow pick never lands. Its reply publishes bound to the generation it was launched
-    /// under, so it arrives already stale. Only [`Self::invalidate`] drops the pick.
-    ///
-    /// The method has no return value; callers subsequently reload the active report-derived view.
+    /// Fresh trades change the table and KPI, but leave the draft and pick intact.
     pub(in crate::analytics) fn mark_report_stale(&mut self) {
         self.dirty = true;
-        self.report_gen = self.report_gen.wrapping_add(1);
     }
 
     /// Take the persisted settings of the axis (`WindowLayout::analytics_coins`); a missing
@@ -514,7 +490,9 @@ impl CoinsState {
         {
             stats.truncate(2);
         }
-        self.settle_filter();
+        if self.filter == CoinFilter::Suggested {
+            self.filter = CoinFilter::All;
+        }
     }
 
     /// Start a pick: retire any earlier request and return the new generation.
@@ -540,7 +518,6 @@ impl CoinsState {
             adopted: false,
             awaiting_save: false,
             lists_rev: self.lists_rev,
-            report_gen: self.report_gen,
             holdout_pct,
         };
     }
@@ -550,8 +527,7 @@ impl CoinsState {
     /// Args:
     ///     seq: The generation the request was launched under.
     ///     lists_rev: Working-list revision at launch.
-    ///     report_gen: Report generation at launch. A publication during the run leaves
-    ///         the landed pick stale instead of current.
+    ///     sample_end: Period end at launch.
     ///     holdout_pct: Holdout share the pick ran with.
     ///     result: The background read's answer.
     ///
@@ -561,7 +537,7 @@ impl CoinsState {
         &mut self,
         seq: u64,
         lists_rev: u64,
-        report_gen: u64,
+        sample_end: i64,
         holdout_pct: u32,
         result: moon_core::db::ReadResult<CoinPick>,
     ) -> bool {
@@ -570,6 +546,10 @@ impl CoinsState {
         }
         match result {
             Ok(pick) => {
+                self.sample_snapshot = super::super::freshness::SampleSnapshot::from_count(
+                    (pick.train_n + pick.holdout_n) as i64,
+                    sample_end,
+                );
                 // An empty answer suggests nothing: no Auto variant is scored for it.
                 if !pick.black.is_empty() || !pick.white.is_empty() {
                     self.suggestion = Some(SuggestedLists {
@@ -584,7 +564,6 @@ impl CoinsState {
                     adopted: false,
                     awaiting_save: false,
                     lists_rev,
-                    report_gen,
                     holdout_pct,
                 };
             }
@@ -604,33 +583,20 @@ impl CoinsState {
 
     /// Which input moved after the finished pick was published.
     ///
-    /// A list edit bumps `lists_rev`. A report publication bumps `report_gen`. Either one
-    /// leaves the pick standing. When both moved, the cause is [`PickStaleCause::Lists`].
+    /// List edits take priority over sample growth.
     ///
     /// Returns:
     ///     The cause the stale note should name, or `None` when the pick is current or not finished.
     pub(in crate::analytics::tuner) fn pick_stale_cause(&self) -> Option<PickStaleCause> {
-        match &self.pick {
-            PickState::Done {
-                lists_rev,
-                report_gen,
-                ..
-            } => {
-                let lists = *lists_rev != self.lists_rev;
-                let report = *report_gen != self.report_gen
-                    && self
-                        .sample_snapshot
-                        .materially_changed(self.kpi.data().map(|s| s.as_ref()), self.report_end);
-                if lists {
-                    Some(PickStaleCause::Lists)
-                } else if report {
-                    Some(PickStaleCause::Report)
-                } else {
-                    None
-                }
-            }
-            _ => None,
+        let PickState::Done { lists_rev, .. } = &self.pick else {
+            return None;
+        };
+        if *lists_rev != self.lists_rev {
+            return Some(PickStaleCause::Lists);
         }
+        self.sample_snapshot
+            .materially_changed(self.kpi.data().map(|s| s.as_ref()), self.report_end)
+            .then_some(PickStaleCause::Report)
     }
 
     /// Apply the non-excluded suggestion for one list: blacklist coins are added and a
@@ -715,34 +681,6 @@ impl CoinsState {
         {
             *adopted = true;
             *awaiting_save = pending;
-        }
-    }
-
-    /// Retire an applied result once an actual pending edit reaches its saved baseline.
-    /// A no-op adoption keeps its hint instead of silently disappearing; later edits latch here.
-    /// Returning whether it retired lets the host rescore through its existing KPI scheduler.
-    pub(in crate::analytics::tuner) fn retire_saved_pick(&mut self) -> bool {
-        let pending = self.has_changes();
-        let retire = if let PickState::Done {
-            adopted: true,
-            awaiting_save,
-            ..
-        } = &mut self.pick
-        {
-            if pending {
-                *awaiting_save = true;
-                false
-            } else {
-                *awaiting_save
-            }
-        } else {
-            false
-        };
-        if retire {
-            self.drop_pick();
-            true
-        } else {
-            false
         }
     }
 
@@ -997,6 +935,27 @@ impl CoinsState {
         }
     }
 
+    /// Publish each matrix with its own headings. A pick may have been cleared
+    /// while a read containing its Auto column was in flight.
+    pub(super) fn apply_kpi(
+        &mut self,
+        mut result: ReadResult<Vec<VarStats>>,
+        keep: bool,
+        (bl, wl, auto): (usize, usize, Option<(usize, usize)>),
+    ) {
+        if let Ok(rows) = &mut result {
+            self.kpi_bl = bl;
+            self.kpi_wl = wl;
+            self.kpi_auto = if self.suggestion.is_some() {
+                auto
+            } else {
+                rows.truncate(2);
+                None
+            };
+        }
+        self.kpi.apply_or_keep(result, keep);
+    }
+
     /// Retire the current KPI request and start a new generation. Returns the new one.
     pub(in crate::analytics::tuner) fn bump_kpi(&mut self) -> u64 {
         self.kpi_seq = self.kpi_seq.wrapping_add(1);
@@ -1008,6 +967,21 @@ impl CoinsState {
     /// deselecting a strategy leaves the table stuck on an empty "blacklist" view that
     /// reads as "no coins matched" when the truth is "no blacklist is known here".
     pub(in crate::analytics::tuner) fn settle_filter(&mut self) {
+        // An applied pick stays visible until a real edit reaches the saved baseline.
+        // A no-op adoption still has a useful verdict.
+        let pending = self.has_changes();
+        if let PickState::Done {
+            adopted: true,
+            awaiting_save,
+            ..
+        } = &mut self.pick
+        {
+            if pending {
+                *awaiting_save = true;
+            } else if *awaiting_save {
+                self.drop_pick();
+            }
+        }
         if !self.filter_available(self.filter) {
             self.filter = CoinFilter::All;
         }

@@ -1,14 +1,10 @@
 //! Strategy mutation operations and the shared full-list submission path.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use moonproto::{MoonClientError, StrategySchema, StrategySnapshot};
 
-use crate::{
-    overlay::overlay_pending_edits,
-    placement::{PlacementGuard, snapshot_strategy_placements},
-    wire::StrategyWire,
-};
+use crate::{overlay::overlay_pending_edits, placement::PlacementGuard, wire::StrategyWire};
 
 pub mod checked;
 pub mod create;
@@ -60,7 +56,10 @@ pub fn rebuild_sync(
         {
             strategy_placements.retire_order();
         }
-        let before: HashSet<_> = full.iter().map(|row| row.strategy_id).collect();
+        let before: HashMap<_, _> = full
+            .iter()
+            .map(|row| (row.strategy_id, row.last_date))
+            .collect();
         let changed = build(&mut full, strats.schema());
         (full, last_modified, changed, before)
     }) else {
@@ -70,24 +69,31 @@ pub fn rebuild_sync(
         return SyncOutcome::default();
     }
 
-    let placements = snapshot_strategy_placements(&full);
-    let sequence = full.iter().map(|strategy| strategy.strategy_id).collect();
-    let creates = full
-        .iter()
-        .filter(|row| {
-            !before.contains(&row.strategy_id)
-                || strategy_placements.pending_create(row.strategy_id)
-        })
-        .cloned()
-        .collect();
+    let mut sequence = Vec::with_capacity(full.len());
+    let mut creates = Vec::new();
+    let mut edits = Vec::new();
+    for row in &full {
+        let id = row.strategy_id;
+        sequence.push(id);
+        if let Some(&date) = before
+            .get(&id)
+            .filter(|_| !strategy_placements.pending_create(id))
+        {
+            if row.last_date > date {
+                edits.push((id, row.last_edit_time().unix_millis()));
+            }
+        } else {
+            creates.push(row.clone());
+        }
+    }
     let submission = match folders {
         Some(paths) => wire.sync_local_strategies_with_folders(full, paths),
         None if apply_to_orders => wire.sync_local_strategies_and_apply_to_orders(full),
         None => wire.sync_local_strategies(full),
     };
     if submission.is_ok() {
-        strategy_placements.note_queued_creates(creates, &before);
-        strategy_placements.note_queued_sync(placements, sequence, last_modified);
+        strategy_placements.note_queued_rows(creates, edits);
+        strategy_placements.note_queued_order(sequence, last_modified);
     }
     SyncOutcome {
         changed,

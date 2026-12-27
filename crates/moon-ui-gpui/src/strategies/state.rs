@@ -354,7 +354,7 @@ impl StrategiesView {
         // `MOON_STRATEGY_RULES_HOT_RELOAD`, rules reload on the file-mtime timer below; observing
         // backend data must not become a surrogate filesystem polling loop. A `strategies_goto`
         // request also wakes render, where it is drained with Window access.
-        cx.observe(&backend, |this, backend, cx| {
+        cx.observe_in(&backend, window, |this, backend, window, cx| {
             let b = backend.read(cx);
             let goto = b.strategies_goto.is_some();
             let sig = strategies_sig(b, this.workspace_cores.as_deref());
@@ -395,7 +395,7 @@ impl StrategiesView {
             // Beside it for the same reason: a destination core that has gone quiet raises no
             // notify of its own, and a cross-core cut waiting on its echo has a deadline that has
             // to elapse. Render alone would leave it pending until something repainted the window.
-            let settle_cut = !this.cut_followups.is_empty();
+            let settle_creates = !b.pending_creates.borrow().is_empty();
             // Draft cleanup follows the store, not a delete gesture or the visible signature:
             // folder/drag/core deletes and changes on hidden cores all retire the same keys.
             let drafts_dropped = this.reconcile_field_edits(b.session.store());
@@ -404,7 +404,9 @@ impl StrategiesView {
                     this.reconcile_ui_folders(b.session.store());
                 }
                 this.last_sig = sig;
-                this.sync_pending_select(cx);
+                if !goto {
+                    this.sync_pending_select(window, cx);
+                }
                 this.clamp_selected_section(cx);
                 this.persist_session(cx);
                 cx.notify();
@@ -421,8 +423,8 @@ impl StrategiesView {
             // quiet raises no notify of its own, and a cross-core cut waiting on its echo has a
             // deadline that has to elapse. Render alone would leave it pending until something
             // unrelated repainted the window.
-            if settle_cut {
-                this.reconcile_cut_followups(cx);
+            if settle_creates && this.reconcile_creates(window, cx) {
+                cx.notify();
             }
         })
         .detach();
@@ -546,7 +548,9 @@ impl StrategiesView {
             .detach();
         }
 
-        cx.on_release(|this, app| {
+        let owner = cx.entity_id();
+        cx.on_release(move |this, app| {
+            this.backend.read(app).cancel_creations(owner);
             this.persist_session(app);
             // The window is gone. Stamp the wall clock after the snapshot so the next
             // open can measure how long it stayed closed. `persist_session` does not
@@ -632,12 +636,12 @@ impl StrategiesView {
                 .unwrap_or_default(),
             rules: Rules::load(),
             clipboard: None,
-            pending_names: HashSet::new(),
             folder_sel: session
                 .as_ref()
                 .map(|s| s.folder_sel.clone())
                 .unwrap_or_default(),
             folder_anchor: session.as_ref().and_then(|s| s.folder_anchor.clone()),
+            folder_range_start: session.as_ref().and_then(|s| s.folder_range_start.clone()),
             search_prune_debounce: None,
             settled_search: session
                 .as_ref()
@@ -647,7 +651,6 @@ impl StrategiesView {
             // Deliberately not restored: a pending cut, the drawn order and undelivered notices
             // all belong to the frame that produced them.
             cut: None,
-            cut_followups: Vec::new(),
             nav_order: Vec::new(),
             pending_notes: Vec::new(),
             ui_folders: session

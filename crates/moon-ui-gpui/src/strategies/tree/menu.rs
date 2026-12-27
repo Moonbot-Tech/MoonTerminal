@@ -131,22 +131,8 @@ fn paste_here_item(
             window.close_context_menu(app);
             let target = target.clone();
             view.update(app, |this, cx| {
-                // Reported, like every other paste door. Discarding the count here was how the one
-                // gesture that most looks like it did something - right-click, "Paste here" - ended
-                // up being the only one that said nothing.
                 this.retire_replaced_cut(cx);
-                let moving = this.cut.is_some();
-                let landed = this.paste_into(core, target, cx);
-                let note = match (landed, moving) {
-                    (0, _) => tree::ui::TreeNote::nothing_pasted(cx),
-                    (n, true) => tree::ui::TreeNote::Moved { strategies: n },
-                    (n, false) => tree::ui::TreeNote::Pasted {
-                        strategies: n,
-                        cores: 1,
-                    },
-                };
-                note.say(window, cx);
-                cx.notify();
+                this.paste_all([(core, target)], window, cx);
             });
         }
     })

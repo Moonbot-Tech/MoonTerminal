@@ -48,9 +48,7 @@ pub(super) fn strategies_header(p: MoonPalette, cx: &App) -> impl IntoElement {
 
 /// Which strategy a `Backend::strategies_goto` request points at.
 ///
-/// Two forms because the two kinds of caller know different things: a chart order line or an
-/// Orders row already holds the id, while a just-created copy does not; its id is assigned by
-/// the core and only arrives with the echo, so it can be named but not numbered.
+/// A chart order already has the ID. A copy requested elsewhere may only know its name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RevealTarget {
     /// A strategy the caller already knows the id of.
@@ -367,51 +365,34 @@ fn focus_reveal_scope(backend: &Entity<Backend>, destination: Option<&str>, cx: 
     });
 }
 
-/// Ask an ALREADY-OPEN Strategies window to reveal a strategy by name.
-///
-/// By name because the caller cannot know the id: a created strategy's id is assigned core-side
-/// and only arrives with the snapshot echo. Render clears any hiding tree filter, persisting
-/// active-only as disabled when required, before selecting the echoed row.
-///
-/// Deliberately does NOT open the window. A dialog in another window that spawns a second window
-/// is a surprise, and a request parked on `Backend` for a window that is never opened would fire
-/// hours later and yank the user's selection out from under them.
-///
-/// Liveness is proved by UPDATING the handle rather than by `is_some()`: nothing clears
-/// `strategies_window` when the user closes the window, so the handle outlives it.
-///
-/// Args:
-///     backend: Shared state and existing Strategies window handle.
-///     core: Core that should own the echoed strategy.
-///     name: Strategy name assigned by the core.
-///     cx: Application context used to validate and queue the reveal.
-///
-/// Returns:
-///     Whether a live window accepted a still-authorized request.
-pub fn reveal_name(backend: &Entity<Backend>, core: CoreId, name: String, cx: &mut App) -> bool {
+/// Reveal a verified copy only in an already-open window still authorized for its source.
+pub fn reveal_created(
+    backend: &Entity<Backend>,
+    core: CoreId,
+    id: u64,
+    group: Option<String>,
+    cx: &mut App,
+) {
     let Some(handle) = backend.read(cx).strategies_window else {
-        return false;
+        return;
     };
     if handle.update(cx, |_, _, _| ()).is_err() {
-        return false;
+        return;
     }
-    let queued = backend.update(cx, |b, bcx| {
-        let workspace_group = b.singleton_workspace().map(|workspace| workspace.group);
-        if !workspace_allows_reveal(b, workspace_group.as_deref(), core) {
-            return false;
+    backend.update(cx, |b, bcx| {
+        if b.strategies_goto.is_some()
+            || b.singleton_workspace().map(|w| w.group) != group
+            || !workspace_allows_reveal(b, group.as_deref(), core)
+        {
+            return;
         }
         b.strategies_goto = Some(StrategyRevealRequest::new(
             core,
-            RevealTarget::Name(name),
-            workspace_group,
+            RevealTarget::Id(id),
+            group,
         ));
         bcx.notify();
-        true
     });
-    if !queued {
-        return false;
-    }
-    true
 }
 
 /// Open the Strategies tool window, deduplicated through `Backend`.

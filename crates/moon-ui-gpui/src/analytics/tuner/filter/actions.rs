@@ -9,7 +9,7 @@ use moon_ui::{MoonInputEvent, MoonInputState};
 use rust_i18n::t;
 
 use super::super::super::AnalyticsView;
-use super::super::shared::SaveTarget;
+use super::super::shared::SaveDialog;
 use super::state::{
     SearchSplit, SuggestJob, SuggestState, SuggestWork, edges_of, iters_of, seed_of, train_frac,
 };
@@ -262,8 +262,12 @@ impl AnalyticsView {
                         this.tuner.inputs.remove(&format!("tv0f{fi}a"));
                         this.tuner.inputs.remove(&format!("tv0f{fi}b"));
                     }
+                    this.tuner.last_pick = Some(this.pick_source_label());
                     this.tuner.sample_snapshot =
-                        super::super::freshness::SampleSnapshot::after_run(sample_end);
+                        super::super::freshness::SampleSnapshot::from_count(
+                            res.sample_n,
+                            sample_end,
+                        );
                     this.reload_tuner(cx);
                 }
                 cx.notify();
@@ -388,8 +392,8 @@ impl AnalyticsView {
                 match sugg {
                     Ok(Some(s)) => {
                         this.tuner.sugg = SuggestState::Idle;
-                        let from = s.from.map(fmt_bound).unwrap_or_default();
-                        let to = s.to.map(fmt_bound).unwrap_or_default();
+                        let (from, to) = suggestion_inputs(&FIELDS[fi], s.from, s.to);
+                        this.tuner.last_pick = Some(this.pick_source_label());
                         this.apply_bounds(0, fi, from, to, cx);
                     }
                     // A genuine "no threshold beats the baseline".
@@ -435,6 +439,9 @@ impl AnalyticsView {
         cx: &mut Context<Self>,
     ) {
         self.tuner.invalidate_suggest();
+        if fi.is_none() {
+            self.tuner.last_pick = None;
+        }
         let range: Vec<usize> = match fi {
             Some(fi) => vec![fi],
             None => (0..FIELDS.len()).collect(),
@@ -466,6 +473,13 @@ impl AnalyticsView {
             self.tuner.inputs.remove(&format!("tv{vi}f{fi}a"));
             self.tuner.inputs.remove(&format!("tv{vi}f{fi}b"));
         }
+        if vi == 0
+            && self.tuner.bounds[0]
+                .iter()
+                .all(|(a, b)| a.is_empty() && b.is_empty())
+        {
+            self.tuner.last_pick = None;
+        }
         self.reload_tuner(cx);
         cx.notify();
     }
@@ -492,141 +506,106 @@ impl AnalyticsView {
         self.tuner.min_trades.trim().parse::<i64>().ok()
     }
 
-    /// "To strategy": v1 thresholds → the selected strategy's parameters on all of
-    /// its cores (sync sends the full set — the edits go in one command per core). If
+    /// Apply V1 thresholds to the selected strategies. If
     /// the classes of the touched fields were being ignored (IgnoreFilters/IgnoreDelta/
     /// IgnoreVolume) — the corresponding flags are turned off, otherwise the thresholds
     /// would have no effect. Fields mapped onto parameters are written; slot fields
     /// (d1h/d15m/d5m/d1m/Pump1H/Dump1H) go through Delta2/Delta3: first
     /// `DeltaN_Type`, then `DeltaN_Min/Max`; there are two slots — the rest go to the log.
     pub(in crate::analytics::tuner) fn open_save_dialog(&mut self, cx: &mut Context<Self>) {
-        if !self.axis_write_ready(super::super::shared::TunerKind::Filter) {
+        if !self.axis_write_ready(super::super::shared::TunerKind::Filter, cx) {
             return;
         }
-        let targets = self.selected_targets();
-        if targets.is_empty() {
-            return;
+        if let Some(dlg) = self.filter_dialog(false, cx) {
+            self.open_change_dialog(dlg, cx);
         }
-        // Force enabling flags for shared bulk edits: targets can have different current flags.
-        let bulk = targets.len() > 1;
-        let (mut changes, warns) = self
-            .tuner
-            .build_strategy_changes(bulk, self.scope_is_drops_only());
-        if changes.is_empty() {
-            log::info!("analytics: 'Save' — neither mapped thresholds nor changed ignore flags");
-            return;
-        }
-        // The analyzer Comment stamp is built from the ANCHOR's Comment text; writing it to a
-        // bulk fan-out would overwrite every other strategy's own description. Single-target only.
-        if !bulk {
-            changes.push(self.analyzer_comment());
-        }
-        let (changes, per_target) = self.changes_for_targets(&targets, &changes, cx);
-        if !super::changes_remain(&changes, per_target.as_deref()) {
-            // Save was lit by bounds no selected core can store — leverage and mark price on a
-            // spot core (#1160). Silence here would leave a button that does nothing.
-            log::info!("analytics: 'Save' — nothing the selected strategies' cores can store");
-            self.set_write_error(t!("analytics.save_not_storable").to_string(), cx);
-            return;
-        }
-        // What else starts working with a cleared ignore goes with the save's own warnings, read
-        // off the anchor's own list: a mixed selection has no shared one.
-        let anchor = per_target
-            .as_ref()
-            .and_then(|all| all.first())
-            .unwrap_or(&changes);
-        let mut warns = warns;
-        warns.extend(super::wake::warnings(&self.tuner.strat, anchor, bulk));
-        // No notes: a threshold reads perfectly well as "now → next".
-        self.open_change_dialog(targets, changes, per_target, Vec::new(), warns, false, cx);
     }
 
-    /// "Make a copy": the same change set, but the target is a NEW strategy
-    /// (a copy of the current one with the thresholds applied) on all of the original's
-    /// cores. The name is auto-uniqued and editable in the confirmation dialog. An
-    /// empty change list is fine — that is just a copy.
+    /// Copy on the source core, with the edited thresholds if any.
     pub(in crate::analytics::tuner) fn open_copy_dialog(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.axis_write_ready(super::super::shared::TunerKind::Filter) {
+        if !self.axis_write_ready(super::super::shared::TunerKind::Filter, cx) {
             return;
         }
-        // Copy is single-target only (the button is hidden in multi-select) — take the anchor.
-        let Some(target) = self.selected_targets().into_iter().next() else {
-            return;
-        };
-        let (mut changes, warns) = self
-            .tuner
-            .build_strategy_changes(false, self.scope_is_drops_only());
-        changes.push(self.analyzer_comment());
-        let (changes, _) = self.changes_for_targets(std::slice::from_ref(&target), &changes, cx);
-        // A copy that clears an ignore is born with that section's old numbers live, like a
-        // save of the original.
-        let mut warns = warns;
-        warns.extend(super::wake::warnings(&self.tuner.strat, &changes, false));
-        self.open_copy_with(target, changes, warns, window, cx);
+        if let Some(dlg) = self.filter_dialog(true, cx) {
+            self.open_copy_with(dlg, window, cx);
+        }
     }
 
-    /// Tailor one shared change list to each target: the Drops-only Detect filter, then the
-    /// thresholds the target's core cannot store (#1160, `schema_fit`).
-    ///
-    /// Kinds come from the loaded strategy list. A target that list does not name is not
-    /// treated as Drops, so a stale xPriceDelta cannot be written onto it. The schema is each
-    /// core's live one: a target on one core reads that core, a target on every core of its
-    /// strategy reads every core holding it.
-    fn changes_for_targets(
-        &self,
-        targets: &[SaveTarget],
-        changes: &[(String, String)],
-        cx: &App,
-    ) -> (Vec<(String, String)>, Option<Vec<Vec<(String, String)>>>) {
-        let kinds: Vec<Option<String>> = targets
-            .iter()
-            .map(|target| self.strategy_kind(target.sid, target.core))
-            .collect();
-        let kind_refs: Vec<Option<&str>> = kinds.iter().map(|kind| kind.as_deref()).collect();
+    fn filter_dialog(&mut self, copy: bool, cx: &mut Context<Self>) -> Option<SaveDialog> {
+        let targets = self.selected_targets();
+        let bulk = targets.len() > 1;
+        let drops_only = self.scope_is_drops_only();
+        let mut tailored = Vec::with_capacity(targets.len());
+        let mut warns = Vec::new();
         let store = self.backend.read(cx).session.store();
-        let shown: Vec<_> = targets
-            .iter()
-            .map(|target| {
-                let sid = target.sid as u64;
-                let copies = store
-                    .cores()
-                    .filter(|(core, _)| target.core.is_none_or(|selected| selected == *core))
-                    .filter_map(|(_, cd)| {
-                        let row = cd.strategies.iter().find(|row| row.id == sid)?;
-                        Some((cd.schema.as_ref(), Some(row)))
-                    });
-                super::schema_fit::shown_fields(copies)
-            })
-            .collect();
-        super::changes_by_target(changes, &kind_refs, &shown, &self.tuner.staged_ignore)
+        for target in &targets {
+            let (_, source) = match super::super::save::write_source(
+                store.core(target.core),
+                target,
+                self.action_core_ids(),
+            ) {
+                Ok(pair) => pair,
+                Err(key) => {
+                    self.set_write_error(format!("{}: {}", self.target_label(target), t!(key)), cx);
+                    return None;
+                }
+            };
+            let card = moon_core::db::tuner::StratFilters::from_live(source);
+            let (changes, slot_warnings) =
+                self.tuner
+                    .build_strategy_changes(&card, bulk, drops_only, &source.row.kind);
+            for warning in slot_warnings {
+                warns.push(format!("{}: {warning}", self.target_label(target)));
+            }
+            let mut changes = super::schema_fit::fit_to_schema(
+                changes,
+                |key| source.field(key).is_some(),
+                &self.tuner.staged_ignore,
+            );
+            for warning in super::wake::warnings(&card, &changes, bulk) {
+                if !warns.contains(&warning) {
+                    warns.push(warning);
+                }
+            }
+            if !bulk && (copy || !changes.is_empty()) {
+                changes.push(self.analyzer_comment(&card.comment));
+            }
+            tailored.push(changes);
+        }
+        let (changes, per_target) = super::changes_by_target(tailored);
+        Some(SaveDialog {
+            targets,
+            changes,
+            per_target,
+            warns,
+            ..Default::default()
+        })
     }
 
-    /// The SHARED tail of "Make a copy" (all axes): an auto-uniqued name for the new
-    /// strategy + its input in the confirmation dialog, then the SHARED dialog
-    /// (`open_change_dialog`, is_copy=true). The user can edit the name before the write.
+    /// Propose an editable name unique on the destination core.
     pub(in crate::analytics::tuner) fn open_copy_with(
         &mut self,
-        target: SaveTarget,
-        changes: Vec<(String, String)>,
-        warns: Vec<String>,
+        mut dlg: SaveDialog,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Auto name: unique among strategy names on ALL cores (Moonbot names are global
-        // within a core; the union is the safe superset).
-        let mut taken = std::collections::HashSet::new();
-        {
-            let b = self.backend.read(cx);
-            for (_, cd) in b.session.store().cores() {
-                for r in &cd.strategies {
-                    taken.insert(r.name.clone());
-                }
-            }
-        }
+        let [target] = dlg.targets.as_slice() else {
+            return self.set_write_error(t!("analytics.ticks.sum.confirm_stale").to_string(), cx);
+        };
+        let backend = self.backend.read(cx);
+        let taken = backend
+            .session
+            .store()
+            .core(target.core)
+            .into_iter()
+            .flat_map(|data| &data.strategies)
+            .map(|row| row.name.clone())
+            .chain(backend.pending_strategy_names(target.core))
+            .collect();
         let proposed = moon_strategy_ops::names::unique_name(&taken, &target.name);
         self.tuner.copy_name = proposed.clone();
         // A fresh name input on every open (so the default is rendered from its start).
@@ -642,7 +621,8 @@ impl AnalyticsView {
         })
         .detach();
         self.tuner.inputs.insert("copy-name".to_string(), state);
-        self.open_change_dialog(vec![target], changes, None, Vec::new(), warns, true, cx);
+        dlg.copy = true;
+        self.open_change_dialog(dlg, cx);
     }
 }
 
@@ -654,11 +634,8 @@ impl super::state::TunerState {
         if staged_dirty(&self.strat, &self.staged_ignore) {
             return true;
         }
-        let near = |a: Option<f64>, b: Option<f64>| match (a, b) {
-            (None, None) => true,
-            (Some(a), Some(b)) => (a - b).abs() <= a.abs().max(b.abs()).max(1.0) * 1e-9,
-            _ => false,
-        };
+        // Empty sides are never sent. A missing bound can also mean an explicit zero.
+        let near = |a: f64, b: f64| (a - b).abs() <= a.abs().max(b.abs()).max(1.0) * 1e-9;
         let f = &self.strat;
         for (fi, spec) in FIELDS.iter().enumerate() {
             if !super::offer_field(spec.class, drops_only) {
@@ -678,9 +655,13 @@ impl super::state::TunerState {
             } else {
                 f.bounds.get(spec.col).copied()
             };
-            match cur {
-                Some((cl, ch)) if near(lo, cl) && near(hi, ch) => {}
-                _ => return true,
+            let (cl, ch) = cur.unwrap_or_default();
+            for (value, baseline, upper) in [(lo, cl, false), (hi, ch, true)] {
+                if let Some(v) = value
+                    && !baseline.map_or_else(|| spec.bound_is_off(upper, v), |b| near(v, b))
+                {
+                    return true;
+                }
             }
         }
         false
@@ -693,11 +674,14 @@ impl super::state::TunerState {
     /// touched class unconditionally, not only when the anchor currently ignores it — so
     /// the thresholds take effect on targets whose current flags differ from the anchor's.
     /// Retained Detect bounds are inert while the read scope is not exclusively Drops.
-    fn build_strategy_changes(
+    pub(super) fn build_strategy_changes(
         &self,
+        card: &moon_core::db::tuner::StratFilters,
         force_enable: bool,
         drops_only: bool,
+        kind: &str,
     ) -> (Vec<(String, String)>, Vec<String>) {
+        let drops_only = drops_only && super::is_drops_kind(kind);
         let mut changes: Vec<(String, String)> = Vec::new();
         let mut warns: Vec<String> = Vec::new();
         let (mut delta_touched, mut volume_touched, mut bvsv_touched, mut ping_touched) =
@@ -723,7 +707,7 @@ impl super::state::TunerState {
             for (txt, param) in [(from, spec.p_min), (to, spec.p_max)] {
                 let Some(param) = param else { continue };
                 let Some(v) = parse_num(txt) else { continue };
-                changes.push((param.to_string(), fmt_plain(v)));
+                changes.push((param.to_string(), v.to_string()));
                 filter_touched |= *class != FieldClass::Detect;
                 match class {
                     FieldClass::Delta => delta_touched = true,
@@ -739,7 +723,7 @@ impl super::state::TunerState {
         // free one; slots held by a type with no report column (2h/30m/Pump5m with thresholds —
         // a 'foreign' live filter) are overwritten LAST and with a warn. Only two fit — the
         // rest go to the log.
-        let plan = super::wake::plan_slots(&self.strat, &slot_wanted);
+        let plan = super::wake::plan_slots(card, &slot_wanted);
         for (n, ty, col) in &plan.replaced {
             let slot = format!("Delta{n}");
             log::warn!(
@@ -768,10 +752,10 @@ impl super::state::TunerState {
             // Order matters: the slot type first, then its thresholds.
             changes.push((format!("Delta{n}_Type"), ty.to_string()));
             if let Some(v) = lo {
-                changes.push((format!("Delta{n}_Min"), fmt_plain(v)));
+                changes.push((format!("Delta{n}_Min"), v.to_string()));
             }
             if let Some(v) = hi {
-                changes.push((format!("Delta{n}_Max"), fmt_plain(v)));
+                changes.push((format!("Delta{n}_Max"), v.to_string()));
             }
             delta_touched = true;
             filter_touched = true;
@@ -785,7 +769,7 @@ impl super::state::TunerState {
         let has_params = !changes.is_empty();
         let force = force_enable && has_params;
         let flags = super::wake::flag_changes(
-            &self.strat,
+            card,
             super::wake::Touched {
                 delta: delta_touched,
                 volume: volume_touched,
@@ -820,16 +804,13 @@ impl AnalyticsView {
     ///
     /// Returns:
     ///     The Comment field name and its updated selected-zone value.
-    pub(in crate::analytics::tuner) fn analyzer_comment(&self) -> (String, String) {
+    pub(in crate::analytics::tuner) fn analyzer_comment(&self, comment: &str) -> (String, String) {
         let now = moon_core::util::time::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let stamp = analyzer_stamp(now, &self.display_zone);
-        let base: Vec<&str> = self
-            .tuner
-            .strat
-            .comment
+        let base: Vec<&str> = comment
             .split("; ")
             .map(str::trim)
             .filter(|s| !s.is_empty() && !s.contains(ANALYZER_MARK))
@@ -841,20 +822,6 @@ impl AnalyticsView {
         };
         ("Comment".to_string(), comment)
     }
-}
-
-/// A number for a strategy parameter: plain decimal format, no suffixes.
-fn fmt_plain(v: f64) -> String {
-    let mut s = format!("{v:.4}");
-    if s.contains('.') {
-        while s.ends_with('0') {
-            s.pop();
-        }
-        if s.ends_with('.') {
-            s.pop();
-        }
-    }
-    s
 }
 
 #[cfg(test)]

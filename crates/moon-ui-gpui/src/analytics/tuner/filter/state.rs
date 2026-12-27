@@ -376,6 +376,8 @@ impl SuggestState {
 
 /// Mutable state of the "By filter" tuner inside `AnalyticsView`.
 pub(in crate::analytics) struct TunerState {
+    /// Selection of the last search that populated V1, independent of the write target.
+    pub(in crate::analytics::tuner) last_pick: Option<String>,
     /// Variant bounds as text: `[variant][field index] = (from, to)`.
     pub(in crate::analytics::tuner) bounds: Vec<Vec<(String, String)>>,
     /// Cache of the bound inputs (created lazily in render).
@@ -437,8 +439,6 @@ pub(in crate::analytics) struct TunerState {
     pub(in crate::analytics::tuner) hist_seq: u64,
     /// Suggestion request generation.
     pub(in crate::analytics::tuner) sugg_seq: u64,
-    /// User-scope and draft revision guarding asynchronous confirmation-dialog preparation.
-    pub(in crate::analytics::tuner) dialog_seq: u64,
     /// Whether the replaceable KPI request should preserve a missing strategy baseline.
     pub(in crate::analytics::tuner) read_after_report: bool,
 }
@@ -472,6 +472,7 @@ impl TunerState {
         let bounds = vec![vec![(String::new(), String::new()); FIELDS.len()]; N_VAR];
         let enabled = restore_enabled(saved_fields.as_deref());
         Self {
+            last_pick: None,
             bounds,
             inputs: HashMap::new(),
             sel_field: 0,
@@ -501,7 +502,6 @@ impl TunerState {
             seq: 0,
             hist_seq: 0,
             sugg_seq: 0,
-            dialog_seq: 0,
             read_after_report: false,
         }
     }
@@ -548,7 +548,6 @@ impl TunerState {
         self.seq = self.seq.wrapping_add(1);
         self.hist_seq = self.hist_seq.wrapping_add(1);
         self.hist_loading = false;
-        self.mark_dialog_draft_changed();
         self.save_dialog = None;
         self.staged_ignore.clear();
     }
@@ -571,11 +570,6 @@ impl TunerState {
             return;
         }
         self.retire_reads_and_drafts();
-    }
-
-    /// Retire asynchronous Save-dialog preparation after a user scope or draft change.
-    pub(in crate::analytics) fn mark_dialog_draft_changed(&mut self) {
-        self.dialog_seq = self.dialog_seq.wrapping_add(1);
     }
 
     /// Retire an auto-suggestion whose inputs or v1 destination changed manually.
@@ -695,11 +689,11 @@ impl TunerState {
     /// Explicit scope changes pass `false` so fields from the old strategy cannot remain visible.
     pub(in crate::analytics::tuner) fn apply_strategy_read(
         &mut self,
-        strat: StratFilters,
+        strat: Arc<StratFilters>,
         preserve_missing: bool,
     ) {
         if strat.found || !preserve_missing {
-            self.strat = Arc::new(strat);
+            self.strat = strat;
         }
     }
 
@@ -777,11 +771,17 @@ pub(in crate::analytics::tuner) fn parse_num(s: &str) -> Option<f64> {
             t = &s[..s.len() - c.len_utf8()];
         }
     }
-    t.trim()
-        .parse::<f64>()
-        .ok()
-        .map(|v| v * mult)
-        .filter(|v| v.is_finite())
+    let value = t.trim().parse::<f64>().ok()?;
+    let scaled = value * mult;
+    if !scaled.is_finite() {
+        return None;
+    }
+    // A compact integer such as 1.001k can land just below a whole unit.
+    // Restore it only when division recovers the original mantissa exactly.
+    if mult != 1.0 && scaled.round() / mult == value {
+        return Some(scaled.round());
+    }
+    Some(scaled)
 }
 
 /// Number formatting for bounds/chips: large ones carry a k/M/B/T suffix (read

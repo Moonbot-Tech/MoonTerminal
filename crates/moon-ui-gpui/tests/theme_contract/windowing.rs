@@ -719,7 +719,7 @@ fn detach_routes_capture_the_owner_display_and_raise_what_they_open() {
     assert!(
         !open_chart.contains("activate_new_window(")
             && chart_detach.contains("activate_new_window(window.into(), cx)")
-            && chart_detach.find("upsert_spec") < chart_detach.find("activate_new_window("),
+            && in_order(chart_detach, &["upsert_spec", "activate_new_window("]),
         "the chart window must be raised by the detach gesture AFTER its spec is recorded — never          inside the opener, which startup restoration also calls once per restored window"
     );
     assert!(

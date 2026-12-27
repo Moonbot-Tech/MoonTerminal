@@ -3,6 +3,48 @@
 use super::retire_strategy_for_folder;
 use std::collections::HashSet;
 
+#[test]
+fn repeated_shift_keeps_the_first_folder_and_can_shrink_back() {
+    use super::tree::ops::NavNode;
+    let order = ["a", "b", "c", "d"].map(|path| NavNode::Folder(7, path.into()));
+    let mut selected = HashSet::new();
+    let mut start = None;
+    let key = |path: &str| (7, path.to_owned());
+    for (path, shift, command, expected) in [
+        ("a", false, false, "a"),
+        ("a", false, false, "a"),
+        ("b", true, false, "ab"),
+        ("c", true, false, "abc"),
+        ("d", true, false, "abcd"),
+        ("c", true, false, "abc"),
+        ("b", false, true, "ac"),
+        ("d", true, false, "bcd"),
+    ] {
+        super::select_folders(
+            &mut selected,
+            &mut start,
+            &key(path),
+            &order,
+            shift,
+            command,
+        );
+        assert_eq!(
+            selected,
+            expected.chars().map(|ch| key(&ch.to_string())).collect()
+        );
+    }
+    super::select_folders(
+        &mut selected,
+        &mut start,
+        &key("c"),
+        &order[2..],
+        true,
+        false,
+    );
+    assert_eq!(start, Some(key("c")));
+    assert_eq!(selected, HashSet::from([key("c")]));
+}
+
 /// Retaining any strategy state after a plain folder click would leave arrows on the old row.
 #[test]
 fn plain_folder_click_retires_the_previous_strategy() {

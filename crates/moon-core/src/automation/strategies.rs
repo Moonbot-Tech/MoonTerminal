@@ -672,7 +672,6 @@ fn edit_one(
         editor.set_checked(*checked);
     }
     if let Some(path) = path {
-        validate_path(path)?;
         editor.set_path(path.clone());
     }
     Ok((row(old), editor.into_snapshot(), offer))
@@ -756,6 +755,7 @@ fn transform(
                     .any(|strategy| strategy["unchanged"] != true),
                 "every listed strategy already holds these values; nothing to send"
             );
+            validate_paths(full)?;
             return Ok(
                 json!({"strategies":strategies,"apply_to_orders":apply_to_orders,
                 "limits":LIMITS}),
@@ -767,7 +767,6 @@ fn transform(
             path,
             fields,
         } => {
-            validate_path(path)?;
             ensure!(
                 !name.trim().is_empty() && name.len() <= 128,
                 "strategy name must contain 1..128 bytes"
@@ -820,6 +819,7 @@ fn transform(
     let after = row(&changed);
     let id = changed.strategy_id;
     replace(full, changed, now);
+    validate_paths(full)?;
     Ok(
         json!({"before":before,"after":after,"id":id.to_string(),"limits":LIMITS,"kind_offer":offer}),
     )
@@ -857,12 +857,18 @@ fn ensure_name_free(full: &[StrategySnapshot], own: Option<u64>, name: &str) -> 
     Ok(())
 }
 
-/// A folder is a logical strategy path, never a filesystem path or implicit delete operation.
-fn validate_path(path: &str) -> Result<()> {
-    ensure!(
-        path.len() <= 512 && !path.chars().any(char::is_control),
-        "invalid strategy folder path"
-    );
+/// A full submission carries every path, including those on rows the edit did not touch.
+fn validate_paths(full: &[StrategySnapshot]) -> Result<()> {
+    if let Err(error) =
+        moonproto::validate_strategy_folder_paths(full.iter().map(|row| row.path.as_ref()))
+    {
+        for row in full {
+            if moonproto::split_strategy_path(&row.path).is_err() {
+                bail!("strategy {}: {error}", row.strategy_id);
+            }
+        }
+        return Err(error.into());
+    }
     Ok(())
 }
 

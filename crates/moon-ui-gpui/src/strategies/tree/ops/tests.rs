@@ -76,14 +76,7 @@ fn multi_select_folder_delete_skips_folders_with_only_disabled_strategies() {
     assert_eq!(plan.skipped_non_empty, 2);
     assert_eq!(plan.targets.len(), 1);
     assert_eq!(plan.targets[0].path, "empty");
-    assert_eq!(
-        plan.targets[0].expected_placements,
-        vec![
-            (1, "occupied".to_string()),
-            (2, "parent/child/deep".to_string()),
-        ],
-        "the disabled rows remain in the snapshot and no strategy deletion is planned"
-    );
+    assert_eq!(plan.targets[0].core, 7);
 }
 
 /// The all-cores cleanup shares the same strict occupancy rule and still deletes genuinely empty
@@ -149,6 +142,7 @@ fn a_former_strategy_block_text_still_pastes() {
         ],
         // Text comes from another terminal, where a strategy id names a different strategy.
         src: None,
+        checked: false,
     }];
     assert_eq!(clip_from_text(text), Some(clip));
     assert_eq!(clip_from_text("случайный текст"), None);
@@ -174,6 +168,7 @@ fn chart_wall_text_roundtrips_unchanged_but_cannot_be_pasted() {
             ("CustomValue".to_string(), "17.25".to_string()),
         ],
         src: None,
+        checked: false,
     }];
     let own = clipboard(&clip);
     let text = own.text.clone();
@@ -213,6 +208,7 @@ fn chart_wall_text_roundtrips_unchanged_but_cannot_be_pasted() {
         fields: Vec::new(),
     };
     let cut = CutOrigin {
+        group: None,
         rows: vec![(7, 9)],
         folders: Vec::new(),
     };
@@ -221,6 +217,46 @@ fn chart_wall_text_roundtrips_unchanged_but_cannot_be_pasted() {
         cut_carry_plan(&[(7, source.as_slice())], &cut, 8).is_empty(),
         "a rejected cross-core copy must not schedule retirement of the source"
     );
+}
+
+#[test]
+fn folder_clip_keeps_the_displayed_selection_only_for_a_local_copy() {
+    let rows = vec![
+        row(1, "off", "f", true),
+        row(2, "on", "f/sub", false),
+        row(3, "also on", "f", true),
+    ];
+    let mut staged =
+        std::collections::HashMap::from([((7, 1), false), ((7, 2), true), ((8, 3), false)]);
+    let path = split_path("f");
+    let items = folder_clip(7, &rows, &path, &staged);
+    staged.clear();
+    assert_eq!(
+        items.iter().map(|item| item.checked).collect::<Vec<_>>(),
+        [false, true, true]
+    );
+    assert!(
+        folder_clip(7, &rows, &[], &staged)
+            .iter()
+            .all(|item| !item.checked)
+    );
+    assert!(!copy_rows(&[(7, &rows[0])])[0].checked);
+    assert!(
+        copy_folder(&rows, &path).iter().all(|item| !item.checked),
+        "cut"
+    );
+    let own = clipboard(&items);
+    let marked =
+        gpui::ClipboardItem::new_string_with_metadata(own.text.clone(), own.marker.clone());
+    let plain = gpui::ClipboardItem::new_string(own.text.clone());
+    for (item, matches) in [(Some(marked), true), (Some(plain), false), (None, true)] {
+        let (local, text) = super::super::dnd::strategy_clipboard(Some(&own), item);
+        assert_eq!(clipboard_matches_internal(local, text.as_deref()), matches);
+        assert_eq!(
+            resolve_clipboard(local, text.as_deref(), &[]),
+            matches.then(|| items.clone())
+        );
+    }
 }
 
 /// The text clipboard must NOT carry a source id across terminals.
@@ -237,7 +273,10 @@ fn the_text_clipboard_drops_the_source_anchor() {
     item.fields
         .push(("SignalType".to_string(), "Long".to_string()));
     let own = make_clipboard(vec![(item, Some(&kind()))]);
-    let parsed = resolve_clipboard(None, Some(&own.text), &[kind()]).expect("round trip");
+    let external = own.text.replace("Active=0", "Active=1");
+    assert!(external.contains("Active=1"));
+    let parsed = resolve_clipboard(None, Some(&external), &[kind()]).expect("round trip");
+    assert!(!parsed[0].checked);
     assert_eq!(parsed[0].src, None, "text sharing must not carry it");
 }
 
@@ -259,36 +298,16 @@ fn cut_retire_plan_retires_only_unchanged_disabled_carried_rows() {
         row(15, "moved-after-copy", "elsewhere", false),
         row(16, "created-after-copy", "source/folder/new", false),
     ];
-    let carried = vec![
-        CarriedRow {
-            id: 11,
-            name: "unchanged".to_string(),
-            folder_path: "source/folder".to_string(),
-        },
-        CarriedRow {
-            id: 12,
-            name: "still-running".to_string(),
-            folder_path: "source/folder".to_string(),
-        },
-        CarriedRow {
-            id: 13,
-            name: "different-folder-spelling".to_string(),
-            folder_path: "source/folder/nested".to_string(),
-        },
-        CarriedRow {
-            id: 14,
-            name: "before-rename".to_string(),
-            folder_path: "source/folder".to_string(),
-        },
-        CarriedRow {
-            id: 15,
-            name: "moved-after-copy".to_string(),
-            folder_path: "source/folder".to_string(),
-        },
-    ];
+    let mut carried = rows[..5]
+        .iter()
+        .map(StrategyRow::delete_target)
+        .collect::<Vec<_>>();
+    carried[2].folder_path = "source/folder/nested".into();
+    carried[3].name = "before-rename".into();
+    carried[4].folder_path = "source/folder".into();
     let retire = cut_retire_plan(&rows, &carried, &[split_path("source/folder")]);
 
-    assert_eq!(retire.delete_rows, vec![11]);
+    assert_eq!(retire.delete_rows, vec![rows[0].delete_target()]);
     assert_eq!(
         retire.kept_enabled, 1,
         "the running row stays at the source"
@@ -315,6 +334,7 @@ fn cut_move_plan_preserves_original_ids_and_refuses_recursive_folder_targets() {
         row(22, "folder-b", "source/folder/nested", false),
     ];
     let cut = CutOrigin {
+        group: None,
         rows: vec![(core, 11)],
         folders: vec![(core, split_path("source/folder"))],
     };
@@ -335,6 +355,7 @@ fn cut_move_plan_preserves_original_ids_and_refuses_recursive_folder_targets() {
     }));
 
     let folder_only = CutOrigin {
+        group: None,
         rows: vec![],
         folders: vec![(core, split_path("source/folder"))],
     };
@@ -381,4 +402,26 @@ fn a_paste_block_names_the_real_reason() {
         "a strategy the core refused is still a strategy"
     );
     assert_eq!(PasteBlock::of(Some("hello")), PasteBlock::Unrecognized);
+}
+
+#[test]
+fn an_empty_folder_still_has_a_move_even_without_server_folders() {
+    let src = MoveSources::Folders(vec![split_path("before/empty")]);
+    assert_eq!(
+        move_to_folder_plan(&[], &src, &split_path("after")),
+        vec![MoveIntent {
+            moves: vec![],
+            rebase: Some(("before/empty".into(), "after/empty".into()))
+        }]
+    );
+    assert!(move_to_folder_plan(&[], &src, &split_path("before")).is_empty());
+    let rows = [row(12, "test", "before", false)];
+    assert!(
+        move_to_folder_plan(
+            &rows,
+            &MoveSources::Strategies(vec![12]),
+            &split_path("before")
+        )
+        .is_empty()
+    );
 }

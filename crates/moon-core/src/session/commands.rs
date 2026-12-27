@@ -453,43 +453,26 @@ impl SessionManager {
         )
     }
 
-    /// Logically delete one core strategy by `id`. The UI enforces the "unchecked only" rule
-    /// before calling this method, and retained history allows a later restore under the same ID.
-    pub fn delete_strategy(&self, core: CoreId, id: u64) -> Result<()> {
-        self.send_core_cmd(core, CoreCmd::DeleteStrategy { id }, "delete strategy")
-    }
-
-    /// Request strategy deletion only while its core-wide placement snapshot is unchanged.
-    ///
-    /// Args:
-    ///     core: Core that owns the strategy.
-    ///     id: Strategy id to delete.
-    ///     expected_placements: Full `(strategy id, raw folder path)` snapshot inspected by the
-    ///         caller immediately before queueing deletion.
-    ///
-    /// Returns:
-    ///     Success when the conditional intent entered the core's local command queue.
-    pub fn delete_strategy_if_unchanged(
+    /// A tree request reports an immediate refusal. Analytics reports its own failed step.
+    pub fn delete_strategy(
         &self,
         core: CoreId,
-        id: u64,
-        expected_placements: Vec<(u64, String)>,
+        target: moon_strategy_ops::ops::delete::DeleteTarget,
+        folder_path: String,
+        report_failure: bool,
     ) -> Result<()> {
         self.send_core_cmd(
             core,
-            CoreCmd::DeleteStrategyIfUnchanged {
-                id,
-                expected_placements,
+            CoreCmd::DeleteStrategy {
+                target,
+                folder_path,
+                report_failure,
             },
-            "delete unchanged strategy",
+            "delete strategy",
         )
     }
 
-    /// Delete an EMPTY core folder by path.
-    ///
-    /// `TStratDelete(0, path)` removes a folder only when it holds no strategy; the core answers a
-    /// populated folder with a log line and no event. A caller removing a populated folder deletes
-    /// its rows first, through this same per-core queue, so the folder command lands after them.
+    /// A zero strategy ID asks the core to remove only the named empty folder.
     pub fn delete_folder(&self, core: CoreId, path: String) -> Result<()> {
         if path.is_empty() {
             return Ok(());
@@ -497,46 +480,23 @@ impl SessionManager {
         self.send_core_cmd(core, CoreCmd::DeleteFolder { path }, "delete folder")
     }
 
-    /// Request removal of an empty folder while guarding against queued placement changes.
-    ///
-    /// Args:
-    ///     core: Core that owns the folder.
-    ///     path: Canonical folder path sent to MoonProto.
-    ///     expected_placements: Full `(strategy id, raw folder path)` snapshot inspected by the
-    ///         caller after the target strategy disappeared.
-    ///
-    /// Returns:
-    ///     Success when the conditional intent entered the core's local command queue.
-    pub fn delete_empty_folder(
-        &self,
-        core: CoreId,
-        path: String,
-        expected_placements: Vec<(u64, String)>,
-    ) -> Result<()> {
-        if path.is_empty() {
-            return Ok(());
-        }
-        self.send_core_cmd(
-            core,
-            CoreCmd::DeleteEmptyFolder {
-                path,
-                expected_placements,
-            },
-            "delete empty folder",
-        )
-    }
-
     /// Create new core strategies directly or from the clipboard. The feed adds them to the full
     /// set with new IDs and one sync. Send one batch per core.
-    pub fn create_strategies(&self, core: CoreId, specs: Vec<NewStrategySpec>) -> Result<()> {
-        if specs.is_empty() {
-            return Ok(());
+    /// The reply identifies queued rows and omitted fields. The core confirms each ID separately.
+    pub fn create_strategies(
+        &self,
+        core: CoreId,
+        specs: Vec<NewStrategySpec>,
+    ) -> Result<std::sync::mpsc::Receiver<moon_strategy_ops::ops::create::CreateOutcome>> {
+        let (reply, rx) = std::sync::mpsc::channel();
+        if !specs.is_empty() {
+            self.send_core_cmd(
+                core,
+                CoreCmd::CreateStrategies { specs, reply },
+                "create strategies",
+            )?;
         }
-        self.send_core_cmd(
-            core,
-            CoreCmd::CreateStrategies { specs },
-            "create strategies",
-        )
+        Ok(rx)
     }
 
     /// Restore a deleted strategy under its previous ID so version history and order-profit joins
@@ -607,23 +567,6 @@ impl SessionManager {
             return Ok(());
         }
         self.send_core_cmd(core, CoreCmd::AddFolder { path }, "add folder")
-    }
-
-    /// Remove one folder and its whole subtree from a core's tree.
-    ///
-    /// Args:
-    ///     core: Core to remove it from.
-    ///     path: Canonical folder path.
-    ///
-    /// Returns:
-    ///     Success once the intent entered that core's command queue. Strategies inside are NOT
-    ///     deleted by this — the core keeps a folder that still holds one — so a caller removing a
-    ///     populated folder deletes its rows first.
-    pub fn remove_core_folder(&self, core: CoreId, path: String) -> Result<()> {
-        if path.is_empty() {
-            return Ok(());
-        }
-        self.send_core_cmd(core, CoreCmd::RemoveFolder { path }, "remove folder")
     }
 
     /// Rearrange a core's strategy list into `order`, the complete desired id sequence.

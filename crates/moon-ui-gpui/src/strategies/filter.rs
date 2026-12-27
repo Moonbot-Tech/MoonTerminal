@@ -154,6 +154,7 @@ impl StrategyFilter {
     ///     `true` when the row passes search, kind, direction, and active-only visibility. A row on
     ///     a filtered-out EXCHANGE still passes here: its core is what the exchange filter removes,
     ///     and callers that must account for that use [`StrategyFilter::core_matches`].
+    #[cfg(test)]
     pub fn matches(&self, row: &StrategyRow) -> bool {
         self.prepare().matches(row)
     }

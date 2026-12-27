@@ -512,6 +512,7 @@ pub(crate) fn new_backend(
         opening_group_windows: HashSet::new(),
         settings_window: None,
         strategies_window: None,
+        pending_creates: Default::default(),
         strategies_goto: None,
         core_settings_goto: None,
         assets_window: None,
@@ -573,7 +574,6 @@ pub(crate) fn new_backend(
         config_dirty: false,
         quitting: false,
         strategy_edit_watches: Vec::new(),
-        strategy_edit_note_cursor: HashMap::new(),
     });
     (backend, feed_wake_rx)
 }

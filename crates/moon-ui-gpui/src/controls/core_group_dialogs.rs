@@ -209,8 +209,6 @@ fn save_footer(create: Entity<SaveCoreGroup>, p: MoonPalette) -> gpui::AnyElemen
                     if create.update(cx, |this, cx| this.confirm(cx)) {
                         window.close_dialog(cx);
                     } else {
-                        // Not `dialogs.name_required` — that string names a STRATEGY in all three
-                        // languages, and this modal is about a core group.
                         window.push_notification(
                             MoonNotification::warning(
                                 t!("common.core_pick.group_name_required").to_string(),

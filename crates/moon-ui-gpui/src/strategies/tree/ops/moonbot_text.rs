@@ -503,6 +503,7 @@ pub(super) fn parse(text: &str, kinds: &[SchemaKind]) -> Option<Vec<ClipItem>> {
                 rel_path: folders.clone(),
                 fields: expand_grid_magnitudes(fields, kind),
                 src: None,
+                checked: false,
             });
         } else if let Some(name) = marker.strip_prefix("#Begin_Folder ") {
             if fields.is_some() || name.trim().is_empty() {

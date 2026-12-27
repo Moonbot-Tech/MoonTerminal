@@ -27,22 +27,26 @@ fn analytics_copy_places_and_reveals_the_new_strategy() {
     // unrelated match elsewhere in the file kept this green.
     let body = braced_body(&save, "fn create_strategy_copy(");
     assert!(
-        body.contains("insert_after: Some((cid, row.id))"),
+        body.contains("insert_after: Some((core, source.row.id))"),
         "the copy must be placed after the strategy it was copied from"
     );
     assert!(
         body.contains("folder_path: String::new()") && !body.contains("folder_path: row."),
         "the copy must be sent to the core root, never inheriting its source's folder"
     );
+    let confirmed = braced_body(&save, "fn drain_strategy_copies(");
     assert!(
-        body.contains("crate::strategies::reveal_name(")
-            && body.contains("\"analytics.copy_created_root\""),
+        body.contains("submit_creations(")
+            && confirmed.contains("CreatedStrategy::Confirmed(id)")
+            && confirmed.contains("crate::strategies::reveal_created(")
+            && confirmed.contains("\"analytics.copy_created_root\""),
         "the copy must be revealed in the Strategies window and named where it went"
     );
     // #1256: the copied fields carry the source's LastEditDate, which the core keeps.
     assert!(
         body.contains("LAST_EDIT_DATE_FIELD,")
-            && body.contains("edit_date_now(now_ms, cd.time_offset.offset_secs)"),
+            && body.contains("edit_date_now(")
+            && body.contains("item.data.time_offset.offset_secs"),
         "the copy must be dated now on its core's clock, not with the source's last edit"
     );
 }
@@ -98,7 +102,9 @@ fn a_revealed_strategy_is_expanded_and_scrolled_into_view() {
     let window = read_src("strategies/mod.rs");
     let sync = braced_body(&selection, "fn sync_pending_select(");
     assert!(
-        sync.contains("expand_path(") && sync.contains("pending_scroll = Some(key)"),
+        sync.contains("reveal_row(")
+            && sync.contains("pending_scroll = Some(key)")
+            && braced_body(&selection, "fn reveal_row(").contains("expand_path("),
         "an echoed-back strategy must have its folder chain expanded and be queued for scroll"
     );
     assert!(
@@ -251,12 +257,26 @@ fn navigation_is_independent_of_the_shape_guard() {
          nothing"
     );
 
-    // The invariant the scroll rests on: both goto producers open the target's chain themselves.
+    // Direct, delayed and trigger navigation must use the same scoped reveal.
     let selection = read_src("strategies/selection.rs");
+    let reveal = braced_body(&selection, "fn reveal_row(");
+    let open = braced_body(&selection, "fn open_core(");
+    assert!(reveal.contains("open_core(") && reveal.contains("expand_path("));
+    assert!(reveal.contains("prepare_for_core(") && reveal.contains("cancel_pending_reveal("));
+    assert!(
+        open.contains("expanded_cores.insert(core)") && open.contains("stopped_collapsed = false")
+    );
+    assert!(
+        braced_body(
+            &read_src("strategies/triggers/mod.rs"),
+            "fn triggers_reveal("
+        )
+        .contains("reveal_row(")
+    );
     for producer in ["fn drain_goto(", "fn sync_pending_select("] {
         let body = braced_body(&selection, producer);
         assert!(
-            body.contains("expanded_cores.insert(core)") && body.contains("expand_path("),
+            body.contains("reveal_row("),
             "{producer} must expand its target's core and folder chain, or the row is not in \
              the forest when render tries to scroll to it"
         );
@@ -581,6 +601,16 @@ fn strategy_tree_shortcuts_require_exact_focus_and_share_copy_dispatch() {
     let window = read_src("strategies/mod.rs");
     assert_eq!(window.matches(".on_key_down(").count(), 1);
 
+    let panel = read_src("strategies/tree/mod.rs");
+    let body = code_only(braced_body(&panel, "pub(super) fn tree_panel("));
+    assert!(in_order(
+        &body,
+        &[
+            r#".id("strat-tree-scroll")"#,
+            ".on_any_mouse_down(",
+            "window.focus(&this.focus, cx)"
+        ]
+    ));
     let ui = read_src("strategies/tree/ui.rs");
     let keys = code_only(braced_body(&ui, "pub(crate) fn handle_tree_key("));
     let guard = keys
@@ -591,7 +621,10 @@ fn strategy_tree_shortcuts_require_exact_focus_and_share_copy_dispatch() {
         .expect("Ctrl+C must use the shared folder-first dispatcher");
     assert!(guard < dispatch);
     let copy = code_only(braced_body(&ui, "fn copy_tree_target("));
-    assert!(copy.find("selected_folder(self)") < copy.find("copy_selection(cx)"));
+    assert!(in_order(
+        &copy,
+        &["selected_folders(self)", "copy_selection(cx)"]
+    ));
     let toolbar = code_only(braced_body(&ui, "pub(super) fn selection_toolbar("));
     assert!(toolbar.contains("copy_tree_target(") && toolbar.contains("disabled(!can_copy)"));
     assert!(toolbar.contains("paste_to_targets("));
@@ -783,11 +816,15 @@ fn new_strategy_dialog_controls_stay_inside_the_scaled_card() {
 
     let confirm_packed: String = confirm.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(
-        confirm_packed.contains("ifname.trim().is_empty(){returnOk(false);}"),
+        confirm_packed.contains("ifop_uses_input(&op)")
+            && confirm_packed.contains("value().trim().to_owned()")
+            && confirm_packed.contains("ifname.is_empty(){returnOk(false);}"),
         "empty-name Create must still reject with Ok(false) and keep the dialog open"
     );
     assert!(
-        footer.contains("MoonNotification::warning(t!(\"dialogs.name_required\")"),
+        footer.contains("this.confirm_op_dialog_and_report(")
+            && braced_body(&src, "fn confirm_op_dialog_and_report(")
+                .contains("MoonNotification::warning(t!(\"dialogs.name_required\")"),
         "the footer must still warn with dialogs.name_required when validation rejects"
     );
 }
@@ -910,14 +947,13 @@ fn strategies_settings_own_restore_persistence_and_reveal_visibility() {
         set_active.contains("self.write_pref(&ACTIVE_ONLY, value, cx)"),
         "the reveal path and the filter-row toggle must share one persisted writer"
     );
-    for function in ["fn clear_filters_for_reveal(", "fn queue_pending_name("] {
-        assert!(
-            braced_body(&selection, function).contains("disable_active_only_for_reveal(cx)"),
-            "{function} must clear active-only through the persisted setter"
-        );
-    }
-    assert!(dialogs.contains("queue_pending_name(core, name, cx)"));
-    assert!(dnd.contains("queue_pending_name(core, name, cx)"));
+    assert!(
+        braced_body(&selection, "fn clear_filters_for_reveal(")
+            .contains("disable_active_only_for_reveal(cx)")
+    );
+    assert!(braced_body(&selection, "fn reveal_row(").contains("clear_filters_for_reveal("));
+    assert!(dialogs.contains("submit_creations("));
+    assert!(dnd.contains("sync_pending_select("));
 
     let panel = code_only(braced_body(
         &read_src("strategies/tree/mod.rs"),
@@ -997,7 +1033,7 @@ fn strategy_footer_is_one_atomic_action_row() {
         assert!(action.contains(icon), "missing {icon}");
     }
     assert!(action.matches(".tooltip(").count() >= 2);
-    assert!(action.find("start-checked") < action.find("stop-checked"));
+    assert!(in_order(&action, &["start-checked", "stop-checked"]));
 
     let ui = read_src("strategies/tree/ui.rs");
     let selection = code_only(braced_body(&ui, "pub(super) fn selection_toolbar("));
@@ -1016,8 +1052,10 @@ fn strategy_footer_is_one_atomic_action_row() {
         assert!(selection.contains(icon), "missing {icon}");
     }
     assert!(selection.matches(".tooltip(").count() >= 3);
-    assert!(selection.find("sel-copy") < selection.find("sel-paste"));
-    assert!(selection.find("sel-paste") < selection.find("sel-delete"));
+    assert!(in_order(
+        &selection,
+        &["sel-copy", "sel-paste", "sel-delete"]
+    ));
     assert!(
         action.contains(".padding_x(7.0)") && selection.contains(".padding_x(7.0)"),
         "labeled Action footer buttons must keep text off the border"

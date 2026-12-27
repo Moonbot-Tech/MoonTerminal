@@ -19,7 +19,8 @@ use moon_strategy_ops::path::{join_path, path_starts_with, split_path, starts_wi
 pub use moon_strategy_ops::plan::CopyItem as ClipItem;
 use moon_strategy_ops::plan::copy_item_is_hidden as clip_item_is_hidden;
 use moon_strategy_ops::plan::{
-    NewStrategySpec, copy_folder, copy_rows, move_folder, move_to, rows_under,
+    NewStrategySpec, copy_folder, copy_folder_with_checks, copy_rows, move_folder, move_to,
+    rows_under,
 };
 
 pub(in crate::strategies) mod moonbot_text;
@@ -78,6 +79,8 @@ impl PasteBlock {
 /// which a later paste on another core does not have.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Clipboard {
+    /// Private pasteboard marker. Plain text never carries a cut or a checkbox selection.
+    pub marker: String,
     pub items: Vec<ClipItem>,
     pub text: String,
 }
@@ -91,6 +94,11 @@ pub fn make_clipboard(entries: Vec<(ClipItem, Option<&SchemaKind>)>) -> Clipboar
         entries.iter().map(|(item, kind)| (item, *kind)).collect();
     let text = moonbot_text::write(&refs);
     Clipboard {
+        marker: format!(
+            "moon-strategies:{}:{}",
+            std::process::id(),
+            moon_core::util::now_unix_ms_i64()
+        ),
         items: entries.into_iter().map(|(item, _)| item).collect(),
         text,
     }
@@ -157,12 +165,11 @@ pub fn has_row_under(rows: &[StrategyRow], prefix: &[String]) -> bool {
         .any(|row| path_starts_with(&row.folder_path, prefix))
 }
 
-/// One strictly empty folder and the complete core placement snapshot guarding its deletion.
+/// One strictly empty folder selected for removal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmptyFolderTarget {
     pub core: CoreId,
     pub path: String,
-    pub expected_placements: Vec<(u64, String)>,
 }
 
 /// Bulk folder deletion plan. Occupied folders are counted, never converted into strategy deletes.
@@ -174,8 +181,7 @@ pub struct EmptyFolderDeletePlan {
 
 /// Plan deletion only for folders with no strategy at any depth, regardless of enabled state.
 ///
-/// Every target carries its core's full placement snapshot so the feed can refuse the folder command
-/// if a create, move, or delete races this plan. Missing cores and root paths produce no target.
+/// The core checks emptiness again when the request arrives.
 pub fn empty_folder_delete_plan(
     rows_by_core: &[(CoreId, &[StrategyRow])],
     folders: &[(CoreId, String)],
@@ -194,14 +200,7 @@ pub fn empty_folder_delete_plan(
             plan.skipped_non_empty += 1;
             continue;
         }
-        plan.targets.push(EmptyFolderTarget {
-            core: *core,
-            path,
-            expected_placements: rows
-                .iter()
-                .map(|row| (row.id, row.folder_path.clone()))
-                .collect(),
-        });
+        plan.targets.push(EmptyFolderTarget { core: *core, path });
     }
     plan
 }
@@ -302,6 +301,7 @@ pub fn clip_from_text(text: &str) -> Option<Vec<ClipItem>> {
                 fields: Vec::new(),
                 // Text arrives from another terminal, where a strategy id names something else.
                 src: None,
+                checked: false,
             });
             continue;
         }
@@ -464,6 +464,8 @@ pub fn folder_range(
 /// folder expanded into individual rows would arrive flat and lose the subtree.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct CutOrigin {
+    /// The group that owned the cut before a rail click selected its destination.
+    pub group: Option<String>,
     /// Strategies cut one by one.
     pub rows: Vec<(CoreId, u64)>,
     /// Folders cut whole. An empty path never appears: a core root is not something to cut.
@@ -574,48 +576,14 @@ pub fn cut_move_plan(
     core: CoreId,
     target: &[String],
 ) -> Vec<MoveIntent> {
-    let mut out = Vec::new();
-    let target_path = join_path(target);
-
-    for folder in cut.folders_of(core) {
-        // `move_folder` already refuses a cycle; the equality check catches the other no-op, a
-        // paste back into the folder's current parent.
-        let mut moved_to = target.to_vec();
-        moved_to.extend(folder.last().cloned());
-        if moved_to == folder {
-            continue;
-        }
-        let moves = move_folder(rows, &folder, target);
-        if moves.is_empty() && starts_with(target, &folder) {
-            continue;
-        }
-        out.push(MoveIntent {
-            moves,
-            rebase: Some((join_path(&folder), join_path(&moved_to))),
-        });
-    }
-
-    let ids: HashSet<u64> = cut.loose_rows_of(core, rows).into_iter().collect();
-    if !ids.is_empty() {
-        // A row already sitting in the target is dropped rather than sent: the core would accept
-        // the no-op move, but the whole list travels with it and a paste that changes nothing
-        // should cost the core nothing.
-        //
-        // Compare the tree's folder keys. A raw wire path can be spelled differently from its key
-        // (needless quotes, or a path MoonProto rejects, keyed quoted), so comparing raw strings
-        // would queue a move to the row's current folder.
-        let loose: Vec<&StrategyRow> = rows
-            .iter()
-            .filter(|r| {
-                ids.contains(&r.id) && join_path(&split_path(&r.folder_path)) != target_path
-            })
-            .collect();
-        if !loose.is_empty() {
-            out.push(MoveIntent {
-                moves: move_to(&loose, target),
-                rebase: None,
-            });
-        }
+    let mut out = move_to_folder_plan(rows, &MoveSources::Folders(cut.folders_of(core)), target);
+    let loose = cut.loose_rows_of(core, rows);
+    if !loose.is_empty() {
+        out.extend(move_to_folder_plan(
+            rows,
+            &MoveSources::Strategies(loose),
+            target,
+        ));
     }
     out
 }
@@ -625,12 +593,7 @@ pub fn cut_move_plan(
 /// The identity travels, not just the id, because retirement happens a round trip later and the
 /// operator can edit or move the source row in between. Deleting by id alone would then destroy an
 /// edit the destination never received.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CarriedRow {
-    pub id: u64,
-    pub name: String,
-    pub folder_path: String,
-}
+pub use moon_strategy_ops::ops::delete::DeleteTarget as CarriedRow;
 
 /// What one SOURCE core contributes to a cross-core cut paste, and what must be retired there
 /// once the destination confirms it.
@@ -682,14 +645,8 @@ pub fn cut_carry_plan(
         let mut clip = copy_rows(&loose);
         // Identity of everything that travels, so retirement can tell "the row I copied" from "a
         // row that happens to be there now".
-        let mut carried: Vec<CarriedRow> = loose
-            .iter()
-            .map(|(_, r)| CarriedRow {
-                id: r.id,
-                name: r.name.clone(),
-                folder_path: r.folder_path.clone(),
-            })
-            .collect();
+        let mut carried: Vec<CarriedRow> =
+            loose.iter().map(|(_, row)| row.delete_target()).collect();
         for folder in &folders {
             clip.extend(copy_folder(rows, folder));
             // A folder travels as its CONTENTS, recorded one by one. Retirement then deletes
@@ -698,11 +655,7 @@ pub fn cut_carry_plan(
                 if carried.iter().any(|c| c.id == row.id) {
                     continue;
                 }
-                carried.push(CarriedRow {
-                    id: row.id,
-                    name: row.name.clone(),
-                    folder_path: row.folder_path.clone(),
-                });
+                carried.push(row.delete_target());
             }
         }
         if clip.is_empty() || clip.iter().any(clip_item_is_hidden) {
@@ -728,7 +681,7 @@ pub fn cut_carry_plan(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CutRetire {
     /// Rows that may go: still present, still disabled, and still exactly as they were copied.
-    pub delete_rows: Vec<u64>,
+    pub delete_rows: Vec<CarriedRow>,
     /// Folders that hold nothing but the rows above, so they can be retired once those go.
     pub empty_folders: Vec<Vec<String>>,
     /// Rows left behind because the core still runs them.
@@ -752,13 +705,11 @@ pub fn cut_retire_plan(
     carried: &[CarriedRow],
     carry_folders: &[Vec<String>],
 ) -> CutRetire {
-    // Indexed once: `reconcile_cut_followups` calls this every frame while a cross-core cut is
-    // waiting on its echo, and a per-id scan of the core's whole list would pay for that wait
-    // over and over.
+    // Check a whole folder against one live index.
     let by_id: std::collections::HashMap<u64, &StrategyRow> =
         rows.iter().map(|row| (row.id, row)).collect();
 
-    let mut delete_rows: Vec<u64> = Vec::new();
+    let mut delete_rows = Vec::new();
     let mut kept_enabled = 0usize;
     let mut kept_changed = 0usize;
 
@@ -771,31 +722,23 @@ pub fn cut_retire_plan(
             kept_enabled += 1;
             continue;
         }
-        // The row must still be the one that was COPIED. An operator has a whole round trip in
-        // which to rename it or move it elsewhere, and the destination holds the version from
-        // before that edit — so deleting it here would destroy the newer one and leave the stale
-        // copy standing. Compared on the tree's own path identity, not the raw wire spelling.
-        let same_place =
-            join_path(&split_path(&row.folder_path)) == join_path(&split_path(&want.folder_path));
-        if row.name != want.name || !same_place {
+        if !row.matches_delete_target(want) {
             kept_changed += 1;
             continue;
         }
-        delete_rows.push(want.id);
+        delete_rows.push(want.clone());
     }
 
-    delete_rows.sort_unstable();
-    delete_rows.dedup();
+    delete_rows.sort_unstable_by_key(|row| row.id);
+    delete_rows.dedup_by_key(|row| row.id);
 
-    // A carried folder is retired only once NOTHING is left in it that is not already going. A row
-    // added to it after the copy was never carried, so deleting the folder wholesale would destroy
-    // a strategy the destination never received.
+    // Drop a local folder only when every remaining row under it was carried.
     let empty_folders: Vec<Vec<String>> = carry_folders
         .iter()
         .filter(|folder| {
             rows_under(rows, folder)
                 .iter()
-                .all(|row| delete_rows.binary_search(&row.id).is_ok())
+                .all(|row| delete_rows.binary_search_by_key(&row.id, |r| r.id).is_ok())
         })
         .cloned()
         .collect();
@@ -808,18 +751,19 @@ pub fn cut_retire_plan(
     }
 }
 
-/// Whether every name a paste sent has come back in the destination core's rows.
-///
-/// The echo is what makes a cross-core cut safe: until the destination reports the names, the
-/// source must not lose anything.
-pub fn names_echoed(rows: &[StrategyRow], names: &[String]) -> bool {
-    // Indexed rather than re-scanned per name: this is polled every frame for as long as the echo
-    // is outstanding, against a core that may hold hundreds of rows.
-    let present: HashSet<&str> = rows.iter().map(|row| row.name.as_str()).collect();
-    names.iter().all(|name| present.contains(name.as_str()))
-}
-
 // --- Copying a whole selection of folders ---------------------------------
+
+/// An internal folder copy remembers the checkboxes displayed in the tree.
+pub fn folder_clip(
+    core: CoreId,
+    rows: &[StrategyRow],
+    path: &[String],
+    staged: &std::collections::HashMap<(CoreId, u64), bool>,
+) -> Vec<ClipItem> {
+    copy_folder_with_checks(rows, path, |row| {
+        staged.get(&(core, row.id)).copied().unwrap_or(row.checked)
+    })
+}
 
 /// Concatenates [`copy_folder`] over a selection, each folder relative to its OWN parent.
 ///
@@ -838,6 +782,7 @@ pub fn names_echoed(rows: &[StrategyRow], names: &[String]) -> bool {
 ///     written for it needs that core's schema. EMPTY when every selected folder is empty - the
 ///     caller must not treat that as "nothing happened" and leave a previous clipboard armed.
 pub fn copy_folders(
+    staged: &std::collections::HashMap<(CoreId, u64), bool>,
     rows_by_core: &[(CoreId, &[StrategyRow])],
     folders: &[(CoreId, Vec<String>)],
 ) -> Vec<(CoreId, ClipItem)> {
@@ -855,7 +800,7 @@ pub fn copy_folders(
             continue;
         };
         out.extend(
-            copy_folder(rows, path)
+            folder_clip(*core, rows, path, staged)
                 .into_iter()
                 .map(|item| (*core, item)),
         );
@@ -950,15 +895,11 @@ pub fn move_to_folder_plan(
 ) -> Vec<MoveIntent> {
     match sources {
         MoveSources::Strategies(ids) => {
-            let target_path = join_path(target);
             let wanted: HashSet<u64> = ids.iter().copied().collect();
-            // Normalized before comparing, for the reason `cut_move_plan` documents: the raw wire
-            // path may spell the target folder differently from the tree's own identity for it.
+            // Compare segments: optional quoting can spell the same folder two ways.
             let moving: Vec<&StrategyRow> = rows
                 .iter()
-                .filter(|r| {
-                    wanted.contains(&r.id) && join_path(&split_path(&r.folder_path)) != target_path
-                })
+                .filter(|r| wanted.contains(&r.id) && split_path(&r.folder_path) != target)
                 .collect();
             match moving.is_empty() {
                 true => Vec::new(),

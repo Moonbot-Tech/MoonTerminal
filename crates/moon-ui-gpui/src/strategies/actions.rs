@@ -354,6 +354,8 @@ impl StrategiesView {
                 &plan.targets,
             )
         {
+            self.pending_notes.push(tree::ui::TreeNote::ListStale);
+            cx.notify();
             return;
         }
         // Rebuild visibility at the click, rather than trusting last frame's navigation. A filter,
@@ -369,6 +371,8 @@ impl StrategiesView {
             self.start_stop_plan(&cores, store, visible.as_ref(), cx)
         };
         if *plan != current {
+            self.pending_notes.push(tree::ui::TreeNote::ListStale);
+            cx.notify();
             return;
         }
         let b = self.backend.read(cx);
@@ -476,16 +480,10 @@ impl StrategiesView {
         )
     }
 
-    /// Reconcile unsent drafts with the live store and retire widgets holding removed values.
-    ///
-    /// Called on store refresh, including hidden cores, and after a racing Apply is refused.
-    /// Returns whether the action bar needs repainting; surviving drafts are preserved.
+    /// Retire vanished drafts without taking the caret from an unrelated editor.
+    /// Retained widgets resync from the live value or draft when next rendered.
     pub(super) fn reconcile_field_edits(&mut self, store: &CoreStore) -> bool {
-        if !retain_live_field_edits(&mut self.field_edits, store) {
-            return false;
-        }
-        self.clear_field_editor_cache();
-        true
+        retain_live_field_edits(&mut self.field_edits, store)
     }
 
     /// The drafts among `keys` that the core would actually accept.
@@ -579,6 +577,8 @@ impl StrategiesView {
                 self.workspace_cores.as_deref(),
             )
         {
+            self.pending_notes.push(tree::ui::TreeNote::ListStale);
+            cx.notify();
             return;
         }
         let res = {
@@ -589,6 +589,7 @@ impl StrategiesView {
             log::warn!("field Apply refused: a target left the live strategy list");
             let backend = self.backend.clone();
             self.reconcile_field_edits(backend.read(cx).session.store());
+            self.pending_notes.push(tree::ui::TreeNote::ListStale);
             cx.notify();
             return;
         }

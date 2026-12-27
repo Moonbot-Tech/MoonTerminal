@@ -447,6 +447,7 @@ pub(super) fn run(
     // changes because strategy fields are expensive and need not be sent every second.
     let mut last_schema_rev: u64 = u64::MAX;
     let mut last_strat_sig: u64 = u64::MAX;
+    let mut waiting_for_strategy_rows = false;
     // The checked strategies' whitelist coins this client last saw confirmed; a Compact core is
     // asked to load new ones when the set gains a coin (`compact_expand`).
     let mut whitelist_watch = compact_expand::WhitelistWatch::default();
@@ -1016,6 +1017,7 @@ pub(super) fn run(
                     // retained settings and strategy state across the event — it clears only news
                     // and session profits — so everything known about the run state belongs to the
                     // process that just went away, and the republish below must not resurrect it.
+                    waiting_for_strategy_rows = true;
                     let _ = tx.send(FeedMsg::CoreProcessRestarted);
                     run_state_seen = RunStateSeen::default();
                     // Queued settings describe the process that went away. This event does not
@@ -1442,6 +1444,9 @@ pub(super) fn run(
             publish_automation_proofs(changed, &automation_proofs, &client_slot, tx);
         }
         let full = !unproven_pass && strategy_packets.full_snapshot;
+        // After a restart the SDK retains the old rows and its serializer schema.
+        // Republish the first complete set even if its IDs and revisions are identical.
+        let first_after_restart = full && std::mem::take(&mut waiting_for_strategy_rows);
         let saved =
             saved_snapshot_pull.full_observed(full, |ticket: &moonproto::EngineActionTicket| {
                 events.iter().any(
@@ -1465,6 +1470,7 @@ pub(super) fn run(
         // Never from a terminal: the answer replaces the strategy list together with the edits
         // its user has not seen confirmed yet.
         if station.is_some()
+            && server.feed.strategies
             && matches!(
                 saved_snapshot_pull,
                 automation_origin::SavedSnapshotPull::Idle
@@ -1476,12 +1482,13 @@ pub(super) fn run(
                 if let Some(version) = info
                     .server_version
                     .filter(|_| origin.matches(&client, &snap))
+                    // An open edit postpones the one attempt. A timeout is still open.
+                    .filter(|_| snap.strats().strategy_edits().next().is_none())
                 {
                     let ticket = if automation_origin::supports_saved_snapshot_request(
                         version,
                         info.version_suffix.as_deref(),
-                    ) && snap.strats().strategy_edits().next().is_none()
-                    {
+                    ) {
                         match client.strategies().request_snapshot() {
                             Ok(ticket) => Some(ticket),
                             Err(error) => {
@@ -1991,10 +1998,12 @@ pub(super) fn run(
                         selection_guard.observe_checks(client.as_ref(), false);
                         let _ = tx.send(FeedMsg::StrategiesAck);
                     }
-                    StratEvent::EditSubmitted { .. } | StratEvent::EditTimedOut { .. } => {
+                    StratEvent::EditSubmitted { .. } | StratEvent::EditTimedOut { .. }
+                        if server.feed.strategies =>
+                    {
                         strat_edit_publish_pending = true;
                     }
-                    StratEvent::EditResolved { resolutions } => {
+                    StratEvent::EditResolved { resolutions } if server.feed.strategies => {
                         strat_edit_publish_pending = true;
                         let snapshot = client.snapshot();
                         record_strategy_edit_resolution(
@@ -3366,69 +3375,20 @@ pub(super) fn run(
         // retained latch is what decides whether there is anything to send, so a publish delayed
         // by the rate limit still goes out on the very next tick instead of waiting for another
         // edit event that may never come.
-        if server.feed.strategies {
-            if let Some(snap) = client.snapshot() {
-                let strats = snap.strats();
-                let edit_sig = strategy_edit_sig(strats.strategy_edits());
-                if edit_sig != last_strat_edit_sig {
-                    strat_edit_publish_pending = true;
-                }
-                if strat_edit_publish_pending
-                    && last_strat_edit_pub.elapsed() >= Duration::from_millis(250)
-                {
-                    let open: Vec<StrategyEditRow> = strats
-                        .strategy_edits()
-                        .map(|(id, edit)| StrategyEditRow {
-                            id,
-                            phase: match edit.status() {
-                                StrategyEditStatus::Pending => StrategyEditPhase::Pending,
-                                StrategyEditStatus::TimedOut => StrategyEditPhase::TimedOut,
-                            },
-                            submitted_at_ms: edit.submitted_at().unix_millis(),
-                            fields: edit
-                                .desired()
-                                .fields
-                                .iter()
-                                .map(|(n, v)| (n.to_string(), fmt_field(v)))
-                                .collect(),
-                        })
-                        .collect();
-                    last_strat_edit_sig = edit_sig;
-                    last_strat_edit_pub = Instant::now();
-                    strat_edit_publish_pending = false;
-                    let resolved = std::mem::take(&mut pending_strat_edit_notes);
-                    let had_resolution = !resolved.is_empty();
-                    if tx
-                        .send(FeedMsg::StrategyEdits(StrategyEditSnapshot {
-                            open,
-                            resolved,
-                        }))
-                        .is_err()
-                    {
-                        break;
-                    }
-                    // A terminal resolution changes both the confirmed value and the pending
-                    // marker; force the StrategyRow rebuild into THIS drain so the two never
-                    // appear one publish apart. Do not hold the edit publish back instead — that
-                    // reintroduces the exact drop this block exists to prevent.
-                    if had_resolution {
-                        last_strats = Instant::now()
-                            .checked_sub(Duration::from_secs(1))
-                            .unwrap_or(last_strats);
-                    }
-                }
-            }
-        }
-
-        // Core strategies for the Strategies window: check on domain events at no more than about
-        // 1 Hz and publish only changes.
-        if (had_domain_event || pending_strat_db_delivery.is_some() || strat_db_retry_due)
-            && server.feed.strategies
-            && last_strats.elapsed() >= Duration::from_secs(1)
-        {
-            last_strats = Instant::now();
-            if let Some(snap) = client.snapshot() {
-                let strats = snap.strats();
+        if let Some(snap) = server.feed.strategies.then(|| client.snapshot()).flatten() {
+            let strats = snap.strats();
+            let edit_sig = strategy_edit_sig(strats.strategy_edits());
+            strat_edit_publish_pending |= edit_sig != last_strat_edit_sig;
+            let publish_edits = strat_edit_publish_pending
+                && last_strat_edit_pub.elapsed() >= Duration::from_millis(250);
+            // A delayed echo may be the only reason this turn woke. Publish any changed rows
+            // before releasing their pending edits, using the same SDK snapshot for both.
+            let had_resolution = publish_edits && !pending_strat_edit_notes.is_empty();
+            let check_strategies =
+                (had_domain_event || pending_strat_db_delivery.is_some() || strat_db_retry_due)
+                    && last_strats.elapsed() >= Duration::from_secs(1);
+            if first_after_restart || had_resolution || check_strategies {
+                last_strats = Instant::now();
 
                 // Publish the schema (per-kind sections/fields) when its revision changes.
                 let sr = strats.strategy_schema_revision();
@@ -3470,7 +3430,7 @@ pub(super) fn run(
                         &mut strat_db_initial,
                     );
                 }
-                let strategies_changed = sig != last_strat_sig;
+                let strategies_changed = first_after_restart || sig != last_strat_sig;
                 if strategies_changed {
                     last_strat_sig = sig;
                     // The archive writer can lag behind a deletion. Retain the IDs observed on
@@ -3562,7 +3522,12 @@ pub(super) fn run(
                             }
                         })
                         .collect();
-                    if tx.send(FeedMsg::Strategies(strategies)).is_err() {
+                    let rows = if waiting_for_strategy_rows {
+                        FeedMsg::StrategiesRetained(strategies)
+                    } else {
+                        FeedMsg::Strategies(strategies)
+                    };
+                    if tx.send(rows).is_err() {
                         break;
                     }
                 }
@@ -3634,6 +3599,38 @@ pub(super) fn run(
                             strat_db_retry_due = true;
                         }
                     }
+                }
+            }
+            if publish_edits {
+                let open: Vec<StrategyEditRow> = strats
+                    .strategy_edits()
+                    .map(|(id, edit)| StrategyEditRow {
+                        id,
+                        phase: match edit.status() {
+                            StrategyEditStatus::Pending => StrategyEditPhase::Pending,
+                            StrategyEditStatus::TimedOut => StrategyEditPhase::TimedOut,
+                        },
+                        submitted_at_ms: edit.submitted_at().unix_millis(),
+                        fields: edit
+                            .desired()
+                            .fields
+                            .iter()
+                            .map(|(n, v)| (n.to_string(), fmt_field(v)))
+                            .collect(),
+                    })
+                    .collect();
+                last_strat_edit_sig = edit_sig;
+                last_strat_edit_pub = Instant::now();
+                strat_edit_publish_pending = false;
+                let resolved = std::mem::take(&mut pending_strat_edit_notes);
+                if tx
+                    .send(FeedMsg::StrategyEdits(StrategyEditSnapshot {
+                        open,
+                        resolved,
+                    }))
+                    .is_err()
+                {
+                    break;
                 }
             }
         }

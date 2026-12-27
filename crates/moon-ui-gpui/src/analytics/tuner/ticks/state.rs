@@ -653,6 +653,8 @@ impl Drop for TicksState {
 /// State of one tuning page over tape: its parameters, its variant and its search, and on
 /// "Entry/Exit" the trades they are held against.
 pub(in crate::analytics) struct TicksState {
+    /// Selection of the last search that populated V1, independent of the write target.
+    pub(in crate::analytics::tuner) last_pick: Option<String>,
     /// Which page this is.
     pub(in crate::analytics::tuner) axis: TicksAxis,
     pub(in crate::analytics::tuner) data: LoadState<TicksData>,
@@ -999,6 +1001,7 @@ impl TicksState {
     /// Start with an idle search and no scored variant.
     pub(in crate::analytics) fn new(axis: TicksAxis) -> Self {
         Self {
+            last_pick: None,
             axis,
             data: LoadState::default(),
             formula_identity: None,

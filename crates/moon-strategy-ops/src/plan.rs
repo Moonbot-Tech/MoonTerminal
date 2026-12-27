@@ -75,17 +75,8 @@ pub struct CopyItem {
     /// The clipboard text deliberately does not carry it: a strategy shared as text arrives on a
     /// different machine where that id belongs to something else entirely.
     pub src: Option<(u64, u64)>,
-}
-
-/// Copy rows below the provided base as relative clipboard entries.
-fn clip_with_base<R: CopyRow>(rows: &[&R], base: &[String]) -> Vec<CopyItem> {
-    rows.iter()
-        .map(|r| {
-            let path = split_path(r.path());
-            let rel = path.get(base.len()..).unwrap_or(&[]).to_vec();
-            clip_item(*r, rel, None)
-        })
-        .collect()
+    /// Local folder selection. Never serialized to text or sent with the create snapshot.
+    pub checked: bool,
 }
 
 /// Project the fields common to flat and folder clipboard entries.
@@ -97,6 +88,7 @@ fn clip_item(row: &impl CopyRow, rel_path: Vec<String>, src: Option<(u64, u64)>)
         rel_path,
         fields: row.fields().to_vec(),
         src,
+        checked: false,
     }
 }
 
@@ -114,9 +106,29 @@ pub fn copy_rows<R: CopyRow>(rows: &[(u64, &R)]) -> Vec<CopyItem> {
 
 /// Copies a folder relative to its parent so paste preserves the folder name like a file manager.
 pub fn copy_folder<R: CopyRow>(rows: &[R], folder_prefix: &[String]) -> Vec<CopyItem> {
-    let under = rows_under(rows, folder_prefix);
+    copy_folder_with_checks(rows, folder_prefix, |_| false)
+}
+
+/// Read the visible selection at copy time, never from a later snapshot or clipboard text.
+pub fn copy_folder_with_checks<R: CopyRow>(
+    rows: &[R],
+    folder_prefix: &[String],
+    checked: impl Fn(&R) -> bool,
+) -> Vec<CopyItem> {
     let parent_len = folder_prefix.len().saturating_sub(1);
-    clip_with_base(&under, &folder_prefix[..parent_len])
+    rows_under(rows, folder_prefix)
+        .into_iter()
+        .map(|row| {
+            let path = split_path(row.path());
+            let mut item = clip_item(
+                row,
+                path.get(parent_len..).unwrap_or_default().to_vec(),
+                None,
+            );
+            item.checked = !folder_prefix.is_empty() && checked(row);
+            item
+        })
+        .collect()
 }
 
 /// Plans clipboard paste into a target folder, creating a uniquely named strategy per item.

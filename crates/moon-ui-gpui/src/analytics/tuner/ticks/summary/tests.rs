@@ -8,7 +8,7 @@ use super::super::state::{NowValue, SearchStop, TicksData, TicksState};
 use super::{
     Against, SummaryModel, Unchecked, Verdict, Why, WriteConfirm, is_verdict_pinned, verdict_of,
 };
-use crate::analytics::tuner::shared::{InlineWrite, SaveAuthority, SaveTarget};
+use crate::analytics::tuner::shared::{SaveDialog, SaveTarget};
 use moon_core::db::metrics::Tally;
 use moon_core::db::tuner::ticks::batch_search::{Checks, FieldNeighbours, Gain, Neighbour};
 use moon_core::db::tuner::ticks::search::{MIN_HOLDOUT, SearchResult, VariantScore};
@@ -539,20 +539,14 @@ fn changed_fields_show_absence_for_missing_empty_and_whitespace_old_values() {
 /// Capture a synthetic consent for the state tests without connecting to a real core.
 fn consent(state: &TicksState) -> WriteConfirm {
     WriteConfirm {
-        write: InlineWrite {
-            authority: SaveAuthority {
-                producer: crate::analytics::tuner::save::SaveProducer::Selection,
-                dialog_seq: 7,
-                workspace_generation: Some(9),
-                workspace_cores: Some(vec![33]),
-                targets: vec![(303, Some(33))],
-            },
+        write: SaveDialog {
             targets: vec![SaveTarget {
                 sid: 303,
-                core: Some(33),
+                core: 33,
                 name: "fixture".into(),
             }],
             changes: state.variant_changes(),
+            ..Default::default()
         },
         name: "fixture".into(),
         core: "test core".into(),

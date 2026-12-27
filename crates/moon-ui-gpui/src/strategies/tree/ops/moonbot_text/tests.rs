@@ -434,6 +434,7 @@ fn drops_item(name: &str, rel_path: &[&str]) -> ClipItem {
             ("EmulatorMode".into(), "Yes".into()),
         ],
         src: None,
+        checked: false,
     }
 }
 
@@ -449,6 +450,7 @@ fn hook_item(name: &str, rel_path: &[&str]) -> ClipItem {
             ("HookDetectDepth".into(), "1.6".into()),
         ],
         src: None,
+        checked: false,
     }
 }
 

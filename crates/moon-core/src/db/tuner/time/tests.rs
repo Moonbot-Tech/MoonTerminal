@@ -34,14 +34,14 @@ fn time_suggestion_keeps_all_trades_at_equal_minutes() {
 fn working_time_format() {
     // Week minute: Mon 00:00 (0) -> Sat 23:59 (8639); shorten day boundaries -> `1-6`.
     assert_eq!(format_week_span((0, 8639)), "1-6");
-    // With times: Mon 23:44 (1424) -> Sat 22:22 (5*1440+1342=8542) -> `1.23:44-6.22:22`.
-    assert_eq!(format_week_span((1424, 8542)), "1.23:44-6.22:22");
+    // Saturday 22:22 must still be inside the window.
+    assert_eq!(format_week_span((1424, 8542)), "1.23:44-6.22:23");
     // WorkingTime Day -> `hh:mm-hh:mm`; Hour -> `N-M`.
     assert_eq!(
         format_working_time(TimeWindow::Day(1, 23 * 60 + 50)),
-        "00:01-23:50"
+        "00:01-23:51"
     );
-    assert_eq!(format_working_time(TimeWindow::Hour(1, 50)), "1-50");
+    assert_eq!(format_working_time(TimeWindow::Hour(1, 50)), "1-51");
 }
 
 /// Opened axes with nothing pinned — the plain "search these" case.

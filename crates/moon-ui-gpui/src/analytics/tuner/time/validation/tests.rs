@@ -95,11 +95,10 @@ impl Render for Probe {
         let p = MoonPalette::active(cx);
         let mut state = super::super::state::TimeTunerState::load();
         state.min_trades = "11".into();
-        state.evaluation = result(self.face);
-        state.train_pct = if self.face >= 3 { 70 } else { 100 };
-        if self.report_changed {
-            state.mark_report_stale();
+        if let Some(result) = result(self.face) {
+            state.evaluation.apply(Ok(result));
         }
+        state.train_pct = if self.face >= 3 { 70 } else { 100 };
         // The production Change/Blur handler receives the same raw value after completion.
         state.set_min_trades("11".into());
         let select = train_dropdown_el(TunerKind::Time, state.train_pct, |_, _| {}, cx);
@@ -116,8 +115,8 @@ impl Render for Probe {
                 cx,
             ))
             .children(summary(
-                state.evaluation.as_ref(),
-                state.evaluation_stale,
+                state.evaluation.data().map(AsRef::as_ref),
+                self.report_changed,
                 p,
                 cx,
             ))
@@ -232,41 +231,40 @@ fn time_validation_layout(cx: &mut gpui::TestAppContext) {
 fn livefix_time_result_survives_an_unchanged_settings_blur() {
     let mut state = super::super::state::TimeTunerState::load();
     state.min_trades = "11".into();
-    state.evaluation = result(3);
+    state.evaluation.apply(Ok(result(3).unwrap()));
     state.sugg_busy = true;
     let generation = state.sugg_seq;
     state.set_min_trades("11".into());
-    assert!(state.evaluation.is_some());
+    assert!(state.evaluation.data().is_some());
     assert!(state.sugg_busy);
     assert_eq!(state.sugg_seq, generation);
     state.set_min_trades("12".into());
-    assert!(state.evaluation.is_none());
+    assert!(state.evaluation.data().is_none());
     assert!(!state.sugg_busy);
     assert_ne!(state.sugg_seq, generation);
 }
 
-/// A report append must retire active requests without deleting the completed validation snapshot.
+/// A report append keeps active sweeps and completed validation until the draft changes.
 #[test]
 fn livefix_completed_time_validation_survives_report_append() {
     let mut state = super::super::state::TimeTunerState::load();
     state.min_trades = "11".into();
-    state.evaluation = result(3);
+    state.evaluation.apply(Ok(result(3).unwrap()));
     state.sugg_busy = true;
     let generation = state.sugg_seq;
     state.mark_report_stale();
     assert!(
-        state.evaluation.is_some(),
+        state.evaluation.data().is_some(),
         "a background report append erased the completed validation block"
     );
-    assert!(!state.sugg_busy);
-    assert!(state.evaluation_stale);
-    assert_ne!(state.sugg_seq, generation);
+    assert!(state.sugg_busy);
+    assert_eq!(state.sugg_seq, generation);
     state.set_min_trades("11".into());
-    assert!(state.evaluation.is_some() && state.evaluation_stale);
+    assert!(state.evaluation.data().is_some());
     state.set_min_trades("12".into());
     assert!(
-        state.evaluation.is_none(),
+        state.evaluation.data().is_none(),
         "real settings edits must retire the snapshot"
     );
-    assert!(!state.evaluation_stale);
+    assert!(!state.sugg_busy);
 }

@@ -20,7 +20,7 @@ fn stale_strategy_reveal_never_retargets_the_workspace() {
         "StrategyRevealRequest::new(core,RevealTarget::Id(strat_id),workspace_group.clone()"
     ));
     assert!(compact.contains(
-        "letworkspace_group=b.singleton_workspace().map(|workspace|workspace.group);if!workspace_allows_reveal(b,workspace_group.as_deref(),core){returnfalse;}"
+        "b.singleton_workspace().map(|w|w.group)!=group||!workspace_allows_reveal(b,group.as_deref(),core){return;}"
     ));
     assert!(
         selection
