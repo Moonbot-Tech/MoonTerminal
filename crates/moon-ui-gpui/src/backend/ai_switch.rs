@@ -10,17 +10,12 @@
 //! The whole of it runs in the Backend, because a Settings window closed half-way must not leave
 //! the station closed and this terminal not open.
 
-use std::time::Duration;
-
 use gpui::Context;
 use moon_core::station_api::mcp::{AdminRequest, AdminState};
 use rust_i18n::t;
 
 use super::station::{job::Job, usable_target};
 use crate::Backend;
-
-/// How often a running switch looks whether the station's job has ended.
-const POLL: Duration = Duration::from_millis(150);
 
 /// One of the two ways.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +27,7 @@ pub(crate) enum AiWay {
 /// The switch under way, or why the last one did not happen.
 #[derive(Debug, Default)]
 pub(crate) struct AiSwitch {
-    running: bool,
+    pending: Option<(AiWay, AdminRequest)>,
     /// Worded for the user.
     problem: Option<String>,
     /// The station's state from before the running request, out of the way so that whatever is found
@@ -125,7 +120,7 @@ impl Backend {
 
     /// Whether a switch runs.
     pub(crate) fn ai_switching(&self) -> bool {
-        self.ai.switch.running
+        self.ai.switch.pending.is_some()
     }
 
     /// Why the last switch did not happen, for the user.
@@ -141,7 +136,7 @@ impl Backend {
     /// Send AI clients the other way: the station first, this terminal once it has confirmed.
     /// [`Self::ai_switching`] tells while it runs, [`Self::ai_switch_problem`] how it failed.
     pub(crate) fn ai_switch(&mut self, to: AiWay, cx: &mut Context<Self>) {
-        if self.ai.switch.running {
+        if self.ai_switching() {
             return;
         }
         let request = first(to, self.station.mcp.as_ref());
@@ -158,39 +153,24 @@ impl Backend {
             return self.ai_switch_end(Some(failed("")), cx);
         };
         self.ai.switch = AiSwitch {
-            running: true,
+            pending: Some((to, request.clone())),
             problem: None,
             held: self.station.mcp.take(),
         };
-        let before = self.station.finished;
-        let asked = request.clone();
-        self.station_start(Job::Mcp { target, request }, false, cx);
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(POLL).await;
-                let ended = this.update(cx, |b, cx| {
-                    // Not running and not counted: the job was refused before it began.
-                    let ended = b.station.finished != before || !b.station.running;
-                    if ended {
-                        b.ai_switch_answered(to, &asked, cx);
-                    }
-                    ended
-                });
-                if ended.unwrap_or(true) {
-                    break;
-                }
-            }
-        })
-        .detach();
-        cx.notify();
+        self.station_start(Job::Mcp { target, request }, cx);
+        if !self.station.running {
+            self.ai_switch_answered(cx);
+        }
     }
 
-    /// Act on the end of the station's job. What counts is the state the station has reported since,
-    /// not that some job ended well: another page may have put its own job in place of this one.
-    fn ai_switch_answered(&mut self, to: AiWay, asked: &AdminRequest, cx: &mut Context<Self>) {
+    /// Consume our own answer before a later job can replace the station outcome.
+    pub(super) fn ai_switch_answered(&mut self, cx: &mut Context<Self>) {
+        let Some((to, asked)) = self.ai.switch.pending.take() else {
+            return;
+        };
         let held = self.ai.switch.held.take();
         let problem = match (&self.station.outcome, &self.station.mcp) {
-            (Some(Ok(_)), Some(station)) => match next(to, asked, station) {
+            (Some(Ok(_)), Some(station)) => match next(to, &asked, station) {
                 Step::Ask(request) => return self.ai_switch_ask(to, request, cx),
                 Step::GiveUp => Some(failed("")),
                 Step::Finish => self
@@ -209,9 +189,9 @@ impl Backend {
         let lost = matches!(self.station.outcome, Some(Err(_)));
         self.ai_switch_end(problem, cx);
         // The station may have made the change before its answer was lost: show what it holds now.
-        if let Some(target) = target.filter(|_| lost && *asked != AdminRequest::Status) {
+        if let Some(target) = target.filter(|_| lost && asked != AdminRequest::Status) {
             let request = AdminRequest::Status;
-            self.station_start(Job::Mcp { target, request }, false, cx);
+            self.station_start(Job::Mcp { target, request }, cx);
         }
     }
 

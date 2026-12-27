@@ -326,7 +326,7 @@ impl SettingsView {
             ed.access_base = None;
             ed.sending = None;
             ed.chats.close();
-        } else if !station.applying_access() {
+        } else if !station.applying {
             let accepted = ed
                 .sending
                 .take()
@@ -468,18 +468,7 @@ impl SettingsView {
     pub(super) fn server_bot_run(&mut self, job: Result<Job, String>, cx: &mut Context<Self>) {
         match job {
             Ok(job) => {
-                let hand_over = matches!(
-                    job,
-                    Job::Install {
-                        bot: BotPlan::Transfer { .. },
-                        ..
-                    } | Job::Bot {
-                        bot: BotPlan::Transfer { .. },
-                        ..
-                    }
-                );
-                self.backend
-                    .update(cx, |b, bcx| b.station_start(job, hand_over, bcx));
+                self.backend.update(cx, |b, bcx| b.station_start(job, bcx));
             }
             Err(reason) => {
                 self.backend.update(cx, |b, bcx| {
@@ -853,7 +842,7 @@ impl SettingsView {
             return false;
         };
         let station = &self.backend.read(cx).station;
-        if station.busy() || station.applying_access() {
+        if station.busy() {
             return false;
         }
         let ed = &mut self.telegram.server;
@@ -862,8 +851,6 @@ impl SettingsView {
         };
         let access = draft_access(draft, &base);
         ed.sending = Some(access.clone());
-        // A job refused before it starts must not leave an older answer to be read as this one's.
-        self.backend.update(cx, |b, _| b.station.applied = None);
         self.server_bot_run(
             Ok(Job::Access {
                 target,
@@ -873,7 +860,12 @@ impl SettingsView {
             }),
             cx,
         );
-        true
+        // A background read may still be finishing. The accepted write owns the next answer.
+        self.backend.update(cx, |b, _| {
+            b.station.applied = None;
+            b.station.applying = b.station.running;
+            b.station.applying
+        })
     }
 
     /// Drop the station draft's edits: chats, roles, cores and menu return to the server's as

@@ -208,14 +208,14 @@ pub(crate) struct StationJobs {
     /// The running job hands the terminal's bot over.
     handing_over: bool,
     /// A user's job pressed while a quiet read or a zone push ran: it starts right after.
-    waiting: Option<(job::Job, bool)>,
+    waiting: Option<job::Job>,
     /// Moved cores whose new address waits for the station, sent one at a time when it is free.
     core_moves: Vec<u64>,
     /// The moved core whose address the running job sends.
     core_move_running: Option<u64>,
     /// The last user job said nothing about the bot: its state is read again after it.
     pending_refresh: bool,
-    /// The running job is an "Apply on the server" of the chats and the bot's menu.
+    /// A queued or running "Apply on the server" of the chats and the bot's menu.
     pub(crate) applying: bool,
     /// How the last "Apply on the server" ended, shown beside its buttons; cleared by a revert.
     pub(crate) applied: Option<Result<String, String>>,
@@ -470,7 +470,19 @@ impl StationJobs {
     /// A job the user sees as work in progress: buttons wait for it. A quiet read or a zone push
     /// does not count.
     pub(crate) fn busy(&self) -> bool {
-        self.running && !self.kind.is_background()
+        self.waiting.is_some() || self.running && !self.kind.is_background()
+    }
+
+    /// One user action can wait for background work. Further clicks leave it intact.
+    fn queue_user(&mut self, job: job::Job) -> bool {
+        if self.busy() {
+            return false;
+        }
+        let has_token = self.bot.as_ref().is_some_and(|bot| bot.has_token);
+        self.running_label = Some(job::JobButton::of(&job, has_token));
+        self.waiting = Some(job);
+        self.revision = self.revision.wrapping_add(1);
+        true
     }
 
     /// Load station presence and durable ownership before saved Telegram can start transport.
@@ -798,7 +810,6 @@ impl Backend {
                     catchup: None,
                     keep: None,
                 },
-                false,
                 Kind::Window,
                 cx,
             );
@@ -808,7 +819,7 @@ impl Backend {
     /// Retry an unreconciled station at its bounded reconnect deadline on the coordination tick.
     pub(crate) fn station_reconnect_tick(&mut self, now_ms: i64, cx: &mut Context<Self>) {
         if let Some((job, kind)) = self.station.reconnect_read(now_ms) {
-            self.station_begin(job, false, kind, cx);
+            self.station_begin(job, kind, cx);
         }
     }
 
@@ -845,7 +856,7 @@ impl Backend {
             self.station_tape.update(cx, |_, cx| cx.notify());
         }
         if let Some((job, kind)) = self.station.unfinished_read(now_ms) {
-            self.station_begin(job, false, kind, cx);
+            self.station_begin(job, kind, cx);
             return;
         }
         if !known_cached()
@@ -861,7 +872,7 @@ impl Backend {
         }
         self.station.tape_status_asked_ms = Some(now_ms);
         if let Some((job, kind)) = self.station.bot_read() {
-            self.station_begin(job, false, kind, cx);
+            self.station_begin(job, kind, cx);
         }
     }
 
@@ -884,7 +895,7 @@ impl Backend {
         ) else {
             return;
         };
-        self.station_begin(job, false, Kind::Groups, cx);
+        self.station_begin(job, Kind::Groups, cx);
     }
 
     /// Retain the newest tuner setting across running jobs, then use the station tape path.
@@ -899,20 +910,16 @@ impl Backend {
             return;
         };
         self.station.min_tail_pushed = self.station.min_tail_pending;
-        self.station_begin(job, false, Kind::Tail, cx);
+        self.station_begin(job, Kind::Tail, cx);
     }
 
-    /// Start the user's `job`; `hand_over` journals ownership and suspends the terminal's bot. During a
-    /// quiet read or a zone push it waits for that; during another job it is not started (the
-    /// buttons wait).
-    pub(crate) fn station_start(&mut self, job: job::Job, hand_over: bool, cx: &mut Context<Self>) {
-        if self.station.running {
-            if self.station.kind.is_background() {
-                self.station.waiting = Some((job, hand_over));
-            }
-            return;
+    /// A background job yields to the first user request at its next completion.
+    pub(crate) fn station_start(&mut self, job: job::Job, cx: &mut Context<Self>) {
+        if !self.station.running {
+            self.station_begin(job, Kind::User, cx);
+        } else if self.station.queue_user(job) {
+            cx.notify();
         }
-        self.station_begin(job, hand_over, Kind::User, cx);
     }
 
     /// Read the station's bot quietly, or reconcile an outstanding hand-over at its original
@@ -925,7 +932,7 @@ impl Backend {
             cx.notify();
         }
         if let Some((job, kind)) = self.station.bot_read() {
-            self.station_begin(job, false, kind, cx);
+            self.station_begin(job, kind, cx);
         }
     }
 
@@ -934,7 +941,7 @@ impl Backend {
     /// and tape window at once. Nothing without a configured station; never repeated.
     pub(crate) fn station_prefetch(&mut self, cx: &mut Context<Self>) {
         if let Some((job, kind)) = self.station.prefetch_read() {
-            self.station_begin(job, false, kind, cx);
+            self.station_begin(job, kind, cx);
         }
     }
 
@@ -964,7 +971,6 @@ impl Backend {
                 target,
                 zone: wanted,
             },
-            false,
             Kind::Zone,
             cx,
         );
@@ -1006,13 +1012,7 @@ impl Backend {
     }
 
     /// Rebuild queued tape values and publish hand-over ownership before starting remote work.
-    fn station_begin(
-        &mut self,
-        job: job::Job,
-        hand_over: bool,
-        kind: Kind,
-        cx: &mut Context<Self>,
-    ) {
+    fn station_begin(&mut self, job: job::Job, kind: Kind, cx: &mut Context<Self>) {
         // A capture build's staged station has no server behind it to log in to.
         #[cfg(uidoc)]
         if crate::uidoc::station_staged() {
@@ -1047,14 +1047,12 @@ impl Backend {
             other => other,
         };
         let transfer = job.handover();
-        let hand_over = hand_over || transfer.is_some();
+        let hand_over = transfer.is_some();
         let mut retiring = None;
-        if hand_over {
-            let changed = transfer.is_some_and(|(_, token, pairing)| {
-                let saved = &self.config.telegram;
-                token.expose() != saved.token.expose()
-                    || !pairing.base_holds(&moon_core::station_api::Access::of(saved))
-            });
+        if let Some((target, token, pairing)) = transfer {
+            let saved = &self.config.telegram;
+            let changed = token.expose() != saved.token.expose()
+                || !pairing.base_holds(&moon_core::station_api::Access::of(saved));
             if changed || self.telegram.charts_pending() {
                 let reason = if changed {
                     "telegram.server.cores_changed"
@@ -1066,38 +1064,31 @@ impl Backend {
                 cx.notify();
                 return;
             }
-            let pending = transfer.map(|(target, ..)| recovery::Pending::new(target));
-            let saved = if self.station.holds_bot() || pending.is_none() {
-                Err(anyhow::anyhow!("unresolved station hand-over"))
-            } else {
-                recovery::save(
+            let pending = recovery::Pending::new(target);
+            if self.station.holds_bot()
+                || recovery::save(
                     &moon_core::config::paths::station_handover_path(),
-                    pending.as_ref(),
+                    Some(&pending),
                 )
-            };
-            if saved.is_err() {
+                .is_err()
+            {
                 self.station.outcome =
                     Some(Err(t!("telegram.server.handover_save_failed").to_string()));
                 self.station.revision = self.station.revision.wrapping_add(1);
                 cx.notify();
                 return;
             }
-            self.station.pending = pending;
+            self.station.pending = Some(pending);
             retiring = self.telegram.suspend_for_handover();
         }
-        let applying = matches!(job, job::Job::Access { edits: true, .. });
         let has_token = self.station.bot.as_ref().is_some_and(|bot| bot.has_token);
         let running_label = job::JobButton::of(&job, has_token);
         let st = &mut self.station;
         st.begin_job(kind, &job);
         st.running_label = Some(running_label);
-        st.applying = applying;
         st.cores_job = matches!(job, job::Job::Cores { .. } | job::Job::CoresRemove { .. });
         if st.cores_job {
             st.cores_result = None;
-        }
-        if applying {
-            st.applied = None;
         }
         st.handing_over = hand_over;
         match kind {
@@ -1188,7 +1179,7 @@ impl Backend {
             return;
         }
         self.station.core_move_running = Some(uid);
-        self.station_begin(job::Job::CoreKey { target, uid }, false, Kind::CoreMove, cx);
+        self.station_begin(job::Job::CoreKey { target, uid }, Kind::CoreMove, cx);
     }
 
     /// After a job, drain user work and refreshes before reconciling the observed shared window.
@@ -1202,8 +1193,11 @@ impl Backend {
         // Adopt the first report before rebuilding queued tape work; user work and refreshes
         // still take priority over automatic pushes.
         self.station_window_adopt(cx);
-        if let Some((job, hand_over)) = self.station.waiting.take() {
-            self.station_begin(job, hand_over, Kind::User, cx);
+        if let Some(job) = self.station.waiting.take() {
+            self.station_begin(job, Kind::User, cx);
+        }
+        if !self.station.running {
+            self.ai_switch_answered(cx);
         }
         if !self.station.running && !self.station.core_moves.is_empty() {
             let uid = self.station.core_moves.remove(0);
@@ -1266,7 +1260,6 @@ impl Backend {
                 version: own,
                 request_update,
             },
-            false,
             Kind::TerminalVersion,
             cx,
         );

@@ -693,7 +693,7 @@ impl SettingsView {
     pub(super) fn mcp_admin(&mut self, request: AdminRequest, cx: &mut Context<Self>) {
         if let Some(target) = usable_target() {
             self.backend.update(cx, |backend, cx| {
-                backend.station_start(Job::Mcp { target, request }, false, cx)
+                backend.station_start(Job::Mcp { target, request }, cx)
             });
         } else if self.station_known() {
             self.backend
@@ -750,7 +750,7 @@ impl SettingsView {
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(target) = usable_target() {
                                 this.backend.update(cx, |backend, cx| {
-                                    backend.station_start(Job::McpTunnelOff { target }, false, cx)
+                                    backend.station_start(Job::McpTunnelOff { target }, cx)
                                 });
                             }
                         })),
@@ -802,7 +802,6 @@ impl SettingsView {
                                     tunnel_id,
                                     key,
                                 },
-                                false,
                                 cx,
                             )
                         });
@@ -899,7 +898,7 @@ impl SettingsView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(target) = usable_target() {
                             this.backend.update(cx, |backend, cx| {
-                                backend.station_start(Job::McpSetup { target }, false, cx)
+                                backend.station_start(Job::McpSetup { target }, cx)
                             });
                         }
                     })),

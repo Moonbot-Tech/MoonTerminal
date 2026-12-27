@@ -20,6 +20,36 @@ fn window_target() -> Target {
     }
 }
 
+#[test]
+fn a_quiet_read_reserves_the_first_button_until_it_starts() {
+    use super::Kind;
+
+    let mut station = StationJobs::default();
+    let target = window_target();
+    station.begin_job(
+        Kind::Quiet,
+        &job::Job::Status {
+            target: target.clone(),
+        },
+    );
+    assert!(!station.busy());
+    assert!(station.queue_user(job::Job::Update {
+        target: target.clone()
+    }));
+    assert!(station.busy());
+    assert!(!station.queue_user(job::Job::Logs { target }));
+    assert_eq!(
+        station.running_label,
+        Some(job::JobButton::Key("telegram.server.update"))
+    );
+    station.finish_job();
+    assert!(matches!(
+        station.waiting.take(),
+        Some(job::Job::Update { .. })
+    ));
+    assert!(!station.busy());
+}
+
 /// Build the real tape job used by the production admission helper.
 fn window_job(tape: TapeWindow) -> job::Job {
     job::Job::Tape {
@@ -370,19 +400,16 @@ fn queued_tape_rebuild_uses_current_shared_window_without_losing_policy() {
     };
     let mut jobs = StationJobs::default();
     jobs.begin_job(Kind::Window, &window_job(initial));
-    jobs.waiting = Some((
-        job::Job::Tape {
-            target: window_target(),
-            tape: initial,
-            catchup: Some(catchup),
-            keep: Some(keep),
-        },
-        false,
-    ));
+    jobs.waiting = Some(job::Job::Tape {
+        target: window_target(),
+        tape: initial,
+        catchup: Some(catchup),
+        keep: Some(keep),
+    });
     trade_replay::set_margin_s(current.margin_s);
     trade_replay::set_long_position_min(current.long_position_min);
     jobs.apply_window(window_failed());
-    let (queued, _) = jobs.waiting.take().unwrap();
+    let queued = jobs.waiting.take().unwrap();
     let started = queued.with_current_tape_window();
     jobs.begin_job(Kind::User, &started);
     let job::Job::Tape {
@@ -941,15 +968,12 @@ fn losing_a_known_station_cancels_queued_work_and_fingerprint_consent() {
         cores_job: true,
         pending_refresh: true,
         needs_old_admin: true,
-        waiting: Some((
-            job::Job::Status {
-                target: Target {
-                    host: "old".into(),
-                    port: 22,
-                },
+        waiting: Some(job::Job::Status {
+            target: Target {
+                host: "old".into(),
+                port: 22,
             },
-            false,
-        )),
+        }),
         address_change: Some(AddressChange {
             source: Host {
                 addr: "old:22".into(),
