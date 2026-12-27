@@ -152,37 +152,35 @@ pub(crate) fn cancel_buys(
     if moon_core::feed::station::profile() == Some(moon_core::feed::station::Profile::Reports) {
         return Err(Refusal::LightStation);
     }
-    let buys = pending_buy_markets(host, core);
-    let markets: std::collections::BTreeSet<String> = buys.iter().cloned().collect();
+    let mut count = 0;
+    let mut markets = std::collections::BTreeSet::new();
+    for market in pending_buy_markets(host, core) {
+        count += 1;
+        markets.insert(market);
+    }
     for market in markets {
         host.session()
-            .cancel_market_buys(core, market)
+            .cancel_market_buys(core, market.to_owned())
             .map_err(|_| Refusal::Unavailable)?;
     }
-    Ok(buys.len())
+    Ok(count)
 }
 
 /// How many buys `core` still waits to fill.
 pub(crate) fn pending_buys(host: &dyn TgHost, core: CoreId) -> usize {
-    pending_buy_markets(host, core).len()
+    pending_buy_markets(host, core).count()
 }
 
 /// The market of each buy `core` has not filled yet: not on the exchange (`None`) or a limit buy
 /// waiting (`BuySet`) — the orders the feed's Cancel Buy takes.
-fn pending_buy_markets(host: &dyn TgHost, core: CoreId) -> Vec<String> {
+fn pending_buy_markets(host: &dyn TgHost, core: CoreId) -> impl Iterator<Item = &str> {
     host.session()
         .store()
         .core(core)
-        .map(|data| {
-            data.orders
-                .iter()
-                .filter(|order| {
-                    !order.job_is_done && matches!(order.status.as_str(), "None" | "BuySet")
-                })
-                .map(|order| order.market.clone())
-                .collect()
-        })
-        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|data| data.orders.iter())
+        .filter(|order| !order.job_is_done && matches!(order.status.as_str(), "None" | "BuySet"))
+        .map(|order| order.market.as_str())
 }
 
 /// The leg of open order `uid` a page showed in `phase`, to be cancelled or moved.
