@@ -241,7 +241,7 @@ A newly paired chat starts with closed-trade cards on for all permitted cores, p
 thresholds of at least 100 USD each, and no volume floor. Core down/back notices start on after
 five minutes. Dollar follow-ups, automatic reports, core events and deal charts stay off.
 Existing stored chats keep their choices, including off switches omitted from old documents.
-The first settings draft for a chat with no stored entry uses the same initial rules.
+A chat with no stored entry shows the suggested thresholds with notifications switched off.
 Each chat has its own settings. A viewer is limited
 to the cores that chat can see. The owner can hear about every core the host keeps.
 

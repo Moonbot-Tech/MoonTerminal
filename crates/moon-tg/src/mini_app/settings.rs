@@ -31,10 +31,16 @@ pub(super) fn settings_row(file: &NotifyFile, chat: i64) -> moon_core::station_a
             settings: row.settings.clone(),
             revision: row.revision,
         },
-        None => moon_core::station_api::ChatNotifyRow {
-            settings: NotifySettings::new_chat(),
-            revision: 0,
-        },
+        None => {
+            // Keep the suggested thresholds. Only an actual pairing or save enables delivery.
+            let mut settings = NotifySettings::new_chat();
+            settings.trades.on = false;
+            settings.down.on = false;
+            moon_core::station_api::ChatNotifyRow {
+                settings,
+                revision: 0,
+            }
+        }
     }
 }
 

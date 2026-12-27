@@ -2503,7 +2503,7 @@ fn create_chat_settings_preserves_old_rows_and_enable_time() {
     );
 }
 
-/// First settings drafts share pairing defaults, but viewing a sparse stored row must not opt in.
+/// First settings drafts suggest pairing thresholds without opting in.
 #[test]
 fn initial_settings_draft_saves_without_changing_sparse_chats() {
     let root = NotifyTemp::new("initial-draft");
@@ -2514,9 +2514,9 @@ fn initial_settings_draft_saves_without_changing_sparse_chats() {
     let old = super::settings::settings_row(&store.file, 7);
     assert_eq!(old.settings, NotifySettings::default());
     assert_eq!(old.revision, 3);
-    let draft = super::settings::settings_row(&store.file, 8);
-    assert!(draft.settings.trades.on);
-    assert!(draft.settings.down.on);
+    let mut draft = super::settings::settings_row(&store.file, 8);
+    assert!(!draft.settings.trades.on);
+    assert!(!draft.settings.down.on);
     assert_eq!(draft.settings.trades.profit_at_least_usd, Some(100.0));
     assert_eq!(draft.settings.trades.loss_at_least_usd, Some(100.0));
     assert_eq!(draft.revision, 0);
@@ -2524,6 +2524,7 @@ fn initial_settings_draft_saves_without_changing_sparse_chats() {
         !store.path.exists(),
         "opening a draft must not create settings"
     );
+    draft.settings.trades.on = true;
     assert_eq!(
         store_settings(
             &mut store,
