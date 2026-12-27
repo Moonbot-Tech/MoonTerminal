@@ -243,6 +243,35 @@ fn empty_folder_delete() {
     ));
 }
 
+/// A simultaneous update to a previously held row must not inherit a paste's origin.
+#[test]
+fn marks_only_the_newly_queued_ids_as_local() {
+    use moon_strategy_ops::recording::{WireCall, golden::spec};
+    for accepted in [true, false] {
+        let wire = core(vec![row(10, "alpha", "")]);
+        let wire = if accepted {
+            wire
+        } else {
+            wire.rejecting_sync()
+        };
+        let mut local = LocalStratEdits::new();
+        handle_create(
+            &wire,
+            CORE,
+            &mut PlacementGuard::new(),
+            NOW,
+            &[spec("beta", None)],
+            &mut local,
+        );
+        assert!(!local.is_local(10));
+        let calls = wire.into_calls();
+        let [WireCall::Sync { rows }] = calls.as_slice() else {
+            panic!("one batch")
+        };
+        assert_eq!(local.is_local(rows[1].strategy_id), accepted);
+    }
+}
+
 /// Only rows with applied fields claim local origin, and only after a successful submission.
 #[test]
 fn marks_only_queued_edits_as_local() {

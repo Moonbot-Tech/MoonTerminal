@@ -507,10 +507,13 @@ fn handle_create(
     strategy_placements: &mut PlacementGuard,
     now: u64,
     specs: &[NewStrategySpec],
+    local: &mut LocalStratEdits,
 ) {
     let outcome = ops::create::create_batch(wire, server_id, strategy_placements, now, specs);
     for (spec, item) in specs.iter().zip(&outcome.items) {
-        if *item == ops::create::CreateItem::FolderPathTooLong {
+        if let ops::create::CreateItem::Queued(id) = item {
+            local.mark(*id);
+        } else if *item == ops::create::CreateItem::FolderPathTooLong {
             let label = crate::feed::core_label(server_id);
             log::warn!(
                 "core {label} create strategy: not sent, folder path is {} bytes (maximum 255)",
@@ -787,14 +790,13 @@ pub(super) fn drain_commands(
             Ok(CoreCmd::CreateStrategies { specs }) => {
                 strategy_placements
                     .reserve_strategy_ids(crate::strat_db::known_strategy_ids(server.uid));
-                // The new IDs are assigned by the batch, so mark an edit to any ID.
-                local_strat_edits.mark_all();
                 handle_create(
                     client,
                     server.id,
                     strategy_placements,
                     now_ms() as u64,
                     &specs,
+                    local_strat_edits,
                 );
             }
             Ok(CoreCmd::RestoreStrategy {
