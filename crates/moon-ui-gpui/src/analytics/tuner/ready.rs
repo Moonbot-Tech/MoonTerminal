@@ -79,7 +79,7 @@ impl ReadyClass {
     ///     `Can` exactly when the card would not refuse ([`readiness_refusal`]); otherwise
     ///     `NoTape` when no row is covered, else `Few`.
     pub(in crate::analytics) fn of(ready: &Readiness) -> Self {
-        if readiness_refusal(ready).is_none() {
+        if ready.too_few().is_none() {
             ReadyClass::Can { fit: ready.fit }
         } else if ready.covered == 0 {
             ReadyClass::NoTape
