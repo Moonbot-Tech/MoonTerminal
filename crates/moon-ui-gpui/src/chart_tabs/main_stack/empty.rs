@@ -524,7 +524,8 @@ impl MainChartStack {
         palette: MoonPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(selects) = &self.empty_places {
+        let open = self.empty_settings_open;
+        if open && let Some(selects) = &self.empty_places {
             let layout = &self.backend.read(cx).layout;
             selects.show(
                 &EmptyScreen::restore(layout),
@@ -534,7 +535,6 @@ impl MainChartStack {
         }
         let view = cx.entity();
         let inset = design::ui_px(cx, GEAR_INSET);
-        let open = self.empty_settings_open;
         // Scoped by group, like every other element identity in this stack: two group windows are
         // two empty screens, and a shared id would give them one hover and one open state.
         let group = self.group.clone();
