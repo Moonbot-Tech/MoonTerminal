@@ -29,7 +29,7 @@ The crate documentation includes a copy between two recording cores.
 | Module | Public items | Purpose |
 |---|---|---|
 | `copy` | `copy_between`, `CopyOutcome`, `CopyRowOutcome`, `CopyResult` | Copy confirmed rows and report each result. |
-| `fields` | `field_text_is_valid`, `fv_from_str`, `KnownStrategyField`, `known_fields`, `fields_from_text`, `FieldOmission`, `OmittedField`, `storable_edits`, `zero_for_type`, `strat_display_name`, `strat_id_name`, `strategy_kind_is_hidden`, `hidden_kind_name`, `strat_kind_name`, `signaltype_to_kind_ordinal` | Convert and validate fields and strategy kinds. |
+| `fields` | `field_text_is_valid`, `fv_from_str`, `KnownStrategyField`, `known_fields`, `fields_from_text`, `FieldOmission`, `OmittedField`, `storable_edits`, `zero_for_type`, `strat_display_name`, `strat_id_name`, `strategy_kind_is_hidden`, `hidden_kind_name`, `strat_kind_name`, `UNNAMED_KIND`, `signaltype_to_kind_ordinal` | Convert and validate fields and strategy kinds. |
 | `folders` | `without`, `sendable`, `with_added`, `rebase` | Plan and validate confirmed folder-tree changes. |
 | `names` | `STRATEGY_NAME_FIELD`, `set_field`, `unique_name` | Build and deduplicate strategy names. |
 | `ops` | `rebuild_sync`, `SyncOutcome` | Overlay pending state and submit a full list. |
