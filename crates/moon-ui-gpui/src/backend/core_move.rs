@@ -74,6 +74,14 @@ const POLL: Duration = Duration::from_millis(250);
 /// Progress lines a move keeps; the oldest go first.
 const MAX_LINES: usize = 300;
 
+/// Actions that can advance a paused move. Cancellation is always available.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Review {
+    Retry,
+    Confirm,
+    Either,
+}
+
 /// Where a move stands, as the wizard shows it.
 #[derive(Clone, Debug)]
 pub(crate) enum MovePhase {
@@ -84,7 +92,7 @@ pub(crate) enum MovePhase {
     /// The move runs.
     Running,
     /// A failed or inconclusive step. Continue only on the owner's answer.
-    Check { reason: String, confirm: bool },
+    Check { reason: String, review: Review },
     /// The old core refuses to stop; its open deals ride the stop step's note.
     Refused,
     /// Waiting until the old core's user stops it, then the move goes on by itself.
@@ -187,7 +195,7 @@ pub(super) enum Event {
     },
     Check {
         reason: String,
-        confirm: bool,
+        review: Review,
     },
     /// The old core refuses to stop.
     Refused {
@@ -309,30 +317,21 @@ impl Backend {
     /// Pass the user's answer to a move that waits on its old core.
     ///
     /// The phase stays the thread's to move; until the thread reports, the job is `answering`
-    /// and the wizard offers no answer, so a second click cannot queue one to a question not
-    /// asked yet.
+    /// and the wizard offers only cancellation. A second click cannot answer a later question.
     pub(crate) fn core_move_command(&mut self, uid: u64, command: Command, cx: &mut Context<Self>) {
         let Some(job) = self.core_moves.jobs.get_mut(&uid) else {
             return;
         };
-        let answerable = match command {
-            Command::Confirm => matches!(job.phase, MovePhase::Check { confirm: true, .. }),
-            Command::Cancel => matches!(
-                job.phase,
-                MovePhase::Running
-                    | MovePhase::Refused
-                    | MovePhase::Waiting
-                    | MovePhase::Check { .. }
-            ),
-            Command::Retry => {
-                matches!(
-                    job.phase,
-                    MovePhase::Refused | MovePhase::Waiting | MovePhase::Check { .. }
-                )
-            }
-            Command::WaitForStop => matches!(job.phase, MovePhase::Refused),
+        let allowed = match (&job.phase, command) {
+            (_, Command::Cancel) => true,
+            _ if job.answering => false,
+            (MovePhase::Check { review, .. }, Command::Confirm) => *review != Review::Retry,
+            (MovePhase::Check { review, .. }, Command::Retry) => *review != Review::Confirm,
+            (MovePhase::Waiting | MovePhase::Refused, Command::Retry) => true,
+            (MovePhase::Refused, Command::WaitForStop) => true,
+            _ => false,
         };
-        if (job.answering && command != Command::Cancel) || !answerable {
+        if !allowed {
             return;
         }
         if let Some(commands) = job.commands.as_ref() {
@@ -526,7 +525,7 @@ impl Backend {
                 job.auto_start = Some(line.clone());
                 push_line(&mut job.lines, line);
             }
-            Event::Check { reason, confirm } => job.phase = MovePhase::Check { reason, confirm },
+            Event::Check { reason, review } => job.phase = MovePhase::Check { reason, review },
             Event::Step(step, at) => job.steps.apply(step, at),
             Event::Refused { .. } => job.phase = MovePhase::Refused,
             Event::Waiting => job.phase = MovePhase::Waiting,

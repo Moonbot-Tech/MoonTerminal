@@ -394,11 +394,11 @@ impl Plan {
         Ok(Some(summary))
     }
 
-    /// Write the old core's strategy set to the new core, which must run. Fails only when the
-    /// carry is required. A warning and false leave the snapshot's file to stand in.
+    /// True only when the new core confirmed the carried strategies.
+    /// No source set or an optional write failure requires manual verification.
     pub fn carry_strategies(&self, say: &mut dyn FnMut(MoveStep)) -> anyhow::Result<bool> {
         let Some(set) = &self.strategies else {
-            return Ok(true);
+            return Ok(false);
         };
         let host = self
             .packet

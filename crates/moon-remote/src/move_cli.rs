@@ -308,13 +308,24 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
         plan.source_still_stopped()?;
     }
     start(&conn, &privilege, dir, say)?;
-    plan.carry_strategies(say).with_context(|| {
+    let strategies = plan.carry_strategies(say).with_context(|| {
         format!("the new core started at {dir}. Keep both copies. Check the strategies before switching terminals")
     })?;
     core_move::finish(&conn, &privilege, dir, say)
         .context("the new core started. Check final cleanup separately")?;
     if key_out.is_none() {
         println!("connection packet:\n{}", plan.packet_text);
+    }
+    if !strategies {
+        let reason = if request.strategy_sync {
+            "The strategy set was not confirmed."
+        } else {
+            "Strategy transfer was disabled by --no-strategy-sync."
+        };
+        println!(
+            "The new core started. {reason} Verify its strategies and the old service's auto-start before switching terminals. Keep both copies."
+        );
+        return Ok(());
     }
     println!(
         "Done. Switch the terminals to the new packet. Keep both copies and check the old service's auto-start."

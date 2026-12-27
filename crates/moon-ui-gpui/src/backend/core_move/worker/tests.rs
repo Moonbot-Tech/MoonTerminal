@@ -78,9 +78,13 @@ fn waiting_repeats_shutdown_until_a_click_or_cancellation() {
 fn cancellation_beats_an_earlier_click_and_survives_a_lost_owner() {
     let (send, answers) = std::sync::mpsc::channel();
     assert!(!super::cancellation_requested(&answers));
-    send.send(super::Command::Retry).unwrap();
+    send.send(super::Command::Confirm).unwrap();
     drop(send);
-    assert!(super::cancellation_requested(&answers));
+    let (events, _rx) = std::sync::mpsc::channel();
+    assert_eq!(
+        super::review_step(&events, &answers, String::new(), super::Review::Confirm),
+        super::Command::Cancel
+    );
     // A second check cannot consume or reverse the cancellation.
     assert!(super::cancellation_requested(&answers));
 }

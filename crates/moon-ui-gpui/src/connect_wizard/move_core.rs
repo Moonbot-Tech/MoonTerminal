@@ -14,7 +14,7 @@ use rust_i18n::t;
 use super::ConnectWizardView;
 use super::render::{Screen, note};
 use crate::backend::core_move::{
-    Command, FailOutcome, MoveForm, MovePhase, StaleStream, StepId, StepState,
+    Command, FailOutcome, MoveForm, MovePhase, Review, StaleStream, StepId, StepState,
 };
 use crate::design;
 
@@ -364,18 +364,17 @@ impl ConnectWizardView {
                 .child(steps::checklist(rows, cx))
                 .left(self.answer_button(uid, Answer::Cancel, cx))
                 .with_log(),
-            MovePhase::Check { reason, confirm } => {
+            MovePhase::Check { reason, review } => {
                 let mut screen = Screen::new(t!("connect_wizard.move.running_title"))
                     .child(MoonAlert::warning("cw-move-check", reason))
                     .child(steps::checklist(rows, cx))
+                    .left(self.answer_button(uid, Answer::Cancel, cx))
                     .with_log();
-                if !answering {
-                    screen = screen
-                        .left(self.answer_button(uid, Answer::Cancel, cx))
-                        .right(self.answer_button(uid, Answer::CheckNow, cx));
-                    if confirm {
-                        screen = screen.right(self.answer_button(uid, Answer::Confirm, cx));
-                    }
+                if !answering && review != Review::Confirm {
+                    screen = screen.right(self.answer_button(uid, Answer::CheckNow, cx));
+                }
+                if !answering && review != Review::Retry {
+                    screen = screen.right(self.answer_button(uid, Answer::Confirm, cx));
                 }
                 screen
             }

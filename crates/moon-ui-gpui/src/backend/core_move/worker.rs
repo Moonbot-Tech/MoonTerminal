@@ -17,7 +17,7 @@ use moon_remote::ssh::{Conn, Target};
 use rust_i18n::t;
 
 use super::steps::{StepEvent, StepId, StepNote, StepState};
-use super::{Event, FailOutcome, text};
+use super::{Event, FailOutcome, Review, text};
 use crate::backend::core_new::{
     close_password, keep_ip_line, login_failure_text, state_text, swap_line,
 };
@@ -389,11 +389,14 @@ fn run_move(
             Ok(StopAnswer::Stopped) => break,
             Ok(StopAnswer::Refused { open_deals }) => open_deals,
             answer => {
-                let reason = match &answer {
-                    Ok(_) => t!("core_move.stop_unknown", old = &from, dir = &dir).to_string(),
-                    Err(error) => format!("{error:#}"),
+                let (reason, review) = match answer {
+                    Ok(_) => (
+                        t!("core_move.stop_unknown", old = &from, dir = &dir).to_string(),
+                        Review::Either,
+                    ),
+                    Err(error) => (format!("{error:#}"), Review::Retry),
                 };
-                match review_step(tx, answers, reason, answer.is_ok()) {
+                match review_step(tx, answers, reason, review) {
                     Command::Retry => continue,
                     Command::Confirm if plan.old_is_silent()? => break,
                     Command::Confirm => continue,
@@ -435,7 +438,7 @@ fn run_move(
     )
     .to_string();
     let check =
-        |reason: &str, confirm| review_step(tx, answers, format!("{locations}\n{reason}"), confirm);
+        |reason: &str, review| review_step(tx, answers, format!("{locations}\n{reason}"), review);
     let mut retry = false;
     let mut local_retired = false;
     loop {
@@ -459,19 +462,25 @@ fn run_move(
                 say(MoveStep::AutoStartOff);
                 anyhow::ensure!(!cancelled(), "move cancelled");
             }
-            // A start may have succeeded before the reply was lost. The owner
-            // may have edited the destination while checking the two services.
-            if matches!(*stage, Stage::Running | Stage::Starting) && plan.strategies.is_some() {
-                match check(&t!("core_move.replace_strategies"), true) {
-                    Command::Confirm => {}
-                    action => return Ok(Some(action)),
-                }
-            }
-            anyhow::ensure!(!cancelled(), "move cancelled");
             let (conn, privilege) = setup::provider_login(&form.target, &form.first, &form.pin)?;
             let dest = core_move::destination(&conn, &privilege, &dir, Some(form.proto_port))?;
             let next = next_action(*stage, dest)?;
-            if next == Next::Copy {
+            // A retry can restart a stopped core or replace strategies on a
+            // running one. Ask before either action, then recheck the source.
+            if next != Next::Copy {
+                let mut actions = Vec::new();
+                if next == Next::Start {
+                    actions.push(t!("core_move.restart_destination"));
+                }
+                if plan.strategies.is_some() {
+                    actions.push(t!("core_move.replace_strategies"));
+                }
+                if !actions.is_empty()
+                    && check(&actions.join("\n"), Review::Confirm) != Command::Confirm
+                {
+                    return Ok(Some(Command::Cancel));
+                }
+            } else {
                 if let Some(sink) = &reports {
                     anyhow::ensure!(
                         sink.flush(Duration::from_secs(30)),
@@ -497,7 +506,7 @@ fn run_move(
                         db.open_rows == 0 && db.epoch.is_some() && !plan.report_conflicts(db)
                     });
                 if !current {
-                    match check(&t!("core_move.report_unsure"), true) {
+                    match check(&t!("core_move.report_unsure"), Review::Either) {
                         Command::Confirm => retry = true,
                         action => return Ok(Some(action)),
                     }
@@ -513,7 +522,7 @@ fn run_move(
                     t!("core_move.recheck_source")
                 );
             } else if !plan.source_still_stopped()? && retry {
-                match check(&t!("core_move.recheck_source"), true) {
+                match check(&t!("core_move.recheck_source"), Review::Either) {
                     Command::Confirm => {
                         anyhow::ensure!(plan.old_is_silent()?, "{}", t!("core_move.recheck_source"))
                     }
@@ -531,7 +540,12 @@ fn run_move(
             anyhow::ensure!(!cancelled(), "move cancelled");
             let strategies = plan.carry_strategies(say)?;
             if !strategies {
-                match check(&t!("core_move.check_strategies"), true) {
+                let review = if plan.strategies.is_some() {
+                    Review::Either
+                } else {
+                    Review::Confirm
+                };
+                match check(&t!("core_move.check_strategies"), review) {
                     Command::Confirm => {}
                     action => return Ok(Some(action)),
                 }
@@ -568,7 +582,7 @@ fn run_move(
                     t!("core_move.recheck_source"),
                     login_failure_text(&error, &form.first)
                 ),
-                false,
+                Review::Retry,
             ),
         };
         if decision != Command::Retry {
@@ -628,15 +642,16 @@ fn review_step(
     tx: &mpsc::Sender<Event>,
     answers: &mpsc::Receiver<Command>,
     reason: String,
-    confirm: bool,
+    review: Review,
 ) -> Command {
-    if tx.send(Event::Check { reason, confirm }).is_err() {
+    if tx.send(Event::Check { reason, review }).is_err() {
         return Command::Cancel;
     }
     let answer = answers.recv().unwrap_or(Command::Cancel);
-    if answer != Command::Cancel {
-        let _ = tx.send(Event::Resumed);
+    if answer == Command::Cancel || cancellation_requested(answers) {
+        return Command::Cancel;
     }
+    let _ = tx.send(Event::Resumed);
     answer
 }
 
