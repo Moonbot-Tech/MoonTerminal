@@ -9,11 +9,7 @@ use super::{CoinTokenPiece, split_coin_token, split_strategy_coin_token, window_
 #[test]
 fn a_strategy_strip_splits_on_every_list_separator() {
     let text = "ANC GALA;btc";
-    let marked = split_strategy_coin_token(text, "gala");
-    let tokens: Vec<(&str, bool)> = marked
-        .iter()
-        .map(|(range, hit)| (&text[range.clone()], *hit))
-        .collect();
+    let tokens = split_strategy_coin_token(text, "gala");
     assert_eq!(tokens, [("ANC", false), ("GALA", true), ("btc", false)]);
     assert_eq!(split_coin_token(text, "gala").len(), 1);
 }
@@ -23,9 +19,9 @@ fn a_strategy_strip_splits_on_every_list_separator() {
 fn case_spaces_and_a_pair_substring_stay_distinct() {
     let marked = split_coin_token("  xalpha , XALPHAUSDT", "XALPHA");
     assert_eq!(marked.len(), 2);
-    assert_eq!(&"  xalpha , XALPHAUSDT"[marked[0].0.clone()], "xalpha");
+    assert_eq!(marked[0].0, "xalpha");
     assert!(marked[0].1);
-    assert_eq!(&"  xalpha , XALPHAUSDT"[marked[1].0.clone()], "XALPHAUSDT");
+    assert_eq!(marked[1].0, "XALPHAUSDT");
     assert!(!marked[1].1);
 
     let pair = split_coin_token("XALPHAUSDT", "XALPHA");
@@ -54,7 +50,7 @@ fn a_hit_at_the_end_of_a_long_list_keeps_a_leading_ellipsis() {
         full.chars().count() > 12,
         "the fixture has to be longer than the budget or the ellipsis is optional"
     );
-    let pieces = window_coin_tokens(&tokens, Some(12));
+    let pieces: Vec<_> = window_coin_tokens(&tokens, Some(12)).collect();
     assert_eq!(
         pieces,
         vec![
@@ -75,7 +71,7 @@ fn a_hit_at_the_end_of_a_long_list_keeps_a_leading_ellipsis() {
 #[test]
 fn a_short_list_keeps_every_token() {
     let tokens = [("XALPHA", true), ("WBTC", false)];
-    let pieces = window_coin_tokens(&tokens, Some(40));
+    let pieces: Vec<_> = window_coin_tokens(&tokens, Some(40)).collect();
     assert!(
         pieces
             .iter()
