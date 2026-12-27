@@ -24,7 +24,6 @@ use rust_i18n::t;
 
 use super::AssetsView;
 use super::collect::SpotAmount;
-use super::table::market_sell_core_is_authorized;
 use crate::Backend;
 use crate::design::{self, moon};
 
@@ -33,7 +32,7 @@ struct SpotOrderDraft {
     core: CoreId,
     market: String,
     coin: String,
-    incarnation: u64,
+    incarnation: Option<u64>,
     holding: SpotAmount,
     size_input: Entity<MoonInputState>,
     price_input: Entity<MoonInputState>,
@@ -97,16 +96,12 @@ pub(super) fn live_price(backend: &Backend, core: CoreId, market: &str) -> Optio
 }
 
 impl SpotOrderDraft {
-    /// A vanished holding or a replaced core has no available amount for this draft.
-    fn available(&self, backend: &Backend) -> f64 {
-        backend
-            .session
-            .store()
-            .core(self.core)
-            .filter(|data| data.operation_incarnation() == self.incarnation)
-            .map_or(0.0, |data| {
-                self.holding.available(data, &self.market, &self.coin)
-            })
+    /// A vanished holding has no balance. A change of account invalidates the draft.
+    fn available(&self, view: &AssetsView, backend: &Backend) -> anyhow::Result<f64> {
+        let data = view
+            .sale_core(backend, self.core, self.incarnation)
+            .ok_or_else(|| anyhow::anyhow!(t!("assets.market_sell_scope_changed").to_string()))?;
+        Ok(self.holding.available(data, &self.market, &self.coin))
     }
 }
 
@@ -191,7 +186,7 @@ pub(super) fn open_spot_order(
         .session
         .store()
         .core(core)
-        .map_or(0, |data| data.operation_incarnation());
+        .map(|data| data.operation_incarnation());
     let size_input =
         app.new(|cx| MoonInputState::new(window, cx).default_value(size_seed(holding.qty())));
     let price_input = input(window, app, price_seed.unwrap_or(0.0));
@@ -231,7 +226,6 @@ pub(super) fn open_spot_order(
             })
             .footer(
                 h_flex()
-                    .debug_selector(|| "assets-sale-actions".into())
                     .w_full()
                     .justify_end()
                     .gap_2()
@@ -304,10 +298,15 @@ fn dialog_body(
         .ghost()
         .label(t!("assets.order_dialog.max").to_string())
         .on_click(move |_, window, cx| {
-            let holding = size_seed(max_draft.available(max_view.read(cx).backend.read(cx)));
-            max_draft
-                .size_input
-                .update(cx, |s, c| s.set_value(holding, window, c));
+            let view = max_view.read(cx);
+            match max_draft.available(view, view.backend.read(cx)) {
+                Ok(free) => max_draft.size_input.update(cx, |s, c| {
+                    s.set_value(size_seed(free), window, c);
+                }),
+                Err(error) => {
+                    window.push_notification(MoonNotification::warning(error.to_string()), cx);
+                }
+            }
         })
         .render()
         .into_any_element();
@@ -375,23 +374,10 @@ fn submit(
         .ok_or_else(|| anyhow::anyhow!(t!("assets.order_dialog.bad_price").to_string()))?;
     view.update(cx, |this, cx| {
         let b = this.backend.read(cx);
-        let effective_scope = this.effective_scope(b);
-        if b.session
-            .store()
-            .core(draft.core)
-            .is_none_or(|data| data.operation_incarnation() != draft.incarnation)
-            || !market_sell_core_is_authorized(
-                &this.scope,
-                effective_scope.as_ref().map(|scope| scope.ids()),
-                draft.core,
-            )
-        {
-            anyhow::bail!(t!("assets.market_sell_scope_changed").to_string());
-        }
+        let free = draft.available(this, b)?;
         if !warned && super::table::needs_start_warning(b.session.core_run_state(draft.core)) {
             anyhow::bail!(t!("assets.start_warning").to_string());
         }
-        let free = draft.available(b);
         if !free.is_finite() || size > free {
             anyhow::bail!(t!("assets.insufficient_free").to_string());
         }

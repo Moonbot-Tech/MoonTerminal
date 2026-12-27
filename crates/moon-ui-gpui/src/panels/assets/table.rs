@@ -1748,10 +1748,7 @@ pub(super) fn needs_start_warning(run: moon_core::session::CoreRunState) -> bool
 
 /// Keep the pause warning in the normal dialog flow so it wraps above the action.
 pub(super) fn start_warning() -> impl IntoElement {
-    div()
-        .w_full()
-        .debug_selector(|| "assets-start-warning".into())
-        .child(t!("assets.start_warning").to_string())
+    div().w_full().child(t!("assets.start_warning").to_string())
 }
 
 #[derive(Clone, Copy)]
@@ -1805,13 +1802,34 @@ impl MarketSellRefusal {
 ///
 /// Returns:
 ///     `true` for global Assets or while the captured core remains in the live group scope.
-pub(super) fn market_sell_core_is_authorized(
+fn market_sell_core_is_authorized(
     scope: &AssetsScope,
     effective_core_ids: Option<&[CoreId]>,
     core: CoreId,
 ) -> bool {
     matches!(scope, AssetsScope::All)
         || effective_core_ids.is_some_and(|cores| cores.contains(&core))
+}
+
+impl AssetsView {
+    /// Validate the dialog's account and read the balance from that same process.
+    pub(super) fn sale_core<'a>(
+        &self,
+        b: &'a Backend,
+        core: CoreId,
+        incarnation: Option<u64>,
+    ) -> Option<&'a moon_core::session::store::CoreData> {
+        let scope = self.effective_scope(b);
+        if !market_sell_core_is_authorized(
+            &self.scope,
+            scope.as_ref().map(|scope| scope.ids()),
+            core,
+        ) {
+            return None;
+        }
+        let data = b.session.store().core(core)?;
+        (data.operation_incarnation() == incarnation?).then_some(data)
+    }
 }
 
 /// A position close takes the actual position at execution, including both legs of a hedge.
@@ -1953,7 +1971,6 @@ fn open_market_sell_confirm(
                 })
                 .footer(
                     h_flex()
-                        .debug_selector(|| "assets-sale-actions".into())
                         .w_full()
                         .gap_2()
                         .justify_end()
@@ -1973,16 +1990,10 @@ fn open_market_sell_confirm(
                                 .on_click(move |_, window, cx| {
                                     let refusal = confirm_view.update(cx, |this, cx| {
                                         let b = this.backend.read(cx);
-                                        let effective_scope = this.effective_scope(b);
-                                        if b.session.store().core(core).is_none_or(|data| {
-                                            Some(data.operation_incarnation()) != incarnation
-                                        }) || !market_sell_core_is_authorized(
-                                            &this.scope,
-                                            effective_scope.as_ref().map(|scope| scope.ids()),
-                                            core,
-                                        ) {
+                                        let Some(data) = this.sale_core(b, core, incarnation)
+                                        else {
                                             return Some(MarketSellRefusal::ScopeChanged);
-                                        }
+                                        };
                                         // A pause since the last render needs fresh consent.
                                         if !warned
                                             && needs_start_warning(b.session.core_run_state(core))
@@ -2002,12 +2013,8 @@ fn open_market_sell_confirm(
                                                 // rendered into the row: a wallet-derived row
                                                 // prices in USDT, and a confirmation left open
                                                 // goes stale against the book it must cross.
-                                                let free = b.session.store().core(core).map_or(
-                                                    0.0,
-                                                    |data| {
-                                                        amount.available(data, &market_c, &coin_c)
-                                                    },
-                                                );
+                                                let free =
+                                                    amount.available(data, &market_c, &coin_c);
                                                 if !free.is_finite() || qty > free {
                                                     return Some(
                                                         MarketSellRefusal::InsufficientFree,

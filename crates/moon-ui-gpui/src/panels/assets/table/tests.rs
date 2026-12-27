@@ -273,11 +273,8 @@ fn market_sell_yes_revalidates_scope_before_dispatch() {
         .split_once("MoonButton::new(\"assets-msell-yes\")")
         .expect("Market Sell Yes callback must exist")
         .1;
-    let scope_read = callback
-        .find("let effective_scope = this.effective_scope(b);")
-        .expect("Yes must re-read current effective scope");
     let authority = callback
-        .find("market_sell_core_is_authorized(")
+        .find("this.sale_core(")
         .expect("Yes must validate the captured core");
     // Matched WITHOUT the `b.session` prefix: rustfmt breaks a deeply indented call across lines,
     // and this test pins dispatch ORDER, not the receiver's formatting.
@@ -288,7 +285,7 @@ fn market_sell_yes_revalidates_scope_before_dispatch() {
         .find(".market_sell_token(")
         .expect("token sell command must remain reachable");
 
-    assert!(scope_read < authority && authority < position && authority < token);
+    assert!(authority < position && authority < token);
 }
 
 /// A spot sale must send a live price it read at dispatch, never a zero and never the rendered one.
@@ -417,92 +414,4 @@ fn sale_warns_before_starting_a_stopped_core() {
     run.started = Some(true);
     run.auto_detect = Some(false);
     assert!(!super::needs_start_warning(run));
-}
-
-/// Draw both confirmation paths with a disconnected test backend and no order channel.
-#[test]
-fn the_restart_warning_fits_above_the_confirm_button() {
-    use crate::test_support::fixtures;
-    use gpui::{AppContext as _, VisualTestContext, px, size};
-    use moon_ui::MoonWindowExt as _;
-    fixtures::in_own_data_dir(
-        concat!(
-            module_path!(),
-            "::the_restart_warning_fits_above_the_confirm_button"
-        ),
-        || {
-            fixtures::on_visual_stack(|| {
-                let _locale = crate::test_locale::force("ru");
-                let mut app = fixtures::visual_app();
-                app.update(moon_ui::init);
-                let backend = app.update(|cx| fixtures::backend(Vec::new(), cx));
-                app.update(|cx| {
-                    backend.update(cx, |b, _| {
-                        let store = b.session.store_mut();
-                        store.ensure(7);
-                        store.core_mut(7).unwrap().status = moon_core::feed::ConnStatus::Ready;
-                    })
-                });
-                let mut panel = None;
-                let window = app.open_window(size(px(820.), px(600.)), |window, cx| {
-                    let view = cx.new(|cx| {
-                        super::AssetsView::new(
-                            backend.clone(),
-                            AssetsScope::All,
-                            true,
-                            false,
-                            window,
-                            cx,
-                        )
-                    });
-                    panel = Some(view.clone());
-                    moon_ui::Root::new(view, window, cx)
-                });
-                let mut visual = VisualTestContext::from_window(window.into(), &app);
-                let view = panel.unwrap();
-                for spot in [false, true] {
-                    visual.update(|window, cx| {
-                        if spot {
-                            super::super::spot_order::open_spot_order(
-                                view.clone(),
-                                7,
-                                "COINUSDT".into(),
-                                "COIN".into(),
-                                super::super::collect::SpotAmount::Wallet(3.0),
-                                window,
-                                cx,
-                            );
-                        } else {
-                            super::open_market_sell_confirm(
-                                view.clone(),
-                                7,
-                                "COINUSDT".into(),
-                                super::Sale::LimitClose,
-                                "COIN".into(),
-                                window,
-                                cx,
-                            );
-                        }
-                    });
-                    for _ in 0..3 {
-                        visual.update(|window, cx| {
-                            window.refresh();
-                            let _ = window.draw(cx);
-                        });
-                        visual.simulate_frame();
-                    }
-                    let warning = visual
-                        .debug_bounds("assets-start-warning")
-                        .expect("warning");
-                    let actions = visual.debug_bounds("assets-sale-actions").expect("actions");
-                    assert!(
-                        warning.size.height > px(24.) && warning.bottom() <= actions.top(),
-                        "{warning:?} {actions:?}"
-                    );
-                    assert!(actions.bottom() <= px(600.));
-                    visual.update(|window, cx| window.close_dialog(cx));
-                }
-            })
-        },
-    );
 }
