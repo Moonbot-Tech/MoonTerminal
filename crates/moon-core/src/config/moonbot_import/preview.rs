@@ -118,14 +118,12 @@ pub enum ImportReason {
 pub enum ImportWarning {
     /// A valid split count is capped at the supported maximum.
     SplitPartsClamped { parts: u8, max: u8, value: u8 },
-    /// MoonBot did not populate the Hotkeys block.
-    HotkeysUnfilled,
     /// At least one size is nonfinite or nonpositive; the whole set is withheld.
     InvalidOrderSizes { values: [f64; 6] },
-    /// The selected size index is outside 0..=5.
+    /// The selected size index is outside 1..=6.
     OrderSizeSelection { value: i32 },
     /// At least one percentage is nonfinite or negative; the whole set is withheld.
     InvalidFixedSellPrices { values: [f32; 6] },
-    /// The selected fixed-sell index is outside 0..=5.
+    /// The selected fixed-sell index is outside 1..=6.
     FixedSellSelection { value: u8 },
 }

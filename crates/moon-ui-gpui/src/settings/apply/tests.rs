@@ -367,60 +367,6 @@ fn reverted_draft_reads_clean_against_the_saved_config() {
     assert_eq!(crate::settings::dirty_pages(&saved, &draft).len(), 0);
 }
 
-/// Catches a close that drops unsaved work silently, or a confirmed close that keeps asking.
-#[test]
-fn close_asks_only_for_unconfirmed_unsaved_work() {
-    use super::{CloseDecision, close_decision};
-    assert_eq!(close_decision(false, false), CloseDecision::Allow);
-    assert_eq!(close_decision(false, true), CloseDecision::Allow);
-    assert_eq!(close_decision(true, false), CloseDecision::Ask);
-    assert_eq!(close_decision(true, true), CloseDecision::Allow);
-}
-
-/// Catches Save reporting success over a refused password or a failed write: "Сохранить и
-/// закрыть" closes only on Saved, so either would close a window with work lost.
-#[test]
-fn save_outcome_is_saved_only_when_everything_persisted() {
-    use super::{SaveOutcome, save_outcome};
-    use crate::settings::security::SecurityApply;
-    let _locale = crate::test_locale::force("en");
-
-    assert_eq!(
-        save_outcome(&SecurityApply::Nothing, Ok(())),
-        SaveOutcome::Saved
-    );
-    assert_eq!(
-        save_outcome(&SecurityApply::Accepted, Ok(())),
-        SaveOutcome::Saved
-    );
-    assert!(matches!(
-        save_outcome(&SecurityApply::Rejected("security.err.mismatch"), Ok(())),
-        SaveOutcome::Rejected(_)
-    ));
-    for security in [
-        SecurityApply::Nothing,
-        SecurityApply::Accepted,
-        SecurityApply::Rejected("security.err.mismatch"),
-    ] {
-        assert_eq!(
-            save_outcome(&security, Err("disk full".into())),
-            SaveOutcome::WriteFailed("disk full".into())
-        );
-    }
-}
-
-/// Catches key material keeping a password no write stored (C2): a failed write rolls the slots
-/// back (the typed passwords stay for the retry), a successful one commits them, and a write with
-/// nothing accepted before it touches nothing.
-#[test]
-fn a_failed_write_rolls_accepted_key_slots_back() {
-    use crate::settings::security::{Settle, settle};
-    assert_eq!(settle(true, false), Settle::Rollback);
-    assert_eq!(settle(true, true), Settle::Commit);
-    assert_eq!(settle(false, false), Settle::Nothing);
-    assert_eq!(settle(false, true), Settle::Nothing);
-}
-
 /// Catches a revert that clears the typed passwords but leaves a checkbox flipped (C1): with the
 /// checkboxes back on what the file carries and the fields empty, neither block asks for anything,
 /// while the flipped state before the revert did.
@@ -450,11 +396,10 @@ fn a_reverted_checkbox_leaves_no_password_request() {
 /// ask, with the generic sentence instead of an empty page list.
 #[test]
 fn unsaved_work_no_page_names_still_counts() {
-    use crate::settings::apply::{CloseDecision, close_body, close_decision};
+    use super::close_body;
     use crate::settings::frame::{bar_dirty, has_unsaved};
     let _locale = crate::test_locale::force("ru");
-    let dirty = has_unsaved(true, false, false);
-    assert!(dirty);
+    assert!(has_unsaved(true, false, false));
     assert!(!has_unsaved(false, false, false));
     assert!(
         has_unsaved(false, false, true),
@@ -466,11 +411,6 @@ fn unsaved_work_no_page_names_still_counts() {
     assert!(has_unsaved(false, false, true));
     assert!(bar_dirty(true, false, true) && bar_dirty(false, true, false));
     assert_eq!(
-        close_decision(has_unsaved(false, false, true), false),
-        CloseDecision::Ask
-    );
-    assert_eq!(close_decision(dirty, false), CloseDecision::Ask);
-    assert_eq!(
         close_body(&[], true, false),
         rust_i18n::t!("settings.close.body_other").to_string()
     );
@@ -478,34 +418,6 @@ fn unsaved_work_no_page_names_still_counts() {
         rust_i18n::t!("settings.close.body_other").to_string(),
         "Есть несохранённые изменения. Закрыть без сохранения?"
     );
-}
-
-/// Catches "Save and close" closing over a station draft that never reached the station (C3):
-/// the window waits for the station's answer, closes on success and stays on a refusal.
-#[test]
-fn save_and_close_waits_for_the_station_answer() {
-    use crate::settings::apply::{SaveClose, StationClose, close_body, save_close, station_close};
-    let _locale = crate::test_locale::force("ru");
-    assert_eq!(save_close(true, false, false), SaveClose::Close);
-    assert_eq!(save_close(true, true, true), SaveClose::WaitStation);
-    assert_eq!(save_close(true, true, false), SaveClose::StationNotStarted);
-    assert_eq!(save_close(false, true, true), SaveClose::Stay);
-
-    assert_eq!(station_close(true, None), StationClose::Wait);
-    assert_eq!(
-        station_close(true, Some(&Ok("ok".into()))),
-        StationClose::Wait
-    );
-    assert_eq!(
-        station_close(false, Some(&Ok("ok".into()))),
-        StationClose::Close
-    );
-    assert_eq!(
-        station_close(false, Some(&Err("refused".into()))),
-        StationClose::Stay(Some("refused".into()))
-    );
-    assert_eq!(station_close(false, None), StationClose::Stay(None));
-
     let body = close_body(&[], false, true);
     assert_eq!(
         body,
@@ -513,18 +425,17 @@ fn save_and_close_waits_for_the_station_answer() {
     );
 }
 
-/// Time the reachable close-decision and localized dirty-page body without a Backend entity.
+/// Time the localized dirty-page body without a Backend entity.
 #[test]
 #[ignore = "bench: S-smooth"]
 fn bench_s_settings_close() {
-    use crate::settings::apply::{CloseDecision, close_body, close_decision};
+    use super::close_body;
     let _locale = crate::test_locale::force("en");
     let pages = crate::settings::Tab::ALL;
     crate::test_support::bench::measure(
         "bench_s_settings_close stimulus=dirty_close_request pages=18 partial_(no_Backend_wiring)",
         7,
         || {
-            assert_eq!(close_decision(true, false), CloseDecision::Ask);
             let body = close_body(&pages, true, false);
             assert!(!body.is_empty());
             body

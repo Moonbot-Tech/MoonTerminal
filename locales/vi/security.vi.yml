@@ -36,7 +36,6 @@ security.machines_forgotten: "Đã thu hồi quyền của các máy khác"
 
 # --- Apply results ---
 security.applied: "Đã lưu mật khẩu"
-security.pending_write: "Đã nhận mật khẩu; đang lưu…"
 security.err.not_saved: "Mật khẩu được nhận nhưng cấu hình chưa lưu; sửa lỗi phía trên rồi lưu lại"
 security.err.empty: "Nhập mật khẩu"
 security.err.mismatch: "Mật khẩu không khớp"
@@ -75,3 +74,4 @@ security.launch.title: "Mật khẩu khi khởi động"
 security.launch.hint: "Hỏi mỗi lần khởi động. Không mã hóa khóa lõi."
 security.file.title: "Mã hóa tệp kết nối"
 security.file.hint: "Chỉ cần trên máy mà tệp không tự mở được."
+login.replace_machine: "Danh sách máy đã đầy. Đăng nhập lại sẽ thay máy cũ nhất. Máy đó sẽ cần mật khẩu tệp. Thoát để giữ nguyên danh sách."

@@ -36,7 +36,6 @@ security.machines_forgotten: "Acesso revogado nas outras máquinas"
 
 # --- Apply results ---
 security.applied: "Senhas salvas"
-security.pending_write: "Senhas aceitas; salvando…"
 security.err.not_saved: "A senha foi aceita, mas a configuração não foi salva; corrija o erro acima e salve de novo"
 security.err.empty: "Digite uma senha"
 security.err.mismatch: "As senhas não coincidem"
@@ -75,3 +74,4 @@ security.launch.title: "Senha ao iniciar"
 security.launch.hint: "Pedida a cada início. Não criptografa as chaves dos núcleos."
 security.file.title: "Criptografia do arquivo de conexões"
 security.file.hint: "Só é necessária num computador onde o arquivo não abre sozinho."
+login.replace_machine: "Lista de computadores cheia. Entrar de novo substitui o mais antigo. Ele precisará da senha do arquivo. Saia para manter a lista."

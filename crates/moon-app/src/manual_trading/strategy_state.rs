@@ -38,12 +38,6 @@ impl ManualEdit<'_> {
             .manual_strat_checked
             .retain(|core, _| live_ids.binary_search(core).is_ok());
         self.state
-            .manual_exit_checked
-            .retain(|core, _| live_ids.binary_search(core).is_ok());
-        // Keyed by `(core, strategy)`, so it is pruned by the core half. A strategy that goes away
-        // on a LIVE core keeps its entry, which is deliberate: the trader may switch back to a
-        // rebuilt one and expect the exits they last used with it.
-        self.state
             .ms_exit_local
             .retain(|(core, _), _| live_ids.binary_search(core).is_ok());
     }

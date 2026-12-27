@@ -174,9 +174,7 @@ pub const fn first_run_ui_theme_mode() -> UiThemeMode {
 /// * `Corrupt` — the file was just quarantined to `.bak`. Re-theming on top of that reads as data
 ///   loss rather than a fresh start.
 ///
-/// The match is EXHAUSTIVE for the same reason [`ConfigLoad::permits_overwrite`] is: a fifth
-/// variant added later for some other partial read must not compile here until its author decides
-/// which side it belongs on.
+/// Match exhaustively so any new read status needs a deliberate theme policy.
 ///
 /// Args:
 ///     stored: Value the settings read produced, already defaulted by serde where the field was

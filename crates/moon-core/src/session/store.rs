@@ -544,6 +544,8 @@ pub struct CoreData {
     pub license_rev: u64,
     pub client_settings_rev: u64,
     pub core_config_rev: u64,
+    /// Track both changes when an acknowledgement and a reversal arrive in one drain.
+    pub ignore_sell_rev: u64,
     /// Advances when the core's marked-markets list changes — see
     /// [`moon_core_settings::CoreConfig::fav_markets`]. Beside [`Self::core_config_rev`] rather than
     /// inside it so a view drawing that one list is not woken by every other core setting.
@@ -910,6 +912,7 @@ impl CoreData {
             license_rev: 0,
             client_settings_rev: 0,
             core_config_rev: 0,
+            ignore_sell_rev: 0,
             fav_markets_rev: 0,
             core_config_recv_rev: 0,
             core_config_edit_rev: 0,
@@ -1760,6 +1763,11 @@ impl CoreData {
                         != moon_core_settings::fav_markets_list(&config.fav_markets)
                 });
                 if self.core_config.as_ref() != Some(&config) {
+                    if self.core_config.as_ref().is_none_or(|held| {
+                        held.manual.ignore_strat_sell_price != config.manual.ignore_strat_sell_price
+                    }) {
+                        self.ignore_sell_rev = self.ignore_sell_rev.wrapping_add(1);
+                    }
                     self.core_config = Some(config);
                     self.core_config_rev = self.core_config_rev.wrapping_add(1);
                     if fav_moved {
@@ -1913,6 +1921,7 @@ impl CoreData {
                 // reason: the "never clear the projection across a reconnect" rule applies to
                 // RECONNECTS only, never to a replacement instance signalled by this message.
                 if self.core_config.take().is_some() {
+                    self.ignore_sell_rev = self.ignore_sell_rev.wrapping_add(1);
                     self.core_config_rev = self.core_config_rev.wrapping_add(1);
                 }
                 // An edit in flight against the departed process can never be confirmed by its

@@ -115,11 +115,12 @@ pub(crate) fn builtin_names() -> &'static [&'static str] {
     embedded::MB_SOUNDS
 }
 
-/// The ordinal table as `(ordinal, stem, label)`, for the core-settings sound pickers.
-pub(crate) fn ordinals() -> Vec<(i32, String, String)> {
+/// Keep the original numbers, skipping sounds the target field cannot represent.
+/// The BTC alarm stores a byte while the other alert fields store signed integers.
+pub(crate) fn ordinals<T: TryFrom<i32>>() -> Vec<(T, String)> {
     with_catalog(|c| {
         c.ordinals()
-            .map(|(n, e)| (n, e.stem.clone(), e.label.clone()))
+            .filter_map(|(n, e)| Some((T::try_from(n).ok()?, e.label.clone())))
             .collect()
     })
 }

@@ -152,7 +152,6 @@ pub(super) fn warning(value: &ImportWarning) -> String {
             value = value
         )
         .to_string(),
-        ImportWarning::HotkeysUnfilled => t!("import.preview.warning.hotkeys_unfilled").to_string(),
         ImportWarning::InvalidOrderSizes { values } => t!(
             "import.preview.warning.invalid_order_sizes",
             values = numbers(values)

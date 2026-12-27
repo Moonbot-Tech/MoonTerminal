@@ -103,7 +103,7 @@ fn live_layout_classic_and_auto_persistence_only_dispatch_to_the_worker() {
     );
 }
 
-/// `startup.rs:apply_persistence_ack` must re-dirty failures, while
+/// `startup.rs:apply_persistence_ack` must re-dirty retryable failures, while
 /// `startup.rs:dispatch_live_persistence` must not clear a later mutation from a stale success;
 /// deleting either rule loses the latest layout or Classic authority after restart.
 #[test]
@@ -114,15 +114,20 @@ fn failed_or_stale_background_persistence_keeps_dirty_state_for_retry() {
         &startup,
         "fn apply_persistence_ack(backend: &mut Backend, acknowledgement: PersistenceAck)",
     );
+    let layout = braced_body(
+        apply,
+        "if failed.layout && !is_sealed(&paths::layout_path())",
+    );
+    let classic = braced_body(
+        apply,
+        "if failed.classic && !is_sealed(&paths::docks_path()) && !is_sealed(&paths::detached_path())",
+    );
     assert!(
-        apply.contains("if failed.layout {")
-            && apply.contains("backend.layout_dirty = true;")
-            && apply.contains("if failed.classic {")
-            && apply.contains("backend.dock_dirty = true;")
-            && apply.contains("backend.detached_dirty = true;")
-            && apply.contains("if failed.auto {")
-            && apply.contains("backend.auto_dock_dirty = true;"),
-        "a failed acknowledgement must re-dirty every affected authority"
+        layout.contains("backend.layout_dirty = true;")
+            && classic.contains("backend.dock_dirty = true;")
+            && classic.contains("backend.detached_dirty = true;")
+            && braced_body(apply, "if failed.auto {").contains("backend.auto_dock_dirty = true;"),
+        "a failed acknowledgement must re-dirty every writable authority"
     );
     assert!(
         dispatch.find("coordinator.poll()").unwrap()
@@ -292,12 +297,11 @@ fn firetest_does_not_start_the_daily_backup_scheduler() {
         .expect("the FireTest exclusion must have a bounded body");
 
     assert!(
-        gate.contains("moon_core::backups::start_daily(&cfg);"),
+        gate.contains("moon_core::backups::start_daily();"),
         "the daily backup scheduler must start only inside the FireTest exclusion"
     );
     assert_eq!(
-        boot.matches("moon_core::backups::start_daily(&cfg);")
-            .count(),
+        boot.matches("moon_core::backups::start_daily();").count(),
         1,
         "an unguarded second scheduler start would let FireTest create backups"
     );
@@ -362,11 +366,7 @@ fn every_unlock_failure_reaches_its_own_prompt() {
 #[test]
 fn settings_save_does_not_create_a_backup() {
     let source = read_src("settings/apply.rs");
-    let save = code_only(fn_body(
-        &source,
-        "pub(super) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SaveOutcome {",
-    ));
-
+    let save = code_only(braced_body(&source, "pub(super) fn save("));
     for forbidden in ["backup_due", "backup_now", "snapshot", "save_with_snapshot"] {
         assert!(
             !save.contains(forbidden),

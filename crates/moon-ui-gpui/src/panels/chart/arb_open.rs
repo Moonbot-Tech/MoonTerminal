@@ -303,21 +303,12 @@ impl ChartPanel {
             }
             let window_missing = !b.group_windows.contains_key(&target_group)
                 && !b.opening_group_windows.contains(&target_group);
-            (done && action == ArbAction::OpenAway && window_missing)
-                .then(|| (b.config.clone(), b.layout.clone(), b.epoch))
+            done && action == ArbAction::OpenAway && window_missing
         });
         // Outside the update: building a window reads the backend itself. The new window drains
         // the request queued above when it constructs its tabs.
-        if let Some((config, layout, epoch)) = reopen {
-            crate::window::group_window::spawn_group_window(
-                cx,
-                &backend,
-                &config,
-                target_group,
-                epoch,
-                &layout,
-                0.0,
-            );
+        if reopen {
+            crate::window::group_window::spawn_group_window(cx, &backend, target_group, 0.0, true);
         }
     }
 

@@ -75,7 +75,7 @@ pub struct Merged {
     pub hotkeys: HotkeysConfig,
     /// Whether schema, density migration, assigned uids or the durable uid counter require a save.
     pub dirty: bool,
-    /// The config version was below `COREID_UID_VERSION`, so `charts.json` contains POSITIONAL
+    /// The explicit config version was below `COREID_UID_VERSION`, so `charts.json` contains POSITIONAL
     /// CoreIds that must be rebound once to stable uids. The UI does this at startup because the
     /// `charts.json` format lives in the UI crate. After write-back raises the version, this flag
     /// no longer activates.
@@ -100,7 +100,9 @@ pub fn merge(sf: ServersFile, meta: SettingsFile, uid_floor: Option<u64>) -> Mer
     // which the stores cannot be read.
     let mut dirty = meta.version < SCHEMA_VERSION || next_uid.get() > meta.next_uid;
     // Before v11, runtime CoreId was positional, so charts.json contains positional ids.
-    let chart_core_remap_needed = meta.version < COREID_UID_VERSION;
+    // A missing or unreadable settings file also has version zero. It says
+    // nothing about chart ownership, so leave the stored UIDs alone.
+    let chart_core_remap_needed = (1..COREID_UID_VERSION).contains(&meta.version);
     let language = meta.language;
     let market_mode = meta.market_mode;
     let charts_split_by_core = meta.charts_split_by_core;

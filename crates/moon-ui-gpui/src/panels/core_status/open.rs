@@ -130,12 +130,13 @@ pub(crate) fn open_updates(backend: &Entity<Backend>, uid: u64, window: &mut Win
         || crate::window::windowing::minimize_settings(backend, cx),
     );
     match route {
-        Route::Focus => focus_group(backend, &group, cx),
         Route::Raise => {
             crate::window::detached::raise_existing(backend, &group, PANEL, cx);
         }
         Route::Open if group_open => open_detached(backend, group, window, cx),
-        Route::Open => spawn_group(backend, group, cx),
+        Route::Focus | Route::Open => {
+            crate::window::group_window::spawn_group_window(cx, backend, group, 0.0, true)
+        }
     }
 }
 
@@ -170,31 +171,6 @@ fn route_state(
         },
         group_open,
     ))
-}
-
-/// Activate a live group window, or restore that group with its normal dock.
-fn focus_group(backend: &Entity<Backend>, group: &str, cx: &mut App) {
-    let handle = backend.read(cx).group_windows.get(group).copied();
-    if let Some(handle) = handle {
-        let _ = handle.update(cx, |_, window, _| window.activate_window());
-    } else {
-        spawn_group(backend, group.to_string(), cx);
-    }
-}
-
-/// Open a missing group through the application's normal group-window route.
-fn spawn_group(backend: &Entity<Backend>, group: String, cx: &mut App) {
-    let (config, layout, epoch) = {
-        let backend = backend.read(cx);
-        (
-            backend.config.clone(),
-            backend.layout.clone(),
-            backend.epoch,
-        )
-    };
-    crate::window::group_window::spawn_group_window(
-        cx, backend, &config, group, epoch, &layout, 0.0,
-    );
 }
 
 /// Create the one missing Classic panel through the same detached-window factory as the dock menu.

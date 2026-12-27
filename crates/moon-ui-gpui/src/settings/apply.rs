@@ -178,40 +178,6 @@ fn cores_of(config: &AppConfig) -> Vec<CoreEntry> {
         .collect()
 }
 
-/// What one Save achieved.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum SaveOutcome {
-    /// The config is on disk and any password change was accepted.
-    Saved,
-    /// The config may be on disk, but a password change was refused; the reason is localized.
-    Rejected(String),
-    /// The config write failed; nothing new reached disk.
-    WriteFailed(String),
-}
-
-/// Combine the password step and the config write into one outcome.
-///
-/// A failed write wins: nothing new is on disk, whatever the passwords did.
-///
-/// Args:
-///     security: What the password step did.
-///     write: The config write's result, its error already rendered.
-///
-/// Returns:
-///     The outcome `save` reports.
-pub(super) fn save_outcome(
-    security: &super::security::SecurityApply,
-    write: Result<(), String>,
-) -> SaveOutcome {
-    match (write, security) {
-        (Err(error), _) => SaveOutcome::WriteFailed(error),
-        (Ok(()), super::security::SecurityApply::Rejected(key)) => {
-            SaveOutcome::Rejected(rust_i18n::t!(*key).to_string())
-        }
-        (Ok(()), _) => SaveOutcome::Saved,
-    }
-}
-
 /// The draft a Settings window holds right after it opens on `config`, or after a revert.
 ///
 /// The group list is synchronized from the servers exactly as on open, so a revert lands on the
@@ -243,7 +209,6 @@ impl SettingsView {
             bcx.notify();
         });
         self.security.clear_fields(window, cx);
-        self.discard_security_slots();
         self.security.revert_toggles();
         // Row keys are reissued by the rebuild, so anything naming a row goes first.
         self.picking = None;
@@ -276,12 +241,12 @@ impl SettingsView {
 
     /// Validate and save the draft, then apply it without closing the Settings window.
     ///
-    /// A failed save changes neither the active config nor the draft.
-    ///
-    /// Returns:
-    ///     [`SaveOutcome::Saved`] only when the config reached disk and any password change was
-    ///     accepted; the window must stay open on anything else.
-    pub(super) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SaveOutcome {
+    /// A partial write or a refused password must keep the window open.
+    pub(super) fn save(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let _stall =
             crate::diag::stall::span(crate::diag::stall::StallKind::Input, "settings:save")
                 .with_window(|| window.window_handle().window_id().as_u64());
@@ -292,10 +257,8 @@ impl SettingsView {
         // the passwords for a write that already happened, and quitting there would lose them with
         // no error anywhere. Whether they actually reached disk is reported after that write.
         let security = self.apply_security(cx);
-        // Compare the saved candidate with this snapshot to select live updates and required
-        // rebuilds.
-        let before = self.backend.read(cx).config.clone();
-        let res = self.backend.update(cx, |b, _| {
+        use moon_core::config::PartialSave;
+        let (res, partial, before) = self.backend.update(cx, |b, _| {
             // Commit the candidate only after validation and I/O succeed. Otherwise the config
             // would change without corresponding session and window reconciliation.
             let mut candidate = b.preview.as_ref().unwrap_or(&b.config).clone();
@@ -304,36 +267,70 @@ impl SettingsView {
                 &b.config.servers,
             );
             let res = candidate.save();
-            if res.is_ok() {
+            let partial = res
+                .as_ref()
+                .err()
+                .and_then(|e| e.downcast_ref::<PartialSave>())
+                .copied();
+            let before = if res.is_ok() || partial == Some(PartialSave::MarkerPending) {
                 // Propagate uid normalization from the save back into the draft so the next save
                 // cannot roll back `next_uid` and reuse an id from reports.sqlite history.
                 if let Some(p) = b.preview.as_mut() {
                     *p = candidate.clone();
                 }
-                b.config = candidate;
-            }
-            res
+                Some(std::mem::replace(&mut b.config, candidate))
+            } else {
+                None
+            };
+            (res, partial, before)
         });
-        let saved = res.is_ok();
-        let write = res.as_ref().map(|_| ()).map_err(|e| e.to_string());
-        match res {
-            Ok(()) => {
-                let after = self.backend.read(cx).config.clone();
-                // Draft keystrokes and a pasted Orders set stay in the preview until this
-                // write succeeds. Applying the keep here, not in the draft callback, is what
-                // lets Cancel leave retained history alone.
-                moon_core::session::order_lines::apply_orders_config(&after.orders);
-                moon_core::backups::update_daily_sources(&after);
-                self.status = Some((super::StatusMsg::Key("settings.saved"), false));
-                self.apply_settings(&before, cx);
+        let access_saved = res.is_ok() || partial.is_some();
+        let mut write = res.as_ref().map(|_| ()).map_err(|e| match partial {
+            Some(PartialSave::ServersOnly) => rust_i18n::t!("settings.servers_only").to_string(),
+            Some(PartialSave::MarkerPending) => {
+                rust_i18n::t!("settings.marker_pending").to_string()
             }
-            Err(e) => self.status = Some((super::StatusMsg::Text(e.to_string()), true)),
+            None => e.to_string(),
+        });
+        if let Some(before) = before {
+            let after = &self.backend.read(cx).config;
+            // Draft keystrokes and a pasted Orders set stay in the preview until this
+            // write succeeds. Applying the keep here, not in the draft callback, is what
+            // lets Cancel leave retained history alone.
+            moon_core::session::order_lines::apply_orders_config(&after.orders);
+            use moon_core::config::{is_sealed, paths};
+            let skipped = [
+                paths::theme_path(),
+                paths::orders_path(),
+                paths::hotkeys_path(),
+                paths::badges_path(),
+            ]
+            .into_iter()
+            .filter(|path| is_sealed(path))
+            .filter_map(|path| path.file_name()?.to_str().map(str::to_owned))
+            .collect::<Vec<_>>();
+            if skipped.is_empty() {
+                self.status = Some((super::StatusMsg::Key("settings.saved"), false));
+            } else {
+                let message =
+                    rust_i18n::t!("settings.skipped", files = skipped.join(", ")).to_string();
+                match &mut write {
+                    Ok(()) => write = Err(message),
+                    Err(previous) => previous.push_str(&format!(" {message}")),
+                }
+            }
+            self.apply_settings(&before, cx);
         }
-        // The key slots ride along in `servers.enc`, so they reached disk exactly when this write
-        // did — and a password that did not is worth saying out loud.
-        self.report_security_saved(saved, window, cx);
+        if let Err(error) = &write {
+            self.status = Some((super::StatusMsg::Text(error.clone()), true));
+        }
+        let security = security.map(|before| {
+            if let Some(before) = before {
+                self.report_security_saved(before, access_saved, window, cx);
+            }
+        });
         cx.notify();
-        save_outcome(&security, write)
+        write.and(security)
     }
 
     /// Caption the localized dropdowns again when the interface language moved since last time.
@@ -553,7 +550,7 @@ impl SettingsView {
         bucket_keys_changed: bool,
         cx: &mut Context<Self>,
     ) {
-        let (close, cfg, epoch, layout, groups, gone_groups) = self.backend.update(cx, |b, _| {
+        let (close, groups, gone_groups) = self.backend.update(cx, |b, _| {
             let groups = crate::window::group_window::groups(&b.config);
             let intended: HashSet<&str> = groups.iter().map(String::as_str).collect();
             let mut gone_groups: Vec<String> = b
@@ -590,14 +587,7 @@ impl SettingsView {
             }
             changed |= prune_orphaned_chart_specs(&mut b.chart_specs, &delta.moved, &delta.removed);
             b.chart_specs_dirty |= changed;
-            (
-                close,
-                b.config.clone(),
-                b.epoch,
-                b.layout.clone(),
-                groups,
-                gone_groups,
-            )
+            (close, groups, gone_groups)
         });
         crate::window::windowing::close_all(close, cx);
         // Requests already queued before this save belong to windows the user closed, whose tabs
@@ -607,14 +597,12 @@ impl SettingsView {
         self.backend
             .update(cx, |b, _| b.chart_repin_request.clear());
         for (i, g) in groups.into_iter().enumerate() {
-            crate::window::group_window::spawn_group_window_deferred(
+            crate::window::group_window::spawn_group_window(
                 cx,
                 &self.backend,
-                &cfg,
                 g,
-                epoch,
-                &layout,
                 i as f32 * 40.0,
+                false,
             );
         }
         self.backend.update(cx, |b, bcx| {
@@ -630,73 +618,63 @@ impl SettingsView {
     /// cores, preserving open tabs and layout across server membership changes. Config invalidation,
     /// removals, and new windows are coalesced into one publication after the final registry state.
     fn reconcile_group_windows(&mut self, cx: &mut Context<Self>) {
-        let (close, spawn_groups, gone_groups, cfg, epoch, layout) =
-            self.backend.update(cx, |b, _| {
-                let want = crate::window::group_window::groups(&b.config);
-                let want_set: HashSet<&str> = want.iter().map(String::as_str).collect();
-                // Collect windows belonging to groups that no longer exist.
-                let mut close: Vec<WindowHandle<Root>> = b
-                    .group_windows
+        let (close, spawn_groups, gone_groups) = self.backend.update(cx, |b, _| {
+            let want = crate::window::group_window::groups(&b.config);
+            let want_set: HashSet<&str> = want.iter().map(String::as_str).collect();
+            // Collect windows belonging to groups that no longer exist.
+            let mut close: Vec<WindowHandle<Root>> = b
+                .group_windows
+                .iter()
+                .filter(|(g, _)| !want_set.contains(g.as_str()))
+                .map(|(_, h)| *h)
+                .collect();
+            let gone: HashSet<String> = b
+                .group_windows
+                .keys()
+                .filter(|g| !want_set.contains(g.as_str()))
+                .cloned()
+                .collect();
+            b.group_windows.retain(|g, _| want_set.contains(g.as_str()));
+            b.opening_group_windows
+                .retain(|group| want_set.contains(group.as_str()));
+            // A detached host keeps its group for life, so removed groups close their hosts.
+            close.extend(
+                b.detached_chart_windows
                     .iter()
-                    .filter(|(g, _)| !want_set.contains(g.as_str()))
-                    .map(|(_, h)| *h)
-                    .collect();
-                let gone: HashSet<String> = b
-                    .group_windows
-                    .keys()
-                    .filter(|g| !want_set.contains(g.as_str()))
-                    .cloned()
-                    .collect();
-                b.group_windows.retain(|g, _| want_set.contains(g.as_str()));
-                b.opening_group_windows
-                    .retain(|group| want_set.contains(group.as_str()));
-                // A detached host keeps its group for life, so removed groups close their hosts.
-                close.extend(
-                    b.detached_chart_windows
-                        .iter()
-                        .filter(|(g, _)| gone.contains(g))
-                        .map(|(_, h)| *h),
-                );
-                b.detached_chart_windows.retain(|(g, _)| !gone.contains(g));
-                // Detached panel windows of a removed group have no dock left to return to, and
-                // `take_windows` unregisters them before they close so their release stays silent.
-                // Their SPECS stay: the group can come back (a deactivated server, a rename undone) and
-                // the panel is absent from `dock_states`, so forgetting the spec would leave it nowhere.
-                close.extend(crate::window::detached::take_windows(b, |g| {
-                    gone.contains(g)
-                }));
-                crate::window::detached::prune_requests(b, |g| gone.contains(g));
-                // Same reasoning for the chart tabs of those windows: no `ChartTabs` exists for a
-                // departed group, so the request would wait for a future window of that name.
-                b.chart_repin_request.retain(|(g, _, _)| !gone.contains(g));
-                // Spawn groups requested by the config that do not already have a window.
-                let spawn_groups: Vec<String> = want
-                    .iter()
-                    .filter(|g| !b.group_windows.contains_key(g.as_str()))
-                    .cloned()
-                    .collect();
-                b.opening_group_windows.extend(spawn_groups.iter().cloned());
-                let mut gone_groups: Vec<String> = gone.iter().cloned().collect();
-                gone_groups.sort();
-                (
-                    close,
-                    spawn_groups,
-                    gone_groups,
-                    b.config.clone(),
-                    b.epoch,
-                    b.layout.clone(),
-                )
-            });
+                    .filter(|(g, _)| gone.contains(g))
+                    .map(|(_, h)| *h),
+            );
+            b.detached_chart_windows.retain(|(g, _)| !gone.contains(g));
+            // Detached panel windows of a removed group have no dock left to return to, and
+            // `take_windows` unregisters them before they close so their release stays silent.
+            // Their SPECS stay: the group can come back (a deactivated server, a rename undone) and
+            // the panel is absent from `dock_states`, so forgetting the spec would leave it nowhere.
+            close.extend(crate::window::detached::take_windows(b, |g| {
+                gone.contains(g)
+            }));
+            crate::window::detached::prune_requests(b, |g| gone.contains(g));
+            // Same reasoning for the chart tabs of those windows: no `ChartTabs` exists for a
+            // departed group, so the request would wait for a future window of that name.
+            b.chart_repin_request.retain(|(g, _, _)| !gone.contains(g));
+            // Spawn groups requested by the config that do not already have a window.
+            let spawn_groups: Vec<String> = want
+                .iter()
+                .filter(|g| !b.group_windows.contains_key(g.as_str()))
+                .cloned()
+                .collect();
+            b.opening_group_windows.extend(spawn_groups.iter().cloned());
+            let mut gone_groups: Vec<String> = gone.iter().cloned().collect();
+            gone_groups.sort();
+            (close, spawn_groups, gone_groups)
+        });
         crate::window::windowing::close_all(close, cx);
         for (i, g) in spawn_groups.into_iter().enumerate() {
-            crate::window::group_window::spawn_group_window_deferred(
+            crate::window::group_window::spawn_group_window(
                 cx,
                 &self.backend,
-                &cfg,
                 g,
-                epoch,
-                &layout,
                 i as f32 * 40.0,
+                false,
             );
         }
         self.backend.update(cx, |b, bcx| {
@@ -707,94 +685,6 @@ impl SettingsView {
 
 #[cfg(test)]
 mod tests;
-
-/// What a close request does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CloseDecision {
-    /// Close at once.
-    Allow,
-    /// Keep the window and ask what to do with the unsaved work.
-    Ask,
-}
-
-/// Decide a close request.
-///
-/// Args:
-///     dirty: Something a Save would still write exists.
-///     confirmed: The user already chose to close without saving.
-///
-/// Returns:
-///     [`CloseDecision::Ask`] only for unsaved work the user has not chosen to drop.
-pub(super) fn close_decision(dirty: bool, confirmed: bool) -> CloseDecision {
-    if dirty && !confirmed {
-        CloseDecision::Ask
-    } else {
-        CloseDecision::Allow
-    }
-}
-
-/// What "Save and close" does once the config Save has run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SaveClose {
-    /// Everything is stored: close now.
-    Close,
-    /// The station draft was sent: close when the station answers.
-    WaitStation,
-    /// Something did not go through: keep the window and its error in view.
-    Stay,
-    /// The config is saved but the station draft could not be sent (no station known, or a job
-    /// already running): stay and say so.
-    StationNotStarted,
-}
-
-/// Decide "Save and close" after the config Save.
-///
-/// Args:
-///     saved: The config Save came out [`SaveOutcome::Saved`].
-///     station_pending: The station draft still waits to be applied.
-///     station_started: The station apply job was started for it.
-///
-/// Returns:
-///     What the window does next.
-pub(super) fn save_close(saved: bool, station_pending: bool, station_started: bool) -> SaveClose {
-    match (saved, station_pending, station_started) {
-        (false, _, _) => SaveClose::Stay,
-        (true, false, _) => SaveClose::Close,
-        (true, true, true) => SaveClose::WaitStation,
-        (true, true, false) => SaveClose::StationNotStarted,
-    }
-}
-
-/// Where a window waiting to close on the station's answer stands.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum StationClose {
-    /// The station is still applying.
-    Wait,
-    /// The station applied the draft: close.
-    Close,
-    /// The station refused, or nothing is running: stay, with the reason when there is one.
-    Stay(Option<String>),
-}
-
-/// Map the station's apply state to the waiting window's next step.
-///
-/// Args:
-///     applying: The station's apply job is running.
-///     applied: How the last apply came out.
-///
-/// Returns:
-///     The step.
-pub(super) fn station_close(
-    applying: bool,
-    applied: Option<&Result<String, String>>,
-) -> StationClose {
-    match (applying, applied) {
-        (true, _) => StationClose::Wait,
-        (false, Some(Ok(_))) => StationClose::Close,
-        (false, Some(Err(reason))) => StationClose::Stay(Some(reason.clone())),
-        (false, None) => StationClose::Stay(None),
-    }
-}
 
 /// The close dialog's body.
 ///
@@ -834,50 +724,74 @@ impl SettingsView {
     ///
     /// Returns:
     ///     Whether the window may close now.
-    pub(super) fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        match close_decision(self.has_unsaved(cx), self.close_confirmed) {
-            CloseDecision::Allow => true,
-            CloseDecision::Ask => {
-                let pages = self.dirty_page_set(cx).iter().collect::<Vec<_>>();
-                let body = close_body(&pages, self.draft_dirty, self.station_draft_pending());
-                self.ask_close(body, window, cx);
-                false
-            }
+    pub(super) fn should_close(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        finish: super::common::Action,
+    ) -> bool {
+        self.close_after_station = None;
+        self.draft_dirty = super::backend_dirty(self.backend.read(cx));
+        if !self.has_unsaved(cx) {
+            return true;
         }
+        let pages = self.dirty_page_set(cx).iter().collect::<Vec<_>>();
+        let body = close_body(&pages, self.draft_dirty, self.station_draft_pending());
+        window.activate_window();
+        self.ask_close(body, window, cx, finish);
+        false
     }
 
     /// Close the window once the station has applied the draft "Save and close" sent; stay with
     /// the station's reason when it refused. Run on every frame while that wait is on.
     pub(super) fn close_after_station_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.close_after_station {
+        let Some(finish) = self.close_after_station.take() else {
+            return;
+        };
+        let station = &self.backend.read(cx).station;
+        if station.applying {
+            if !self.draft_dirty && !self.security.has_unsaved(cx) {
+                self.close_after_station = Some(finish);
+            }
             return;
         }
-        let station = &self.backend.read(cx).station;
-        match station_close(station.applying, station.applied.as_ref()) {
-            StationClose::Wait => {}
-            StationClose::Close => {
-                self.close_after_station = false;
-                self.close_confirmed = true;
-                cx.defer_in(window, |_, window, _| window.remove_window());
+        match &station.applied {
+            // A successful write can precede the next read of the bot. A new station edit
+            // cancels the continuation at the edit site, independently of that read.
+            Some(Ok(_)) => {
+                if !super::backend_dirty(self.backend.read(cx)) && !self.security.has_unsaved(cx) {
+                    cx.defer_in(window, move |_, window, cx| finish(window, cx));
+                }
             }
-            StationClose::Stay(reason) => {
-                self.close_after_station = false;
-                self.status = Some((
-                    match reason {
-                        Some(reason) => super::StatusMsg::Text(reason),
-                        None => super::StatusMsg::Key("settings.close.station_no_answer"),
-                    },
-                    true,
-                ));
-            }
+            Some(Err(reason)) => self.close_error(reason.clone(), window, cx),
+            None => self.close_error(
+                rust_i18n::t!("settings.close.station_no_answer").to_string(),
+                window,
+                cx,
+            ),
         }
+    }
+
+    /// Remote pages have their own footer. Show a failed close on any
+    /// page, after the render that may have received the station response.
+    fn close_error(&mut self, reason: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.status = None;
+        cx.defer_in(window, move |_, window, cx| {
+            use moon_ui::{MoonNotification, MoonWindowExt as _};
+            window.push_notification(MoonNotification::error(reason), cx);
+        });
     }
 
     /// Ask what to do with unsaved work: stay, close without saving, or save and close. The window
     /// closes after a save only when everything reached disk.
-    fn ask_close(&mut self, body: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_close(
+        &mut self,
+        body: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        finish: super::common::Action,
+    ) {
         use super::common::{Confirm, ConfirmBtn, ConfirmKind, confirm};
-        let discard = cx.entity().downgrade();
         let save = cx.entity().downgrade();
         confirm(
             window,
@@ -894,39 +808,27 @@ impl SettingsView {
                     ConfirmBtn {
                         label: rust_i18n::t!("settings.close.discard").to_string(),
                         kind: ConfirmKind::Danger,
-                        on: std::rc::Rc::new(move |window, app| {
-                            let _ = discard.update(app, |this, _| {
-                                this.close_confirmed = true;
-                                // Key material must not keep a password nobody saved.
-                                this.discard_security_slots();
-                            });
-                            window.remove_window();
-                        }),
+                        on: finish.clone(),
                     },
                     ConfirmBtn {
                         label: rust_i18n::t!("settings.close.save_close").to_string(),
                         kind: ConfirmKind::Primary,
                         on: std::rc::Rc::new(move |window, app| {
-                            let step = save.update(app, |this, cx| {
-                                let saved = this.save(window, cx) == SaveOutcome::Saved;
-                                let pending = this.station_draft_pending();
-                                let started = saved && pending && this.apply_station_access(cx);
-                                let step = save_close(saved, pending, started);
-                                this.close_confirmed |= step == SaveClose::Close;
-                                this.close_after_station = step == SaveClose::WaitStation;
-                                if step == SaveClose::StationNotStarted {
-                                    this.status = Some((
-                                        super::StatusMsg::Key("settings.close.station_busy"),
-                                        true,
-                                    ));
+                            let _ = save.update(app, |this, cx| {
+                                if let Err(reason) = this.save(window, cx) {
+                                    this.close_error(reason, window, cx);
+                                } else if !this.station_draft_pending() {
+                                    finish(window, cx);
+                                } else if this.apply_station_access(cx) {
+                                    this.close_after_station = Some(finish.clone());
+                                } else {
+                                    this.close_error(
+                                        rust_i18n::t!("settings.close.station_busy").to_string(),
+                                        window,
+                                        cx,
+                                    );
                                 }
-                                step
                             });
-                            // Anything short of everything stored keeps the window and its error
-                            // in view; a sent station draft closes it from its answer.
-                            if matches!(step, Ok(SaveClose::Close)) {
-                                window.remove_window();
-                            }
                         }),
                     },
                 ],

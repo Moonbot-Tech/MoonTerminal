@@ -43,3 +43,56 @@ fn the_last_group_window_unregisters_detached_panels_before_quitting() {
         "the taken handles must be closed, not discarded"
     );
 }
+
+#[test]
+fn startup_warning_reaches_only_the_first_available_group() {
+    use crate::test_support::fixtures;
+    use crate::window::windowing;
+    use gpui::{AppContext, Bounds, Context, IntoElement, Render, Window, WindowBounds, px, size};
+    use moon_ui::Root;
+    struct Body;
+    impl Render for Body {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui::div()
+        }
+    }
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::startup_warning_reaches_only_the_first_available_group"
+        ),
+        1,
+        |_, cx| {
+            let mut open = |group| {
+                let bounds = WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(800.), px(600.)),
+                ));
+                let mut options =
+                    windowing::trading_window_options("Test", group, 0, bounds, None, None);
+                options.show = false;
+                options.focus = false;
+                cx.open_window(options, |window, cx| {
+                    let body = cx.new(|_| Body);
+                    cx.new(|cx| windowing::frame(Root::new(body, window, cx)))
+                })
+                .unwrap()
+            };
+            let first = open("A");
+            let second = open("B");
+            super::show_startup_notice(vec![first, second], "settings.toml".into(), cx);
+            assert_eq!(
+                first
+                    .update(cx, |root, _, cx| root.notification_count(cx))
+                    .unwrap(),
+                1
+            );
+            assert_eq!(
+                second
+                    .update(cx, |root, _, cx| root.notification_count(cx))
+                    .unwrap(),
+                0
+            );
+        },
+    );
+}

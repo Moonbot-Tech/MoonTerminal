@@ -13,12 +13,12 @@ use moon_ui::{
 use rust_i18n::t;
 
 use moon_core::feed::ClientSettingsEdit;
-use moon_core::session::{CoreId, CoreRunState};
+use moon_core::session::CoreRunState;
 use moon_core_settings::CoreConfig;
 
 use crate::panels::common::{RadioMark, radio_items, sound_preview_button};
 use crate::shell::Shell;
-use crate::shell::core_settings::resolve_core_settings_write;
+use crate::shell::core_settings::{CoreSettingsTarget, resolve_core_settings_write};
 use crate::{Backend, design};
 
 use super::SettingsWidgets;
@@ -55,13 +55,15 @@ const SOUND_PLAY_SIDE: f32 = 22.0;
 /// Returns:
 ///     The row, or `None` when there is no core to edit.
 pub(super) fn def_alert_strategy_row(
-    core: Option<CoreId>,
+    target: Option<CoreSettingsTarget>,
+    group: &str,
     backend: &Entity<Backend>,
     p: MoonPalette,
     cx: &App,
 ) -> Option<AnyElement> {
-    let core = core?;
     let b = backend.read(cx);
+    let core = resolve_core_settings_write(target, b, group)?;
+    let group = group.to_owned();
     let cur = b.alert_def_strategy(core);
     // The em dash means "no strategy" and always leads the list.
     let mut options: Vec<(u64, SharedString)> = vec![(0u64, SharedString::from("—"))];
@@ -90,8 +92,10 @@ pub(super) fn def_alert_strategy_row(
         RadioMark::Check,
         move |app, id| {
             backend.update(app, |bk, cx| {
-                bk.set_alert_def_strategy(core, id);
-                cx.notify();
+                if let Some(core) = resolve_core_settings_write(target, bk, &group) {
+                    bk.set_alert_def_strategy(core, id);
+                    cx.notify();
+                }
             });
         },
     );
@@ -133,7 +137,7 @@ pub(super) fn cs_checkbox(
     checked: bool,
     backend: &Entity<Backend>,
     group: &str,
-    seeded: Option<CoreId>,
+    seeded: Option<CoreSettingsTarget>,
     edit: fn(bool) -> ClientSettingsEdit,
 ) -> impl IntoElement {
     let backend = backend.clone();
@@ -144,7 +148,7 @@ pub(super) fn cs_checkbox(
         .on_change(move |ch: &bool, _w, app| {
             let on = *ch;
             let b = backend.read(app);
-            if let Some(core) = resolve_core_settings_write(seeded, b.active_trade_core(&group))
+            if let Some(core) = resolve_core_settings_write(seeded, b, &group)
                 && let Err(e) = b.session.edit_client_settings(core, edit(on))
             {
                 log::warn!("core settings edit failed: {e:#}");
@@ -271,21 +275,24 @@ pub(super) fn flag(
 ///
 /// Returns:
 ///     The dropdown and its preview button.
-pub(super) fn sound_cell(
+pub(super) fn sound_cell<T>(
     id: &'static str,
-    current: i32,
+    current: T,
     view: &Entity<Shell>,
-    set: fn(&mut CoreConfig, i32),
+    set: fn(&mut CoreConfig, T),
     p: MoonPalette,
     cx: &App,
-) -> impl IntoElement {
-    let name = crate::media::sound::mb_sound_name(current);
+) -> impl IntoElement
+where
+    T: TryFrom<i32> + Into<i32> + Copy + Eq + std::fmt::Display + 'static,
+{
+    let name = crate::media::sound::mb_sound_name(current.into());
     let label = name.clone().unwrap_or_else(|| format!("#{current}"));
     let view = view.clone();
     // The catalog's ordinal table: Moonbot's numbering, or the user's archive's.
-    let options = crate::media::sound::ordinals()
+    let options = crate::media::sound::ordinals::<T>()
         .into_iter()
-        .map(|(ordinal, _stem, label)| {
+        .map(|(ordinal, label)| {
             (
                 ordinal,
                 SharedString::from(format!("{id}-{ordinal}")),

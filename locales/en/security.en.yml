@@ -36,7 +36,6 @@ security.machines_forgotten: "Access revoked for the other machines"
 
 # --- Apply results ---
 security.applied: "Passwords saved"
-security.pending_write: "Passwords accepted; saving…"
 security.err.not_saved: "The password was accepted but the config was not saved; fix the error above and save again"
 security.err.empty: "Enter a password"
 security.err.mismatch: "Passwords do not match"
@@ -75,3 +74,4 @@ security.launch.title: "Password at startup"
 security.launch.hint: "Asked at every start. Does not encrypt the core keys."
 security.file.title: "Connections file encryption"
 security.file.hint: "Needed only on a computer where the file does not open by itself."
+login.replace_machine: "The device list is full. Sign in again to replace the oldest device. It will need the file password. Exit to keep the list unchanged."

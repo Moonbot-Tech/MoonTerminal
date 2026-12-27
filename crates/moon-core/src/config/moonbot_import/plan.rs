@@ -38,7 +38,7 @@ pub enum PlannedValue {
     TakeProfitMode(TakeProfitMode),
     /// Six visible fixed-sell percentages S1-S6, widened before optional x10 scaling.
     FixedSellPrices([f64; 6]),
-    /// Selected fixed-sell slot, 0-based as Moonbot's `sbNum`.
+    /// Selected fixed-sell slot, 1-based like MoonBot's `sbNum`.
     FixedSellSel(u8),
     /// Part count for the `Split N` action (Moonbot `Hotkeys.SplitParts`).
     SplitParts(u8),
@@ -299,7 +299,7 @@ fn map_hotkeys(mb: &MoonBotConfig, cur: &PlanContext, plan: &mut MoonBotImportPl
             }
         }
     }
-    map_split_parts(h.filled, h.split_parts, cur, plan);
+    map_split_parts(h.split_parts, cur, plan);
 }
 
 /// Maps `Hotkeys.SplitParts` to the Split Order X part count.
@@ -309,8 +309,8 @@ fn map_hotkeys(mb: &MoonBotConfig, cur: &PlanContext, plan: &mut MoonBotImportPl
 /// an unassigned shortcut is. A value ABOVE the Terminal maximum is imported at the maximum with a
 /// warning rather than dropped: the number is a real user setting, and only its magnitude is
 /// bounded here.
-fn map_split_parts(filled: bool, parts: u8, cur: &PlanContext, plan: &mut MoonBotImportPlan) {
-    if !filled || parts < SPLIT_PARTS_MIN {
+fn map_split_parts(parts: u8, cur: &PlanContext, plan: &mut MoonBotImportPlan) {
+    if parts < SPLIT_PARTS_MIN {
         return;
     }
     let value = parts.min(SPLIT_PARTS_MAX);
@@ -576,13 +576,6 @@ fn map_core(mb: &MoonBotConfig, plan: &mut MoonBotImportPlan) {
         });
     }
     let h = &mb.ui.hotkeys;
-    // The same gate as `map_split_parts`: a Hotkeys block Moonbot never filled reads as zeros, and
-    // a zero here is a selected preset, an engaged 0% slot or an empty scale — every one of them
-    // a value the group would keep. One line says so; no item is offered.
-    if !h.filled {
-        plan.warnings.push(ImportWarning::HotkeysUnfilled);
-        return;
-    }
     let group_item =
         |id: &str, label: PreviewCaption, new: String, value: PlannedValue| SettingChange {
             id: id.into(),
@@ -610,15 +603,15 @@ fn map_core(mb: &MoonBotConfig, plan: &mut MoonBotImportPlan) {
             values: h.order_sizes,
         });
     }
-    // Selected preset: bNum must be in 0..=5; otherwise warn and skip it (spec section 9).
-    match usize::try_from(h.order_size_sel).ok().filter(|v| *v <= 5) {
-        Some(sel) => plan.group_items.push(group_item(
+    // Both exported selections are one-based. Only the group's size index is zero-based.
+    match h.order_size_sel {
+        slot @ 1..=6 => plan.group_items.push(group_item(
             "group.order_size_sel",
             PreviewCaption::OrderSizeSelection,
-            format!("B{}", sel + 1),
-            PlannedValue::OrderSizeSel(sel),
+            format!("B{slot}"),
+            PlannedValue::OrderSizeSel(slot as usize - 1),
         )),
-        None => plan.warnings.push(ImportWarning::OrderSizeSelection {
+        _ => plan.warnings.push(ImportWarning::OrderSizeSelection {
             value: h.order_size_sel,
         }),
     }
@@ -656,11 +649,14 @@ fn map_core(mb: &MoonBotConfig, plan: &mut MoonBotImportPlan) {
             values: h.fixed_sell_prices,
         });
     }
-    if h.fixed_sell_sel <= 5 {
+    if !mb.fixed_sell_mode {
+        return;
+    }
+    if (1..=6).contains(&h.fixed_sell_sel) {
         plan.group_items.push(group_item(
             "group.fixed_sell_sel",
             PreviewCaption::FixedSellSelection,
-            format!("S{}", h.fixed_sell_sel + 1),
+            format!("S{}", h.fixed_sell_sel),
             PlannedValue::FixedSellSel(h.fixed_sell_sel),
         ));
     } else {

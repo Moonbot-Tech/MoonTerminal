@@ -175,6 +175,7 @@ fn trading_xtmode_is_read_from_a_complete_export() {
 fn unsupported_optional_blocks_do_not_reject_import() {
     let imported = parse_payload(&full_payload(&[])).unwrap();
     assert!(!imported.x_t_mode);
+    assert!(!imported.fixed_sell_mode);
     assert_eq!(
         imported.ui.hotkeys.fixed_sell_prices,
         [1.0, 5.0, 10.0, 25.0, 50.0, 100.0]

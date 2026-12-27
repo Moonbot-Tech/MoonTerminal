@@ -1,7 +1,7 @@
 //! Daily snapshots of the authoritative strategy database.
 //!
-//! Scheduled snapshots are anchored to 12:00 UTC. An inherited database checks the latest due slot
-//! at startup; a fresh database performs the same catch-up immediately after lazy initialization.
+//! Daily snapshots use the committed data at startup and at 12:00 UTC. A new database
+//! with no strategy rows skips the slot without delaying other backups.
 //! SQLite writes each consistent copy into a process-owned staging directory; one directory rename
 //! then publishes the completed snapshot without exposing a partial database.
 
@@ -88,18 +88,7 @@ fn prune(backups: &Path, current_slot_ms: i64) -> usize {
 }
 
 /// Back up the latest scheduled slot, or report that the lazy database is still absent.
-fn backup_due_into(
-    src: &Path,
-    backups: &Path,
-    now_ms: i64,
-    topology_generation: u64,
-    publish_if_current: impl FnOnce(
-        u64,
-        &SnapshotStore<'_>,
-        &Path,
-        &str,
-    ) -> anyhow::Result<Option<ExactPublication>>,
-) -> anyhow::Result<DueOutcome> {
+fn backup_due_into(src: &Path, backups: &Path, now_ms: i64) -> anyhow::Result<DueOutcome> {
     let slot = due_slot_ms(now_ms);
     let stamp = utc_stamp_compact(slot);
     let destination = backups.join(&stamp);
@@ -115,24 +104,11 @@ fn backup_due_into(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    match std::fs::symlink_metadata(src) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
-        Ok(_) => anyhow::bail!("strategy database source is not a file: {}", src.display()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(DueOutcome::SourceMissing);
-        }
-        Err(error) => {
-            return Err(anyhow::Error::from(error).context(format!(
-                "strategy database is not readable: {}",
-                src.display()
-            )));
-        }
+    if !source_has_strategy_rows_at(src)? {
+        return Ok(DueOutcome::Empty);
     }
     let (store, staging) = assemble_snapshot(src, backups)?;
-    let Some(published) = publish_if_current(topology_generation, &store, &staging, &stamp)? else {
-        store.discard_staging(&staging);
-        return Ok(DueOutcome::Pending);
-    };
+    let published = store.publish_exact(&staging, &stamp, is_completed_snapshot)?;
     prune(backups, slot);
     Ok(match published {
         ExactPublication::Created(path) => DueOutcome::Created(path),
@@ -140,19 +116,12 @@ fn backup_due_into(
     })
 }
 
-/// Back up the latest due strategy slot for one ready topology generation.
-pub(crate) fn backup_due_at(now_ms: i64, topology_generation: u64) -> anyhow::Result<DueOutcome> {
+/// Back up the latest due slot without waiting for every configured core.
+pub(crate) fn backup_due_at(now_ms: i64) -> anyhow::Result<DueOutcome> {
     backup_due_into(
         &paths::strategies_db_path(),
         &paths::strategies_backups_dir(),
         now_ms,
-        topology_generation,
-        |generation, store, staging, stamp| {
-            crate::backups::with_current_strategy_topology(generation, || {
-                store.publish_exact(staging, stamp, is_completed_snapshot)
-            })
-            .transpose()
-        },
     )
 }
 
@@ -180,28 +149,26 @@ pub(crate) fn snapshot_now() -> anyhow::Result<PathBuf> {
 
 /// Return whether the existing strategy database contains at least one durable head row.
 pub(crate) fn source_has_strategy_rows() -> bool {
-    let path = paths::strategies_db_path();
-    source_has_strategy_rows_at(&path)
+    source_has_strategy_rows_at(&paths::strategies_db_path()).unwrap_or(false)
 }
 
-/// Probe one database path read-only for at least one durable strategy head row.
-fn source_has_strategy_rows_at(path: &Path) -> bool {
-    if !std::fs::symlink_metadata(path)
-        .map(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return false;
+/// A missing or empty lazy database skips the slot. A read error should retry.
+fn source_has_strategy_rows_at(path: &Path) -> anyhow::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.is_file() => {
+            anyhow::bail!("strategy database source is not a file: {}", path.display())
+        }
+        Ok(metadata) if metadata.len() == 0 => return Ok(false),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
     }
-    super::open_ro(path)
-        .and_then(|connection| {
-            connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM strategies LIMIT 1)",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-        })
-        .map(|exists| exists != 0)
-        .unwrap_or(false)
+    let connection = super::open_ro(path)?;
+    Ok(
+        connection.query_row("SELECT EXISTS(SELECT 1 FROM strategies)", [], |row| {
+            row.get(0)
+        })?,
+    )
 }
 
 #[cfg(test)]

@@ -206,7 +206,7 @@ impl Shell {
             if newly_hidden & control.bit() == 0 {
                 lite.pin(control);
             } else {
-                self.set_metric_popup_open(metric, false, window, cx);
+                self.set_metric_popup_open(metric, false, None, window, cx);
                 closed = true;
             }
         }

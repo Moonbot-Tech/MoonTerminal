@@ -12,11 +12,11 @@ use moon_core::session::panic_override::PanicLocal;
 use std::time::Instant;
 
 /// The one core every case configures, in window group [`GROUP`].
-const CORE: u64 = 7;
+pub const CORE: u64 = 7;
 /// The window group [`CORE`] belongs to.
-const GROUP: &str = "UNIT_GROUP";
+pub const GROUP: &str = "UNIT_GROUP";
 /// A market name no core carries.
-const MARKET: &str = "XALPHAUSDT";
+pub const MARKET: &str = "XALPHAUSDT";
 
 /// A session manager with no cores, its data root moved to a scratch directory.
 ///
@@ -62,9 +62,9 @@ fn server(own_trade_config: bool) -> ServerConfig {
 }
 
 /// Everything a [`ManualEdit`] borrows, owned by the test.
-struct Host {
+pub struct Host {
     state: ManualTrading,
-    session: SessionManager,
+    pub session: SessionManager,
     config: AppConfig,
     preview: Option<AppConfig>,
     config_dirty: bool,
@@ -73,7 +73,7 @@ struct Host {
 impl Host {
     /// A host with one core and, when `draft` is set, a Settings window open on a copy of the
     /// config.
-    fn new(own_trade_config: bool, draft: bool) -> Self {
+    pub fn new(own_trade_config: bool, draft: bool) -> Self {
         let config = AppConfig::headless(vec![server(own_trade_config)]);
         Self {
             state: ManualTrading::default(),
@@ -85,7 +85,7 @@ impl Host {
     }
 
     /// The writer view over this host.
-    fn edit(&mut self) -> ManualEdit<'_> {
+    pub fn edit(&mut self) -> ManualEdit<'_> {
         ManualEdit {
             state: &mut self.state,
             session: &self.session,
@@ -94,6 +94,77 @@ impl Host {
             config_dirty: &mut self.config_dirty,
         }
     }
+}
+
+#[test]
+fn an_acknowledged_or_expired_sell_price_request_stops_overriding_the_core() {
+    use super::super::types::{IGNORE_SELL_LOCAL_TTL, IgnoreSellLocal};
+    use moon_core_settings::{SharedConfig, core_config_from_proto};
+
+    let mut host = Host::new(false, false);
+    let publish = |host: &mut Host, value, target| {
+        let mut config = core_config_from_proto(&SharedConfig::default());
+        config.manual.ignore_strat_sell_price = value;
+        config.general.take_profit_pct = target;
+        let store = host.session.store_mut();
+        store.ensure(CORE);
+        store
+            .core_mut(CORE)
+            .unwrap()
+            .apply(moon_core::feed::FeedMsg::CoreConfig {
+                config,
+                from_full_snapshot: true,
+            });
+    };
+    let click = |host: &mut Host, want| {
+        host.state.ignore_sell_local.insert(
+            CORE,
+            IgnoreSellLocal {
+                sent_rev: host.session.store().core(CORE).unwrap().ignore_sell_rev,
+                want,
+                at: Instant::now(),
+            },
+        );
+    };
+    publish(&mut host, false, 1.0);
+    click(&mut host, true);
+    publish(&mut host, false, 2.0);
+    assert!(!host.edit().tick_ignore_sell());
+    assert_eq!(host.edit().view().ignore_strat_sell_price(CORE), Some(true));
+    // Both changes can be delivered by a single drain before the next tick.
+    publish(&mut host, true, 2.0);
+    publish(&mut host, false, 2.0);
+    assert_eq!(
+        host.edit().view().ignore_strat_sell_price(CORE),
+        Some(false)
+    );
+    assert!(host.edit().tick_ignore_sell());
+
+    // A quick reversal cannot be acknowledged by the pre-click false.
+    click(&mut host, true);
+    click(&mut host, false);
+    assert!(!host.edit().tick_ignore_sell());
+    publish(&mut host, true, 3.0);
+    assert!(!host.edit().tick_ignore_sell());
+    assert_eq!(
+        host.edit().view().ignore_strat_sell_price(CORE),
+        Some(false)
+    );
+    publish(&mut host, false, 3.0);
+    assert!(host.edit().tick_ignore_sell());
+
+    click(&mut host, true);
+    publish(&mut host, true, 3.0);
+    assert_eq!(host.edit().view().ignore_strat_sell_price(CORE), Some(true));
+    assert!(host.edit().tick_ignore_sell());
+    assert_eq!(host.edit().view().ignore_strat_sell_price(CORE), Some(true));
+
+    click(&mut host, false);
+    host.state.ignore_sell_local.get_mut(&CORE).unwrap().at -= IGNORE_SELL_LOCAL_TTL;
+    assert_eq!(host.edit().view().ignore_strat_sell_price(CORE), Some(true));
+    assert!(host.edit().tick_ignore_sell());
+    assert!(host.state.ignore_sell_local.is_empty());
+    assert_eq!(host.state.panic_rev, 0);
 }
 
 /// A group write lands in the live config AND in the open Settings draft, and schedules a save;
@@ -144,6 +215,40 @@ fn a_group_write_reaches_the_open_draft_and_schedules_a_save() {
     );
 }
 
+#[test]
+fn changing_a_stop_preserves_unsaved_sell_presets_in_both_scopes() {
+    use moon_core::feed::ClientSettingsEdit;
+    for own in [false, true] {
+        let mut host = Host::new(own, true);
+        let preview = host.preview.as_mut().unwrap();
+        let trade = if own {
+            preview.servers[0].trade.as_mut().unwrap()
+        } else {
+            &mut preview.group_mut(GROUP).trade
+        };
+        trade.order_size_sel = 1;
+        trade.exit.fixed_sell_slot = Some(3);
+        trade.exit.fixed_sell_pcts[2] = 1.5;
+        let mut expected = trade.clone();
+        expected.exit.stop_loss_enabled = true;
+        assert!(host.edit().edit_group_exit(
+            GROUP,
+            Some(CORE),
+            ClientSettingsEdit::PanicIfPriceDrop(true)
+        ));
+        let preview = host.preview.as_ref().unwrap();
+        let actual = if own {
+            preview.servers[0].trade.as_ref().unwrap()
+        } else {
+            &preview.group_ref(GROUP).unwrap().trade
+        };
+        assert_eq!(*actual, expected);
+        let live = host.edit().view().effective_group_exit(GROUP, Some(CORE)).0;
+        assert!(live.stop_loss_enabled);
+        assert_eq!(live.fixed_sell_slot, None);
+    }
+}
+
 /// A write lands in the active core's own generation while that core keeps one, and in the group's
 /// otherwise; the draft follows either way.
 ///
@@ -179,6 +284,44 @@ fn the_active_core_routes_a_write_to_its_own_generation() {
         "with no active core the group takes the write"
     );
     assert_eq!(own(&host.config), 123.0);
+}
+
+#[test]
+fn a_wizard_core_cannot_edit_an_unassigned_draft_row_with_the_same_runtime_id() {
+    use moon_core::feed::ClientSettingsEdit;
+    let mut host = Host::new(true, true);
+    let mut other = server(false);
+    other.uid = 0;
+    other.name = "Unsaved".into();
+    host.preview.as_mut().unwrap().servers.insert(0, other);
+    let mut edit = host.edit();
+    edit.set_order_size_value(GROUP, Some(CORE), 0, 125.5);
+    edit.edit_group_exit(GROUP, Some(CORE), ClientSettingsEdit::StopLossPct(-3.));
+    edit.edit_group_exit(GROUP, Some(CORE), ClientSettingsEdit::ScalpTakeProfit(0.56));
+    edit.set_strat_slot_strategy(CORE, 0, "Strategy".into());
+    edit.set_default_alert_strategy(CORE, 51);
+    edit.set_manual_strat(CORE, true, 0);
+    let mut saved = host.preview.take().unwrap();
+    saved.persistence_snapshot().unwrap();
+    let rows: Vec<_> = saved
+        .servers
+        .iter()
+        .map(|row| toml::from_str::<ServerConfig>(&toml::to_string(row).unwrap()).unwrap())
+        .collect();
+    assert_ne!(rows[0].uid, CORE);
+    assert!(rows[0].trade.is_none());
+    assert!(rows[0].manual_strategy.is_none());
+    assert!(rows[0].strat_slots.is_none());
+    assert_eq!(rows[0].default_alert_strategy, 0);
+    let own = &rows[1];
+    assert_eq!(own.uid, CORE);
+    assert_eq!(own.default_alert_strategy, 51);
+    let trade = own.trade.as_ref().unwrap();
+    assert_eq!(trade.order_sizes_usd[0], 125.5);
+    assert_eq!(trade.exit.stop_loss_pct, -3.);
+    assert_eq!(trade.exit.take_profit_pct, 0.56);
+    assert_eq!(own.strat_slots.as_ref().unwrap()[0].strategy, "Strategy");
+    assert!(own.manual_strategy.as_ref().unwrap().on);
 }
 
 /// Re-selecting the strategy already stored writes nothing and schedules no save.

@@ -3,6 +3,7 @@
 
 use gpui::*;
 use moon_core::feed::ClientSettingsEdit;
+use moon_core::session::CoreId;
 use moon_core::util::fmt::{Form, short};
 use moon_ui::{
     MoonAccent, MoonInput, MoonInputState, MoonSegmentDensity, MoonSegmentItem,
@@ -11,7 +12,7 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::fmt::{fmt_sell_pct, scroll_dy, wheel_step};
-use crate::{Backend, design};
+use crate::{Backend, design, shell::Shell};
 
 /// Base floor for a preset cell's fitted width.
 const MIN_CELL_W: f32 = 34.0;
@@ -248,6 +249,24 @@ pub(super) fn sell_labels(pcts: [f64; 6]) -> [String; 6] {
     labels(pcts, |pct| format!("{}%", fmt_sell_pct(pct)))
 }
 
+/// A detect can switch the active core before this frame is repainted.
+/// Two cores using the same group presets still address the same values.
+pub(super) fn preset_group<'a>(
+    target: Option<&'a (String, Option<CoreId>)>,
+    backend: &Backend,
+    sell: bool,
+) -> Option<&'a str> {
+    let (group, shown) = target?;
+    let owner = if sell {
+        super::TradeMetric::Tp.target(backend, group)?.core
+    } else {
+        backend
+            .manual()
+            .manual_write_core(backend.active_trade_core(group))
+    };
+    (owner == *shown).then_some(group)
+}
+
 /// Build the order-size preset strip.
 ///
 /// Single click selects and persists a preset, double click requests inline editing, and
@@ -259,10 +278,8 @@ pub(super) fn sell_labels(pcts: [f64; 6]) -> [String; 6] {
 ///     edit_ix: Zero-based cell to replace with the inline editor.
 ///     input: Shared editor state.
 ///     backend: Application state receiving edits.
-///     group: Window group that owns the local USD presets; `None` disables the strip — used
-///         when the displayed core and the write target disagree (goal A2 FIX-3), so a click,
-///         double-click, or wheel step cannot mutate a source other than the one on screen.
-///     unit: USDT-equivalent unit shown in tooltips.
+///     target: Group and optional private owner shown in this frame. None disables the strip.
+///     shell: The window that owns the editor.
 ///
 /// Returns:
 ///     The configured segmented control.
@@ -272,47 +289,46 @@ pub(super) fn size_strip(
     edit_ix: Option<usize>,
     input: &Entity<MoonInputState>,
     backend: Entity<Backend>,
-    group: Option<String>,
-    unit: &str,
+    target: Option<(String, Option<CoreId>)>,
+    shell: Entity<Shell>,
 ) -> impl IntoElement {
-    let interactive = group.is_some();
-    let unit = unit.to_string();
+    let interactive = target.is_some();
+    let unit = super::toolbar::SIZE_UNIT;
     let items = (0..cells.count).map(|index| {
         cells.items[index]
             .clone()
             .selected(sel == index)
             .disabled(!interactive)
-            .tooltip(t!("toolbar.size_hint", n = index + 1, unit = unit.as_str()).to_string())
+            .tooltip(t!("toolbar.size_hint", n = index + 1, unit = unit).to_string())
     });
 
     let click_backend = backend.clone();
-    let click_group = group.clone();
+    let click_target = target.clone();
     let mut segment = MoonSegmentedControl::new("toolbar-size-presets")
         .accent(MoonAccent::Amber)
         .density(cells.density)
         .items(items)
-        .on_click(move |index, event, _, app| {
-            let Some(click_group) = click_group.as_deref() else {
+        .on_click(move |index, event, window, app| {
+            let Some(group) = preset_group(click_target.as_ref(), click_backend.read(app), false)
+            else {
                 return;
             };
-            click_backend.update(app, |backend, cx| {
-                match size_click_action(index, event.click_count()) {
-                    SizeClickAction::Select(index) => {
-                        backend.set_order_size_sel(click_group, index);
-                    }
-                    SizeClickAction::Edit(index) => {
-                        backend.order_size_edit_req = Some((click_group.to_string(), index));
-                    }
+            match size_click_action(index, event.click_count()) {
+                SizeClickAction::Select(index) => click_backend.update(app, |backend, cx| {
+                    backend.set_order_size_sel(group, index);
+                    backend.order_size_rev = backend.order_size_rev.wrapping_add(1);
+                    cx.notify();
+                }),
+                SizeClickAction::Edit(index) => {
+                    shell.update(app, |s, cx| s.open_preset_edit(index, false, window, cx))
                 }
-                backend.order_size_rev = backend.order_size_rev.wrapping_add(1);
-                cx.notify();
-            });
+            }
         })
         .on_scroll(move |index, event, _, app| {
             let Some(up) = wheel_step_dir(event.modifiers, event.delta) else {
                 return;
             };
-            let Some(group) = group.as_deref() else {
+            let Some(group) = preset_group(target.as_ref(), backend.read(app), false) else {
                 return;
             };
             backend.update(app, |backend, cx| {
@@ -354,8 +370,8 @@ pub(super) fn size_strip(
 ///     edit_ix: Zero-based cell to replace with the inline editor.
 ///     input: Shared editor state.
 ///     backend: Application state receiving edits.
-///     group: Interactive group; absence disables the strip — also used when the displayed core
-///         and the write target disagree (goal A2 FIX-3).
+///     target: Group and optional private owner shown in this frame. None disables the strip.
+///     shell: The window that owns the editor.
 ///
 /// Returns:
 ///     The configured segmented control.
@@ -365,9 +381,10 @@ pub(super) fn sell_strip(
     edit_ix: Option<usize>,
     input: &Entity<MoonInputState>,
     backend: Entity<Backend>,
-    group: Option<String>,
+    target: Option<(String, Option<CoreId>)>,
+    shell: Entity<Shell>,
 ) -> impl IntoElement {
-    let interactive = group.is_some();
+    let interactive = target.is_some();
     let items = (0..cells.count).map(|index| {
         let mut item = cells.items[index]
             .clone()
@@ -380,30 +397,31 @@ pub(super) fn sell_strip(
     });
 
     let click_backend = backend.clone();
-    let click_group = group.clone();
+    let click_target = target.clone();
     let mut segment = MoonSegmentedControl::new("toolbar-sell-presets")
         .accent(MoonAccent::Blue)
         .density(cells.density)
         .items(items)
-        .on_click(move |index, event, _, app| {
-            let Some(group) = click_group.as_deref() else {
+        .on_click(move |index, event, window, app| {
+            let Some(group) = preset_group(click_target.as_ref(), click_backend.read(app), true)
+            else {
                 return;
             };
+            let action = sell_click_action(index, sel_slot, event.click_count());
             click_backend.update(app, |backend, cx| {
-                let action = sell_click_action(index, sel_slot, event.click_count());
-                if let SellClickAction::Edit(index) = action {
-                    backend.sell_edit_req = Some((group.to_string(), index));
-                }
                 backend.edit_group_exit(group, action.exit_edit());
                 backend.order_size_rev = backend.order_size_rev.wrapping_add(1);
                 cx.notify();
             });
+            if let SellClickAction::Edit(index) = action {
+                shell.update(app, |s, cx| s.open_preset_edit(index, true, window, cx));
+            }
         })
         .on_scroll(move |index, event, _, app| {
             let Some(up) = wheel_step_dir(event.modifiers, event.delta) else {
                 return;
             };
-            let Some(group) = group.as_deref() else {
+            let Some(group) = preset_group(target.as_ref(), backend.read(app), true) else {
                 return;
             };
             backend.update(app, |backend, cx| {

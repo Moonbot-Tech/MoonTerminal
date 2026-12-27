@@ -13,7 +13,7 @@ use gpui::*;
 use moon_ui::{MoonInputState, MoonSliderState};
 
 use moon_core::util::fmt::{DecimalPolicy, parse_decimal};
-use moon_core_settings::{CoreConfig, FieldMask};
+use moon_core_settings::{CoreChangeSet, CoreConfig, FieldMask};
 
 use moon_core::session::CoreId;
 
@@ -70,29 +70,30 @@ pub(crate) fn fmt_hhmm(minutes: u16) -> String {
 }
 
 impl Shell {
-    /// Seed the draft from the core the popup belongs to.
-    ///
-    /// Returns `false` when that core has no configuration yet, which is the normal state for the
-    /// first few seconds after connecting: the runtime is still fetching the full snapshot, and the
-    /// tabs render their waiting placeholder until it lands.
-    pub(super) fn seed_core_draft(&mut self, cx: &App) -> bool {
-        let Some(core) = self.core_settings_target else {
-            return false;
+    /// Follow the core while the user has no edits. Re-seeding an unchanged
+    /// page on every render would move the caret under their fingers.
+    pub(super) fn sync_core_draft(&mut self, cx: &App) {
+        if self.core_settings_draft != self.core_settings_seed {
+            return;
+        }
+        let Some(target) = self.core_settings_target else {
+            return;
         };
         let Some(config) = self
             .backend
             .read(cx)
             .session
             .store()
-            .core(core)
-            .and_then(|d| d.core_config.clone())
+            .core(target.core)
+            .and_then(|d| d.live_core_config())
         else {
-            return false;
+            return;
         };
-        self.core_settings_seed = Some(config.clone());
-        self.core_settings_draft = Some(config);
-        self.core_settings_editors.reseeded();
-        true
+        if self.core_settings_seed.as_ref() != Some(config) {
+            self.core_settings_seed = Some(config.clone());
+            self.core_settings_draft = Some(config.clone());
+            self.core_settings_editors.reseeded();
+        }
     }
 
     /// Apply one staged change to the draft, if a draft exists.
@@ -115,17 +116,9 @@ impl Shell {
     }
 
     /// Send the draft to the core the popup belongs to and close the popup, as Moonbot's OK does.
-    ///
-    /// Refused outright when the active core has moved since the popup opened — the values on
-    /// screen describe the seeded core, and writing them into another one is exactly the confusion
-    /// [`resolve_core_settings_write`] exists to prevent.
-    pub(crate) fn commit_core_draft(&mut self, cx: &mut Context<Self>) {
-        // Clicking a button does not blur a MoonInput in this codebase, so the blacklist editor's
-        // Blur has NOT fired by the time OK runs: without this the popup would commit the text the
-        // field held when it was last blurred and silently discard what the user just typed.
-        self.stage_blacklist_text(cx);
+    pub(crate) fn commit_core_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(draft), Some(seed)) = (
-            self.core_settings_draft.clone(),
+            self.core_settings_draft.as_ref(),
             self.core_settings_seed.as_ref(),
         ) else {
             return;
@@ -136,58 +129,18 @@ impl Shell {
             self.core_settings_target,
             draft,
             seed,
-            FieldMask::RENDERED_SECTIONS,
             cx,
         ) {
-            // The page reached nothing. Closing anyway is what makes a refused write look like a
-            // save, so the popup stays up: pressing OK again once the core is back is the recovery,
-            // and dismissing it is still the way out. The expert window answers the same case with
-            // a banner, which a popover has no room for.
+            use moon_ui::{MoonNotification, MoonWindowExt as _};
+            window.push_notification(
+                MoonNotification::warning(rust_i18n::t!("core_settings.not_sent").to_string()),
+                cx,
+            );
             cx.notify();
             return;
         }
         self.close_core_settings_popup();
         cx.notify();
-    }
-
-    /// Re-seed an UNTOUCHED popup from the core's newest configuration.
-    ///
-    /// A write sends the whole projection, so a popup left open while a coin is blacklisted from
-    /// the context menu (or a toolbar control moves) would put the old page back on OK. Re-seeding
-    /// is safe only while the draft still equals what it was seeded with: once the user has changed
-    /// anything, their edits outrank the core's newer values, and overwriting them mid-edit is the
-    /// worse failure.
-    ///
-    /// Returns whether the draft was replaced, so the caller re-seeds the text editors bound to it
-    /// — and ONLY then: writing them on every render would move the caret while the user types.
-    pub(super) fn refresh_untouched_core_draft(&mut self, cx: &App) -> bool {
-        let Some(core) = self.core_settings_target else {
-            return false;
-        };
-        let untouched = match (&self.core_settings_draft, &self.core_settings_seed) {
-            (Some(draft), Some(seed)) => draft == seed,
-            _ => return false,
-        };
-        if !untouched {
-            return false;
-        }
-        let latest = self
-            .backend
-            .read(cx)
-            .session
-            .store()
-            .core(core)
-            .and_then(|d| d.core_config.clone());
-        let Some(latest) = latest else {
-            return false;
-        };
-        if self.core_settings_seed.as_ref() == Some(&latest) {
-            return false;
-        }
-        self.core_settings_seed = Some(latest.clone());
-        self.core_settings_draft = Some(latest);
-        self.core_settings_editors.reseeded();
-        true
     }
 
     /// Discard the draft and close the popup, as Moonbot's Cancel does.
@@ -245,39 +198,74 @@ impl editors::CoreDraftHost for Shell {
 
 /// Send one staged page to the core it was seeded from, as Moonbot's OK does.
 ///
-/// The compact gear popup's send: it stages a whole projection of the group's ACTIVE core and must
-/// refuse to write it into a core that moved underneath it, so the [`resolve_core_settings_write`]
-/// guard sits here, in front of [`send_core_config_to`], which carries everything else.
-///
-/// Args:
-///     backend: Application state holding the session the page travels through.
-///     group: Group whose active trading core the seed is checked against.
-///     seeded: Core the page was seeded from; the only core it may reach.
-///     draft: Staged page, taken by value because the leverage clamp below rewrites it.
-///     seeded_from: The page `draft` was seeded with; see [`send_core_config_to`].
-///     cx: Application context used to read the session.
-///
-/// Returns:
-///     Whether the page actually reached the session for the seeded core. A caller that closes on
-///     OK must close only on `true`: closing on a refused write is indistinguishable from a save.
 pub(crate) fn send_core_config(
     backend: &Entity<Backend>,
     group: &str,
-    seeded: Option<CoreId>,
-    draft: CoreConfig,
-    seeded_from: &CoreConfig,
-    sections: FieldMask,
+    seeded: Option<super::CoreSettingsTarget>,
+    draft: &CoreConfig,
+    seed: &CoreConfig,
     cx: &App,
 ) -> bool {
     let b = backend.read(cx);
-    let active = b.active_trade_core(group);
-    let Some(core) = resolve_core_settings_write(seeded, active) else {
-        // Silence here would be indistinguishable from a successful save: the surface closes either
-        // way, and the user pressed OK expecting the values on screen to be applied.
-        log::warn!("core settings OK ignored: the active core moved since the page was seeded");
+    let Some(core) = resolve_core_settings_write(seeded, b, group) else {
         return false;
     };
-    send_core_config_to(b, core, draft, seeded_from, sections)
+    if draft == seed {
+        return true;
+    }
+    let Some(live) = b
+        .session
+        .store()
+        .core(core)
+        .and_then(|d| d.live_core_config())
+    else {
+        return false;
+    };
+    let (page, mask) = popup_edits(seed, draft, live);
+    mask == FieldMask::EMPTY || send_core_config_to(b, core, page, live, mask)
+}
+
+/// Carry only what this editor changed onto the latest live page. The shared
+/// multi-core field table intentionally excludes the single-core leverage area.
+pub(super) fn popup_edits(
+    seed: &CoreConfig,
+    draft: &CoreConfig,
+    live: &CoreConfig,
+) -> (CoreConfig, FieldMask) {
+    let mut changes = CoreChangeSet::default();
+    changes.seed(seed);
+    changes.note_edit(draft, seed);
+    let mut page = live.clone();
+    changes.overlay(&mut page);
+    let mut mask = changes.mask();
+    if draft.leverage != seed.leverage {
+        let (old, new, dst) = (&seed.leverage, &draft.leverage, &mut page.leverage);
+        // These two checkboxes are mutually exclusive, even if neither was on at open.
+        if (new.auto_isolated, new.auto_cross) != (old.auto_isolated, old.auto_cross) {
+            dst.auto_isolated = new.auto_isolated;
+            dst.auto_cross = new.auto_cross;
+        }
+        if new.tlg_report != old.tlg_report {
+            dst.tlg_report = new.tlg_report;
+        }
+        if new.auto_max_order != old.auto_max_order {
+            dst.auto_max_order = new.auto_max_order;
+        }
+        if new.auto_lev_up != old.auto_lev_up {
+            dst.auto_lev_up = new.auto_lev_up;
+        }
+        if new.auto_fix_lev != old.auto_fix_lev {
+            dst.auto_fix_lev = new.auto_fix_lev;
+        }
+        if new.fix_lev != old.fix_lev {
+            dst.fix_lev = new.fix_lev;
+        }
+        if new.lev_control != old.lev_control {
+            dst.lev_control.clone_from(&new.lev_control);
+        }
+        mask = mask.with_leverage();
+    }
+    (page, mask)
 }
 
 /// Send one projection to one named core.
@@ -318,13 +306,7 @@ pub(crate) fn send_core_config_to(
     if draft.leverage.auto_fix_lev || draft.leverage.fix_lev != 0 {
         draft.leverage.fix_lev = draft.leverage.fix_lev.clamp(1, MAX_FIX_LEVERAGE);
     }
-    // The mask comes from the CALLER, because what a surface may write is what it DRAWS, and a
-    // draft seeded when that surface opened is stale everywhere the user could not see it. The
-    // compact popup draws all five rendered sections and names all five; the expert window names
-    // only the areas of the FIELDS its user actually changed, so its OK cannot write its own
-    // frozen copy of a page nobody opened back over a change made elsewhere while it stood open.
-    // Neither can name the manual block at all: no mask reachable from here carries it, checkbox on
-    // or off.
+    // Each surface supplies the mask of its actual edits.
     // Read before the page is handed over, so the send below can consume it without a clone of the
     // whole projection. Only meaningful when this write names `general`: the value is the surface's
     // own copy of that section, frozen when it was seeded, and applying it from a mask that does not
@@ -366,6 +348,7 @@ pub(crate) fn send_core_config_to(
         )
     {
         log::warn!("blacklist send failed: {error:#}");
+        return false;
     }
     if let Err(error) = b.session.edit_core_config(core, draft, sections) {
         // The page never reached the session. Reporting success here is what would let a caller

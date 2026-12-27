@@ -69,3 +69,32 @@ fn failed_second_file_keeps_joint_snapshot_for_retry() {
     assert!(docks.exists());
     std::fs::remove_dir_all(dir).expect("temporary persistence directory must be removed");
 }
+
+#[test]
+fn either_unread_half_prevents_staging_a_replacement_for_both() {
+    for blocked in ["docks.json", "detached.json"] {
+        let dir = temp_dir(blocked);
+        let pending = dir.join("pending.json");
+        let docks = dir.join("docks.json");
+        let detached = dir.join("detached.json");
+        std::fs::write(&docks, "{}").unwrap();
+        std::fs::write(&detached, "[]").unwrap();
+        let path = dir.join(blocked);
+        std::fs::write(&path, "[").unwrap();
+        let _: Vec<String> = moon_core::config::load_json(&path, blocked);
+        let specs = vec![DetachedSpec::new("alpha".into(), "orders".into())];
+        assert!(!save_all_to_paths(
+            &HashMap::new(),
+            &specs,
+            &pending,
+            &docks,
+            &detached
+        ));
+        assert!(!pending.exists());
+        assert_eq!(std::fs::read(&path).unwrap(), b"[");
+        if path == docks {
+            assert_eq!(std::fs::read(&detached).unwrap(), b"[]");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

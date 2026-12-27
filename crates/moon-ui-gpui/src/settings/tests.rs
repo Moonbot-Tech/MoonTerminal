@@ -273,3 +273,156 @@ fn bench_s_settings_page_switch_all(cx: &mut gpui::TestAppContext) {
     );
     visual.update(|window, _| window.remove_window());
 }
+
+#[test]
+fn empty_and_foreign_imports_open_an_error_even_without_a_save_bar() {
+    use super::{SettingsView, Tab, import_preview::ImportState};
+    use crate::test_support::fixtures;
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::empty_and_foreign_imports_open_an_error_even_without_a_save_bar"
+        ),
+        1,
+        |backend, cx| {
+            super::open_on_tab(backend.clone(), None, None, Tab::StOverview, cx);
+            let handle = backend.read(cx).settings_window.unwrap();
+            let view = handle
+                .update(cx, |root, _, _| {
+                    root.view().clone().downcast::<SettingsView>().ok().unwrap()
+                })
+                .unwrap();
+            for (page, text) in [(Tab::StOverview, ""), (Tab::TgCore, "another application")] {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
+                view.update(cx, |view, cx| {
+                    view.active = page;
+                    view.start_moonbot_import(cx);
+                    assert!(
+                        matches!(&view.import, Some(ImportState::Error(msg)) if !msg.is_empty())
+                    );
+                    assert!(view.import_overlay(cx).is_some());
+                    view.import = None;
+                });
+            }
+            handle
+                .update(cx, |_, window, _| window.remove_window())
+                .unwrap();
+        },
+    );
+}
+
+#[test]
+fn cancelling_a_parent_close_keeps_the_settings_draft() {
+    use crate::test_support::fixtures;
+    use gpui::AnyWindowHandle;
+    use moon_ui::MoonWindowExt as _;
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::cancelling_a_parent_close_keeps_the_settings_draft"
+        ),
+        1,
+        |backend, cx| {
+            super::open(backend.clone(), None, None, cx);
+            let settings = backend.read(cx).settings_window.unwrap();
+            assert!(!super::defer_exit(&backend, cx, None, |_| panic!(
+                "a clean draft needs no callback"
+            )));
+            backend.update(cx, |b, cx| {
+                let preview = b.preview.as_mut().unwrap();
+                preview.confirm_quit = !b.config.confirm_quit;
+                cx.notify();
+            });
+            let owner = settings.window_id();
+            assert!(!super::defer_exit(&backend, cx, Some(owner), |_| panic!(
+                "unrelated group"
+            )));
+            settings
+                .update(cx, |root, _, cx| {
+                    let view = root
+                        .view()
+                        .clone()
+                        .downcast::<super::SettingsView>()
+                        .ok()
+                        .unwrap();
+                    view.update(cx, |view, _| view.owner_id = Some(owner));
+                })
+                .unwrap();
+            for closing in [Some(owner), None] {
+                assert!(super::defer_exit(&backend, cx, closing, |_| panic!(
+                    "cancelled exit"
+                )));
+                assert_eq!(
+                    settings
+                        .update(cx, |root, _, _| root.active_dialog_count())
+                        .unwrap(),
+                    1
+                );
+                AnyWindowHandle::from(settings)
+                    .update(cx, |_, window, cx| window.close_dialog(cx))
+                    .unwrap();
+                assert!(super::backend_dirty(backend.read(cx)));
+                assert!(backend.read(cx).settings_window.is_some());
+            }
+            settings
+                .update(cx, |_, window, _| window.remove_window())
+                .unwrap();
+        },
+    );
+}
+
+#[test]
+fn a_station_reply_closes_only_the_saved_draft() {
+    use crate::test_support::fixtures;
+    use std::{cell::Cell, rc::Rc};
+
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::a_station_reply_closes_only_the_saved_draft"
+        ),
+        1,
+        |backend, cx| {
+            super::open(backend.clone(), None, None, cx);
+            let settings = backend.read(cx).settings_window.unwrap();
+            let closed = Rc::new(Cell::new(false));
+            for (reply, changed) in [
+                (None, false),
+                (Some(Err("refused".into())), false),
+                (Some(Ok("saved".into())), true),
+                (Some(Ok("saved".into())), false),
+            ] {
+                let expected = matches!(reply, Some(Ok(_))) && !changed;
+                settings
+                    .update(cx, |root, window, cx| {
+                        let view = root
+                            .view()
+                            .clone()
+                            .downcast::<super::SettingsView>()
+                            .ok()
+                            .unwrap();
+                        view.update(cx, |view, cx| {
+                            let closed = closed.clone();
+                            view.close_after_station = Some(Rc::new(move |_, _| {
+                                assert!(expected);
+                                assert!(!closed.replace(true));
+                            }));
+                            backend.update(cx, |b, _| b.station.applying = true);
+                            view.close_after_station_sync(window, cx);
+                            assert!(view.close_after_station.is_some());
+                            backend.update(cx, |b, _| {
+                                b.station.applying = false;
+                                b.station.applied = reply;
+                                b.preview.as_mut().unwrap().confirm_quit =
+                                    b.config.confirm_quit ^ changed;
+                            });
+                            view.close_after_station_sync(window, cx);
+                            assert!(view.close_after_station.is_none());
+                        });
+                    })
+                    .unwrap();
+            }
+            cx.defer(move |_| assert!(closed.get()));
+        },
+    );
+}

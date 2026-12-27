@@ -215,6 +215,7 @@ impl Render for Shell {
         // The toolbar's `MoonPopover` owns the box and trigger-relative position. Keeping the metric
         // and content paired prevents the row from attaching one metric's editor to another button.
         self.reconcile_metric_popup(cx);
+        self.reconcile_presets(cx);
         let metric_popup = self
             .open_metric_popup
             .as_ref()
@@ -461,9 +462,9 @@ impl Render for Shell {
                     controls::toolbar(
                         &self.backend,
                         &self.group,
-                        self.size_edit.clone(),
+                        self.size_edit.map(|(_, ix)| ix),
                         &self.size_input,
-                        self.sell_edit.clone(),
+                        self.sell_edit.as_ref().map(|(_, ix, _)| *ix),
                         &self.sell_input,
                         &cx.entity(),
                         metric_popup,

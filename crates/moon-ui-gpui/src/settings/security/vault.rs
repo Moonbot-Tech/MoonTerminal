@@ -79,14 +79,15 @@ impl VaultError {
 /// UI thread once the operation grows a progress indicator. It is accepted here because it happens
 /// on an explicit Save click, at most once per click.
 ///
-/// All or nothing: a failure on the second password puts back the slots the first one changed.
-pub(super) fn apply(change: VaultChange) -> Result<(), VaultError> {
+/// Restore both slots on rejection. The caller keeps the same rollback point
+/// until the encrypted file has been replaced.
+pub(super) fn apply(change: VaultChange) -> Result<Snapshot, VaultError> {
     let before = snapshot();
-    let result = apply_both(change);
-    if result.is_err() {
+    if let Err(error) = apply_both(change) {
         restore(before);
+        return Err(error);
     }
-    result
+    Ok(before)
 }
 
 fn apply_both(change: VaultChange) -> Result<(), VaultError> {

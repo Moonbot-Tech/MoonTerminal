@@ -13,7 +13,7 @@ mod tests;
 
 pub(crate) use moon_app::manual_trading::{
     FIELD_USE_HOOK_STRATEGY, IGNORE_SELL_LOCAL_TTL, MANUAL_STRATEGY_KIND, ManualSource, ManualStop,
-    ManualTrading, MsExitOverlay, hook_of, manual_strategy_id, strat_field_value,
+    ManualTrading, hook_of, manual_strategy_id, strat_field_value,
 };
 use moon_app::manual_trading::{ManualEdit, ManualOrderRefusal, ManualOrderTerms, ManualView};
 
@@ -72,11 +72,6 @@ impl Backend {
             .set_order_size_value(group, active, ix, value);
     }
 
-    /// See [`ManualView::group_exit_settings`].
-    pub(crate) fn group_exit_settings(&self, group: &str) -> GroupExitSettings {
-        self.manual().group_exit_settings(group)
-    }
-
     /// See [`ManualEdit::edit_group_exit`]; the group's active trading core is resolved once,
     /// here, for every step of the edit — nothing the edit writes can move it.
     pub(crate) fn edit_group_exit(&mut self, group: &str, edit: ClientSettingsEdit) -> bool {
@@ -84,18 +79,11 @@ impl Backend {
         self.manual_mut().edit_group_exit(group, active, edit)
     }
 
-    /// See [`ManualEdit::seed_exit_from_strategy`].
-    pub(crate) fn seed_exit_from_strategy(&mut self, core: CoreId, strategy_id: u64) -> bool {
-        self.manual_mut().seed_exit_from_strategy(core, strategy_id)
-    }
-
-    /// See [`ManualEdit::tick_manual_exit_seed`].
-    pub(crate) fn tick_manual_exit_seed(&mut self) -> bool {
-        self.manual_mut().tick_manual_exit_seed()
-    }
-
     /// See [`ManualView::manual_exit_overlay`].
-    pub(crate) fn manual_exit_overlay(&self, core: CoreId) -> Option<MsExitOverlay> {
+    pub(crate) fn manual_exit_overlay(
+        &self,
+        core: CoreId,
+    ) -> Option<moon_app::manual_trading::ManualExit> {
         self.manual().manual_exit_overlay(core)
     }
 
@@ -283,9 +271,13 @@ impl Backend {
         self.manual_mut().set_ms_mb_logic(core, on);
     }
 
-    /// See [`ManualView::manual_stop`].
-    pub(crate) fn manual_stop(&self, core: CoreId) -> ManualStop {
-        self.manual().manual_stop(core)
+    /// See [`ManualView::manual_stop_and_exit`].
+    pub(crate) fn manual_stop_and_exit(
+        &self,
+        core: Option<CoreId>,
+    ) -> (ManualStop, Option<moon_app::manual_trading::ManualExit>) {
+        core.map(|core| self.manual().manual_stop_and_exit(core))
+            .unwrap_or((ManualStop::Free, None))
     }
 
     /// See [`ManualEdit::queue_visible_stop`].
@@ -343,11 +335,6 @@ impl Backend {
     /// See [`ManualView::manual_strat_unresolved`].
     pub(crate) fn manual_strat_unresolved(&self, core: CoreId) -> Option<&str> {
         self.manual().manual_strat_unresolved(core)
-    }
-
-    /// See [`ManualView::manual_strat_active`].
-    pub(crate) fn manual_strat_active(&self, core: CoreId) -> Option<u64> {
-        self.manual().manual_strat_active(core)
     }
 }
 

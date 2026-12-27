@@ -20,6 +20,9 @@ fn failed_config_load_preserves_the_original_on_save() {
             "detects",
             "arb",
             "badges",
+            "detect-badges",
+            "news-tags",
+            "updates",
             "figures",
         ] {
             for mode in ["corrupt", "unreadable"] {
@@ -129,6 +132,27 @@ fn failed_config_load_preserves_the_original_on_save() {
             |cfg| {
                 cfg.save();
             },
+        ),
+        "detect-badges" => preserve_config_fixture(
+            paths::badges_path(),
+            body,
+            unreadable,
+            super::BadgesConfig::load,
+            |cfg| cfg.save(),
+        ),
+        "news-tags" => preserve_config_fixture(
+            paths::news_tags_path(),
+            body,
+            unreadable,
+            super::NewsTagSettings::load,
+            |cfg| cfg.save(),
+        ),
+        "updates" => preserve_config_fixture(
+            paths::core_updates_path(),
+            body,
+            unreadable,
+            super::CoreUpdateHistory::load,
+            |cfg| assert!(cfg.save().is_err()),
         ),
         "figures" => preserve_config_fixture(
             paths::figures_path(),
@@ -264,7 +288,6 @@ fn plaintext_config_materializes_its_server_group() {
         "synthetic".to_string(),
         true,
         super::schema::SettingsFile::default(),
-        false,
     );
 
     assert_eq!(
@@ -289,7 +312,6 @@ fn a_plaintext_config_carries_every_core_it_was_given() {
         "synthetic".to_string(),
         true,
         super::schema::SettingsFile::default(),
-        false,
     );
 
     let cores: Vec<(u64, &str)> = config
@@ -348,7 +370,6 @@ fn a_plaintext_config_keeps_the_settings_it_was_given() {
         "synthetic".to_string(),
         true,
         settings,
-        false,
     );
 
     assert!(!config.charts_split_by_core);
@@ -409,7 +430,6 @@ fn one_core_in_the_default_group() -> AppConfig {
         "first".to_string(),
         true,
         super::schema::SettingsFile::default(),
-        false,
     )
 }
 
@@ -546,4 +566,182 @@ fn a_settings_save_after_the_wizard_keeps_the_newcomer_exit() {
     assert_eq!(exit.fixed_sell_slot, Some(1));
     assert_eq!(exit.effective_take_profit_pct(), 1.0);
     assert!(!preview.newcomer_exit_pending);
+}
+
+/// Keep process-wide paths, profile age and write protection private to one test.
+pub(super) fn in_test_profile(run: impl FnOnce()) {
+    const CHILD: &str = "MOON_TEMP_PROFILE_TEST";
+    let test = std::thread::current();
+    if std::env::var(CHILD).ok().as_deref() == test.name() {
+        assert!(super::paths::set_data_dir_override(
+            std::env::current_dir().unwrap()
+        ));
+        return run();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test.name().unwrap(), "--nocapture"])
+        .current_dir(dir.path())
+        .env_remove("MOON_CONFIG_PLAINTEXT")
+        .env(CHILD, test.name().unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn foreign_working_directory_toml_is_not_a_profile() {
+    in_test_profile(|| {
+        std::fs::write("config.toml", "[unrelated").unwrap();
+        assert_eq!(super::profile_age(), super::ProfileAge::FirstRun);
+        let cfg = AppConfig::load(None, false).unwrap();
+        assert!(cfg.newcomer_exit_pending && cfg.servers.is_empty());
+        std::fs::write("config.toml", "other = true").unwrap();
+        assert!(AppConfig::load(None, false).unwrap().servers.is_empty());
+        assert!(!super::paths::servers_path().exists());
+    });
+}
+
+#[test]
+fn starting_over_without_servers_keeps_the_profile() {
+    in_test_profile(|| {
+        let text = r#"
+            version = 18
+            language = "vi"
+            ui_scale = 1.25
+            next_uid = 42
+            [[core_groups]]
+            name = "desk"
+            cores = [3, 7, 9]
+        "#;
+        std::fs::write(super::paths::settings_path(), text).unwrap();
+        for _ in 0..2 {
+            let cfg = AppConfig::load(None, false).unwrap();
+            assert!(cfg.servers.is_empty() && !cfg.newcomer_exit_pending);
+            assert_eq!(cfg.language, super::Language::Vi);
+            assert_eq!(cfg.ui_scale, 1.25);
+            assert_eq!(cfg.next_uid.get(), 42);
+            assert_eq!(cfg.core_groups[0].cores, [3, 7, 9]);
+            super::store::write_settings(&cfg.split_files().1).unwrap();
+        }
+        assert!(!super::paths::servers_path().exists());
+    });
+}
+
+#[test]
+fn login_quarantine_survives_the_second_read_and_prevents_daily_rotation() {
+    use super::{SettingsReset, config_problems, paths, presentation_prefs, store};
+    in_test_profile(|| {
+        std::fs::write(paths::settings_path(), "[broken").unwrap();
+        std::fs::write(paths::servers_path(), "fixture").unwrap();
+        presentation_prefs();
+        assert_eq!(
+            std::fs::read_to_string(paths::settings_path().with_extension("toml.bak")).unwrap(),
+            "[broken"
+        );
+        let (settings, status) = store::read_settings();
+        assert_eq!(status, super::toml_io::ConfigLoad::Corrupt);
+        assert_eq!(
+            config_problems().settings_reset,
+            Some(SettingsReset::Quarantined)
+        );
+        store::write_settings(&settings).unwrap();
+        assert!(matches!(
+            super::backup_due_at(0),
+            Ok(crate::backups::DueOutcome::SourceMissing)
+        ));
+    });
+}
+
+#[test]
+fn only_missing_metadata_beside_connections_is_a_reset() {
+    use super::{SettingsReset, config_problems, paths, store};
+    in_test_profile(|| {
+        store::read_settings();
+        assert_eq!(config_problems().settings_reset, None);
+        std::fs::write(paths::servers_path(), "fixture").unwrap();
+        store::read_settings();
+        assert_eq!(
+            config_problems().settings_reset,
+            Some(SettingsReset::Missing)
+        );
+        std::fs::create_dir(paths::settings_path()).unwrap();
+        store::read_settings();
+        assert_eq!(
+            config_problems().settings_reset,
+            Some(SettingsReset::Unreadable)
+        );
+        std::fs::remove_dir(paths::settings_path()).unwrap();
+        std::fs::write(paths::settings_path(), "version = 18").unwrap();
+        store::read_settings();
+        assert_eq!(config_problems().settings_reset, None);
+        assert!(super::is_sealed(&paths::settings_path()));
+    });
+}
+
+#[test]
+fn a_bad_layout_key_keeps_its_neighbours_and_the_original() {
+    use super::{ProfileAge, WindowLayout, config_problems, paths};
+    in_test_profile(|| {
+        let path = paths::layout_path();
+        let text = "groups = 7\nscreener_columns = ['kept']\nchart_action_buttons_migrated = true";
+        std::fs::write(&path, text).unwrap();
+        let load = || WindowLayout::load(ProfileAge::Established);
+        let layout = load();
+        assert!(layout.chart_action_buttons_migrated);
+        assert_eq!(config_problems().layout_keys, ["groups"]);
+        assert!(layout.save());
+        assert_eq!(
+            std::fs::read_to_string(path.with_extension("toml.bak")).unwrap(),
+            text
+        );
+        assert_eq!(load().screener_columns, layout.screener_columns);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("kept"));
+    });
+}
+
+#[test]
+fn only_a_readable_layout_can_request_legacy_chart_migrations() {
+    use super::{ProfileAge, WindowLayout, paths};
+    in_test_profile(|| {
+        let markers = || {
+            let layout = WindowLayout::load(ProfileAge::Established);
+            [
+                layout.chart_graphics_from_theme_migrated,
+                layout.chart_action_buttons_migrated,
+                layout.chart_strategy_filters_migrated,
+                layout.chart_path_visibility_migrated,
+                layout.chart_book_width_migrated,
+            ]
+        };
+        assert_eq!(markers(), [true; 5]);
+        std::fs::write(paths::layout_path(), "groups = {}").unwrap();
+        assert_eq!(markers(), [false; 5]);
+        std::fs::write(paths::layout_path(), "[broken").unwrap();
+        assert_eq!(markers(), [true; 5]);
+    });
+}
+
+#[test]
+fn truncated_preferences_cannot_certify_a_profile_or_legacy_layout() {
+    use super::{ProfileAge, SettingsReset, WindowLayout, config_problems, paths, store};
+    in_test_profile(|| {
+        std::fs::write(paths::servers_path(), "fixture").unwrap();
+        std::fs::write(paths::settings_path(), "").unwrap();
+        std::fs::write(paths::layout_path(), "  ").unwrap();
+        store::read_settings();
+        assert_eq!(
+            config_problems().settings_reset,
+            Some(SettingsReset::Quarantined)
+        );
+        assert!(WindowLayout::load(ProfileAge::Established).chart_action_buttons_migrated);
+        assert!(matches!(
+            super::backup_due_at(0),
+            Ok(crate::backups::DueOutcome::SourceMissing)
+        ));
+    });
 }

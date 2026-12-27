@@ -144,3 +144,19 @@ created_ms = 5
     let reparsed: Header = toml::from_str(&text).unwrap();
     assert_eq!(toml::to_string(&reparsed).unwrap(), text);
 }
+
+#[test]
+fn only_machine_slots_count_toward_the_login_warning() {
+    use super::super::{format, machine_list_full};
+    let mut header = Header::new();
+    header.set_password_slot(Some(slot(KIND_PASSWORD, None, 0)));
+    for n in 0..MAX_MACHINE_SLOTS {
+        header.put_machine_slot(slot(KIND_MACHINE, Some(&n.to_string()), n as i64));
+        let bytes = format::assemble(
+            &format::header_bytes(&header).unwrap(),
+            &[0; format::NONCE_LEN],
+            &[],
+        );
+        assert_eq!(machine_list_full(&bytes), n + 1 == MAX_MACHINE_SLOTS);
+    }
+}

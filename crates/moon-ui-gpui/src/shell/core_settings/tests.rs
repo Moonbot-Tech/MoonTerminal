@@ -3,8 +3,6 @@
 //! Explicit imports throughout: the parent re-exports `gpui::*`, whose own `test` shadows the
 //! built-in attribute and makes `#[test]` expand recursively.
 
-use moon_core::session::CoreId;
-
 use super::draft::{fmt_hhmm, parse_num};
 use super::{GotoAction, core_settings_goto_action, resolve_core_settings_write};
 
@@ -24,62 +22,49 @@ fn draft_time_formatter_keeps_hours_beyond_one_day() {
     assert_eq!(fmt_hhmm(1500), "25:00");
 }
 
-/// A core that has never been seen as `seeded` or `active` in any case below, so a wrongly
-/// permissive guard returning it would be visible rather than accidentally matching a fixture.
-const OTHER: CoreId = 999;
-
-const SEEDED: CoreId = 7;
-const ACTIVE_SAME: CoreId = 7;
-const ACTIVE_DIFFERENT: CoreId = 8;
-
-/// `file:symbol` this protects: `shell/core_settings.rs::resolve_core_settings_write`.
-///
-/// Plausible future edit: a later author "simplifies" the guard to `seeded.or(active)`, or drops
-/// the equality check and returns `active` whenever both are `Some`. Either shortcut lets a write
-/// seeded from one core land on whatever core is active at commit time — Global TP / Trailing /
-/// V-Stop / blacklist / checkbox edits for real money silently applied to the wrong core.
-///
-/// The four arms below are the guard's whole truth table.
 #[test]
-fn resolve_core_settings_write_only_permits_the_seeded_core() {
-    // Seeded and active agree: the popup still belongs to the core it opened against.
-    assert_eq!(
-        resolve_core_settings_write(Some(SEEDED), Some(ACTIVE_SAME)),
-        Some(SEEDED),
-        "a write must be permitted when the active core still matches the seeded one"
-    );
-
-    // Seeded and active disagree: the active core moved out from under the open popup.
-    assert_eq!(
-        resolve_core_settings_write(Some(SEEDED), Some(ACTIVE_DIFFERENT)),
-        None,
-        "a write must be refused once the active core no longer matches the seeded one"
-    );
-
-    // No seed at all: there is no displayed value to commit, regardless of what is active.
-    // This is the arm `seeded.or(active)` would break: an unseeded popup has nothing to write,
-    // but that shortcut would still hand back `active` as if any core were an acceptable target.
-    assert_eq!(
-        resolve_core_settings_write(None, Some(ACTIVE_DIFFERENT)),
-        None,
-        "an unseeded target must never fall through to whatever core is active"
-    );
-
-    // Seeded but nothing active (e.g. the group lost its last core): still refused.
-    assert_eq!(
-        resolve_core_settings_write(Some(SEEDED), None),
-        None,
-        "a seeded target with no live active core must be refused, not treated as still valid"
-    );
-
-    // Sanity: the guard never invents a third core out of nowhere.
-    assert_ne!(
-        resolve_core_settings_write(Some(SEEDED), Some(ACTIVE_SAME)),
-        Some(OTHER)
+fn a_classic_gear_follows_its_original_process_and_obeys_auto_access() {
+    use crate::test_support::fixtures;
+    use moon_core::config::WorkspaceMode;
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::a_classic_gear_follows_its_original_process_and_obeys_auto_access"
+        ),
+        2,
+        |backend, cx| {
+            backend.update(cx, |b, _| {
+                let group = b.config.servers[0].group.clone();
+                b.layout
+                    .workspace_mode_by_group
+                    .insert(group.clone(), WorkspaceMode::Classic);
+                b.layout.active_trade_core_by_group.insert(group.clone(), 1);
+                b.session.store_mut().ensure(1);
+                let target = super::CoreSettingsTarget::capture(b, &group);
+                assert_eq!(resolve_core_settings_write(None, b, &group), None);
+                assert_eq!(resolve_core_settings_write(target, b, &group), Some(1));
+                b.layout.active_trade_core_by_group.insert(group.clone(), 2);
+                assert_eq!(b.active_trade_core(&group), Some(2));
+                assert_eq!(resolve_core_settings_write(target, b, &group), Some(1));
+                b.layout
+                    .workspace_mode_by_group
+                    .insert(group.clone(), WorkspaceMode::AutoTrading);
+                b.layout
+                    .auto_workspace_core_by_group
+                    .insert(group.clone(), 2);
+                assert_eq!(resolve_core_settings_write(target, b, &group), None);
+                b.layout
+                    .workspace_mode_by_group
+                    .insert(group.clone(), WorkspaceMode::Classic);
+                b.session.store_mut().remove(1);
+                assert_eq!(resolve_core_settings_write(target, b, &group), None);
+                b.session.store_mut().ensure(1);
+                assert_eq!(resolve_core_settings_write(target, b, &group), None);
+            });
+        },
     );
 }
 
-/// The compact popup only when it can write this core. Every other case stays on the expert page.
 #[test]
 fn goto_action_uses_the_popup_only_for_the_active_core() {
     let target = 2u64;
@@ -175,4 +160,152 @@ fn braced_body<'a>(source: &'a str, signature: &str) -> &'a str {
         }
     }
     panic!("unbalanced brace after `{signature}`");
+}
+
+#[test]
+fn the_compact_popup_applies_only_its_own_edits_to_the_live_page() {
+    use super::draft::popup_edits;
+    use moon_core_settings::{FieldMask, SharedConfig, core_config_from_proto};
+    let seed = core_config_from_proto(&SharedConfig::default());
+    let mut live = seed.clone();
+    live.general.take_profit_pct = 11.0;
+    live.general.trailing_on = !seed.general.trailing_on;
+    live.leverage.fix_lev = 8;
+    assert_eq!(
+        popup_edits(&seed, &seed, &live),
+        (live.clone(), FieldMask::EMPTY)
+    );
+    let mut draft = seed.clone();
+    draft.leverage.fix_lev = 5;
+    let (page, mask) = popup_edits(&seed, &draft, &live);
+    assert_eq!(mask, FieldMask::EMPTY.with_leverage());
+    assert_eq!(page.general, live.general);
+    assert_eq!(page.leverage, draft.leverage);
+    let mut draft = seed.clone();
+    draft.auto_start.stop_trades += 1;
+    draft.general.blacklist_text = "XONE,XTWO".into();
+    let (page, mask) = popup_edits(&seed, &draft, &live);
+    assert_eq!(mask, FieldMask::EMPTY.with_auto_start().with_general());
+    assert_eq!(page.general.blacklist_text, "XONE,XTWO");
+    assert_eq!(page.general.take_profit_pct, 11.0);
+    assert_eq!(page.general.trailing_on, live.general.trailing_on);
+    assert_eq!(page.leverage, live.leverage);
+    assert_eq!(page.auto_start.stop_trades, draft.auto_start.stop_trades);
+
+    let mut draft = seed.clone();
+    draft.leverage.tlg_report = !seed.leverage.tlg_report;
+    live.leverage.auto_cross = true;
+    live.leverage.lev_control = "250 BTC".into();
+    let (page, _) = popup_edits(&seed, &draft, &live);
+    let mut expected = live.leverage.clone();
+    expected.tlg_report = draft.leverage.tlg_report;
+    assert_eq!(page.leverage, expected);
+    draft.leverage.auto_isolated = true;
+    let (page, _) = popup_edits(&seed, &draft, &live);
+    assert!(page.leverage.auto_isolated && !page.leverage.auto_cross);
+}
+
+#[test]
+fn an_unchanged_page_needs_no_send_and_a_stale_page_cannot_back_an_edit() {
+    use crate::test_support::fixtures;
+    use moon_core_settings::{SharedConfig, core_config_from_proto};
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::an_unchanged_page_needs_no_send_and_a_stale_page_cannot_back_an_edit"
+        ),
+        1,
+        |backend, cx| {
+            let seed = core_config_from_proto(&SharedConfig::default());
+            let target = backend.update(cx, |b, _| {
+                let store = b.session.store_mut();
+                store.ensure(1);
+                let data = store.core_mut(1).unwrap();
+                data.core_config = Some(seed.clone());
+                data.core_config_stale = true;
+                super::CoreSettingsTarget::capture(b, "UNIT_01")
+            });
+            let apply = |draft| {
+                super::draft::send_core_config(&backend, "UNIT_01", target, draft, &seed, cx)
+            };
+            assert!(apply(&seed));
+            let mut edited = seed.clone();
+            edited.leverage.fix_lev += 1;
+            assert!(!apply(&edited));
+        },
+    );
+}
+
+#[test]
+fn typing_into_the_blacklist_changes_the_draft_before_blur() {
+    use crate::shell::Shell;
+    use crate::test_support::fixtures;
+    use gpui::{AppContext, px};
+    use moon_core_settings::{SharedConfig, core_config_from_proto};
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::typing_into_the_blacklist_changes_the_draft_before_blur"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut app = fixtures::visual_app();
+                app.update(moon_ui::init);
+                let backend = app.update(|cx| fixtures::backend_with_cores(2, cx));
+                let mut page = core_config_from_proto(&SharedConfig::default());
+                page.general.blacklist_text = "XONE".into();
+                let mut shell = None;
+                let window = app.open_window(gpui::size(px(1900.), px(1000.)), |window, cx| {
+                    let view = cx.new(|cx| {
+                        Shell::new(
+                            backend.clone(),
+                            "UNIT_01".into(),
+                            None,
+                            0.,
+                            Default::default(),
+                            window,
+                            cx,
+                        )
+                    });
+                    shell = Some(view.clone());
+                    moon_ui::Root::new(view, window, cx)
+                });
+                let shell = shell.unwrap();
+                let input = app.update(|cx| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            shell.update(cx, |s, cx| {
+                                s.core_settings_seed = Some(page.clone());
+                                s.core_settings_draft = Some(page);
+                                s.core_settings_widgets(window, cx);
+                                s.core_settings_editors
+                                    .input(super::BLACKLIST_FIELD)
+                                    .unwrap()
+                            })
+                        })
+                        .unwrap()
+                });
+                app.update(|cx| {
+                    input.update(cx, |field, cx| {
+                        field.sync_value("XONE,XTWO", cx);
+                        cx.emit(moon_ui::MoonInputEvent::Change);
+                    })
+                });
+                app.update(|cx| {
+                    let state = shell.read(cx);
+                    let draft = state.core_settings_draft.as_ref().unwrap();
+                    assert_eq!(draft.general.blacklist_text, "XONE,XTWO");
+                    assert_eq!(
+                        state
+                            .core_settings_seed
+                            .as_ref()
+                            .unwrap()
+                            .general
+                            .blacklist_text,
+                        "XONE"
+                    );
+                });
+            });
+        },
+    );
 }

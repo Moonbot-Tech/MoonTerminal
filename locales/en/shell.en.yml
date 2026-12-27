@@ -74,6 +74,7 @@ toolbar.lev_unset_no_core: "Select a server to show leverage."
 toolbar.lev_unset_no_market: "Leverage is set for one coin. Open it on the Main chart or on a tab of its own."
 toolbar.lev_unset_unreported: "The exchange does not report leverage for this market."
 toolbar.sl_unset_tip: "The strategy owns the stop, but its value is not available from the core right now."
+toolbar.tp_core: "Core TP"
 toolbar.tp_main_active_hint: "Main TP is active. Selecting an S slot moves the blue highlight to that slot."
 toolbar.tp_fixed_active_hint: "S%{n} is active. Click TP to restore the main take profit."
 toolbar.scale: "Scale"
@@ -208,6 +209,7 @@ toolbar.lev_preset_blocked: "x%{x} is unavailable: this coin's maximum is x%{max
 
 # --- Core-settings popup (⚙ button beside the core selector) ---
 core_settings.title: "Core settings"
+core_settings.not_sent: "Core settings were not sent. Check the connection and try again."
 core_settings.no_core: "No active core"
 core_settings.runtime_started: "Started"
 core_settings.runtime_auto: "Auto-detect"
@@ -296,7 +298,6 @@ core_settings.as_restart_after: "Restart after"
 core_settings.as_blink_title: "BTC rate highlight"
 core_settings.as_blink: "Highlight the BTC rate when it moves"
 core_settings.as_alarm: "Sound when the BTC rate moves"
-core_settings.as_alarm_no: "Sound no."
 
 # --- Chart tab / detached chart window ---
 chartwin.tab_title: "Chart %{n}"

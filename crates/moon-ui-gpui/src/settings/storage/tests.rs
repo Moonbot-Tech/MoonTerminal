@@ -24,9 +24,18 @@ use super::{StorageCtx, StorageInfo, StorageView, StratCounts, storage_body_el, 
 fn older_generation_storage_results_are_ignored() {
     let mut ed = super::build();
     let old = ed.generation;
+    ed.core_data.counts = Some(Ok(vec![CoreCounts {
+        uid: 3,
+        reports: 8,
+        ..Default::default()
+    }]));
     ed.reset_info();
+    assert!(ed.core_data.counts.is_none());
     ed.inflight = true;
     assert!(!ed.receive_info(old, StorageInfo::default()));
+    assert!(ed.receive_core_counts(ed.generation, Ok(vec![])));
+    assert!(!ed.receive_core_counts(old, Ok(vec![CoreCounts::default()])));
+    assert_eq!(ed.core_data.counts, Some(Ok(vec![])));
     assert!(ed.info.is_none());
     assert!(ed.inflight);
     assert!(ed.receive_info(ed.generation, StorageInfo::default()));
@@ -815,4 +824,18 @@ fn storage_number_fields_show_their_digits(cx: &mut gpui::TestAppContext) {
             }
         }
     }
+}
+
+#[test]
+fn lower_bounds_belong_to_the_numbers() {
+    let _locale = crate::test_locale::force("en");
+    let mut count = TapeCount {
+        with_tape: 41,
+        long: 9,
+        incomplete_markets: 1,
+    };
+    let text = super::tape_facts(&count);
+    assert!(text.contains("≥ 41") && text.contains("≥ 9"), "{text}");
+    count.incomplete_markets = 0;
+    assert_eq!(text.replace("≥ ", ""), super::tape_facts(&count));
 }

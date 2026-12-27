@@ -1,7 +1,7 @@
 //! Manual stop overlays and pending stop reconciliation.
 
 use super::state::{ManualEdit, ManualTrading, ManualView};
-use super::terms::{signed_stop_pct, stop_write_is_redundant};
+use super::terms::stop_write_is_redundant;
 use super::types::{
     ManualStop, PENDING_STOP_TTL, PIN_MATCH_TTL, PendingStop, PinStep, StopEntry, StopIntent,
     pin_at_fill_step, stop_price,
@@ -41,30 +41,29 @@ impl ManualEdit<'_> {
 impl ManualView<'_> {
     /// Who owns this core's stop right now, and what it is.
     ///
-    /// Read LIVE from the strategy the core will apply, not from the exit overlay: while the rule
-    /// is on nothing here can edit the stop, so there is no local adjustment to preserve, and the
-    /// overlay is a snapshot that would keep reporting a number the strategy has since moved away
-    /// from. It also settles the case the overlay cannot express — the strategy is in force but its
-    /// value is unreadable — which must be STATED rather than filled in from the saved generation,
-    /// a different number that no order will carry.
+    /// A locked stop always comes from the current strategy, including when the
+    /// user made local adjustments before turning the lock on.
     pub fn manual_stop(self, core: CoreId) -> ManualStop {
-        if !self.ms_mb_logic(core) {
-            return ManualStop::Free;
-        }
-        let Some(strategy_id) = self.manual_strat_active(core) else {
-            return ManualStop::Free;
+        self.manual_stop_and_exit(core).0
+    }
+
+    /// Resolve the stop lock and its values together. A row displaying both
+    /// should read the strategy and its hook just once.
+    pub fn manual_stop_and_exit(self, core: CoreId) -> (ManualStop, Option<super::ManualExit>) {
+        let Some(strategy) = self.manual_strat_active(core) else {
+            return (ManualStop::Free, None);
         };
-        let Some(source) = self.exit_source_strategy(core, strategy_id) else {
-            return ManualStop::Unknown;
+        let locked = self.ms_mb_logic(core);
+        let exit = self.strategy_overlay(core, strategy, locked);
+        let stop = match exit {
+            None => ManualStop::Unknown,
+            Some(ms) if locked => ManualStop::Strategy {
+                on: ms.stop_on,
+                pct: ms.stop_pct,
+            },
+            _ => ManualStop::Free,
         };
-        let Some((on, pct, _)) = self.strategy_exit(core, source) else {
-            return ManualStop::Unknown;
-        };
-        ManualStop::Strategy {
-            on,
-            pct: GroupExitSettings::canonical_stop_loss_pct(signed_stop_pct(Some(pct)))
-                .unwrap_or(0.0),
-        }
+        (stop, exit)
     }
 
     /// Whether the stop on screen belongs to the strategy and must not be edited here.
@@ -120,31 +119,18 @@ impl ManualEdit<'_> {
         if self.view().ms_mb_logic(core) {
             return None;
         }
-        // What the trader SEES while MS is on, which is the overlay — the saved generation is not
-        // on screen in this mode and must not be what the order gets.
-        let (stop_on, stop_pct) = self
-            .view()
-            .manual_exit_overlay(core)
-            .map(|ms| (ms.stop_on, ms.stop_pct))
-            .unwrap_or((exit.stop_loss_enabled, exit.stop_loss_pct));
-        // The strategy already puts this exact stop on the order, so saying it again costs a round
-        // trip and makes the line visibly jump from the strategy's level to an identical one. The
-        // per-order write exists to OVERRIDE the strategy; with nothing to override there is
-        // nothing to send. Right after a selection this is the common case, because
-        // `seed_exit_from_strategy` sets the screen to the strategy's own values.
-        // Against the strategy the core will ACTUALLY read the stop from — the hook's when one is
-        // set. Comparing with the selected strategy's own number while a hook supplies the real one
-        // is how a visible -3% silently became the hook's -4.51% on 2026-09-01. A hook that names no
-        // row here answers `None`, and an unknown stop is never equal to the visible one: the write
+        let Some(edit) = self.state.ms_exit_local.get(&(core, strategy_id)) else {
+            return Default::default();
+        };
+        let (stop_on, stop_pct);
+        // Only an edit to the same strategy or hook that still supplies the stop
         // goes out.
         let hook = self.view().exit_source_strategy(core, strategy_id);
         if let Some(source) = hook
             && let Some((strat_on, strat_pct, _)) = self.view().strategy_exit(core, source)
+            && edit.source == source
         {
-            // Exact equality because both sides come out of `signed_stop_pct`: the overlay compared
-            // against was produced from the same strategy field by the same conversion, so an
-            // untouched stop matches exactly and only a real edit differs. With both sides disabled
-            // there is no percentage on screen to differ.
+            (stop_on, stop_pct) = edit.stop(strat_on, strat_pct);
             if stop_write_is_redundant((strat_on, strat_pct), (stop_on, stop_pct)) {
                 log::debug!(
                     "core {} market {market}: the visible stop equals the strategy's, no per-order \
@@ -153,6 +139,8 @@ impl ManualEdit<'_> {
                 );
                 return None;
             }
+        } else {
+            return Default::default();
         }
         // From where the order is expected to FILL, not from the click: a long clicked above the
         // ask fills at the ask, and a stop measured from the click sat that much higher.

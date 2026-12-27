@@ -230,8 +230,8 @@ impl SettingsView {
                 }
             }),
             ChatsOf::Station => {
-                if let Some(draft) = self.telegram.server.access_draft.as_mut() {
-                    edit(draft);
+                if self.telegram.server.access_draft.as_mut().is_some_and(edit) {
+                    self.close_after_station = None;
                 }
             }
         }

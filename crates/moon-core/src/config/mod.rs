@@ -70,7 +70,10 @@ mod station_cores;
 mod store;
 mod tolerant;
 pub(crate) mod toml_io;
-pub use toml_io::{preserve_unreadable_config, read_config_text};
+pub use toml_io::{
+    ConfigProblems, SettingsReset, config_problems, is_sealed, load_json,
+    preserve_unreadable_config, read_config_text,
+};
 mod uid_counter;
 mod wire_id;
 
@@ -142,7 +145,7 @@ pub use servers::{
     seeded_transport,
 };
 pub use station_cores::{StationCoreSelection, select_station_cores};
-pub use store::{CoreKeyEntry, read_core_keys};
+pub use store::{CoreKeyEntry, PartialSave, read_core_keys};
 pub use tab_badges::TabBadgeSettings;
 pub use telegram_layout::{
     CardField, CardLayout, GroupRowStyle, MessageLayout, ReportColumn, ReportLayout, TotalPlace,
@@ -232,7 +235,6 @@ pub fn profile_age() -> ProfileAge {
             || paths::servers_path().exists()
             || paths::layout_path().exists()
             || paths::legacy_enc_path().exists()
-            || paths::legacy_toml_path().exists()
             // Durable state that OUTLIVES the configuration: a profile carrying any of it has been
             // used before, whatever happened to its `cfg/` files.
             || paths::docks_path().exists()
@@ -253,9 +255,10 @@ pub fn profile_age() -> ProfileAge {
 /// Uses the same repair helpers as a full load, so a hand-edited `nan` cannot reach layout through
 /// this shorter path.
 pub fn presentation_prefs() -> PresentationPrefs {
+    let age = profile_age();
     let (settings, load) = store::read_settings();
     PresentationPrefs {
-        ui_theme_mode: schema::resolve_ui_theme_mode(settings.ui_theme_mode, load, profile_age()),
+        ui_theme_mode: schema::resolve_ui_theme_mode(settings.ui_theme_mode, load, age),
         ui_scale: schema::repair_ui_scale(settings.ui_scale),
         language: settings.language,
     }
@@ -384,16 +387,6 @@ pub struct AppConfig {
     pub orders: OrdersStyleSet,
     /// Detect-type badges (code plus per-type colours for each colour set) in badges.json.
     pub badges: BadgesConfig,
-    /// Runtime flag (NOT serialized): `settings.toml` EXISTS but could not be read because of
-    /// permissions, a share, or an unhydrated cloud placeholder, so memory holds DEFAULTS rather
-    /// than the user's settings.
-    ///
-    /// While set, EVERY config write is forbidden; see `save_impl`. Suppressing only the automatic
-    /// startup save is insufficient: the routine `config_dirty` drain from the 100-ms loop, the
-    /// application-exit write, and the Save button in Settings are three independent paths, each of
-    /// which could turn a temporary read failure into irreversible replacement of the live config
-    /// with defaults.
-    pub settings_unreadable: bool,
     /// Runtime flag (NOT serialized): the config came from before `COREID_UID_VERSION`, when
     /// `charts.json` stored positional CoreIds. At startup, the UI rebinds them once to stable
     /// uids (see `chart_persist::remap_core_ids`). Defaults to false.
@@ -443,7 +436,6 @@ impl AppConfig {
             theme: Default::default(),
             orders: Default::default(),
             badges: Default::default(),
-            settings_unreadable: Default::default(),
             chart_core_remap_needed: Default::default(),
             telegram: Default::default(),
         }
@@ -469,9 +461,6 @@ impl AppConfig {
     }
 
     /// Load and merge server secrets, settings, and separate UI config files.
-    ///
-    /// The `settings.toml` read status is computed before choosing a load branch so every
-    /// construction path sets `settings_unreadable` and blocks an unsafe write-back.
     ///
     /// Runs the two storage migrations itself so it stays self-contained, even though the caller
     /// must already have run them to resolve `uid_floor` against the post-move paths. Both are
@@ -505,23 +494,25 @@ impl AppConfig {
         {
             return Ok(cfg);
         }
-        // Read ONCE and BEFORE branch selection: the settings.toml status decides whether ANY
-        // branch below may write to disk, not only the primary branch. Reading it only inside the
-        // `servers.enc` branch misses an absent servers.enc paired with an unreadable settings.toml
-        // after partial sync, manual deletion, or restoration. Migration and fresh-config branches
-        // would then leave the flag clear, allowing the next Settings save to replace unread
-        // settings with defaults.
+        // Read before selecting a branch so even a profile without servers
+        // is protected if the settings file could not be opened.
         let (meta, meta_load) = store::read_settings();
-        let settings_unreadable = !meta_load.permits_overwrite();
 
-        if paths::servers_path().exists() {
-            let sf = store::read_servers()?;
+        // Starting over at login removes only the connections. Load every
+        // surviving preference without creating a new encrypted file here.
+        let has_servers = paths::servers_path().exists();
+        if has_servers || meta_load == toml_io::ConfigLoad::Present {
+            let sf = if has_servers {
+                store::read_servers()?
+            } else {
+                schema::ServersFile::default()
+            };
             // Capture this BEFORE `merge` consumes `meta`, avoiding an extra `Merged` field for a
             // value already known here.
             let schema_upgrade = meta.version < schema::SCHEMA_VERSION;
             // Snapshot BEFORE any write on this path: the save below replaces both files by atomic
             // rename, after which the pre-migration bytes cannot be recovered.
-            if schema_upgrade && backups_allowed {
+            if has_servers && schema_upgrade && backups_allowed {
                 backup::backup_before_schema_migration();
             }
             let merged = reconcile::merge(sf, meta, uid_floor);
@@ -567,7 +558,6 @@ impl AppConfig {
                 theme,
                 orders,
                 badges,
-                settings_unreadable,
                 chart_core_remap_needed: merged.chart_core_remap_needed,
                 telegram: merged.telegram,
             };
@@ -579,21 +569,16 @@ impl AppConfig {
             // Write new defaults and freshly assigned uids back to disk. Failure is non-fatal;
             // continue with the state already in memory.
             //
-            // FAIL CLOSED: `save` itself rejects `settings_unreadable` (see `save_impl`). This
-            // explicit log makes the reason visible instead of presenting a mysterious write
-            // failure.
             // `needs_rewrite` is the third reason to save: reading the file changed its key
             // slots without changing any setting — an upgrade from the pre-slot format, or this
             // machine recording its own slot. Nothing else would ask for that write, and until it
             // happens the work is repeated on every launch.
-            if merged.dirty || backup::pair_write_pending() || crypto::access_state().needs_rewrite
+            if has_servers
+                && (merged.dirty
+                    || backup::pair_write_pending()
+                    || crypto::access_state().needs_rewrite)
             {
-                if cfg.settings_unreadable {
-                    log::error!(
-                        "settings.toml не прочитался — запись конфига отключена на весь сеанс, \
-                         чтобы не затереть настройки дефолтами"
-                    );
-                } else if let Err(e) = cfg.save() {
+                if let Err(e) = cfg.save() {
                     log::warn!("не удалось дослоить конфиг на диск: {e}");
                 }
             }
@@ -601,7 +586,7 @@ impl AppConfig {
         }
 
         // One-time migration from legacy formats; save() writes the new files.
-        if paths::legacy_enc_path().exists() {
+        if meta_load == toml_io::ConfigLoad::Absent && paths::legacy_enc_path().exists() {
             let mut cfg = migrate::from_legacy_enc(uid_floor)?;
             cfg.theme = theme;
             cfg.orders = orders;
@@ -617,45 +602,13 @@ impl AppConfig {
             cfg.separate_control_zones = servers::default_true();
             cfg.chart_memory_percent = schema::default_chart_memory_percent();
             cfg.hotkeys = hotkeys_file.unwrap_or_default();
-            cfg.settings_unreadable = settings_unreadable;
-            if settings_unreadable {
-                log::error!(
-                    "settings.toml есть, но не прочитался — миграция из config.enc НЕ записана"
-                );
+            if let Err(error) = store::ensure_settings_writable() {
+                log::warn!("legacy migration not saved: {error}");
             } else {
                 cfg.save()?;
-                log::info!("мигрировано из config.enc → servers.enc + settings.toml");
             }
             return Ok(cfg);
         }
-        if paths::legacy_toml_path().exists() {
-            let mut cfg = migrate::from_legacy_toml(uid_floor)?;
-            cfg.theme = theme;
-            cfg.orders = orders;
-            cfg.badges = badges.clone();
-            cfg.charts_split_by_core = true;
-            cfg.chart_stack_height = schema::default_chart_stack_height();
-            cfg.log_to_file = true;
-            cfg.log_retention_days = 14;
-            cfg.ui_theme_mode = UiThemeMode::default();
-            cfg.ui_scale = schema::default_ui_scale();
-            // The serde default is `true` while the field's `Default` is `false`; `save()` below
-            // persists the selected value.
-            cfg.separate_control_zones = servers::default_true();
-            cfg.chart_memory_percent = schema::default_chart_memory_percent();
-            cfg.hotkeys = hotkeys_file.unwrap_or_default();
-            cfg.settings_unreadable = settings_unreadable;
-            if settings_unreadable {
-                log::error!(
-                    "settings.toml есть, но не прочитался — миграция из config.toml НЕ записана"
-                );
-            } else {
-                cfg.save()?;
-                log::info!("мигрировано из config.toml → servers.enc + settings.toml");
-            }
-            return Ok(cfg);
-        }
-
         log::warn!("конфиг не найден — добавь сервера в Настройках");
         // Asked BEFORE anything below can write: `profile_age` answers from the disk as it was at
         // launch, and `meta_load` from this process's own read.
@@ -671,7 +624,7 @@ impl AppConfig {
             log_to_file: true,
             log_retention_days: 14,
             // A brand-new profile opens LIGHT; anyone else keeps exactly what they had. Reaching
-            // this branch already proves `servers.enc` and both legacy configs are absent, but NOT
+            // this branch already proves `servers.enc` and the legacy config are absent, but NOT
             // that `settings.toml` and `layout.toml` are — so the shared fact is asked rather than
             // assumed, and it answers from the disk as it was at launch rather than as startup has
             // since left it. The chart palette needs nothing here: `ChartThemeSet::default()`
@@ -690,14 +643,7 @@ impl AppConfig {
             // Settings save invert the control zones silently. The other fields introduced with
             // this struct update all have zero defaults.
             separate_control_zones: servers::default_true(),
-            // Core files are absent, but settings.toml may still exist and be unreadable; this
-            // branch must not overwrite it either.
-            settings_unreadable,
-            // A brand-new profile starts with the newcomer exit still to be written, and a profile
-            // that has not reached its first core since keeps it pending: this branch is also the
-            // second launch of a newcomer who closed the terminal before adding a core, and
-            // `settings.toml` (written at first run or by a wizard look change) is what remembers.
-            newcomer_exit_pending: first_run || meta.newcomer_exit_pending,
+            newcomer_exit_pending: first_run,
             ..Self::blank(uid_floor)
         };
         if first_run {
@@ -789,19 +735,9 @@ impl AppConfig {
         // replaces the CORES and nothing else: everything arranged by hand — how charts split, the
         // stack height, the font scale — has to survive to the next launch, or a bench layout
         // cannot be pinned at all.
-        let (settings, load) = store::read_settings();
+        let (settings, _) = store::read_settings();
         Ok(Some(Self::build_plaintext_config(
-            uid_floor,
-            theme,
-            orders,
-            badges,
-            cores,
-            group,
-            market,
-            key,
-            synthetic,
-            settings,
-            !load.permits_overwrite(),
+            uid_floor, theme, orders, badges, cores, group, market, key, synthetic, settings,
         )))
     }
 
@@ -860,7 +796,6 @@ impl AppConfig {
         key: String,
         synthetic: bool,
         settings: schema::SettingsFile,
-        settings_unreadable: bool,
     ) -> Self {
         // The uid the counter must start above. Taken from the cores actually configured rather
         // than fixed at 2: a bench whose data uses uid 3 would otherwise have the next core issued
@@ -930,10 +865,6 @@ impl AppConfig {
             theme,
             orders,
             badges,
-            // Carried from the read above: an unreadable settings.toml must block a write-back
-            // here for the same reason it does on every other path — a save would replace settings
-            // that were never read with defaults.
-            settings_unreadable,
             chart_core_remap_needed: false,
             telegram: TelegramConfig::default(),
         };
@@ -963,7 +894,7 @@ impl AppConfig {
     /// multi-file save. Refuse unreadable, interrupted, or unassigned config; the sole commit
     /// point here is the atomic encrypted replacement, with no fallible operation after it.
     pub fn save_telegram(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(!self.settings_unreadable, "configuration is unreadable");
+        store::ensure_settings_writable()?;
         self.validate()?;
         backup::with_config_pair(|| {
             anyhow::ensure!(
@@ -999,12 +930,7 @@ impl AppConfig {
 
     /// Apply all in-memory save normalization before a snapshot leaves its owner; performs no I/O.
     fn prepare_save(&mut self) -> anyhow::Result<()> {
-        if self.settings_unreadable {
-            anyhow::bail!(
-                "settings.toml не был прочитан при старте — запись запрещена, чтобы не \
-                 заменить настройки дефолтами; перезапустите приложение"
-            );
-        }
+        store::ensure_settings_writable()?;
         reconcile::ensure_uids(&mut self.servers, &mut self.next_uid);
         ensure_server_group_configs(&self.servers, &mut self.groups);
         self.write_newcomer_exit();
@@ -1020,6 +946,7 @@ impl AppConfig {
 
     /// Write a validated immutable authority without assigning identities on a discarded copy.
     fn write_prepared(&self) -> anyhow::Result<()> {
+        store::ensure_settings_writable()?;
         let (sf, meta) = self.split_files();
         // Refuse an unwritable servers.enc BEFORE the pair write starts. Failing inside the block
         // below would leave the "replacement in progress" marker behind with settings.toml never
@@ -1029,18 +956,18 @@ impl AppConfig {
         // settings.toml. Persist them BEFORE the encrypted pair write so an auxiliary failure
         // cannot follow a newly written Telegram credential in servers.enc. This ordering is
         // the credential truthfulness boundary, not a multi-file transaction.
-        self.theme.save()?;
-        self.orders.save()?;
-        self.hotkeys.save()?;
+        if !is_sealed(&paths::theme_path()) {
+            self.theme.save()?;
+        }
+        if !is_sealed(&paths::orders_path()) {
+            self.orders.save()?;
+        }
+        if !is_sealed(&paths::hotkeys_path()) {
+            self.hotkeys.save()?;
+        }
         // Hold one pair lock across both atomic replacements so a background snapshot cannot mix
         // servers from one config generation with settings metadata from another.
-        backup::with_config_pair(|| -> anyhow::Result<()> {
-            backup::begin_pair_write()?;
-            store::write_servers(&sf)?;
-            store::write_settings(&meta)?;
-            backup::finish_pair_write()?;
-            Ok(())
-        })?;
+        store::write_pair(|| store::write_servers(&sf), &meta)?;
         // Detect badges stay best-effort after the pair write; they do not fail Save.
         self.badges.save();
         Ok(())

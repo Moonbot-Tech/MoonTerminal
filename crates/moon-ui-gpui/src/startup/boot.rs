@@ -69,10 +69,9 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         instance,
     } = input;
 
-    // FireTest drives production surfaces but must not create durable backups. Normal startup
-    // starts the shared UTC-noon scheduler before sessions can initialize a fresh strategy database.
+    // FireTest drives production surfaces but must not create durable backups.
     if firetest_config.is_none() {
-        moon_core::backups::start_daily(&cfg);
+        moon_core::backups::start_daily();
     }
     // Apply the configured UI language to the global rust-i18n locale used by t! here and in MoonUI.
     rust_i18n::set_locale(cfg.language.code());
@@ -158,8 +157,8 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
     let (backend, feed_wake_rx) = new_backend(
         BackendParts {
             cfg: cfg.clone(),
-            layout: layout.clone(),
             layout_dirty: layout.is_first_run_profile() || policy_changed || report_migrated,
+            layout,
             epoch,
             persistence: persistence.clone(),
             reports,
@@ -182,7 +181,6 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         backend,
         RunInput {
             cfg,
-            layout,
             epoch,
             persistence,
             group_list,
@@ -439,7 +437,7 @@ pub(crate) fn new_backend(
         debug_fill_main_chart_rev: 0,
         #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
         debug_main_chart_handles: HashMap::new(),
-        layout: layout.clone(),
+        layout,
         // Persist first-run workspace geometry even when the user makes no edits.
         layout_dirty,
         layout_save_failed: false,
@@ -490,8 +488,6 @@ pub(crate) fn new_backend(
         live_resume_gen: 0,
         last_live_chart_interaction_ms: None,
         order_size_rev: 0,
-        order_size_edit_req: None,
-        sell_edit_req: None,
         manual: crate::backend::ManualTrading::default(),
         fav_local: HashMap::new(),
         fav_rev: 0,
@@ -512,7 +508,6 @@ pub(crate) fn new_backend(
         warn_last_prune_ms: 0,
         warn_persisted_rev: 0,
         reconnect_request: Vec::new(),
-        show_group_request: Vec::new(),
         group_windows: HashMap::new(),
         opening_group_windows: HashSet::new(),
         settings_window: None,
@@ -587,7 +582,6 @@ pub(crate) fn new_backend(
 /// What [`run`] takes beside the application state.
 struct RunInput {
     cfg: AppConfig,
-    layout: WindowLayout,
     epoch: f64,
     persistence: Rc<RefCell<PersistenceCoordinator>>,
     group_list: Vec<String>,
@@ -606,7 +600,6 @@ struct RunInput {
 fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     let RunInput {
         cfg,
-        layout,
         epoch,
         persistence,
         group_list,
@@ -972,8 +965,6 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     // wake the GPUI tree through Backend notify, but it never stages high-rate chart pixels.
     let coord_backend = backend.clone();
     let coord_instance = instance;
-    let coord_cfg = cfg.clone();
-    let coord_layout = layout.clone();
     let coord_report_immediate_dirty = report_immediate_dirty;
     let coord_report_background_dirty = report_background_dirty;
     let coord_valuation_dirty = valuation_dirty;
@@ -1044,7 +1035,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                 );
                 edges.exit_archive = moon_core::db::exit_fills::take_dirty();
                 let revision = report_revision_gate.observe(edges, Instant::now());
-                let (show_reqs, open_debug_10) = coord_backend.update(cx, |b, cx| {
+                let open_debug_10 = coord_backend.update(cx, |b, cx| {
                     if revision.wake_valuation
                         && let Some(valuation) = &b.valuation {
                             valuation.wake();
@@ -1086,6 +1077,9 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     if b.tick_panic_local() {
                         b.mark_backend_dirty(cx);
                     }
+                    if b.manual_mut().tick_ignore_sell() {
+                        b.mark_backend_dirty(cx);
+                    }
                     // The favourite star's own overrides, reconciled on the same tick and for the
                     // same three reasons; see `Backend::tick_fav_local`.
                     if b.tick_fav_local() {
@@ -1109,13 +1103,6 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     // settings snapshot AND a confirmed strategy list, which is why it waits on a
                     // tick rather than being decided at config load.
                     if b.tick_manual_strat_seed() {
-                        b.mark_backend_dirty(cx);
-                    }
-                    // And the exits that mode implies: the overlay is process-lifetime and used to
-                    // be filled only by the click that picked a strategy, so after a restart the
-                    // toolbar showed the saved TP/SL and the first order carried them instead of
-                    // the strategy's own.
-                    if b.tick_manual_exit_seed() {
                         b.mark_backend_dirty(cx);
                     }
                     {
@@ -1217,16 +1204,14 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                         }
                     }
                     b.flush_backend_notify(cx);
-                    let reqs = std::mem::take(&mut b.show_group_request);
                     #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
-                    let open_debug_10 = b.take_diag_open_10_btc();
+                    { b.take_diag_open_10_btc() }
                     #[cfg(not(any(
                         debug_assertions,
                         moon_profile_debug,
                         feature = "debug-tools"
                     )))]
-                    let open_debug_10 = false;
-                    (reqs, open_debug_10)
+                    { false }
                 });
                 let rejected = coord_backend
                     .read(cx)
@@ -1251,17 +1236,6 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     crate::diagnostics::debug_window::spawn_debug_chart_windows(
                         cx,
                         coord_backend.clone(),
-                    );
-                }
-                for g in show_reqs {
-                    crate::window::group_window::spawn_group_window(
-                        cx,
-                        &coord_backend,
-                        &coord_cfg,
-                        g,
-                        epoch,
-                        &coord_layout,
-                        0.0,
                     );
                 }
             });
@@ -1384,15 +1358,13 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     })
     .detach();
     // Open one window per group through the same helper used by the "show group" eye button.
-    for (i, group) in group_list.into_iter().enumerate() {
+    for (i, group) in group_list.iter().enumerate() {
         crate::window::group_window::spawn_group_window(
             cx,
             &backend,
-            &cfg,
-            group,
-            epoch,
-            &layout,
+            group.clone(),
             i as f32 * 40.0,
+            true,
         );
     }
     if firetest_config.is_some() {
@@ -1412,18 +1384,17 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     }
     // Does nothing until the user has installed the library from the tuner's "Backtest" page.
     crate::analytics::keep_backtest_library_current();
+    let mut notices = profile_notices(moon_core::config::config_problems());
     if update_recovered {
-        use moon_ui::{MoonNotification, MoonWindowExt as _};
-        cx.defer(move |cx| {
-            if let Some(window) = cx.active_window() {
-                let _ = window.update(cx, |_root, window, cx| {
-                    window.push_notification(
-                        MoonNotification::error(rust_i18n::t!("update.recovered").to_string()),
-                        cx,
-                    );
-                });
-            }
-        });
+        notices.push(rust_i18n::t!("update.recovered").to_string());
+    }
+    if !notices.is_empty() {
+        let handles = &backend.read(cx).group_windows;
+        let windows = group_list
+            .iter()
+            .filter_map(|group| handles.get(group).copied())
+            .collect::<Vec<_>>();
+        show_startup_notice(windows, notices.join("\n"), cx);
     }
 
     // Detached-panel WINDOWS are not opened here: each group window opened above reclaims its
@@ -1501,6 +1472,55 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
             crate::connect_wizard::open_at_startup(backend, owner, cx);
         });
     }
+}
+
+/// Startup may be minimized, with no active window or a closing login
+/// window. Use the first live group root and keep the message until dismissed.
+fn show_startup_notice(windows: Vec<WindowHandle<Root>>, message: String, cx: &mut App) {
+    for handle in windows {
+        if handle
+            .update(cx, |root, window, cx| {
+                let note = moon_ui::MoonNotification::error(message.clone()).autohide(false);
+                root.push_notification(note, window, cx);
+            })
+            .is_ok()
+        {
+            break;
+        }
+    }
+}
+
+/// Distinguish lost trading settings from files protected only against writes.
+fn profile_notices(problems: moon_core::config::ConfigProblems) -> Vec<String> {
+    use moon_core::config::SettingsReset;
+    use rust_i18n::t;
+    let mut notes = Vec::new();
+    if let Some(reset) = problems.settings_reset {
+        let reason = match reset {
+            SettingsReset::Missing => "settings.missing",
+            SettingsReset::Unreadable => "settings.unreadable",
+            SettingsReset::Quarantined => "settings.quarantined",
+        };
+        notes.push(format!("{} {}", t!(reason), t!("settings.trade_reset")));
+    }
+    if !problems.layout_keys.is_empty() {
+        notes.push(
+            t!(
+                "settings.layout_repaired",
+                keys = problems.layout_keys.join(", ")
+            )
+            .to_string(),
+        );
+    }
+    if !problems.sealed.is_empty() {
+        let files = problems
+            .sealed
+            .iter()
+            .filter_map(|p| p.file_name()?.to_str())
+            .collect::<Vec<_>>();
+        notes.push(t!("settings.protected", files = files.join(", ")).to_string());
+    }
+    notes
 }
 
 #[cfg(test)]

@@ -16,13 +16,14 @@ fn mb_config() -> MoonBotConfig {
     MoonBotConfig {
         config_version: 1,
         x_t_mode: false,
+        fixed_sell_mode: true,
         ui: UiBlock {
             hide_demo_button: false,
             confirm_close: false,
             new_markets_on_top: false,
             coins_sort_order: 0,
             hotkeys: HotkeysPublic {
-                filled: true,
+                filled: false,
                 ver: 2,
                 order_sizes: [111.0, 222.0, 333.0, 444.0, 555.0, 666.0],
                 order_size_sel: 3,
@@ -234,8 +235,8 @@ fn core_items_and_range_checks() {
             .any(|warning| matches!(warning, ImportWarning::InvalidOrderSizes { .. }))
     );
     let sel = find(&plan.group_items, "group.order_size_sel").unwrap();
-    assert_eq!(sel.value, PlannedValue::OrderSizeSel(3));
-    assert_eq!(sel.new, PreviewValue::Data("B4".into()));
+    assert_eq!(sel.value, PlannedValue::OrderSizeSel(2));
+    assert_eq!(sel.new, PreviewValue::Data("B3".into()));
     assert!(!sel.same);
     let pcts = find(&plan.group_items, "group.fixed_sell_prices").unwrap();
     assert_eq!(
@@ -244,7 +245,7 @@ fn core_items_and_range_checks() {
     );
     let slot = find(&plan.group_items, "group.fixed_sell_sel").unwrap();
     assert_eq!(slot.value, PlannedValue::FixedSellSel(1));
-    assert_eq!(slot.new, PreviewValue::Data("S2".into()));
+    assert_eq!(slot.new, PreviewValue::Data("S1".into()));
 
     // An out-of-range bNum produces a warning and no item.
     let mut mb = mb_config();
@@ -259,13 +260,13 @@ fn core_items_and_range_checks() {
 
     // The same for sbNum.
     let mut mb = mb_config();
-    mb.ui.hotkeys.fixed_sell_sel = 6;
+    mb.ui.hotkeys.fixed_sell_sel = 7;
     let plan = build_plan(&mb, &ctx(&h, &t, &o));
     assert!(find(&plan.group_items, "group.fixed_sell_sel").is_none());
     assert!(
         plan.warnings
             .iter()
-            .any(|w| matches!(w, ImportWarning::FixedSellSelection { value: 6 }))
+            .any(|w| matches!(w, ImportWarning::FixedSellSelection { value: 7 }))
     );
 
     // A set with a value that cannot be a size or a percentage is withheld whole, with a warning.
@@ -286,16 +287,12 @@ fn core_items_and_range_checks() {
             .any(|w| matches!(w, ImportWarning::InvalidFixedSellPrices { .. }))
     );
 
-    // A Hotkeys block Moonbot never filled offers nothing at all, whatever its zeros would read as.
     let mut mb = mb_config();
-    mb.ui.hotkeys.filled = false;
+    mb.ui.hotkeys.order_size_sel = 0;
+    mb.ui.hotkeys.fixed_sell_sel = 0;
     let plan = build_plan(&mb, &ctx(&h, &t, &o));
-    assert!(plan.group_items.is_empty(), "{:?}", plan.group_items);
-    assert!(
-        plan.warnings
-            .iter()
-            .any(|w| matches!(w, ImportWarning::HotkeysUnfilled))
-    );
+    assert!(find(&plan.group_items, "group.order_size_sel").is_none());
+    assert!(find(&plan.group_items, "group.fixed_sell_sel").is_none());
 
     // A fractional percentage previews as typed, not as its widened bits.
     let mut mb = mb_config();
@@ -355,7 +352,7 @@ fn split_parts_import_skips_unset_clamps_high_and_diffs_the_raw_value() {
     assert_eq!(item.new, PreviewValue::Data("2".into()));
     assert!(item.same, "the fixture matches the shipped default");
 
-    // An unfilled Hotkeys block, and a never-configured zero, are silent rather than "out of range".
+    // A never-configured zero is silent.
     let mut unset = mb_config();
     unset.ui.hotkeys.split_parts = 0;
     let plan = build_plan(&unset, &ctx(&h, &t, &o));
@@ -366,10 +363,6 @@ fn split_parts_import_skips_unset_clamps_high_and_diffs_the_raw_value() {
             .iter()
             .any(|u| u.name == PreviewCaption::ConfigField("SplitParts".into()))
     );
-    let mut unfilled = mb_config();
-    unfilled.ui.hotkeys.filled = false;
-    let plan = build_plan(&unfilled, &ctx(&h, &t, &o));
-    assert!(find(&plan.hotkeys, "hotkey.split_parts").is_none());
 
     // Above the maximum the value still arrives, capped, and the cap is stated.
     let mut high = mb_config();
@@ -492,10 +485,6 @@ fn xtmode_adds_a_typed_mode_row_before_fixed_sell_prices() {
         .unwrap()
         .clone();
     assert_eq!(extended, before);
-
-    mb.ui.hotkeys.filled = false;
-    let unfilled = build_plan(&mb, &ctx(&h, &t, &o));
-    assert_eq!(unfilled.group_items, vec![mode]);
 }
 
 /// Dropping either level mapping/setter loses imported colours; treating auto as equal hides

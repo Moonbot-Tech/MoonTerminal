@@ -917,3 +917,49 @@ fn trading_groups_stay_whole_and_apart_at_every_width(cx: &mut gpui::TestAppCont
         }
     }
 }
+
+#[test]
+fn an_unresolved_strategy_target_never_displays_the_saved_group_percentage() {
+    use crate::test_support::fixtures;
+    use moon_core_settings::{SharedConfig, core_config_from_proto};
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::an_unresolved_strategy_target_never_displays_the_saved_group_percentage"
+        ),
+        1,
+        |backend, cx| {
+            backend.update(cx, |b, _| {
+                let read = |b: &crate::Backend| {
+                    super::compose::RowState::read(b, "UNIT_01", Some(1), Some(1))
+                };
+                b.session.store_mut().ensure(1);
+                let data = b.session.store_mut().core_mut(1).unwrap();
+                let mut config = core_config_from_proto(&SharedConfig::default());
+                config.manual.ignore_strat_sell_price = false;
+                data.core_config = Some(config);
+                let mut row = fixtures::strategy_row(0);
+                row.kind_ordinal = moon_app::manual_trading::MANUAL_STRATEGY_KIND;
+                row.fields = vec![("SellPrice".into(), "0".into())];
+                data.strategies = vec![row];
+                data.schema = None;
+                b.set_manual_strat(1, true, 1);
+                assert_eq!(read(b).tp_value, "—");
+                b.session.store_mut().core_mut(1).unwrap().schema = Some(Default::default());
+                assert_eq!(read(b).tp_value, t!("toolbar.tp_core"));
+                let data = b.session.store_mut().core_mut(1).unwrap();
+                data.strategies[0]
+                    .fields
+                    .push(("UseHookStrategy".into(), "Missing".into()));
+                assert_eq!(read(b).tp_value, "—");
+                let data = b.session.store_mut().core_mut(1).unwrap();
+                data.core_config
+                    .as_mut()
+                    .unwrap()
+                    .manual
+                    .ignore_strat_sell_price = true;
+                assert!(read(b).tp_value.ends_with('%'));
+            })
+        },
+    );
+}

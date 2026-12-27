@@ -150,12 +150,12 @@ pub(crate) struct Shell {
     /// Input for inline order-size editing after a toolbar button is double-clicked.
     /// One input per Shell is reused for every F button.
     size_input: Entity<MoonInputState>,
-    /// Toolbar order-size editor target as `(group, F1-F6 index)`, or `None` when idle.
-    size_edit: Option<(String, usize)>,
+    /// Toolbar order-size editor target as `(optional own core, F1-F6 index)`, or `None` when idle.
+    size_edit: Option<(Option<moon_core::session::CoreId>, usize)>,
     /// Input for inline fixed-sell percentage editing after an S button is double-clicked, plus
-    /// its `(group, S1-S6 index)` target. Blur or Enter updates the local group.
+    /// its `(write address, S1-S6 index, original text)` target.
     sell_input: Entity<MoonInputState>,
-    sell_edit: Option<(String, usize)>,
+    sell_edit: Option<(crate::controls::MetricTarget, usize, String)>,
     /// Never-focused input state behind the Lite popup's picture of the chart strip's market
     /// search. The strip's own field belongs to `ChartTabs`, out of the Shell's reach, and an input
     /// drawn twice from one state would hand its caret bounds to whichever copy painted last.
@@ -202,13 +202,6 @@ pub(crate) struct Shell {
     tp_input: Entity<MoonInputState>,
     sl_input: Entity<MoonInputState>,
     lev_input: Entity<MoonInputState>,
-    /// Core-settings blacklist editor, staged into the popup's draft on Blur or Enter.
-    blacklist_input: Entity<MoonInputState>,
-    /// Separate multiline state for the expanded blacklist editor.
-    ///
-    /// It cannot share `blacklist_input`: turning a state into a textarea is irreversible and
-    /// would make the single-line field render as a narrow strip. Toggling synchronizes the text.
-    blacklist_area: Entity<MoonInputState>,
     /// The open toolbar-metric popup and the address from which its slider and field were seeded.
     ///
     /// One field keeps TP, SL, and leverage mutually exclusive. The address travels with the open
@@ -250,7 +243,7 @@ pub(crate) struct Shell {
     /// `None` while the popup is closed, and also while it is open over a core that had nothing to
     /// seed from — in which case every write is refused rather than aimed at whatever core is
     /// active. See `core_settings::resolve_core_settings_write`.
-    core_settings_target: Option<moon_core::session::CoreId>,
+    core_settings_target: Option<core_settings::CoreSettingsTarget>,
     /// The popup's destructive action waiting for its confirming click — Cancel All Orders or
     /// Cancel Entries On Exchange. The first click arms it and the second sends it; one slot for
     /// both, so a click can only ever confirm the action that was armed.

@@ -74,6 +74,7 @@ toolbar.lev_unset_no_core: "选择服务器以查看杠杆。"
 toolbar.lev_unset_no_market: "杠杆针对单个币种设置。请在主图表或单独的标签页中打开该币种。"
 toolbar.lev_unset_unreported: "交易所未提供该市场的杠杆。"
 toolbar.sl_unset_tip: "止损由策略决定，但当前无法从内核获取其数值。"
+toolbar.tp_core: "内核止盈"
 toolbar.tp_main_active_hint: "主 TP 已激活。选择 S 槽位会把蓝色高亮移到该槽位。"
 toolbar.tp_fixed_active_hint: "S%{n} 已激活。点击 TP 可恢复主止盈。"
 toolbar.scale: "缩放"
@@ -208,6 +209,7 @@ toolbar.lev_preset_blocked: "×%{x} 不可用：该币种最大为 ×%{max}。"
 
 # --- Core-settings popup (⚙ button beside the core selector) ---
 core_settings.title: "内核设置"
+core_settings.not_sent: "内核设置未发送。请检查连接并重试。"
 core_settings.no_core: "无活动内核"
 core_settings.runtime_started: "已启动"
 core_settings.runtime_auto: "自动检测"
@@ -296,7 +298,6 @@ core_settings.as_restart_after: "重启等待"
 core_settings.as_blink_title: "BTC 价格高亮"
 core_settings.as_blink: "BTC 价格变动时高亮"
 core_settings.as_alarm: "BTC 价格变动时发出声音"
-core_settings.as_alarm_no: "声音编号"
 
 # --- Chart tab / detached chart window ---
 chartwin.tab_title: "图表 %{n}"

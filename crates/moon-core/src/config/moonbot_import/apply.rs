@@ -22,6 +22,8 @@ use crate::config::{AppConfig, UiThemeMode};
 pub struct ApplyOutcome {
     pub applied: usize,
     pub unknown_ids: Vec<String>,
+    /// A selected row disappeared or shares a provisional ID with a new connection.
+    pub ambiguous_target: bool,
 }
 
 /// Applies selected local plan changes to `cfg`, where `selected` contains item ids.
@@ -34,6 +36,17 @@ pub fn apply_local(
     target_core_ids: &[u64],
 ) -> ApplyOutcome {
     let mut out = ApplyOutcome::default();
+    let groups = target_groups(cfg, target_core_ids);
+    if groups.is_none()
+        && plan
+            .group_items
+            .iter()
+            .any(|item| selected.contains(&item.id))
+    {
+        out.ambiguous_target = true;
+        return out;
+    }
+    let groups = groups.unwrap_or_default();
     for item in plan
         .terminal
         .iter()
@@ -48,7 +61,7 @@ pub fn apply_local(
         }
     }
     for item in plan.group_items.iter().filter(|c| selected.contains(&c.id)) {
-        if apply_group_item(cfg, item, target_core_ids) {
+        if apply_group_item(cfg, item, &groups) {
             out.applied += 1;
         } else {
             out.unknown_ids.push(item.id.clone());
@@ -158,16 +171,15 @@ fn apply_color(cfg: &mut AppConfig, id: &str, rgb: [u8; 3]) -> bool {
 /// Args:
 ///     cfg: Draft configuration to update.
 ///     item: Planned group-local setting.
-///     target_core_ids: Selected cores whose shared groups receive the setting.
+///     groups: Resolved shared groups that receive the setting.
 ///
 /// Returns:
 ///     Whether the item id and typed value form a supported group-local change.
-fn apply_group_item(cfg: &mut AppConfig, item: &SettingChange, target_core_ids: &[u64]) -> bool {
-    let groups = target_groups(cfg, target_core_ids);
+fn apply_group_item(cfg: &mut AppConfig, item: &SettingChange, groups: &[String]) -> bool {
     match (&item.value, item.id.as_str()) {
         (PlannedValue::TakeProfitMode(mode), "group.take_profit_mode") => {
             for group in groups {
-                let exit = &mut cfg.group_mut(&group).trade.exit;
+                let exit = &mut cfg.group_mut(group).trade.exit;
                 if let Some(pct) = mode.canonical_take_profit_pct(exit.take_profit_pct) {
                     exit.take_profit_mode = *mode;
                     exit.take_profit_pct = pct;
@@ -177,19 +189,19 @@ fn apply_group_item(cfg: &mut AppConfig, item: &SettingChange, target_core_ids: 
         }
         (PlannedValue::OrderSizeSel(sel), "group.order_size_sel") => {
             for group in groups {
-                cfg.group_mut(&group).trade.order_size_sel = *sel;
+                cfg.group_mut(group).trade.order_size_sel = *sel;
             }
             true
         }
         (PlannedValue::OrderSizes(sizes), "group.order_sizes") => {
             for group in groups {
-                cfg.group_mut(&group).trade.order_sizes_usd = *sizes;
+                cfg.group_mut(group).trade.order_sizes_usd = *sizes;
             }
             true
         }
         (PlannedValue::FixedSellPrices(pcts), "group.fixed_sell_prices") => {
             for group in groups {
-                let exit = &mut cfg.group_mut(&group).trade.exit;
+                let exit = &mut cfg.group_mut(group).trade.exit;
                 // Through the same quantization a toolbar edit gets, in the group's own TP mode:
                 // the number shown must be the number the wire will carry. The plan admits only
                 // finite non-negative values, which this never refuses.
@@ -202,10 +214,9 @@ fn apply_group_item(cfg: &mut AppConfig, item: &SettingChange, target_core_ids: 
             true
         }
         (PlannedValue::FixedSellSel(sel), "group.fixed_sell_sel") => {
-            // Moonbot's `sbNum` is 0-based; the group's slot is 1..=6 (`None` = main TP).
-            let slot = usize::from(*sel) + 1;
+            let slot = usize::from(*sel);
             for group in groups {
-                cfg.group_mut(&group).trade.exit.fixed_sell_slot = Some(slot);
+                cfg.group_mut(group).trade.exit.fixed_sell_slot = Some(slot);
             }
             true
         }
@@ -232,6 +243,7 @@ pub fn group_item_preview(
 ) -> PreviewValue {
     if let PlannedValue::TakeProfitMode(mode) = item.value {
         let groups = target_groups(cfg, target_core_ids)
+            .unwrap_or_default()
             .into_iter()
             .filter_map(|group| {
                 mode.canonical_take_profit_pct(cfg.group(&group).trade.exit.take_profit_pct)
@@ -252,18 +264,21 @@ pub fn group_item_preview(
 ///
 /// Returns:
 ///     Unique groups reached through selected cores that inherit their group's trading settings.
-fn target_groups(cfg: &AppConfig, target_core_ids: &[u64]) -> Vec<String> {
+fn target_groups(cfg: &AppConfig, target_core_ids: &[u64]) -> Option<Vec<String>> {
     let mut groups = Vec::new();
-    for server in cfg
-        .servers
-        .iter()
-        .filter(|server| target_core_ids.contains(&server.id) && !server.own_trade_config)
-    {
-        if !groups.contains(&server.group) {
+    for id in target_core_ids {
+        // The connection wizard may have added a saved core since the
+        // preview opened. Its UID can match an unsaved row's provisional ID.
+        let mut rows = cfg.servers.iter().filter(|server| server.id == *id);
+        let server = rows.next()?;
+        if rows.next().is_some() {
+            return None;
+        }
+        if !server.own_trade_config && !groups.contains(&server.group) {
             groups.push(server.group.clone());
         }
     }
-    groups
+    Some(groups)
 }
 
 #[cfg(test)]

@@ -8,17 +8,59 @@ use anyhow::Context;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// Paths whose fallback values cannot safely replace their unread original during this process.
-static PROTECTED_FILES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
+/// Why trading defaults replaced the saved settings on this launch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsReset {
+    Missing,
+    Unreadable,
+    Quarantined,
+}
+
+/// Read failures across the pre-login and post-login stages of one launch.
+#[derive(Clone, Default)]
+pub struct ConfigProblems {
+    pub sealed: std::collections::BTreeSet<PathBuf>,
+    pub settings_reset: Option<SettingsReset>,
+    pub layout_keys: Vec<String>,
+}
+
+static PROBLEMS: std::sync::LazyLock<std::sync::Mutex<ConfigProblems>> =
     std::sync::LazyLock::new(Default::default);
 
-/// Keep an unread or unparsed config intact until restart, including deferred and cloned saves.
-/// Callers use the same paths authority as their writer and log the specific load failure.
-pub fn preserve_unreadable_config(path: &Path) {
-    PROTECTED_FILES
+/// Keep pre-login read outcomes and write guards under one lock.
+pub(super) fn problems() -> std::sync::MutexGuard<'static, ConfigProblems> {
+    PROBLEMS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(path.to_path_buf());
+}
+
+/// Snapshot the failures once for the first group window.
+pub fn config_problems() -> ConfigProblems {
+    problems().clone()
+}
+
+/// Keep an unread or unparsed config intact until restart, even if a later
+/// read succeeds: an older copy may still hold defaults.
+pub fn preserve_unreadable_config(path: &Path) {
+    problems().sealed.insert(path.to_path_buf());
+}
+
+/// Whether this path still has an unread original.
+pub fn is_sealed(path: &Path) -> bool {
+    problems().sealed.contains(path)
+}
+
+/// A missing JSON file starts empty. Keep an unread original out of
+/// reach of delayed autosaves, even if it becomes readable in the meantime.
+pub fn load_json<T: Default + DeserializeOwned>(path: &Path, label: &str) -> T {
+    match read_config_text(path, label) {
+        Ok(Some(text)) => serde_json::from_str(&text).unwrap_or_else(|error| {
+            preserve_unreadable_config(path);
+            log::warn!("{label} parse failed ({error}), preserving the original");
+            T::default()
+        }),
+        Ok(None) | Err(_) => T::default(),
+    }
 }
 
 /// Read a config without confusing absence with unreadability; a failed read seals write-back.
@@ -57,25 +99,6 @@ pub enum ConfigLoad {
     Unreadable,
 }
 
-impl ConfigLoad {
-    /// Return whether this file may be overwritten.
-    ///
-    /// Deliberately uses an EXHAUSTIVE `match` rather than comparing with one "bad" variant. A
-    /// check such as `== Unreadable` is open by default: a fifth variant added later for an
-    /// interrupted read, decryption failure, or cloud-placeholder hydration timeout would silently
-    /// become writable, precisely the failure this design prevents. A new variant cannot compile
-    /// here until its author assigns it to one side.
-    pub fn permits_overwrite(self) -> bool {
-        match self {
-            // The file was read, is absent, or was moved to `.bak`; original bytes are either
-            // absent from the destination or preserved.
-            ConfigLoad::Present | ConfigLoad::Absent | ConfigLoad::Corrupt => true,
-            // The user's file remains in place and was not read, so writing is forbidden.
-            ConfigLoad::Unreadable => false,
-        }
-    }
-}
-
 /// Read TOML into `T` and report HOW it was read.
 ///
 /// A missing file yields defaults for first launch. A corrupt file is logged, passed to
@@ -85,6 +108,16 @@ impl ConfigLoad {
 pub fn load_or_default_status<T: Default + DeserializeOwned>(
     path: &Path,
     label: &str,
+    on_corrupt: impl FnOnce(&Path) -> bool,
+) -> (T, ConfigLoad) {
+    load_checked(path, label, |_| true, on_corrupt)
+}
+
+/// An empty file can be invalid even when empty TOML provides valid defaults.
+pub(super) fn load_checked<T: Default + DeserializeOwned>(
+    path: &Path,
+    label: &str,
+    valid: impl FnOnce(&str) -> bool,
     on_corrupt: impl FnOnce(&Path) -> bool,
 ) -> (T, ConfigLoad) {
     let text = match read_config_text(path, label) {
@@ -99,21 +132,19 @@ pub fn load_or_default_status<T: Default + DeserializeOwned>(
         }
     };
     match toml::from_str(&text) {
-        Ok(v) => (v, ConfigLoad::Present),
-        Err(e) => {
-            log::warn!("{label} повреждён ({e}); беру дефолт");
-            // Failed quarantine does NOT permit writing: the user's file remains in place and
-            // saving defaults would destroy it.
-            let status = if on_corrupt(path) {
-                ConfigLoad::Corrupt
-            } else {
-                preserve_unreadable_config(path);
-                log::error!("{label}: карантин не удался — запись файла запрещена");
-                ConfigLoad::Unreadable
-            };
-            (defaults_for_absent_file(label), status)
-        }
+        Ok(value) if valid(&text) => return (value, ConfigLoad::Present),
+        Ok(_) => log::warn!("{label} is empty"),
+        Err(error) => log::warn!("{label}: {error}"),
     }
+    // Failed quarantine leaves the user's file in place.
+    let status = if on_corrupt(path) {
+        ConfigLoad::Corrupt
+    } else {
+        preserve_unreadable_config(path);
+        log::error!("{label}: could not quarantine, preserving the original");
+        ConfigLoad::Unreadable
+    };
+    (defaults_for_absent_file(label), status)
 }
 
 /// Load a config whose callers need fallback values but cannot carry a load status in the model.
@@ -263,10 +294,7 @@ fn write_atomic_memo_with(
 /// Atomically replace a file, propagating errors so the caller retries a failed save.
 fn write_atomic_raw(path: &Path, bytes: &[u8], label: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
-        !PROTECTED_FILES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(path),
+        !is_sealed(path),
         "{label}: preserving a config that could not be loaded; repair it and restart before saving"
     );
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {

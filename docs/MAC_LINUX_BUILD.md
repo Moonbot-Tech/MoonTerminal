@@ -110,10 +110,7 @@ directory of the executable (`paths::data_dir`, `APP_ID`). `servers.enc` is writ
 root. `settings.toml`, `theme.toml` and `orders.toml` are written under its `cfg/` directory.
 On Windows the data root is the executable's directory, and the same `cfg/` layout applies there.
 
-A one-time migration still reads the oldest plaintext `config.toml` from the process working
-directory (`legacy_toml_path` is the relative path `config.toml`) and `config.enc` from beside
-the executable. Launch from the directory that contains `config.toml`, in a GUI session so
-Keychain can prompt. The `cd` below only matters when that file sits next to the bundled binary:
+Launch in a GUI session so Keychain can prompt.
 
 ```bash
 cd "$HOME/MoonTerminal/target/macos/MoonTerminal.app/Contents/MacOS"

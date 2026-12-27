@@ -36,7 +36,6 @@ security.machines_forgotten: "Diğer makinelerin erişimi kaldırıldı"
 
 # --- Apply results ---
 security.applied: "Parolalar kaydedildi"
-security.pending_write: "Parolalar kabul edildi; kaydediliyor…"
 security.err.not_saved: "Parola kabul edildi ama yapılandırma kaydedilmedi; yukarıdaki hatayı düzeltip yeniden kaydedin"
 security.err.empty: "Bir parola girin"
 security.err.mismatch: "Parolalar uyuşmuyor"
@@ -75,3 +74,4 @@ security.launch.title: "Açılışta parola"
 security.launch.hint: "Her açılışta sorulur. Çekirdek anahtarlarını şifrelemez."
 security.file.title: "Bağlantı dosyası şifreleme"
 security.file.hint: "Yalnızca dosyanın kendiliğinden açılmadığı bilgisayarda gerekir."
+login.replace_machine: "Cihaz listesi dolu. Tekrar giriş yaparsanız en eski cihaz çıkarılır. O cihazda dosya parolası gerekir. Listeyi korumak için çıkın."

@@ -28,7 +28,7 @@ fn only_the_sole_registered_main_window_is_the_last() {
 }
 
 /// Catches the hook being dropped from the main window: the policy is worthless unless the window
-/// `spawn_group_window_inner` opens actually installs it.
+/// `spawn_group_window` opens actually installs it.
 #[test]
 fn every_main_window_installs_the_question() {
     let source = include_str!("../group_window.rs");

@@ -29,6 +29,6 @@ pub use terms::{
     planned_sell_price, strat_field_value,
 };
 pub use types::{
-    FIELD_USE_HOOK_STRATEGY, IGNORE_SELL_LOCAL_TTL, MANUAL_STRATEGY_KIND, ManualSource, ManualStop,
-    MsExitOverlay,
+    FIELD_USE_HOOK_STRATEGY, IGNORE_SELL_LOCAL_TTL, MANUAL_STRATEGY_KIND, ManualExit, ManualSource,
+    ManualStop, MsExitOverlay,
 };

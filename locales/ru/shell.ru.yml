@@ -74,6 +74,7 @@ toolbar.lev_unset_no_core: "Выберите сервер, чтобы увиде
 toolbar.lev_unset_no_market: "Плечо задаётся для одной монеты. Откройте её на основном графике или на отдельной вкладке."
 toolbar.lev_unset_unreported: "Биржа не сообщает плечо для этого рынка."
 toolbar.sl_unset_tip: "Стоп задаёт стратегия, но её значение сейчас недоступно от ядра."
+toolbar.tp_core: "TP ядра"
 toolbar.tp_main_active_hint: "Основной TP активен. Выбор ячейки S перенесёт синюю подсветку на неё."
 toolbar.tp_fixed_active_hint: "Активна ячейка S%{n}. Нажмите TP, чтобы вернуть основной тейк-профит."
 toolbar.scale: "Масштаб"
@@ -208,6 +209,7 @@ toolbar.lev_preset_blocked: "×%{x} недоступно: максимум эт�
 
 # --- Core-settings popup (⚙ button beside the core selector) ---
 core_settings.title: "Настройки ядра"
+core_settings.not_sent: "Настройки ядра не отправлены. Проверьте соединение и повторите попытку."
 core_settings.no_core: "Нет активного ядра"
 core_settings.runtime_started: "Запущен"
 core_settings.runtime_auto: "Автодетект"
@@ -296,7 +298,6 @@ core_settings.as_restart_after: "Рестарт через"
 core_settings.as_blink_title: "Подсветка курса BTC"
 core_settings.as_blink: "Подсвечивать курс BTC при изменении"
 core_settings.as_alarm: "Звук при изменении курса BTC"
-core_settings.as_alarm_no: "№ звука"
 
 # --- Chart tab / detached chart window ---
 chartwin.tab_title: "Чарт %{n}"

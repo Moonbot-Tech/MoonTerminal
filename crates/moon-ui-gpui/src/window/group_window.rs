@@ -5,7 +5,7 @@ use gpui::*;
 
 use moon_ui::{MoonBackgroundPolicy, Root};
 
-use moon_core::config::{AppConfig, WindowLayout, layout};
+use moon_core::config::{AppConfig, layout};
 use moon_core::session::CoreId;
 
 use crate::chart_tabs::CHART_SLOT_SIZE;
@@ -55,62 +55,6 @@ pub(crate) fn groups(cfg: &AppConfig) -> Vec<String> {
     out
 }
 
-/// Opens a group window or focuses it when already open. Startup calls this once per group, and the
-/// settings Show Group action calls it on demand, matching egui `App::show_group`. Geometry comes
-/// from the saved layout or uses a cascade derived from `offset`.
-///
-/// Args:
-///     cx: Application context used to create or focus the native window.
-///     backend: Shared runtime state that owns group-window lifecycle registries.
-///     cfg: Committed configuration used to construct the Shell and window appearance.
-///     group: Unique group name to open or focus.
-///     epoch: Shared chart/session time origin.
-///     layout: Persisted geometry and window state.
-///     offset: Cascade offset applied when no geometry was saved.
-///
-/// Returns:
-///     Nothing; a successful new window publishes its final workspace transition immediately.
-pub(crate) fn spawn_group_window(
-    cx: &mut App,
-    backend: &Entity<Backend>,
-    cfg: &AppConfig,
-    group: String,
-    epoch: f64,
-    layout: &WindowLayout,
-    offset: f32,
-) {
-    spawn_group_window_inner(cx, backend, cfg, group, epoch, layout, offset, true);
-}
-
-/// Open one settings-managed group window without publishing an intermediate workspace revision.
-///
-/// Settings pre-registers every intended group as Opening, calls this for each group, and publishes
-/// once after the complete registry is restored. All arguments otherwise match
-/// [`spawn_group_window`].
-///
-/// Args:
-///     cx: Application context used to create the native window.
-///     backend: Shared runtime state with the pre-registered Opening group.
-///     cfg: Committed configuration used to construct the Shell and window appearance.
-///     group: Unique group name to create during the batch.
-///     epoch: Shared chart/session time origin.
-///     layout: Persisted geometry and window state.
-///     offset: Cascade offset applied when no geometry was saved.
-///
-/// Returns:
-///     Nothing; the caller owns the single publication after every intended open completes.
-pub(crate) fn spawn_group_window_deferred(
-    cx: &mut App,
-    backend: &Entity<Backend>,
-    cfg: &AppConfig,
-    group: String,
-    epoch: f64,
-    layout: &WindowLayout,
-    offset: f32,
-) {
-    spawn_group_window_inner(cx, backend, cfg, group, epoch, layout, offset, false);
-}
-
 /// Use the same work-area fraction and minimum for a first launch and a lost monitor.
 fn first_group_bounds(visible: Bounds<Pixels>) -> Bounds<Pixels> {
     let placed = layout::first_run_window_rect(
@@ -144,27 +88,12 @@ pub(super) fn group_window_bounds(
     windowing::reachable_window_bounds(bounds, display_id, fallback, cx)
 }
 
-/// Open an immediate or settings-batched group window with the same floor on restore and resize.
-///
-/// Args:
-///     cx: Application context used to create or focus the native window.
-///     backend: Shared runtime state that owns group-window lifecycle registries.
-///     cfg: Committed configuration used to construct the Shell and window appearance.
-///     group: Unique group name to create or focus.
-///     epoch: Shared chart/session time origin.
-///     layout: Persisted geometry and window state.
-///     offset: Cascade offset applied when no geometry was saved.
-///     publish_workspace_change: Whether a successful open publishes immediately.
-///
-/// Returns:
-///     Nothing; failed opens remove their Opening marker without registering a handle.
-fn spawn_group_window_inner(
+/// Focus or restore a group from the current committed workspace. Settings publishes once
+/// after the whole batch. Other callers publish immediately on success.
+pub(crate) fn spawn_group_window(
     cx: &mut App,
     backend: &Entity<Backend>,
-    cfg: &AppConfig,
     group: String,
-    epoch: f64,
-    layout: &WindowLayout,
     offset: f32,
     publish_workspace_change: bool,
 ) {
@@ -179,7 +108,12 @@ fn spawn_group_window_inner(
     // Do not open a Main market automatically at startup. Main starts empty until the user selects
     // one; the former behavior used server.market with BTCUSDT as fallback.
     let focus: Option<(CoreId, String)> = None;
-    let saved = layout.groups.get(&group);
+    let b = backend.read(cx);
+    let epoch = b.epoch;
+    let icon_id = b.config.group(&group).icon;
+    let theme = b.config.chart_theme().clone();
+    let layout = &b.layout;
+    let saved = layout.groups.get(&group).cloned();
     // A brand-new profile gets its FIRST window placed deliberately rather than cascaded from a
     // corner at a size that fits nobody's monitor in particular. Four conditions, each carrying its
     // own weight: no saved geometry (a restore always wins), `offset == 0.0` so ADDITIONAL windows
@@ -209,6 +143,7 @@ fn spawn_group_window_inner(
     } else {
         None
     };
+    let saved = saved.as_ref();
     let win_bounds = match (saved, first_run_display.as_ref()) {
         (Some(g), _) => Bounds {
             origin: point(px(g.x as f32), px(g.y as f32)),
@@ -220,35 +155,15 @@ fn spawn_group_window_inner(
             size: size(px(1280.0), px(720.0)),
         },
     };
-    // A first-run placement already CHOSE a display and sized the window from that display's own
-    // work area, so its identity is carried straight through rather than re-derived below: the
-    // containment pass would be answering a question that has already been answered, and on macOS
-    // it can answer it differently.
-    //
-    // Otherwise: prefer the saved display UUID, which is stable across launches. If it is absent or
-    // unmatched, try saved-origin containment on every platform. This is reliable where origins use
-    // global coordinates; on macOS, display-relative x/y makes the fallback ambiguous but it still
-    // provides a best-effort match for legacy layouts. Without a display_id, GPUI restores using the
-    // primary display's scale, shifting or shrinking windows on displays with different DPI.
-    // MoonUI's GPUI uses the target scale only when display_id is set, matching the detached-window
-    // round trip.
-    let origin = win_bounds.origin;
-    let saved_uuid = saved.and_then(|g| g.display_uuid.as_deref());
     let display_id = first_run_display.map(|d| d.id()).or_else(|| {
-        saved_uuid
-            .and_then(|u| {
-                cx.displays()
-                    .into_iter()
-                    .find(|d| d.uuid().ok().is_some_and(|du| du.to_string() == u))
-            })
-            .or_else(|| {
-                cx.displays()
-                    .into_iter()
-                    .find(|d| d.bounds().contains(&origin))
-            })
-            .map(|d| d.id())
+        windowing::saved_or_owner_display_id(
+            saved.and_then(|g| g.display_uuid.as_ref()?.parse().ok()),
+            saved.map(|_| win_bounds),
+            None,
+            None,
+            cx,
+        )
     });
-    let display_id = display_id.or_else(|| cx.primary_display().map(|display| display.id()));
     let win_bounds = group_window_bounds(win_bounds, display_id, cx);
     let window_bounds = windowing::window_bounds_for(
         saved.map(|g| g.maximized).unwrap_or(false)
@@ -256,8 +171,6 @@ fn spawn_group_window_inner(
         saved.map(|g| g.fullscreen).unwrap_or(false),
         win_bounds,
     );
-    // Load the configured group-window icon from embedded `assets/icons/<id>.png`.
-    let icon_id = cfg.group(&group).icon;
     let mut opts = windowing::trading_window_options(
         "MoonTerminal",
         &group,
@@ -270,7 +183,7 @@ fn spawn_group_window_inner(
     // Clear with the theme's chart background. Otherwise scene-uncovered pixels use the renderer's
     // white default and flash during startup or resize and beneath the chart, where an own-pass
     // UnderScene layer cannot be covered by a later background.
-    let cbg = cfg.chart_theme().bg;
+    let cbg = theme.bg;
     opts.window_clear_color = Some(gpui::rgb(
         ((cbg[0] as u32) << 16) | ((cbg[1] as u32) << 8) | cbg[2] as u32,
     ));
@@ -279,7 +192,6 @@ fn spawn_group_window_inner(
     backend.update(cx, |bk, _| {
         bk.opening_group_windows.insert(group.clone());
     });
-    let theme = cfg.chart_theme().clone();
     let b = backend.clone();
     let g = group.clone();
     let open_span = crate::diag::stall::span(crate::diag::stall::StallKind::Open, "group-window");
@@ -297,25 +209,29 @@ fn spawn_group_window_inner(
         })
     });
     drop(open_span);
-    if let Ok(handle) = opened {
-        backend.update(cx, |bk, bcx| {
-            bk.opening_group_windows.remove(&group);
-            bk.group_windows.insert(group.clone(), handle);
-            if publish_workspace_change {
-                bk.publish_workspace_window_change(&[], bcx);
-            }
-        });
-        // A group window owns the detached panel windows of its group: they are OS-owned children
-        // and died with the previous one, while their `DetachedSpec`s survived and the restored
-        // dock does NOT contain those panels. Reclaiming them here rather than at the call sites is
-        // what keeps every route whole — startup, the Settings rebuild and reconcile, and the
-        // Settings "show group" button, which is reached by no other restore path. The reopen is
-        // deferred and skips panels that already have a window, so the routes that also restore
-        // panels themselves cannot produce a duplicate.
-        crate::window::detached::respawn_all(backend, cx);
-    } else {
-        backend.update(cx, |bk, _| {
-            bk.opening_group_windows.remove(&group);
-        });
+    match opened {
+        Ok(handle) => {
+            backend.update(cx, |bk, bcx| {
+                bk.opening_group_windows.remove(&group);
+                bk.group_windows.insert(group.clone(), handle);
+                if publish_workspace_change {
+                    bk.publish_workspace_window_change(&[], bcx);
+                }
+            });
+            // A group window owns the detached panel windows of its group: they are OS-owned children
+            // and died with the previous one, while their `DetachedSpec`s survived and the restored
+            // dock does NOT contain those panels. Reclaiming them here rather than at the call sites is
+            // what keeps every route whole — startup, the Settings rebuild and reconcile, and the
+            // Settings "show group" button, which is reached by no other restore path. The reopen is
+            // deferred and skips panels that already have a window, so the routes that also restore
+            // panels themselves cannot produce a duplicate.
+            crate::window::detached::respawn_all(backend, cx);
+        }
+        Err(error) => {
+            log::warn!("group window {group} could not be opened: {error:#}");
+            backend.update(cx, |bk, _| {
+                bk.opening_group_windows.remove(&group);
+            });
+        }
     }
 }

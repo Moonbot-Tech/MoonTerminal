@@ -109,3 +109,17 @@ fn fn_body<'a>(source: &'a str, signature: &str) -> &'a str {
     }
     panic!("unbalanced braces after `{signature}`");
 }
+
+#[test]
+fn autostart_counts_round_like_the_expert_page() {
+    use moon_core_settings::{SharedConfig, core_config_from_proto};
+    let mut page = core_config_from_proto(&SharedConfig::default());
+    let (_, _, set, _) = super::field_specs(&page)
+        .into_iter()
+        .find(|(id, ..)| *id == "as-loss-trades")
+        .unwrap();
+    set(&mut page, "5,7");
+    assert_eq!(page.auto_start.stop_trades, 6);
+    set(&mut page, "5");
+    assert_eq!(page.auto_start.stop_trades, 5);
+}

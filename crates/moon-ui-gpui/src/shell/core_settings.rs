@@ -1,5 +1,5 @@
 //! Hosts the core-settings popover opened by the gear button beside the header core selector.
-//! Owns open state, the staged draft both tabs edit, the two blacklist editors, and the shared
+//! Owns open state, the staged draft both tabs edit, the blacklist editor, and the shared
 //! confirmation of the two destructive actions ([`armed`]). `crate::shell::core_settings_popup`
 //! renders the content.
 //!
@@ -21,7 +21,7 @@ use moon_core::session::CoreId;
 
 use rust_i18n::t;
 
-use crate::shell::core_settings_popup::{self, CoreSettingsTab};
+use crate::shell::core_settings_popup::{self, BLACKLIST_FIELD, CoreSettingsTab};
 
 use super::Shell;
 
@@ -71,9 +71,8 @@ pub(crate) struct BlacklistReveal<'a> {
 /// How long the amber blacklist outline takes to fade.
 /// Choose the compact popup or the expert page for one blacklist reveal.
 ///
-/// The compact popup writes only through [`resolve_core_settings_write`], which requires the
-/// seeded core to be the active one, so it cannot host any other core. Expert mode and Auto
-/// Overview do not draw the popup at all.
+/// An already open popup stays bound to its original core. Other requests
+/// use the independent expert view without switching the trading chart.
 ///
 /// Args:
 ///     target: Core the reveal named.
@@ -134,29 +133,38 @@ pub(crate) fn coin_blacklist_remove_button(
         .into_any_element()
 }
 
-/// The core a core-settings write may address, or `None` when it must be dropped.
-///
-/// The gear popup's draft is SEEDED from one core when it opens and then lives on unchanged, while
-/// the active trading core can move underneath it — the header selector, a Main-chart coin switch
-/// through [`crate::Backend::active_trade_core`]'s fallback, or a core going away entirely.
-/// Resolving the core again at event time would write the values the user is looking at into a core
-/// they are not looking at.
-///
-/// [`Shell::reconcile_core_settings_popup`] takes such a popup off the screen, but only at the next
-/// render, and repaints pass three stacked throttles — a slider drag lands inside that window. So
-/// the check has to happen HERE too, at event time, exactly as [`crate::controls::MetricTarget`]
-/// does for the toolbar metric popups.
-///
-/// A `None` seed means the popup belongs to no core — the group had no active core when it opened.
-/// It is deliberately NOT treated as "any core will do": there is nothing on screen to commit.
-pub(crate) fn resolve_core_settings_write(
-    seeded: Option<CoreId>,
-    active: Option<CoreId>,
-) -> Option<CoreId> {
-    match (seeded, active) {
-        (Some(seeded), Some(active)) if seeded == active => Some(seeded),
-        _ => None,
+/// A Classic chart can move to a different core while this editor stays open.
+/// The popup belongs to the core process whose name is printed in its header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CoreSettingsTarget {
+    pub core: CoreId,
+    incarnation: u64,
+}
+
+impl CoreSettingsTarget {
+    fn capture(b: &crate::Backend, group: &str) -> Option<Self> {
+        let core = b.active_trade_core(group)?;
+        let incarnation = b.session.store().core(core)?.operation_incarnation();
+        Some(Self { core, incarnation })
     }
+}
+
+/// Recheck at the event, since the process or workspace may have changed
+/// before the next render. Auto grants access only to its chosen core.
+pub(crate) fn resolve_core_settings_write(
+    seeded: Option<CoreSettingsTarget>,
+    b: &crate::Backend,
+    group: &str,
+) -> Option<CoreId> {
+    let target = seeded?;
+    let core = target.core;
+    (b.session.store().core(core)?.operation_incarnation() == target.incarnation
+        && !b.core_settings_expert()
+        && b.core_belongs_to_group(group, core)
+        && b.core_displayed_in_group(group, core)
+        && (b.workspace_mode(group) != moon_core::config::WorkspaceMode::AutoTrading
+            || b.valid_auto_workspace_core(group) == Some(core)))
+    .then_some(core)
 }
 
 /// What the exchange-entries button offers for the core the popup may write to.
@@ -209,7 +217,7 @@ impl Shell {
     pub(crate) fn set_core_settings_open(
         &mut self,
         open: bool,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.core_settings_open == open {
@@ -219,12 +227,11 @@ impl Shell {
         self.core_settings_armed = None;
         if open {
             self.core_settings_bl_expanded = false;
-            self.core_settings_target = self.backend.read(cx).active_trade_core(&self.group);
+            self.core_settings_target =
+                CoreSettingsTarget::capture(self.backend.read(cx), &self.group);
             // The draft stays empty when the core's full configuration has not arrived yet; the
             // next render seeds it once it does.
-            if self.seed_core_draft(cx) {
-                self.seed_blacklist_editors(window, cx);
-            }
+            self.sync_core_draft(cx);
         } else {
             self.close_core_settings_popup();
         }
@@ -250,9 +257,7 @@ impl Shell {
     /// Drop the gear popup once it no longer belongs to the core it was seeded from — or once the
     /// group has no single core for it to belong to at all.
     ///
-    /// The active trading core moves without producing an event to hang this on — the header
-    /// selector, a Main-chart coin switch, a core being disabled — so it is reconciled at render
-    /// like the state the panels poll, mirroring [`Shell::reconcile_metric_popup`].
+    /// A Classic chart switch alone leaves the original target and draft intact.
     ///
     /// The draft is DISCARDED rather than flushed: it was never confirmed with OK, and the core it
     /// describes is no longer the one on screen.
@@ -275,10 +280,12 @@ impl Shell {
             return;
         }
         let b = self.backend.read(cx);
-        let active = b.active_trade_core(&self.group);
-        let Some(core) = resolve_core_settings_write(self.core_settings_target, active) else {
+        let Some(core) = resolve_core_settings_write(self.core_settings_target, b, &self.group)
+        else {
             if self.core_settings_draft.is_some() {
-                log::info!("core settings popup closed with unsaved edits: the active core moved");
+                log::info!(
+                    "core settings popup closed with unsaved edits: the bound core is no longer accessible"
+                );
             }
             self.close_core_settings_popup();
             return;
@@ -347,50 +354,13 @@ impl Shell {
         cx.notify();
     }
 
-    /// Switch the visible tab, taking the blacklist text with it.
-    ///
-    /// Leaving the General tab unmounts its blacklist editor, and this codebase already documents
-    /// that replacing that element can prevent its Blur from arriving — so the text is staged here
-    /// rather than left to an event that may never fire.
+    /// Switching tabs keeps the staged edits even if the old input never blurs.
     pub(crate) fn set_core_settings_tab(&mut self, tab: CoreSettingsTab, cx: &mut Context<Self>) {
         if self.core_settings_tab == tab {
             return;
         }
-        if self.core_settings_tab == CoreSettingsTab::General {
-            self.stage_blacklist_text(cx);
-        }
         self.core_settings_tab = tab;
         cx.notify();
-    }
-
-    /// Copy the visible blacklist editor's text into the draft.
-    ///
-    /// Called from the editors' Blur/Enter subscriptions, from the expand toggle, and from a tab
-    /// switch. Staging rather than sending: the blacklist belongs to the same OK as everything else
-    /// below the tab strip.
-    pub(crate) fn stage_blacklist_text(&mut self, cx: &mut Context<Self>) {
-        let editor = if self.core_settings_bl_expanded {
-            &self.blacklist_area
-        } else {
-            &self.blacklist_input
-        };
-        let text = editor.read(cx).value().to_string();
-        self.edit_core_draft(|draft| draft.general.blacklist_text = text, cx);
-    }
-
-    /// Seed both blacklist editors from the draft.
-    fn seed_blacklist_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = self
-            .core_settings_draft
-            .as_ref()
-            .map(|d| d.general.blacklist_text.clone())
-        else {
-            return;
-        };
-        self.blacklist_input
-            .update(cx, |st, c| st.set_value(text.clone(), window, c));
-        self.blacklist_area
-            .update(cx, |st, c| st.set_value(text, window, c));
     }
 
     /// Handle a click on one of the popup's two destructive actions: the first click arms it, a
@@ -414,10 +384,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let b = self.backend.read(cx);
-        let target = resolve_core_settings_write(
-            self.core_settings_target,
-            b.active_trade_core(&self.group),
-        );
+        let target = resolve_core_settings_write(self.core_settings_target, b, &self.group);
         let available = match pressed {
             // The session refuses an offline core itself, and Cancel All has no version gate.
             armed::ArmedAction::CancelAll => true,
@@ -491,7 +458,13 @@ impl Shell {
         else {
             return;
         };
-        let active = self.backend.read(cx).active_trade_core(&self.group);
+        let b = self.backend.read(cx);
+        // A reveal for B must not repurpose an existing draft for A.
+        let active = if self.core_settings_open {
+            resolve_core_settings_write(self.core_settings_target, b, &self.group)
+        } else {
+            b.active_trade_core(&self.group)
+        };
         let popup_available = !self.gear_popup_unavailable(cx);
         let mine = self
             .backend
@@ -504,30 +477,17 @@ impl Shell {
         };
         match action {
             GotoAction::CompactPopup => {
-                let already = self.core_settings_open;
                 self.set_core_settings_open(true, window, cx);
-                if already {
-                    self.stage_blacklist_text(cx);
-                }
                 self.set_core_settings_tab(CoreSettingsTab::General, cx);
                 self.core_settings_bl_expanded = true;
-                let text = self
-                    .core_settings_draft
-                    .as_ref()
-                    .map(|draft| draft.general.blacklist_text.clone());
-                self.blacklist_area.update(cx, |state, context| {
-                    if let Some(text) = text {
-                        state.set_value(text, window, context);
+                let weak = cx.weak_entity();
+                window.defer(cx, move |window, app| {
+                    if let Some(shell) = weak.upgrade()
+                        && let Some(input) =
+                            shell.read(app).core_settings_editors.input(BLACKLIST_FIELD)
+                    {
+                        input.update(app, |state, cx| state.focus(window, cx));
                     }
-                });
-                // Focus after this render. The drain runs from `Shell::render`, and focusing
-                // the area in that pass fights the frame that is opening the popover.
-                let area = self.blacklist_area.clone();
-                let handle = window.window_handle();
-                cx.defer(move |app| {
-                    let _ = handle.update(app, move |_, window, app| {
-                        area.update(app, |state, cx| state.focus(window, cx));
-                    });
                 });
                 self.core_settings_bl_highlight = Some(CoinHighlight {
                     coin: reveal.coin,
@@ -576,7 +536,8 @@ impl Shell {
         };
         let Some(core) = resolve_core_settings_write(
             self.core_settings_target,
-            self.backend.read(cx).active_trade_core(&self.group),
+            self.backend.read(cx),
+            &self.group,
         ) else {
             return;
         };
@@ -590,19 +551,13 @@ impl Shell {
                     seed.general.blacklist_text =
                         moon_core::symbol::coin_list::remove(&seed.general.blacklist_text, &coin);
                 }
-                if self.core_settings_draft.is_some() {
-                    let current = self
-                        .core_settings_draft
-                        .as_ref()
-                        .map(|draft| draft.general.blacklist_text.clone())
-                        .unwrap_or_default();
-                    let next = moon_core::symbol::coin_list::remove(&current, &coin);
-                    self.edit_core_draft(|draft| draft.general.blacklist_text = next.clone(), cx);
-                    let area = next.clone();
-                    self.blacklist_input
-                        .update(cx, |state, context| state.set_value(next, window, context));
-                    self.blacklist_area
-                        .update(cx, |state, context| state.set_value(area, window, context));
+                if let Some(draft) = &mut self.core_settings_draft {
+                    let next =
+                        moon_core::symbol::coin_list::remove(&draft.general.blacklist_text, &coin);
+                    draft.general.blacklist_text.clone_from(&next);
+                    if let Some(input) = self.core_settings_editors.input(BLACKLIST_FIELD) {
+                        input.update(cx, |state, c| state.set_value(next, window, c));
+                    }
                 }
                 self.core_settings_bl_highlight = None;
                 cx.notify();
@@ -629,17 +584,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Seed here rather than in `set_core_settings_open` alone: the popup can be opened before
-        // the core's full configuration has arrived, and this is the first place afterwards that has
-        // both a window and a mutable Shell.
-        if self.core_settings_open && self.core_settings_draft.is_none() && self.seed_core_draft(cx)
-        {
-            self.seed_blacklist_editors(window, cx);
-        }
-        // An open popup nobody has typed into follows the core; see `refresh_untouched_core_draft`.
-        if self.refresh_untouched_core_draft(cx) {
-            self.seed_blacklist_editors(window, cx);
-        }
+        self.sync_core_draft(cx);
         if self
             .core_settings_bl_highlight
             .as_ref()
@@ -657,12 +602,6 @@ impl Shell {
             seeded: self.core_settings_target,
             p,
         };
-        let editors = core_settings_popup::TextEditors {
-            input: &self.blacklist_input,
-            area: &self.blacklist_area,
-        };
-        // Built here, not inside the content builder: the strip renders through a lifted palette,
-        // which needs `window` and `&mut cx` that `core_settings_content` does not hold.
         let tab_strip = core_settings_popup::core_settings_tab_strip(
             self.core_settings_tab,
             p,
@@ -684,14 +623,14 @@ impl Shell {
         let streamer = (self.core_settings_tab == CoreSettingsTab::General
             && crate::controls::moon_streamer::shows(
                 self.backend.read(cx),
-                self.core_settings_target,
+                self.core_settings_target.map(|target| target.core),
             ))
         .then(|| {
             let backend = self.backend.clone();
             let page = self.core_settings_streamer.get_or_insert_with(|| {
                 cx.new(|c| crate::controls::moon_streamer::MoonStreamerBlock::new(backend, c))
             });
-            let target = self.core_settings_target;
+            let target = self.core_settings_target.map(|target| target.core);
             page.update(cx, |page, c| page.set_core(target, None, c));
             AnyView::from(page.clone())
         });
@@ -700,7 +639,6 @@ impl Shell {
             self.core_settings_tab,
             self.core_settings_draft.as_ref(),
             &widgets,
-            &editors,
             self.core_settings_bl_expanded,
             self.core_settings_armed,
             reveal,
@@ -715,25 +653,15 @@ impl Shell {
             },
             move |window, app| {
                 toggle_view.update(app, |this, cx| {
-                    let expanding = !this.core_settings_bl_expanded;
-                    // Stage from the editor that is on screen NOW, before the flag flips: after it,
-                    // `stage_blacklist_text` would read the empty one.
-                    this.stage_blacklist_text(cx);
-                    this.core_settings_bl_expanded = expanding;
-                    // Synchronize text between distinct single-line and multiline states. Reusing
-                    // one state is intentionally avoided because textarea setup mutates it
-                    // irreversibly.
-                    let text = this
-                        .core_settings_draft
-                        .as_ref()
-                        .map(|d| d.general.blacklist_text.clone())
-                        .unwrap_or_default();
-                    if expanding {
-                        this.blacklist_area
-                            .update(cx, |st, c| st.set_value(text, window, c));
-                    } else {
-                        this.blacklist_input
-                            .update(cx, |st, c| st.set_value(text, window, c));
+                    this.core_settings_bl_expanded = !this.core_settings_bl_expanded;
+                    if !this.core_settings_bl_expanded
+                        && let Some(input) = this.core_settings_editors.input(BLACKLIST_FIELD)
+                    {
+                        input.update(cx, |state, c| {
+                            state.set_multi_line(false, c);
+                            // Reset wrapped layout and scroll offset for the single line.
+                            state.set_value(state.value(), window, c);
+                        });
                     }
                     cx.notify();
                 })

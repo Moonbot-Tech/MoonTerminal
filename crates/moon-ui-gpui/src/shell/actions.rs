@@ -1,11 +1,8 @@
-//! Drains backend requests for inline order-size and fixed-sell editing, presents Engine-action
-//! results, and routes group-window root hotkeys. Extracted from `shell/mod.rs` without changing
-//! behavior.
+//! Inline preset editing, engine action results and group-window hotkeys.
 
 use gpui::*;
 
 use super::Shell;
-use crate::controls;
 
 /// Select what a newly rendered editor holds, through the same registered action as Ctrl+A.
 ///
@@ -33,45 +30,68 @@ pub(crate) fn select_input_after_render(
     });
 }
 
-/// Take an inline-edit request only when it belongs to the observing Shell's group.
-fn take_group_edit(
-    request: &mut Option<(String, usize)>,
-    shell_group: &str,
-) -> Option<(String, usize)> {
-    request
-        .as_ref()
-        .is_some_and(|(request_group, _)| request_group == shell_group)
-        .then(|| request.take())
-        .flatten()
+/// Print the stored f32 in its own units before shifting the decimal point.
+/// Rounding a widened x10 value first would turn 10.55 into 10.549999.
+fn sell_editor_text(exit: moon_core::config::GroupExitSettings, ix: usize) -> String {
+    let pct = exit.fixed_sell_pcts[ix];
+    if exit.take_profit_mode == moon_core::config::TakeProfitMode::Extended {
+        format!("{}e1", (pct / 10.0) as f32)
+            .parse::<f64>()
+            .unwrap_or(pct)
+            .to_string()
+    } else {
+        (pct as f32).to_string()
+    }
 }
 
 impl Shell {
-    /// Open, focus, and select this group's F1-F6 number without consuming another group's request.
-    pub(super) fn drain_order_size_edit_request(&mut self, cx: &mut Context<Self>) {
-        let group = self.group.clone();
-        let edit_req = self.backend.update(cx, |b, _| {
-            take_group_edit(&mut b.order_size_edit_req, &group)
-        });
-        let Some((group, ix)) = edit_req.filter(|(_, i)| *i < 6) else {
-            return;
+    /// Open the cell in the window that got the double click. The field must
+    /// be mounted before the select-all action can reach it.
+    pub(crate) fn open_preset_edit(
+        &mut self,
+        ix: usize,
+        sell: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let b = self.backend.read(cx);
+        let group = &self.group;
+        let (input, text) = if sell {
+            let Some(target) = crate::controls::TradeMetric::Tp.target(b, group) else {
+                return;
+            };
+            let text = sell_editor_text(b.write_aligned_group_exit(group), ix);
+            self.sell_edit = Some((target, ix, text.clone()));
+            (&self.sell_input, text)
+        } else {
+            let value = b.write_aligned_order_sizes(group).0[ix];
+            self.size_edit = Some((b.manual().manual_write_core(b.active_trade_core(group)), ix));
+            (&self.size_input, value.to_string())
         };
-        // Seed from the SAME resolution the write (`set_order_size_value`) will target, not the
-        // group-local getter: showing the group's number while editing overwrites the core's would
-        // let the user "confirm" a value that was never on screen (goal A2 FIX-1).
-        let cur = self.backend.read(cx).write_aligned_order_sizes(&group).0[ix];
-        self.size_edit = Some((group, ix));
-        let input = self.size_input.clone();
         self.pending_preset_selection = Some(input.clone());
-        let value = controls::fmt_adaptive(cur);
-        let handle = self.window_handle;
-        cx.defer(move |app| {
-            let _ = handle.update(app, move |_, window, app| {
-                input.update(app, |st, cx| {
-                    st.set_value(value, window, cx);
-                    st.focus(window, cx);
-                });
-            });
+        input.update(cx, |state, cx| {
+            state.set_value(text, window, cx);
+            state.focus(window, cx);
         });
+        cx.notify();
+    }
+
+    /// A detect can switch the active core between a keypress and the next frame.
+    /// Keep a shared group editor but never move typed values into another set.
+    pub(super) fn reconcile_presets(&mut self, cx: &App) {
+        let b = self.backend.read(cx);
+        if self.size_edit.is_some_and(|(owner, _)| {
+            owner
+                != b.manual()
+                    .manual_write_core(b.active_trade_core(&self.group))
+        }) {
+            self.size_edit = None;
+        }
+        if self.sell_edit.as_ref().is_some_and(|(target, ..)| {
+            !target.is_live(crate::controls::TradeMetric::Tp, b, &self.group)
+        }) {
+            self.sell_edit = None;
+        }
     }
 
     /// Open the assign menu for one quick-select slot, closing any other.
@@ -382,39 +402,6 @@ impl Shell {
                     let note = missing_sound_notification(notice, &folder, fallback);
                     window.push_notification(note, app);
                 }
-            });
-        });
-    }
-
-    /// Open, focus, and select the number after a fixed-sell S button is double-clicked.
-    /// Seeds it with the group's current preset percentage, mirroring the order-size editor.
-    pub(super) fn drain_sell_edit_request(&mut self, cx: &mut Context<Self>) {
-        let group = self.group.clone();
-        let edit_req = self
-            .backend
-            .update(cx, |b, _| take_group_edit(&mut b.sell_edit_req, &group));
-        let Some((group, ix)) = edit_req.filter(|(_, i)| *i < 6) else {
-            return;
-        };
-        // Seed from the SAME resolution the write (`edit_group_exit`) will target, not the
-        // group-local getter: showing the group's percentage while editing overwrites the core's
-        // would let the user "confirm" a value that was never on screen (goal A2 FIX-2).
-        let cur = self
-            .backend
-            .read(cx)
-            .write_aligned_group_exit(&group)
-            .fixed_sell_pcts[ix];
-        self.sell_edit = Some((group, ix));
-        let input = self.sell_input.clone();
-        self.pending_preset_selection = Some(input.clone());
-        let value = controls::fmt_adaptive(cur);
-        let handle = self.window_handle;
-        cx.defer(move |app| {
-            let _ = handle.update(app, move |_, window, app| {
-                input.update(app, |st, cx| {
-                    st.set_value(value, window, cx);
-                    st.focus(window, cx);
-                });
             });
         });
     }

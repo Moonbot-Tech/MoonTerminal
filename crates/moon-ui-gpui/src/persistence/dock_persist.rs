@@ -149,13 +149,7 @@ pub fn load_all() -> DockMap {
 
 /// Load all dock layouts from an exact file, with the fallbacks of [`load_all`].
 pub(crate) fn load_all_from_path(path: &Path) -> DockMap {
-    match std::fs::read_to_string(path) {
-        Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
-            log::warn!("docks.json битый ({e}) → дефолтная раскладка");
-            DockMap::new()
-        }),
-        Err(_) => DockMap::new(),
-    }
+    moon_core::config::load_json(path, "docks.json")
 }
 
 /// Serialize all dock layouts and atomically write an exact destination.

@@ -36,17 +36,40 @@ fn missing_group_exit_loads_a_complete_neutral_standard() {
     );
 }
 
-/// Regression target: removing the strict persisted-range preflight from
-/// `GroupExitSettings::canonicalize` clamps a corrupt finite or infinite TP while preserving the
-/// rest of its stale exit generation.
+#[test]
+fn incompatible_mode_repairs_only_the_mode_before_quantizing() {
+    use TakeProfitMode::{Extended, Normal, Scalp};
+    for (mode, pct, expected, value) in [
+        (Normal, 0.5, Scalp, 0.5),
+        (Normal, 0.99, Scalp, 1.0),
+        (Scalp, 2.01, Normal, 2.0),
+        (Normal, 100.01, Extended, 100.0),
+        (Extended, 99.0, Normal, 99.0),
+    ] {
+        for enabled in [false, true] {
+            let mut exit = exit_settings(pct, 1.0);
+            exit.take_profit_mode = mode;
+            exit.fixed_sell_slot = Some(2);
+            exit.stop_loss_enabled = enabled;
+            assert!(exit.canonicalize());
+            assert_eq!(
+                (exit.take_profit_mode, exit.take_profit_pct),
+                (expected, value)
+            );
+            assert_eq!(
+                (exit.stop_loss_enabled, exit.stop_loss_pct),
+                (enabled, -5.0)
+            );
+            assert_eq!(exit.fixed_sell_slot, Some(2));
+            assert!((exit.effective_take_profit_pct() - 2.0).abs() < 1e-6);
+        }
+    }
+}
+
 #[test]
 fn invalid_take_profit_resets_the_complete_exit_generation() {
     for (mode, pct) in [
         (TakeProfitMode::Scalp, -0.01),
-        (TakeProfitMode::Scalp, 2.01),
-        (TakeProfitMode::Normal, 0.99),
-        (TakeProfitMode::Normal, 100.01),
-        (TakeProfitMode::Extended, 99.0),
         (TakeProfitMode::Extended, 901.0),
         (TakeProfitMode::Normal, f64::INFINITY),
     ] {

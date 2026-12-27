@@ -179,8 +179,6 @@ impl Shell {
         // no faster visual cadence even if their source changes up to 10 Hz.
         cx.observe(&backend, |this, backend, cx| {
             crate::diag::bump(&crate::diag::SHELL_OBS_FIRE);
-            this.drain_order_size_edit_request(cx);
-            this.drain_sell_edit_request(cx);
             // Repins first. Both defer, so whichever is queued first runs first — and a detach
             // requested while a repin of the same panel is still pending would hit the "already
             // detached" guard and be swallowed, because the pending repin has not yet cleared the
@@ -456,19 +454,19 @@ impl Shell {
         // Inline order-size editor opened by double-clicking an F1-F6 button. Every valid positive
         // Change updates the group's USD-equivalent preset immediately and schedules a
         // background save, so a hotkey or click before Enter uses the text already typed. Blur or
-        // Enter retains the same autosave path; empty, nonnumeric, or nonpositive input is ignored.
+        // Enter only closes the editor. Rewriting a rounded label would change the size.
         let size_input = cx.new(|cx| MoonInputState::new(window, cx));
         cx.subscribe(&size_input, |this, inp, ev: &MoonInputEvent, cx| {
             if matches!(ev, MoonInputEvent::Change) {
-                let Some((group, ix)) = this.size_edit.as_ref() else {
+                this.reconcile_presets(cx);
+                let Some((_, ix)) = this.size_edit else {
                     return;
                 };
                 if let Ok(v) = inp.read(cx).value().trim().replace(',', ".").parse::<f64>()
                     && v > 0.0
-                    && *ix < 6
                 {
                     this.backend.update(cx, |b, bcx| {
-                        b.set_order_size_value(group, *ix, v);
+                        b.set_order_size_value(&this.group, ix, v);
                         b.order_size_rev = b.order_size_rev.wrapping_add(1);
                         bcx.notify();
                     });
@@ -478,19 +476,7 @@ impl Shell {
             if !matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
                 return;
             }
-            let Some((group, ix)) = this.size_edit.take() else {
-                return;
-            };
-            let raw = inp.read(cx).value().to_string();
-            if let Ok(v) = raw.trim().replace(',', ".").parse::<f64>()
-                && v > 0.0
-                && ix < 6
-            {
-                this.backend.update(cx, |b, bcx| {
-                    b.set_order_size_value(&group, ix, v);
-                    bcx.notify();
-                });
-            }
+            this.size_edit = None;
             cx.notify();
         })
         .detach();
@@ -503,17 +489,19 @@ impl Shell {
             if !matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
                 return;
             }
-            let Some((group, ix)) = this.sell_edit.take() else {
+            this.reconcile_presets(cx);
+            let Some((_, ix, original)) = this.sell_edit.take() else {
                 return;
             };
-            if let Ok(v) = inp.read(cx).value().trim().replace(',', ".").parse::<f64>()
+            let raw = inp.read(cx).value();
+            if raw.as_ref() != original
+                && let Ok(v) = raw.trim().replace(',', ".").parse::<f64>()
                 && v.is_finite()
                 && v >= 0.0
-                && ix < 6
             {
                 this.backend.update(cx, |b, bcx| {
                     b.edit_group_exit(
-                        &group,
+                        &this.group,
                         ClientSettingsEdit::SetFixedSellPct {
                             slot: ix + 1,
                             pct: v,
@@ -548,13 +536,6 @@ impl Shell {
         let tp_input = cx.new(|cx| MoonInputState::new(window, cx));
         let sl_input = cx.new(|cx| MoonInputState::new(window, cx));
         let lev_input = cx.new(|cx| MoonInputState::new(window, cx));
-        let blacklist_input = cx.new(|cx| MoonInputState::new(window, cx));
-        // Start in multiline mode, but make Enter submit rather than insert a newline.
-        let blacklist_area = cx.new(|cx| {
-            MoonInputState::new(window, cx)
-                .multi_line(true)
-                .submit_on_enter(true)
-        });
         // Quiet-mode schedule and bypass editors, committing the WHOLE popup (see `shell::quiet`).
         // NOT on Change: every keystroke of an `HH:MM` field is a valid time of its own ("2" is
         // 02:00), so a per-keystroke commit would make half-typed hours the live schedule and could
@@ -594,24 +575,6 @@ impl Shell {
             &sl_input,
             &lev_input,
         );
-
-        // Both blacklist editors STAGE into the popup's draft on Blur or Enter; nothing here writes
-        // to the core, because everything below the popup's tab strip commits under its OK.
-        let stage_bl = |this: &mut Self, ev: &MoonInputEvent, cx: &mut Context<Self>| {
-            if matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
-                this.stage_blacklist_text(cx);
-            }
-        };
-        cx.subscribe(
-            &blacklist_input,
-            move |this, _inp, ev: &MoonInputEvent, cx| stage_bl(this, ev, cx),
-        )
-        .detach();
-        cx.subscribe(
-            &blacklist_area,
-            move |this, _inp, ev: &MoonInputEvent, cx| stage_bl(this, ev, cx),
-        )
-        .detach();
 
         // Focus the window root immediately so hotkeys, including F keys, work even when Main is
         // empty and the dock has nothing else to focus; see the `focus` field.
@@ -677,8 +640,6 @@ impl Shell {
             core_settings_draft: None,
             core_settings_seed: None,
             core_settings_editors: Default::default(),
-            blacklist_input,
-            blacklist_area,
             open_metric_popup: None,
             focus,
             modifier_watch: moon_ui::MoonHotkeyModifierWatch::default(),
@@ -742,7 +703,6 @@ impl Shell {
                     },
                     cx,
                 );
-                this.live_set_field(this.tp_input.clone(), controls::fmt_field2(v), cx);
                 // Reaching the upper slider's minimum of 2 enables the fine slider and sets it to 2.
                 if v <= controls::TP_FINE_MAX {
                     this.defer_set_slider(this.tp_fine_slider.clone(), controls::TP_FINE_MAX, cx);
@@ -761,7 +721,6 @@ impl Shell {
                     },
                     cx,
                 );
-                this.live_set_field(this.tp_input.clone(), controls::fmt_field2(v), cx);
             }
         })
         .detach();
@@ -773,7 +732,6 @@ impl Shell {
                     ClientSettingsEdit::StopLossPct(v),
                     cx,
                 );
-                this.live_set_field(this.sl_input.clone(), controls::fmt_field2_signed(v), cx);
             }
         })
         .detach();
@@ -787,39 +745,43 @@ impl Shell {
         })
         .detach();
 
-        // Inputs commit exact values on Blur or Enter and ignore empty or nonnumeric text. TP reads
-        // the group's exact mode so the edit uses the same range.
-        cx.subscribe(tp_input, |this, inp, ev: &MoonInputEvent, cx| {
-            if !matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
-                return;
-            }
-            if let Ok(v) = inp.read(cx).value().trim().replace(',', ".").parse::<f64>()
-                && v.is_finite()
-            {
-                let extended = this.active_tp_extended(cx);
-                this.commit_metric_edit(
-                    controls::TradeMetric::Tp,
-                    ClientSettingsEdit::TakeProfit { pct: v, extended },
-                    cx,
-                );
-            }
-        })
-        .detach();
-        cx.subscribe(sl_input, |this, inp, ev: &MoonInputEvent, cx| {
-            if !matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
-                return;
-            }
-            if let Ok(v) = inp.read(cx).value().trim().replace(',', ".").parse::<f32>()
-                && v.is_finite()
-            {
-                this.commit_metric_edit(
-                    controls::TradeMetric::Sl,
-                    ClientSettingsEdit::StopLossPct(v),
-                    cx,
-                );
-            }
-        })
-        .detach();
+        // Enter and Blur can follow each other, including after a slider change.
+        // Only text the trader actually edited can change the stored mode or stop.
+        for (input, metric) in [
+            (tp_input, controls::TradeMetric::Tp),
+            (sl_input, controls::TradeMetric::Sl),
+        ] {
+            cx.subscribe(input, move |this, inp, ev: &MoonInputEvent, cx| {
+                if !matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
+                    return;
+                }
+                let raw = inp.read(cx).value();
+                if this
+                    .open_metric_popup
+                    .as_ref()
+                    .is_none_or(|open| open.metric != metric || open.field_text == raw.as_ref())
+                {
+                    return;
+                }
+                if let Ok(pct) = raw.trim().replace(',', ".").parse::<f64>()
+                    && pct.is_finite()
+                {
+                    let edit = if metric == controls::TradeMetric::Sl {
+                        ClientSettingsEdit::StopLossPct(pct as f32)
+                    } else if pct < f64::from(controls::TP_FINE_MAX) && !this.active_tp_extended(cx)
+                    {
+                        ClientSettingsEdit::ScalpTakeProfit(pct)
+                    } else {
+                        ClientSettingsEdit::TakeProfit {
+                            pct,
+                            extended: this.active_tp_extended(cx),
+                        }
+                    };
+                    this.commit_metric_edit(metric, edit, cx);
+                }
+            })
+            .detach();
+        }
         // The leverage field never commits on Blur or Enter. Leverage is an exchange action sent
         // only by the popup's Apply button; the field and slider merely select its value.
         let _ = lev_input;

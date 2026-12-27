@@ -68,15 +68,14 @@ impl SettingsView {
             .and_then(|item| item.text())
             .filter(|t| !t.trim().is_empty())
         else {
-            self.status = Some((super::StatusMsg::Key("import.clipboard_empty"), true));
+            self.import = Some(ImportState::Error(t!("import.clipboard_empty").to_string()));
             cx.notify();
             return;
         };
         // Check for the MBSC marker without decoding; unrelated clipboard text only updates status.
         if !text.contains("MBSC") {
-            self.status = Some((
-                super::StatusMsg::Text(moonbot_import::ImportError::NotFound.to_string()),
-                true,
+            self.import = Some(ImportState::Error(
+                moonbot_import::ImportError::NotFound.to_string(),
             ));
             cx.notify();
             return;
@@ -174,9 +173,7 @@ impl SettingsView {
             .collect();
         let theme_selected = state.selected.contains("ui.theme_mode");
         let applied = self.backend.update(cx, |b, bcx| {
-            let Some(p) = b.preview.as_mut() else {
-                return 0;
-            };
+            let p = b.preview.as_mut()?;
             let out = moonbot_import::apply_local(p, &state.plan, &state.selected, &core_ids);
             for id in &out.unknown_ids {
                 log::warn!("moonbot import: неизвестный id пункта «{id}» — пропущен");
@@ -191,8 +188,15 @@ impl SettingsView {
             if out.applied > 0 {
                 bcx.notify();
             }
-            out.applied
+            (!out.ambiguous_target).then_some(out.applied)
         });
+        let Some(applied) = applied else {
+            self.import = Some(ImportState::Error(
+                t!("import.save_connections").to_string(),
+            ));
+            cx.notify();
+            return;
+        };
         // Rebuild the editors initialized from the draft. Badges belongs here for the same reason
         // Interface and Lines do, and it was the one missing: `badges::entry_color` snapshots the
         // LIVE colour set into each picker's initial colour while its write closure resolves the

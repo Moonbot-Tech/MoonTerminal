@@ -502,3 +502,48 @@ fn late_exit_commit_refreshes_idle_chart() {
         ReportRevisionDecision::default()
     );
 }
+
+#[test]
+fn a_sealed_layout_shows_the_failure_without_retrying() {
+    use crate::persistence::coordinator::{PersistenceAck, PersistenceClasses};
+    use crate::test_support::fixtures;
+    use moon_core::config::{paths, preserve_unreadable_config};
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::a_sealed_layout_shows_the_failure_without_retrying"
+        ),
+        1,
+        |backend, cx| {
+            backend.update(cx, |b, _| {
+                let fail = PersistenceAck {
+                    classes: PersistenceClasses {
+                        layout: true,
+                        classic: true,
+                        ..Default::default()
+                    },
+                    succeeded: Default::default(),
+                };
+                for sealed in [false, true] {
+                    b.layout_dirty = false;
+                    b.dock_dirty = false;
+                    b.detached_dirty = false;
+                    if sealed {
+                        preserve_unreadable_config(&paths::layout_path());
+                        preserve_unreadable_config(&paths::detached_path());
+                    }
+                    super::apply_persistence_ack(b, fail);
+                    assert!(b.layout_save_failed);
+                    assert_eq!(b.layout_dirty, !sealed);
+                    assert_eq!(b.dock_dirty, !sealed);
+                    assert_eq!(b.detached_dirty, !sealed);
+                }
+                assert!(
+                    moon_core::config::config_problems()
+                        .sealed
+                        .contains(&paths::layout_path())
+                );
+            });
+        },
+    );
+}

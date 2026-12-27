@@ -74,6 +74,7 @@ toolbar.lev_unset_no_core: "Selecciona un servidor para ver el apalancamiento."
 toolbar.lev_unset_no_market: "El apalancamiento se ajusta para una sola moneda. Ábrela en el gráfico principal o en su propia pestaña."
 toolbar.lev_unset_unreported: "El exchange no informa del apalancamiento para este mercado."
 toolbar.sl_unset_tip: "La estrategia controla el stop, pero su valor no está disponible del núcleo ahora mismo."
+toolbar.tp_core: "TP del núcleo"
 toolbar.tp_main_active_hint: "El TP principal está activo. Al seleccionar una casilla S, el resaltado azul pasa a ella."
 toolbar.tp_fixed_active_hint: "S%{n} está activa. Pulsa TP para volver al take profit principal."
 toolbar.scale: "Escala"
@@ -208,6 +209,7 @@ toolbar.lev_preset_blocked: "x%{x} no está disponible: el máximo de esta moned
 
 # --- Core-settings popup (⚙ button beside the core selector) ---
 core_settings.title: "Ajustes del núcleo"
+core_settings.not_sent: "No se enviaron los ajustes del núcleo. Comprueba la conexión e inténtalo de nuevo."
 core_settings.no_core: "Sin núcleo activo"
 core_settings.runtime_started: "Iniciado"
 core_settings.runtime_auto: "Autodetección"
@@ -296,7 +298,6 @@ core_settings.as_restart_after: "Reiniciar tras"
 core_settings.as_blink_title: "Resaltado del precio de BTC"
 core_settings.as_blink: "Resaltar el precio de BTC cuando cambia"
 core_settings.as_alarm: "Sonido cuando cambia el precio de BTC"
-core_settings.as_alarm_no: "N.º de sonido"
 
 # --- Chart tab / detached chart window ---
 chartwin.tab_title: "Gráfico %{n}"

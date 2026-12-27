@@ -76,7 +76,7 @@ pub(crate) fn core_store(
 }
 
 /// Give the Strategies tree folder entries with stable ids.
-fn strategy_row(index: usize) -> StrategyRow {
+pub(crate) fn strategy_row(index: usize) -> StrategyRow {
     StrategyRow {
         id: (index + 1) as u64,
         name: unit_name(index),
@@ -494,6 +494,24 @@ pub(crate) fn on_visual_stack(work: impl FnOnce() + Send + 'static) {
     {
         std::panic::resume_unwind(panic);
     }
+}
+
+/// Exercise real UI event handlers on synthetic cores in an isolated profile.
+pub(crate) fn with_visual_backend(
+    test: &str,
+    cores: usize,
+    check: impl FnOnce(gpui::Entity<crate::Backend>, &mut gpui::App) + Send + 'static,
+) {
+    in_own_data_dir(test, || {
+        on_visual_stack(move || {
+            let app = visual_app();
+            app.update(moon_ui::init);
+            let backend = app.update(|cx| backend_with_cores(cores, cx));
+            app.update(|cx| check(backend, cx));
+            app.run_until_parked();
+            app.quit();
+        });
+    });
 }
 
 /// Create a headless app with the normal presentation theme installed.

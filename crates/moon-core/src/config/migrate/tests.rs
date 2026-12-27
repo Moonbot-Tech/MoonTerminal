@@ -1,7 +1,7 @@
 //! Legacy-config constructor regressions.
 
 use super::servers::{TotalMode, WorkspaceMembership};
-use super::{FeedFlags, ServerConfig, config_from_legacy_enc, config_from_legacy_toml};
+use super::{FeedFlags, ServerConfig, config_from_legacy_enc};
 
 /// Regression target: removing group materialization from `config_from_legacy_enc` lets an older
 /// encrypted config reach schema v17 without durable Size, TP, or SL state for its server group.
@@ -23,26 +23,6 @@ fn encrypted_legacy_constructor_materializes_missing_server_groups() {
         config.groups,
         vec![super::GroupConfig::new("desk")],
         "every migrated encrypted server group needs concrete local controls"
-    );
-}
-
-/// Regression target: removing group materialization from `config_from_legacy_toml` persists the
-/// oldest one-core migration without a `GroupConfig`, leaving its manual controls on fallbacks.
-#[test]
-fn plaintext_legacy_constructor_materializes_the_default_server_group() {
-    let config = config_from_legacy_toml(
-        r#"
-            key = "secret"
-            market = "ETHUSDT"
-        "#,
-        None,
-    )
-    .expect("a valid legacy plaintext config must parse");
-
-    assert_eq!(
-        config.groups,
-        vec![super::GroupConfig::new(config.servers[0].group.clone())],
-        "the oldest migration must own concrete controls for its server group"
     );
 }
 
@@ -159,28 +139,4 @@ fn encrypted_legacy_cores_are_numbered_from_one_with_fresh_settings() {
         &config.servers[1],
         (2, "", "", "default", "BTCUSDT", [0xff, 0xb3, 0x47]),
     );
-}
-
-/// Mutation: drop the fallback for an absent market, or carry the empty string into the config.
-#[test]
-fn plaintext_legacy_core_is_the_default_one_with_fresh_settings() {
-    for (text, market) in [
-        ("key = \"secret\"\nmarket = \"ETHUSDT\"", "ETHUSDT"),
-        ("key = \"secret\"", "BTCUSDT"),
-    ] {
-        let config = config_from_legacy_toml(text, None)
-            .expect("a valid legacy plaintext config must parse");
-        assert_eq!(config.servers.len(), 1);
-        assert_migrated_core(
-            &config.servers[0],
-            (
-                1,
-                "default",
-                "secret",
-                "default",
-                market,
-                [0xff, 0xb3, 0x47],
-            ),
-        );
-    }
 }

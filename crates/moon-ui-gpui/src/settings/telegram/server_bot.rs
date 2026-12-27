@@ -873,12 +873,18 @@ impl SettingsView {
             }),
             cx,
         );
-        true
+        // A background read may still be finishing. The accepted write owns the next answer.
+        self.backend.update(cx, |b, _| {
+            b.station.applied = None;
+            b.station.applying = b.station.running;
+            b.station.applying
+        })
     }
 
     /// Drop the station draft's edits: chats, roles, cores and menu return to the server's as
     /// last read.
     pub(super) fn revert_station_access(&mut self, cx: &mut Context<Self>) {
+        self.close_after_station = None;
         let ed = &mut self.telegram.server;
         ed.access_draft = ed.access_seen.as_ref().map(draft_of);
         ed.access_base = ed.access_seen.clone();

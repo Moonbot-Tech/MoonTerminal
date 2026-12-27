@@ -61,7 +61,7 @@ mod widgets;
 use std::time::Instant;
 
 use gpui::*;
-use moon_ui::{MoonBackgroundPolicy, MoonNotification, MoonWindowExt as _, Root};
+use moon_ui::{MoonBackgroundPolicy, MoonNotification, Root};
 use rust_i18n::t;
 
 use moon_core::session::CoreId;
@@ -552,11 +552,12 @@ fn open_bound(
                         view.update(cx, |this, cx| this.reveal_core_blacklist(core, coin, cx));
                     if decision == sync::ExpertReveal::DirtyOtherCore {
                         let name = core_display_name(backend.read(cx), core);
-                        let _ = handle.update(cx, |_, window, cx| {
-                            window.push_notification(
+                        let _ = handle.update(cx, |root, window, cx| {
+                            root.push_notification(
                                 MoonNotification::warning(
                                     t!("coin_bl_places.open_unavailable", core = name).to_string(),
                                 ),
+                                window,
                                 cx,
                             );
                         });

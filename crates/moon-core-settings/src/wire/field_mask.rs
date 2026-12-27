@@ -119,6 +119,12 @@ impl FieldMask {
         self
     }
 
+    /// Leverage is edited only by the single-core popup.
+    pub const fn with_leverage(mut self) -> Self {
+        self.leverage = true;
+        self
+    }
+
     /// Name the `auto_start` section: what the core turns on, its loss caps and its watchdogs.
     pub const fn with_auto_start(mut self) -> Self {
         self.auto_start = true;

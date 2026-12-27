@@ -646,16 +646,19 @@ pub(super) fn num(
 /// Always live, and takes no `enabled` like the rest of this module: the switch beside one of these
 /// turns the ALERT on and off, not the ability to choose which sound it will use. Gating it made
 /// this window disagree with the compact popup, whose own `sound_cell` has never had the parameter.
-pub(super) fn sound_cell(
+pub(super) fn sound_cell<T>(
     id: &'static str,
-    current: i32,
+    current: T,
     view: &Entity<CoreExpertView>,
-    set: fn(&mut CoreConfig, i32),
+    set: fn(&mut CoreConfig, T),
     p: MoonPalette,
     cx: &App,
-) -> impl IntoElement {
-    let name = crate::media::sound::mb_sound_name(current);
-    let mixed = mixed::is_mixed(id, |cfg| set(cfg, 1));
+) -> impl IntoElement
+where
+    T: From<u8> + TryFrom<i32> + Into<i32> + Copy + Eq + std::fmt::Display + 'static,
+{
+    let name = crate::media::sound::mb_sound_name(current.into());
+    let mixed = mixed::is_mixed(id, |cfg| set(cfg, 1u8.into()));
     // A core holding an ordinal this terminal's sound table has no row for shows that NUMBER
     // rather than a guess: the core's `sounds.zip` is longer than ours.
     let label = if mixed {
@@ -665,9 +668,9 @@ pub(super) fn sound_cell(
     };
     let view = view.clone();
     // The catalog's ordinal table: Moonbot's numbering, or the user's archive's.
-    let options = crate::media::sound::ordinals()
+    let options = crate::media::sound::ordinals::<T>()
         .into_iter()
-        .map(|(ordinal, _stem, label)| {
+        .map(|(ordinal, label)| {
             (
                 ordinal,
                 SharedString::from(format!("{id}-{ordinal}")),

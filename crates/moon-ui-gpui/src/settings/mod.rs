@@ -437,8 +437,6 @@ pub struct SettingsView {
     saved_page_sigs: SavedPageSigs,
     /// Keys of the `hint_row`s whose long help is unfolded. Not persisted.
     more_open: HashSet<&'static str>,
-    /// The user chose to close without saving; the next close request goes through.
-    close_confirmed: bool,
     // Per-page UI state for the pages rebuilt in phases 3-5. Each page's branch adds fields
     // inside its own struct; these lines stay as they are.
     appearance_ui: interface::AppearanceUi,
@@ -449,7 +447,7 @@ pub struct SettingsView {
     storage_ui: storage::StorageUi,
     sounds_ui: trade_sounds::SoundsUi,
     /// "Save and close" sent the station draft and waits for the station's answer to close.
-    close_after_station: bool,
+    close_after_station: Option<common::Action>,
     /// Save status as `(message, is_error)`.
     status: Option<(StatusMsg, bool)>,
     iface: Iface,
@@ -945,8 +943,10 @@ impl SettingsView {
         window.on_window_should_close(cx, move |window, app| {
             let _stall = crate::diag::stall::span(crate::diag::stall::StallKind::Close, "settings")
                 .with_window(|| window.window_handle().window_id().as_u64());
-            view.update(app, |this, cx| this.should_close(window, cx))
-                .unwrap_or(true)
+            view.update(app, |this, cx| {
+                this.should_close(window, cx, std::rc::Rc::new(|w, _| w.remove_window()))
+            })
+            .unwrap_or(true)
         });
 
         // Dropping the window view discards the draft and restores the saved theme, cancelling
@@ -1004,7 +1004,6 @@ impl SettingsView {
             dirty_pages: initial_pages,
             saved_page_sigs: initial_saved,
             more_open: HashSet::new(),
-            close_confirmed: false,
             appearance_ui,
             lines_ui,
             badges_ui: Default::default(),
@@ -1012,7 +1011,7 @@ impl SettingsView {
             telegram_ui: Default::default(),
             storage_ui,
             sounds_ui: Default::default(),
-            close_after_station: false,
+            close_after_station: None,
             idle_last_secs: std::cell::Cell::new(0),
             import: None,
             security: security_ed,
@@ -1241,10 +1240,10 @@ fn canonical_groups(cfg: &AppConfig) -> Vec<GroupConfig> {
 /// transport mode "no changes". Distinct from `AppConfig::structural_sig`, which neutralizes
 /// exactly the presentation fields the Connections tab edits.
 ///
-/// Five `AppConfig` fields are deliberately EXCLUDED, named here so the `theme_contract`
+/// Four `AppConfig` fields are deliberately EXCLUDED, named here so the `theme_contract`
 /// exhaustiveness test can see them and so a reader knows the omission was a decision:
 /// `next_uid` moves only inside `save`, which then writes the same candidate into both the draft
-/// and the saved config; `settings_unreadable` and `chart_core_remap_needed` are runtime flags no
+/// and the saved config; `chart_core_remap_needed` is a runtime flag no
 /// tab edits; `newcomer_exit_pending` is a first-run seed no tab edits, cleared by the first save
 /// that has a core; `ai_access` is never a draft, because its setter (`Backend::change_ai_access`) writes
 /// the saved config and the open draft together. Every other field is covered.
@@ -1481,6 +1480,39 @@ fn nav_counts(b: &Backend) -> nav::NavCounts {
 
 #[cfg(test)]
 mod tests;
+
+/// Main-window and tray teardown bypass the child window's native close hook.
+/// Resume the requested action only after Settings has accepted its own close.
+pub(crate) fn defer_exit(
+    backend: &Entity<Backend>,
+    app: &mut App,
+    owner: Option<WindowId>,
+    resume: impl Fn(&mut App) + Clone + 'static,
+) -> bool {
+    let Some(handle) = backend.read(app).settings_window else {
+        return false;
+    };
+    AnyWindowHandle::from(handle)
+        .update(app, |_, window, app| {
+            let Ok(view) = Root::read(window, app)
+                .view()
+                .clone()
+                .downcast::<SettingsView>()
+            else {
+                return false;
+            };
+            // A non-final group closes only its own tool windows.
+            if owner.is_some() && view.read(app).owner_id != owner {
+                return false;
+            }
+            let finish: common::Action = std::rc::Rc::new(move |window, app| {
+                window.remove_window();
+                app.defer(resume.clone());
+            });
+            !view.update(app, |view, cx| view.should_close(window, cx, finish))
+        })
+        .unwrap_or(false)
+}
 
 /// Open Settings in a separate OS window backed by a live-preview draft, for a control that names no
 /// page: a new window starts on the Cores page, an open one is only brought forward.

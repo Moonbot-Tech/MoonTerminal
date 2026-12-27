@@ -213,3 +213,33 @@ fn one_key_in_two_packets_is_one_key() {
     assert!(super::same_connection_key(" not a packet ", "not a packet"));
     assert!(!super::same_connection_key(&first, "not a packet"));
 }
+
+#[test]
+fn the_first_saved_exit_follows_the_wizard_even_with_an_earlier_draft_connection() {
+    use crate::settings::connections::table::new_server_row;
+    use moon_core::config::{AppConfig, GroupExitSettings};
+    let row = |name: &str, group: &str| new_server_row(1, name.into(), group.into(), "", [0; 3]);
+    let mut saved = AppConfig::headless(vec![]);
+    saved.newcomer_exit_pending = true;
+    let mut unsaved = saved.clone();
+    unsaved.servers.push(row("A", "desk"));
+    saved.servers.push(row("B", "default"));
+    saved.persistence_snapshot().unwrap();
+    for edited in [false, true] {
+        let mut preview = unsaved.clone();
+        let expected = if edited {
+            let exit = &mut preview.group_mut("default").trade.exit;
+            exit.take_profit_pct = 2.0;
+            *exit
+        } else {
+            GroupExitSettings::newcomer()
+        };
+        super::mirror_wizard_row(&mut preview, &saved, &saved.servers[0]);
+        preview.persistence_snapshot().unwrap();
+        assert_eq!(
+            preview.group("desk").trade.exit,
+            GroupExitSettings::default()
+        );
+        assert_eq!(preview.group("default").trade.exit, expected);
+    }
+}

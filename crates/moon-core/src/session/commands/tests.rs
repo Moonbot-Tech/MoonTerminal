@@ -138,6 +138,48 @@ fn assert_sent(session: &SessionManager, on: bool, text: &str) {
     assert_eq!(writes[&(CORE, None)].sent, (on, text.to_string()));
 }
 
+#[test]
+fn menu_follows_queued_add_lift_expiry_and_external_edits() {
+    let mut session = fixture(true, "XBETA");
+    session.write_core_blacklist(CORE, "XALPHA", false).unwrap();
+    assert!(session.pending_blacklists(CORE)[&None].1.contains("XALPHA"));
+    assert_eq!(session.blacklist_text(CORE, None), "XBETA,XALPHA");
+    assert_eq!(session.blacklist_text(CORE, Some(1)), "");
+    session.write_core_blacklist(CORE, "XALPHA", true).unwrap();
+    assert!(session.pending_blacklists(CORE).is_empty());
+    echo(&mut session, true, "XBETA,XALPHA");
+    assert_eq!(session.pending_blacklists(CORE)[&None].1, "XBETA");
+    assert_eq!(session.blacklist_text(CORE, None), "XBETA");
+    echo(&mut session, true, "XOTHER");
+    assert!(session.pending_blacklists(CORE).is_empty());
+    session.write_core_blacklist(CORE, "XALPHA", false).unwrap();
+    assert_sent(&session, true, "XOTHER,XALPHA");
+    session
+        .blacklists_sent
+        .lock()
+        .unwrap()
+        .get_mut(&(CORE, None))
+        .unwrap()
+        .at -= BLACKLIST_ECHO_WAIT;
+    assert!(session.pending_blacklists(CORE).is_empty());
+    assert_eq!(session.blacklist_text(CORE, None), "XOTHER");
+}
+
+#[test]
+fn a_second_click_can_lift_a_temporary_ban_before_the_echo() {
+    let session = fixture(false, "");
+    session
+        .set_temp_ban(CORE, "XALPHA".into(), Some(Duration::from_secs(3600)))
+        .unwrap();
+    assert!(
+        session
+            .effective_temp_ban_until_ms(CORE, "xalpha")
+            .is_some()
+    );
+    session.set_temp_ban(CORE, "XALPHA".into(), None).unwrap();
+    assert_eq!(session.effective_temp_ban_until_ms(CORE, "XALPHA"), None);
+}
+
 /// A single uncontested insertion restores the original formatting and switch.
 #[test]
 fn add_then_revert_restores_text_byte_for_byte() {

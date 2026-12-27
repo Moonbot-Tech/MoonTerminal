@@ -793,7 +793,6 @@ fn settings_dirty_signature_covers_or_explicitly_excludes_every_config_field() {
     let signature = code_only(braced_body(&settings, "fn draft_sig("));
     let excluded = [
         "next_uid",
-        "settings_unreadable",
         "chart_core_remap_needed",
         "newcomer_exit_pending",
         "ai_access",
@@ -1002,8 +1001,8 @@ fn settings_save_dirty_predicate_includes_the_pending_security_draft() {
         "settings/frame.rs:dirty_page_set must mark Security dirty from security.has_unsaved"
     );
     assert!(
-        unsaved.contains("self.unpersisted") && unsaved.contains("self.has_pending_request(cx)"),
-        "settings/security.rs:has_unsaved must cover both a typed request and unwritten accepted work"
+        unsaved.contains("self.pending(cx).is_some()"),
+        "settings/security.rs:has_unsaved must cover any typed request, including a rejected pair"
     );
     assert!(
         parts.contains("self.dirty_page_set(cx)"),

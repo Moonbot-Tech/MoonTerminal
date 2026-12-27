@@ -139,12 +139,8 @@ fn def_trade_small_pct() -> u8 {
 
 /// Complete window layout.
 ///
-/// Every field is `Option` or carries `#[serde(default)]` on purpose, and prefers a type wider
-/// than its values need. This struct is deserialized as a WHOLE, so a single value that does not
-/// fit its field's type fails the entire layout — and `load` below passes a no-op corruption
-/// handler, so nothing quarantines the file and the first dirty save rewrites it with defaults.
-/// One out-of-type integer therefore costs every window position, column width and detached
-/// window slot in the file, permanently. Keep that in mind when adding a field.
+/// Keep absent fields defaultable. A damaged document can be recovered
+/// one top-level key at a time without dropping unrelated preferences.
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct WindowLayout {
     /// Group windows by group name.
@@ -1152,10 +1148,62 @@ impl WindowLayout {
     /// Returns:
     ///     The stored layout, with the first-run workspace preset seeded when there is one.
     pub fn load(age: super::ProfileAge) -> Self {
-        let mut layout: Self =
-            super::toml_io::load_or_default(&paths::layout_path(), "layout.toml", |_| {});
+        let mut layout = Self::read_saved().unwrap_or_else(|| {
+            // Without the original markers we cannot tell a legacy chart
+            // from a current one. Never stamp old defaults on existing tabs.
+            let mut fallback: Self = toml::from_str("").unwrap_or_default();
+            fallback.chart_graphics_from_theme_migrated = true;
+            fallback.chart_action_buttons_migrated = true;
+            fallback.chart_strategy_filters_migrated = true;
+            fallback.chart_path_visibility_migrated = true;
+            fallback.chart_book_width_migrated = true;
+            fallback
+        });
         layout.apply_profile_defaults(age);
         layout
+    }
+
+    /// Recover a typed layout where possible. No document means that no
+    /// historical migration markers are available.
+    fn read_saved() -> Option<Self> {
+        use super::toml_io;
+        let path = paths::layout_path();
+        let text = toml_io::read_config_text(&path, "layout.toml").ok()??;
+        if text.trim().is_empty() {
+            return None;
+        }
+        match toml::from_str(&text) {
+            Ok(layout) => return Some(layout),
+            Err(error) => log::warn!("layout.toml: {error}"),
+        }
+
+        // Only retry by key when ordinary deserialization failed. Keep the
+        // existing nested repair rules and the original text for manual recovery.
+        if let Ok(mut table) = toml::from_str::<toml::Table>(&text) {
+            let mut dropped = Vec::new();
+            table.retain(|key, value| {
+                let one = [(key.to_owned(), value.clone())].into_iter().collect();
+                if toml::Value::Table(one).try_into::<Self>().is_ok() {
+                    true
+                } else {
+                    dropped.push(key.to_owned());
+                    false
+                }
+            });
+            if let Ok(layout) = toml::Value::Table(table).try_into::<Self>() {
+                let backup = path.with_extension("toml.bak");
+                match toml_io::write_atomic(&backup, text.as_bytes(), "layout.toml.bak") {
+                    Ok(()) => toml_io::problems().layout_keys = dropped,
+                    Err(error) => {
+                        log::warn!("layout backup failed: {error}");
+                        toml_io::preserve_unreadable_config(&path);
+                    }
+                }
+                return Some(layout);
+            }
+        }
+        toml_io::preserve_unreadable_config(&path);
+        None
     }
 
     /// Seed a new profile without letting legacy startup passes replace its shipped defaults.

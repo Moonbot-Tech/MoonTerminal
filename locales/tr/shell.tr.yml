@@ -74,6 +74,7 @@ toolbar.lev_unset_no_core: "Kaldıracı görmek için bir sunucu seçin."
 toolbar.lev_unset_no_market: "Kaldıraç tek bir coin için ayarlanır. Coini Main grafikte veya ayrı bir sekmede açın."
 toolbar.lev_unset_unreported: "Borsa bu piyasa için kaldıraç bildirmiyor."
 toolbar.sl_unset_tip: "Stopu strateji belirler, ama değeri şu an çekirdekten gelmiyor."
+toolbar.tp_core: "Çekirdek TP"
 toolbar.tp_main_active_hint: "Ana TP açık. Bir S yuvası seçmek mavi vurguyu o yuvaya taşır."
 toolbar.tp_fixed_active_hint: "S%{n} açık. Ana kâr al seviyesine dönmek için TP'ye tıklayın."
 toolbar.scale: "Ölçek"
@@ -208,6 +209,7 @@ toolbar.lev_preset_blocked: "×%{x} kullanılamaz: bu coinin tavanı ×%{max}."
 
 # --- Core-settings popup (⚙ button beside the core selector) ---
 core_settings.title: "Çekirdek ayarları"
+core_settings.not_sent: "Çekirdek ayarları gönderilmedi. Bağlantıyı kontrol edip tekrar deneyin."
 core_settings.no_core: "Etkin çekirdek yok"
 core_settings.runtime_started: "Başladı"
 core_settings.runtime_auto: "Otomatik tespit"
@@ -296,7 +298,6 @@ core_settings.as_restart_after: "Şundan sonra yeniden başlat"
 core_settings.as_blink_title: "BTC kuru vurgusu"
 core_settings.as_blink: "BTC kuru hareket edince vurgula"
 core_settings.as_alarm: "BTC kuru hareket edince ses"
-core_settings.as_alarm_no: "Ses no."
 
 # --- Chart tab / detached chart window ---
 chartwin.tab_title: "Grafik %{n}"

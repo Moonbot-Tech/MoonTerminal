@@ -152,10 +152,9 @@ impl SettingsView {
                 });
                 cx.notify();
             }
-            CoreAction::ShowGroup(name) => self.backend.update(cx, |b, bcx| {
-                b.show_group_request.push(name);
-                bcx.notify();
-            }),
+            CoreAction::ShowGroup(name) => {
+                crate::window::group_window::spawn_group_window(cx, &self.backend, name, 0.0, true);
+            }
             CoreAction::GroupMenu(name) => self.open_group_menu(name, window, cx),
             CoreAction::PickIcon(name) => {
                 self.picking = Some(name);

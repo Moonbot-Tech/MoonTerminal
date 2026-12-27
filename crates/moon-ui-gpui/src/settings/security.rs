@@ -95,22 +95,6 @@ pub(super) struct SecurityEd {
     vault: vault::VaultState,
     /// Result of the last Save or machine-slot action.
     status: Option<SecurityStatus>,
-    /// Key slots as they were before a change was accepted into key material that no config write
-    /// has stored yet. Set by [`SettingsView::apply_security`] and the machine revocation; a
-    /// successful write drops it, a failed one or a discard puts it back, so key material never
-    /// keeps a change that is not on disk for some later, unrelated write to persist.
-    pub(super) unpersisted: Option<vault::Snapshot>,
-}
-
-/// What [`SettingsView::apply_security`] did with the password draft.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum SecurityApply {
-    /// No password change was asked for.
-    Nothing,
-    /// The change is in key material and waits for the config write.
-    Accepted,
-    /// The change was refused; the locale key names why.
-    Rejected(&'static str),
 }
 
 impl SecurityEd {
@@ -156,33 +140,9 @@ impl SecurityEd {
         }))
     }
 
-    /// Whether this draft is asking Save to do anything at all.
-    ///
-    /// Exposed for the Save button's dirty indicator, which must count a pending password change:
-    /// the password draft lives OUTSIDE `AppConfig` by the design stated at the top of this file,
-    /// and `save` applies it BEFORE the config write, so a password-only edit makes the very same
-    /// button write key slots to disk. An `AppConfig`-only comparison would render it clean.
-    ///
-    /// A boolean rather than the request itself, deliberately: [`Self::pending`] returns the
-    /// private `vault::VaultChange`, and the footer has no business reaching it -- it needs to
-    /// know THAT there is work, never what the work is.
-    ///
-    /// An INVALID request (mismatched pair) counts as pending: the user typed something, Save
-    /// will act on it and report the error, so "no changes" would be false there too.
-    ///
-    /// Args:
-    ///     cx: Application context used to read the password input states.
-    ///
-    /// Returns:
-    ///     `true` when Save must process a password change or report an invalid request.
-    pub(super) fn has_pending_request(&self, cx: &App) -> bool {
-        self.pending(cx).is_some()
-    }
-
-    /// Whether the Security page holds work a Save still has to do: a typed request, or an
-    /// accepted change whose config write has not succeeded yet.
+    /// An invalid pair is still an unsaved password request.
     pub(super) fn has_unsaved(&self, cx: &App) -> bool {
-        self.unpersisted.is_some() || self.has_pending_request(cx)
+        self.pending(cx).is_some()
     }
 
     /// Empty every password field after the draft has been accepted.
@@ -201,33 +161,6 @@ impl SecurityEd {
 /// The checkbox states a fresh Security page shows for `vault`: ticked where a password is stored.
 pub(super) fn saved_toggles(vault: &vault::VaultState) -> (bool, bool) {
     (vault.launch_password_set, vault.file_password_set)
-}
-
-/// What a config write means for key slots changed before it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Settle {
-    /// Nothing was waiting for the write.
-    Nothing,
-    /// The slots reached disk: forget the snapshot, empty the password fields.
-    Commit,
-    /// The slots did not reach disk: put the snapshot back, keep the typed passwords for a retry.
-    Rollback,
-}
-
-/// Decide what a finished config write does to accepted key-slot changes.
-///
-/// Args:
-///     held: A pre-change snapshot is held, i.e. a change waits for this write.
-///     write_ok: The config write succeeded.
-///
-/// Returns:
-///     What to do with the held snapshot.
-pub(super) fn settle(held: bool, write_ok: bool) -> Settle {
-    match (held, write_ok) {
-        (false, _) => Settle::Nothing,
-        (true, true) => Settle::Commit,
-        (true, false) => Settle::Rollback,
-    }
 }
 
 /// Resolve one password pair into the change it asks for.
@@ -319,7 +252,6 @@ pub(super) fn build(
         },
         vault,
         status: None,
-        unpersisted: None,
     }
 }
 
@@ -667,9 +599,6 @@ impl SettingsView {
             cx.notify();
             return;
         }
-        self.security.vault = vault::state();
-        // An earlier held snapshot is older and covers this revocation too.
-        self.security.unpersisted.get_or_insert(before);
         let saved =
             self.backend
                 .update(cx, |b, bcx| match write_saved(&b.config, AppConfig::save) {
@@ -680,14 +609,13 @@ impl SettingsView {
                     }
                     Err(error) => {
                         log::warn!("settings: writing the machine revocation failed: {error:#}");
-                        false
+                        error.is::<moon_core::config::PartialSave>()
                     }
                 });
-        match settle(self.security.unpersisted.is_some(), saved) {
-            Settle::Nothing => {}
-            Settle::Commit => self.security.unpersisted = None,
-            Settle::Rollback => self.discard_security_slots(),
+        if !saved {
+            vault::restore(before);
         }
+        self.security.vault = vault::state();
         self.security.status = Some(SecurityStatus {
             key: if saved {
                 "security.machines_forgotten"
@@ -700,83 +628,42 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Apply the security draft after the configuration itself has been saved.
-    ///
-    /// Called from `save` rather than owning its own button so both passwords land in the same
-    /// user action as the rest of Settings. It runs BEFORE the config write, because that write is
-    /// what persists the resulting key slots, and reports into the security block's own status
-    /// line, so a security failure neither blocks the other settings nor makes a successful save
-    /// look failed.
-    /// Returns what happened to the draft. An accepted change marks the page unpersisted until a
-    /// config write stores it; the caller reports the outcome once that write has actually
-    /// happened — see [`Self::report_security_saved`].
-    pub(super) fn apply_security(&mut self, cx: &mut Context<Self>) -> SecurityApply {
+    /// Apply password changes before the synchronous config write. A refusal
+    /// is local to this page but must prevent Save and close.
+    pub(super) fn apply_security(&mut self, cx: &App) -> Result<Option<vault::Snapshot>, String> {
         let Some(request) = self.security.pending(cx) else {
-            return SecurityApply::Nothing;
+            return Ok(None);
         };
-        let (status, outcome) = match request {
-            Err((block, key)) => (
-                SecurityStatus {
-                    key,
-                    error: true,
-                    block: Some(block),
-                },
-                SecurityApply::Rejected(key),
-            ),
-            Ok(change) => match (vault::snapshot(), vault::apply(change)) {
-                (before, Ok(())) => {
-                    self.security.vault = vault::state();
-                    // The fields are emptied only once the write stores the change (see
-                    // `report_security_saved`); a failed write rolls the slots back and keeps
-                    // them for the retry. No status yet: the passwords are in memory only.
-                    self.security.unpersisted.get_or_insert(before);
-                    (
-                        SecurityStatus {
-                            key: "security.pending_write",
-                            error: false,
-                            block: None,
-                        },
-                        SecurityApply::Accepted,
-                    )
-                }
-                (_, Err(error)) => (
-                    SecurityStatus {
-                        key: error.message_key(),
-                        error: true,
-                        block: None,
-                    },
-                    SecurityApply::Rejected(error.message_key()),
-                ),
+        let (block, key) = match request {
+            Err((block, key)) => (Some(block), key),
+            Ok(change) => match vault::apply(change) {
+                Ok(before) => return Ok(Some(before)),
+                Err(error) => (None, error.message_key()),
             },
         };
-        self.security.status = Some(status);
-        cx.notify();
-        outcome
+        self.security.status = Some(SecurityStatus {
+            key,
+            error: true,
+            block,
+        });
+        Err(t!(key).to_string())
     }
 
-    /// Report what happened to an accepted password change once the config write has finished.
-    ///
-    /// Split from [`Self::apply_security`] because the two facts are independent: the key material
-    /// accepted the password, and the file write either stored it or did not. Reporting "saved"
-    /// from the first alone put a green line over a password that a failed write left only in
-    /// memory — where it survives until the process exits and then is gone.
+    /// Only replacing servers.enc commits the passwords. A failed write keeps
+    /// the typed fields for a retry, a partial save can already have committed them.
     pub(super) fn report_security_saved(
         &mut self,
+        before: vault::Snapshot,
         saved: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match settle(self.security.unpersisted.is_some(), saved) {
-            Settle::Nothing => return,
-            // Empty the fields once they are on disk. Leaving them filled makes every later Save
-            // re-submit the same password, which re-derives the key and replaces the slot for no
-            // reason: a visible pause and a new slot per click.
-            Settle::Commit => {
-                self.security.unpersisted = None;
-                self.security.clear_fields(window, cx);
-            }
-            Settle::Rollback => self.discard_security_slots(),
+        if saved {
+            self.security.clear_fields(window, cx);
+        } else {
+            vault::restore(before);
         }
+        self.security.vault = vault::state();
         self.security.status = Some(SecurityStatus {
             key: if saved {
                 "security.applied"
@@ -786,16 +673,6 @@ impl SettingsView {
             error: !saved,
             block: None,
         });
-        cx.notify();
-    }
-
-    /// Put back the key slots of an accepted change that never reached disk. Called on a failed
-    /// write and whenever the window drops its draft (revert, close without saving).
-    pub(super) fn discard_security_slots(&mut self) {
-        if let Some(before) = self.security.unpersisted.take() {
-            vault::restore(before);
-            self.security.vault = vault::state();
-        }
     }
 
     /// Build the Security page body from the two password cards and the machines row.

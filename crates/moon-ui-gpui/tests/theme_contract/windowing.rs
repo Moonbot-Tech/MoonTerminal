@@ -620,10 +620,7 @@ fn a_diagnostic_run_cannot_flush_the_debounced_workspace_state() {
     let dispatch = "dispatch_live_persistence(b, &mut coord_persistence.borrow_mut())";
     assert!(guarded.contains(dispatch));
     assert_eq!(startup.matches(dispatch).count(), 1);
-    let live = braced_body(
-        &startup,
-        "let (show_reqs, open_debug_10) = coord_backend.update(",
-    );
+    let live = braced_body(&startup, "let open_debug_10 = coord_backend.update(");
     for saver in [
         "chart_persist::save_all",
         "b.tab_badges.save()",

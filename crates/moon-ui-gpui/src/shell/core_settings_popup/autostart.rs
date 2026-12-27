@@ -18,7 +18,6 @@ use moon_ui::{MoonButton, MoonButtonVariant, MoonCheckbox, MoonPalette, h_flex, 
 use rust_i18n::t;
 
 use moon_core::feed::ResetProfitKind;
-use moon_core::session::CoreId;
 use moon_core_settings::CoreConfig;
 
 use crate::panels::common::text_tooltip;
@@ -27,10 +26,10 @@ use crate::shell::Shell;
 use crate::shell::core_settings::draft::{
     ERRORS_LEVEL_BOUNDS, PING_LEVEL_BOUNDS, fmt_hhmm, parse_hhmm, parse_num,
 };
-use crate::shell::core_settings::resolve_core_settings_write;
+use crate::shell::core_settings::{CoreSettingsTarget, resolve_core_settings_write};
 use crate::{Backend, design};
 
-use super::widgets::{caption, flag, num, slider};
+use super::widgets::{caption, flag, num, slider, sound_cell};
 use super::{SettingsWidgets, TabCtx};
 
 /// The core's report counter line plus its Reset button.
@@ -43,7 +42,7 @@ fn profit_line(
     reset_label: String,
     profit: Option<(f64, i32)>,
     kind: ResetProfitKind,
-    seeded: Option<CoreId>,
+    seeded: Option<CoreSettingsTarget>,
     backend: &Entity<Backend>,
     group: &str,
     p: MoonPalette,
@@ -66,7 +65,7 @@ fn profit_line(
             .variant(MoonButtonVariant::Soft)
             .on_click(move |_, _w, app| {
                 let b = backend.read(app);
-                if let Some(core) = resolve_core_settings_write(seeded, b.active_trade_core(&group))
+                if let Some(core) = resolve_core_settings_write(seeded, b, &group)
                     && let Err(e) = b.session.reset_profit(core, kind)
                 {
                     log::warn!("reset profit failed: {e:#}");
@@ -591,11 +590,14 @@ pub(super) fn autostart_tab(
                         view,
                         |d, on| d.btc_blink.alarm_btc = on,
                     ))
-                    // A number, not a picker: the protocol carries `alarm_type` as an opaque
-                    // ordinal and sends no list of sound names to label a dropdown with. A nested
-                    // menu would also close this popover — see `def_alert_strategy_row`.
-                    .child(caption(t!("core_settings.as_alarm_no").to_string(), p, cx))
-                    .children(num(widgets, "as-alarm-type", cx)),
+                    .child(sound_cell(
+                        "as-alarm-sound",
+                        blink.alarm_type,
+                        view,
+                        |d, v| d.btc_blink.alarm_type = v,
+                        p,
+                        cx,
+                    )),
             ),
     );
 
@@ -671,7 +673,7 @@ pub(super) fn field_specs(
             s.stop_trades.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.stop_trades = v as i32;
+                    d.auto_start.stop_trades = v.round() as i32;
                 }
             },
             48.0,
@@ -691,7 +693,7 @@ pub(super) fn field_specs(
             s.stop_hours.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.stop_hours = v as i32;
+                    d.auto_start.stop_hours = v.round() as i32;
                 }
             },
             48.0,
@@ -701,7 +703,7 @@ pub(super) fn field_specs(
             s.stop_hours_trades.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.stop_hours_trades = v as i32;
+                    d.auto_start.stop_hours_trades = v.round() as i32;
                 }
             },
             48.0,
@@ -711,7 +713,7 @@ pub(super) fn field_specs(
             s.rs_hours.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.rs_hours = v as i32;
+                    d.auto_start.rs_hours = v.round() as i32;
                 }
             },
             48.0,
@@ -721,7 +723,7 @@ pub(super) fn field_specs(
             s.max_session_cap.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.max_session_cap = v as i32;
+                    d.auto_start.max_session_cap = v.round() as i32;
                 }
             },
             56.0,
@@ -791,7 +793,7 @@ pub(super) fn field_specs(
             s.errors_level.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.errors_level = v as i32;
+                    d.auto_start.errors_level = v.round() as i32;
                 }
             },
             48.0,
@@ -801,7 +803,7 @@ pub(super) fn field_specs(
             s.restart_err_time.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.restart_err_time = v as i32;
+                    d.auto_start.restart_err_time = v.round() as i32;
                 }
             },
             48.0,
@@ -811,7 +813,7 @@ pub(super) fn field_specs(
             s.ping_level.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.ping_level = v as i32;
+                    d.auto_start.ping_level = v.round() as i32;
                 }
             },
             56.0,
@@ -821,7 +823,7 @@ pub(super) fn field_specs(
             s.restart_ping_time.to_string(),
             |d, t| {
                 if let Some(v) = parse_num(t) {
-                    d.auto_start.restart_ping_time = v as i32;
+                    d.auto_start.restart_ping_time = v.round() as i32;
                 }
             },
             48.0,
@@ -845,16 +847,6 @@ pub(super) fn field_specs(
                 }
             },
             60.0,
-        ),
-        (
-            "as-alarm-type",
-            b.alarm_type.to_string(),
-            |d, t| {
-                if let Some(v) = parse_num(t) {
-                    d.btc_blink.alarm_type = v.clamp(0.0, 255.0) as u8;
-                }
-            },
-            44.0,
         ),
     ]
 }

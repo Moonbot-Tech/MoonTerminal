@@ -36,7 +36,6 @@ security.machines_forgotten: "已撤销其他设备的访问权限"
 
 # --- Apply results ---
 security.applied: "密码已保存"
-security.pending_write: "密码已接受，正在保存…"
 security.err.not_saved: "密码已接受，但配置未保存——请修复上方的错误后重新保存"
 security.err.empty: "请输入密码"
 security.err.mismatch: "两次输入的密码不一致"
@@ -75,3 +74,4 @@ security.launch.title: "启动密码"
 security.launch.hint: "每次启动时询问。不会加密内核密钥。"
 security.file.title: "连接文件加密"
 security.file.hint: "仅在文件无法自行打开的电脑上需要。"
+login.replace_machine: "设备列表已满。再次登录将替换最早添加的设备。该设备下次将需要文件密码。退出可保留现有列表。"

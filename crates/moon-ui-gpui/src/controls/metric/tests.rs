@@ -15,6 +15,7 @@ fn group_local() -> MetricTarget {
     MetricTarget {
         core: None,
         market: None,
+        manual_stop: None,
     }
 }
 
@@ -23,6 +24,7 @@ fn per_market(core: u64, market: &str) -> MetricTarget {
     MetricTarget {
         core: Some(core),
         market: Some(market.to_string()),
+        manual_stop: None,
     }
 }
 
@@ -95,4 +97,71 @@ fn a_known_position_cap_is_grouped_with_its_quote() {
         Some(format!("{grouped} USDT"))
     );
     assert_eq!(position_cap_text(with_cap(Some(cap)), ""), Some(grouped));
+}
+
+#[test]
+fn exit_popups_reject_changed_owners_but_keep_shared_groups() {
+    use crate::test_support::fixtures;
+    fixtures::with_visual_backend(
+        concat!(
+            module_path!(),
+            "::exit_popups_reject_changed_owners_but_keep_shared_groups"
+        ),
+        2,
+        |backend, cx| {
+            use moon_core::feed::ClientSettingsEdit as Edit;
+            use moon_core_settings::{SharedConfig, core_config_from_proto};
+            backend.update(cx, |b, _| {
+                let group = b.config.servers[0].group.clone();
+                let focus = |b: &mut crate::Backend, core| {
+                    b.layout
+                        .active_trade_core_by_group
+                        .insert(group.clone(), core);
+                    assert_eq!(b.active_trade_core(&group), Some(core));
+                };
+                focus(b, 1);
+                let tp = TradeMetric::Tp.target(b, &group).unwrap();
+                let presets = |b: &crate::Backend, owner, sell| {
+                    crate::controls::strips::preset_group(Some(&(group.clone(), owner)), b, sell)
+                        .is_some()
+                };
+                focus(b, 2);
+                assert!(tp.is_live(TradeMetric::Tp, b, &group));
+                assert!(presets(b, None, true) && presets(b, None, false));
+                b.set_core_own_trade(2, true);
+                assert!(!tp.is_live(TradeMetric::Tp, b, &group));
+                assert!(!presets(b, None, true) && !presets(b, None, false));
+                assert!(!presets(b, Some(1), true) && !presets(b, Some(1), false));
+                b.edit_group_exit(&group, Edit::PanicIfPriceDrop(true));
+                let sl = TradeMetric::Sl.target(b, &group).unwrap();
+                focus(b, 1);
+                assert!(!sl.is_live(TradeMetric::Sl, b, &group));
+                assert!(TradeMetric::Sl.target(b, &group).is_none());
+                focus(b, 2);
+                b.session.store_mut().ensure(2);
+                let data = b.session.store_mut().core_mut(2).unwrap();
+                data.schema = Some(Default::default());
+                data.strategies = (0..2)
+                    .map(|i| {
+                        let mut row = fixtures::strategy_row(i);
+                        row.kind_ordinal = moon_app::manual_trading::MANUAL_STRATEGY_KIND;
+                        row.fields.push(("UseStopLoss".into(), "Yes".into()));
+                        row
+                    })
+                    .collect();
+                b.set_manual_strat(2, true, 1);
+                assert!(TradeMetric::Tp.target(b, &group).is_none());
+                assert!(!presets(b, Some(2), true) && presets(b, Some(2), false));
+                b.set_ms_mb_logic(2, false);
+                assert!(!sl.is_live(TradeMetric::Sl, b, &group));
+                let manual = TradeMetric::Sl.target(b, &group).unwrap();
+                b.set_manual_strat(2, true, 2);
+                assert!(!manual.is_live(TradeMetric::Sl, b, &group));
+                let mut config = core_config_from_proto(&SharedConfig::default());
+                config.manual.ignore_strat_sell_price = true;
+                b.session.store_mut().core_mut(2).unwrap().core_config = Some(config);
+                assert!(TradeMetric::Tp.target(b, &group).is_some());
+            })
+        },
+    );
 }

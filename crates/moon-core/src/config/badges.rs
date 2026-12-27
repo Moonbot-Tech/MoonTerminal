@@ -229,15 +229,17 @@ impl BadgesConfig {
     /// the default so the user has something to edit manually, as in `OrdersStyleSet::load`.
     pub fn load() -> Self {
         let path = paths::badges_path();
-        match std::fs::read_to_string(&path) {
-            Ok(s) => match Self::from_stored(&s) {
+        match super::toml_io::read_config_text(&path, "badges.json") {
+            Ok(Some(s)) => match Self::from_stored(&s) {
                 Ok(cfg) => cfg,
                 Err(e) => {
+                    super::toml_io::preserve_unreadable_config(&path);
                     log::warn!("badges.json битый ({e}) — беру дефолт");
                     Self::default()
                 }
             },
-            Err(_) => {
+            Err(_) => Self::default(),
+            Ok(None) => {
                 let cfg = Self::default();
                 cfg.save();
                 cfg

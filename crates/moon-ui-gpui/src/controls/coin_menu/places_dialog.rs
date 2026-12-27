@@ -1,10 +1,9 @@
 //! Where one coin is blacklisted, and the one-click removal of each place.
 //!
-//! Rows are read from the live store on every render. A removal that the core accepts is hidden
+//! Rows are refreshed alongside the menu on backend updates. A removal that the core accepts is hidden
 //! at once; the row comes back if that place is still listed after 15 seconds, or disappears for
 //! good once the store drops it. A refusal leaves the row and says so.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -51,21 +50,6 @@ const VIEWPORT_MARGIN: f32 = 24.0;
 const COLUMN_FLOOR: f32 = 160.0;
 const DIALOG_ID: &str = "coin-bl-places";
 
-/// Identity of one hidden place. The market or strategy id keeps two rows on one core apart.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum PlaceKey {
-    Core(CoreId),
-    Temp { core: CoreId, market: String },
-    Strategy { core: CoreId, sid: u64 },
-}
-
-/// One optimistic hide and the instant it was accepted.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct HiddenPlace {
-    pub key: PlaceKey,
-    pub at_ms: i64,
-}
-
 /// Which confirmation sentence to draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ConfirmKind {
@@ -73,71 +57,6 @@ pub(super) enum ConfirmKind {
     RemovedStrategy,
     LiftedTemp,
     Refused,
-}
-
-/// Drop hides whose place is gone, or whose accept is older than [`HIDE_MS`].
-///
-/// An age of exactly [`HIDE_MS`] stays. A place that is still listed after the timeout is no
-/// longer hidden, so the next render shows it again.
-///
-/// Args:
-///     hidden: Hides recorded by accepted removals, newest or oldest.
-///     current: Places the store lists right now.
-///     now: Current unix time in milliseconds.
-pub(super) fn reconcile_hidden(hidden: &mut Vec<HiddenPlace>, current: &[CoinPlace], now: i64) {
-    hidden.retain(|entry| {
-        let age = now.saturating_sub(entry.at_ms);
-        age <= HIDE_MS && current.iter().any(|place| place_key(place) == entry.key)
-    });
-}
-
-/// Record a hide only when the core accepted the removal.
-///
-/// Args:
-///     hidden: Hides already recorded.
-///     key: Place the click addressed.
-///     accepted: Whether the row should hide. `Ok(true)` and a lifted temporary ban hide it.
-///         `Ok(false)` hides it too, but the caller shows no confirmation. `Err` does not.
-///     now: Current unix time in milliseconds.
-///
-/// Returns:
-///     `true` when a new hide was inserted. A refusal inserts nothing, so the row stays.
-pub(super) fn note_removal(
-    hidden: &mut Vec<HiddenPlace>,
-    key: PlaceKey,
-    accepted: bool,
-    now: i64,
-) -> bool {
-    if !accepted || hidden.iter().any(|entry| entry.key == key) {
-        return false;
-    }
-    hidden.push(HiddenPlace { key, at_ms: now });
-    true
-}
-
-/// Places that are not currently hidden.
-pub(super) fn visible_places<'a>(
-    places: &'a [CoinPlace],
-    hidden: &[HiddenPlace],
-) -> Vec<&'a CoinPlace> {
-    places
-        .iter()
-        .filter(|place| !hidden.iter().any(|entry| entry.key == place_key(place)))
-        .collect()
-}
-
-pub(super) fn place_key(place: &CoinPlace) -> PlaceKey {
-    match place {
-        CoinPlace::Core { core, .. } => PlaceKey::Core(*core),
-        CoinPlace::Temp { core, market, .. } => PlaceKey::Temp {
-            core: *core,
-            market: market.clone(),
-        },
-        CoinPlace::Strategy { core, sid, .. } => PlaceKey::Strategy {
-            core: *core,
-            sid: *sid,
-        },
-    }
 }
 
 /// Confirmation sentence for one removal outcome.
@@ -166,29 +85,12 @@ pub(super) fn confirm_text(kind: ConfirmKind, coin: &str, name: &str) -> String 
     }
 }
 
-/// How a blacklist write shows up in the places dialog.
-///
-/// `Ok(true)` hid a token that was there. `Ok(false)` means the text was already without it, so
-/// the row still leaves and no sentence is owed. `Err` leaves the row and says the write failed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RemovalUi {
-    HideWithConfirm,
-    HideSilent,
-    KeepFailed,
-}
-
-/// Map a core or strategy blacklist write onto [`RemovalUi`].
-///
-/// Args:
-///     outcome: `Ok(true)` when the text changed, `Ok(false)` when it did not, `Err` when refused.
-///
-/// Returns:
-///     The dialog's hide and confirm choice.
-pub(super) fn removal_ui(outcome: Result<bool, ()>) -> RemovalUi {
+/// An already-absent token needs no success message.
+fn removal_confirmation(outcome: Result<bool, ()>, kind: ConfirmKind) -> Option<ConfirmKind> {
     match outcome {
-        Ok(true) => RemovalUi::HideWithConfirm,
-        Ok(false) => RemovalUi::HideSilent,
-        Err(()) => RemovalUi::KeepFailed,
+        Ok(true) => Some(kind),
+        Ok(false) => None,
+        Err(()) => Some(ConfirmKind::Refused),
     }
 }
 
@@ -664,175 +566,52 @@ pub(crate) struct PlacesDialog {
     /// removals written, with the row's own core's token: a core connected later than that falls
     /// back to the clicked spelling until the dialog is reopened.
     names: CoinNames,
-    hidden: Vec<HiddenPlace>,
     confirm: Option<ConfirmState>,
-    /// Temp-ban market resolved to its coin. An empty label, or one equal to the raw market, is absent.
-    base_cache: HashMap<(CoreId, String), String>,
-    /// Temp-ban markets the cache was last built from. A matching set skips `market_label`.
-    cached_markets: BTreeSet<(CoreId, String)>,
-    /// Per-core catalogue stamps the cache was built from.
-    ///
-    /// `None` is a real stamp: a provider that appears later re-queries every market.
-    cached_revisions: BTreeMap<CoreId, Option<(CoreId, u64, u64)>>,
+    /// The same places the coin menu counts, including venues where coin == market.
+    places: Vec<CoinPlace>,
     _store_echo: Subscription,
 }
 
 impl PlacesDialog {
     fn new(backend: Entity<Backend>, names: CoinNames, cx: &mut Context<Self>) -> Self {
+        wake_after_hide(cx);
         let _store_echo = cx.observe(&backend, |this, _, cx| {
-            this.refresh_base_cache(cx);
-            cx.notify();
+            this.refresh(cx);
         });
-        let mut dialog = Self {
+        Self {
+            places: places::listed_places(backend.read(cx), &names),
             backend,
             coin: names.clicked().to_string(),
             names,
-            hidden: Vec::new(),
             confirm: None,
-            base_cache: HashMap::new(),
-            cached_markets: BTreeSet::new(),
-            cached_revisions: BTreeMap::new(),
             _store_echo,
-        };
-        dialog.refresh_base_cache(cx);
-        dialog
+        }
     }
 
-    /// Temp-ban markets currently on the connected cores.
-    ///
-    /// Args:
-    ///     cx: Application context the backend is read through.
-    ///
-    /// Returns:
-    ///     One `(core, market)` pair per temporary ban.
-    fn temp_ban_markets(&self, cx: &App) -> BTreeSet<(CoreId, String)> {
-        let backend = self.backend.read(cx);
-        let ids: Vec<CoreId> = backend
-            .session
-            .sessions()
-            .iter()
-            .map(|session| session.id)
-            .collect();
-        let store = backend.session.store();
-        let mut markets = BTreeSet::new();
-        for id in ids {
-            let Some(data) = store.core(id) else {
-                continue;
-            };
-            for (market, _) in data.temp_bans() {
-                markets.insert((id, market.to_string()));
-            }
-        }
-        markets
-    }
-
-    /// Fill [`Self::base_cache`] when the temp-ban set or a catalogue stamp has changed.
-    ///
-    /// A market already resolved is copied only while its core's catalog revision
-    /// is the stamp stored last time, and only when that label is a real coin. An empty label, or a
-    /// label equal to the raw market (`@206`), is left out. A moved stamp re-queries every market
-    /// instead of copying the previous cache.
-    ///
-    /// Args:
-    ///     cx: Application context the backend is read through.
-    ///
-    /// Returns:
-    ///     Whether the market set or a catalogue stamp changed.
-    fn refresh_base_cache(&mut self, cx: &App) -> bool {
-        let markets = self.temp_ban_markets(cx);
-        let revisions = {
-            let source = self.backend.read(cx).session.market_source();
-            let mut revisions = BTreeMap::new();
-            for (core, _) in &markets {
-                revisions
-                    .entry(*core)
-                    .or_insert_with(|| source.catalog_revision(*core));
-            }
-            revisions
-        };
-        if markets == self.cached_markets && revisions == self.cached_revisions {
-            return false;
-        }
-        let moved = revisions != self.cached_revisions;
-        let source = self.backend.read(cx).session.market_source();
-        let mut next = HashMap::new();
-        for key in &markets {
-            let market = key.1.as_str();
-            if !moved
-                && let Some(base) = self.base_cache.get(key)
-                && !base.is_empty()
-                && base != market
-            {
-                next.insert(key.clone(), base.clone());
-                continue;
-            }
-            let label = source.market_label(key.0, market).coin;
-            if !label.is_empty() && label != market {
-                next.insert(key.clone(), label);
-            }
-        }
-        self.base_cache = next;
-        self.cached_markets = markets;
-        self.cached_revisions = revisions;
-        true
-    }
-
-    /// Places for this coin, resolving temp bans from the cache.
-    ///
-    /// Args:
-    ///     cx: Application context the backend is read through.
-    ///
-    /// Returns:
-    ///     Rows from [`places::find_coin_places`].
-    fn places_from_cache(&self, cx: &App) -> Vec<CoinPlace> {
-        let names = &self.names;
-        let cache = self.base_cache.clone();
-        let backend = self.backend.read(cx);
-        let ids: Vec<CoreId> = backend
-            .session
-            .sessions()
-            .iter()
-            .map(|session| session.id)
-            .collect();
-        let store = backend.session.store();
-        let cores = ids
-            .iter()
-            .filter_map(|id| store.core(*id).map(|data| (*id, data)));
-        let coin_of = |core| names.coin_or_clicked(core).to_string();
-        places::find_coin_places(cores, coin_of, |core, market| {
-            cache.get(&(core, market.to_string())).cloned()
-        })
+    /// Resolve the same list as the menu after a publication or a local edit.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.places = places::listed_places(self.backend.read(cx), &self.names);
+        cx.notify();
     }
 
     fn outer_width(&self, viewport: gpui::Size<gpui::Pixels>, cx: &App) -> f32 {
-        let now = now_ms();
-        let places = self.places_from_cache(cx);
-        let hidden = self.preview_hidden(&places, now);
-        let face = self.present(cx, &places, &hidden, &|_| Rc::new(|_, _| {}));
+        let face = self.present(cx, &|_| Rc::new(|_, _| {}));
         let content = column_width(&face, cx).min(column_width_cap(f32::from(viewport.width)));
         content + DIALOG_CHROME
-    }
-
-    fn preview_hidden(&self, places: &[CoinPlace], now: i64) -> Vec<HiddenPlace> {
-        let mut hidden = self.hidden.clone();
-        reconcile_hidden(&mut hidden, places, now);
-        hidden
     }
 
     fn present(
         &self,
         cx: &App,
-        places: &[CoinPlace],
-        hidden: &[HiddenPlace],
         bind: &dyn Fn(RowAction) -> Rc<dyn Fn(&mut Window, &mut App)>,
     ) -> PlacesFace {
         let backend = self.backend.read(cx);
-        let shown = visible_places(places, hidden);
-        let (place_count, core_count) = places::places_summary(shown.iter().copied());
-        let mut rows = Vec::with_capacity(shown.len());
-        for place in shown {
-            rows.push(self.face_row(backend, place, bind));
-        }
+        let (place_count, core_count) = places::places_summary(self.places.iter());
+        let rows: Vec<_> = self
+            .places
+            .iter()
+            .map(|place| self.face_row(backend, place, bind))
+            .collect();
         let confirm = self.confirm.as_ref().map(|state| FaceConfirm {
             text: confirm_text(state.kind, &self.coin, &state.name),
             ok: state.kind != ConfirmKind::Refused,
@@ -983,13 +762,7 @@ impl PlacesDialog {
                     let outcome = self.backend.update(cx, |backend, _| {
                         write_core_blacklist(backend, core, &coin, true)
                     });
-                    self.settle_list_removal(
-                        PlaceKey::Core(core),
-                        outcome,
-                        ConfirmKind::RemovedCore,
-                        &name,
-                        cx,
-                    );
+                    self.settle_list_removal(outcome, ConfirmKind::RemovedCore, &name, cx);
                 }
                 None
             }
@@ -999,37 +772,25 @@ impl PlacesDialog {
                     let outcome = self.backend.update(cx, |backend, _| {
                         write_strategy_blacklist(backend, core, sid, &coin, true)
                     });
-                    self.settle_list_removal(
-                        PlaceKey::Strategy { core, sid },
-                        outcome,
-                        ConfirmKind::RemovedStrategy,
-                        &name,
-                        cx,
-                    );
+                    self.settle_list_removal(outcome, ConfirmKind::RemovedStrategy, &name, cx);
                 }
                 None
             }
             RowAction::LiftTemp { core, market, name } => {
                 if self.allows(core, cx) {
                     let coin = self.coin.clone();
-                    let market_key = market.clone();
-                    let accepted = self.backend.update(cx, |backend, _| {
-                        match backend.session.set_temp_ban(core, market, None) {
-                            Ok(()) => true,
-                            Err(err) => {
-                                log::warn!(
-                                    "coin_menu: lift {coin} from temp ban on core {core} failed: {err:#}"
-                                );
-                                false
-                            }
-                        }
-                    });
-                    self.finish(
-                        PlaceKey::Temp {
-                            core,
-                            market: market_key,
-                        },
-                        accepted,
+                    let outcome = self
+                        .backend
+                        .read(cx)
+                        .session
+                        .set_temp_ban(core, market, None);
+                    if let Err(err) = &outcome {
+                        log::warn!(
+                            "coin_menu: lift {coin} from temp ban on core {core} failed: {err:#}"
+                        );
+                    }
+                    self.settle_list_removal(
+                        outcome.map(|()| true),
                         ConfirmKind::LiftedTemp,
                         &name,
                         cx,
@@ -1040,66 +801,30 @@ impl PlacesDialog {
         }
     }
 
-    fn finish(
-        &mut self,
-        key: PlaceKey,
-        accepted: bool,
-        kind: ConfirmKind,
-        name: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let now = now_ms();
-        if note_removal(&mut self.hidden, key, accepted, now) {
-            wake_after_hide(cx);
-        }
-        self.confirm = Some(ConfirmState {
-            kind: if accepted { kind } else { ConfirmKind::Refused },
-            name: name.to_string(),
-        });
-        cx.notify();
-    }
-
-    /// Hide or keep a core/strategy blacklist row from the write's three outcomes.
-    ///
-    /// Args:
-    ///     key: Place the click addressed.
-    ///     outcome: What [`write_core_blacklist`] or [`write_strategy_blacklist`] returned.
-    ///     kind: Confirmation used only when the text actually changed.
-    ///     name: Core or strategy name that sentence names.
-    ///     cx: View context used to repaint and to arm the hide timeout.
     fn settle_list_removal(
         &mut self,
-        key: PlaceKey,
         outcome: anyhow::Result<bool>,
         kind: ConfirmKind,
         name: &str,
         cx: &mut Context<Self>,
     ) {
-        match removal_ui(outcome.map_err(|_| ())) {
-            RemovalUi::HideWithConfirm => self.finish(key, true, kind, name, cx),
-            RemovalUi::HideSilent => {
-                if note_removal(&mut self.hidden, key, true, now_ms()) {
-                    wake_after_hide(cx);
-                }
-                self.confirm = None;
-                cx.notify();
-            }
-            RemovalUi::KeepFailed => self.finish(key, false, kind, name, cx),
+        if outcome.is_ok() {
+            wake_after_hide(cx);
         }
+        self.confirm =
+            removal_confirmation(outcome.map_err(|_| ()), kind).map(|kind| ConfirmState {
+                kind,
+                name: name.to_owned(),
+            });
+        self.refresh(cx);
     }
 }
 
 impl Render for PlacesDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.refresh_base_cache(cx) {
-            cx.notify();
-        }
-        let now = now_ms();
-        let places = self.places_from_cache(cx);
-        reconcile_hidden(&mut self.hidden, &places, now);
         let this = cx.entity();
         let backend = self.backend.clone();
-        let face = self.present(cx, &places, &self.hidden, &|action| {
+        let face = self.present(cx, &|action| {
             let this = this.clone();
             let backend = backend.clone();
             Rc::new(move |window, app| {
@@ -1224,7 +949,7 @@ fn wake_after_hide(cx: &mut Context<PlacesDialog>) {
         cx.background_executor()
             .timer(Duration::from_millis(HIDE_MS as u64 + 50))
             .await;
-        let _ = this.update(cx, |_, cx| cx.notify());
+        let _ = this.update(cx, |this, cx| this.refresh(cx));
     })
     .detach();
 }
