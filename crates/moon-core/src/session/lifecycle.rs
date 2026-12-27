@@ -1604,9 +1604,6 @@ impl SessionManager {
             } else {
                 out.free += 1;
             }
-            out.moon_credits += i64::from(license.moon_credits);
-            out.moon_credits_hold += i64::from(license.moon_credits_hold);
-            out.moon_credits_auction += i64::from(license.moon_credits_auction);
         }
         out
     }

@@ -152,9 +152,6 @@ pub struct LicenseSummary {
     pub known: usize,
     pub paid: usize,
     pub free: usize,
-    pub moon_credits: i64,
-    pub moon_credits_hold: i64,
-    pub moon_credits_auction: i64,
 }
 
 /// Owns core feeds, account/market routing, and pending notifications for the UI drain.
