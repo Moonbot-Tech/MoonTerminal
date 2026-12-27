@@ -168,7 +168,7 @@ pub(super) fn chart_core(
 /// Args:
 ///     core_name: The followed core's name, `None` when there is no core to follow.
 ///     connected: Whether that core's own feed is ready (a shared provider's rows do not count).
-///     loaded: Whether a scan for that core and generation has returned.
+///     loaded: Whether a scan for that core and required column set has returned.
 pub(super) fn state(core_name: Option<&str>, connected: bool, loaded: bool) -> CoinsState {
     match core_name {
         None => CoinsState::NoCore,

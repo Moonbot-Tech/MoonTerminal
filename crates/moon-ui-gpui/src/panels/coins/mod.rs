@@ -45,8 +45,8 @@ pub struct CoinsPanel {
     order: Rc<Vec<usize>>,
     order_counts: OrderCountMemo,
     visible: HashSet<String>,
-    /// The generation the shown rows belong to; `None` before the first accepted scan.
-    loaded_for: Option<Generation>,
+    /// Rows stay visible across catalog updates for the same core.
+    loaded_for: Option<CoreId>,
     /// The generation a scan started now would carry.
     current: Option<Generation>,
     /// Bumped when the catalog or the workspace moves, so a scan started before is dropped.
@@ -251,7 +251,7 @@ impl CoinsPanel {
                         facts::sorted_indices(&rows, this.sort)
                     });
                     this.rows = Rc::new(rows);
-                    this.loaded_for = Some(generation);
+                    this.loaded_for = Some(generation.core);
                     cx.notify();
                 }
                 if std::mem::take(&mut this.rescan_pending) {
@@ -283,7 +283,8 @@ impl CoinsPanel {
             self.apply_sort(Sort::restore(None, &self.visible), cx);
         }
         if !had_member_rows && facts::needs_member_rows(&self.visible) {
-            // Do not show neutral account placeholders while an old market-only scan finishes.
+            // Market-only rows cannot supply the newly visible account or listing data.
+            self.loaded_for = None;
             self.bump_revision(cx);
         } else {
             cx.notify();
@@ -375,8 +376,7 @@ impl Render for CoinsPanel {
         let p = MoonPalette::active(cx);
         let b = self.backend.read(cx);
         // The live chart core, so a switch shows its own state at once rather than the cached one.
-        let live = self.current_generation(cx);
-        let core = live.map(|g| g.core);
+        let core = self.followed_core(b);
         let chart = b
             .main_chart_target_ref(&self.group)
             .map(|(core, market)| (core, market.to_string()));
@@ -401,11 +401,7 @@ impl Render for CoinsPanel {
                     .map(crate::controls::venue_label)
             })
             .unwrap_or_default();
-        let state = facts::state(
-            core_name.as_deref(),
-            connected,
-            self.loaded_for.is_some() && self.loaded_for == live,
-        );
+        let state = facts::state(core_name.as_deref(), connected, self.loaded_for == core);
         let backend = self.backend.clone();
         let group = self.group.clone();
         let rows = self.rows.clone();
