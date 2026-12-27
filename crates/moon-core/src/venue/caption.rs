@@ -165,7 +165,7 @@ fn directory_caption(known: Venue, tr: &Translate) -> String {
 ///
 /// Returns:
 ///     The displayable name, or `None` when nothing printable remains.
-fn sanitized_wire_text(text: &str, max_chars: usize) -> Option<String> {
+pub(crate) fn sanitized_wire_text(text: &str, max_chars: usize) -> Option<String> {
     let clean: String = text
         .trim()
         .chars()
