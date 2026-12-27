@@ -184,8 +184,9 @@ pub(crate) fn open_label_edit(
     });
 }
 
-/// Cancel and OK. Cancel is the dialog's own dismissal; OK hands the edited module back.
+/// Both buttons restore the list. Closing the dialog directly skips its cancellation hook.
 fn dialog_footer(state: Entity<LabelEditState>, p: MoonPalette) -> AnyElement {
+    let cancel = state.clone();
     h_flex()
         .w_full()
         .justify_end()
@@ -195,6 +196,8 @@ fn dialog_footer(state: Entity<LabelEditState>, p: MoonPalette) -> AnyElement {
                 .ghost()
                 .label(t!("dialogs.cancel").to_string())
                 .on_click(move |_, window: &mut Window, cx: &mut App| {
+                    let dismiss = cancel.read(cx).on_dismiss.clone();
+                    dismiss(cx);
                     window.close_dialog(cx);
                 })
                 .render(),
