@@ -286,18 +286,17 @@ Rules that are easy to break unnoticed:
   read-only WAL anchor held by the permit keeps early read-write preference readers from
   triggering a last-connection checkpoint before the writer opens; a writer that parks closes it,
   since its open handle would keep the main file from being moved.
-  Confirmed damage is never "repaired" in place:
-  `reports.sqlite`, `reports.sqlite-wal` and `reports.sqlite-shm` are copied to staging, checked
-  by size and SHA-256, given versioned metadata and published by one directory rename into
-  `data/damaged-reports/`. Only a published snapshot permits atomically renaming the originals
-  into its `originals/` subfolder and creating a clean replica; the source bytes are not deleted. The private
-  `ReportWritePermit` does not let `spawn_writer` be called around this order, and the same lease
-  closes access for readers and a manual VACUUM from a second process. If the full check finds
-  damage, new reads stop before the same copy-first recovery runs in the background.
-  `Blocked`/`Failed` leave no bypassing read-write path.
-  - The `finalized` marker makes the original transfer a resumable transaction: after a crash the next
-    start finds already-moved members, checks them against the published hashes and finishes
-    the operation. A differing file stays saved; the writer stays off.
+  Confirmed damage is never "repaired" in place.
+  A published manifest in `data/damaged-reports/` lists `reports.sqlite`, its WAL and its SHM.
+  Only then are the files renamed into its `originals/` directory in that order. The writer
+  needs no second copy of a damaged database on the same disk. The private `ReportWritePermit`
+  enforces this order and the lease keeps other writers and maintenance out. Background
+  replacement also closes new reads and drains outstanding readers first.
+  - The `finalized` marker closes a recovery. An interrupted move resumes before a new main
+    file can meet old sidecars. If the main file was never moved or a rollback restored it,
+    the next startup checks it anew. Older manifests include separate copies. Withdraw them
+    only after verifying the live files against the recorded sizes and hashes. Preserve a
+    sole surviving copy. Conflicting sets keep the writer off.
   - A new confirmed damage within 24 hours after a successful replacement trips the circuit breaker:
     the current set stays in place, so a filesystem or sync problem does not create
     an infinite chain of copies.
@@ -313,7 +312,7 @@ Rules that are easy to break unnoticed:
     fresh replica" (`report_notice::fresh_replica_action`) behind a confirmation; it is never
     offered while a check runs, and a second press while one runs is refused.
     `start_fresh_replica` runs off the UI thread: it closes reads and drains the reader budget,
-    then sets the three files aside through the same copy-verify-publish-retire path as confirmed
+    then sets the three files aside through the same manifest and rename path as confirmed
     damage, into a snapshot whose metadata says no damage was found (a user set-aside does not
     trip the 24-hour circuit breaker). On success write access opens, the parked writer drops
     whatever was queued for the old replica, numbers the fresh valuation outbox above the
@@ -321,10 +320,10 @@ Rules that are easy to break unnoticed:
     from the start; the notice becomes `FreshReplicaStarted` with the snapshot path. The check
     that could not run is still never treated as a pass: nothing is written to the unchecked files.
     - A failed move (the file held, too little space) puts back whatever it retired, withdraws
-      the published copy, reopens reads and shows `FreshReplicaFailed` with the action offered
-      again. A copy that cannot be withdrawn, or a member that cannot be put back, is stuck: the
+      the published manifest, reopens reads and shows `FreshReplicaFailed` with the action offered
+      again. A manifest that cannot be withdrawn, or a member that cannot be put back, is stuck: the
       notice is `Failed`, no retry is offered, reads reopen only over a complete live set, and the
-      next start's resume finishes the move. Report requeries when a set-aside ends, since reads
+      next start resolves the pending manifest. Report requeries when a set-aside ends, since reads
       were closed while it ran.
     - Settings → Storage → Data by core does not send a report delete to a writer that is not
       running (`report_recovery::recording_stopped`); it reports that recording is off in this

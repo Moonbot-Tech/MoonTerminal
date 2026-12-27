@@ -165,7 +165,7 @@ pub(crate) fn recovery_notice_text(notice: Option<&RecoveryNotice>) -> (String, 
             t!("analytics.recovery_failed").to_string(),
             t!("analytics.recovery_failed_detail").to_string(),
         ),
-        // Returned whole: recording starts by itself once the copy is done, and history is the
+        // Returned whole: recording starts by itself once the move is done, and history is the
         // one thing missing meanwhile, which the detail says.
         Some(RecoveryNotice::FreshReplicaRunning) => {
             return (

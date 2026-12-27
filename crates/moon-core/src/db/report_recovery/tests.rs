@@ -47,7 +47,7 @@ fn write_bytes(path: &Path, bytes: &[u8]) {
     std::fs::write(path, bytes).unwrap();
 }
 
-/// Assemble and publish a snapshot without finalization to model a process crash.
+/// Reproduce the old on-disk format, which includes a complete extra copy.
 ///
 /// Args:
 ///     files: Current main/WAL/SHM paths.
@@ -71,16 +71,23 @@ fn publish_pending(files: &[PathBuf; 3], recovery_root: &Path, now_ms: i64) -> P
         diagnostics: vec!["fixture corruption".to_string()],
         files: files
             .iter()
-            .map(|source| copy_and_verify(source, &staging).unwrap())
+            .map(|source| {
+                let mut member = describe_file(source).unwrap();
+                if member.present {
+                    std::fs::copy(source, staging.join(&member.name)).unwrap();
+                    member.sha256 = sha256_file(source).unwrap().1;
+                }
+                member
+            })
             .collect(),
     };
     write_metadata(&staging, &metadata).unwrap();
     publish_snapshot(&staging, recovery_root, now_ms).unwrap()
 }
 
-/// `db/report_recovery.rs:create_snapshot` must include WAL and SHM in the published snapshot.
+/// `db/report_recovery.rs:retire` must include WAL and SHM in the published snapshot.
 ///
-/// Removing either sidecar from the canonical copy loop makes the corresponding independent byte
+/// Removing either sidecar from the canonical move loop makes the corresponding independent byte
 /// assertion fail; replacing only the main database would discard committed WAL state and leave
 /// the user without the complete damaged file set they were promised.
 #[test]
@@ -112,8 +119,7 @@ fn confirmed_damage_preserves_the_complete_file_set_before_replacement() {
             !source.exists(),
             "finalized source must leave its live path"
         );
-        let preserved = snapshot.join(source.file_name().unwrap());
-        assert_eq!(std::fs::read(preserved).unwrap(), bytes);
+        assert!(!snapshot.join(source.file_name().unwrap()).exists());
         let retired =
             paths::report_recovery_originals_dir(&snapshot).join(source.file_name().unwrap());
         assert_eq!(std::fs::read(retired).unwrap(), bytes);
@@ -180,39 +186,69 @@ fn recent_recovery_blocks_repeated_damage_without_touching_current_files() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// `db/report_recovery.rs:resume_pending` must finalize a published snapshot before `NotPresent`.
-///
-/// Removing the resume call from `prepare_at` returns `Ready` after the simulated partial atomic
-/// retirement, leaving stale sidecars beside the fresh database path and losing the crash state.
+/// A crash must not leave sidecars next to a newly created database.
 #[test]
 fn published_recovery_resumes_partial_source_removal_after_a_crash() {
-    let root = test_root("resume");
-    let files = test_files(&root);
-    for (path, bytes) in files.iter().zip([
-        b"bad-main".as_slice(),
-        b"old-wal".as_slice(),
-        b"old-shm".as_slice(),
-    ]) {
-        write_bytes(path, bytes);
+    for moved in 1..=3 {
+        let root = test_root("resume");
+        let files = test_files(&root);
+        let bytes = write_fixture_set(&files);
+        let recovery_root = root.join("damaged-reports");
+        let snapshot =
+            stage_and_publish(&files, &recovery_root, 1_785_427_200_000, "fixture", vec![])
+                .unwrap();
+        let originals = paths::report_recovery_originals_dir(&snapshot);
+        for source in &files[..moved] {
+            std::fs::rename(source, originals.join(source.file_name().unwrap())).unwrap();
+        }
+        if moved == 1 {
+            std::fs::write(&files[1], []).unwrap();
+            assert!(resume_pending(&files, &recovery_root, 2).is_err());
+            assert!(files[1].exists());
+            assert!(originals.join(files[0].file_name().unwrap()).exists());
+            std::fs::write(&files[1], bytes[1]).unwrap();
+        }
+        assert_eq!(
+            prepare_at(&files, &recovery_root, 1_785_427_201_000),
+            Decision::Recovered(snapshot.clone())
+        );
+        for (source, expected) in files.iter().zip(bytes) {
+            assert!(!source.exists());
+            assert_eq!(
+                std::fs::read(originals.join(source.file_name().unwrap())).unwrap(),
+                expected
+            );
+        }
+        assert!(paths::report_recovery_finalized_path(&snapshot).is_file());
+        std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+/// An old snapshot without retired originals may hold the only surviving database.
+#[test]
+fn an_old_copy_is_withdrawn_only_when_the_complete_live_set_matches() {
+    let root = test_root("legacy");
+    let files = test_files(&root);
+    let bytes = write_fixture_set(&files);
     let recovery_root = root.join("damaged-reports");
-    let snapshot = publish_pending(&files, &recovery_root, 1_785_427_200_000);
-    let retired_main =
-        paths::report_recovery_originals_dir(&snapshot).join(files[0].file_name().unwrap());
-    std::fs::rename(&files[0], retired_main).unwrap();
-
-    let decision = prepare_at(&files, &recovery_root, 1_785_427_201_000);
-    assert_eq!(decision, Decision::Recovered(snapshot.clone()));
+    let snapshot = publish_pending(&files, &recovery_root, 1);
+    assert_eq!(resume_pending(&files, &recovery_root, 2).unwrap(), None);
+    assert!(!snapshot.exists());
+    let snapshot = publish_pending(&files, &recovery_root, 3);
+    std::fs::remove_file(&files[0]).unwrap();
+    assert_eq!(
+        prepare_at(&files, &recovery_root, 4),
+        Decision::Recovered(snapshot.clone())
+    );
+    assert_eq!(
+        std::fs::read(snapshot.join(files[0].file_name().unwrap())).unwrap(),
+        bytes[0]
+    );
     assert!(files.iter().all(|path| !path.exists()));
-    assert!(paths::report_recovery_finalized_path(&snapshot).is_file());
-
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// `db/report_recovery.rs:finalize_snapshot` must re-hash every atomically retired source.
-///
-/// Deleting the retired-source fingerprint comparison permits a fresh writer to start from a
-/// snapshot whose top-level copy never contained the independently changed WAL below.
+/// A changed WAL must keep both the legacy copies and the live set intact.
 #[test]
 fn changed_source_blocks_pending_finalization_without_deleting_any_payload() {
     let root = test_root("changed-source");
@@ -226,25 +262,17 @@ fn changed_source_blocks_pending_finalization_without_deleting_any_payload() {
     }
     let recovery_root = root.join("damaged-reports");
     let snapshot = publish_pending(&files, &recovery_root, 1_785_427_200_000);
-    write_bytes(&files[1], b"new wal from an external writer");
+    write_bytes(&files[1], b"new-wal");
 
     let decision = prepare_at(&files, &recovery_root, 1_785_427_201_000);
     assert!(matches!(decision, Decision::Failed(_)));
-    let originals = paths::report_recovery_originals_dir(&snapshot);
-    let expected = [
-        b"bad-main".as_slice(),
-        b"new wal from an external writer".as_slice(),
-        b"old-shm".as_slice(),
-    ];
-    for (source, bytes) in files.iter().zip(expected) {
-        let retired = originals.join(source.file_name().unwrap());
-        let payload = if source.exists() {
-            std::fs::read(source).unwrap()
-        } else {
-            std::fs::read(retired).unwrap()
-        };
-        assert_eq!(payload, bytes);
-    }
+    assert_eq!(std::fs::read(&files[0]).unwrap(), b"bad-main");
+    assert_eq!(std::fs::read(&files[1]).unwrap(), b"new-wal");
+    assert_eq!(std::fs::read(&files[2]).unwrap(), b"old-shm");
+    assert_eq!(
+        std::fs::read(snapshot.join(files[1].file_name().unwrap())).unwrap(),
+        b"old-wal"
+    );
     assert!(!paths::report_recovery_finalized_path(&snapshot).exists());
 
     std::fs::remove_dir_all(root).unwrap();
@@ -307,6 +335,11 @@ fn resumed_recovery_starts_its_cooldown_when_finalization_completes() {
     let started_ms = 1_785_427_200_000;
     let resumed_ms = started_ms + 48 * 60 * 60 * 1_000;
     let snapshot = publish_pending(&files, &recovery_root, started_ms);
+    std::fs::rename(
+        &files[0],
+        paths::report_recovery_originals_dir(&snapshot).join(files[0].file_name().unwrap()),
+    )
+    .unwrap();
 
     let decision = prepare_at(&files, &recovery_root, resumed_ms);
     assert_eq!(decision, Decision::Recovered(snapshot.clone()));
@@ -425,7 +458,7 @@ fn report_hashing_fits_the_windows_startup_stack() {
         .spawn(move || sha256_file(&worker_path))
         .unwrap()
         .join()
-        .expect("report hashing must not overflow a 512 KiB stack")
+        .expect("legacy report hashing must not overflow a 512 KiB stack")
         .unwrap();
 
     assert_eq!(
@@ -512,7 +545,7 @@ fn a_check_that_could_not_run_is_repeated_a_bounded_number_of_times() {
 
 /// Confirmed damage, a pass and an absent file are final on the first attempt.
 ///
-/// Repeating a `Damaged` verdict would delay the copy-first recovery by the whole retry budget
+/// Repeating a `Damaged` verdict would delay the recovery by the whole retry budget
 /// while readers keep opening a file already known to be corrupt.
 #[test]
 fn a_verdict_that_stands_is_never_repeated() {
@@ -757,10 +790,10 @@ fn an_unchecked_set_aside_moves_the_whole_set_into_a_finalized_snapshot() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// A set-aside that cannot even stage its copy must leave every live file as it was.
+/// A set-aside that cannot even stage its manifest must leave every live file as it was.
 ///
 /// Letting the staging error through after a partial retirement, or removing a source before the
-/// copy is verified, fails the byte comparison below.
+/// manifest is published, fails the byte comparison below.
 #[test]
 fn a_set_aside_that_cannot_stage_leaves_the_files_in_place() {
     let root = test_root("set-aside-blocked");
@@ -779,13 +812,12 @@ fn a_set_aside_that_cannot_stage_leaves_the_files_in_place() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// A retirement that stopped half way must be put back and its published copy withdrawn.
+/// A retirement that stopped half way must be put back and its published manifest withdrawn.
 ///
 /// Without the put-back the main file stays inside the snapshot while the user is told nothing
-/// moved. Leaving the copy published hands it to the next start's `resume_pending`, which would
-/// retire the live files again for a move the user saw fail.
+/// moved. Without withdrawal, a second attempt can publish another pending manifest.
 #[test]
-fn a_partly_retired_set_is_put_back_and_its_copy_withdrawn() {
+fn a_partly_retired_set_is_put_back_and_its_manifest_withdrawn() {
     let root = test_root("set-aside-restore");
     let files = test_files(&root);
     let bytes = write_fixture_set(&files);
@@ -812,7 +844,7 @@ fn a_partly_retired_set_is_put_back_and_its_copy_withdrawn() {
     assert!(pending_snapshots(&recovery_root).unwrap().is_empty());
     assert!(
         root_entries(&recovery_root).is_empty(),
-        "the unused copy must be removed: {:?}",
+        "the unused manifest must be removed: {:?}",
         root_entries(&recovery_root)
     );
 
@@ -820,7 +852,7 @@ fn a_partly_retired_set_is_put_back_and_its_copy_withdrawn() {
 }
 
 /// The usual reason a check cannot run is another program holding the file, and SQLite and most
-/// scanners open it without delete sharing: the copy then succeeds and the move fails. That must
+/// scanners open it without delete sharing: the manifest is published and the move fails. That must
 /// come back as a failure that left the files where they were, not as a half-moved set.
 #[cfg(windows)]
 #[test]
@@ -850,16 +882,14 @@ fn a_main_file_held_without_delete_sharing_is_left_in_place() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// A published copy that cannot be withdrawn must be reported as stuck, never as untouched.
+/// A published manifest that cannot be withdrawn must be reported as stuck, never as untouched.
 ///
-/// Reporting it untouched offers a retry, and the copy left published is one the next start's
-/// `resume_pending` finishes by retiring the live files — or, beside a retry's second snapshot,
-/// one that makes that start fail closed on two unfinished recoveries.
+/// Offering another attempt would risk a startup failure with two unfinished recoveries.
 #[cfg(windows)]
 #[test]
-fn a_copy_that_cannot_be_withdrawn_stays_published_and_is_reported() {
+fn a_manifest_that_cannot_be_withdrawn_stays_published_and_is_reported() {
     use std::os::windows::fs::OpenOptionsExt as _;
-    /// `FILE_SHARE_READ | FILE_SHARE_WRITE`: a scanner holding the copy refuses the rename.
+    /// `FILE_SHARE_READ | FILE_SHARE_WRITE`: a scanner holding the manifest refuses the rename.
     const SHARE_READ_WRITE: u32 = 0x1 | 0x2;
 
     let root = test_root("set-aside-withdraw");
@@ -877,7 +907,7 @@ fn a_copy_that_cannot_be_withdrawn_stays_published_and_is_reported() {
     let held = std::fs::OpenOptions::new()
         .read(true)
         .share_mode(SHARE_READ_WRITE)
-        .open(snapshot.join(files[0].file_name().unwrap()))
+        .open(paths::report_recovery_metadata_path(&snapshot))
         .unwrap();
 
     assert!(!restore_unfinalized(&files, &snapshot).unwrap());
