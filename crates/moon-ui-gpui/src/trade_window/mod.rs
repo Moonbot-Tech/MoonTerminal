@@ -420,7 +420,7 @@ pub(crate) struct TradeWindowView {
     history_generation: u64,
     /// This window's drawing preference, remembered for later opens.
     show_other_trades: bool,
-    /// Frame the window on the trade itself rather than on the fixed context; see [`frame`].
+    /// Include entry placement and nearby trades when framing the fills; see [`frame`].
     fit_trade: bool,
     /// Whether the reader asked for the fitted frame IN THIS WINDOW (ticked the fit switch or the
     /// neighbours while it is on). Until then the window stays on the trade's own fills — the
@@ -655,7 +655,7 @@ impl TradeWindowView {
         cx.notify();
     }
 
-    /// Switch between framing on the trade and framing on the fixed context, and remember it.
+    /// Remember whether the frame should include nearby trades and entry placement.
     fn set_fit_trade(&mut self, fit: bool, cx: &mut Context<Self>) {
         if self.fit_trade == fit {
             return;
@@ -1289,8 +1289,7 @@ impl TradeWindowView {
     ///         are skipped and only the chart's own rows are replaced.
     ///     cx: View context.
     fn publish(&mut self, series: TradeReplaySeries, first_publish: bool, cx: &mut Context<Self>) {
-        // The frame this window wants, by the one rule `reframe` applies later — fitted to the
-        // trade or on the fixed context. Skipped entirely on an upgrade: the frame this trade
+        // Use the same frame as `reframe`. Skip it on an upgrade: the frame this trade
         // opened on is not recomputed, only reused. The stamps are resolved on the same axis the
         // fetch resolved its own, so the frame and the fetched rows describe the same instants.
         let frame = first_publish.then(|| self.wanted_frame(cx)).flatten();
