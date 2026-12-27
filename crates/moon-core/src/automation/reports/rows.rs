@@ -137,7 +137,7 @@ pub fn run(scope: &Scope, args: Args) -> Result<Value> {
         source,
     };
     let wants_epoch = fields.iter().any(|f| f == "database_epoch");
-    let (loaded, epochs) = trade::load(scope, &args.filter, &want, |conn| {
+    let (loaded, epochs) = trade::load(scope, &args.filter, &want, |conn, _| {
         let mut epochs = HashMap::new();
         if wants_epoch {
             for &core in &scope.cores {

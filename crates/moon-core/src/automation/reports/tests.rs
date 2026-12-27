@@ -166,13 +166,22 @@ fn report_links_use_an_exact_group_or_an_observed_row() {
 #[ignore = "requires an isolated test process for the synthetic report root"]
 fn issue54_query_reads_source_ids_and_checkpoint_in_the_scoped_replica_snapshot() {
     use crate::config::paths;
-    let root = std::env::temp_dir().join(format!(
-        "station-report-54-{}-{}",
-        std::process::id(),
-        crate::util::now_unix_ms_i64()
-    ));
-    std::fs::create_dir(&root).unwrap();
-    assert!(paths::set_data_dir_override(root.clone()));
+    // The recovery lease keeps SQLite open for the process lifetime. Only the parent
+    // can remove the fixture on Windows after the reader exits.
+    const CHILD: &str = "MOON_SYNTHETIC_REPORT_ROOT";
+    let Some(root) = std::env::var_os(CHILD) else {
+        let root = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "--nocapture"])
+            .arg("automation::reports::tests::issue54_query_reads_source_ids_and_checkpoint_in_the_scoped_replica_snapshot")
+            .env(CHILD, root.path())
+            .status()
+            .unwrap();
+        root.close().unwrap();
+        assert!(status.success());
+        return;
+    };
+    assert!(paths::set_data_dir_override(root.into()));
     let conn = rusqlite::Connection::open(paths::reports_db_path()).unwrap();
     conn.execute_batch("CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
         INSERT INTO app_meta VALUES('rep_epoch_79','-17'),('rep_next_79','9');
@@ -211,6 +220,13 @@ fn issue54_query_reads_source_ids_and_checkpoint_in_the_scoped_replica_snapshot(
     ").unwrap();
     drop(conn);
     drop(crate::db::valuation::open_store(&paths::valuation_db_path()).unwrap());
+    let strategies = rusqlite::Connection::open(paths::strategies_db_path()).unwrap();
+    strategies.execute_batch(r#"
+        CREATE TABLE strategies(core_uid INTEGER, strategy_id INTEGER, name TEXT, deleted INTEGER, checked INTEGER);
+        INSERT INTO strategies VALUES(79,4,'Saved',0,1);
+        CREATE TABLE strategy_versions(core_uid INTEGER, strategy_id INTEGER, raw_json TEXT, valid_to INTEGER);
+        INSERT INTO strategy_versions VALUES(79,4,'{"CoinsBlackList":"AAA"}',NULL);"#).unwrap();
+    drop(strategies);
     let permit = crate::db::report_recovery::prepare().expect("synthetic lease");
     let mut scope = Scope {
         cores: vec![79],
@@ -278,6 +294,9 @@ fn issue54_query_reads_source_ids_and_checkpoint_in_the_scoped_replica_snapshot(
     assert_eq!(strategy["core"], "79");
     assert_eq!(strategy["last_train_close_ms"], 101456);
     assert_eq!(strategy["first_holdout_close_ms"], 102000);
+    assert_eq!(strategy["holdout"]["fact"]["trades"], 1);
+    assert_eq!(strategy["holdout"]["with_saved_list"]["trades"], 0);
+    assert_eq!(strategy["candidates"], json!([]));
 
     // Both adjacent windows reach the same whole-second candidate through SQLite.
     // The finer filter must classify each endpoint by its own recorded value.
@@ -366,7 +385,6 @@ fn issue54_query_reads_source_ids_and_checkpoint_in_the_scoped_replica_snapshot(
     check_duration_caveat(&scope);
     check_effect_selection(&scope);
     drop(permit);
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 fn check_duration_caveat(scope: &Scope) {

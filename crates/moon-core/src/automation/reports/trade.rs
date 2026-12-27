@@ -259,7 +259,7 @@ pub fn entry_field(name: &str) -> Option<&'static str> {
 ///     scope: Authorized cores and their live strategy names.
 ///     filter: The client's filter; its window is required.
 ///     want: Texts and entry columns to keep.
-///     extra: Further reads that must see the same snapshot as the trades.
+///     extra: Further reads on the same snapshot for the selected trades.
 ///
 /// Errors:
 ///     A bad filter, a read failure, a read past its time budget, or more than [`MAX_TRADES`].
@@ -267,7 +267,7 @@ pub fn load<T>(
     scope: &Scope,
     filter: &TradeFilter,
     want: &Want,
-    extra: impl FnOnce(&rusqlite::Connection) -> Result<T>,
+    extra: impl FnOnce(&rusqlite::Connection, &[Trade]) -> Result<T>,
 ) -> Result<(Loaded, T)> {
     let (from_ms, to_ms) = filter::window(filter)?;
     let mut entry_fields = want.entry.clone();
@@ -367,7 +367,7 @@ pub fn load<T>(
         bail!("more than {MAX_TRADES} trades match; narrow the window or the cores");
     }
     trades.sort_by_key(|t| (t.close_ms, t.core, t.rec));
-    let more = extra(&snapshot)?;
+    let more = extra(&snapshot, &trades)?;
     Ok((
         Loaded {
             trades,
