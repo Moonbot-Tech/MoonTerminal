@@ -148,8 +148,8 @@ pub struct EngineActionResult {
 }
 
 impl EngineActionResult {
-    /// The service may already be restarting when the answer is lost.
-    pub fn switch_reply_missing(&self) -> bool {
+    /// A missing reply cannot tell us whether the command ran.
+    pub fn reply_missing(&self) -> bool {
         !self.success
             && self.error_code == 0
             && match self.kind {
@@ -158,6 +158,7 @@ impl EngineActionResult {
                     self.error_msg.as_str(),
                     "pending Engine API action timed out"
                         | "pending Engine API action receiver closed before response"
+                        | "State request expired or core session changed"
                 ),
             }
     }

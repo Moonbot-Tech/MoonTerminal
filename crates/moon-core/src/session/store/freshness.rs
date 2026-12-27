@@ -38,7 +38,7 @@ impl CoreData {
         let changing = if result.success {
             matches!(kind, EngineActionKind::ExtremeMemoryMode { .. })
         } else {
-            result.switch_reply_missing() && self.status != ConnStatus::Ready
+            result.reply_missing() && self.status != ConnStatus::Ready
         };
         if !changing {
             self.reconnect_grace = None;
