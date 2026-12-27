@@ -95,9 +95,12 @@ fn delayed_native_archive_upgrades_no_route_and_retention_answers() {
         assert!(
             matches!(served.outcome, TradeReplayOutcome::Ready(ref s) if s.tick_status == TickStatus::AwaitingCore)
         );
-        assert!(wait.advance(None, now + Duration::from_secs(2)).is_none());
+        assert!(
+            wait.advance(None, false, now + Duration::from_secs(2))
+                .is_none()
+        );
         let TradeReplayOutcome::Ready(series) = wait
-            .advance(Some(core_series(true)), now + Duration::from_secs(3))
+            .advance(Some(core_series(true)), false, now + Duration::from_secs(3))
             .expect("late archive")
         else {
             panic!("native data lost")
@@ -105,8 +108,15 @@ fn delayed_native_archive_upgrades_no_route_and_retention_answers() {
         assert_eq!(series.source, TradeReplaySource::CoreTicks);
         assert_eq!(series.tick_status, TickStatus::Served);
         assert_eq!(series.candles.len(), 1);
+        let TradeReplayOutcome::Ready(early) = wait
+            .advance(None, true, now + Duration::from_secs(3))
+            .unwrap()
+        else {
+            panic!("fallback lost")
+        };
+        assert_eq!(early.tick_status, status);
         let TradeReplayOutcome::Ready(expired) = wait
-            .advance(None, now + Duration::from_secs(31))
+            .advance(None, false, now + Duration::from_secs(31))
             .expect("bounded follow-up")
         else {
             panic!("fallback lost")

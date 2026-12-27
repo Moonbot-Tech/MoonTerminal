@@ -276,10 +276,11 @@ impl NativeWait {
         }
     }
 
-    /// Finish on usable native data or expiry; otherwise retain the original fallback and retry.
+    /// Finish on usable prints, a final archive answer or expiry.
     pub(super) fn advance(
         &mut self,
         native: Option<TradeReplaySeries>,
+        archives_settled: bool,
         now: Instant,
     ) -> Option<TradeReplayOutcome> {
         let required = match &self.fallback {
@@ -293,7 +294,7 @@ impl NativeWait {
                 &self.fallback,
             )));
         }
-        if now >= self.expires {
+        if archives_settled || now >= self.expires {
             return Some(self.fallback.clone());
         }
         self.next = now + Duration::from_millis(500);

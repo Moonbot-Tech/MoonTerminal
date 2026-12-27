@@ -336,7 +336,8 @@ pub(super) fn run(rx: &Receiver<Inbound>, shared: Arc<Shared>) {
                 if request.cancel.load(Ordering::Relaxed) {
                     continue;
                 }
-                let outcome = wait.advance(read_core(&request), Instant::now());
+                let (series, settled) = probe_core(&request);
+                let outcome = wait.advance(series, settled, Instant::now());
                 if request.cancel.load(Ordering::Relaxed) {
                     continue;
                 }

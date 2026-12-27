@@ -341,6 +341,23 @@ fn spacing_allows(last_send: Option<Instant>, now: Instant) -> bool {
 }
 
 impl ArchiveGate {
+    /// Whether an answered core has no pending or retryable ChartServer work.
+    /// A different reader reaching its deadline does not finish an accepted download.
+    pub(super) fn replay_settled(&self, provider: CoreId, market: &str, epoch: u64) -> bool {
+        let state = self.state.lock().expect("archive gate poisoned");
+        state
+            .current(provider, market, epoch)
+            .is_some_and(|request| {
+                request.outcome == Outcome::Answered
+                    && !matches!(
+                        request.server,
+                        Server::Sending { .. } | Server::Accepted { .. }
+                    )
+                    && (state.server_off.get(&provider) == Some(&epoch)
+                        || request.server.retry_at(Instant::now()).is_none())
+            })
+    }
+
     /// When local demand should be re-offered; accepted requests stay owned by MoonProto.
     /// A capped refusal is final for its client, while spacing and readiness refusals are not.
     /// A market whose core archive answered is re-offered for its ChartServer half while that is

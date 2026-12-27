@@ -163,20 +163,28 @@ pub(super) fn core_first(
 
 /// Freeze core-owned points into the same bounded representation the REST tick stage produces.
 pub(super) fn read_core(request: &TradeReplayRequest) -> Option<TradeReplaySeries> {
+    probe_core(request).0
+}
+
+/// Return the best current span and whether every matching donor has finished.
+pub(super) fn probe_core(request: &TradeReplayRequest) -> (Option<TradeReplaySeries>, bool) {
     if request.cancel.load(Ordering::Relaxed) {
-        return None;
+        return (None, false);
     }
-    let native = request.address.history.replay_core_ticks(
+    let (native, settled) = request.address.history.replay_core_ticks(
         &request.address,
         &request.market,
         request.window.tick_window(),
-    )?;
+    );
+    let Some(native) = native else {
+        return (None, settled);
+    };
     // A core counts its prints in coins on every market, contract ones included.
     let side_slots = crate::market::source::side_slots_of_ticks(&native.ticks);
     let (ticks, thinning) =
         fit_ticks_around(native.ticks, TICK_BUDGET, &request.window.raw_spans());
     if ticks.is_empty() {
-        return None;
+        return (None, settled);
     }
     let mut series = compose_ticks(
         request,
@@ -189,7 +197,7 @@ pub(super) fn read_core(request: &TradeReplayRequest) -> Option<TradeReplaySerie
         Vec::new(),
     );
     series.source = TradeReplaySource::CoreTicks;
-    Some(series)
+    (Some(series), settled)
 }
 
 /// Cooperatively replace a REST walk when a requested core archive arrives between pages.
