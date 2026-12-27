@@ -153,22 +153,24 @@ fn field_secs_or(
 }
 
 pub(super) fn alert_params(s: &StrategySnapshot, schema: Option<&StrategySchema>) -> AlertParams {
+    let alert = s
+        .fields
+        .get("SoundAlert")
+        .map(|_| s.field_bool_or_false("SoundAlert"));
+    let chosen = sound_kind_of(s);
+    // A missing flag still matters for the feed even when the sound is named.
+    // Only enabled alerts without an explicit choice need the kind's default sound.
     let (def_sound_alert, def_sound) = schema
+        .filter(|_| alert.is_none_or(|enabled| enabled && chosen.is_none()))
         .map(|sc| schema_alert_defaults(sc, s))
         .unwrap_or((None, None));
-    // SoundAlert: use the snapshot value when present. Absence means `equal to the schema
-    // default` (the server omits such values), so use the schema default.
-    let sound_alert = if s.fields.get("SoundAlert").is_some() {
-        s.field_bool_or_false("SoundAlert")
-    } else {
-        def_sound_alert.unwrap_or(false)
-    };
+    let sound_alert = alert.or(def_sound_alert).unwrap_or(false);
     // Play EXACTLY the sound selected by the strategy:
     //  - an explicit stem in the snapshot wins;
     //  - SoundKind=NONE means silence (NOT the default);
     //  - no sound field (= schema default) uses the schema default when SoundAlert is enabled.
-    let sound_name = match sound_kind_of(s) {
-        Some(chosen) => chosen,
+    let sound_name = match chosen {
+        Some(name) => name,
         None if sound_alert => def_sound,
         None => None,
     };
