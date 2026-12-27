@@ -89,9 +89,8 @@ pub use filed::{
 };
 use moon_tape_model::tape::Tick;
 pub use remote::{TapeFile, decode_prints, encode_prints};
-use spare::no_collections;
 pub use spare::{CleaningHold, SavedStretches};
-pub(crate) use spare::{Spared, Words};
+use spare::{Spared, no_collections};
 pub use trim::{
     Compact, CompactFail, Inventory, KeepMap, TrimOutcome, TrimProgress, TrimReport, join_stretches,
 };

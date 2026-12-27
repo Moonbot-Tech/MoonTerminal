@@ -1,8 +1,8 @@
 //! What the cleaning of the market stores must leave: the prints of saved collections, and the
-//! candles and the recorded prices that go with every tape.
+//! candles that go with every tape.
 //!
 //! The stores do the sparing themselves, whoever asks them to delete (`store::trade::spare`,
-//! `kline::kept`, `price::store` in `moon_market_record`); this is where the terminal tells them what is needed.
+//! `kline::kept` in `moon_market_record`). This is where the terminal tells them what is needed.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -49,7 +49,7 @@ pub(crate) fn saved_collections() -> anyhow::Result<BTreeMap<i64, KeepMap>> {
     Ok(out)
 }
 
-/// The tapes of this terminal, for the prune of its candles and the ceiling of its prices.
+/// Tapes whose candles survive the startup prune.
 pub const TAPES_HELD: TapesHeld = TapesHeld {
     stretches: || {
         tape_stretches(

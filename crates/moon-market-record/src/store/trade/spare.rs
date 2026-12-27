@@ -15,8 +15,7 @@ use std::sync::{Arc, Weak};
 
 use super::{KeepMap, join_stretches};
 
-/// Reads the stretches a file's cleaning must leave, by exchange and market: of every saved
-/// collection for the prints, of every tape held for the prices recorded beside them.
+/// Reads the stretches of every saved collection, by exchange and market.
 ///
 /// Called on the thread that owns the file: it must not ask that thread for anything.
 pub type SavedStretches = fn() -> anyhow::Result<KeepMap>;
@@ -45,21 +44,9 @@ impl CleaningHold {
     }
 }
 
-/// How the log names a file and whose rows it spares.
-#[derive(Clone, Copy)]
-pub(crate) struct Words {
-    pub(crate) target: &'static str,
-    pub(crate) file: &'static str,
-    pub(crate) owner: &'static str,
-}
-
 /// The worker's own view of what is spared.
-///
-/// The prices recorded beside the prints are spared under their own ceiling the same way
-/// ([`crate::price`]); an insertion's hold is not theirs, since tapes just filed already count.
-pub(crate) struct Spared {
+pub(super) struct Spared {
     saved: SavedStretches,
-    words: Words,
     /// Insertions that asked for no cleaning; a dropped one is over.
     holds: Vec<Weak<()>>,
     /// Whether the log already says that the ceiling deletes nothing, and that it is not met: both
@@ -71,19 +58,8 @@ pub(crate) struct Spared {
 impl Spared {
     /// For the prints' own file, which spares saved collections.
     pub(super) const fn new(saved: SavedStretches) -> Self {
-        let words = Words {
-            target: super::LOG_TARGET,
-            file: "trade cache",
-            owner: "saved collections",
-        };
-        Self::of(saved, words)
-    }
-
-    /// For the file `words` name, sparing what `saved` answers.
-    pub(crate) const fn of(saved: SavedStretches, words: Words) -> Self {
         Self {
             saved,
-            words,
             holds: Vec::new(),
             told_unknown: false,
             told_over: false,
@@ -99,12 +75,12 @@ impl Spared {
     fn read(&mut self) -> anyhow::Result<KeepMap> {
         self.holds.retain(|hold| hold.strong_count() > 0);
         anyhow::ensure!(self.holds.is_empty(), "{HELD_OFF}");
-        (self.saved)().map_err(|e| e.context(format!("the {} cannot be read", self.words.owner)))
+        (self.saved)().map_err(|e| e.context("the saved collections cannot be read"))
     }
 
     /// [`Self::read`] for the size ceiling, which has nobody to hand an error to: `None` deletes
     /// nothing, and the reason is logged once until it is gone.
-    pub(crate) fn for_ceiling(&mut self) -> Option<KeepMap> {
+    pub(super) fn for_ceiling(&mut self) -> Option<KeepMap> {
         match self.read() {
             Ok(kept) => {
                 self.told_unknown = false;
@@ -113,9 +89,8 @@ impl Spared {
             Err(error) => {
                 if !std::mem::replace(&mut self.told_unknown, true) {
                     log::warn!(
-                        target: self.words.target,
-                        "{}: over its size ceiling, nothing deleted: {error:#}",
-                        self.words.file
+                        target: super::LOG_TARGET,
+                        "trade cache: over its size ceiling, nothing deleted: {error:#}"
                     );
                 }
                 None
@@ -124,23 +99,15 @@ impl Spared {
     }
 
     /// Say once that the ceiling is not met because what is left is spared.
-    pub(crate) fn note_ceiling(&mut self, held: i64, limit: i64, kept: &KeepMap) {
+    pub(super) fn note_ceiling(&mut self, held: i64, limit: i64, kept: &KeepMap) {
         let over = held > limit && !kept.is_empty();
         if over && !self.told_over {
             log::warn!(
-                target: self.words.target,
-                "{}: {held} bytes held over a ceiling of {limit}: the rest belongs to {} and stays",
-                self.words.file,
-                self.words.owner
+                target: super::LOG_TARGET,
+                "trade cache: {held} bytes held over a ceiling of {limit}: the rest belongs to saved collections and stays"
             );
         }
         self.told_over = over;
-    }
-
-    /// The ceiling is met: what went wrong before is over, and is said again if it comes back.
-    pub(crate) fn met(&mut self) {
-        self.told_unknown = false;
-        self.told_over = false;
     }
 
     /// `keep` with every spared stretch in it; an error refuses the whole retention pass.

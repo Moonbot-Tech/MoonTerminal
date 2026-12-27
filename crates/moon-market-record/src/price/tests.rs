@@ -123,7 +123,6 @@ fn test_writer_config(database_path: fn() -> PathBuf) -> RuntimeConfig {
             tail_ms: 0,
         },
         retention_edge_ms: |_| None,
-        tapes: || Ok(KeepMap::new()),
     }
 }
 
@@ -388,16 +387,22 @@ fn the_ring_keeps_no_more_than_its_depth() {
     );
 }
 
+/// Reopening the terminal without an age cutoff must retain both lines of an old trade.
 #[test]
-fn the_file_grows_until_the_disk_reaches_the_shared_reserve() {
-    const GB: u64 = 1024 * 1024 * 1024;
-    // 100 GB disk: the reserve is 10 GB. 30 GB free leaves 20 GB to grow by.
-    assert_eq!(ceiling(5 * GB, Some((30 * GB, 100 * GB))), 25 * GB);
-    // 7 GB free is 3 GB under the reserve: the ceiling falls 3 GB under what is held.
-    assert_eq!(ceiling(5 * GB, Some((7 * GB, 100 * GB))), 2 * GB);
-    // A disk that cannot be measured, or one that reports no size, imposes nothing.
-    assert_eq!(ceiling(5 * GB, None), u64::MAX);
-    assert_eq!(ceiling(5 * GB, Some((0, 0))), u64::MAX);
+fn prices_survive_restarts_until_the_station_expires_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(MARKET_PRICES_DB_FILE);
+    write_golden_fixture(&path, EX, "XUSDT", 1_000).unwrap();
+    let read = || load_lines_at(&path, EX, "XUSDT", 0, 5_000).unwrap().spans;
+    for edge in [None, None, Some(5_000)] {
+        Recorder::new(Some(Store::open(&path).unwrap())).retention(edge);
+        let recorded = read();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].last[0].price, 10.25);
+        assert_eq!(recorded[0].mark[1].price, 11.25);
+    }
+    Recorder::new(Some(Store::open(&path).unwrap())).retention(Some(5_001));
+    assert!(read().is_empty());
 }
 
 /// A Compact owner lists only its whitelisted markets: a core of the group that is not Compact
@@ -436,7 +441,6 @@ fn repeated_start_checks_path_and_policy() {
             tail_ms: 30,
         },
         retention_edge_ms: |_| None,
-        tapes: || Ok(KeepMap::new()),
     };
     let first = tx(&slot, config).unwrap();
     assert!(std::ptr::eq(first, tx(&slot, config).unwrap()));

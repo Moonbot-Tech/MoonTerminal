@@ -1096,8 +1096,8 @@ to delete; `moon_core::market::keep` is where the terminal tells them what that 
   the same start's cleaning of the prints, so the candles of a tape that goes now go one start later.
   Tapes that cannot be read spare every candle of those kinds in that start.
 - **And the prices recorded over them** (`market_prices.sqlite`), which a run takes for the ticker the
-  core's stops watch. A terminal's file has no age limit; the disk reserve is all that deletes from it,
-  and it passes by every segment over a held tape and, beside tapes, by the last two days.
+  core's stops watch. A terminal's file has no age limit. Deleting its rows would leave the pages
+  inside SQLite, so a shortfall on the disk does not evict these prices.
 
 ### The space the tapes take, and giving it back
 
@@ -1278,8 +1278,7 @@ station builds its clients without the periodic list and records nothing).
   key filed is not filed again by the next trade.
 - **Segments** (`store.rs`, `codec.rs`): one row per stretch the lists vouch for, flushed every
   30 seconds; a gap ends a segment, and the file holds nothing across it. Values are `f64` as sent.
-  Retention follows the tape's settings: a station drops what is past its tape's age, either host
-  drops the oldest end first only at the disk reserve (a terminal around what its tapes need), and emulator trades are recorded only while
+  A station drops what is past its tape's age. Emulator trades are recorded only while
   the tape records them. When the emulator or tuner-only switch narrows, the station's tape
   retention hands its keep map to the recorder on every whole pass, and the price history of the trades the tape
   drops goes too.
