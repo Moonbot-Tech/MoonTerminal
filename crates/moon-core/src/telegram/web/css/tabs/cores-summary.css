@@ -16,7 +16,6 @@
 .core-today .num { font-weight: 600; }
 .core-today .pos { color: var(--pill-on); }
 .side-nav .cores-hero .core-today { min-height: 4.2em; font-size: var(--fs-small); }
-.side-nav .cores-hero .hero-value { font-size: var(--fs-chevron); }
 .core-attention {
     display: flex;
     align-items: center;
