@@ -305,17 +305,7 @@ pub(super) fn sectioned(
             .into_iter()
             .map(|index| rows[index].clone())
             .collect();
-        // Configured members first, then any member that traded but left the configuration — its
-        // row is on screen under this caption, and a caption filtering away a row it visibly
-        // contains contradicts itself. The remainder's payload is built the same way below.
-        let mut cores = cores_in_order(live, |core| members.contains(&core)).to_vec();
-        cores.extend(
-            section
-                .iter()
-                .map(|row| row.primary_core)
-                .filter(|core| !configured.contains(core)),
-        );
-        let cores = Rc::from(cores.as_slice());
+        let cores = cores_in_order(live, &configured, &section, |core| members.contains(core));
         push_section(
             &mut entries,
             &mut drawn,
@@ -330,27 +320,15 @@ pub(super) fn sectioned(
     // Everything the saved groups do not name, in one trailing section — last by construction
     // rather than by where its localized caption happens to sort.
     let remainder: Vec<MonitorRow> = rows.into_iter().filter(|row| ungrouped(row)).collect();
-    // The same promise a group caption makes, read the other way round: every configured core no
-    // group names, quiet ones included. A core that traded but is no longer configured is appended,
-    // because the user can see its row and a caption that filtered it away would contradict it.
-    let mut cores: Vec<CoreId> = live
-        .core_order
-        .iter()
-        .copied()
-        .filter(|core| !grouped_cores.contains(core))
-        .collect();
-    cores.extend(
-        remainder
-            .iter()
-            .map(|row| row.primary_core)
-            .filter(|core| !configured.contains(core)),
-    );
+    let cores = cores_in_order(live, &configured, &remainder, |core| {
+        !grouped_cores.contains(core)
+    });
     push_section(
         &mut entries,
         &mut drawn,
         labels.ungrouped,
         remainder,
-        Rc::from(cores.as_slice()),
+        cores,
         sort,
         &labels,
     );
@@ -452,26 +430,18 @@ fn push_section(
     }
 }
 
-/// Select the CONFIGURED cores a caption stands for, in canonical order.
-///
-/// A caption filters to every core it names, not only the ones that traded inside the period — the
-/// same reason an exchange row filters to its quiet cores: the label names a set, and silently
-/// dropping the quiet ones would hide their open orders in every other panel. A saved member naming
-/// a core that no longer exists simply is not selected; the group keeps it on disk (see
-/// `moon_core::config::core_groups`), but there is nothing to filter to.
-///
-/// Args:
-///     live: Configuration context supplying the canonical order.
-///     belongs: Whether one configured core belongs to this caption.
-///
-/// Returns:
-///     The caption's click payload, possibly empty when it names nothing configured.
-fn cores_in_order(live: &LiveContext, belongs: impl Fn(CoreId) -> bool) -> Rc<[CoreId]> {
-    let cores: Vec<CoreId> = live
-        .core_order
+/// Caption clicks include quiet configured cores in canonical order so their open orders
+/// stay visible. Append unconfigured cores in row order so every visible result is included.
+fn cores_in_order(
+    live: &LiveContext,
+    configured: &HashSet<CoreId>,
+    rows: &[MonitorRow],
+    belongs: impl Fn(&CoreId) -> bool,
+) -> Rc<[CoreId]> {
+    let configured_members = live.core_order.iter().copied().filter(belongs);
+    let others = rows
         .iter()
-        .copied()
-        .filter(|core| belongs(*core))
-        .collect();
-    Rc::from(cores.as_slice())
+        .map(|row| row.primary_core)
+        .filter(|core| !configured.contains(core));
+    configured_members.chain(others).collect()
 }
