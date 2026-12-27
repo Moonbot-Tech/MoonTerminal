@@ -152,7 +152,6 @@ pub(super) const ASSETS: &[Asset] = &[
     css!("css/ui/group.css"),
     css!("css/tabs/orders.css"),
     css!("css/ui/group-heads.css"),
-    css!("css/ui/pill.css"),
     css!("css/tabs/cores.css"),
     css!("css/tabs/list-split.css"),
     css!("css/tabs/strategies.css"),

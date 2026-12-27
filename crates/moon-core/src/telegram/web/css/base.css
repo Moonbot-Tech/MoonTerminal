@@ -85,15 +85,12 @@ button:enabled:active {
     --press: color-mix(in srgb, var(--ink) 12%, transparent);
 }
 
-.summary,
 .loading-label,
 .sub,
-.k,
-.fine {
+.k {
     color: var(--hint);
 }
 
-.summary,
 .loading-label,
 .card-title,
 .sub,
@@ -137,7 +134,6 @@ button:enabled:active {
 }
 
 .updated.loading::before, .updated.refreshing::before { background: var(--shell-link); }
-.updated.refreshing { color: var(--shell-muted); }
 .updated.refreshing::before { box-shadow: 0 0 0 3px color-mix(in srgb, var(--shell-link) 30%, transparent); }
 
 #app-fullscreen[data-fullscreen] .enter-fullscreen,

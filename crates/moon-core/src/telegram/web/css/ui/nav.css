@@ -121,7 +121,7 @@
     scrollbar-width: none;
 }
 
-.side-nav .pane-summary:is(.summary, .list-caption) {
+.side-nav .pane-summary.list-caption {
     display: block;
     padding: var(--sp-3);
     overflow-wrap: anywhere;

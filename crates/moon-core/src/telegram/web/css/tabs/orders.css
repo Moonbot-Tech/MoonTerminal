@@ -6,8 +6,6 @@
 .order-row {
     display: flex;
     align-items: center;
-    gap: var(--sp-1-5);
-    padding-block: var(--sp-2);
     cursor: pointer;
 }
 
@@ -17,6 +15,7 @@
 }
 
 .order-row .order-top {
+    min-height: var(--row-line-h);
     flex-wrap: wrap;
     gap: var(--sp-1-5);
     justify-content: flex-start;
@@ -86,6 +85,9 @@
 }
 
 .order-row .order-flow {
+    font-family: var(--font-ui);
+    line-height: var(--row-sub-h);
+    margin-top: 0;
     font-size: var(--fs-small);
     column-gap: var(--sp-1);
 }
@@ -120,7 +122,6 @@ section[data-tab="orders"] .order-row {
     white-space: normal;
     overflow: visible;
 }
-.order-row .order-top { min-height: var(--row-line-h); }
 .order-row .order-top .coin-btn {
     min-height: var(--row-line-h);
     min-width: var(--tap);
@@ -128,7 +129,6 @@ section[data-tab="orders"] .order-row {
     padding: 0;
     color: var(--shell-selected);
 }
-.order-row .order-flow { font-family: var(--font-ui); line-height: var(--row-sub-h); margin-top: 0; }
 .order-row .order-figures { width: calc(96 * var(--px)); flex: none; }
 .order-row .order-pnl { font-size: var(--fs-label); font-weight: 600; max-width: 100%; }
 .order-row .order-change { font-size: var(--fs-small); max-width: 100%; }
@@ -185,7 +185,6 @@ section[data-tab="orders"] .split .group-head .group-meta { grid-column: 1 / -1;
     overflow: hidden;
     text-overflow: ellipsis;
 }
-#sheet:has(.order-toolbar) .order-actions .cmd { box-shadow: none; }
 #sheet:has(.order-toolbar) .order-actions .cmd:disabled { opacity: 1; }
 /* The sheet presents the denial until dismissed. A second copy would sit half under it. */
 body:has(#sheet .order-toolbar[hidden]) section[data-tab="orders"] .error { visibility: hidden; }
@@ -256,9 +255,18 @@ section[data-tab="orders"] .order-row .order-top .coin-btn { color: var(--shell-
     font-size: var(--fs-small);
     line-height: 1.2;
 }
-#sheet:has(.order-toolbar) .order-actions { padding: var(--sp-0-5) var(--sp-3) 0; align-items: stretch; }
+#sheet:has(.order-toolbar) .order-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    align-items: stretch;
+    gap: var(--sp-2);
+    padding: var(--sp-0-5) var(--sp-3) 0;
+}
 #sheet:has(.order-toolbar) .order-actions .cmd {
     flex: 1;
+    font-weight: 500;
+    box-shadow: none;
     border: 1px solid currentColor;
     border-radius: var(--sp-2-5);
     color: var(--shell-warn);

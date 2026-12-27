@@ -21,12 +21,6 @@
     -webkit-user-select: none;
 }
 
-.preset-chip.on {
-    border-color: var(--accent);
-    background: var(--tint);
-    color: var(--accent);
-}
-
 .preset-chip:disabled {
     opacity: 0.5;
 }
@@ -103,6 +97,7 @@
     color: var(--accent);
 }
 
+.preset-chip.on,
 .trade-panel .preset-chip.on,
 .bar-chip.on {
     border-color: var(--accent);

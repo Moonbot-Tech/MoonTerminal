@@ -9,7 +9,6 @@ main {
     padding-right: var(--inset-right);
 }
 
-.summary,
 .loading-label {
     margin: var(--sp-1) var(--sp-4) var(--sp-2);
 }
@@ -199,13 +198,8 @@ main {
     color: var(--hint);
 }
 
-.sub,
-.fine {
+.sub {
     margin-top: var(--sp-0-5);
-}
-
-.fine {
-    font-size: var(--fs-caption);
 }
 
 .pos {

@@ -60,3 +60,8 @@
     border-color: var(--neg);
     color: var(--neg);
 }
+
+.strategy-row .cmd,
+.core-detail .cmd {
+    min-height: var(--tap);
+}
