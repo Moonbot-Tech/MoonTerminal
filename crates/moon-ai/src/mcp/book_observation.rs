@@ -166,7 +166,7 @@ impl Books {
             let selection = entry.selection.clone();
             let id = id.to_owned();
             return Ok(OwnerReply::ScopedRead {
-                core,
+                cores: vec![core],
                 result: runtime.spawn(async move {
                     let _permit = permit;
                     let notice = tokio::time::timeout(

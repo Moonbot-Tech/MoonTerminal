@@ -31,7 +31,7 @@ use moon_core::station_api::mcp::Scope;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
-use super::{Caller, OwnerReply, Shared, tools::ReportReadersBusy};
+use super::{Caller, OwnerReply, Shared, tools::report_read};
 use plan::{Ask, Listing};
 use run::{Engine, Run};
 
@@ -114,15 +114,15 @@ pub(super) fn request(
         }
         let asked: view::Ask = serde_json::from_value(args)?;
         let calculator = shared.backtests.calculator.clone();
-        let core = run.cores[0];
+        let cores = run.cores.clone();
         let events = asked.is_events();
         let work = move || view::read(&run, &asked, &calculator);
-        // What is told from memory waits behind no other read: a poll and a stop are not refused.
-        let result = match events {
-            true => blocking(shared, runtime, work)?,
-            false => runtime.spawn_blocking(work),
-        };
-        return Ok(OwnerReply::ScopedRead { core, result });
+        if events {
+            return Ok(report(shared, who, cores, work));
+        }
+        // Polling and stopping an in-memory run never wait for disk readers.
+        let result = runtime.spawn_blocking(work);
+        return Ok(OwnerReply::ScopedRead { cores, result });
     }
     let core = ids::parse(&args["core"])?;
     who.check(shared, Scope::Read, &[core])?;
@@ -133,8 +133,9 @@ pub(super) fn request(
     let file = shared.host.tape.clone();
     if name == TAPES {
         let asked: Listing = serde_json::from_value(args)?;
-        let result = blocking(shared, runtime, move || plan::list(&file, &scope, &asked))?;
-        return Ok(OwnerReply::ScopedRead { core, result });
+        return Ok(report(shared, who, vec![core], move || {
+            plan::list(&file, &scope, &asked)
+        }));
     }
     let asked: Ask = serde_json::from_value(args)?;
     let calculated_on = asked.calculate_on.as_ref().map(ids::parse).transpose()?;
@@ -167,30 +168,32 @@ pub(super) fn request(
     let calculator = calculator.map_err(|_| {
         anyhow::anyhow!("another backtest is being calculated; read or stop it, or retry later")
     })?;
-    let (who, shared_by_run) = (who.clone(), Arc::downgrade(shared));
+    let cores = by_core
+        .as_ref()
+        .map_or_else(|| vec![core], |(on, _)| vec![core, *on]);
+    let (runner, shared_by_run) = (who.clone(), Arc::downgrade(shared));
     let host = shared.clone();
-    let result = blocking(shared, runtime, move || {
+    Ok(report(shared, who, cores.clone(), move || {
         let plan = plan::make(
             &file,
             &scope,
             &asked,
             before.as_deref().map(|run| &run.plan),
         )?;
-        let (engine, cores) = match (by_core, &host.host.backtest) {
-            (Some((on, core)), _) => (Engine::Core(on, core), vec![scope.core, on]),
+        let engine = match (by_core, &host.host.backtest) {
+            (Some((on, core)), _) => Engine::Core(on, core),
             (None, Calculated::Here(open)) => {
                 let library = open().map_err(|cause| no_library(&cause))?;
-                (Engine::Here(library), vec![scope.core])
+                Engine::Here(library)
             }
             (None, Calculated::ByCore) => unreachable!("a core was taken for it above"),
         };
-        let run = Arc::new(Run::new(who.identity(), cores, plan, scope, engine)?);
+        let run = Arc::new(Run::new(runner.identity(), cores, plan, scope, engine)?);
         let ground = inputs::Ground::new(file, peers, (host.host.candles)());
         host.backtests.keep(run.clone());
-        run::start(run.clone(), ground, calculator, who, shared_by_run)?;
+        run::start(run.clone(), ground, calculator, runner, shared_by_run)?;
         Ok(view::started(&run))
-    })?;
-    Ok(OwnerReply::ScopedRead { core, result })
+    }))
 }
 
 /// What to do about a library that is not there, in words for the user.
@@ -204,16 +207,16 @@ fn no_library(cause: &InstallError) -> anyhow::Error {
     }
 }
 
-/// Run a bounded read of the host's stores on a worker thread.
-fn blocking(
+/// Defer admission to the same reader pool as ordinary reports.
+fn report(
     shared: &Arc<Shared>,
-    runtime: &tokio::runtime::Handle,
+    who: &Caller,
+    cores: Vec<u64>,
     work: impl FnOnce() -> Result<Value> + Send + 'static,
-) -> Result<tokio::task::JoinHandle<Result<Value>>> {
-    let slot = (shared.report_slots.clone().try_acquire_owned()).map_err(|_| ReportReadersBusy)?;
-    Ok(runtime.spawn_blocking(move || {
-        let _slot = slot;
-        work()
+) -> OwnerReply {
+    let (shared, who) = (shared.clone(), who.clone());
+    OwnerReply::Report(Box::pin(async move {
+        report_read(&shared, &who, &cores, work).await
     }))
 }
 

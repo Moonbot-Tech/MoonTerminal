@@ -798,14 +798,13 @@ impl Owner {
     /// Dispatch only named, bounded semantic tools; all core selections are checked before reading.
     ///
     /// Args:
-    ///     runtime: Where a read that must not hold the owner (an order operation's report
-    ///         lookup) finishes its answer.
+    ///     runtime: Where the market catalogue read finishes without holding the owner.
     #[allow(clippy::too_many_arguments)] // one call site, each argument a distinct owner input
     pub(super) fn call(
         &mut self,
         session: &SessionManager,
         cfg: &AppConfig,
-        shared: &Shared,
+        shared: &Arc<Shared>,
         who: &Caller,
         name: &str,
         args: Value,
@@ -1042,26 +1041,22 @@ impl Owner {
                             value["knowledge"] = knowledge.metadata();
                         }
                         let core = read.core();
-                        let permit = shared.report_slots.clone().try_acquire_owned();
-                        return Ok(OwnerReply::ScopedRead {
-                            core,
-                            result: runtime.spawn(async move {
-                                value["deal"] = match permit {
-                                    Ok(permit) => tokio::task::spawn_blocking(move || {
-                                        let _permit = permit;
-                                        read.run()
-                                    })
-                                    .await
-                                    .unwrap_or_else(|error| {
-                                        json!({"status":"unknown","reason":format!("report read stopped: {error}")})
-                                    }),
-                                    Err(_) => read.answer(Err(anyhow::anyhow!(
-                                        "report readers busy; read the operation again shortly"
-                                    ))),
-                                };
-                                Ok(value)
-                            }),
-                        });
+                        let (shared, who) = (shared.clone(), who.clone());
+                        return Ok(OwnerReply::Report(Box::pin(async move {
+                            value["deal"] = match super::tools::report_slot(&shared, &who, &[core]).await {
+                                Ok(permit) => tokio::task::spawn_blocking(move || {
+                                    let _permit = permit;
+                                    read.run()
+                                })
+                                .await
+                                .unwrap_or_else(|error| json!({"status":"unknown","reason":format!("report read stopped: {error}")})),
+                                Err(error) if error.is::<super::tools::ReportReadersBusy>() =>
+                                    read.answer(Err(anyhow::anyhow!("report readers busy; read the operation again shortly"))),
+                                Err(error) => return Err(error),
+                            };
+                            who.still(&shared, Scope::Read, &[core])?;
+                            Ok(value)
+                        })));
                     }
                 }
             }
@@ -1157,9 +1152,7 @@ impl Owner {
                     .map(|id| (id.to_string(), sync_observation(session.store().core(*id))))
                     .collect();
                 let mut answer = json!({"cores":cores.iter().map(u64::to_string).collect::<Vec<_>>(),"names":names,"report_sync":sync});
-                if let (true, Some(&first)) =
-                    (args["include_market_catalog"] == true, cores.first())
-                {
+                if args["include_market_catalog"] == true && !cores.is_empty() {
                     let reads: Vec<_> = cores
                         .iter()
                         .filter_map(|&core| {
@@ -1169,7 +1162,7 @@ impl Owner {
                     // Tens of thousands of names over many cores, so not on this thread. The report
                     // itself checks the caller's access to every core once more before it leaves.
                     return Ok(OwnerReply::ScopedRead {
-                        core: first,
+                        cores,
                         result: runtime.spawn_blocking(move || {
                             answer["market_catalog"] = reads
                                 .iter()

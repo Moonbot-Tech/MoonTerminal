@@ -196,17 +196,19 @@ impl Call {
     }
 }
 
-/// Start the admitted ticket on the HTTP runtime before handing off its result. Its slot
-/// survives even if the caller disconnects during handoff.
 enum OwnerReply {
     ScopedValue {
         cores: Vec<u64>,
         value: Value,
     },
+    /// Start admitted tickets before handoff. Their slots survive caller disconnects.
     ScopedRead {
-        core: u64,
+        cores: Vec<u64>,
         result: tokio::task::JoinHandle<Result<Value>>,
     },
+    /// Wait for a report reader on the caller's task. Dropping the request cancels
+    /// the wait and releases any resources captured by the job.
+    Report(std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value>> + Send>>),
 }
 
 impl OwnerReply {
@@ -396,14 +398,14 @@ fn drain_calls(
         } else if call.name == chart::TOOL {
             chart::request(session, shared, &call.who, call.arguments).map(|read| {
                 OwnerReply::ScopedRead {
-                    core: read.core,
+                    cores: vec![read.core],
                     result: call.runtime.spawn(read.finish()),
                 }
             })
         } else if call.name == history::TOOL {
             history::request(session, shared, &call.who, call.arguments).map(|read| {
                 OwnerReply::ScopedRead {
-                    core: read.core,
+                    cores: vec![read.core],
                     result: call.runtime.spawn(read.finish()),
                 }
             })

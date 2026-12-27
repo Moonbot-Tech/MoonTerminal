@@ -37,7 +37,10 @@ impl Run {
             cfg,
             shared,
             owner: Owner::default(),
-            runtime: tokio::runtime::Builder::new_multi_thread().build().unwrap(),
+            runtime: tokio::runtime::Builder::new_multi_thread()
+                .enable_time()
+                .build()
+                .unwrap(),
             _calls,
         }
     }
@@ -114,6 +117,7 @@ impl Run {
         match reply {
             OwnerReply::ScopedValue { value, .. } => Ok(value),
             OwnerReply::ScopedRead { result, .. } => self.runtime.block_on(result).unwrap(),
+            OwnerReply::Report(read) => self.runtime.block_on(read),
         }
     }
 }

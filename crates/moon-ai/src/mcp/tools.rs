@@ -332,7 +332,6 @@ impl Server {
                 )
                 .await?;
             let exchange = scope["exchange"].as_str().map(str::to_owned);
-            who.check(&self.0, Scope::Read, &[core])?;
             let shared = self.0.clone();
             return self
                 .read_reports(who, vec![core], move || {
@@ -398,7 +397,8 @@ impl Server {
             .map_err(|_| owner_timeout(read_only))???;
         let (cores, result) = match result {
             super::OwnerReply::ScopedValue { cores, value } => (cores, Ok(value)),
-            super::OwnerReply::ScopedRead { core, result } => (vec![core], result.await?),
+            super::OwnerReply::ScopedRead { cores, result } => (cores, result.await?),
+            super::OwnerReply::Report(read) => return read.await,
         };
         // Revocation while the owner was reading also suppresses the delayed response.
         if let Err(error) = who.still(&self.0, Scope::Read, &cores) {
@@ -528,24 +528,43 @@ impl Server {
         cores: Vec<u64>,
         read: impl FnOnce() -> anyhow::Result<Value> + Send + 'static,
     ) -> anyhow::Result<Value> {
-        let permit = self
-            .0
-            .report_slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| ReportReadersBusy)?;
-        let read_result = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            read()
-        })
-        .await?;
-        who.still(&self.0, Scope::Read, &cores)?;
-        let mut value = read_result?;
+        let mut value = report_read(&self.0, &who, &cores, read).await?;
         if let Ok(knowledge) = self.0.knowledge.read() {
             value["knowledge"] = knowledge.metadata();
         }
         Ok(value)
     }
+}
+
+/// Only the caller task waits. The blocking reader owns its permit through completion.
+pub(super) async fn report_slot(
+    shared: &Shared,
+    who: &Caller,
+    cores: &[u64],
+) -> anyhow::Result<tokio::sync::OwnedSemaphorePermit> {
+    let pending = shared.report_slots.clone().acquire_owned();
+    let result = tokio::time::timeout(Duration::from_secs(10), pending).await;
+    who.still(shared, Scope::Read, cores)?;
+    match result {
+        Ok(Ok(permit)) => Ok(permit),
+        _ => Err(ReportReadersBusy.into()),
+    }
+}
+
+pub(super) async fn report_read(
+    shared: &Shared,
+    who: &Caller,
+    cores: &[u64],
+    read: impl FnOnce() -> anyhow::Result<Value> + Send + 'static,
+) -> anyhow::Result<Value> {
+    let permit = report_slot(shared, who, cores).await?;
+    let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        read()
+    })
+    .await?;
+    who.still(shared, Scope::Read, cores)?;
+    result
 }
 
 /// Name of the owner call that resolves a candle call's exchange and markets. Not in the catalog,
