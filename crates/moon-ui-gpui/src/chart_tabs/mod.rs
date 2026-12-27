@@ -593,16 +593,6 @@ impl ChartTabs {
         if main_cursor_labels.is_some() {
             main.update(cx, |p, pcx| p.set_cursor_labels(main_cursor_labels, pcx));
         }
-        // Seed new charts with the group's persisted window X scale from Shift+middle-click sync.
-        let group_x_ppm = backend
-            .read(cx)
-            .layout
-            .chart_x_ppm_by_group
-            .get(&group)
-            .copied();
-        if group_x_ppm.is_some() {
-            main.update(cx, |s, c| s.set_x_ppm(group_x_ppm, false, c));
-        }
         // Lite: the strip's right cluster follows the group's Lite choice and flashes a
         // control «Show» points at in this window. Repaints only when what the strip draws
         // changed, never on a header-only tick in the popup.

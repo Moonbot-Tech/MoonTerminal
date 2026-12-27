@@ -373,8 +373,14 @@ impl ChartTabs {
                 .position(|(num, c, _)| *num == n && *c == bucket)
             {
                 let (num, c, pnl) = self.detached.remove(p);
-                // Back in the strip: it follows the strip's default again.
-                pnl.update(cx, |s, c| s.set_detached(false, c));
+                // New markets inherit the strip's scale. Keep the current view
+                // and the detached window's saved override for its next opening.
+                let layout = &self.backend.read(cx).layout;
+                let ppm = layout.chart_x_ppm_by_group.get(&self.group).copied();
+                pnl.update(cx, |s, c| {
+                    s.set_detached(false, c);
+                    s.set_x_ppm(ppm, false, c);
+                });
                 if is_custom {
                     self.custom.push((num, c, pnl));
                 } else {

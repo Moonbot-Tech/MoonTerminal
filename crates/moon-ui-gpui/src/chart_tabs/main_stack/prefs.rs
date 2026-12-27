@@ -88,21 +88,15 @@ impl MainChartStack {
         self.candle_view
     }
 
-    /// Store the window X scale for new charts and, when `apply` is true, apply it to all open charts.
-    /// Startup seeding stores the scale before any charts are open; Shift+middle-click synchronizes it.
-    pub(crate) fn set_x_ppm(&mut self, ppm: Option<f32>, apply: bool, cx: &mut Context<Self>) {
-        self.x_ppm = ppm;
+    /// Synchronize the open charts. New charts read the group's saved scale.
+    pub(crate) fn apply_x_ppm(&mut self, ppm: f32, cx: &mut Context<Self>) {
         for e in &self.charts {
             e.panel.update(cx, |p, pcx| {
-                p.set_default_x_ppm(ppm);
-                if apply && let Some(v) = ppm {
-                    p.apply_x_ppm(v, pcx);
-                }
+                p.set_default_x_ppm(Some(ppm));
+                p.apply_x_ppm(ppm, pcx);
             });
         }
-        if apply {
-            cx.notify();
-        }
+        cx.notify();
     }
 
     /// Apply per-tab candle and trade display settings to every chart in the stack.

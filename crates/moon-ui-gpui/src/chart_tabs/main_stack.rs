@@ -58,9 +58,6 @@ pub(crate) struct MainChartStack {
     /// Captions a panel's own right-click menu produced, on their way to the host that persists
     /// them. See `panels::chart::volume_menu` for why they travel rather than being written here.
     pending_labels: Option<moon_core::config::ChartLabelsCfg>,
-    /// Window X scale in px/ms, synchronized with Shift+middle-click; `None` uses the built-in default.
-    /// New charts inherit it, and synchronization applies it to every chart.
-    x_ppm: Option<f32>,
     /// Per-window control-zone fill visibility; `None` defaults to enabled.
     show_zone: Option<bool>,
     /// Per-window automatic chart pinning when an order is placed; `None` defaults to disabled.

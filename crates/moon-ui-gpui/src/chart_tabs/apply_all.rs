@@ -389,15 +389,18 @@ impl super::ChartTabs {
         };
         let targets = apply.targets;
         if targets.has(self.main.read(cx).default_kind()) {
-            self.main.update(cx, |s, c| s.set_x_ppm(Some(ppm), true, c));
+            self.main.update(cx, |s, c| s.apply_x_ppm(ppm, c));
         }
-        for (num, bucket, stack) in self.group_stacks(cx) {
+        for (num, bucket, stack) in self.add.iter().chain(&self.custom).chain(&self.detached) {
             if targets.has(stack.read(cx).default_kind()) {
                 stack.update(cx, |s, c| s.set_x_ppm(Some(ppm), true, c));
-                // A detached window's scale lives in its own spec, and the walk used to write it
-                // there. Without this the scale reaches the window live and is gone next launch.
-                self.upsert_spec(cx, num, &bucket, move |s| s.x_ppm = Some(ppm));
+                if stack.read(cx).detached {
+                    self.upsert_spec(cx, *num, bucket, |s| s.x_ppm = Some(ppm));
+                }
             }
+        }
+        if !targets.has(ChartTabKind::Main) {
+            return;
         }
         let group = self.group.clone();
         self.backend.update(cx, |b, _| {

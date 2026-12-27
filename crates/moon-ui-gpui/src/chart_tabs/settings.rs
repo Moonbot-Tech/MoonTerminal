@@ -240,7 +240,7 @@ impl ChartTabs {
 
     /// Apply X scale to every stack in THIS window and persist it per group.
     pub(super) fn apply_x_ppm_to_window(&mut self, ppm: f32, cx: &mut Context<Self>) {
-        self.main.update(cx, |s, c| s.set_x_ppm(Some(ppm), true, c));
+        self.main.update(cx, |s, c| s.apply_x_ppm(ppm, c));
         let stacks: Vec<Entity<AddChartStack>> = self
             .add
             .iter()

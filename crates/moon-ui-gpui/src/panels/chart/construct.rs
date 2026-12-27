@@ -201,6 +201,9 @@ impl ChartPanel {
         // A fresh panel holds no override yet, so its effective values ARE its kind's defaults.
         let settings_sig = {
             let b = backend.read(cx);
+            if let Some(group) = &workspace_group {
+                chart.set_default_x_ppm(b.layout.chart_x_ppm_by_group.get(group).copied());
+            }
             chart_settings_sig(b, None, None, None, kind)
         };
         let display_time_revision = backend.read(cx).display_time_revision.clone();
@@ -437,6 +440,7 @@ impl ChartPanel {
         // A fresh panel holds no override yet, so its effective values ARE the global defaults.
         let settings_sig = {
             let b = backend.read(cx);
+            chart.set_default_x_ppm(b.layout.chart_x_ppm_by_group.get(&workspace_group).copied());
             chart_settings_sig(b, None, None, None, kind)
         };
         let display_time_revision = backend.read(cx).display_time_revision.clone();
