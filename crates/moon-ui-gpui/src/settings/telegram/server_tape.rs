@@ -437,17 +437,10 @@ pub(super) fn catchup_sentence(
 /// One station tile: a count or disk size, localized label, hint and maintenance accent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Tile {
-    pub(super) value: TileValue,
+    pub(super) value: SharedString,
     pub(super) label: &'static str,
     pub(super) hint: TileHint,
     pub(super) accent: bool,
-}
-
-/// Counts remain numeric; disk sizes are already localized text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum TileValue {
-    Count(u32),
-    Text(String),
 }
 
 /// Keep count selection locale-free; only the rendered tile resolves static hint keys.
@@ -467,24 +460,14 @@ impl TileHint {
     }
 }
 
-impl std::fmt::Display for TileValue {
-    /// Render the prominent tile value without parsing a localized size as a count.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Count(n) => f.write_str(&moon_core::util::fmt::group_thousands(&n.to_string())),
-            Self::Text(text) => f.write_str(text),
-        }
-    }
-}
-
 /// Up to four counts; only recoverable failures take the last tile from "No source".
 /// None while catch-up is off or unreported.
 pub(super) fn catchup_tiles(state: CatchupState, catchup: &TapeCatchup) -> Vec<Tile> {
     if matches!(state, CatchupState::NoData | CatchupState::Off) {
         return Vec::new();
     }
-    let tile = |value, label, hint| Tile {
-        value: TileValue::Count(value),
+    let tile = |value: u32, label, hint| Tile {
+        value: moon_core::util::fmt::group_thousands(&value.to_string()).into(),
         label,
         hint: TileHint::Key(hint),
         accent: false,
@@ -522,7 +505,7 @@ pub(super) fn catchup_tiles(state: CatchupState, catchup: &TapeCatchup) -> Vec<T
         last,
     ];
     if state == CatchupState::Purging {
-        tiles[1].value = TileValue::Text(UNKNOWN_VALUE.into());
+        tiles[1].value = UNKNOWN_VALUE.into();
     }
     tiles
 }
@@ -620,35 +603,34 @@ fn tile_columns(width: f32, tile: f32, gap: f32, count: usize) -> usize {
         .min(count.max(1))
 }
 
+/// A responding station reports disk usage even when catch-up is off.
+fn station_tiles(state: CatchupState, catchup: Option<&TapeCatchup>) -> Vec<Tile> {
+    let Some(catchup) = catchup else {
+        return Vec::new();
+    };
+    let mut tiles = catchup_tiles(state, catchup);
+    tiles.push(keep::db_tile(catchup));
+    tiles
+}
+
 /// Station tiles reserve the height they paint; a last disk tile spans the narrow two-column
 /// row, while count tiles preserve the equal-width layout of earlier stations.
 pub(super) fn tape_tiles(tiles: &[Tile], width: f32, cx: &App) -> AnyElement {
     let p = MoonPalette::active(cx);
     let gap = design::ui_value(cx, 8.0);
     let pad = design::ui_value(cx, 10.0);
-    let has_db = tiles
-        .iter()
-        .any(|tile| tile.label == "telegram.server.keep_db");
     let widest = tiles
         .iter()
         .map(|tile| {
-            let label = if has_db {
-                design::ui_caption_text_width(cx, &t!(tile.label), 400.0)
-            } else {
-                design::ui_body_text_width(cx, &t!(tile.label), 400.0)
-            };
+            let label = design::ui_caption_text_width(cx, &t!(tile.label), 400.0);
             label.max(
-                design::mono_body_text_width(cx, &tile.value.to_string(), 600.0)
+                design::mono_body_text_width(cx, &tile.value, 600.0)
                     * f32::from(design::t_title(cx))
                     / f32::from(design::t_body(cx)),
             )
         })
         .fold(0.0_f32, f32::max);
-    let floor = if has_db {
-        design::ui_value(cx, 150.0)
-    } else {
-        design::font_w(cx, 150.0)
-    };
+    let floor = design::ui_value(cx, 150.0);
     let tile_min = (widest + 2.0 * pad + 2.0).max(floor);
     let cols = tile_columns(width, tile_min, gap, tiles.len());
     let tile_el = |index: usize, tile: &Tile| {
@@ -687,7 +669,7 @@ pub(super) fn tape_tiles(tiles: &[Tile], width: f32, cx: &App) -> AnyElement {
                     .text_size(design::t_title(cx))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgba_from(p.text, 1.0))
-                    .child(tile.value.to_string()),
+                    .child(tile.value.clone()),
             )
             .child(
                 div()

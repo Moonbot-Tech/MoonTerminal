@@ -12,7 +12,7 @@ use moon_core::market::trade_replay::venue_caps;
 use moon_core::station_api::{CatchupFailReason, CatchupSwitches, TapeCatchup};
 
 use super::{
-    CatchupState, TapeEd, TapeFacts, TapeStatus, TileValue, catchup_breakdown, catchup_sentence,
+    CatchupState, TapeEd, TapeFacts, TapeStatus, catchup_breakdown, catchup_sentence,
     catchup_state, catchup_switches, catchup_tiles, clock, follow, job_switches, plural_key,
     reported_switches, tape_breakdown, tape_status, tape_status_strip, tape_tiles,
     venue_reach_table,
@@ -627,10 +627,7 @@ fn station_catchup_permanent_and_mixed_failures() {
         catchup_sentence(CatchupState::Errors, Some(&c), &TimeZone::UTC),
         "2 trades did not download in the last pass. The station will retry them automatically; nothing to do."
     );
-    assert_eq!(
-        catchup_tiles(CatchupState::Errors, &c)[3].value,
-        TileValue::Count(2)
-    );
+    assert_eq!(catchup_tiles(CatchupState::Errors, &c)[3].value, "2");
     c.failed = 2;
     c.failed_by = vec![(CatchupFailReason::Network, 2)];
     assert_eq!(catchup_state(Some(&c)), CatchupState::Errors);
@@ -649,9 +646,9 @@ fn station_catchup_tiles_swap_failed_for_no_route() {
     assert_eq!(
         tiles
             .iter()
-            .map(|tile| tile.value.clone())
+            .map(|tile| tile.value.as_ref())
             .collect::<Vec<_>>(),
-        [41, 0, 17, 3].map(TileValue::Count)
+        ["41", "0", "17", "3"]
     );
     assert_eq!(tiles[3].label, "telegram.server.catchup_tile_no_route");
     let failed = TapeCatchup {
@@ -659,7 +656,7 @@ fn station_catchup_tiles_swap_failed_for_no_route() {
         ..c.clone()
     };
     let tiles = catchup_tiles(CatchupState::Errors, &failed);
-    assert_eq!(tiles[3].value, TileValue::Count(5));
+    assert_eq!(tiles[3].value, "5");
     assert_eq!(tiles[3].label, "telegram.server.catchup_tile_failed");
     assert!(catchup_tiles(CatchupState::Off, &c).is_empty());
     assert!(catchup_tiles(CatchupState::NoData, &c).is_empty());
@@ -815,7 +812,7 @@ impl Render for TapeProbe {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let catchup = self.catchup.as_ref();
         let state = catchup_state(catchup);
-        let tiles = catchup.map(|c| catchup_tiles(state, c)).unwrap_or_default();
+        let tiles = super::station_tiles(state, catchup);
         let snapshot = rust_i18n::t!("telegram.server.catchup_snapshot", at = "23:59").to_string();
         let switches = CatchupSwitches {
             auto: state != CatchupState::Off,
@@ -942,19 +939,22 @@ fn the_tape_catchup_block_fits_every_language_width_and_zoom(cx: &mut gpui::Test
                     ] {
                         inside(visual.debug_bounds(sel).expect(sel), sel);
                     }
-                    let tiles = state
-                        .as_ref()
-                        .map(|c| catchup_tiles(kind, c))
-                        .unwrap_or_default();
+                    let tiles = super::station_tiles(kind, state.as_ref());
+                    let mut boxes = Vec::with_capacity(tiles.len());
                     for (index, tile) in tiles.iter().enumerate() {
-                        let sel = format!("server-tape-tile-{index}");
+                        let sel = if tile.label == "telegram.server.keep_db" {
+                            "server-tape-tile-db".to_string()
+                        } else {
+                            format!("server-tape-tile-{index}")
+                        };
                         let b = visual
                             .debug_bounds(leak(sel.clone()))
                             .unwrap_or_else(|| panic!("{sel} not laid out ({at})"));
                         inside(b, &sel);
+                        boxes.push(b);
                         let label = rust_i18n::t!(tile.label).to_string();
                         let need =
-                            visual.update(|_, cx| design::ui_body_text_width(cx, &label, 400.0));
+                            visual.update(|_, cx| design::ui_caption_text_width(cx, &label, 400.0));
                         let word = visual
                             .debug_bounds(leak(format!("server-tape-tile-label-{index}")))
                             .expect("tile label laid out");
@@ -1003,13 +1003,6 @@ fn the_tape_catchup_block_fits_every_language_width_and_zoom(cx: &mut gpui::Test
                             next.origin.y + px(0.5) >= row.bottom(),
                             "the row below overlaps the tiles ({at})"
                         );
-                        let boxes: Vec<_> = (0..tiles.len())
-                            .map(|index| {
-                                visual
-                                    .debug_bounds(leak(format!("server-tape-tile-{index}")))
-                                    .expect("tile laid out")
-                            })
-                            .collect();
                         for (index, b) in boxes.iter().enumerate() {
                             assert!(
                                 b.origin.y + px(0.5) >= row.origin.y
@@ -1028,7 +1021,8 @@ fn the_tape_catchup_block_fits_every_language_width_and_zoom(cx: &mut gpui::Test
                             }
                         }
                         let first = boxes[0];
-                        for b in &boxes {
+                        // The last tile is disk usage and may span two columns.
+                        for b in &boxes[..boxes.len() - 1] {
                             assert!(
                                 (f32::from(b.size.width) - f32::from(first.size.width)).abs() < 1.0,
                                 "tiles differ in width ({at})"
@@ -1051,7 +1045,7 @@ fn the_tape_catchup_block_fits_every_language_width_and_zoom(cx: &mut gpui::Test
                                 }
                             }
                         }
-                        if column >= 860.0 {
+                        if column >= 860.0 && boxes.len() > 1 {
                             let per_row = boxes
                                 .iter()
                                 .filter(|b| {

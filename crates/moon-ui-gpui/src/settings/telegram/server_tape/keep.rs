@@ -1,6 +1,6 @@
 //! Retention capability, deletion estimates and station-reported maintenance copy.
 
-use super::{PASS_EVERY_MS, Tile, TileHint, TileValue, clock, plural_key};
+use super::{PASS_EVERY_MS, Tile, TileHint, clock, plural_key};
 use jiff::tz::TimeZone;
 use moon_core::station_api::{PurgeFail, TapeCatchup, TapeKeep, TapePurge, TapeWindow};
 use rust_i18n::t;
@@ -337,7 +337,7 @@ pub(super) fn db_tile(c: &TapeCatchup) -> Tile {
         _ => tape,
     };
     Tile {
-        value: TileValue::Text(c.db_bytes.map(size).unwrap_or_else(|| "—".into())),
+        value: c.db_bytes.map(size).unwrap_or_else(|| "—".into()).into(),
         label: "telegram.server.keep_db",
         hint: TileHint::Text(hint),
         accent: matches!(state, KeepState::Done { .. }),
