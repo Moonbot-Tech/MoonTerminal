@@ -148,7 +148,6 @@ pub fn resolve_official_cloudflared(
         .iter()
         .find(|release| !release.draft && !release.prerelease)
         .ok_or(CloudflaredUnavailable::NoStableRelease)?;
-    let checksums = parse_published_checksums(release.body.as_deref().unwrap_or(""));
     let mut matching = release.assets.iter().filter(|asset| asset.name == name);
     let asset = matching
         .next()
@@ -160,18 +159,12 @@ pub fn resolve_official_cloudflared(
         return Err(CloudflaredUnavailable::Protocol);
     }
     validate_cloudflared_download_url(&asset.browser_download_url, &release.tag_name, name)?;
-    let body_digest = checksums.get(name).copied();
-    let github_digest = asset.digest.as_deref().and_then(parse_sha256_digest);
-    let sha256 = match (body_digest, github_digest) {
-        (Some(left), Some(right)) if left == right => left,
-        (Some(_), Some(_)) => {
-            return Err(CloudflaredUnavailable::ChecksumMismatch { asset: name });
-        }
-        (Some(digest), None) | (None, Some(digest)) => digest,
-        (None, None) => {
-            return Err(CloudflaredUnavailable::ChecksumMissing { asset: name });
-        }
-    };
+    let sha256 = asset_checksum(
+        name,
+        gzip_tar,
+        asset.digest.as_deref(),
+        release.body.as_deref().unwrap_or(""),
+    )?;
     Ok(CloudflaredAsset {
         tag: release.tag_name.clone(),
         name,
@@ -245,6 +238,27 @@ pub fn ensure_verified_cloudflared() -> Result<PathBuf, CloudflaredUnavailable> 
     let client = GitHubReleaseClient::for_github_releases(CLOUDFLARED_RELEASES_URL);
     let asset = resolve_official_cloudflared(&client)?;
     download_verified_cloudflared(&client, &asset)
+}
+
+/// The Darwin release notes can list the extracted executable under the archive's name.
+/// Only the GitHub asset digest identifies the bytes we verify before unpacking.
+fn asset_checksum(
+    name: &'static str,
+    gzip_tar: bool,
+    digest: Option<&str>,
+    body: &str,
+) -> Result<[u8; 32], CloudflaredUnavailable> {
+    let github = digest.and_then(parse_sha256_digest);
+    if gzip_tar {
+        return github.ok_or(CloudflaredUnavailable::ChecksumMissing { asset: name });
+    }
+    match (parse_published_checksums(body).remove(name), github) {
+        (Some(left), Some(right)) if left != right => {
+            Err(CloudflaredUnavailable::ChecksumMismatch { asset: name })
+        }
+        (Some(value), _) | (_, Some(value)) => Ok(value),
+        (None, None) => Err(CloudflaredUnavailable::ChecksumMissing { asset: name }),
+    }
 }
 
 /// Parse Cloudflare's published `SHA256 Checksums` block from a release body.
@@ -490,4 +504,27 @@ struct GithubAsset {
     size: u64,
     digest: Option<String>,
     browser_download_url: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn darwin_requires_the_archive_digest_while_raw_checksums_must_agree() {
+        let archive = "cloudflared-darwin-arm64.tgz";
+        let github = format!("sha256:{}", "aa".repeat(32));
+        let body = format!(
+            "{archive}: {}\ncloudflared-linux-amd64: {}",
+            "bb".repeat(32),
+            "cc".repeat(32)
+        );
+        assert_eq!(
+            asset_checksum(archive, true, Some(&github), &body),
+            Ok([0xaa; 32])
+        );
+        assert!(asset_checksum(archive, true, None, &body).is_err());
+        let raw = "cloudflared-linux-amd64";
+        assert!(asset_checksum(raw, false, Some(&github), &body).is_err());
+        assert_eq!(asset_checksum(raw, false, None, &body), Ok([0xcc; 32]));
+    }
 }
