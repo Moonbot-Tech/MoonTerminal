@@ -65,7 +65,7 @@ fn groups_sync_attempts_once_per_destination_and_changed_payload() {
     groups[0].name = "GROUP_A".into();
     assert!(
         sync.take_job(false, target(), Some(&access), &groups, &here, &listing)
-            .is_none()
+            .is_some()
     );
     let other = Some(Target {
         host: "other.example.invalid".into(),
@@ -254,11 +254,35 @@ fn groups_sync_requires_nonempty_known_supported_different_groups() {
         sync.take_job(false, target(), Some(&access), &groups, &here, &listing)
             .is_none()
     );
+    // Another terminal changed the station. A read alone cannot overwrite its groups.
     access.groups.as_mut().unwrap()[0].cores = vec![1];
     assert!(
         sync.take_job(false, target(), Some(&access), &groups, &here, &listing)
+            .is_none()
+    );
+    assert!(
+        GroupsSync::default()
+            .take_job(false, target(), Some(&access), &groups, &here, &listing)
             .is_some()
     );
+}
+
+#[test]
+fn returning_to_a_previous_group_after_an_already_matching_edit_sends_it() {
+    let (mut groups, here, listing, mut access) = fixture();
+    access.groups = Some(vec![CoreGroup {
+        name: "GROUP_B".into(),
+        cores: vec![11],
+    }]);
+    let mut sync = GroupsSync::default();
+    for (name, send) in [("GROUP_A", true), ("GROUP_B", false), ("GROUP_A", true)] {
+        groups[0].name = name.into();
+        assert_eq!(
+            sync.take_job(false, target(), Some(&access), &groups, &here, &listing)
+                .is_some(),
+            send
+        );
+    }
 }
 
 /// Sorting group names would lose a user's reorder, while sorting members avoids false sends.
