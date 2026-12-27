@@ -152,6 +152,12 @@ impl AnalyticsView {
                         .py_2()
                         .border_b_1()
                         .border_color(moon(p.border))
+                        .when(facet, |el| {
+                            design::facet_bottom_rule(
+                                el,
+                                design::facet_ink(p, design::FACET_PANEL_RULE),
+                            )
+                        })
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(t!("backtest_files.title").to_string()),
                 )
