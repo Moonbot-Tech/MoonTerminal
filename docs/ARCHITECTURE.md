@@ -1,6 +1,6 @@
 # MoonTerminal Architecture
 
-Last updated: 2026-12-25.
+Last updated: 2026-12-27.
 
 This document describes the terminal's current public architecture and deliberately omits old
 experimental migration plans.
@@ -613,9 +613,10 @@ parameters, V1, the ranges, the search and the write are the ones of Entry/Exit,
 
 - Nothing is downloaded until the user presses Install on the page. An installed library is
   checked for a newer build at the start and every six hours; one that is found is loaded by the
-  next start, a loaded library is never replaced. The page lists the tape that is on disk and
-  downloads none.
-- "Download 5m" (`tapes::fives`) is the one thing it asks of an exchange, at the user's press: the
+  next start, a loaded library is never replaced. The page lists the tape that is on disk;
+  besides what the terminal records itself, more comes by an order in its download window
+  (`tapes::download`, below) or from files.
+- "Download 5m" (`tapes::fives`) asks an exchange, at the user's press, for the
   candles the checked tapes lack, through the charts' own top-up (`kline_fill`) with its share of
   each exchange's limit. What cannot be had is told by its reason, and a stop keeps what has come.
   A coin that came to Binance or Bybit less than 25 hours before a tape lacks nothing: the same
