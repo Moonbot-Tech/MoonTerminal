@@ -134,7 +134,7 @@ fn publish(operation: Option<Operation>) {
     std::sync::atomic::fence(Ordering::Release);
     let mut bytes = OPERATION.iter();
     if let Some((kind, name)) = operation {
-        for byte in kind.bytes().chain([b' ']).chain(name.bytes()) {
+        for byte in kind.bytes().chain(*b" ").chain(name.bytes()) {
             let Some(slot) = bytes.next() else { break };
             slot.store(byte, Ordering::Relaxed);
         }
