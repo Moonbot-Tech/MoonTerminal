@@ -408,9 +408,6 @@ pub fn walk_held(
     if let Some(clock) = clock {
         walked.custom_ema_short = clock.short_history;
         walked.custom_ema_path = clock.history_path;
-        if walked.exit.kind == ExitKind::CustomEma {
-            walked.custom_ema_fired_ms = clock.fired_ms;
-        }
     }
     walked
 }
