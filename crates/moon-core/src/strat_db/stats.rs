@@ -478,15 +478,7 @@ pub fn latest_version_fields(core_uid: u64, strategy_id: i64) -> Option<Vec<(Str
 /// Returns the head of one live or deleted strategy as the basis for a synthetic row when the
 /// strategy is absent from the live store.
 pub fn head_row(core_uid: u64, strategy_id: i64) -> Option<HeadRow> {
-    let conn = super::open_reader()?;
-    conn.query_row(
-        &format!("SELECT {HEAD_COLS} FROM strategies WHERE core_uid=?1 AND strategy_id=?2"),
-        rusqlite::params![core_uid as i64, strategy_id],
-        head_from_row,
-    )
-    .optional()
-    .ok()
-    .flatten()
+    head_status(core_uid, strategy_id).map(|status| status.head)
 }
 
 /// Where one instant falls in a strategy's saved version history.

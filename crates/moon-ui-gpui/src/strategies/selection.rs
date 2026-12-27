@@ -513,10 +513,7 @@ impl StrategiesView {
         self.open_core(core, cx);
         self.expanded_deleted.insert(core);
         let key: Key = (core, id);
-        self.select_deleted_strategy(key, cx);
-        if let Some(vf) = version {
-            self.reveal_version(key, vf, cx);
-        }
+        self.select_deleted_strategy(key, version, cx);
         // The deleted-branch reveal does not persist the session. Opening the Parameters tab
         // here is visible now and is saved the next time something else persists.
         store_field_reveal(self, field, key);

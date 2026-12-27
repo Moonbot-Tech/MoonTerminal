@@ -1117,7 +1117,7 @@ impl StrategiesView {
                 self.apply_folder_click((core, path), &order, shift, false);
             }
             ops::NavNode::DeletedStrategy(core, id) => {
-                self.select_deleted_strategy((core, id), cx);
+                self.select_deleted_strategy((core, id), None, cx);
             }
             // `nav_step` never lands on one.
             ops::NavNode::DeletedFolder(_) => return,

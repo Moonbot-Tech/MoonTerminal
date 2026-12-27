@@ -58,7 +58,7 @@ pub(super) fn deleted_strategy_row(
         .on_click(move |_e, window, app| {
             view_click.update(app, |this, cx| {
                 window.focus(&this.focus, cx);
-                this.select_deleted_strategy(key, cx);
+                this.select_deleted_strategy(key, None, cx);
             });
         })
         .on_mouse_down(
@@ -67,7 +67,7 @@ pub(super) fn deleted_strategy_row(
                 app.stop_propagation();
                 let pos = e.position;
                 view_menu.update(app, |this, cx| {
-                    this.select_deleted_strategy(key, cx);
+                    this.select_deleted_strategy(key, None, cx);
                     this.open_menu(
                         ContextMenu {
                             core,

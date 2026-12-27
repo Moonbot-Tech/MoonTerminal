@@ -57,13 +57,6 @@ pub(super) struct VersionsState {
     /// Section in snapshot view: with a nonempty diff, None selects the synthetic "All" section of
     /// changed fields across every section, while Some(i) filters one schema section.
     pub section: Option<usize>,
-    /// Select the LATEST version once the list finishes loading.
-    ///
-    /// This follows a click on a deleted strategy, which has no live mode and opens directly on its
-    /// final parameters. Keyed to THAT strategy: the list may load long after the click — the
-    /// versions pane is not built while the distribution tab is open — and by then the selection
-    /// can have moved to a live strategy, which must open live, not on its latest version.
-    pub pending_latest: Option<Key>,
     /// Select THIS version (`valid_from`) of THIS strategy once its list finishes loading.
     ///
     /// Set by a reveal that names a version — the trade window's stamp — and consumed by the load
@@ -206,20 +199,14 @@ impl StrategiesView {
                         {
                             this.versions.clear_selection();
                         }
-                        // A deleted strategy has no live mode, so open its latest known version immediately.
-                        if this.versions.pending_latest.take() == Some((core, id))
-                            && let Some(vf) = this.versions.list.first().map(|v| v.valid_from)
-                        {
-                            this.select_version(Some(vf), cx);
-                        }
-                        // A reveal that named a version wins over the deleted default above: it
-                        // is the more specific ask, and it arrived from the same click.
+                        // A requested version takes precedence over the default for deleted rows.
                         if let Some((key, vf)) = this.versions.pending_select.take()
                             && key == (core, id)
                             && this.versions.list.iter().any(|v| v.valid_from == vf)
                         {
                             this.select_version(Some(vf), cx);
                         }
+                        this.open_deleted_latest(cx);
                         cx.notify();
                     }
                 });
@@ -262,6 +249,7 @@ impl StrategiesView {
                         // An unchanged map still answers the reveal that waited for it.
                         cx.notify();
                     }
+                    this.open_deleted_latest(cx);
                 });
             });
         })
@@ -540,18 +528,37 @@ impl StrategiesView {
         .detach();
     }
 
-    /// Select a DELETED strategy from the tree's Deleted folder and automatically open its latest
-    /// version because it has no live parameters.
-    pub(super) fn select_deleted_strategy(&mut self, key: Key, cx: &mut Context<Self>) {
+    /// The deleted list and version list can arrive in either order, including on reopen.
+    fn open_deleted_latest(&mut self, cx: &mut Context<Self>) {
+        let Some((core, id)) = logic::selected_key(self) else {
+            return;
+        };
+        if self.versions.key == Some((core, id))
+            && self.versions.sel.is_none()
+            && self.versions.pending_select.is_none()
+            && let Some(latest) = self.versions.list.first()
+            && self
+                .deleted
+                .get(&core)
+                .is_some_and(|rows| rows.iter().any(|h| h.strategy_id as u64 == id))
+            && logic::row(self.backend.read(cx).session.store(), core, id).is_none()
+        {
+            self.select_version(Some(latest.valid_from), cx);
+        }
+    }
+
+    pub(super) fn select_deleted_strategy(
+        &mut self,
+        key: Key,
+        version: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
         self.cancel_pending_reveal(cx);
         self.focus_strategy(key);
-        if self.versions.key == Some(key) && !self.versions.list.is_empty() {
-            let vf = self.versions.list[0].valid_from;
-            self.versions.pending_latest = None;
-            self.select_version(Some(vf), cx);
-        } else {
-            self.versions.pending_latest = Some(key);
+        if let Some(vf) = version {
+            self.reveal_version(key, vf, cx);
         }
+        self.open_deleted_latest(cx);
         self.persist_session(cx);
         cx.notify();
     }
