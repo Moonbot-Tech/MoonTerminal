@@ -487,7 +487,6 @@ fn archived_order(
         closed_rev: Some(1),
         final_state: None,
         last_seen_ms: input.close_ms,
-        seen_generation: 0,
         correction_gen: 0,
         seq,
         lines: Default::default(),
