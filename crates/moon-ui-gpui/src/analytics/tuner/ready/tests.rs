@@ -1760,11 +1760,25 @@ fn hidden_readiness_checks_the_resolved_window_without_losing_incremental_reuse(
     let previous = strategy_snapshot(&today, 0);
     for window in windows {
         let mut reads = LatestReads::default();
+        let mut auto = super::AutoPicks::default();
         let mut pass = ReadyPass::default();
         let (seq, _) = pass.begin(key(1, 1), Instant::now());
         assert!(pass.land(seq, Ok(Some(HashMap::new()))).0);
         pass.leave_axis(&mut reads);
-        pass.check_scope(&previous, &strategy_snapshot(&today, 1), &mut reads);
+        let pick_key = super::super::auto_picks::AutoKey {
+            scope_gen: 0,
+            lists_gen: 0,
+            cfg: Default::default(),
+        };
+        let (seq, _) = auto.begin(pick_key);
+        assert!(auto.land(seq, 30, Ok(Some(HashMap::new()))).0);
+        pass.check_scope(
+            &previous,
+            &strategy_snapshot(&today, 1),
+            &mut auto,
+            &mut reads,
+        );
+        assert_eq!(auto.ran, Some(pick_key));
         let none = HashSet::new();
         let same = key(1, 1);
         let stale = pass.stale_strategies(&same, &none, 0);
@@ -1773,7 +1787,13 @@ fn hidden_readiness_checks_the_resolved_window_without_losing_incremental_reuse(
         let stale = pass.stale_strategies(&report, &none, 0);
         assert_eq!(stale, Some(HashSet::new()), "the report can be diffed");
         assert!(!pass.stands(&report, stale.as_ref()), "re-read the deals");
-        pass.check_scope(&previous, &strategy_snapshot(&window, 1), &mut reads);
+        pass.check_scope(
+            &previous,
+            &strategy_snapshot(&window, 1),
+            &mut auto,
+            &mut reads,
+        );
+        assert!(auto.ran.is_none() && auto.launched.is_none());
         assert!(pass.stale_strategies(&report, &none, 0).is_none());
         assert_eq!(pass.view_missing(), ReadyClass::Pending);
     }
@@ -1795,6 +1815,7 @@ fn visible_readiness_retires_held_counts_when_the_resolved_window_changes() {
         assert!(current.same_window(&window.axis, range));
         for manual in [false, true] {
             let mut reads = LatestReads::default();
+            let mut auto = super::AutoPicks::default();
             let mut pass = ReadyPass {
                 selective: manual,
                 ..ReadyPass::default()
@@ -1806,12 +1827,12 @@ fn visible_readiness_retires_held_counts_when_the_resolved_window_changes() {
             let (seq, _) = pass.begin(same, Instant::now());
             let counts = HashMap::from([("1@1".into(), ready(fit, fit))]);
             assert!(pass.land(seq, Ok(Some(counts))).0);
-            pass.check_scope(&previous, &publication, &mut reads);
+            pass.check_scope(&previous, &publication, &mut auto, &mut reads);
             assert_eq!(pass.launched, Some(same));
             assert_eq!(pass.class("1@1"), ReadyClass::Can { fit });
             assert_eq!(pass.held_on_request(manual, &same), manual);
 
-            pass.check_scope(&previous, &current, &mut reads);
+            pass.check_scope(&previous, &current, &mut auto, &mut reads);
             assert!(pass.launched.is_none() && pass.ran.is_none());
             assert_eq!(pass.class("1@1"), ReadyClass::Pending);
             assert!(!pass.held_on_request(manual, &same));
@@ -1828,16 +1849,27 @@ fn visible_readiness_cancels_the_old_window_and_rejects_late_answers() {
     let previous = strategy_snapshot(&today, 0);
     for window in windows {
         let mut reads = LatestReads::default();
+        let mut auto = super::AutoPicks::default();
         let token = reads.replace(&[ReadLane::TicksReady]);
         let search = reads.replace(&[ReadLane::TicksSearch]);
         let mut pass = ReadyPass::default();
         let same = key(1, 1);
         let (old, progress) = pass.begin(same, Instant::now());
         pass.queued = true;
-        pass.check_scope(&previous, &strategy_snapshot(&today, 1), &mut reads);
+        pass.check_scope(
+            &previous,
+            &strategy_snapshot(&today, 1),
+            &mut auto,
+            &mut reads,
+        );
         assert!(!token.is_cancelled() && !progress.is_cancelled() && pass.queued);
 
-        pass.check_scope(&previous, &strategy_snapshot(&window, 0), &mut reads);
+        pass.check_scope(
+            &previous,
+            &strategy_snapshot(&window, 0),
+            &mut auto,
+            &mut reads,
+        );
         assert!(token.is_cancelled() && progress.is_cancelled());
         assert!(!reads.contains(ReadLane::TicksReady) && !pass.queued);
         assert!(!search.is_cancelled() && reads.contains(ReadLane::TicksSearch));

@@ -738,6 +738,9 @@ impl AnalyticsView {
         if self.strat_mode.shows_ready() {
             self.ready.leave_axis(&mut self.latest_reads);
         }
+        if self.strat_mode.shows_auto() {
+            self.auto_picks.cancel_pending(&mut self.latest_reads);
+        }
         retire_hidden_axis_reads(
             self.strat_mode,
             &mut self.latest_reads,

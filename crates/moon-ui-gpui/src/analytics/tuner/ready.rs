@@ -29,8 +29,8 @@ use moon_core::db::ReadFail;
 use moon_core::db::tuner::ticks::{Deal, ModelSettings};
 use rust_i18n::t;
 
-use super::super::{AnalyticsView, Tab};
-use super::auto_picks::AutoEmpty;
+use super::super::AnalyticsView;
+use super::auto_picks::{AutoEmpty, AutoPicks};
 use super::ticks::Fetched;
 use super::ticks::fetch::UnlistedMarkets;
 use super::ticks::fetch::autoload::tape_work_active;
@@ -687,10 +687,12 @@ impl ReadyPass {
         &mut self,
         previous: &CacheKey,
         current: &CacheKey,
+        auto: &mut AutoPicks,
         reads: &mut LatestReads,
     ) {
         if !previous.same_scope(current) {
             self.invalidate(reads);
+            auto.scope_changed(reads);
         }
     }
 
@@ -1716,10 +1718,7 @@ impl AnalyticsView {
         }
         // A writer refresh keeps the old list visible until its replacement arrives. A pass
         // launched for a different clock or day would count the wrong rows and delay that read.
-        if self.strategy_dirty
-            && let Some(base) = &self.snapshot_keys[Tab::Strategies.snapshot_index()]
-            && !base.same_window(&self.axis, self.strat_period.range(self.bound_zone()))
-        {
+        if self.strategy_window_pending() {
             self.ready.invalidate(&mut self.latest_reads);
             return;
         }

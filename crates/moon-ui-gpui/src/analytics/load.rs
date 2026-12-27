@@ -170,6 +170,7 @@ impl AnalyticsView {
     /// Retire tuner results and drafts even if a changed scope is restored from cache on entry.
     fn invalidate_strategy_scope(&mut self) {
         self.ready.invalidate(&mut self.latest_reads);
+        self.auto_picks.scope_changed(&mut self.latest_reads);
         // The tuner uses the same filters: invalidate it and recompute immediately in the active
         // mode, or defer recomputation until the next entry into Filters mode.
         self.tuner.invalidate();
@@ -337,10 +338,6 @@ impl AnalyticsView {
         // quote selector, and trade count do not blink through Loading after every live trade.
         if !after_report {
             self.strategy_data = ProfitLoadState::default();
-        }
-        // A hand-made reload is a new scope: the batch auto-pick reruns for it.
-        if !after_report {
-            self.auto_picks.scope_changed();
         }
         self.strategy_seq = self.strategy_seq.wrapping_add(1);
         let req = self.strategy_seq;
