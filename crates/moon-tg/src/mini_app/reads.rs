@@ -613,7 +613,7 @@ pub(super) fn mini_cores(host: &dyn TgHost, chat_id: i64) -> Result<CoresDto, Mi
                 let coins = coin_rows(
                     &core.assets,
                     &core.transfer_assets,
-                    &account_quote(host, *id),
+                    &host.config().account_quote(*id),
                     reading,
                 );
                 (
@@ -800,20 +800,6 @@ fn priced_dust(value_usdt: f64, min_lot_usd: f64) -> bool {
     value > 0.0 && value < min_lot_usd
 }
 
-/// Quote currency used when the asset snapshot has no `base_currency`.
-///
-/// The desktop assets table uses the core's configured market quote for that fallback, and
-/// `USDT` when the core is not in the server list. An unrecognized market yields an empty
-/// string, which hides no wallet.
-fn account_quote(host: &dyn TgHost, id: u64) -> String {
-    host.config()
-        .servers
-        .iter()
-        .find(|server| server.id == id)
-        .map(|server| moon_core::symbol::resolve_quote(&server.market))
-        .unwrap_or_else(|| "USDT".to_string())
-}
-
 /// Coin rows for one core. One row per coin. A positive finite value is a number only when
 /// `reading` is usable.
 ///
@@ -832,7 +818,7 @@ fn account_quote(host: &dyn TgHost, id: u64) -> String {
 /// Args:
 ///     assets: The core's asset snapshot.
 ///     transfer: The core's transfer wallets. Only `spot` is read, and only for a spot account.
-///     quote_fallback: Quote used when `assets.base_currency` is empty. See [`account_quote`].
+///     quote_fallback: Quote used when `assets.base_currency` is empty. See [`moon_core::config::AppConfig::account_quote`].
 ///     reading: The same core's balance figures. [`BalanceFigures::usable`] gates coin values.
 ///
 /// Returns:

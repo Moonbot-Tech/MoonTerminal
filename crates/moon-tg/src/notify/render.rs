@@ -260,11 +260,11 @@ fn strategy_text(strategy: &str) -> String {
     }
     match parse_stored_strategy(strategy) {
         Some((source, strategy_name)) => {
-            let shown = bounded_name(&strategy_name);
+            let shown = bounded_name(strategy_name);
             if source.is_empty() {
                 shown
             } else {
-                format!("{} \u{00b7} {shown}", bounded_name(&source))
+                format!("{} \u{00b7} {shown}", bounded_name(source))
             }
         }
         None => bounded_name(strategy),
@@ -273,15 +273,7 @@ fn strategy_text(strategy: &str) -> String {
 
 /// Split `Source: (strategy <NAME>)` into the source and the name.
 ///
-/// The chart finds this tail on a live detect line so it can drop it
-/// (`strategy_tail_start` in `moon-ui-gpui`). That helper is private, returns
-/// only the cut point, and lives in a crate this one must not depend on.
-/// `moon_core::db::trade_meta` documents the same spelling and deliberately
-/// keeps the tail on a stored comment. The card needs the two pieces, so it
-/// reads them here.
-///
-/// The group has to close the string, and the name between the angle brackets
-/// has to contain neither bracket. Anything else is not this shape.
+/// Unlike chart captions, cards need a nonempty strategy name before splitting.
 ///
 /// Args:
 ///     raw: Stored channel name, possibly with surrounding whitespace.
@@ -290,17 +282,13 @@ fn strategy_text(strategy: &str) -> String {
 ///     Source (trailing colon and surrounding whitespace removed; empty when
 ///     the group is the whole string) and the inner name. `None` when `raw`
 ///     does not end in `(strategy <NAME>)`.
-fn parse_stored_strategy(raw: &str) -> Option<(String, String)> {
-    const OPEN: &str = "(strategy <";
-    let raw = raw.trim();
-    let at = raw.rfind(OPEN)?;
-    let inner = raw.get(at + OPEN.len()..)?.strip_suffix(">)")?;
-    let strategy_name = inner.trim();
-    if strategy_name.is_empty() || strategy_name.contains(['<', '>']) {
+fn parse_stored_strategy(raw: &str) -> Option<(&str, &str)> {
+    let (source, name) = moon_core::db::strategy_tail(raw.trim())?;
+    let name = name.trim();
+    if name.is_empty() {
         return None;
     }
-    let source = raw[..at].trim().trim_end_matches(':').trim().to_string();
-    Some((source, strategy_name.to_string()))
+    Some((source.trim().trim_end_matches(':').trim(), name))
 }
 
 /// Entry notional as grouped whole dollars with a `$` suffix.

@@ -364,7 +364,7 @@ impl AssetsView {
                 let quote = {
                     let base = cd.assets.base_currency.trim();
                     if base.is_empty() {
-                        self.core_quote(b, id)
+                        b.config.account_quote(id)
                     } else {
                         base.to_string()
                     }
@@ -421,17 +421,6 @@ impl AssetsView {
         }
         sort_by_value(&mut out);
         out
-    }
-
-    /// Returns the quote currency resolved from the core's configured market, or `USDT` when the
-    /// core is absent. Wallet-row construction uses it for `<coin><quote>` and quote-asset checks.
-    pub(super) fn core_quote(&self, b: &Backend, core: CoreId) -> String {
-        b.config
-            .servers
-            .iter()
-            .find(|sv| sv.id == core)
-            .map(|sv| moon_core::symbol::resolve_quote(&sv.market))
-            .unwrap_or_else(|| "USDT".to_string())
     }
 
     /// Per-core free/total USD balances and the store-owned trust state for each figure.

@@ -93,7 +93,7 @@ pub use report_read::{
     report_coin_is_exact, rows_by_core, strategy_purge_rows,
 };
 pub(crate) use report_read::{count_by_core, max_core_uid_in};
-pub use trade_meta::{TradeMeta, query_trade_meta};
+pub use trade_meta::{TradeMeta, query_trade_meta, strategy_tail};
 
 use read_fail::read_fail;
 

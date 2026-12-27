@@ -1,5 +1,13 @@
 //! Plain trade metadata and the detect text stored in report comments.
 
+/// Split the final strategy group off a detect line or stored channel name.
+/// Callers decide what to do with an empty name and with the source's punctuation.
+pub fn strategy_tail(line: &str) -> Option<(&str, &str)> {
+    let (source, tail) = line.rsplit_once("(strategy <")?;
+    let name = tail.strip_suffix(">)")?;
+    (!name.contains(['<', '>'])).then_some((source, name))
+}
+
 /// Everything a chart can state about ONE closed trade that its prices do not already say.
 ///
 /// Every field is optional at the SOURCE and therefore possibly empty here: a replica whose table

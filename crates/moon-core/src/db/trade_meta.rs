@@ -29,8 +29,8 @@
 //! the owner strategy it names. A raw `strategyid` read here would be a second answer that
 //! disagrees with the Report on exactly those rows.
 
-pub use moon_report_model::trade_meta::TradeMeta;
 use moon_report_model::trade_meta::detect_text;
+pub use moon_report_model::trade_meta::{TradeMeta, strategy_tail};
 use rusqlite::Connection;
 
 use super::read_fail::read_fail;
