@@ -325,6 +325,7 @@ impl NaturalWidthsCache {
             self.zone = Some(display_zone.clone());
         }
         let quote_index = cols.iter().position(|column| column == "basecurrency");
+        let mut profits = None;
         for &index in visible {
             let Some(column) = cols.get(index) else {
                 continue;
@@ -346,24 +347,26 @@ impl NaturalWidthsCache {
                 .enumerate()
                 .filter_map(|(row, token)| (!seen.contains(token)).then_some(row))
                 .collect::<Vec<_>>();
-            if !changed.is_empty() || !self.widths.contains_key(column) {
-                for (column, width) in natural_widths(
-                    cols,
+            let previous = self.widths.get_mut(column);
+            if !changed.is_empty() || previous.is_none() {
+                let width = natural_width(
+                    column,
+                    index,
+                    previous.as_deref().copied(),
+                    profits.get_or_insert_with(|| columns::ProfitColumns::new(cols)),
                     rows,
                     core_uids,
-                    &[index],
                     &changed,
-                    &self.widths,
                     p,
                     axis,
                     display_zone,
                     quote_index,
                     |text, weight| self.text_widths.measure(&mut measurer, text, weight),
-                ) {
-                    self.widths
-                        .entry(column)
-                        .and_modify(|previous| *previous = previous.max(width))
-                        .or_insert(width);
+                );
+                if let Some(previous) = previous {
+                    *previous = previous.max(width);
+                } else {
+                    self.widths.insert(column.clone(), width);
                 }
             }
             seen.extend(self.row_tokens.iter().copied());
@@ -372,99 +375,71 @@ impl NaturalWidthsCache {
     }
 }
 
-/// Measure displayed Report content and return purpose-clamped base widths.
-///
-/// At most the visible query result is measured, and long free-text columns are capped so one
-/// comment cannot consume the complete viewport. MoonDataTable's Preserve policy grows these
-/// distinct bases proportionally when space is available and keeps horizontal overflow otherwise.
-///
-/// Args:
-///     cols: Complete runtime Report schema.
-///     rows: Current query rows in schema order.
-///     core_uids: Each row's core, PARALLEL to `rows`.
-///     visible: Source-column indices requiring measurement.
-///     row_indices: New or changed rows whose formatted values have not yet been measured.
-///     bases: Prior valid measurements; their headers need not be measured again.
-///     p: Active palette used by cell formatting.
-///     axis: Time axis for replicated timestamp columns, matching the renderer exactly.
-///     display_zone: User-selected zone for terminal-written timestamp columns.
-///     quote_index: Column holding the row's effective quote currency, when present.
-///     measure: Exact text advance under the current Report typography.
-///
-/// Returns:
-///     Content-derived base width for every runtime column.
-fn natural_widths(
-    cols: &[String],
+/// Measure a displayed column over the new or changed rows. A previous measurement
+/// includes the header. Cap long free text so one comment cannot consume the viewport.
+fn natural_width(
+    column: &str,
+    column_index: usize,
+    base: Option<f32>,
+    profits: &columns::ProfitColumns,
     rows: &[Vec<Value>],
     core_uids: &[u64],
-    visible: &[usize],
     row_indices: &[usize],
-    bases: &std::collections::HashMap<String, f32>,
     p: MoonPalette,
     axis: &ReportAxis,
     display_zone: &TimeZone,
     quote_index: Option<usize>,
     mut measure: impl FnMut(&str, FontWeight) -> f32,
-) -> std::collections::HashMap<String, f32> {
-    let profits = columns::ProfitColumns::new(cols);
-    visible
-        .iter()
-        .filter_map(|&column_index| {
-            let column = cols.get(column_index)?;
-            let (floor, ceiling) = width_bounds(column);
-            let mut width = bases.get(column).map_or_else(
-                || measure(&columns::header_label(column), FontWeight::SEMIBOLD),
-                |base| base - NATURAL_PAD,
-            );
-            // Generic cells use the same predicate in the renderer, so the two emphasized profit
-            // columns cannot be measured light and then clip the wider glyphs they paint. Resolve it
-            // once per column because it does not depend on row values.
-            let weight = columns::cell_weight(column);
-            for &row_index in row_indices {
-                // No remaining row can increase an already ceiling-clamped width.
-                if (width + NATURAL_PAD).ceil() >= ceiling {
-                    break;
-                }
-                let Some(row) = rows.get(row_index) else {
-                    continue;
-                };
-                let value = row.get(column_index).unwrap_or(&Value::Null);
-                // Measured with the row's own quote, exactly as the renderer formats it: a
-                // BTC-denominated row prints eight decimals, and measuring it at two would size the
-                // column to clip them.
-                let quote = quote_index
-                    .and_then(|index| row.get(index))
-                    .and_then(moon_core::db::QuoteCurrency::from_report_value);
-                let text = profits
-                    .read(row, quote, None)
-                    .display(column, p)
-                    .unwrap_or_else(|| {
-                        columns::cell(
-                            column,
-                            value,
-                            quote,
-                            p,
-                            axis,
-                            core_uids.get(row_index).copied().unwrap_or(0),
-                            display_zone,
-                        )
-                    })
-                    .0;
-                width = width.max(measure(&text, weight));
-                // A date prints one fixed pattern of digits and separators in the monospaced
-                // body font, so every non-empty stamp is exactly as wide as the first. This is the
-                // early exit the 150 px ceiling used to give these columns for free; without it a
-                // full page would format and measure every row of all four date columns.
-                if fixed_width_date(column) && !text.is_empty() {
-                    break;
-                }
-            }
-            Some((
-                column.clone(),
-                (width + NATURAL_PAD).ceil().clamp(floor, ceiling),
-            ))
-        })
-        .collect()
+) -> f32 {
+    let (floor, ceiling) = width_bounds(column);
+    let mut width = base.map_or_else(
+        || measure(&columns::header_label(column), FontWeight::SEMIBOLD),
+        |base| base - NATURAL_PAD,
+    );
+    // Generic cells use the same predicate in the renderer, so the two emphasized profit
+    // columns cannot be measured light and then clip the wider glyphs they paint. Resolve it
+    // once per column because it does not depend on row values.
+    let weight = columns::cell_weight(column);
+    for &row_index in row_indices {
+        // No remaining row can increase an already ceiling-clamped width.
+        if (width + NATURAL_PAD).ceil() >= ceiling {
+            break;
+        }
+        let Some(row) = rows.get(row_index) else {
+            continue;
+        };
+        let value = row.get(column_index).unwrap_or(&Value::Null);
+        // Measured with the row's own quote, exactly as the renderer formats it: a
+        // BTC-denominated row prints eight decimals, and measuring it at two would size the
+        // column to clip them.
+        let quote = quote_index
+            .and_then(|index| row.get(index))
+            .and_then(moon_core::db::QuoteCurrency::from_report_value);
+        let text = profits
+            .read(row, quote, None)
+            .display(column, p)
+            .unwrap_or_else(|| {
+                columns::cell(
+                    column,
+                    value,
+                    quote,
+                    p,
+                    axis,
+                    core_uids.get(row_index).copied().unwrap_or(0),
+                    display_zone,
+                )
+            })
+            .0;
+        width = width.max(measure(&text, weight));
+        // A date prints one fixed pattern of digits and separators in the monospaced
+        // body font, so every non-empty stamp is exactly as wide as the first. This is the
+        // early exit the 150 px ceiling used to give these columns for free; without it a
+        // full page would format and measure every row of all four date columns.
+        if fixed_width_date(column) && !text.is_empty() {
+            break;
+        }
+    }
+    (width + NATURAL_PAD).ceil().clamp(floor, ceiling)
 }
 
 /// Whether every non-empty cell of a Report column renders text of one identical width.
