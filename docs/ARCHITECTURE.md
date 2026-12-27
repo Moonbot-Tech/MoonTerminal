@@ -385,16 +385,16 @@ by the selected core.
 A scope change can happen between a click, a background-request reply, a native picker/dialog and sending
 the command. Therefore an async result must carry the identity of the current scope/revision and be accepted
 only on a match: a Report query compares its own sequence and filter, Analytics
-invalidates previous query identities, and Report export after path selection compares the group
-workspace generation and the effective core IDs. Deferred, mutating and destructive paths
+invalidates previous query identities, and Report export captures its parameters before opening the
+picker and rechecks the effective group scope and core IDs when it returns. Deferred, mutating and destructive paths
 (`Strategies`, tuner Save/Copy, order edit, Assets Market Sell, wallet transfer, Report export,
 Report delete/restore, Analytics purge) re-check the effective core immediately before
 the write or send;
 a long purge does the same check
 between waits and each next command. A refusal does not move the action onto a new core: a stale
 Market Sell does not send the command, shows a warning and closes the confirmation; a stale wallet
-transfer clears the pending dialog without a command; a stale Report export writes a cancellation to the log and does not
-create a file; a purge stays in the visible failed state.
+transfer clears the pending dialog without a command. A stale Report export tells the user why
+it was cancelled and creates no file. A purge stays in the visible failed state.
 
 Analytics retains immutable aggregate snapshots across window lifetimes in a process-owned LRU
 (12 entries, an estimated 32 MiB). Keys carry resolved periods, the report time axis, effective

@@ -284,3 +284,4 @@ report.trade_log.empty: "Không thấy nhật ký: file trong ngày đã quá h�
 report.access_denied: "Không truy cập được bản sao báo cáo."
 report.only_real: "Chỉ hiển thị giao dịch thực."
 report.show_emu: "Hiện giao dịch giả lập"
+report.export.scope_changed: "Các lõi đã chọn đã thay đổi. Hãy chọn lại báo cáo."

@@ -284,3 +284,4 @@ report.trade_log.empty: "Лог не найден: файл за эти сутк
 report.access_denied: "Доступ к реплике отчётов закрыт."
 report.only_real: "Показаны только реальные сделки."
 report.show_emu: "Показать сделки эмулятора"
+report.export.scope_changed: "Выбор ядер изменился. Выберите отчёт заново."

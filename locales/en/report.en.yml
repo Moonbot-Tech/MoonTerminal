@@ -284,3 +284,4 @@ report.trade_log.empty: "No log found: the day's file is past its retention, or 
 report.access_denied: "Access to the reports replica is unavailable."
 report.only_real: "Showing real trades only."
 report.show_emu: "Show emulator trades"
+report.export.scope_changed: "The selected cores changed. Choose the report again."

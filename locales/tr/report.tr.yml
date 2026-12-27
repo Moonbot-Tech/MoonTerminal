@@ -284,3 +284,4 @@ report.trade_log.empty: "Günlük bulunamadı: günün dosyası saklama süresin
 report.access_denied: "Rapor kopyasına erişim yok."
 report.only_real: "Yalnızca gerçek işlemler gösteriliyor."
 report.show_emu: "Emülatör işlemlerini göster"
+report.export.scope_changed: "Seçilen çekirdekler değişti. Raporu yeniden seçin."
