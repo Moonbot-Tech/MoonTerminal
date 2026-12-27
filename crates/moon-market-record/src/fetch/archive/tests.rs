@@ -1,5 +1,6 @@
 use super::*;
 use std::io::{Cursor, Write};
+use std::sync::atomic::AtomicU64;
 
 mod lifecycle;
 mod mixed_gate;
@@ -108,10 +109,11 @@ fn barrier_b6_download_snapshots_free_space_once() {
 #[test]
 fn barrier_b6_stream_guard_is_not_polled_per_chunk() {
     let probes = std::cell::Cell::new(0);
+    let mut budget = u64::MAX;
     let copied = copy_bounded(
         std::io::repeat(0).take(2 * 1024 * 1024),
         &mut std::io::sink(),
-        u64::MAX,
+        &mut budget,
         None,
         |_| {
             probes.set(probes.get() + 1);
@@ -307,6 +309,7 @@ fn barrier_b7_mid_body_latch_expires_after_24_hours() {
         (86_399, false),
         (86_400, true),
     ] {
+        let mut budget = u64::MAX;
         let result = fill_at(
             route,
             "SYNTTL",
@@ -318,7 +321,7 @@ fn barrier_b7_mid_body_latch_expires_after_24_hours() {
                 now: || now + Duration::from_secs(offset),
                 cancel: None,
             },
-            (|| Some(u64::MAX), u64::MAX),
+            (|| Some(u64::MAX), &mut budget),
             |_| {
                 calls.set(calls.get() + 1);
                 Ok(response(if success {
@@ -493,6 +496,7 @@ fn cancellation_between_days_preserves_only_completed_tape() {
     let clock_calls = std::cell::Cell::new(0);
     let fetches = std::cell::Cell::new(0);
     let now = Instant::now();
+    let mut budget = u64::MAX;
     let fill = fill_at(
         route,
         "SYNCANCELUSDT",
@@ -512,7 +516,7 @@ fn cancellation_between_days_preserves_only_completed_tape() {
             },
             cancel: Some(&cancel),
         },
-        (|| Some(u64::MAX), u64::MAX),
+        (|| Some(u64::MAX), &mut budget),
         |_| {
             fetches.set(fetches.get() + 1);
             Ok(response(body(route)))
@@ -543,6 +547,7 @@ fn cancellation_during_body_drops_the_incomplete_day() {
     let cancel = Arc::new(AtomicBool::new(false));
     let route = ArchiveRoute::BybitTradingDaily;
     let market = "SYNCANCELBODYUSDT";
+    let mut budget = u64::MAX;
     let fill = fill_at(
         route,
         market,
@@ -554,7 +559,7 @@ fn cancellation_during_body_drops_the_incomplete_day() {
             now: Instant::now,
             cancel: Some(&cancel),
         },
-        (|| Some(u64::MAX), u64::MAX),
+        (|| Some(u64::MAX), &mut budget),
         |_| {
             let mut answer = response(vec![0; 16]);
             answer.reader = Box::new(CloseOnRead(cancel.clone()));
@@ -562,6 +567,7 @@ fn cancellation_during_body_drops_the_incomplete_day() {
         },
     )
     .unwrap();
+    assert_eq!(budget, u64::MAX - 1, "the final read still spent one byte");
     let paths = day_cache::paths(root.path(), route, market, day()).unwrap();
     assert!(
         std::fs::read_dir(paths.file.parent().unwrap())
@@ -733,6 +739,20 @@ fn same_key_fills_serialize() {
         }
     });
     assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+/// Account compressed transport bytes locally without charging another caller's download.
+struct CountedRead {
+    reader: Box<dyn Read>,
+    bytes: Arc<AtomicU64>,
+}
+impl Read for CountedRead {
+    /// Count each successfully received chunk even if extraction or later transport reads fail.
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let received = self.reader.read(buffer)?;
+        self.bytes.fetch_add(received as u64, Ordering::Relaxed);
+        Ok(received)
+    }
 }
 
 /// Unknown-length downloads must stop at the disk reserve and remove their partial file.

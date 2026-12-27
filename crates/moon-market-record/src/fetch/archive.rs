@@ -8,7 +8,7 @@ pub mod transport;
 use std::collections::HashMap;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -356,7 +356,7 @@ fn fill_counted_with_cancel(
     cancel: Option<&AtomicBool>,
     fetch: impl Fn(&str) -> Result<DayResponse, ArchiveError>,
 ) -> (Result<ArchiveFill, ArchiveError>, u64) {
-    let bytes = Arc::new(AtomicU64::new(0));
+    let mut remaining = storage.budget;
     let now_ms = crate::clock::now_unix_ms_i64();
     let pending = publication_pending(route, spans, now_ms);
     let root = archive_dir(storage.root);
@@ -371,15 +371,8 @@ fn fill_counted_with_cancel(
             now: Instant::now,
             cancel,
         },
-        (|| storage.disk_budget(), storage.budget),
-        |url| {
-            let mut response = fetch(url)?;
-            response.reader = Box::new(CountedRead {
-                reader: response.reader,
-                bytes: bytes.clone(),
-            });
-            Ok(response)
-        },
+        (|| storage.disk_budget(), &mut remaining),
+        fetch,
     );
     let result = result.and_then(|mut fill| {
         if !cancelled(cancel) && pending.is_some() && fill.deferred.is_none() {
@@ -390,7 +383,7 @@ fn fill_counted_with_cancel(
         }
         Ok(fill)
     });
-    (result, bytes.load(Ordering::Relaxed))
+    (result, storage.budget - remaining)
 }
 
 /// Earliest future daily publication touched by the uncovered focus, using the route's lag.
@@ -426,20 +419,6 @@ pub fn next_retry_at(now_ms: i64) -> i64 {
         .saturating_mul(HOUR_MS)
 }
 
-/// Account compressed transport bytes locally without charging another caller's download.
-struct CountedRead {
-    reader: Box<dyn Read>,
-    bytes: Arc<AtomicU64>,
-}
-impl Read for CountedRead {
-    /// Count each successfully received chunk even if extraction or later transport reads fail.
-    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        let received = self.reader.read(buffer)?;
-        self.bytes.fetch_add(received as u64, Ordering::Relaxed);
-        Ok(received)
-    }
-}
-
 /// Execute the archive pipeline with injectable transport, clock, root and disk guard.
 #[cfg(test)]
 fn fill_with(
@@ -451,6 +430,7 @@ fn fill_with(
     limits: (impl Fn() -> Option<u64>, u64),
     fetch: impl Fn(&str) -> Result<DayResponse, ArchiveError>,
 ) -> Result<ArchiveFill, ArchiveError> {
+    let (guard, mut budget) = limits;
     fill_at(
         route,
         market,
@@ -462,7 +442,7 @@ fn fill_with(
             now: Instant::now,
             cancel: None,
         },
-        limits,
+        (guard, &mut budget),
         fetch,
     )
 }
@@ -487,7 +467,7 @@ fn fill_at(
     spans: &Coverage,
     gate: &ReplayGate,
     run: ArchiveRun<'_, impl Fn() -> Instant>,
-    limits: (impl Fn() -> Option<u64>, u64),
+    limits: (impl Fn() -> Option<u64>, &mut u64),
     fetch: impl Fn(&str) -> Result<DayResponse, ArchiveError>,
 ) -> Result<ArchiveFill, ArchiveError> {
     let mut covered = Coverage::none();
@@ -495,7 +475,7 @@ fn fill_at(
     let mut deferred = None;
     let requested = run.days.len();
     let mut unknown = 0;
-    let (guard, mut budget) = limits;
+    let (guard, budget) = limits;
     let ArchiveRun {
         root,
         days,
@@ -510,7 +490,7 @@ fn fill_at(
         let before = ticks.len();
         let mut latched = false;
         let mut available = None;
-        let day_bytes = Arc::new(AtomicU64::new(0));
+        let before_day = *budget;
         let paths = day_cache::paths(root, route, market, day)?;
         let day_path = paths.file.clone();
         let key = day_cache::in_flight(&day_path);
@@ -573,7 +553,7 @@ fn fill_at(
                 }
                 if response
                     .content_length
-                    .is_some_and(|length| length > budget)
+                    .is_some_and(|length| length > *budget)
                 {
                     return Err(ArchiveError::BudgetDeferred);
                 }
@@ -589,18 +569,8 @@ fn fill_at(
                     .open(cleanup.part())
                     .map_err(transient)?;
                 let expected = response.content_length;
-                let copied = copy_bounded(
-                    CountedRead {
-                        reader: response.reader,
-                        bytes: day_bytes.clone(),
-                    },
-                    &mut file,
-                    budget,
-                    expected,
-                    fits,
-                    cancel,
-                );
-                budget = budget.saturating_sub(day_bytes.load(Ordering::Relaxed));
+                let copied =
+                    copy_bounded(response.reader, &mut file, budget, expected, fits, cancel);
                 let received = match copied {
                     Ok(Some(received)) => received,
                     Ok(None) => return Ok(None),
@@ -635,13 +605,7 @@ fn fill_at(
             Err(error) => Err(error),
         };
         if !latched {
-            note_day_result(
-                day_path,
-                &result,
-                day_bytes.load(Ordering::Relaxed),
-                available,
-                now(),
-            );
+            note_day_result(day_path, &result, before_day - *budget, available, now());
         }
         match result {
             Ok(inside) => {
@@ -701,13 +665,12 @@ fn missing_day(route: ArchiveRoute, day: Date, now_ms: i64) -> ArchiveError {
 fn copy_bounded(
     mut reader: impl Read,
     writer: &mut impl std::io::Write,
-    budget: u64,
+    budget: &mut u64,
     expected: Option<u64>,
     guard: impl Fn(u64) -> bool,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<u64>, ArchiveError> {
-    let mut total = 0_u64;
-    let limit = budget;
+    let limit = *budget;
     let mut buffer = [0_u8; 64 * 1024];
     const CHECK_EVERY: u64 = 64 * 1024 * 1024;
     let mut next_check = CHECK_EVERY;
@@ -718,19 +681,24 @@ fn copy_bounded(
         if cancelled(cancel) {
             return Ok(None);
         }
-        if total == limit {
-            return if expected == Some(total) {
-                Ok(Some(total))
+        if *budget == 0 {
+            return if expected == Some(limit) {
+                Ok(Some(limit))
             } else {
                 Err(ArchiveError::BudgetDeferred)
             };
         }
-        let available = (limit - total).min(buffer.len() as u64) as usize;
-        let count = reader.read(&mut buffer[..available]);
+        let available = (*budget).min(buffer.len() as u64) as usize;
+        // Charge bytes actually received, even if this read also cancelled the request
+        // or the following disk write fails.
+        let count = reader
+            .read(&mut buffer[..available])
+            .inspect(|&n| *budget -= n as u64);
         if cancelled(cancel) {
             return Ok(None);
         }
         let count = count.map_err(transient)?;
+        let total = limit - *budget;
         if count == 0 {
             return if guard(total) {
                 Ok(Some(total))
@@ -738,7 +706,6 @@ fn copy_bounded(
                 Err(ArchiveError::NoRoom)
             };
         }
-        total += count as u64;
         if total >= next_check {
             if !guard(total) {
                 return Err(ArchiveError::NoRoom);
