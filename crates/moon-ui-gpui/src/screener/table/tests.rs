@@ -569,7 +569,7 @@ fn screener_filter_labels_reuse_matching_column_titles() {
     let view_source = include_str!("../view.rs");
     for name in [
         ".placeholder(column_title(\"market\"))",
-        "MoonTooltipView::new(column_title(\"market\"))",
+        "text_tooltip(column_title(\"market\"))",
     ] {
         assert!(view_source.contains(name), "{name}");
     }

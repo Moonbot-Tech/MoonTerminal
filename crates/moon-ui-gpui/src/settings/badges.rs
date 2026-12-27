@@ -457,15 +457,14 @@ struct BadgeCols {
     delete: f32,
 }
 
-/// The MoonUI colour picker's trigger is a fixed 128 px, so the colour column is too; a body
-/// narrower than the columns wraps each row into two lines rather than squeezing them.
+/// The colour column fits its heading and the compact swatch, both scaled by the UI zoom.
 const BADGE_COLS: BadgeCols = BadgeCols {
     ordinal: 44.0,
     active: 34.0,
     name: 140.0,
     code: 52.0,
     short: 110.0,
-    color: 128.0,
+    color: 60.0,
     outline: 64.0,
     look: 48.0,
     delete: 28.0,
@@ -498,18 +497,7 @@ pub(super) fn badges_wrapped(content_w: f32, expert: bool, cx: &App) -> bool {
 
 /// [`badges_wrapped`] at an explicit zoom factor.
 fn wraps_at(content_w: f32, expert: bool, zoom: f32) -> bool {
-    content_w < (badge_table_w(expert) + BADGE_BOX_PAD) * zoom + picker_excess(zoom)
-}
-
-/// The colour picker's trigger stays 128 px at every zoom: how much it outgrows its scaled
-/// column below 100%.
-fn picker_excess(zoom: f32) -> f32 {
-    (BADGE_COLS.color - BADGE_COLS.color * zoom).max(0.0)
-}
-
-/// The colour column: scaled with the zoom, never narrower than the picker's fixed trigger.
-fn color_cell_w(cx: &App) -> Pixels {
-    px(design::ui_value(cx, BADGE_COLS.color).max(BADGE_COLS.color))
+    content_w < (badge_table_w(expert) + BADGE_BOX_PAD) * zoom
 }
 
 /// A badge row's cells, built by the page; [`badge_row_el`] places them.
@@ -553,7 +541,7 @@ pub(super) fn badge_row_el(
         cell(c.short, cells.short),
     ];
     let two = [
-        div().w(color_cell_w(cx)).flex_none().child(cells.color),
+        cell(c.color, cells.color),
         cell(c.outline, cells.outline),
         cell(c.look, cells.look).flex().justify_center(),
         cell(c.delete, cells.delete),
@@ -633,16 +621,10 @@ fn badges_table(expert: bool, wrapped: bool, rows: Vec<AnyElement>, cx: &App) ->
         .child(head(c.code, "badges.col.code"))
         .child(head(c.short, "badges.col.short_code"))
         .when(!wrapped, |el| {
-            el.child(
-                div()
-                    .w(color_cell_w(cx))
-                    .flex_none()
-                    .truncate()
-                    .child(t!("badges.col.color").to_string()),
-            )
-            .child(head(c.outline, "badges.col.outline"))
-            .child(head(c.look, "badges.col.look"))
-            .child(div().w(design::ui_px(cx, c.delete)).flex_none())
+            el.child(head(c.color, "badges.col.color"))
+                .child(head(c.outline, "badges.col.outline"))
+                .child(head(c.look, "badges.col.look"))
+                .child(div().w(design::ui_px(cx, c.delete)).flex_none())
         });
     div()
         .w_full()

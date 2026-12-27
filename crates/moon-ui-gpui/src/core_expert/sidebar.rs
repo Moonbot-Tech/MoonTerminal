@@ -11,7 +11,7 @@ use moon_core::feed::ExchangeId;
 use moon_core::session::CoreId;
 use moon_ui::{
     MoonBadge, MoonBadgeSize, MoonDisclosure, MoonPalette, MoonScrollableElement, MoonSize,
-    MoonSpinner, MoonSpinnerSize, MoonTone, MoonTooltipView, h_flex, v_flex,
+    MoonSpinner, MoonSpinnerSize, MoonTone, h_flex, v_flex,
 };
 use rust_i18n::t;
 
@@ -478,7 +478,7 @@ fn venue_heading(
                         .font_family(design::mono())
                         .child(section.rows.len().to_string()),
                 )
-                .tooltip(move |_, cx| cx.new(|_| MoonTooltipView::new(tooltip.clone())).into())
+                .tooltip(crate::panels::common::text_tooltip_value(tooltip))
                 .on_click(move |_, _, app| action(RailAction::Venue(key), app)),
         )
 }
@@ -605,7 +605,7 @@ fn core_row(
                     )
                 })
                 .child(content)
-                .tooltip(move |_, cx| cx.new(|_| MoonTooltipView::new(tooltip.clone())).into())
+                .tooltip(crate::panels::common::text_tooltip_value(tooltip))
                 .on_click(move |event, _, app| {
                     action(RailAction::Core(core, event.modifiers()), app)
                 }),

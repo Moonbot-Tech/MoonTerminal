@@ -4,7 +4,9 @@
 //! `design::BODY_TEXT` plus a local step, scaled as a whole by the window content zoom. These
 //! contracts keep a surface from forking that system back into a second one.
 
-use super::support::{Path, braced_body, code_only, read_src, read_unsplit, rust_sources};
+use super::support::{
+    Path, braced_body, code_only, read_module_tree, read_src, read_unsplit, rust_sources,
+};
 
 /// Removing the minutes suffix must fail even when the compact wrapper keeps its old width.
 /// This binary-only contract supplements the rendered tape-page geometry regression.
@@ -112,7 +114,7 @@ fn ordinary_controls_do_not_spell_the_control_tier_as_a_literal() {
         "chrome/terminal_chrome.rs",
     ] {
         assert!(
-            !code_only(&read_unsplit(path)).contains("MoonSize::Sm"),
+            !code_only(&read_module_tree(path)).contains("MoonSize::Sm"),
             "{path} must read design::CONTROL_TIER instead of spelling MoonSize::Sm"
         );
     }

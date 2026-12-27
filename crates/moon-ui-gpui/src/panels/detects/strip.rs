@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_core::session::CoreId;
-use moon_ui::{MoonPalette, MoonTooltipView, h_flex, rgba_from};
+use moon_ui::{MoonPalette, h_flex, rgba_from};
 use rust_i18n::t;
 
 use super::DetectItem;
@@ -74,7 +74,6 @@ fn band(cx: &App) -> Stateful<Div> {
 /// Render the strip without detects: `reason` is the panel's own sentence for why. A narrow strip
 /// cuts it on its one line, and the tooltip keeps it whole.
 pub(super) fn empty(reason: String, cx: &App) -> AnyElement {
-    let tip = reason.clone();
     band(cx)
         .px_2()
         .child(
@@ -86,10 +85,7 @@ pub(super) fn empty(reason: String, cx: &App) -> AnyElement {
                 .text_ellipsis()
                 .whitespace_nowrap()
                 .text_color(rgb(MoonPalette::active(cx).text_muted))
-                .tooltip(move |_window, cx| {
-                    let tip = tip.clone();
-                    cx.new(|_| MoonTooltipView::new(tip)).into()
-                })
+                .tooltip(crate::panels::common::text_tooltip(reason.clone()))
                 .child(reason),
         )
         .into_any_element()

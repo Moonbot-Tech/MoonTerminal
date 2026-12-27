@@ -716,6 +716,7 @@ fn closing_a_tab_keeps_the_panels_view() {
                 panic!("panel state")
             };
             let changed = if name == "Orders" {
+                fields["column_order"] = json!(["side", "core", "token"]);
                 fields["coin"] = json!("XALPHA");
                 fields["strategy_mask"] = json!("UNIT");
                 fields["kind"] = json!(1);
@@ -749,6 +750,36 @@ fn closing_a_tab_keeps_the_panels_view() {
                 fields["column_order"].clone()
             };
             assert_eq!(kept, changed, "{name}");
+
+            // A detached table has its own column order. Reopening it must not change
+            // the columns waiting for this group in the dock.
+            let detached = |terminal: &mut Terminal| {
+                terminal
+                    .act(|shell, window, cx| kind.build_detached(&shell.backend, GROUP, window, cx))
+            };
+            let first = if name == "Orders" { "token" } else { "coin" };
+            {
+                let panel = detached(&mut terminal);
+                let (_, table) = panel.widths_reset.expect("table");
+                table.update(&mut terminal.cx, |state, cx| {
+                    state.column_order = vec![first.into(), "core".into()];
+                    cx.notify();
+                });
+            }
+            let before = fields["column_order"].clone();
+            assert_ne!(before[0], first);
+            terminal.detach(name);
+            terminal = terminal.restart();
+            terminal.close(name);
+            let PanelInfo::Panel(fields) = terminal.panel(name).info else {
+                panic!("panel")
+            };
+            assert_eq!(fields["column_order"], before);
+            let panel = detached(&mut terminal);
+            let (_, table) = panel.widths_reset.expect("table");
+            table.read_with(&terminal.cx, |state, _| {
+                assert_eq!(state.column_order[0].as_ref(), first)
+            });
         }
         // An on-demand panel has no home strip, and the tooltip says so.
         terminal.act(|shell, _, cx| shell.defer_restore_closed_panel("Coins".into(), cx));

@@ -236,7 +236,7 @@ fn live9_row_gap_counts_match_when_nothing_is_omitted() {
                                     live,
                                     launchers,
                                 };
-                                let (root, inner) = gap_counts(shape, TailHide::none(), 6, 6);
+                                let (_, root, inner) = gap_counts(shape, TailHide::none(), true);
                                 assert_eq!(
                                     root + inner,
                                     21.0 - shape.dropped_gaps(),
@@ -264,9 +264,16 @@ fn live9_row_tail_omission_is_a_suffix() {
     };
     let mut hide = TailHide::none();
     assert!(live9_omission_is_a_tail(hide, 6, 6));
+    assert_eq!(gap_counts(shape, hide, true).0, 7.);
     while let Some(next) = hide.omit_next(shape, 6, 6) {
         hide = next;
         assert!(live9_omission_is_a_tail(hide, 6, 6), "{hide:?}");
+        let rules = gap_counts(shape.after(hide, 6), hide, hide.size_drop < 6).0;
+        let removed = [hide.live, hide.tp, hide.sl_toggle, hide.lev];
+        assert_eq!(
+            rules,
+            7. - removed.into_iter().filter(|&gone| gone).count() as f32
+        );
     }
     assert!(
         hide.own,

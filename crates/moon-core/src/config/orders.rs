@@ -373,17 +373,9 @@ impl OrdersStyleSet {
 
     /// Migrate valid legacy files without treating a malformed document as a default dark set.
     fn resolve(text: &str) -> Result<(Self, bool), toml::de::Error> {
-        // New format: a theme table is present. Early development builds migrated old flat
-        // orders.toml files identically into `[dark]` and `[light]`, making lines almost invisible
-        // in the light theme. When such a clone is found, keep dark as the user's set and reset
-        // light to the light default.
+        // Choosing the same lines in both themes is valid.
         if text.contains("[dark") || text.contains("[light") {
-            let mut set: Self = toml::from_str(text)?;
-            let cloned_light = set.light == set.dark;
-            if cloned_light {
-                set.light = OrdersStyle::default_light();
-            }
-            return Ok((set, cloned_light));
+            return Ok((toml::from_str(text)?, false));
         }
         // Old flat file → take the dark set from the file and the light set from its own default.
         // A file carrying no theme table can still hold the set-level switch — hand-trimmed to it,
@@ -430,6 +422,12 @@ impl OrdersStyleSet {
         };
         if table_has("dark") || table_has("light") {
             let mut set: Self = toml::from_str(text).ok()?;
+            if v.get("dark").is_none() {
+                set.dark = current.dark.clone();
+            }
+            if v.get("light").is_none() {
+                set.light = current.light.clone();
+            }
             // A set copied before the switch existed carries no answer for it, and pasting its
             // colours must not quietly bring back a line the user turned off.
             if v.get("draw_take_profit").is_none() {

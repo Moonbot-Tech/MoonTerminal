@@ -33,22 +33,19 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use moon_ui::{
-    DockArea, MoonButton, MoonButtonSize, MoonButtonVariant, MoonCheckbox,
-    MoonContextMenuWindowExt as _, MoonDropdown, MoonInput, MoonInputEvent, MoonInputState,
-    MoonMenuItem, MoonNotification, MoonPalette, MoonPopover, MoonPopoverPlacement,
-    MoonTooltipView, MoonWindowExt as _, Panel, PanelEvent, PanelState, h_flex, v_flex,
+    DockArea, MoonButton, MoonButtonSize, MoonButtonVariant, MoonCheckbox, MoonDropdown, MoonInput,
+    MoonInputEvent, MoonInputState, MoonMenuItem, MoonNotification, MoonPalette, MoonPopover,
+    MoonPopoverPlacement, MoonWindowExt as _, Panel, PanelEvent, PanelState, h_flex, v_flex,
 };
 use rust_i18n::t;
 
 use crate::Backend;
-use crate::controls::coin_search;
 use crate::design;
 use moon_core::config::NewsTagSettings;
 use moon_core::feed::NewsItem;
 use moon_core::session::core_order::{CoreOrder, OrderedCores};
 // The tag filter is shared with the chart's news marks so hiding a topic clears it from both.
 use moon_core::feed::news_marks::tag_visible;
-use moon_core::session::CoreId;
 
 /// Ceiling on logical items shown after the cross-core merge. The per-core ring is 50, so this is a
 /// generous cap across a multi-core group.
@@ -944,8 +941,7 @@ impl NewsView {
 
     /// Open `coin` on the Main chart, like a normal coin click. If exactly one scoped core trades it,
     /// open immediately; if several do, show a cores picker (core name · exchange) and open the
-    /// chosen one; if none, no-op. Reuses `coin_search::search` for enumeration and
-    /// `Backend::open_on_main` for the open, so the dedup/activation path matches every other panel.
+    /// chosen one; if none, no-op.
     ///
     /// Args:
     ///     coin: Display coin selected from one news item.
@@ -963,88 +959,7 @@ impl NewsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // One market per scoped core that trades EXACTLY this coin, in canonical order. `search` may
-        // return several markets per core (BTCUSDT/BTCUSDC) and contains-matches, so filter by the
-        // base coin and keep the first market per core.
-        let (rows, exchanges) = {
-            let b = self.backend.read(cx);
-            let scope = self.scope_cores(b);
-            let scope_ids: Vec<CoreId> = scope.iter().map(|(core, _)| *core).collect();
-            let mut candidates: Vec<(CoreId, String, String)> = Vec::new();
-            // Match against the label the CORE gives the market, not a reading of its name: on
-            // Hyperliquid spot the name is an index and carries no coin at all. Compared through
-            // the shared match key, NOT by raw equality — the catalog token carries a contract
-            // tail (`AAVE_RP`, `SOL_0925`), and a news item names the bare coin.
-            let wanted = moon_core::symbol::coin_match_key(coin);
-            for hit in coin_search::search(b, &self.group, None, coin) {
-                if hit.label.match_key() == wanted {
-                    candidates.push((hit.core, hit.market, hit.server));
-                }
-            }
-            let rows = scoped_chart_candidates(candidates, &scope_ids);
-            // Exchange labels are only needed to disambiguate the multi-core picker.
-            let exchanges = if rows.len() > 1 {
-                b.session.core_venues().clone()
-            } else {
-                std::collections::HashMap::new()
-            };
-            (rows, exchanges)
-        };
-        match rows.len() {
-            0 => {}
-            1 => {
-                let (core, market, _) = rows.into_iter().next().unwrap();
-                let group = self.group.clone();
-                self.backend.update(cx, |b, bcx| {
-                    if !b.workspace_action_allows_core(Some(&group), core) {
-                        return;
-                    }
-                    // `false`: open without stealing focus, matching every other coin-nav site.
-                    b.open_on_main((core, market), false);
-                    bcx.notify();
-                });
-            }
-            _ => {
-                let backend = self.backend.clone();
-                let group = self.group.clone();
-                let items: Vec<MoonMenuItem> = rows
-                    .into_iter()
-                    .map(|(core, market, name)| {
-                        // Only a NAMEABLE venue earns a suffix: this row disambiguates two
-                        // cores holding the same coin, and " · not identified" disambiguates
-                        // nothing while making the row longer.
-                        let label = match exchanges.get(&core).filter(|venue| venue.is_nameable()) {
-                            Some(venue) => {
-                                format!("{name} · {}", crate::controls::venue_label(venue))
-                            }
-                            None => name,
-                        };
-                        let backend = backend.clone();
-                        let group = group.clone();
-                        MoonMenuItem::with_key(format!("news-coin-core-{core}"), label).on_click(
-                            move |_, window, app| {
-                                window.close_context_menu(app);
-                                backend.update(app, |b, bcx| {
-                                    if !b.workspace_action_allows_core(Some(&group), core) {
-                                        return;
-                                    }
-                                    b.open_on_main((core, market.clone()), false);
-                                    bcx.notify();
-                                });
-                            },
-                        )
-                    })
-                    .collect();
-                window.open_fitted_moon_context_menu(
-                    cx,
-                    "news-coin-cores",
-                    pos,
-                    items,
-                    240.0,
-                    560.0,
-                );
-            }
-        }
+        crate::controls::coin_open::open(&self.backend, &self.group, coin, pos, window, cx, |_| {});
     }
 
     // ---- footer -------------------------------------------------------------------------------
@@ -1094,10 +1009,7 @@ impl NewsView {
             .border_1()
             .border_color(design::moon_alpha(color, 0.22))
             .cursor_pointer()
-            .tooltip(move |_w, cx| {
-                cx.new(|_| MoonTooltipView::new(tip.clone()).max_width(320.0))
-                    .into()
-            })
+            .tooltip(crate::panels::common::tooltip_face(tip, false, Some(320.0)))
             .on_click(|_, _w, app: &mut App| {
                 app.open_url("https://moonbot.pro/moonbot-pro/modules/moon-news")
             })
@@ -1112,26 +1024,6 @@ impl NewsView {
             .child(div().flex_1())
             .child(pill)
     }
-}
-
-/// Filter chart candidates to the effective scope before keeping one market per core.
-///
-/// Args:
-///     candidates: Exact-coin search hits in search order.
-///     scope: Effective workspace core ids.
-///
-/// Returns:
-///     First candidate for every in-scope core, preserving search order.
-fn scoped_chart_candidates(
-    candidates: impl IntoIterator<Item = (CoreId, String, String)>,
-    scope: &[CoreId],
-) -> Vec<(CoreId, String, String)> {
-    let mut seen = HashSet::new();
-    candidates
-        .into_iter()
-        .filter(|(core, _, _)| scope.contains(core))
-        .filter(|(core, _, _)| seen.insert(*core))
-        .collect()
 }
 
 impl EventEmitter<PanelEvent> for NewsView {}

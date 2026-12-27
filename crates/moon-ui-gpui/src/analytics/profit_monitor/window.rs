@@ -197,13 +197,16 @@ fn open_window(
                 backend.profit_monitor_open_pending = None;
                 backend.profit_monitor_window = opened.as_ref().ok().copied();
             });
-            if let Ok(handle) = opened {
-                // Independent, not owned: `profit_monitor_window_options`.
-                crate::window::titles::track(handle.into(), false, title, cx);
-                mark_open(&backend, cx);
-                if request.activate {
-                    crate::window::windowing::activate_new_window(handle.into(), cx);
+            match opened {
+                Ok(handle) => {
+                    // Independent, not owned: `profit_monitor_window_options`.
+                    crate::window::titles::track(handle.into(), false, title, cx);
+                    mark_open(&backend, cx);
+                    if request.activate {
+                        crate::window::windowing::activate_new_window(handle.into(), cx);
+                    }
                 }
+                Err(error) => log::warn!("profit monitor window could not be opened: {error:#}"),
             }
         });
     })

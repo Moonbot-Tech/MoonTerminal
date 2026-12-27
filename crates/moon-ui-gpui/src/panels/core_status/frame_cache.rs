@@ -277,6 +277,7 @@ pub(super) struct ColumnsKey {
     pub(super) hidden: HashSet<String>,
     pub(super) uniform: Vec<&'static str>,
     pub(super) measured_w_bits: u32,
+    pub(super) font: u64,
     pub(super) locale: String,
 }
 

@@ -565,13 +565,7 @@ impl AssetsView {
                     }),
             );
         }
-        div()
-            .id("assets-cols-tip")
-            .tooltip(|_window, cx| {
-                cx.new(|_| moon_ui::MoonTooltipView::new(t!("assets.columns").to_string()))
-                    .into()
-            })
-            .child(menu)
+        menu.trigger_tooltip(t!("assets.columns").to_string())
     }
 }
 

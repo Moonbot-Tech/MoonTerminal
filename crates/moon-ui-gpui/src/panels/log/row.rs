@@ -276,13 +276,10 @@ pub(super) fn log_row(v: &LineView, ctx: &RowCtx, p: MoonPalette, cx: &App) -> A
         .text_size(crate::design::t_body(cx))
         .px_1()
         .when_some(core_time, |row, clock| {
-            row.tooltip(move |_window, cx| {
-                cx.new(|_| {
-                    moon_ui::MoonTooltipView::new(
-                        t!("log.core_time", time = clock.as_ref()).to_string(),
-                    )
-                })
-                .into()
+            row.tooltip(move |window, cx| {
+                crate::panels::common::text_tooltip(
+                    t!("log.core_time", time = clock.as_ref()).to_string(),
+                )(window, cx)
             })
         })
         .when(selected, |row| row.bg(line_list::selected_row_bg(p)));

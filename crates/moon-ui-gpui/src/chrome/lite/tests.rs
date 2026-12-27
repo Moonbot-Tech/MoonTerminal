@@ -604,6 +604,12 @@ fn every_control_has_its_own_stable_key_and_label() {
     assert_eq!(keys.len(), LiteControl::ALL.len());
     let labels: HashSet<_> = LiteControl::ALL.iter().map(|c| c.label_key()).collect();
     assert_eq!(labels.len(), LiteControl::ALL.len());
+    // These keys reach t! indirectly. Locale parity checks the other dictionaries against English.
+    let _locale = crate::test_locale::force("en");
+    for key in labels {
+        let text = rust_i18n::t!(key);
+        assert!(!text.trim().is_empty() && text != key, "{key}");
+    }
     // The popup groups by section in `ALL` order, so a section must be one contiguous run.
     for section in LiteSection::ALL {
         let first = LiteControl::ALL.iter().position(|c| c.section() == section);

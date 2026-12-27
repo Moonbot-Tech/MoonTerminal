@@ -190,11 +190,9 @@ impl AssetsView {
                     .id("assets-min-value-wheel")
                     .w(design::ui_px(cx, 120.0))
                     // Explain that zero shows everything and the mouse wheel adjusts the value.
-                    .tooltip(|_window, cx| {
-                        cx.new(|_| {
-                            moon_ui::MoonTooltipView::new(t!("assets.min_value_hint").to_string())
-                        })
-                        .into()
+                    .tooltip(move |window, cx| {
+                        let tip = t!("assets.min_value_hint").to_string();
+                        crate::panels::common::text_tooltip(tip)(window, cx)
                     })
                     .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
                         let dy = match ev.delta {
@@ -373,10 +371,7 @@ impl AssetsView {
                     .flex_none()
                     .items_center()
                     .gap(design::ui_px(cx, 5.0))
-                    .tooltip(move |_window, cx| {
-                        cx.new(|_| moon_ui::MoonTooltipView::new(table_tip.clone()))
-                            .into()
-                    })
+                    .tooltip(crate::panels::common::text_tooltip(table_tip))
                     .child(crate::panels::footer_caption(
                         t!("assets.section_positions").to_string(),
                         p,
@@ -420,12 +415,12 @@ impl AssetsView {
             crate::panels::footer_row(cx)
                 .id("assets-compact-note")
                 .overflow_x_hidden()
-                .tooltip(|_window, cx| {
-                    cx.new(|_| {
-                        moon_ui::MoonTooltipView::new(t!("assets.compact_note_tip").to_string())
-                            .max_width(440.0)
-                    })
-                    .into()
+                .tooltip(move |window, cx| {
+                    crate::panels::common::tooltip_face(
+                        t!("assets.compact_note_tip").to_string(),
+                        false,
+                        Some(440.0),
+                    )(window, cx)
                 })
                 .child(
                     crate::panels::footer_caption(

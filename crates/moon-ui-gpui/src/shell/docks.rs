@@ -141,30 +141,22 @@ fn dock_placement_key_belongs_to(key: &str, group: &str) -> bool {
     key.rsplit_once(':').is_some_and(|(g, _)| g == group)
 }
 
-/// Return whether `name` is a live panel anywhere in a dumped dock state.
-///
-/// A dump is a read: walking it decides resolvability without removing anything, so a caller can
-/// confirm a panel will resolve before ever calling `take_panel_by_name` on it.
-fn dump_has_panel(state: &DockAreaState, name: &str) -> bool {
-    fn walk(node: &PanelState, name: &str) -> bool {
-        if matches!(node.info, PanelInfo::Panel(_)) && node.panel_name == name {
-            return true;
+/// Look up the live panel in an existing dock dump, before removing any panels.
+fn dumped_panel<'a>(state: &'a DockAreaState, name: &str) -> Option<&'a serde_json::Value> {
+    fn walk<'a>(node: &'a PanelState, name: &str) -> Option<&'a serde_json::Value> {
+        if node.panel_name == name
+            && let PanelInfo::Panel(info) = &node.info
+        {
+            return Some(info);
         }
-        node.children.iter().any(|c| walk(c, name))
+        node.children.iter().find_map(|child| walk(child, name))
     }
-    walk(&state.center, name)
-        || state
-            .left_dock
-            .as_ref()
-            .is_some_and(|d| walk(&d.panel, name))
-        || state
-            .right_dock
-            .as_ref()
-            .is_some_and(|d| walk(&d.panel, name))
-        || state
-            .bottom_dock
-            .as_ref()
-            .is_some_and(|d| walk(&d.panel, name))
+    walk(&state.center, name).or_else(|| {
+        [&state.left_dock, &state.right_dock, &state.bottom_dock]
+            .into_iter()
+            .flatten()
+            .find_map(|dock| walk(&dock.panel, name))
+    })
 }
 
 /// Rebuild a docked-only Classic panel through the same registry factory `DockArea::load` uses.
@@ -428,6 +420,13 @@ impl Shell {
                     dock_log(&format!("[dock] detach {key}: tree={outline}"));
                 }
                 let state = dock.read(app).dump(app);
+                // The new window uses its own order. Keep only the dock's order for repinning.
+                let dock_order = match panel_name.as_str() {
+                    "Orders" | "Alerts" => dumped_panel(&state, &panel_name)
+                        .and_then(|info| info.get("column_order"))
+                        .cloned(),
+                    _ => None,
+                };
                 match captured_slot(
                     state,
                     &panel_name,
@@ -507,6 +506,21 @@ impl Shell {
                 backend.update(app, |b, _| {
                     b.detached.push(spec);
                     b.detached_dirty = true;
+                    if let Some(order) = dock_order {
+                        let mut panel = crate::persistence::dock_persist::panel_state_with_group(
+                            &panel_name,
+                            &group,
+                        );
+                        if let PanelInfo::Panel(info) = &mut panel.info {
+                            info["column_order"] = order;
+                        }
+                        b.dock_states
+                            .entry(group.clone())
+                            .or_default()
+                            .hidden
+                            .insert(panel_name.clone(), panel);
+                        b.dock_dirty = true;
+                    }
                     if let Some(fit) = b.manual_fits.get_mut(&group) {
                         fit.tab_removed(&panel_name);
                     }
@@ -602,6 +616,11 @@ impl Shell {
                 .detached
                 .retain(|spec| !(spec.group == group && spec.panel == panel_name));
             backend.detached_dirty = true;
+            if matches!(panel_name, "Orders" | "Alerts")
+                && let Some(dock) = backend.dock_states.get_mut(&group)
+            {
+                backend.dock_dirty |= dock.hidden.remove(panel_name).is_some();
+            }
         });
     }
 
@@ -629,7 +648,7 @@ impl Shell {
         // before taking anything. `dump` is a read, so a resolution failure here leaves the live
         // dock and `Backend`'s persisted layout untouched.
         let state = self.dock.update(cx, |dock, dock_cx| dock.dump(dock_cx));
-        let charts_rebuilt = if dump_has_panel(&state, "ChartTabs") {
+        let charts_rebuilt = if dumped_panel(&state, "ChartTabs").is_some() {
             None
         } else {
             let Some(panel) = rebuild_classic_named_panel("ChartTabs", &group, window, cx) else {
@@ -637,7 +656,7 @@ impl Shell {
             };
             Some(panel)
         };
-        let detects_rebuilt = if dump_has_panel(&state, "Detects") {
+        let detects_rebuilt = if dumped_panel(&state, "Detects").is_some() {
             None
         } else {
             let Some(panel) = rebuild_classic_named_panel("Detects", &group, window, cx) else {

@@ -58,9 +58,7 @@ use std::time::Instant;
 use gpui::*;
 
 use moon_core::config::WorkspaceMode;
-use moon_ui::{
-    DockArea, DockNamedLayout, MoonInputState, MoonResizableState, MoonSliderState, PanelView,
-};
+use moon_ui::{DockArea, DockNamedLayout, MoonInputState, MoonSliderState, PanelView};
 
 use crate::{Backend, controls};
 
@@ -106,10 +104,8 @@ pub(crate) struct Shell {
     applying_auto_topology: bool,
     /// Monotonic token preventing an older deferred guard release from exposing newer effects.
     auto_topology_guard_generation: u64,
-    /// One persistent resize state per Shell, synchronized through Backend's global rail width.
-    workspace_resize_state: Entity<MoonResizableState>,
-    /// Last global logical rail width applied to this Shell's resize state.
-    applied_auto_rail_width: f32,
+    /// Auto rail width fitted to this window from the global preference.
+    rail_split: controls::held_split::HeldSplit,
     /// Workspace mode currently applied to `dock`, kept separate from persisted desired state.
     applied_workspace_mode: WorkspaceMode,
     /// Latest dock-layout reset generation this Shell has already served.

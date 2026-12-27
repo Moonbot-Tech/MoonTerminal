@@ -708,29 +708,14 @@ pub fn spawn(
     // Otherwise the window opens on the primary display, especially on macOS where x/y are display-relative.
     //
     // See `DetachedSpec::cascade_origin` for why a fabricated origin must not pick the display.
-    let saved_origin = (!spec.cascade_origin).then_some(bounds.origin);
+    let saved = (!spec.cascade_origin).then_some(bounds);
     let display_id = crate::window::windowing::saved_or_owner_display_id(
         spec.display_uuid,
-        saved_origin.map(|_| bounds),
+        saved,
         owner,
         owner_display,
         app,
     );
-    // A cascade origin now has to be expressed on the display actually chosen, or Windows drops the
-    // rectangle — size included — as "not inside that display". Written back onto the spec because
-    // the caller persists it: a spec describing a different point than the window opened at would
-    // move that window on the next launch, and the point is a real position now, not the cascade.
-    let bounds = match saved_origin {
-        Some(origin) => Bounds { origin, ..bounds },
-        None => {
-            let origin =
-                crate::window::windowing::cascade_origin_on(bounds.origin, display_id, app);
-            spec.x = f32::from(origin.x) as i32;
-            spec.y = f32::from(origin.y) as i32;
-            spec.cascade_origin = false;
-            Bounds { origin, ..bounds }
-        }
-    };
     // A first-open size is design pixels; the window API takes the platform's.
     let zoom = moon_ui::MoonTheme::content_zoom(app);
     let fallback = crate::window::windowing::detached_fallback_bounds(
@@ -739,8 +724,13 @@ pub fn spawn(
         size(px(1100.0 * zoom), px(520.0 * zoom)),
         app,
     );
+    let bounds = saved.unwrap_or_else(|| Bounds {
+        origin: crate::window::windowing::cascade_origin_on(bounds.origin, display_id, app),
+        ..fallback
+    });
     let bounds =
         crate::window::windowing::reachable_window_bounds(bounds, display_id, Some(fallback), app);
+    spec.cascade_origin = false;
     spec.x = f32::from(bounds.origin.x) as i32;
     spec.y = f32::from(bounds.origin.y) as i32;
     spec.w = f32::from(bounds.size.width) as u32;

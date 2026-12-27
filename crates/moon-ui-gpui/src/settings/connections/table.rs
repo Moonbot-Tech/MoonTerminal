@@ -3,7 +3,7 @@
 //! dot, the shape of a new core's row, and the add/delete/rebuild actions behind the Cores page.
 
 use gpui::*;
-use moon_ui::{MoonPalette, MoonTooltipView};
+use moon_ui::MoonPalette;
 use rust_i18n::t;
 
 use super::{SettingsView, build_conn, sync_groups_from_servers};
@@ -217,7 +217,7 @@ pub(super) fn status_dot(
         .h(px(10.0))
         .rounded_full()
         .bg(rgb(color))
-        .tooltip(move |_window, cx| {
+        .tooltip(move |window, cx| {
             let verdict = wants_verdict
                 .then(|| {
                     let view = view.upgrade()?;
@@ -245,8 +245,7 @@ pub(super) fn status_dot(
                 })
                 .flatten();
             let tip = verdict.unwrap_or_else(|| fallback.render());
-            cx.new(|_| MoonTooltipView::new(tip).max_width(320.0))
-                .into()
+            crate::panels::common::tooltip_face(tip, false, Some(320.0))(window, cx)
         })
 }
 

@@ -9,7 +9,7 @@ presets.description.arbitrage: "在经典布局上添加其他交易所的订单
 presets.name.scalping: "剥头皮"
 presets.description.scalping: "借助价格阶梯、成交气泡和交易所订单簿，直接从图表快速入场。"
 presets.name.full_auto: "自动驾驶"
-presets.description.full_auto: "查看所有核心的汇总、成交和订单，监控自动交易。"
+presets.description.full_auto: "查看所有内核的汇总、成交和订单，监控自动交易。"
 presets.name.mine: "我的"
 
 presets.title: "窗口预设"

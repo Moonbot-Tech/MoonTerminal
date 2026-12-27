@@ -25,7 +25,7 @@ pub(crate) fn columns_menu(
     choose: impl Fn(ColumnChoice, &mut Window, &mut App) + Clone + 'static,
     max_height: Option<Pixels>,
     cx: &App,
-) -> Stateful<Div> {
+) -> MoonDropdown {
     let reset = choose.clone();
     let all = choose.clone();
     let all_on = columns.clone().all(|c| visible.contains(c.0));
@@ -60,11 +60,5 @@ pub(crate) fn columns_menu(
     if let Some(max_height) = max_height {
         menu = menu.menu_max_height(f32::from(max_height));
     }
-    div()
-        .id("screener-cols-tip")
-        .tooltip(|_, cx| {
-            cx.new(|_| moon_ui::MoonTooltipView::new(t!("screener.columns").to_string()))
-                .into()
-        })
-        .child(menu)
+    menu.trigger_tooltip(t!("screener.columns").to_string())
 }

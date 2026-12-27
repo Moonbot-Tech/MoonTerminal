@@ -438,6 +438,23 @@ header.market.spot_predict: ru es uk tr pt vi zh
 station_mcp.path_claude: ru es uk tr pt vi zh
 # The ChatGPT box's title is the product's name.
 station_mcp.tunnel_title: ru es uk tr pt vi zh
+# Vietnamese uses core as the name of the connected program (locales/README.md).
+conn.member_count_one: vi
+connect_wizard.login.status: vi
+connect_wizard.rail.core: vi
+core_status.mode.flat_short: vi
+profit_monitor.days.cores_one: vi
+screener.core_group_one: vi
+screener.count_cores_one: vi
+strat.overview_stopped_unit_one: vi
+telegram.layout.field.core: vi
+telegram.mini_report_col_core: vi
+telegram.server.cores_col_core: vi
+telegram_core.list_core: vi
+# The Spanish dictionaries use exchange throughout (locales/README.md).
+analytics.backtest.col.exchange: es
+analytics.backtest.exchange_many: es
+telegram.mini_report_col_exchange: es
 # Core commands: protocol/API labels, units, and the native cognates Exchange (es) and Port (tr).
 core_cmds.addr.ip: ru es uk tr pt vi zh
 core_cmds.addr.port: tr

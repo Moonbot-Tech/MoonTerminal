@@ -84,8 +84,8 @@ pub(super) struct FlatViewCache {
         bool,
         Rc<Vec<uniform::UniformFact>>,
     )>,
-    /// Widest figure per column plus cell padding. Keyed by the row generation and the locale.
-    floors: Option<(u64, String, Rc<HashMap<String, f32>>)>,
+    /// Widest figure per column plus cell padding. Numeric floors survive changes of row generation.
+    floors: Option<(u64, String, u64, Rc<HashMap<String, f32>>)>,
 }
 
 impl FlatViewCache {
@@ -178,11 +178,12 @@ impl FlatViewCache {
             .unwrap_or_else(|| Rc::new(Vec::new()))
     }
 
-    /// Content floors for this generation and locale. `build` runs only on a miss.
+    /// Content floors for this generation, locale and font. `build` runs only on a miss.
     ///
     /// Args:
     ///     generation: Row-snapshot generation.
     ///     locale: Active language code. A language switch invalidates the measured strings.
+    ///     font: Metrics of the face drawing the cells.
     ///     build: Measurement used only on a miss. It must not touch this cache.
     ///
     /// Returns:
@@ -191,16 +192,34 @@ impl FlatViewCache {
         &mut self,
         generation: u64,
         locale: &str,
+        font: u64,
         build: impl FnOnce() -> HashMap<String, f32>,
     ) -> Rc<HashMap<String, f32>> {
-        if let Some((cached_generation, cached_locale, floors)) = &self.floors
-            && *cached_generation == generation
-            && cached_locale == locale
+        let previous = self
+            .floors
+            .as_ref()
+            .filter(|(_, lang, face, _)| lang == locale && *face == font);
+        if let Some((old, _, _, floors)) = previous
+            && *old == generation
         {
             return floors.clone();
         }
-        let floors = Rc::new(build());
-        self.floors = Some((generation, locale.to_string(), floors.clone()));
+        let mut measured = build();
+        // A ping alternating between 99 and 100 must not keep hiding and revealing a tier.
+        // Remember only widths we saw, not the widest value the protocol could encode.
+        if let Some((_, _, _, floors)) = previous {
+            for (key, &width) in floors.iter() {
+                if table::is_numeric_key(key) || key == "api_quota" {
+                    if let Some(now) = measured.get_mut(key) {
+                        *now = now.max(width);
+                    } else {
+                        measured.insert(key.clone(), width);
+                    }
+                }
+            }
+        }
+        let floors = Rc::new(measured);
+        self.floors = Some((generation, locale.to_string(), font, floors.clone()));
         floors
     }
 
@@ -208,7 +227,7 @@ impl FlatViewCache {
     pub(super) fn floors(&self) -> Rc<HashMap<String, f32>> {
         self.floors
             .as_ref()
-            .map(|(_, _, floors)| floors.clone())
+            .map(|(_, _, _, floors)| floors.clone())
             .unwrap_or_else(|| Rc::new(HashMap::new()))
     }
 }
@@ -815,30 +834,23 @@ impl CoreStatusView {
             }
         };
         let uniform_keys: Vec<&str> = uniform.iter().map(|fact| fact.key).collect();
-        let floors = {
-            let hit = self.flat_cache.borrow().floors.as_ref().is_some_and(
-                |(cached_generation, cached_locale, _)| {
-                    *cached_generation == generation && cached_locale == &locale
-                },
-            );
-            if hit {
-                self.flat_cache.borrow().floors()
-            } else {
-                let built = table::content_floors(&self.cached_rows, cx);
-                self.flat_cache
-                    .borrow_mut()
-                    .cached_floors(generation, &locale, || built)
-            }
-        };
+        let font = table::cell_metrics(cx);
+        let floors = self
+            .flat_cache
+            .borrow_mut()
+            .cached_floors(generation, &locale, font, || {
+                table::content_floors(&self.cached_rows, cx)
+            });
         // One list for the header and every row. Width 0 (not measured yet) keeps every key.
         // Keyed on every input but the rows, which the generation stands for (the floors move
-        // with the rows and the locale). A dragged width is not an input: the drop is decided on
+        // with the rows, locale and font). A dragged width is not an input: the drop is decided on
         // the columns' minimums, and the table shrinks a wide drag back toward them itself.
         let columns_key = super::frame_cache::ColumnsKey {
             generation,
             hidden: hidden.clone(),
             uniform: uniform.iter().map(|fact| fact.key).collect(),
             measured_w_bits: self.flat_measured_w.to_bits(),
+            font,
             locale,
         };
         let cached_columns = self.frame.borrow_mut().columns.cached(&columns_key);

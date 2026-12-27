@@ -677,6 +677,7 @@ struct TooltipFace {
     text: SharedString,
     detail: Option<SharedString>,
     mono: bool,
+    max_width: Option<f32>,
 }
 
 impl Render for TooltipFace {
@@ -699,6 +700,7 @@ impl Render for TooltipFace {
         let tooltip = MoonTooltip::new(self.text.clone())
             .mono(mono)
             .when_some(self.detail.clone(), MoonTooltip::detail)
+            .when_some(self.max_width, MoonTooltip::max_width)
             .render(window, cx);
         #[cfg(test)]
         let tooltip = div()
@@ -709,11 +711,12 @@ impl Render for TooltipFace {
 }
 
 /// Build a single-text tooltip in the requested face.
-fn tooltip_face(
+pub(crate) fn tooltip_face(
     text: impl Into<SharedString>,
     mono: bool,
+    max_width: Option<f32>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    tooltip_face_with_detail(text, mono, None)
+    tooltip_face_with_detail(text, mono, None, max_width)
 }
 
 /// Build a tooltip factory with optional secondary text.
@@ -722,6 +725,7 @@ fn tooltip_face(
 ///     text: Complete tooltip content.
 ///     mono: `true` for [`design::mono`], `false` for [`design::ui_font`].
 ///     detail: Optional muted text below the main content.
+///     max_width: Override the default wrapping width for long notes.
 ///
 /// Returns:
 ///     A handler suitable for `Styled::tooltip`.
@@ -729,6 +733,7 @@ fn tooltip_face_with_detail(
     text: impl Into<SharedString>,
     mono: bool,
     detail: Option<SharedString>,
+    max_width: Option<f32>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text = text.into();
     move |_window, cx| {
@@ -736,6 +741,7 @@ fn tooltip_face_with_detail(
             text: text.clone(),
             detail: detail.clone(),
             mono,
+            max_width,
         })
         .into()
     }
@@ -755,7 +761,7 @@ fn tooltip_face_with_detail(
 pub(crate) fn text_tooltip(
     text: impl Into<SharedString>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    tooltip_face(text, false)
+    tooltip_face(text, false, None)
 }
 
 /// Build a prose tooltip with a muted detail line under the main text.
@@ -763,7 +769,7 @@ pub(crate) fn text_tooltip_with_detail(
     text: impl Into<SharedString>,
     detail: impl Into<SharedString>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    tooltip_face_with_detail(text, false, Some(detail.into()))
+    tooltip_face_with_detail(text, false, Some(detail.into()), None)
 }
 
 /// Build the handler for a tooltip that is only a value.
@@ -779,7 +785,7 @@ pub(crate) fn text_tooltip_with_detail(
 pub(crate) fn text_tooltip_value(
     text: impl Into<SharedString>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    tooltip_face(text, true)
+    tooltip_face(text, true, None)
 }
 
 /// Build the tooltip text of a strategy-name search field.

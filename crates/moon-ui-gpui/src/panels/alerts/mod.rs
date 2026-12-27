@@ -243,7 +243,15 @@ impl AlertsPanel {
             crate::persistence::table_persist::persist(&this.backend, &this.widths_id, &state, cx);
             // Compared against the borrow; the clone happens only when it really moved, and this
             // fires on every frame of a width drag.
-            if state.read(cx).column_order != this.col_order_cache {
+            if this.widths_id.ends_with(":win") {
+                crate::persistence::table_persist::persist_order(
+                    &this.backend,
+                    &this.widths_id,
+                    &state,
+                    &mut this.col_order_cache,
+                    cx,
+                );
+            } else if state.read(cx).column_order != this.col_order_cache {
                 this.col_order_cache = state.read(cx).column_order.clone();
                 let view = cx.entity();
                 cx.defer(move |app| Self::persist(&view, app));
@@ -271,7 +279,18 @@ impl AlertsPanel {
         };
         // A per-context visible-column set in shared storage outranks the one in `docks.json`.
         this.apply_ctx_columns(cx);
-        let order = info.map(column_order_from_info).unwrap_or_default();
+        let order = info
+            .or_else(|| {
+                this.backend
+                    .read(cx)
+                    .dock_states
+                    .get(&this.group)?
+                    .hidden
+                    .get("Alerts")
+                    .map(|p| &p.info)
+            })
+            .map(column_order_from_info)
+            .unwrap_or_default();
         if !order.is_empty() {
             this.col_order_cache = order.clone();
             this.table_state.update(cx, |s, _| s.column_order = order);
@@ -508,6 +527,14 @@ impl AlertsPanel {
                 // canonical order costs a manual arrangement that the toggle was already redrawing.
                 this.col_order_cache.clear();
                 this.table_state.update(cx, |s, _| s.column_order.clear());
+                if this.widths_id.ends_with(":win") {
+                    crate::persistence::table_persist::set_order(
+                        &this.backend,
+                        &this.widths_id,
+                        &[],
+                        cx,
+                    );
+                }
                 this.save_ctx_columns(cx);
             }
             if sort_changed {
@@ -703,16 +730,17 @@ impl AlertsPanel {
             self.backend.read(cx),
             &self.widths_id,
         ));
+        self.apply_ctx_columns(cx);
+        self.col_order_cache = crate::persistence::table_persist::restored_order(
+            self.backend.read(cx),
+            &self.widths_id,
+            &AlCol::ALL.map(AlCol::key),
+        );
         self.table_state.update(cx, |s, c| {
             s.column_widths = saved;
-            // The `:win` context brings its own visible set, so a drag order carried over from the
-            // docked one would place a re-shown column past the action buttons — the hazard
-            // `mutate` clears for. Inert while a detached panel starts with an empty order; free.
-            s.column_order.clear();
+            s.column_order = self.col_order_cache.clone();
             c.notify();
         });
-        self.col_order_cache.clear();
-        self.apply_ctx_columns(cx);
         self.refresh(cx);
     }
 }

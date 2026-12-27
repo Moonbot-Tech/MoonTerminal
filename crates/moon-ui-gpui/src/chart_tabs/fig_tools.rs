@@ -342,7 +342,8 @@ fn dropdown(
             .on_click(move |_, _, app| pick.take(&backend, app))
         }));
     }
-    let picker = MoonDropdown::new(SharedString::from(format!("{prefix}fig-tool")))
+    MoonDropdown::new(SharedString::from(format!("{prefix}fig-tool")))
+        .trigger_tooltip(tip)
         .label(face)
         .trigger_caret(true)
         .trigger_variant(if state.draw_mode {
@@ -353,15 +354,7 @@ fn dropdown(
         .trigger_size(MoonButtonSize::density(cx))
         .trigger_width_scaled(width)
         .menu_width_scaled(fig_tool_menu_width(cx))
-        .items(items);
-    // `MoonDropdown` carries no tooltip of its own, so the hint hangs on a wrapper.
-    div()
-        .id(SharedString::from(format!("{prefix}fig-tool-tip")))
-        .tooltip(move |_window, cx| {
-            cx.new(|_| moon_ui::MoonTooltipView::new(tip.clone()))
-                .into()
-        })
-        .child(picker)
+        .items(items)
         .into_any_element()
 }
 

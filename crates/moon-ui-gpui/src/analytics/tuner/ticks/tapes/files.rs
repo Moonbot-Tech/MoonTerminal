@@ -728,6 +728,9 @@ impl AnalyticsView {
             .gap(design::ui_px(cx, 8.0))
             .border_t_1()
             .border_color(moon(p.border))
+            .when(design::is_facet(cx), |el| {
+                design::facet_top_rule(el, design::facet_ink(p, design::FACET_PANEL_RULE))
+            })
             .font_family(design::ui_font())
             .text_size(design::t_caption(cx))
             .text_color(moon(p.text_soft));

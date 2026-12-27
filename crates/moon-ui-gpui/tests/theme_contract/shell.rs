@@ -1130,14 +1130,14 @@ fn toolbar_row_budget_counts_every_rule_it_draws() {
     let drawn = fn_body(&text, "pub fn toolbar(")
         .matches("design::chrome_divider(cx, p)")
         .count();
-    let budgeted = fn_body(&text, "fn row_fit(")
-        .split_once("let rules = ")
-        .and_then(|(_, rest)| rest.split_once(';'))
-        .and_then(|(value, _)| value.trim().trim_end_matches("f32").parse::<f32>().ok())
-        .expect("row_fit must state its rule count as `let rules = <number>;`");
+    let budgeted = fn_body(&text, "fn gap_counts(")
+        .split_once("let sections: [usize; ")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .and_then(|(value, _)| value.parse::<usize>().ok())
+        .expect("each possible divider belongs to one section");
 
     assert_eq!(
-        budgeted, drawn as f32,
+        budgeted, drawn,
         "row_fit budgets {budgeted} rules while toolbar() draws {drawn}: the collapse thresholds \
          are off by the difference, which shows up only as the trailing cluster clipping at a \
          narrow window"
@@ -1291,7 +1291,7 @@ fn toolbar_orders_launchers_around_one_semantic_divider() {
 /// Reintroducing a fixed width or an always-present text segment clips translations at font scale.
 #[test]
 fn toolbar_launcher_labels_are_measured_and_all_or_none() {
-    let text = read_unsplit("controls/toolbar.rs");
+    let text = read_module_tree("controls/toolbar.rs");
     let fit = fn_body(&text, "fn row_fit(");
     let measure = fn_body(&text, "fn launcher_label_width(");
     let toolbar = fn_body(&text, "pub fn toolbar(");

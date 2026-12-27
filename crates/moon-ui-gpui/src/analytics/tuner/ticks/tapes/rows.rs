@@ -1093,12 +1093,13 @@ impl AnalyticsView {
         let badges = &self.backend.read(cx).config.badges;
         let own = |kind: u8| tapes.plays.iter().any(|play| play.kind == kind);
         // The two sides of a kind are one badge unless the user tells them apart by its look.
+        let is_light = MoonPalette::active(cx).is_light();
         let look = |badge: &Badge| {
             let (kind, short) = (badge.kind, badge.is_short);
             (
                 kind,
                 badges.code(kind, short),
-                badges.outline_color(kind, short, false),
+                badges.outline_color(kind, short, is_light),
             )
         };
         let mut fired: Vec<Badge> = Vec::new();

@@ -12,8 +12,8 @@
 //! Mutations set `layout_dirty`, and the shared debounced/quit save path writes the whole layout,
 //! so both maps are flushed by the 100 ms coordination drain and by `on_app_quit`. Visible-column
 //! sets use the parallel [`visible`] and [`set_visible`] helpers; user-selected sorts use
-//! [`saved_sort`] and [`set_sort`]. [`persist`] stays widths-only: Orders and Alerts already store
-//! their drag order in `docks.json` and must not gain a second copy here. Supporting another
+//! [`saved_sort`] and [`set_sort`]. Docked Orders and Alerts keep their group order in
+//! `docks.json`. Only their detached windows keep it here. Supporting another
 //! table's columns, order, or sort requires no table-specific storage code here.
 //!
 //! The module also owns the SIBLING per-context preferences of those tables — [`report_filters`]
@@ -408,7 +408,7 @@ pub fn restored_order(backend: &Backend, id: &str, live: &[&str]) -> Vec<SharedS
 /// share one context id, and writing on those other notifications would replace the saved
 /// order with the second table's unchanged list. An empty order that did move removes the
 /// entry, so the next open uses source order. Repeating the current list does not arm the
-/// layout saver. Orders and Alerts do not call this; their drag order stays in `docks.json`.
+/// layout saver.
 ///
 /// Args:
 ///     backend: Shared backend whose layout receives a changed order.
@@ -426,13 +426,18 @@ pub fn persist_order(
     seen: &mut Vec<SharedString>,
     cx: &mut App,
 ) {
-    let current = state.read(cx).column_order.clone();
-    if !remember_column_order(seen, &current) {
+    let current = &state.read(cx).column_order;
+    if !remember_column_order(seen, current) {
         return;
     }
     let stored: Vec<String> = current.iter().map(|key| key.to_string()).collect();
+    set_order(backend, id, &stored, cx);
+}
+
+/// Write the order explicitly, including a reset when the visible column set changes.
+pub(crate) fn set_order(backend: &Entity<Backend>, id: &str, order: &[String], cx: &mut App) {
     backend.update(cx, |b, _| {
-        if update_column_order(&mut b.layout.table_column_order, id, &stored) {
+        if update_column_order(&mut b.layout.table_column_order, id, order) {
             b.layout_dirty = true;
         }
     });

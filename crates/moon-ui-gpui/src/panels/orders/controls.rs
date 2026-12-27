@@ -261,13 +261,7 @@ impl OrdersPanel {
                     }),
             );
         }
-        div()
-            .id("orders-cols-tip")
-            .tooltip(|_window, cx| {
-                cx.new(|_| moon_ui::MoonTooltipView::new(t!("orders.columns").to_string()))
-                    .into()
-            })
-            .child(menu)
+        menu.trigger_tooltip(t!("orders.columns").to_string())
     }
 
     /// Build the settings dropdown for the current-market filter and ordering options.
@@ -280,23 +274,17 @@ impl OrdersPanel {
     ///     cx: Panel context used to build current-state menu items and callbacks.
     ///
     /// Returns:
-    ///     A tooltip host containing the configured settings dropdown.
+    ///     The settings dropdown with its trigger tooltip.
     pub(super) fn sort_menu(&self, cx: &Context<Self>) -> impl IntoElement {
         let view = cx.entity();
-        let menu = MoonDropdown::new("orders-sort")
+        MoonDropdown::new("orders-sort")
+            .trigger_tooltip(t!("orders.settings").to_string())
             .trigger_icon("icons/settings-2.svg")
             .trigger_variant(MoonButtonVariant::Ghost)
             .trigger_size(MoonButtonSize::density(cx))
             .trigger_width(design::glyph_btn_w(cx))
             .fit_menu_width(SETTINGS_MENU_MIN_W, SETTINGS_MENU_MAX_W)
-            .items(Self::sort_menu_items(&view, self.view));
-        div()
-            .id("orders-sort-tip")
-            .tooltip(|_window, cx| {
-                cx.new(|_| moon_ui::MoonTooltipView::new(t!("orders.settings").to_string()))
-                    .into()
-            })
-            .child(menu)
+            .items(Self::sort_menu_items(&view, self.view))
     }
 
     /// Build current-state settings rows for the standard dropdown selection lifecycle.

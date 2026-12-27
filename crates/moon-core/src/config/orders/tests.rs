@@ -102,6 +102,26 @@ fn pasting_a_set_without_the_switch_keeps_the_current_choice() {
     assert!(pasted.draw_take_profit);
 }
 
+/// Pasting one side keeps the other, even when the two end up identical.
+#[test]
+fn a_partial_paste_can_make_both_order_styles_equal() {
+    let mut current = OrdersStyleSet::default();
+    current.light.buy.color = [4, 5, 6];
+    let pasted = OrdersStyleSet::parse_share("[dark.buy]\ncolor = [7, 8, 9]", &current).unwrap();
+    assert_eq!(pasted.light, current.light);
+    let partial = OrdersStyleSet::parse_share(
+        "[dark.buy]\ncolor = [7, 8, 9]\n[light.trailing]\ncolor = [1, 2, 3]",
+        &current,
+    )
+    .unwrap();
+    assert_eq!(partial.light.trailing.color, [1, 2, 3]);
+    let both = OrdersStyleSet::parse_share("[light.buy]\ncolor = [7, 8, 9]", &pasted).unwrap();
+    assert_eq!(both.dark.buy.color, [7, 8, 9]);
+    assert_eq!(both.dark, both.light);
+    let text = both.to_share_string().unwrap();
+    assert_eq!(OrdersStyleSet::resolve(&text).unwrap(), (both, false));
+}
+
 /// A file with no theme table takes the legacy flat branch of `resolve`, and that branch must not
 /// reset a stored switch: a stored off stays off even in a file trimmed down to it.
 #[test]

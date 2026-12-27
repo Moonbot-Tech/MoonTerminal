@@ -5,7 +5,7 @@ use rust_i18n::t;
 
 use moon_ui::{
     MoonButtonSegment, MoonButtonSize, MoonButtonVariant, MoonDropdown, MoonMenuItem, MoonPalette,
-    MoonSize, MoonTooltipView,
+    MoonSize,
 };
 
 /// Price-scale (Y) presets matching egui `dock/controls.rs::SCALES` one-for-one.
@@ -89,7 +89,6 @@ pub(crate) fn step_scale(current: Option<f32>, scale_up: bool) -> Option<f32> {
 fn scale_dropdown(
     _cx: &App,
     scale: Option<f32>,
-    tip_id: &'static str,
     tip_key: &'static str,
     dropdown_id: &'static str,
     item_key_prefix: &'static str,
@@ -116,32 +115,25 @@ fn scale_dropdown(
     } else {
         selected_label
     };
-    div()
-        .id(tip_id)
-        .tooltip(move |_window, cx| {
-            cx.new(|_| MoonTooltipView::new(t!(tip_key).to_string()))
-                .into()
-        })
-        .child(
-            MoonDropdown::new(dropdown_id)
-                // Narrowed 20% from 72: the trigger only ever carries the magnifier plus "A" or a
-                // three-character percentage, so the freed width goes to the tab strip beside it.
-                .trigger_width_scaled(58.0)
-                .trigger_variant(MoonButtonVariant::Neutral)
-                .trigger_size(trigger_size)
-                .fit_menu_width(116.0, 560.0)
-                .segment(
-                    MoonButtonSegment::new("🔍")
-                        .color(p.text_muted)
-                        .weight(400.0),
-                )
-                .segment(
-                    MoonButtonSegment::new(trigger_val)
-                        .color(p.text)
-                        .weight(500.0),
-                )
-                .items(items),
+    MoonDropdown::new(dropdown_id)
+        .trigger_tooltip(t!(tip_key).to_string())
+        // Narrowed 20% from 72: the trigger only ever carries the magnifier plus "A" or a
+        // three-character percentage, so the freed width goes to the tab strip beside it.
+        .trigger_width_scaled(58.0)
+        .trigger_variant(MoonButtonVariant::Neutral)
+        .trigger_size(trigger_size)
+        .fit_menu_width(116.0, 560.0)
+        .segment(
+            MoonButtonSegment::new("🔍")
+                .color(p.text_muted)
+                .weight(400.0),
         )
+        .segment(
+            MoonButtonSegment::new(trigger_val)
+                .color(p.text)
+                .weight(500.0),
+        )
+        .items(items)
 }
 
 /// Builds the main window's chart-tab-strip scale dropdown beside the layout-settings button.
@@ -157,7 +149,6 @@ pub(crate) fn scale_dropdown_for_tabs(
     scale_dropdown(
         cx,
         scale,
-        "tabs-scale-tip",
         "toolbar.scale",
         "tabs-scale-dropdown",
         "scale-tab",
@@ -179,7 +170,6 @@ pub(crate) fn scale_dropdown_preview(cx: &App, p: MoonPalette) -> AnyElement {
     scale_dropdown(
         cx,
         None,
-        "tabs-scale-tip",
         "toolbar.scale",
         "tabs-scale-dropdown",
         "scale-tab",
@@ -216,7 +206,6 @@ pub(crate) fn scale_dropdown_for_trade_window(
     scale_dropdown(
         cx,
         scale,
-        "trade-window-scale-tip",
         "trade_window.scale.tip",
         "trade-window-scale-dropdown",
         "scale-trade",
@@ -242,7 +231,6 @@ pub(crate) fn scale_dropdown_for_add_stack(
     scale_dropdown(
         cx,
         scale,
-        "detached-stack-scale-tip",
         "toolbar.scale",
         "detached-stack-scale-dropdown",
         "scale-stack",

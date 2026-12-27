@@ -8,12 +8,12 @@ use moon_core::config::UiThemeMode;
 use moon_ui::{MoonTheme, moon_h_resizable, moon_resizable_panel};
 
 use super::{
-    PREVIEW_MIN_W, PREVIEW_SHARE, Split, TABLE_MIN_W, line_from, preview_width, table_floor,
+    HeldSplit, PREVIEW_MIN_W, PREVIEW_SHARE, TABLE_MIN_W, line_from, preview_width, table_floor,
 };
 use crate::screener::table::COLS;
 
 /// A preview the trader left 500 pixels wide, beside a table of the default columns.
-struct Halves(Split);
+struct Halves(HeldSplit);
 
 impl Render for Halves {
     /// Draw the splitter as the window does.
@@ -53,7 +53,9 @@ fn the_preview_is_as_wide_as_it_was_left_in_any_window(cx: &mut TestAppContext) 
             cx,
         );
     });
-    let window = cx.open_window(size(px(1000.0), px(600.0)), |_, cx| Halves(Split::new(cx)));
+    let window = cx.open_window(size(px(1000.0), px(600.0)), |_, cx| {
+        Halves(HeldSplit::new(cx))
+    });
     let mut visual = VisualTestContext::from_window(window.into(), cx);
     for (room, wanted) in [
         (1000.0, 500.0),

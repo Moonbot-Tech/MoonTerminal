@@ -267,31 +267,21 @@ impl RowShape {
         self.launchers[launcher.rung()]
     }
 
-    /// Whether the exit section (TP and the S strip) is drawn at all.
-    fn exit_section(self) -> bool {
-        self.take_profit || self.sells
+    /// Apply the tail cut before counting controls, separators or gaps.
+    fn after(self, hide: TailHide, sells: usize) -> Self {
+        Self {
+            own_trade: self.own_trade && !hide.own,
+            leverage: self.leverage && !hide.lev,
+            take_profit: self.take_profit && !hide.tp,
+            sells: self.sells && hide.sell_drop < sells,
+            live: self.live && !hide.live,
+            launchers: self.launchers,
+        }
     }
 
     /// How many of `pair` Lite draws — a two-launcher section's population.
     fn drawn(self, pair: [Launcher; 2]) -> usize {
         pair.iter().filter(|&&l| self.shows(l)).count()
-    }
-
-    /// Section rules this shape does not draw, out of the seven [`row_fit`] budgets.
-    ///
-    /// The Settings section keeps its rule whatever Lite hides: the overflow button can take that
-    /// slot, so the budget errs wide by one hairline rather than short.
-    fn dropped_rules(self) -> f32 {
-        [
-            !self.leverage,
-            !self.exit_section(),
-            !self.live,
-            self.drawn([Launcher::ProfitMonitor, Launcher::Screener]) == 0,
-            self.drawn([Launcher::Strategies, Launcher::Analytics]) == 0,
-        ]
-        .into_iter()
-        .filter(|&dropped| dropped)
-        .count() as f32
     }
 
     /// Row gaps this shape does not draw, out of the twenty-one [`row_fit`] budgets.

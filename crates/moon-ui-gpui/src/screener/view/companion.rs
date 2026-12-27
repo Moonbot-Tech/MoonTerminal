@@ -23,16 +23,13 @@
 //! own least and what the columns leave at their declared widths.
 //!
 //! The preview's width and the news' height are the trader's from then on: the window made larger,
-//! smaller or opened again gives them back as he left them, as far as it has the room ([`Split`]).
+//! smaller or opened again gives them back as he left them, as far as it has the room ([`HeldSplit`]).
 
 use gpui::*;
 use moon_core::config::ScreenerCoin;
 use moon_core::config::trade_sounds::exchange_key;
 use moon_core::session::CoreId;
-use moon_ui::{
-    MoonPalette, MoonResizableState, moon_h_resizable, moon_resizable_panel, moon_v_resizable,
-    v_flex,
-};
+use moon_ui::{MoonPalette, moon_h_resizable, moon_resizable_panel, moon_v_resizable, v_flex};
 
 use super::super::keys::{scroll_by_key, step_of};
 use super::super::level::{CoinPreview, PreviewCoin, Step};
@@ -41,7 +38,7 @@ use super::super::open::name_by_double;
 use super::super::table::{COLS, declared_width};
 use super::floor::columns_floor;
 use super::{ScreenerView, is_chosen};
-use crate::{Backend, design};
+use crate::{Backend, controls::held_split::HeldSplit, design};
 
 /// Design-unit widths the table and the preview are never narrowed under, however few the columns.
 const TABLE_MIN_W: f32 = 300.0;
@@ -53,34 +50,6 @@ const TABLE_MIN_H: f32 = 120.0;
 const NEWS_MIN_H: f32 = 70.0;
 /// Design-unit height of the open news until the trader drags the splitter.
 const NEWS_H: f32 = 150.0;
-
-/// The state of a splitter, and the room and the size it was made for. A splitter keeps the size it is
-/// first given and spreads a change of the window over both of its sides, so the one the trader left
-/// would drift with the window: it is made anew whenever either changes. That stores nothing: only his
-/// own hand does.
-struct Split {
-    state: Entity<MoonResizableState>,
-    made_for: (f32, f32),
-}
-
-impl Split {
-    /// A splitter nothing was drawn with yet.
-    fn new(cx: &mut App) -> Self {
-        Self {
-            state: cx.new(|_| MoonResizableState::default()),
-            made_for: (0.0, 0.0),
-        }
-    }
-
-    /// The state to draw a panel `size` long with, in a window with `room` for both, in pixels.
-    fn at(&mut self, room: f32, size: f32, cx: &mut App) -> &Entity<MoonResizableState> {
-        if self.made_for != (room, size) {
-            self.made_for = (room, size);
-            self.state = cx.new(|_| MoonResizableState::default());
-        }
-        &self.state
-    }
-}
 
 /// The preview, the news, and what the table keeps for them.
 pub(super) struct Companion {
@@ -102,8 +71,8 @@ pub(super) struct Companion {
     /// The line of the chosen coin, or the one it was last on.
     line: usize,
     /// The splitters of the preview and of the news.
-    side: Split,
-    under: Split,
+    side: HeldSplit,
+    under: HeldSplit,
 }
 
 impl Companion {
@@ -141,8 +110,8 @@ impl Companion {
             // The first draw knows.
             fits: false,
             line: 0,
-            side: Split::new(cx),
-            under: Split::new(cx),
+            side: HeldSplit::new(cx),
+            under: HeldSplit::new(cx),
         }
     }
 

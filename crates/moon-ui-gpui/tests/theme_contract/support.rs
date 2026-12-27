@@ -41,6 +41,26 @@ pub fn read_src(rel: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
+/// A file and its nested modules for whole-module bans. Test fixtures can name retired fields.
+pub fn read_module_tree(rel: &str) -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rust_sources(&root.join(rel).with_extension(""), &mut files);
+    let mut source = read_src(rel);
+    for path in files {
+        let part = path.strip_prefix(&root).unwrap();
+        if part
+            .iter()
+            .any(|name| name == "tests" || name == "tests.rs")
+        {
+            continue;
+        }
+        source.push('\n');
+        source.push_str(&read_src(part.to_str().expect("Rust module path")));
+    }
+    source
+}
+
 /// Source files split by a pure move, root first, then the files now holding their text.
 const SPLIT_SOURCES: &[(&str, &[&str])] = &[
     (

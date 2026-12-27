@@ -1332,7 +1332,7 @@ fn strategies_reopen_state_is_process_lifetime_only() {
     let moon = read_unsplit("strategies/tree/moon.rs");
     let actions = read_src("strategies/actions.rs");
     let ui_session = fs::read_to_string(root.join("ui_session.rs")).unwrap();
-    let layout = read_unsplit("../../moon-core/src/config/layout.rs");
+    let layout = read_module_tree("../../moon-core/src/config/layout.rs");
 
     assert!(
         main.contains("ui_session: UiSessionState,")

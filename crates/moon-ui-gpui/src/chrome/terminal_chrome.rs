@@ -933,9 +933,8 @@ fn ticker_trigger(
     shell: Entity<Shell>,
 ) -> impl IntoElement {
     let backend = backend.clone();
-    row.tooltip(|_w, cx| {
-        cx.new(|_| moon_ui::MoonTooltipView::new(t!("header.ticker_tip").to_string()))
-            .into()
+    row.tooltip(move |window, cx| {
+        crate::panels::common::text_tooltip(t!("header.ticker_tip").to_string())(window, cx)
     })
     // A single click opens the ticker coin's chart on Main, matching ticker clicks in Orders and
     // Assets; a double-click opens the coin/core picker. The first click of a double-click may

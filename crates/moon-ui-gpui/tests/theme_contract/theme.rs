@@ -678,7 +678,7 @@ fn header_core_pill_shares_the_toolbar_buttons_fit_rule() {
 /// whole body survives the exact call sites moving a few lines as the implementation lands.
 #[test]
 fn toolbar_unset_readouts_resolve_their_colour_through_readout_color() {
-    let source = read_unsplit("controls/toolbar.rs");
+    let source = read_module_tree("controls/toolbar.rs");
     let signature = "pub fn toolbar(";
     assert_eq!(
         source.matches(signature).count(),

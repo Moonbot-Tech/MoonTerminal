@@ -78,7 +78,7 @@ hotkeys.market_entry.no_venue: "Chưa gửi lệnh vào thị trường %{market
 hotkeys.market_entry.no_price: "Chưa gửi lệnh vào thị trường %{market}: báo giá của core không có giá tốt nhất (ask cho Long, bid cho Short)."
 hotkeys.market_entry.no_terms: "Chưa gửi lệnh vào thị trường %{market}: không có khối lượng lệnh hoặc không tìm thấy chiến lược thủ công — chi tiết trong log."
 hotkeys.market_entry.failed: "Chưa gửi lệnh vào thị trường %{market} — chi tiết trong log."
-hotkeys.market_entry.not_in_workspace: "Chưa gửi lệnh vào thị trường %{market}: cửa sổ này không giao dịch với lõi của thị trường này."
+hotkeys.market_entry.not_in_workspace: "Chưa gửi lệnh vào thị trường %{market}: cửa sổ này không giao dịch với core của thị trường này."
 hotkeys.split_order: "Split Order %{n}"
 hotkeys.split_order_hint: "Chia lệnh thoát đang hoạt động dưới con trỏ thành %{n} phần. Nếu dưới con trỏ không có lệnh phù hợp, cặp này phải có đúng một lệnh thoát đang hoạt động."
 hotkeys.split_order_x: "Split Order X"

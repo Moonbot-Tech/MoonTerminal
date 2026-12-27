@@ -13,11 +13,13 @@ use super::{
 /// Context ids of the tables whose dragged order this module stores.
 ///
 /// Report, Screener, Assets, and each Core Status data table, dock and window where both exist.
-/// Screener is window-only. By IP is absent: that view is a tree with a fixed column sequence.
+/// Orders and Alerts use this store for their windows only. By IP has a fixed column sequence.
 const COLUMN_ORDER_IDS: &[&str] = &[
     "report-table-v2:dock",
     "report-table-v2:win",
     "screener-table:win",
+    "orders-table:win",
+    "alerts-table:win",
     "assets-table:dock",
     "assets-table:win",
     "core-status-table:dock",

@@ -1160,13 +1160,7 @@ impl ScreenerView {
             ),
         ]
         .join("\n");
-        div()
-            .id("screener-filters-tip")
-            .tooltip(move |_window, cx| {
-                cx.new(|_| moon_ui::MoonTooltipView::new(tip.clone()))
-                    .into()
-            })
-            .child(menu)
+        menu.trigger_tooltip(tip)
     }
 
     /// Seconds until the Listed answers can exist, while the table is empty because the Listed
@@ -1185,7 +1179,7 @@ impl ScreenerView {
     }
 
     /// Add the Screener's own row model to the shared column chooser.
-    fn columns_menu(&self, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
+    fn columns_menu(&self, window: &Window, cx: &Context<Self>) -> MoonDropdown {
         let view = cx.entity();
         let room = window.viewport_size().height - design::ui_px(cx, AROUND_MENU_H);
         // The row model sits with the view controls rather than the column list. The click reads
@@ -1256,9 +1250,8 @@ impl ScreenerView {
                     .id("scr-coin-tip")
                     .flex_none()
                     .w(px(FILTER_BOX_W))
-                    .tooltip(move |_window, cx| {
-                        cx.new(|_| moon_ui::MoonTooltipView::new(column_title("market")))
-                            .into()
+                    .tooltip(move |window, cx| {
+                        crate::panels::common::text_tooltip(column_title("market"))(window, cx)
                     })
                     .child(
                         MoonInput::new("scr-coin")
@@ -1292,10 +1285,7 @@ impl ScreenerView {
                     .truncate()
                     .text_size(design::t_body(cx))
                     .text_color(rgb(p.text_muted))
-                    .tooltip(move |_window, cx| {
-                        cx.new(|_| moon_ui::MoonTooltipView::new(count_text.clone()))
-                            .into()
-                    })
+                    .tooltip(crate::panels::common::text_tooltip(count_text))
                     .child(count.head),
             )
             .children(count_tail)

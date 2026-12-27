@@ -88,7 +88,7 @@ station_mcp.tunnel_id_invalid: "这不是 OpenAI 隧道 ID：它以 tunnel_ 开�
 station_mcp.tunnel_key: "隧道的 OpenAI 密钥"
 station_mcp.tunnel_connect: "连接 ChatGPT"
 station_mcp.tunnel_disconnect: "断开 ChatGPT"
-station_mcp.tunnel_next: "在 ChatGPT 中：Plugins → + → Add custom MCP server → Connection 选 Tunnel，填入此 ID，Authentication 选 No authentication。首次调用时 ChatGPT 会显示一个代码：在批准连接中输入它，并选择核心和权限。"
+station_mcp.tunnel_next: "在 ChatGPT 中：Plugins → + → Add custom MCP server → Connection 选 Tunnel，填入此 ID，Authentication 选 No authentication。首次调用时 ChatGPT 会显示一个代码：在批准连接中输入它，并选择内核和权限。"
 station_mcp.tunnel_online: "隧道已与 OpenAI 连接。"
 station_mcp.tunnel_connecting: "服务站正在连接 OpenAI…"
 station_mcp.tunnel_key_rejected: "OpenAI 拒绝了该密钥：请确认它未被撤销且具有 Tunnels 权限。"

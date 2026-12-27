@@ -5,7 +5,7 @@ presets.skipped: "Se omite lo siguiente por falta de compatibilidad con esta ver
 presets.name.style_moonbot: "Clásico"
 presets.description.style_moonbot: "Como en Moonbot Classic, con monedas y BTC a la izquierda, gráfico con su libro de órdenes y detecciones arriba."
 presets.name.arbitrage: "Arbitraje"
-presets.description.arbitrage: "Clásico con libros de otras bolsas alineados con el gráfico para ver el mejor precio."
+presets.description.arbitrage: "Clásico con libros de otros exchanges alineados con el gráfico para ver el mejor precio."
 presets.name.scalping: "Scalping"
 presets.description.scalping: "Escalera de precios, burbujas de operaciones y libros de órdenes para entrar rápido desde el gráfico."
 presets.name.full_auto: "Piloto automático"
