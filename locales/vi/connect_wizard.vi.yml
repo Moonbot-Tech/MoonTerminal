@@ -371,7 +371,6 @@ connect_wizard.move.note.checking: "Đang xem máy chủ có phù hợp không�
 connect_wizard.move.note.server_fits: "Phù hợp với lõi Moonbot, cổng %{port} còn trống"
 connect_wizard.move.note.installing: "Đang tải cài đặt lên và cài lõi…"
 connect_wizard.move.note.installed: "Đã cài vào thư mục %{dir}, chưa khởi động"
-connect_wizard.move.note.removed: "Đã xóa khỏi máy chủ"
 connect_wizard.move.note.stopping: "Đang yêu cầu lõi cũ dừng…"
 connect_wizard.move.note.refused: "Lệnh bán có mô phỏng %{n}"
 connect_wizard.move.note.refused_unknown: "Lõi cũ vẫn chưa dừng"

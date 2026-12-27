@@ -70,8 +70,6 @@ fn waiting_repeats_shutdown_until_a_click_or_cancellation() {
     assert_eq!(decide(), Command::Retry);
     send.send(Command::Retry).unwrap();
     assert_eq!(decide(), Command::Retry);
-    send.send(Command::Cancel).unwrap();
-    assert_eq!(decide(), Command::Cancel);
     drop(send);
     assert_eq!(decide(), Command::Cancel);
 }
@@ -81,9 +79,9 @@ fn cancellation_beats_an_earlier_click_and_survives_a_lost_owner() {
     let (send, answers) = std::sync::mpsc::channel();
     assert!(!super::cancellation_requested(&answers));
     send.send(super::Command::Retry).unwrap();
-    send.send(super::Command::Cancel).unwrap();
-    assert!(super::cancellation_requested(&answers));
     drop(send);
+    assert!(super::cancellation_requested(&answers));
+    // A second check cannot consume or reverse the cancellation.
     assert!(super::cancellation_requested(&answers));
 }
 

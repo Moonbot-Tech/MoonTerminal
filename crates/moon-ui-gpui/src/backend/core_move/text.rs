@@ -7,7 +7,7 @@ use rust_i18n::t;
 /// in place — a line a second would push the move's real lines out of its capped log.
 pub(super) fn step(step: &MoveStep) -> Option<String> {
     let line = match step {
-        MoveStep::SnapshotReceiving { .. } => return None,
+        MoveStep::SnapshotReceiving { .. } | MoveStep::Removed => return None,
         MoveStep::SnapshotTaken { bytes, exchange } => t!(
             "core_move.step.snapshot",
             size = megabytes(*bytes as u64),
@@ -50,7 +50,6 @@ pub(super) fn step(step: &MoveStep) -> Option<String> {
             deleted = deleted
         ),
         MoveStep::Finished => t!("core_move.step.finished"),
-        MoveStep::Removed => t!("core_move.step.removed"),
         MoveStep::Warning(kind, detail) => {
             let key = match kind {
                 MoveWarning::CheckStartup => "core_move.check_autostart",

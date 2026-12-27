@@ -395,10 +395,10 @@ impl Plan {
     }
 
     /// Write the old core's strategy set to the new core, which must run. Fails only when the
-    /// carry is required; otherwise a failure is a warning and the snapshot's file stands in.
-    pub fn carry_strategies(&self, say: &mut dyn FnMut(MoveStep)) -> anyhow::Result<()> {
+    /// carry is required. A warning and false leave the snapshot's file to stand in.
+    pub fn carry_strategies(&self, say: &mut dyn FnMut(MoveStep)) -> anyhow::Result<bool> {
         let Some(set) = &self.strategies else {
-            return Ok(());
+            return Ok(true);
         };
         let host = self
             .packet
@@ -412,14 +412,14 @@ impl Plan {
                     written: carried.written,
                     deleted: carried.deleted,
                 });
-                Ok(())
+                Ok(true)
             }
             Err(e) if !self.carry_required => {
                 say(MoveStep::Warning(
                     MoveWarning::StrategiesNotConfirmed,
                     format!("{e:#}"),
                 ));
-                Ok(())
+                Ok(false)
             }
             Err(e) => Err(e.context(
                 "the new core's strategies are NOT confirmed as the old core's (they may be \

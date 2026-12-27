@@ -79,8 +79,6 @@ pub(crate) enum StepNote {
     Installing,
     /// The new core is installed in `dir`, not started.
     Installed { dir: String },
-    /// The new core was taken off the server again.
-    Removed,
     /// The old core is being asked to stop.
     Stopping,
     /// The old core refuses to stop, with `open_deals` unfinished deals (`None`: not read).

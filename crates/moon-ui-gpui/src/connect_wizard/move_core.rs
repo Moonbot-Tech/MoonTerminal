@@ -639,14 +639,6 @@ pub(super) fn failure_text(outcome: &FailOutcome, stop_broke: bool) -> (String, 
             old_runs(),
             t!("core_move.outcome.new_left", dir = dir).to_string(),
         ),
-        FailOutcome::OldStopped { dir } => (
-            t!("core_move.outcome.old_stopped_head").to_string(),
-            t!("core_move.outcome.old_stopped_body", dir = dir).to_string(),
-        ),
-        FailOutcome::Started { dir } => (
-            t!("core_move.outcome.started_head").to_string(),
-            t!("core_move.outcome.started_body", dir = dir).to_string(),
-        ),
         FailOutcome::Lost => (
             t!("core_move.outcome.lost_head").to_string(),
             t!("core_move.outcome.lost_body").to_string(),

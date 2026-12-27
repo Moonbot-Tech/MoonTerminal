@@ -186,8 +186,7 @@ fn failed_at_install_skips_the_rest() {
     );
 }
 
-/// A cancel on the held stop marks that step cancelled and the later ones not needed; the
-/// removed new core shows on the install step.
+/// Cancelling a held shutdown must leave the installed destination in view.
 #[test]
 fn cancelled_on_the_held_stop() {
     let mut events = first_three();
@@ -199,10 +198,6 @@ fn cancelled_on_the_held_stop() {
         ),
         s(67),
     ));
-    events.push((
-        mark(StepId::Install, StepState::Done, StepNote::Removed),
-        s(90),
-    ));
     events.push((StepEvent::Cancelled, s(91)));
     let steps = fold(events);
     use StepState::*;
@@ -210,7 +205,12 @@ fn cancelled_on_the_held_stop() {
         states(&steps),
         [Done, Done, Done, Skipped, Skipped, Skipped]
     );
-    assert_eq!(steps.rows()[2].note, Some(StepNote::Removed));
+    assert_eq!(
+        steps.rows()[2].note,
+        Some(StepNote::Installed {
+            dir: "mbcorea".into()
+        })
+    );
     assert_eq!(steps.rows()[3].note, Some(StepNote::Cancelled));
     assert_eq!(steps.rows()[4].note, Some(StepNote::NotNeeded));
 }

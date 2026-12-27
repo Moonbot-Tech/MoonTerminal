@@ -371,7 +371,6 @@ connect_wizard.move.note.checking: "Дивимося, чи підходить с
 connect_wizard.move.note.server_fits: "Підходить для ядра Moonbot, порт %{port} вільний"
 connect_wizard.move.note.installing: "Завантажуємо налаштування і ставимо ядро…"
 connect_wizard.move.note.installed: "Встановлено в теку %{dir}, ще не запущено"
-connect_wizard.move.note.removed: "Видалено з сервера"
 connect_wizard.move.note.stopping: "Просимо старе ядро зупинитися…"
 connect_wizard.move.note.refused: "Активних продажів з емулятором %{n}"
 connect_wizard.move.note.refused_unknown: "Старе ядро поки не зупиняється"

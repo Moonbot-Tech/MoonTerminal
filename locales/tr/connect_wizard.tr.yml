@@ -371,7 +371,6 @@ connect_wizard.move.note.checking: "Sunucunun uygun olup olmadığına bakılıy
 connect_wizard.move.note.server_fits: "Moonbot çekirdeği için uygun, %{port} portu boş"
 connect_wizard.move.note.installing: "Ayarlar yükleniyor ve çekirdek kuruluyor…"
 connect_wizard.move.note.installed: "%{dir} klasörüne kuruldu, henüz başlatılmadı"
-connect_wizard.move.note.removed: "Sunucudan silindi"
 connect_wizard.move.note.stopping: "Eski çekirdekten durması isteniyor…"
 connect_wizard.move.note.refused: "Emülatör dahil etkin satış %{n}"
 connect_wizard.move.note.refused_unknown: "Eski çekirdek henüz durmuyor"

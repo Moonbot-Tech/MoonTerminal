@@ -123,10 +123,6 @@ pub(crate) enum FailOutcome {
     OldRuns,
     /// The new installation may exist. An error does not grant permission to remove it.
     NewLeft { dir: String },
-    /// The old core is down and the new one in `dir` installed, never started.
-    OldStopped { dir: String },
-    /// The new core in `dir` was started (or its start tried); the old one may be down.
-    Started { dir: String },
     /// The move's thread ended without a word.
     Lost,
     /// The new core runs at `address`, but this terminal could not be pointed at it.
@@ -339,10 +335,11 @@ impl Backend {
             return;
         }
         if let Some(commands) = job.commands.as_ref() {
-            let _ = commands.send(command);
             if command == Command::Cancel {
-                // Even if Started is already in the UI queue, cancel the local switch.
+                // Dropping the only sender also cancels a switch already queued for the UI.
                 job.commands = None;
+            } else {
+                let _ = commands.send(command);
             }
             job.answering = true;
             cx.notify();

@@ -111,12 +111,6 @@ struct Progress<'a> {
     /// The step a failure is reported at: the step under way, unless [`Progress::fail_at`] named
     /// another one for the failure about to follow.
     current: Cell<StepId>,
-    /// The old core's strategy count, once read.
-    strategies: Cell<Option<usize>>,
-    /// Whether the settings archive carries the report database.
-    history: Cell<bool>,
-    /// Whether the new core's strategies went unconfirmed.
-    strategies_unconfirmed: Cell<bool>,
 }
 
 impl<'a> Progress<'a> {
@@ -125,9 +119,6 @@ impl<'a> Progress<'a> {
             tx,
             start: Instant::now(),
             current: Cell::new(StepId::Settings),
-            strategies: Cell::new(None),
-            history: Cell::new(false),
-            strategies_unconfirmed: Cell::new(false),
         }
     }
 
@@ -167,12 +158,6 @@ impl<'a> Progress<'a> {
                 StepState::Running,
                 StepNote::TakingSettings,
             ),
-            MoveStep::OldStrategies { strategies, .. } => self.strategies.set(Some(*strategies)),
-            MoveStep::Composed { report_db, .. } => self.history.set(report_db.is_some()),
-            MoveStep::Warning(MoveWarning::StrategiesNotConfirmed, _) => {
-                self.strategies_unconfirmed.set(true)
-            }
-            MoveStep::Removed => self.mark(StepId::Install, StepState::Done, StepNote::Removed),
             _ => {}
         }
         if let Some(line) = text::step(step) {
@@ -201,38 +186,30 @@ pub(super) fn run(
     answers: &mpsc::Receiver<Command>,
 ) {
     let progress = Progress::new(tx);
-    let mut say = |step: MoveStep| progress.saw(&step);
     let mut stage = Stage::Nothing;
     let source = old.as_ref().map(CoreTarget::text).unwrap_or_default();
     let destination = format!("{}:{}", form.public_ip, form.proto_port);
-    let interrupted = Cell::new(false);
-    let cancelled = || {
-        if cancellation_requested(answers) {
-            interrupted.set(true);
-        }
-        interrupted.get()
-    };
     let moved = run_move(
-        uid, &mut form, old, reports, initial, tx, answers, &progress, &mut say, &mut stage,
-        &cancelled,
+        uid, &mut form, old, reports, initial, answers, &progress, &mut stage,
     );
+    let cancelled = cancellation_requested(answers);
     let event = match moved {
-        _ if cancelled() => Event::Cancelled(stage.cancellation(&source, &destination, &form.dir)),
-        Ok(true) => Event::Started {
+        Ok(true) if !cancelled => Event::Started {
             interrupted: stage.cancellation(&source, &destination, &form.dir),
             address: destination,
         },
-        Ok(false) => Event::Cancelled(stage.cancellation(&source, &destination, &form.dir)),
-        Err(e) => Event::Failed {
+        Err(e) if !cancelled => Event::Failed {
             reason: login_failure_text(&e, &form.first),
             step: Some(progress.current.get()),
-            outcome: match stage {
-                Stage::Nothing => FailOutcome::OldRuns,
-                Stage::Installing | Stage::Stopping => FailOutcome::NewLeft { dir: form.dir },
-                Stage::OldStopped => FailOutcome::OldStopped { dir: form.dir },
-                Stage::Starting | Stage::Running => FailOutcome::Started { dir: form.dir },
+            // After shutdown, failures stay in the retry loop. Saving the
+            // address has its own retry in the backend.
+            outcome: if stage == Stage::Nothing {
+                FailOutcome::OldRuns
+            } else {
+                FailOutcome::NewLeft { dir: form.dir }
             },
         },
+        _ => Event::Cancelled(stage.cancellation(&source, &destination, &form.dir)),
     };
     let _ = tx.send(event);
 }
@@ -259,13 +236,13 @@ fn run_move(
     old: anyhow::Result<CoreTarget>,
     reports: Option<moon_core::db::ReportTx>,
     initial: Option<super::ReportStamp>,
-    tx: &mpsc::Sender<Event>,
     answers: &mpsc::Receiver<Command>,
     progress: &Progress,
-    say: &mut dyn FnMut(MoveStep),
     stage: &mut Stage,
-    cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<bool> {
+    let tx = progress.tx;
+    let cancelled = &|| cancellation_requested(answers);
+    let say = &mut |step: MoveStep| progress.saw(&step);
     let send = |event: Event| {
         let _ = tx.send(event);
     };
@@ -302,8 +279,8 @@ fn run_move(
         StepId::Settings,
         StepState::Done,
         StepNote::SettingsTaken {
-            strategies: progress.strategies.get(),
-            history: progress.history.get(),
+            strategies: plan.strategies.as_ref().map(|set| set.strategies.len()),
+            history: plan.archive.report_db.is_some(),
         },
     );
     progress.mark(StepId::Server, StepState::Running, StepNote::CheckingServer);
@@ -508,7 +485,7 @@ fn run_move(
                         StepId::Settings,
                         StepState::Done,
                         StepNote::SettingsTaken {
-                            strategies: progress.strategies.get(),
+                            strategies: plan.strategies.as_ref().map(|set| set.strategies.len()),
                             history: true,
                         },
                     );
@@ -551,9 +528,8 @@ fn run_move(
             anyhow::ensure!(!cancelled(), "move cancelled");
             let logged_in = settle(&conn, &privilege, &dir, &send);
             anyhow::ensure!(!cancelled(), "move cancelled");
-            progress.strategies_unconfirmed.set(false);
-            plan.carry_strategies(say)?;
-            if progress.strategies_unconfirmed.get() {
+            let strategies = plan.carry_strategies(say)?;
+            if !strategies {
                 match check(&t!("core_move.check_strategies"), true) {
                     Command::Confirm => {}
                     action => return Ok(Some(action)),
@@ -576,7 +552,7 @@ fn run_move(
                 StepState::Done,
                 StepNote::Started {
                     logged_in,
-                    strategies: !progress.strategies_unconfirmed.get(),
+                    strategies,
                 },
             );
             Ok(None)
@@ -630,7 +606,7 @@ fn next_action(stage: Stage, destination: core_move::Destination) -> anyhow::Res
 fn cancellation_requested(answers: &mpsc::Receiver<Command>) -> bool {
     loop {
         match answers.try_recv() {
-            Ok(Command::Cancel) | Err(mpsc::TryRecvError::Disconnected) => return true,
+            Err(mpsc::TryRecvError::Disconnected) => return true,
             Err(mpsc::TryRecvError::Empty) => return false,
             Ok(_) => {}
         }
