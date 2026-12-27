@@ -206,33 +206,9 @@ pub(in crate::analytics) fn bucket_frac(bi: usize, n: usize) -> f32 {
     }
 }
 
-/// Exact normalized span of a hover column, including f32 rounding and clipped ends.
-fn hover_column(bi: usize, n: usize) -> (f32, f32) {
-    let step = 1.0 / n.saturating_sub(1).max(1) as f32;
-    let centre = bi as f32 * step;
-    (
-        (centre - step / 2.0).max(0.0),
-        (centre + step / 2.0).min(1.0),
-    )
-}
-
-/// Find the highest half-open column containing the pointer; uncovered regions return `None`.
+/// The closest plotted bucket owns the pointer, including both ends of a one-bucket plot.
 pub(in crate::analytics) fn hover_bucket_at(frac: f32, n: usize) -> Option<usize> {
-    if !frac.is_finite() || !(0.0..=1.0).contains(&frac) {
-        return None;
-    }
-    // Left edges are monotonic; the last matching left edge keeps topmost ties.
-    let (mut lo, mut hi) = (0, n);
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        if hover_column(mid, n).0 <= frac {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    let bi = lo.checked_sub(1)?;
-    (frac < hover_column(bi, n).1).then_some(bi)
+    (n > 0 && (0.0..=1.0).contains(&frac)).then(|| (frac * (n - 1) as f32).round() as usize)
 }
 
 /// One shown core's line in the popup.

@@ -10,48 +10,24 @@ use crate::analytics::summary::state::{CoreLines, SummaryUi};
 use moon_core::db::analytics::{CoreSeries, DayPoint, Summary};
 use moon_ui::MoonPalette;
 
-/// Independent old layout oracle: last-painted half-open column owns the pointer.
-fn old_hover_bucket(frac: f32, n: usize) -> Option<usize> {
-    let step = 1.0 / n.saturating_sub(1).max(1) as f32;
-    (0..n).rev().find(|&bi| {
-        let centre = bi as f32 * step;
-        let left = (centre - step / 2.0).max(0.0);
-        let right = (centre + step / 2.0).min(1.0);
-        left <= frac && frac < right
-    })
-}
-
-/// Ideal-grid rounding loses f32 edges and the one-bucket gap, shifting popup identity.
+/// A one-hour chart owns the entire plot. A tie goes to the next plotted point.
 #[test]
-fn single_hover_matches_all_old_columns_and_shared_edges() {
-    for n in 1usize..=500 {
-        let step = 1.0 / n.saturating_sub(1).max(1) as f32;
-        for bi in 0..n {
-            let centre = bi as f32 * step;
-            let left = (centre - step / 2.0).max(0.0);
-            let right = (centre + step / 2.0).min(1.0);
-            for sample in 0..=8 {
-                let frac = left + (right - left) * sample as f32 / 8.0;
-                assert_eq!(
-                    hover_bucket_at(frac, n),
-                    old_hover_bucket(frac, n),
-                    "n={n} bi={bi} frac={frac:?}"
-                );
-            }
-            assert_eq!(hover_bucket_at(left, n), old_hover_bucket(left, n));
-            assert_eq!(hover_bucket_at(right, n), old_hover_bucket(right, n));
-            if bi + 1 < n {
-                let next_left = ((bi + 1) as f32 * step - step / 2.0).max(0.0);
-                if next_left == right {
-                    assert_eq!(hover_bucket_at(right, n), Some(bi + 1));
-                }
-            }
+fn hover_follows_the_nearest_point_across_the_whole_plot() {
+    for frac in [0.0, 0.5, 0.5001, 1.0] {
+        assert_eq!(hover_bucket_at(frac, 1), Some(0));
+    }
+    for n in 2usize..=500 {
+        for index in 0..n {
+            let frac = super::bucket_frac(index, n);
+            assert_eq!(hover_bucket_at(frac, n), Some(index));
         }
     }
-    assert_eq!(hover_bucket_at(0.5, 1), None);
-    assert_eq!(hover_bucket_at(0.5001, 1), None);
-    assert_eq!(hover_bucket_at(1.0, 1), None);
+    assert_eq!(hover_bucket_at(0.2499, 3), Some(0));
+    assert_eq!(hover_bucket_at(0.25, 3), Some(1));
+    assert_eq!(hover_bucket_at(0.75, 3), Some(2));
     assert_eq!(hover_bucket_at(0.0, 0), None);
+    assert_eq!(hover_bucket_at(f32::NAN, 2), None);
+    assert_eq!(hover_bucket_at(1.1, 2), None);
 }
 
 /// Twenty synthetic cores over ten days; core `i` earns `i - 8` per day, so core 19 leads and
