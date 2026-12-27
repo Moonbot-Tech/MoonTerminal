@@ -1145,27 +1145,26 @@ pub(super) fn drain_commands(
                 let result = trade::market_sell_position(client, server.id, market);
                 report_rejection(tx, cmd, &result);
             }
-            Ok(CoreCmd::LimitClosePosition { market, arms }) => {
+            Ok(
+                ref cmd @ CoreCmd::LimitClosePosition {
+                    ref market,
+                    ref arms,
+                },
+            ) => {
                 let known = if arms.is_empty() {
                     Vec::new()
                 } else {
                     client
                         .snapshot()
-                        .map(|snapshot| trade::market_uids(&snapshot, &market))
+                        .map(|snapshot| trade::market_uids(&snapshot, market))
                         .unwrap_or_default()
                 };
-                match trade::limit_close_position(client, server.id, &market) {
-                    Ok(()) => {
-                        for arm in arms {
-                            let _ = arm.try_send((std::time::Instant::now(), known.clone()));
-                        }
+                let result = trade::limit_close_position(client, server.id, market);
+                report_rejection(tx, cmd, &result);
+                if result.is_ok() {
+                    for arm in arms {
+                        let _ = arm.try_send((std::time::Instant::now(), known.clone()));
                     }
-                    Err(error) => super::service::command_failed(
-                        tx,
-                        "shell.engine_action.limit_close",
-                        market,
-                        error,
-                    ),
                 }
             }
             Ok(

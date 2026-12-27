@@ -1083,40 +1083,6 @@ fn the_core_prices_the_sell_only_where_it_matches_the_screen() {
     ));
 }
 
-/// A delayed click cannot claim an order already present at submission, nor can a
-/// discarded sibling remove its receipt.
-#[test]
-fn stops_wait_for_their_own_dispatch_and_exclude_intervening_orders() {
-    use super::types::{PendingStop, StopIntent};
-    use std::sync::mpsc::{TryRecvError, sync_channel};
-    let pending = || {
-        let (arm, dispatch) = sync_channel(1);
-        (
-            arm,
-            PendingStop {
-                dispatch,
-                before_uids: [7].into_iter().collect(),
-                incarnation: Some(1),
-                entry: None,
-                short: false,
-                intent: StopIntent::Carry(95.0),
-                at: None,
-            },
-        )
-    };
-    let (first, mut lost) = pending();
-    let (second, mut kept) = pending();
-    drop(first);
-    assert_eq!(lost.submitted(), Err(TryRecvError::Disconnected));
-    assert_eq!(kept.submitted(), Err(TryRecvError::Empty));
-    let sent = Instant::now();
-    second.send((sent, vec![8])).unwrap();
-    drop(second);
-    assert_eq!(kept.submitted(), Ok(sent));
-    assert_eq!(kept.before_uids, [7, 8].into_iter().collect());
-    assert_eq!(kept.submitted(), Ok(sent));
-}
-
 /// An opposing entry and snapshot order never select the exit side.
 #[test]
 fn join_needs_one_side_with_a_pair() {

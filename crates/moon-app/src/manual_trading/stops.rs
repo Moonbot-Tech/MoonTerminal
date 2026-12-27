@@ -182,21 +182,9 @@ impl ManualEdit<'_> {
             }),
             ..Default::default()
         };
-        let order = StopEntry {
-            price,
-            tick: self
-                .session
-                .market_source()
-                .price_tick(core, market)
-                .unwrap_or_default(),
-            marketable: entry != price,
-            strategy: strategy_id,
-            hook,
-        };
-        Some(
-            self.desk()
-                .queue_stop_intent(core, market, short, Some(order), StopIntent::Now(form)),
-        )
+        let mut desk = self.desk();
+        let order = desk.entry(core, market, price, entry, strategy_id, hook);
+        Some(desk.queue_stop_intent(core, market, short, Some(order), StopIntent::Now(form)))
     }
 
     /// Queue the stop-loss a position's closing orders hold, so the limit close the core is about
@@ -299,19 +287,32 @@ impl StopDesk<'_> {
         // line does not move.
         let pct = GroupExitSettings::wire_stop_loss_pct(exit.stop_loss_pct).unwrap_or(0.0);
         (exit.stop_loss_enabled && pct < 0.0).then(|| {
-            let order = StopEntry {
-                price,
-                tick: self
-                    .session
-                    .market_source()
-                    .price_tick(core, market)
-                    .unwrap_or_default(),
-                marketable: entry != price,
-                strategy: 0,
-                hook: None,
-            };
+            let order = self.entry(core, market, price, entry, 0, None);
             self.queue_stop_intent(core, market, short, Some(order), StopIntent::AtFill { pct })
         })
+    }
+
+    /// Use the same price grid and crossing rule for bare and strategy entries.
+    fn entry(
+        &self,
+        core: CoreId,
+        market: &str,
+        price: f64,
+        expected: f64,
+        strategy: u64,
+        hook: Option<u64>,
+    ) -> StopEntry {
+        StopEntry {
+            price,
+            tick: self
+                .session
+                .market_source()
+                .price_tick(core, market)
+                .unwrap_or_default(),
+            marketable: expected != price,
+            strategy,
+            hook,
+        }
     }
 
     /// Remember what to write to the next order of this side that appears in `market`.

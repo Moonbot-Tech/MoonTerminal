@@ -393,6 +393,17 @@ fn an_armed_stop_survives_a_link_drop_but_not_a_core_restart() {
     use moon_core::feed::{ConnStatus, FeedMsg};
     let mut session = session();
     session.store_mut().ensure(CORE);
+    let buy = |uid| moon_core::feed::OrderRow {
+        buy_price: 100.0,
+        strat_id: 0,
+        ..resting_buy(uid, MARKET)
+    };
+    session
+        .store_mut()
+        .core_mut(CORE)
+        .unwrap()
+        .order_lines
+        .update(&[buy(1)], 0);
     let mut state = ManualTrading::default();
     let mut desk = StopDesk {
         state: &mut state,
@@ -403,11 +414,18 @@ fn an_armed_stop_survives_a_link_drop_but_not_a_core_restart() {
         stop_loss_pct: -3.0,
         ..Default::default()
     };
+    // A rejected sibling must not disarm a click still waiting on settings.
+    drop(desk.queue_bare_stop(CORE, MARKET, 100.0, 100.0, false, exit));
     let arm = desk
         .queue_bare_stop(CORE, MARKET, 100.0, 100.0, false, exit)
         .unwrap();
-    arm.send((Instant::now(), Vec::new())).unwrap();
+    assert!(desk.tick().1.is_empty());
+    assert_eq!(desk.state.pending_stops.values().next().unwrap().len(), 1);
+    // A matching order appeared while this click waited. It belongs to neither click.
+    arm.send((Instant::now(), vec![2])).unwrap();
+    drop(arm);
     let data = session.store_mut().core_mut(CORE).unwrap();
+    data.order_lines.update(&[buy(1), buy(2)], 0);
     data.apply(FeedMsg::Status(ConnStatus::Disconnected));
     data.apply(FeedMsg::Status(ConnStatus::Ready));
     let mut desk = StopDesk {
@@ -418,10 +436,7 @@ fn an_armed_stop_survives_a_link_drop_but_not_a_core_restart() {
     assert!(!desk.state.pending_stops.is_empty());
     let data = session.store_mut().core_mut(CORE).unwrap();
     data.apply(FeedMsg::CoreProcessRestarted);
-    let mut buy = resting_buy(1, MARKET);
-    buy.buy_price = 100.0;
-    buy.strat_id = 0;
-    data.order_lines.update(&[buy], 0);
+    data.order_lines.update(&[buy(3)], 0);
     let mut desk = StopDesk {
         state: &mut state,
         session: &session,
