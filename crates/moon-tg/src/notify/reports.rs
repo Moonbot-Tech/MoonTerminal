@@ -38,13 +38,6 @@ struct Due {
     view: moon_core::config::telegram_menu::ReportView,
 }
 
-/// What a test hands the read instead of the report database: one page for every due report.
-#[derive(Clone)]
-pub(crate) struct InjectedAuto {
-    pub(crate) html: String,
-    pub(crate) cores: Option<Vec<u64>>,
-}
-
 /// A due report's read: the page, `None` when there is nothing to report to the chat, or `Err`
 /// when the database could not be read.
 type Read = Result<Option<AutoPage>, ()>;
@@ -65,17 +58,20 @@ pub(crate) fn run(host: &mut dyn TgHost, store: &Arc<Mutex<NotifyStore>>, now_ut
     {
         return;
     }
-    let due = due_reports(host, &lock_store(store).file, now_utc);
+    let zone = host.report_zone();
+    let due = due_reports(host, &lock_store(store).file, now_utc, &zone);
     if due.is_empty() {
         return;
     }
+    #[cfg(test)]
     let injected = host.state().injected_auto.clone();
+    #[cfg(not(test))]
+    let injected = None;
     let bot = &host.config().telegram.bot;
     let inputs = AutoInputs {
-        zone: host.report_zone(),
+        zone,
         basis: bot.period_basis,
         layout: bot.message_layout.report.sanitized(),
-        view: bot.report_view,
         order: CoreOrder::new(host.config()),
         names: CoreNames::from_servers(&host.config().servers),
         // Injected pages read no database, so a test host needs no session.
@@ -104,9 +100,8 @@ pub(crate) fn run(host: &mut dyn TgHost, store: &Arc<Mutex<NotifyStore>>, now_ut
 ///     host: Pairing, grants and the report zone.
 ///     file: Notifications document, read under the caller's lock.
 ///     now_utc: Current UTC Unix seconds.
-fn due_reports(host: &dyn TgHost, file: &NotifyFile, now_utc: i64) -> Vec<Due> {
+fn due_reports(host: &dyn TgHost, file: &NotifyFile, now_utc: i64, zone: &TimeZone) -> Vec<Due> {
     let telegram = &host.config().telegram;
-    let zone = host.report_zone();
     let mut due = Vec::new();
     for (&chat, entry) in &file.chats {
         if !telegram.authorized_chat_ids.contains(&chat) || !entry.settings.reports.any() {
@@ -119,7 +114,7 @@ fn due_reports(host: &dyn TgHost, file: &NotifyFile, now_utc: i64) -> Vec<Due> {
             if !entry.settings.reports.on(kind) {
                 continue;
             }
-            let Some(window) = auto_window(kind, now_utc, &zone) else {
+            let Some(window) = auto_window(kind, now_utc, zone) else {
                 continue;
             };
             let recorded = entry.ledger.reports.slot(kind).slot_utc;
@@ -138,22 +133,9 @@ fn due_reports(host: &dyn TgHost, file: &NotifyFile, now_utc: i64) -> Vec<Due> {
 }
 
 /// Read every due report from one database connection, off the owner thread.
-fn read_all(due: &[Due], inputs: &AutoInputs, injected: Option<&InjectedAuto>) -> Vec<Read> {
+fn read_all(due: &[Due], inputs: &AutoInputs, injected: Option<&AutoPage>) -> Vec<Read> {
     if let Some(injected) = injected {
-        return due
-            .iter()
-            .map(|_| {
-                Ok(Some(AutoPage {
-                    html: injected.html.clone(),
-                    keyboard: moon_core::telegram::api::ReplyMarkup::Inline(
-                        moon_core::telegram::api::InlineKeyboardMarkup {
-                            inline_keyboard: Vec::new(),
-                        },
-                    ),
-                    cores: injected.cores.clone(),
-                }))
-            })
-            .collect();
+        return vec![Ok(Some(injected.clone())); due.len()];
     }
     let conn = match db::open_reader() {
         Ok(conn) => conn,
@@ -170,17 +152,15 @@ fn read_all_on(conn: &rusqlite::Connection, due: &[Due], inputs: &AutoInputs) ->
     due.iter()
         .map(|item| {
             let caption = caption(item.kind, &item.window, &inputs.zone);
-            let inputs = AutoInputs {
-                view: item.view,
-                ..inputs.clone()
-            };
-            read_auto_report(conn, &item.window, caption, &inputs, &item.access).map_err(|error| {
-                log::warn!(
-                    "telegram auto report {:?} for chat {} not read: {error}",
-                    item.kind,
-                    item.chat
-                );
-            })
+            read_auto_report(conn, &item.window, caption, inputs, item.view, &item.access).map_err(
+                |error| {
+                    log::warn!(
+                        "telegram auto report {:?} for chat {} not read: {error}",
+                        item.kind,
+                        item.chat
+                    );
+                },
+            )
         })
         .collect()
 }

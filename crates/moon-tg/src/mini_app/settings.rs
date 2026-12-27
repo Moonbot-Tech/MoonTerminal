@@ -43,13 +43,14 @@ fn settings_cores(
     host: &dyn TgHost,
     access: &moon_core::config::telegram_access::TelegramReportAccess,
 ) -> Vec<(u64, String, String)> {
-    match host.state().visible_override.as_ref() {
-        Some(ids) => ids
+    #[cfg(test)]
+    if let Some(ids) = &host.state().visible_override {
+        return ids
             .iter()
             .map(|&id| (id, id.to_string(), String::new()))
-            .collect(),
-        None => super::visible_cores(host, access),
+            .collect();
     }
+    super::visible_cores(host, access)
 }
 
 /// Why a save was refused before the file was touched.

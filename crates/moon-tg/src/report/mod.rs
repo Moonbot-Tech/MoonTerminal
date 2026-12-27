@@ -723,6 +723,7 @@ fn page_rows(rows: &[Row], start: usize, size: usize) -> Vec<Row> {
 }
 
 /// An automatic report ready to queue: the rich HTML, its buttons, the cores it discloses.
+#[derive(Clone)]
 pub(crate) struct AutoPage {
     pub(crate) html: String,
     pub(crate) keyboard: ReplyMarkup,
@@ -733,13 +734,11 @@ pub(crate) struct AutoPage {
 }
 
 /// What every automatic report of one read shares.
-#[derive(Clone)]
 pub(crate) struct AutoInputs {
     pub(crate) zone: TimeZone,
     pub(crate) basis: ReportBasis,
     /// Saved appearance for automatic reads and paging.
     pub(crate) layout: ReportLayout,
-    pub(crate) view: moon_core::config::telegram_menu::ReportView,
     pub(crate) order: CoreOrder,
     pub(crate) names: db::CoreNames,
     pub(crate) venues: std::collections::HashMap<u64, moon_core::venue::CoreVenue>,
@@ -750,7 +749,7 @@ pub(crate) struct AutoInputs {
 }
 
 /// Read one automatic report: the report a button opens, over the slot's frozen period, in the
-/// bot's view, basis and layout, headed by `caption`.
+/// chat's view with the bot's basis and layout, headed by `caption`.
 ///
 /// Returns:
 ///     `None` for a viewer with no cores, which has nothing to see, and for a report that does
@@ -760,13 +759,14 @@ pub(crate) fn read_auto_report(
     window: &moon_core::telegram::report::AutoWindow,
     caption: AutoCaption,
     inputs: &AutoInputs,
+    view: moon_core::config::telegram_menu::ReportView,
     access: &TelegramReportAccess,
 ) -> db::ReadResult<Option<AutoPage>> {
     if matches!(access, TelegramReportAccess::Viewer(ids) if ids.is_empty()) {
         return Ok(None);
     }
-    let mut request = ReportRequest::new(window.period.clone(), false).in_view(inputs.view);
-    request.view_mode = Some(inputs.view);
+    let mut request = ReportRequest::new(window.period.clone(), false).in_view(view);
+    request.view_mode = Some(view);
     let mut page = read_page_with(
         conn,
         request,

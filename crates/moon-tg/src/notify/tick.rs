@@ -296,6 +296,7 @@ fn step_down(host: &mut dyn TgHost, store: &Arc<Mutex<NotifyStore>>, now_utc: i6
 /// Returns:
 ///     `true` when the step must not run.
 fn down_step_waiting(host: &dyn TgHost) -> bool {
+    #[cfg(test)]
     if host.state().notify_clock_override.is_some() {
         return false;
     }
@@ -979,8 +980,9 @@ fn grant_matches(host: &dyn TgHost, shot: &ChatShot) -> bool {
 /// Returns:
 ///     Core ids. A test override replaces both arms.
 pub(crate) fn visible_ids(host: &dyn TgHost, access: &TelegramReportAccess) -> Vec<u64> {
-    if let Some(ids) = visible_override(host) {
-        return ids;
+    #[cfg(test)]
+    if let Some(ids) = &host.state().visible_override {
+        return ids.clone();
     }
     match access {
         TelegramReportAccess::Owner => host.session().sessions().iter().map(|row| row.id).collect(),
@@ -1333,17 +1335,6 @@ fn test_store(host: &dyn TgHost) -> Option<Arc<Mutex<NotifyStore>>> {
 ///     The override. `None` means the live session is consulted.
 fn down_override(host: &dyn TgHost) -> Option<Vec<(u64, String, Link)>> {
     host.state().down_links_override.clone()
-}
-
-/// Injected visible cores, if the test installed any.
-///
-/// Args:
-///     host: Bot state.
-///
-/// Returns:
-///     The override. `None` means visibility comes from the grant.
-fn visible_override(host: &dyn TgHost) -> Option<Vec<u64>> {
-    host.state().visible_override.clone()
 }
 
 /// Injected replica rows, if the test installed any.

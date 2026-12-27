@@ -97,7 +97,8 @@ pub struct TelegramState {
     /// When the last automatic-report read was spawned. `None` allows the first run.
     pub(crate) last_auto_run: Option<Instant>,
     /// Injected automatic-report pages. `None` in production, which reads the report database.
-    pub(crate) injected_auto: Option<crate::notify::reports::InjectedAuto>,
+    #[cfg(test)]
+    pub(crate) injected_auto: Option<crate::report::AutoPage>,
     /// In-memory down timers, one per chat. Empty after a restart on purpose: the ledger on disk
     /// is what stops a second down notice.
     pub(crate) down_trackers: BTreeMap<i64, crate::notify::down::DownTracker>,
@@ -109,12 +110,14 @@ pub struct TelegramState {
     /// Frozen UTC Unix seconds for notification tests. `None` in production.
     ///
     /// When set, the one-second down gate does not apply.
+    #[cfg(test)]
     pub(crate) notify_clock_override: Option<i64>,
     /// Store used when no service is running. Production leaves this `None` and reads the service.
     pub(crate) notify_store_override: Option<Arc<Mutex<moon_core::telegram::runtime::NotifyStore>>>,
     /// Injected core links. `None` in production, which reads the live links.
     pub(crate) down_links_override: Option<Vec<(u64, String, crate::notify::down::Link)>>,
     /// Injected visible core ids. `None` in production, which uses the grant.
+    #[cfg(test)]
     pub(crate) visible_override: Option<Vec<u64>>,
     /// Injected closed trades. `None` in production, which opens the report database.
     pub(crate) injected_reads: Option<crate::notify::tick::InjectedReads>,
@@ -268,12 +271,15 @@ impl TelegramState {
             last_chart_run: None,
             auto_busy: false,
             last_auto_run: None,
+            #[cfg(test)]
             injected_auto: None,
             down_trackers: BTreeMap::new(),
             last_down_step: None,
+            #[cfg(test)]
             notify_clock_override: None,
             notify_store_override: None,
             down_links_override: None,
+            #[cfg(test)]
             visible_override: None,
             injected_reads: None,
             mini_trades_last: None,

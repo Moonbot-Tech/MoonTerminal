@@ -2,7 +2,7 @@
 
 use moon_core::telegram::notify::{AutoReport, ChatNotify};
 
-use super::{InjectedAuto, offset_label};
+use super::offset_label;
 use crate::notify::test_host::{CHAT, TempRoot, TickHost};
 
 /// A scheduled report must use the saved mode for both its table and its view-switch caption.
@@ -28,7 +28,6 @@ fn scheduled_reports_follow_the_chat_pick_and_only_fall_back_when_unset() {
         zone: jiff::tz::TimeZone::UTC,
         basis: ReportBasis::Close,
         layout: ReportLayout::default(),
-        view: ReportView::Exchanges,
         order: moon_core::session::core_order::CoreOrder::new(&host.config),
         names: Default::default(),
         venues: Default::default(),
@@ -47,7 +46,7 @@ fn scheduled_reports_follow_the_chat_pick_and_only_fall_back_when_unset() {
         (None, ReportView::Exchanges, "View: Exchanges ▾"),
     ] {
         host.edit(|file| file.chats.get_mut(&CHAT).unwrap().report_view = saved);
-        let mut due = super::due_reports(&host, &host.file(), at(14, 2));
+        let mut due = super::due_reports(&host, &host.file(), at(14, 2), &jiff::tz::TimeZone::UTC);
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].view, expected);
         // Retain the scheduler's actual request path but place its frozen slot over this fixture.
@@ -76,7 +75,7 @@ fn a_scheduled_read_with_a_stale_view_does_not_spend_the_slot() {
     use moon_core::config::telegram_menu::ReportView;
     let root = TempRoot::new("auto-view-race");
     let mut host = host_with(&root, &[AutoReport::Hourly], Some(at(13, 0)));
-    let due = super::due_reports(&host, &host.file(), at(14, 2));
+    let due = super::due_reports(&host, &host.file(), at(14, 2), &jiff::tz::TimeZone::UTC);
     let next = if due[0].view == ReportView::Groups {
         ReportView::Cores
     } else {
@@ -115,8 +114,11 @@ fn host_with(root: &TempRoot, kinds: &[AutoReport], recorded: Option<i64>) -> Ti
     // No live core at all: an owner's report names none, so the purge of a tick with rows queued
     // keeps it, and reads no session.
     host.state.visible_override = Some(Vec::new());
-    host.state.injected_auto = Some(InjectedAuto {
+    host.state.injected_auto = Some(crate::report::AutoPage {
         html: "<p>report</p>".into(),
+        keyboard: moon_core::telegram::api::ReplyMarkup::Inline(
+            moon_core::telegram::api::InlineKeyboardMarkup::from_rows(Vec::new()),
+        ),
         cores: None,
     });
     host.edit(|file| {
