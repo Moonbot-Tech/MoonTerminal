@@ -1065,4 +1065,9 @@ fn an_unchecked_replica_is_set_aside_and_the_parked_writer_records_into_a_fresh_
         )
         .expect("the fresh outbox sequence was seeded");
     assert!(next_seq >= 7, "fresh outbox would restart at {next_seq}");
+    writer_stopped();
+    assert!(recording_stopped());
+    assert!(
+        matches!(status(), Some(RecoveryNotice::RecordingStopped { snapshot_dir: Some(path) }) if path == snapshot_dir)
+    );
 }

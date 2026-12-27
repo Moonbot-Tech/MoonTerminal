@@ -1402,3 +1402,4 @@ analytics.recording_off_settings: "recording is off in this session, see the not
 analytics.purge.state_unavailable: "The core has not confirmed the full strategy list or execution status. If the data stays unavailable, reconnect this core in the terminal and retry. Trades remain in the report."
 analytics.purge.selection_conflict: "The selection differs from the running strategies or changes are pending. In Strategies, verify that each other checkbox matches its strategy’s running state and retry after confirmation."
 analytics.purge.last_active: "This is the last running strategy. If you intend to stop trading on this core, stop it manually and retry after the core confirms."
+analytics.writer_stopped: "Report recording stopped. See the Log tab for the cause."

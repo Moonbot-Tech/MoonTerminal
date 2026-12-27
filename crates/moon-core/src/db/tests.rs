@@ -538,6 +538,66 @@ fn exhausted_retry_round_keeps_the_owned_batch() {
     );
 }
 
+/// Hold the actual database past the ordinary failure limit, then let the same batch commit.
+#[test]
+fn a_busy_replica_retries_past_the_ordinary_limit_without_advancing_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reports.sqlite");
+    let conn = Connection::open(&path).unwrap();
+    conn.busy_timeout(Duration::ZERO).unwrap();
+    conn.execute("CREATE TABLE rows(id INTEGER PRIMARY KEY)", [])
+        .unwrap();
+    let blocker = Connection::open(&path).unwrap();
+    blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let mut accepted = 0;
+    commit_stateful_batch_until_success(
+        &conn,
+        &mut accepted,
+        |tx, state| {
+            *state += 1;
+            tx.execute("INSERT INTO rows VALUES (1)", [])
+        },
+        |_| false,
+        |round, _| {
+            if round == REPORT_BATCH_MAX_FAILED_ROUNDS {
+                blocker.execute_batch("ROLLBACK").unwrap();
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(accepted, 1);
+}
+
+/// The feed must continue before the writer makes any room, without accepting a later event.
+#[test]
+fn report_overflow_closes_all_senders_at_the_same_prefix() {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let sink = ReportSink {
+        tx: Arc::new(std::sync::Mutex::new(Some(tx))),
+        starts: Arc::default(),
+        init: Arc::default(),
+    };
+    let event = |rec_id| DbMsg::Delete {
+        core_uid: 1,
+        rec_id,
+    };
+    sink.send(event(1));
+    let (ready, command) = std::sync::mpsc::channel();
+    let feed = sink.clone();
+    std::thread::spawn(move || {
+        feed.send(event(2));
+        ready.send(()).unwrap();
+    });
+    command.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(matches!(rx.recv(), Ok(DbMsg::Delete { rec_id: 1, .. })));
+    sink.send(event(3));
+    assert!(matches!(
+        rx.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
+    assert!(!sink.flush(Duration::ZERO));
+}
+
 /// `db/report_writer.rs:commit_stateful_batch_until_success` must abort a corruption-class owned batch.
 ///
 /// Replacing the production abort predicate with `false` invokes the wait callback below after the

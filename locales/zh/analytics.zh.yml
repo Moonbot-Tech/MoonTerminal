@@ -1402,3 +1402,4 @@ analytics.recording_off_settings: "本次会话的记录已关闭，请查看报
 analytics.purge.state_unavailable: "内核尚未确认完整的策略列表或运行状态。如果数据一直未更新，请在终端中重新连接此内核后重试。交易仍保留在报表中。"
 analytics.purge.selection_conflict: "选择已更改或与正在运行的策略不一致。请在“策略”中检查此内核上其他策略的勾选状态，并等待更改得到确认。已取消删除。"
 analytics.purge.last_active: "这是此内核上最后一个正在运行的策略。为避免自动停止整个内核的交易，终端已取消删除。请手动停止此策略后重试。"
+analytics.writer_stopped: "报告记录已停止。请在日志选项卡中查看原因。"

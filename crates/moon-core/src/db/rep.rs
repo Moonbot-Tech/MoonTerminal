@@ -16,7 +16,6 @@
 //! checkpoint are reconciled separately through `check_open_rows`.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
@@ -199,26 +198,26 @@ pub enum DbMsg {
 /// Value exposed to the feed thread as `ReportTx`: a writer channel and per-core start states.
 ///
 /// The writer computes the start states when opening the database, and each feed takes
-/// its own when starting sync. The channel is BOUNDED by
-/// [`super::REPORT_QUEUE_CAP`]: a large-history catch-up emits batches faster than
-/// the writer inserts them, and an unbounded queue once consumed ALL machine memory
-/// (88 GB virtual commit measured before the system froze). When full, `send` blocks
-/// the core feed thread to apply backpressure, which affects almost only catch-up.
+/// its own when starting sync. A single shared sender lets all feeds close admission at the
+/// first missed event. The writer can finish the accepted prefix but never commit past the gap.
 #[derive(Clone)]
 pub struct ReportSink {
-    pub(super) tx: SyncSender<DbMsg>,
+    pub(super) tx: Arc<Mutex<Option<SyncSender<DbMsg>>>>,
     pub(super) starts: Arc<Mutex<HashMap<u64, ReportStart>>>,
     /// Initialization latch that tells feeds whether their checkpoints exist yet.
     pub(in crate::db) init: Arc<super::report_writer::WriterInit>,
-    /// Coalesces the terminal channel-closed diagnostic if the writer thread panics.
-    pub(super) send_failed: Arc<AtomicBool>,
 }
 
 impl ReportSink {
-    /// Send one replica event, blocking when the bounded writer queue applies backpressure.
+    /// Never wait for disk or queue space in the loop that handles trading commands.
     pub fn send(&self, msg: DbMsg) {
-        if self.tx.send(msg).is_err() && !self.send_failed.swap(true, Ordering::AcqRel) {
-            log::error!("reports: writer channel closed; replica event was not persisted");
+        let mut channel = self.tx.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(tx) = channel.as_ref() else { return };
+        if let Err(error) = tx.try_send(msg) {
+            *channel = None;
+            drop(channel);
+            log::error!("reports: recording stopped at the first unqueued event: {error}");
+            super::report_recovery::writer_stopped();
         }
     }
 
@@ -227,7 +226,15 @@ impl ReportSink {
     /// the feed never received.
     pub fn flush(&self, timeout: std::time::Duration) -> bool {
         let (done, answer) = std::sync::mpsc::sync_channel(1);
-        self.tx.try_send(DbMsg::Flush(done)).is_ok() && answer.recv_timeout(timeout).is_ok()
+        let queued = self
+            .tx
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .is_some_and(|tx| tx.try_send(DbMsg::Flush(done)).is_ok());
+        queued
+            && answer.recv_timeout(timeout).is_ok()
+            && self.tx.lock().unwrap_or_else(|p| p.into_inner()).is_some()
     }
 
     /// Where this core's replication starts, or `None` while the writer has not got that far.

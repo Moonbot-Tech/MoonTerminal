@@ -70,20 +70,20 @@ impl WriterInitCompletion {
 impl Drop for WriterInitCompletion {
     /// Wake the feeds even when initialization failed before success was published.
     fn drop(&mut self) {
-        self.0.finish();
+        if !self.0.is_done() {
+            report_recovery::writer_stopped();
+            self.0.finish();
+        }
     }
 }
 
-/// Writer-channel capacity: backpressure instead of OOM.
-///
-/// About 16k messages consume tens of MB at peak. When the channel is full, the
-/// core feed thread waits for the writer, naturally throttling catch-up.
+/// Bound the backlog of live changes even when the writer is waiting on a locked database.
 const REPORT_QUEUE_CAP: usize = 16_384;
 
-/// Maximum attempts for one owned writer batch before the writer fails closed.
+/// Transaction attempts per retry round for one owned batch.
 pub(in crate::db) const REPORT_BATCH_ATTEMPTS: usize = 4;
 
-/// Maximum exhausted retry rounds before a non-corruption error closes the writer.
+/// Default retry ceiling. A busy database gets twice as many rounds.
 pub(in crate::db) const REPORT_BATCH_MAX_FAILED_ROUNDS: u32 = 8;
 
 /// Report-data publication urgency for one successfully committed writer batch.
@@ -268,7 +268,12 @@ pub(in crate::db) fn commit_stateful_batch_until_success_prepared<S: Clone, P: C
                     return Err(error);
                 }
                 failed_rounds = failed_rounds.saturating_add(1);
-                if failed_rounds >= REPORT_BATCH_MAX_FAILED_ROUNDS {
+                let limit = if read_fail::classify(&error) == FailKind::Busy {
+                    2 * REPORT_BATCH_MAX_FAILED_ROUNDS
+                } else {
+                    REPORT_BATCH_MAX_FAILED_ROUNDS
+                };
+                if failed_rounds >= limit {
                     return Err(error);
                 }
                 wait(failed_rounds, &error);
@@ -439,7 +444,7 @@ pub fn spawn_writer(permit: report_recovery::ReportWritePermit) -> Option<Report
                 }
                 let first = match rx.recv() {
                     Ok(m) => m,
-                    Err(_) => break,
+                    Err(_) => return,
                 };
                 if integrity::writes_blocked() {
                     log::error!(
@@ -692,7 +697,7 @@ pub fn spawn_writer(permit: report_recovery::ReportWritePermit) -> Option<Report
                     thr_started = std::time::Instant::now();
                 }
             }
-            log::info!("отчёты: writer завершён");
+            report_recovery::writer_stopped();
         })
     {
         log::error!("отчёты: не удалось запустить writer thread: {e}");
@@ -700,10 +705,9 @@ pub fn spawn_writer(permit: report_recovery::ReportWritePermit) -> Option<Report
     }
     Some(ReportsHandle {
         tx: ReportSink {
-            tx,
+            tx: Arc::new(Mutex::new(Some(tx))),
             starts,
             init,
-            send_failed: Arc::new(AtomicBool::new(false)),
         },
         generation,
         immediate_commit_dirty,

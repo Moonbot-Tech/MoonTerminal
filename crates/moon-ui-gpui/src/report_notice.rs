@@ -150,6 +150,25 @@ pub(crate) fn recovery_notice_text(notice: Option<&RecoveryNotice>) -> (String, 
                 .to_string(),
             );
         }
+        Some(RecoveryNotice::RecordingStopped { snapshot_dir }) => {
+            let title = if matches!(
+                moon_core::db::integrity::status().as_deref(),
+                Some(moon_core::db::integrity::Integrity::Damaged(_))
+            ) {
+                t!("analytics.integrity_damaged")
+            } else {
+                t!("analytics.writer_stopped")
+            };
+            let mut detail = t!("analytics.recovery_recording_off_detail").to_string();
+            if let Some(path) = snapshot_dir {
+                detail.push('\n');
+                detail.push_str(&t!(
+                    "dialogs.folder_prefix",
+                    path = path.display().to_string()
+                ));
+            }
+            return (title.to_string(), detail);
+        }
         Some(RecoveryNotice::Blocked { snapshot_dir, .. }) => (
             t!("analytics.recovery_blocked").to_string(),
             match snapshot_dir {
