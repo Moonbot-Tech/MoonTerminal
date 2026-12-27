@@ -200,53 +200,7 @@ fn record_latency(
 /// warning state, no tab badge), and the read paths drop its already-recorded history. The counters
 /// keep advancing regardless, so re-enabling an axis reacts on the next second rather than needing to
 /// re-accumulate its whole sustain window.
-#[derive(Clone, Copy)]
-pub(crate) struct WarnEnabled {
-    /// Sustained system-CPU axis on.
-    pub(crate) cpu: bool,
-    /// Memory-growth axis on.
-    pub(crate) mem: bool,
-    /// Connectivity axis on.
-    pub(crate) conn: bool,
-    /// Client↔core ping axis on.
-    pub(crate) ping: bool,
-    /// Core→exchange ping (order-API latency) axis on.
-    pub(crate) exch: bool,
-    /// Expiring exchange API-key axis on.
-    pub(crate) api: bool,
-    /// Exhausting API-request-quota axis on.
-    pub(crate) api_quota: bool,
-}
-
-impl Default for WarnEnabled {
-    /// Every axis on, matching the behaviour before the toggles existed.
-    fn default() -> Self {
-        Self {
-            cpu: true,
-            mem: true,
-            conn: true,
-            ping: true,
-            exch: true,
-            api: true,
-            api_quota: true,
-        }
-    }
-}
-
-impl WarnEnabled {
-    /// Whether one axis is currently enabled, used to filter persisted episodes on the read paths.
-    pub(crate) fn allows(&self, axis: WarnAxis) -> bool {
-        match axis {
-            WarnAxis::SysCpu => self.cpu,
-            WarnAxis::MemGrowth => self.mem,
-            WarnAxis::Unreachable => self.conn,
-            WarnAxis::Ping => self.ping,
-            WarnAxis::ExchPing => self.exch,
-            WarnAxis::ApiExpiry => self.api,
-            WarnAxis::ApiQuota => self.api_quota,
-        }
-    }
-}
+pub(crate) type WarnEnabled = moon_core::config::layout::WarnAxesCfg;
 
 /// Numeric detection thresholds, mirrored from the persisted `WarnParams` each tick. Defaults
 /// reproduce the engine's former hard-coded constants, so an un-tuned engine behaves exactly as
@@ -337,6 +291,21 @@ pub(crate) enum WarnAxis {
     /// The core's remaining exchange API request quota is at or below the configured floor (per
     /// core). Only HyperLiquid cores report one.
     ApiQuota,
+}
+
+impl WarnAxis {
+    /// Whether one axis is currently enabled, used to filter persisted episodes on the read paths.
+    pub(crate) fn enabled_in(self, flags: WarnEnabled) -> bool {
+        match self {
+            WarnAxis::SysCpu => flags.cpu,
+            WarnAxis::MemGrowth => flags.mem,
+            WarnAxis::Unreachable => flags.conn,
+            WarnAxis::Ping => flags.ping,
+            WarnAxis::ExchPing => flags.exch,
+            WarnAxis::ApiExpiry => flags.api,
+            WarnAxis::ApiQuota => flags.api_quota,
+        }
+    }
 }
 
 /// The subject a chart-history ring sample belongs to.
