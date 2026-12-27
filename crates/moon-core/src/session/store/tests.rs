@@ -76,69 +76,84 @@ fn loss_is_timed_from_ready_across_reconnect_stages() {
 
 #[test]
 fn planned_reconnects_get_bounded_grace() {
-    use std::time::{Duration, Instant};
-    for operation in 0..4 {
+    use std::time::Duration;
+    for dex in [true, false] {
         let mut core = CoreData::new();
         core.apply(FeedMsg::Status(ConnStatus::Ready));
-        match operation {
-            0 => core.apply(FeedMsg::CoreRestartSent(Ok(8))),
-            1 => core.apply(FeedMsg::DexSwitchSent("new".into())),
-            2 => core.expect_market_switch(),
-            _ => core.apply(FeedMsg::EngineActions(vec![
-                crate::feed::EngineActionResult {
-                    kind: crate::feed::EngineActionKind::ExtremeMemoryMode { on: true },
-                    success: true,
-                    error_code: 0,
-                    error_msg: String::new(),
-                },
-            ])),
+        if dex {
+            core.apply(FeedMsg::DexSwitchSent("new".into()));
+        } else {
+            core.expect_market_switch();
         }
         core.apply(FeedMsg::Status(ConnStatus::Stage("reconnecting…".into())));
-        let now = Instant::now();
-        assert!(
-            !core.lost_connection(now + Duration::from_secs(60)),
-            "operation {operation}"
-        );
-        assert!(
-            core.lost_connection(now + Duration::from_secs(601)),
-            "operation {operation}"
-        );
+        let lost = core.lost_at.unwrap();
+        assert!(!core.lost_connection(lost + Duration::from_secs(60)));
+        assert!(core.lost_connection(lost + Duration::from_secs(66)));
     }
 }
 
 #[test]
 fn quick_switches_can_restart_before_their_reply() {
     use crate::feed::{EngineActionKind, EngineActionResult};
-    use std::time::{Duration, Instant};
-    for kind in [
-        EngineActionKind::ExtremeMemoryMode { on: true },
-        EngineActionKind::SpotCurrency {
-            currency: "USDC".into(),
-        },
+    use std::time::Duration;
+    for (kind, compact) in [
+        (EngineActionKind::ExtremeMemoryMode { on: true }, true),
+        (
+            EngineActionKind::SpotCurrency {
+                currency: "USDC".into(),
+            },
+            false,
+        ),
     ] {
-        for (reason, refused) in [
-            ("pending Engine API action timed out", false),
+        // A missing answer on a live connection cannot silence a subsequent outage.
+        for (reason, lost_first, expected) in [
+            ("pending Engine API action timed out", false, false),
+            ("pending Engine API action timed out", true, true),
             (
                 "pending Engine API action receiver closed before response",
-                false,
+                true,
+                true,
             ),
-            ("exchange access timed out", true),
-            ("wrong mode", true),
+            ("exchange access timed out", true, false),
+            ("wrong mode", true, false),
+            ("", false, compact),
         ] {
             let mut core = CoreData::new();
             core.apply(FeedMsg::Status(ConnStatus::Ready));
+            core.sys.extreme_memory_mode = Some(false);
             core.apply(FeedMsg::ReconnectExpected(kind.clone()));
-            core.apply(FeedMsg::Status(ConnStatus::Connecting));
-            let now = Instant::now();
-            assert!(!core.lost_connection(now + Duration::from_secs(6)));
-            core.apply(FeedMsg::EngineActions(vec![EngineActionResult::not_sent(
-                kind.clone(),
-                reason.into(),
-            )]));
-            assert_eq!(core.lost_connection(now + Duration::from_secs(7)), refused);
-            assert!(core.lost_connection(now + Duration::from_secs(601)));
+            if lost_first {
+                core.apply(FeedMsg::Status(ConnStatus::Connecting));
+            }
+            core.apply(FeedMsg::EngineActions(vec![EngineActionResult {
+                kind: kind.clone(),
+                success: reason.is_empty(),
+                error_code: 0,
+                error_msg: reason.into(),
+            }]));
+            if !lost_first {
+                core.apply(FeedMsg::Status(ConnStatus::Connecting));
+            }
+            let lost = core.lost_at.unwrap();
+            assert_eq!(
+                core.lost_connection(lost + Duration::from_secs(5)),
+                !expected
+            );
+            assert_eq!(
+                core.lost_connection(lost + Duration::from_secs(60)),
+                !expected
+            );
+            assert!(core.lost_connection(lost + Duration::from_secs(180)));
         }
     }
+    let mut core = CoreData::new();
+    core.apply(FeedMsg::Status(ConnStatus::Ready));
+    core.sys.extreme_memory_mode = Some(true);
+    core.apply(FeedMsg::ReconnectExpected(
+        EngineActionKind::ExtremeMemoryMode { on: true },
+    ));
+    core.apply(FeedMsg::Status(ConnStatus::Connecting));
+    assert!(core.lost_connection(core.lost_at.unwrap() + Duration::from_secs(5)));
 }
 
 #[test]
@@ -152,7 +167,7 @@ fn service_restart_cannot_hide_an_existing_or_later_outage() {
     core.begin_connection_attempt();
     core.apply(FeedMsg::Status(ConnStatus::Failed("switching".into())));
     assert!(!core.lost_connection(at + Duration::from_secs(6)));
-    assert!(core.lost_connection(at + Duration::from_secs(601)));
+    assert!(core.lost_connection(at + Duration::from_secs(180)));
     core.service_restart(at, true);
     assert!(core.lost_connection(at + Duration::from_secs(7)));
     core.service_restart(at + Duration::from_secs(8), false);

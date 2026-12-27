@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use crate::applog::LogLine;
 use crate::feed::{
@@ -303,9 +304,9 @@ pub struct CoreData {
     /// episode counter that resets on a retry is not one.
     pub conn_epoch: u64,
     /// Monotonic edge of a working connection dropping, retained across retries.
-    lost_at: Option<std::time::Instant>,
+    lost_at: Option<Instant>,
     /// Grace deadline and, for an SDK switch, the request a refusal must match.
-    reconnect_grace: Option<(std::time::Instant, Option<EngineActionKind>)>,
+    reconnect_grace: Option<(Instant, Option<EngineActionKind>)>,
     /// Sustained link loss, refreshed by the status sampler even without feed events.
     pub link_lost: bool,
     /// Monotonic count of `FeedMsg::CoreUpdateRejected` this core has reported, wrapping on
@@ -1070,27 +1071,29 @@ impl CoreData {
     }
 
     /// End the restart wait once the core is back, with the toast that says so — or once it ran
-    /// past [`restart::RESTART_WAIT_MS`], silently, so the row shows the core as it really is.
+    /// past [`restart::RESTART_WAIT`], silently, so the row shows the core as it really is.
     ///
     /// Called after every status and startup change, the only two inputs [`CoreRestart::finished`]
     /// reads besides the connection epoch, which advances inside the status arm, and after every
-    /// Ping, so the wait also ends for a core that accepted and never left.
-    fn settle_restart(&mut self) {
+    /// Ping. The link sampler also checks this deadline during a silent outage.
+    pub(super) fn settle_restart(&mut self, now: Instant) -> bool {
         let Some(restart) = self.restart else {
-            return;
+            return false;
         };
         if restart.finished(self.conn_epoch, &self.status, self.startup.state) {
-            self.restart = None;
             self.push_tracked_toast(EngineActionKind::CoreRestarted, String::new());
-        } else if restart.expired(now_unix_ms_i64()) {
+        } else if restart.expired(now) {
             // No toast: nothing is known about why, and the row already shows the connection.
             log::warn!(
                 "core restart request {:016x} not seen through within {} min; wait dropped",
                 restart.request,
-                restart::RESTART_WAIT_MS / 60_000
+                restart::RESTART_WAIT.as_secs() / 60
             );
-            self.restart = None;
+        } else {
+            return false;
         }
+        self.restart = None;
+        true
     }
 
     /// End the deployer switch wait once the link dropped after the send — the core switched and
@@ -1531,10 +1534,7 @@ impl CoreData {
                     // declare an update complete that never started. This is the
                     // highest-blast-radius line in the whole feature.
                     if matches!(self.status, ConnStatus::Ready) {
-                        self.lost_at = Some(std::time::Instant::now());
-                        if self.dex_switch.is_some() {
-                            self.expect_market_switch();
-                        }
+                        self.record_link_loss();
                         self.conn_epoch = self.conn_epoch.wrapping_add(1);
                     }
                     self.strategy_runtime_origin = None;
@@ -2192,16 +2192,7 @@ impl CoreData {
             }
             FeedMsg::ReconnectExpected(kind) => self.expect_engine_switch(kind),
             FeedMsg::EngineActions(results) => {
-                for result in &results {
-                    if result.success && matches!(result.kind, EngineActionKind::ExtremeMemoryMode { .. }) {
-                        self.expect_engine_switch(result.kind.clone());
-                    } else if !result.success
-                        && self.reconnect_grace.as_ref().is_some_and(|(_, action)| action.as_ref() == Some(&result.kind))
-                        && !result.switch_reply_missing()
-                    {
-                        self.reconnect_grace = None;
-                    }
-                }
+                self.settle_engine_switch(&results);
                 // Counted here, not at the toast drain: the drain names the core by its display
                 // name, while every Report panel must learn which core refused so it can drop
                 // that core's selection and read again.
@@ -2356,7 +2347,7 @@ impl CoreData {
                 self.restart = Some(CoreRestart {
                     request,
                     conn_epoch: self.conn_epoch,
-                    sent_ms: now_unix_ms_i64(),
+                    sent_at: Instant::now(),
                 });
             }
             FeedMsg::CoreRestartSent(Err(error)) => {
@@ -2423,7 +2414,7 @@ impl CoreData {
             | FeedMsg::TelegramEvents(_) => {}
         }
         if settles_restart {
-            self.settle_restart();
+            self.settle_restart(Instant::now());
             self.settle_dex_switch();
         }
     }

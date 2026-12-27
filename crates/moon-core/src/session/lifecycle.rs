@@ -303,8 +303,8 @@ impl SessionManager {
     }
 
     /// Publish one decision to the status bar, the panel and the warning engine.
-    /// Return whether a loss changed without a new status event.
-    pub fn refresh_link_warnings(&mut self, now: std::time::Instant) -> bool {
+    /// Return whether a loss or restart wait changed without a new status event.
+    pub fn refresh_link_warnings(&mut self, now: Instant) -> bool {
         use super::core_update::CoreUpdatePhase;
         let mut changed = false;
         for session in &self.sessions {
@@ -313,6 +313,7 @@ impl SessionManager {
                 Some(CoreUpdatePhase::Sent { .. } | CoreUpdatePhase::Waiting { .. })
             );
             if let Some(data) = self.store.core_mut(session.id) {
+                changed |= data.settle_restart(now);
                 let lost = !updating && data.lost_connection(now);
                 changed |= lost != data.link_lost;
                 data.link_lost = lost;

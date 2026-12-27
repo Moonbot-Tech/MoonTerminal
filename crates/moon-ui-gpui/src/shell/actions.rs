@@ -168,11 +168,7 @@ impl Shell {
                         }
                         _ => None,
                     }
-                    .filter(|_| {
-                        !r.success
-                            && (r.error_msg.contains("timed out")
-                                || r.error_msg.contains("closed before response"))
-                    });
+                    .filter(|_| r.switch_reply_missing());
                     let note = if matches!(
                         r.kind,
                         moon_core::feed::EngineActionKind::MoveStopLoss { unknown: true, .. }

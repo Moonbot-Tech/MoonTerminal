@@ -1764,3 +1764,18 @@ fn a_planned_update_hides_loss_only_until_the_wait_ends() {
         .apply(FeedMsg::Status(ConnStatus::Ready));
     assert!(!manager.store.core(1).unwrap().link_lost);
 }
+
+#[test]
+fn a_silent_core_cannot_start_a_second_restart_wait_on_disconnect() {
+    use std::time::Duration;
+    let mut manager = manager();
+    ready_core_on_build(&mut manager, 1, IpAddr::from([10, 0, 0, 49]), "N5");
+    let data = manager.store.core_mut(1).unwrap();
+    data.apply(FeedMsg::CoreRestartSent(Ok(8)));
+    let sent = data.restart.unwrap().sent_at;
+    data.apply(FeedMsg::Status(ConnStatus::Connecting));
+    assert!(!manager.refresh_link_warnings(sent + Duration::from_secs(599)));
+    assert!(manager.refresh_link_warnings(sent + Duration::from_secs(600)));
+    let core = manager.store.core(1).unwrap();
+    assert!(core.restart.is_none() && core.link_lost);
+}

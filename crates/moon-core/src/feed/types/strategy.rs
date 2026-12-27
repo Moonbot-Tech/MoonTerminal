@@ -149,13 +149,17 @@ pub struct EngineActionResult {
 
 impl EngineActionResult {
     /// The service may already be restarting when the answer is lost.
-    pub(crate) fn switch_reply_missing(&self) -> bool {
-        self.error_code == 0
-            && matches!(
-                self.error_msg.as_str(),
-                "pending Engine API action timed out"
-                    | "pending Engine API action receiver closed before response"
-            )
+    pub fn switch_reply_missing(&self) -> bool {
+        !self.success
+            && self.error_code == 0
+            && match self.kind {
+                EngineActionKind::DexSwitch { .. } => self.error_msg == "timed out",
+                _ => matches!(
+                    self.error_msg.as_str(),
+                    "pending Engine API action timed out"
+                        | "pending Engine API action receiver closed before response"
+                ),
+            }
     }
 
     /// A failure for an action that never reached the core, so its toast still reports it.
