@@ -1,0 +1,256 @@
+//! Reconstruct a crash section from named fields. No raw diagnostics file is consulted.
+
+use super::runs::{self, CrashRecord, Incident, RunRecord, Verdict};
+use crate::applog;
+
+const UNKNOWN: &str = "неизвестно";
+
+/// The record contains native numbers without a platform tag. Supply the writer's platform.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Windows,
+    Posix,
+}
+
+/// The composer must clean external fields before joining the parts of each line.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Field {
+    Literal(String),
+    ForCleaner(String),
+}
+
+/// Line order is the order of the final section, including its heading.
+pub type Section = Vec<Vec<Field>>;
+
+/// Literal text and numbers formatted locally are safe to lay out directly.
+fn lit(value: impl Into<String>) -> Field {
+    Field::Literal(value.into())
+}
+
+/// Never interpolate a free-form field into the report's own labels.
+fn external(value: Option<&str>) -> Field {
+    match value.filter(|s| !s.is_empty() && *s != "?") {
+        Some(text) => Field::ForCleaner(text.replace(['\r', '\n'], " ")),
+        None => lit(UNKNOWN),
+    }
+}
+
+/// Decimal fields from the two native writers are untrusted until parsed.
+fn number(value: &Option<String>, format: impl FnOnce(u64) -> String) -> String {
+    value
+        .as_ref()
+        .and_then(|s| s.parse().ok())
+        .map_or_else(|| UNKNOWN.into(), format)
+}
+
+/// Use only the relative source name or a final file component for an external location.
+fn location(event: &Incident) -> Field {
+    let Some(value) = event.location.as_deref() else {
+        return lit(UNKNOWN);
+    };
+    let normalized = value.replace('\\', "/");
+    let relative = normalized.starts_with("crates/") && !normalized.split('/').any(|p| p == "..");
+    external(if relative {
+        Some(&normalized)
+    } else {
+        normalized.rsplit('/').next()
+    })
+}
+
+/// Match crate roots rather than substrings in dependencies' symbol names.
+fn own(module: &str) -> bool {
+    matches!(
+        module,
+        "moonterminal"
+            | "moon_core"
+            | "moon_app"
+            | "moon_chart"
+            | "moon_ai"
+            | "moon_backtest"
+            | "moon_core_settings"
+            | "moon_market_record"
+            | "moon_remote"
+            | "moon_report_model"
+            | "moon_strategy_ops"
+            | "moon_tape_model"
+            | "moon_tg"
+    )
+}
+
+/// The writer emits either a module and symbol or a module and relative address.
+fn frame(raw: &str, panic: bool) -> Option<String> {
+    let (module, symbol) = raw.rsplit_once(" +0x").map_or_else(
+        || raw.split_once(' '),
+        |(m, _)| Some((m, raw.get(m.len() + 1..)?)),
+    )?;
+    let module = module.rsplit(['/', '\\']).next()?;
+    if module.is_empty() || symbol.contains(['/', '\\', '\r', '\n']) {
+        return None;
+    }
+    if !panic
+        && symbol
+            .strip_prefix("+0x")
+            .is_some_and(|s| u64::from_str_radix(s, 16).is_ok())
+    {
+        return Some(format!("{module}{symbol}"));
+    }
+    let (root, _) = symbol.split_once("::")?;
+    (root == module && (!panic || own(root))).then(|| symbol.into())
+}
+
+/// Select only numeric process counters. Never copy a foreign diagnostic line wholesale.
+fn process(raw: Option<&str>, platform: Platform) -> String {
+    let raw = raw.unwrap_or_default();
+    let counter = |key: &str| {
+        raw.split_whitespace().find_map(|s| {
+            let (field, value) = s.split_once('=')?;
+            let n = value.strip_suffix("MiB").unwrap_or(value);
+            (field == key).then(|| n.parse::<u64>().ok()).flatten()
+        })
+    };
+    let keys: &[&str] = match platform {
+        Platform::Windows => &[
+            "working_set",
+            "commit",
+            "handles",
+            "user_objects",
+            "gdi_objects",
+        ],
+        Platform::Posix => &["rss_mb"],
+    };
+    let mut line = String::from("  process:");
+    for key in keys {
+        let unit = if matches!(*key, "working_set" | "commit") {
+            "MiB"
+        } else {
+            ""
+        };
+        let value = counter(key).map_or_else(|| UNKNOWN.into(), |n| format!("{n}{unit}"));
+        line.push_str(&format!(" {key}={value}"));
+        if *key == "working_set" {
+            let peak = raw
+                .split_once("(peak ")
+                .and_then(|(_, s)| s.split_once("MiB)"))
+                .and_then(|(n, _)| n.parse::<u64>().ok());
+            if let Some(peak) = peak {
+                line.push_str(&format!(" (peak {peak}MiB)"));
+            }
+        }
+    }
+    line
+}
+
+/// Build and uptime belong to the matching launch only.
+fn build(run: Option<&RunRecord>, event: &Incident) -> Vec<Field> {
+    let uptime = run
+        .and_then(|r| event.at.checked_sub(r.start))
+        .filter(|n| *n >= 0)
+        .map(|ms| ms / 1000)
+        .map_or_else(
+            || UNKNOWN.into(),
+            |s| format!("{}h{:02}m{:02}s", s / 3600, s / 60 % 60, s % 60),
+        );
+    vec![
+        lit("  build: moonterminal="),
+        external(run.map(|r| r.build.as_str())),
+        lit(format!(
+            " release_base={UNKNOWN} moonui={UNKNOWN}, uptime {uptime}"
+        )),
+    ]
+}
+
+/// A survived panic is reported elsewhere. The native record wins if both hooks fired.
+pub fn section(
+    crash: &CrashRecord,
+    run: Option<&RunRecord>,
+    platform: Platform,
+) -> Option<Section> {
+    let run = run.filter(|r| r.id == crash.id);
+    let Verdict::Crash { at } = runs::verdict(run, Some(crash)).verdict else {
+        return None;
+    };
+    let event = crash.native.as_ref().or_else(|| crash.panics.last())?;
+    let (date, time) = applog::split_unix_ms(at);
+    let stamp = match (date.get(8..10), date.get(5..7), time.get(..8)) {
+        (Some(d), Some(m), Some(t)) if at > 0 => format!("{d}.{m} {t} UTC"),
+        _ => UNKNOWN.into(),
+    };
+    let mut lines = vec![vec![lit(format!("==== ЗАПИСЬ О ПАДЕНИИ, {stamp} ===="))]];
+    let mut version = build(run, event);
+    let panic = crash.native.is_none();
+    if panic {
+        lines.push(vec![
+            lit("PANIC at "),
+            location(event),
+            lit(": "),
+            external(event.text.as_deref()),
+        ]);
+        lines.push(vec![
+            lit(format!("  time: {stamp}, thread: ")),
+            external(event.thread.as_deref()),
+            lit(", no clean exit and no sign of life after it"),
+        ]);
+    } else {
+        let address = number(&event.address, |n| format!("0x{n:016X}"));
+        let headline = match platform {
+            Platform::Windows => {
+                let code = number(&event.code, |n| format!("0x{n:08X}"));
+                format!("NATIVE CRASH: code={code} at instruction {address}")
+            }
+            Platform::Posix => {
+                let signal = number(&event.code, |n| match n {
+                    11 => "SIGSEGV (11)".into(),
+                    4 => "SIGILL (4)".into(),
+                    8 => "SIGFPE (8)".into(),
+                    5 => "SIGTRAP (5)".into(),
+                    _ => format!("signal ({n})"),
+                });
+                format!("NATIVE CRASH: {signal} code={UNKNOWN} at address {address}")
+            }
+        };
+        lines.push(vec![lit(headline)]);
+        version.push(lit(format!(
+            ", thread={}",
+            number(&event.thread, |n| format!("0x{n:X}"))
+        )));
+    }
+    lines.push(version);
+    if !panic {
+        lines.push(vec![lit(process(event.process.as_deref(), platform))]);
+        if platform == Platform::Windows {
+            lines.push(vec![lit(format!("  modules: {UNKNOWN}"))]);
+            lines.push(vec![
+                lit("  dump: "),
+                external(
+                    event
+                        .dump
+                        .as_deref()
+                        .filter(|v| matches!(*v, "written" | "failed")),
+                ),
+            ]);
+        }
+    }
+    if panic {
+        lines.push(vec![lit("--- frames of our own code ---")]);
+    } else if platform == Platform::Windows {
+        lines.push(vec![lit(
+            "--- stack (module+rva, handler frames first) ---",
+        )]);
+    }
+    let before = lines.len();
+    for (index, raw) in event.frames.iter().enumerate() {
+        if let Some(name) = frame(raw, panic) {
+            lines.push(vec![lit(format!("{index:4}: ")), external(Some(&name))]);
+        }
+    }
+    if before == lines.len() {
+        lines.push(vec![lit(format!("  {UNKNOWN}"))]);
+    }
+    if panic || platform == Platform::Windows {
+        lines.push(vec![lit("--- end ---")]);
+    }
+    Some(lines)
+}
+
+#[cfg(test)]
+mod tests;

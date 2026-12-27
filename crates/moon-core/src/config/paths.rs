@@ -730,6 +730,11 @@ pub fn runs_dir() -> PathBuf {
     db_dir_path().join("runs")
 }
 
+/// Numbered problem reports, resolved without creating the directory.
+pub fn reports_dir() -> PathBuf {
+    db_dir_path().join("reports")
+}
+
 /// Database directory (reports/klines). On Windows, use `data/` beside the exe to avoid
 /// cluttering the portable root with large files. On macOS/Linux, `data_dir` is already a
 /// dedicated application directory (Application Support/.config), so databases live there.

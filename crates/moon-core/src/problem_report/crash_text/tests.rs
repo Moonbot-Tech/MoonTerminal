@@ -1,0 +1,105 @@
+//! Only named fields from the two writers may appear in the crash section.
+
+use super::*;
+
+/// Join fixture fields to inspect the allowlist independently of redaction.
+fn render(crash: &CrashRecord, platform: Platform) -> String {
+    section(crash, None, platform)
+        .unwrap()
+        .into_iter()
+        .map(|line| {
+            line.into_iter()
+                .map(|f| match f {
+                    Field::Literal(s) | Field::ForCleaner(s) => s,
+                })
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Even an injected process suffix and module folder must disappear before cleaning.
+#[test]
+fn windows_fields_are_rebuilt() {
+    let crash = CrashRecord {
+        native: Some(Incident {
+            at: 1_704_153_600_000,
+            thread: Some("12".into()),
+            code: Some("3221225477".into()),
+            address: Some("4096".into()),
+            process: Some("process: working_set=12MiB (peak 13MiB) handles=4 WM_CHAR typed".into()),
+            frames: vec![r"private\folder\module.dll +0x18".into()],
+            dump: Some("written".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let text = render(&crash, Platform::Windows);
+    assert!(text.contains("02.01 00:00:00 UTC"));
+    assert!(text.contains("code=0xC0000005 at instruction 0x0000000000001000"));
+    assert!(text.contains("working_set=12MiB (peak 13MiB)"));
+    assert!(text.contains("module.dll+0x18"));
+    assert!(text.contains("dump: written"));
+    for forbidden in ["private", "folder", "typed", "WM_CHAR"] {
+        assert!(!text.contains(forbidden))
+    }
+}
+
+/// Missing evidence stays unknown and no Windows counters are invented on Unix.
+#[test]
+fn partial_native_record() {
+    let crash = CrashRecord {
+        native: Some(Incident {
+            at: 1000,
+            code: Some("11".into()),
+            process: Some("rss_mb=8 gdi_objects=55".into()),
+            dump: Some("written".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let text = render(&crash, Platform::Posix);
+    assert!(text.contains("SIGSEGV (11) code=неизвестно at address неизвестно"));
+    assert!(text.contains("rss_mb=8"));
+    for forbidden in ["dump", "modules", "gdi", "GPU", "DLL"] {
+        assert!(!text.contains(forbidden))
+    }
+}
+
+/// A dependency mentioning our crate must not pass the frame filter. Payloads need cleaning.
+#[test]
+fn panic_marks_untrusted_fields() {
+    let crash = CrashRecord {
+        panics: vec![Incident {
+            at: 1000,
+            text: Some("payload".into()),
+            thread: Some("worker".into()),
+            location: Some("outside/folder/source.rs:12".into()),
+            frames: vec![
+                "std std::panic".into(),
+                "moon_core moon_core::feed::sample".into(),
+                "other moon_core::wrong".into(),
+            ],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let fields = section(&crash, None, Platform::Posix).unwrap();
+    let external: Vec<_> = fields
+        .into_iter()
+        .flatten()
+        .filter_map(|field| match field {
+            Field::ForCleaner(s) => Some(s),
+            Field::Literal(_) => None,
+        })
+        .collect();
+    assert_eq!(
+        external,
+        [
+            "source.rs:12",
+            "payload",
+            "worker",
+            "moon_core::feed::sample"
+        ]
+    );
+}

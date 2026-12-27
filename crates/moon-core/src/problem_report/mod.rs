@@ -3,10 +3,13 @@
 //! Nothing here touches the interface and nothing is ever sent: the parts below only remember,
 //! compose and write to the user's own disk.
 
+pub mod crash_text;
 pub(crate) mod feed_record;
 pub mod freezes;
 pub mod history;
 pub mod link_drops;
+pub mod logs;
 pub mod runs;
+pub mod store;
 
 pub use feed_record::enable;
