@@ -81,7 +81,7 @@ const TOOLBAR_LAUNCHER_PAD_X: f32 = 7.0;
 /// Caption of the sell group — unlike `Size` it carries no unit, the cells already show percents.
 const SELL_CAPTION: &str = "Sell";
 /// Stable unit for group-local manual order-size equivalents.
-const SIZE_UNIT: &str = "USDT eq.";
+pub(super) const SIZE_UNIT: &str = "USDT eq.";
 
 /// The localized labels of the four labeled singleton-window launchers at the row's trailing edge
 /// (Profit Monitor has none: it is icon-only at every width).

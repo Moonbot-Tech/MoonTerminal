@@ -121,10 +121,17 @@ fn exit_popups_reject_changed_owners_but_keep_shared_groups() {
                 };
                 focus(b, 1);
                 let tp = TradeMetric::Tp.target(b, &group).unwrap();
+                let presets = |b: &crate::Backend, owner, sell| {
+                    crate::controls::strips::preset_group(Some(&(group.clone(), owner)), b, sell)
+                        .is_some()
+                };
                 focus(b, 2);
                 assert!(tp.is_live(TradeMetric::Tp, b, &group));
+                assert!(presets(b, None, true) && presets(b, None, false));
                 b.set_core_own_trade(2, true);
                 assert!(!tp.is_live(TradeMetric::Tp, b, &group));
+                assert!(!presets(b, None, true) && !presets(b, None, false));
+                assert!(!presets(b, Some(1), true) && !presets(b, Some(1), false));
                 b.edit_group_exit(&group, Edit::PanicIfPriceDrop(true));
                 let sl = TradeMetric::Sl.target(b, &group).unwrap();
                 focus(b, 1);
@@ -144,6 +151,7 @@ fn exit_popups_reject_changed_owners_but_keep_shared_groups() {
                     .collect();
                 b.set_manual_strat(2, true, 1);
                 assert!(TradeMetric::Tp.target(b, &group).is_none());
+                assert!(!presets(b, Some(2), true) && presets(b, Some(2), false));
                 b.set_ms_mb_logic(2, false);
                 assert!(!sl.is_live(TradeMetric::Sl, b, &group));
                 let manual = TradeMetric::Sl.target(b, &group).unwrap();

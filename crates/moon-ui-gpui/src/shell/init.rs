@@ -179,8 +179,6 @@ impl Shell {
         // no faster visual cadence even if their source changes up to 10 Hz.
         cx.observe(&backend, |this, backend, cx| {
             crate::diag::bump(&crate::diag::SHELL_OBS_FIRE);
-            this.drain_order_size_edit_request(cx);
-            this.drain_sell_edit_request(cx);
             // Repins first. Both defer, so whichever is queued first runs first — and a detach
             // requested while a repin of the same panel is still pending would hit the "already
             // detached" guard and be swallowed, because the pending repin has not yet cleared the

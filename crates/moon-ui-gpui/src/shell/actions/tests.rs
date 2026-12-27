@@ -1,7 +1,7 @@
 //! Group ownership and real MoonUI replacement behavior for inline preset editors.
 
 // NOT `use super::*`: the parent imports `gpui::*`, whose `test` macro shadows `#[test]`.
-use super::{engine_error_text, missing_sound_copy, select_input_after_render, take_group_edit};
+use super::{engine_error_text, missing_sound_copy, select_input_after_render};
 use gpui::{
     AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div, px,
 };
@@ -25,20 +25,6 @@ impl Render for PresetEditorHost {
                 .then(|| MoonInput::new("preset-editor-test").state(&self.input)),
         )
     }
-}
-
-/// Bridge each Shell producer to the render consumer exercised by the real-field tests below.
-///
-/// Constructing Shell would also construct Backend and its dock panels. These source checks cover
-/// that wiring separately: removing either drain's request must fail its own editor regression.
-fn assert_preset_selection_route(drain_name: &str, input_field: &str) {
-    let drain = function_body(include_str!("../actions.rs"), drain_name);
-    assert!(drain.contains(&format!("let input = self.{input_field}.clone();")));
-    assert!(drain.contains("self.pending_preset_selection = Some(input.clone());"));
-
-    let render = function_body(include_str!("../render.rs"), "render");
-    assert!(render.contains("self.pending_preset_selection.take()"));
-    assert!(render.contains("select_input_after_render(&input, window, cx)"));
 }
 
 /// Drive the shared selection path with real MoonUI text input, including a reopen.
@@ -107,17 +93,15 @@ fn assert_preset_editor_replaces_on_open(cx: &mut gpui::TestAppContext, values: 
     }
 }
 
-/// Guard the size drain's wiring by source and prove the shared field replaces 5000 with 2.
+/// The shared size field replaces the old value on the first keystroke.
 #[gpui::test]
 fn size_preset_editor_replaces_the_number_on_every_open(cx: &mut gpui::TestAppContext) {
-    assert_preset_selection_route("drain_order_size_edit_request", "size_input");
     assert_preset_editor_replaces_on_open(cx, ["5000", "125.5"]);
 }
 
-/// Guard the take drain's wiring by source and prove replacement of fractional and zero values.
+/// Check replacement of fractional and zero sell percentages.
 #[gpui::test]
 fn take_preset_editor_replaces_the_number_on_every_open(cx: &mut gpui::TestAppContext) {
-    assert_preset_selection_route("drain_sell_edit_request", "sell_input");
     assert_preset_editor_replaces_on_open(cx, ["1.25", "0"]);
 }
 
@@ -192,21 +176,6 @@ fn the_missing_sound_toast_auto_hides_and_names_the_file() {
         "Sound #23 does not exist — ding1 plays instead. \
          Put a file named 23_name.wav into /sounds, or pick the sound again in the core's settings."
     );
-}
-
-/// Regression target: replacing the group check with an unconditional `request.take()` lets the
-/// first repainting window steal another group's editor, so the double-click appears to do nothing.
-#[test]
-fn another_group_cannot_consume_an_inline_edit_request() {
-    let mut request = Some(("desk-a".to_string(), 3));
-
-    assert_eq!(take_group_edit(&mut request, "desk-b"), None);
-    assert_eq!(request, Some(("desk-a".to_string(), 3)));
-    assert_eq!(
-        take_group_edit(&mut request, "desk-a"),
-        Some(("desk-a".to_string(), 3))
-    );
-    assert_eq!(request, None);
 }
 
 /// A core that masks the exchange's reason as `*` must not leave the toast saying only "*";
@@ -324,42 +293,39 @@ fn confirming_an_untouched_tp_preserves_fine_mode_and_closing_does_not_deselect_
                         })
                     })
                 };
-                let start = || {
+                let switch_during_edit = |own, sell| {
+                    focus(1, own);
                     app.update(|cx| {
-                        backend.update(cx, |b, bcx| {
-                            b.order_size_edit_req = Some(("UNIT_01".into(), 2));
-                            b.sell_edit_req = Some(("UNIT_01".into(), 2));
-                            bcx.notify();
-                        })
-                    })
-                };
-                let finish = || {
+                        window
+                            .update(cx, |_, window, cx| {
+                                shell.update(cx, |s, cx| s.open_preset_edit(2, sell, window, cx));
+                            })
+                            .unwrap();
+                    });
+                    focus(2, own);
                     app.update(|cx| {
                         let s = shell.read(cx);
-                        let (size, sell) = (s.size_input.clone(), s.sell_input.clone());
-                        size.update(cx, |st, cx| {
-                            st.sync_value("125.5", cx);
-                            cx.emit(MoonInputEvent::Change);
-                        });
-                        sell.update(cx, |st, cx| {
-                            st.sync_value("10.55", cx);
-                            cx.emit(MoonInputEvent::Blur);
+                        let (input, text, event) = if sell {
+                            (s.sell_input.clone(), "10.55", MoonInputEvent::Blur)
+                        } else {
+                            (s.size_input.clone(), "125.5", MoonInputEvent::Change)
+                        };
+                        input.update(cx, |st, cx| {
+                            st.sync_value(text, cx);
+                            cx.emit(event);
                         });
                     })
                 };
                 let size =
                     || app.update(|cx| backend.read(cx).write_aligned_order_sizes("UNIT_01").0[2]);
-                focus(1, false);
-                start();
-                focus(2, false);
-                finish();
+                switch_during_edit(false, false);
+                switch_during_edit(false, true);
                 assert_eq!(size(), 125.5);
                 assert_eq!(exit().fixed_sell_pcts[2], f64::from(10.55_f32));
 
                 focus(1, true);
                 let drawn =
                     app.update(|cx| TradeMetric::Tp.target(backend.read(cx), "UNIT_01").unwrap());
-                start();
                 focus(2, true);
                 edit(Edit::SelectFixedSellSlot(3));
                 app.update(|cx| {
@@ -377,7 +343,8 @@ fn confirming_an_untouched_tp_preserves_fine_mode_and_closing_does_not_deselect_
                 app.update(|cx| {
                     backend.update(cx, |b, _| b.set_order_size_value("UNIT_01", 2, 500.))
                 });
-                finish();
+                switch_during_edit(true, false);
+                switch_during_edit(true, true);
                 assert_eq!(size(), 500.);
                 assert_eq!(exit().fixed_sell_pcts[2], 3.);
 

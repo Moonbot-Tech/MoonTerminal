@@ -490,8 +490,6 @@ pub(crate) fn new_backend(
         live_resume_gen: 0,
         last_live_chart_interaction_ms: None,
         order_size_rev: 0,
-        order_size_edit_req: None,
-        sell_edit_req: None,
         manual: crate::backend::ManualTrading::default(),
         fav_local: HashMap::new(),
         fav_rev: 0,

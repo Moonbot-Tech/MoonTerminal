@@ -429,12 +429,6 @@ struct Backend {
     /// It increments for hotkeys, size edits and wheel changes, fixed-sell slot changes, and
     /// fixed-sell percentage edits, as well as direct size selection.
     order_size_rev: u64,
-    /// Request to edit a size-button value inline after a toolbar double-click, as
-    /// `(group, F1-F6 index)`. Shell consumes it during render and persists the USD value locally.
-    order_size_edit_req: Option<(String, usize)>,
-    /// Request to edit a fixed-sell preset inline after an S-button double-click, as
-    /// `(group, S1-S6 index)`. Shell writes the visible group value on blur or Enter.
-    sell_edit_req: Option<(String, usize)>,
     /// Manual trading's own state: optimistic Panic Sell and sell-price overrides, the stops
     /// queued for manual orders, and the bookkeeping of its coordination-tick passes. Kept in one
     /// GUI-free struct, apart from the GPUI-bound fields here, so the manual-trading logic can run

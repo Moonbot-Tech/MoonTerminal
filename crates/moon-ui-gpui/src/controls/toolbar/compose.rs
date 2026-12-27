@@ -289,8 +289,13 @@ pub fn toolbar(
                         // `None` disables the strip when the displayed core and the write target
                         // disagree (goal A2 FIX-3) — a live control must not mutate a source other
                         // than the one this row just showed.
-                        write_matches_display.then(|| group.to_string()),
-                        SIZE_UNIT,
+                        write_matches_display.then(|| {
+                            (
+                                group.to_string(),
+                                display_core.filter(|_| size_source == ManualSource::CoreOwn),
+                            )
+                        }),
+                        shell.clone(),
                     ),
                     manual_block_tip.clone(),
                     inner_gap,
@@ -417,7 +422,10 @@ pub fn toolbar(
                     // Disabled only where a click would reach nothing: a manual strategy owning
                     // the sell price. A displayed core disagreeing with the write target disables
                     // it too (goal A2 FIX-3).
-                    tp_target.as_ref().map(|_| group.to_string()),
+                    tp_target
+                        .as_ref()
+                        .map(|target| (group.to_string(), target.core)),
+                    shell.clone(),
                 );
                 lite.mark(
                     LiteControl::SellButtons,
