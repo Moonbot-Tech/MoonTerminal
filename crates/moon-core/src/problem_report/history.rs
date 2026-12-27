@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use moonproto::Event;
 use moonproto::state::{MarketsEvent, OrderEvent};
 
+use super::link_drops::{DropSnapshot, LinkDrops};
 use crate::feed::live::parked::ParkedOrder;
 use crate::session::CoreId;
 use crate::util::now_unix_ms_i64;
@@ -270,7 +271,7 @@ impl OrderHistory {
 
 /// The station leaves the registry uninitialized and never receives a handle.
 static CORES: OnceLock<Registry> = OnceLock::new();
-type Registry = Mutex<HashMap<CoreId, Arc<HistoryHandle>>>;
+pub(super) type Registry = Mutex<HashMap<CoreId, Arc<HistoryHandle>>>;
 
 /// Start collecting feed facts for the terminal process.
 pub fn enable() {
@@ -282,6 +283,7 @@ pub fn enable() {
 struct CoreHistory {
     epoch: u64,
     orders: OrderHistory,
+    drops: LinkDrops,
 }
 
 /// A feed owns one epoch across all its retries. Its session publishes skew without locking.
@@ -290,6 +292,7 @@ pub(crate) struct HistoryHandle {
     epoch: u64,
     inner: Arc<Mutex<CoreHistory>>,
     skew_ms: AtomicI64,
+    prices_ms: AtomicI64,
 }
 
 /// The estimator accepts only plausible clock offsets, so this value cannot be an estimate.
@@ -301,7 +304,7 @@ pub(crate) fn attach(core: CoreId, endpoint_key: (&str, &str)) -> Option<Arc<His
 }
 
 /// Keep only a process-local fingerprint of the endpoint override and actual dial key.
-fn register(
+pub(super) fn register(
     registry: &Registry,
     core: CoreId,
     endpoint_key: (&str, &str),
@@ -314,15 +317,17 @@ fn register(
         .map(|h| h.inner.clone())
         .unwrap_or_default();
     let mut state = inner.lock().ok()?;
-    if cores
-        .get(&core)
-        .is_none_or(|h| h.fingerprint != fingerprint)
-    {
-        state.orders = OrderHistory {
-            complete_from_ms: Some(now_ms),
-            ..OrderHistory::default()
+    let prices_ms =
+        if let Some(previous) = cores.get(&core).filter(|h| h.fingerprint == fingerprint) {
+            previous.prices_ms.load(Ordering::Relaxed)
+        } else {
+            state.orders = OrderHistory {
+                complete_from_ms: Some(now_ms),
+                ..OrderHistory::default()
+            };
+            state.drops = LinkDrops::default();
+            0
         };
-    }
     state.epoch = state.epoch.wrapping_add(1);
     state.orders.status(now_ms, false);
     let epoch = state.epoch;
@@ -332,6 +337,7 @@ fn register(
         epoch,
         inner,
         skew_ms: AtomicI64::new(NO_ESTIMATE),
+        prices_ms: AtomicI64::new(prices_ms),
     });
     cores.insert(core, handle.clone());
     Some(handle)
@@ -345,7 +351,7 @@ pub(crate) fn forget(core: CoreId) {
 }
 
 /// Take a cheap reference and release the registry before copying any events.
-fn current(core: CoreId) -> Option<Arc<HistoryHandle>> {
+pub(super) fn current(core: CoreId) -> Option<Arc<HistoryHandle>> {
     CORES.get()?.lock().ok()?.get(&core).cloned()
 }
 
@@ -376,9 +382,31 @@ impl HistoryHandle {
         self.skew_ms.store(skew_ms as i64, Ordering::Relaxed);
     }
 
-    /// Start or end the grace period at the lifecycle transition.
+    /// Use the same Ready edge for link accounting and the order grace period.
     pub(crate) fn status(&self, now_ms: i64, ready: bool) {
-        self.write(|state| state.orders.status(now_ms, ready));
+        self.write(|state| {
+            state
+                .drops
+                .status(now_ms, state.orders.ready_ms.is_some(), ready);
+            state.orders.status(now_ms, ready);
+        });
+    }
+
+    /// Serialize the price stamp with its transfer to a replacement feed.
+    pub(crate) fn prices_updated(&self, now_ms: i64) {
+        self.write(|_| self.prices_ms.store(now_ms, Ordering::Relaxed));
+    }
+
+    /// A new endpoint has no price evidence until it sends its own update.
+    pub(super) fn last_prices_ms(&self) -> Option<i64> {
+        let at = self.prices_ms.load(Ordering::Relaxed);
+        (at > 0).then_some(at)
+    }
+
+    /// Copy the connection ring only while this handle still represents the requested core.
+    pub(super) fn read_drops(&self, now_ms: i64) -> Option<DropSnapshot> {
+        let mut state = self.inner.lock().ok()?;
+        (self.epoch == state.epoch).then(|| state.drops.snapshot(now_ms))
     }
 
     /// Read each protocol event once, before publication gates or filtering.

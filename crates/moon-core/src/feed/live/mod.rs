@@ -1345,7 +1345,10 @@ pub(super) fn run(
         // only after an actual event instead of polling continuously every 8 ms.
         events.clear();
         event_queue.drain_events_into(&mut events);
-        let received_ms = client_slot.history.as_ref().map(|_| super::unix_ms_now());
+        let receipt = client_slot
+            .history
+            .as_ref()
+            .map(|history| (history, super::unix_ms_now()));
         market_probes.drive_books(
             &client,
             &events,
@@ -1374,7 +1377,7 @@ pub(super) fn run(
             }
             restart_confirmed_in_batch = restart_identity.take_restart_confirmed();
         }
-        if let (Some(history), Some(now_ms)) = (&client_slot.history, received_ms) {
+        if let Some((history, now_ms)) = receipt {
             history.observe(now_ms, &events, parked::waiting(&client));
         }
         // Read before the station filter, which has no reason to keep market-list events: a hot
@@ -1398,6 +1401,9 @@ pub(super) fn run(
                 included_funding, ..
             } = markets_ev
             {
+                if let Some((history, now_ms)) = receipt {
+                    history.prices_updated(now_ms);
+                }
                 // The retained snapshot only has the latest prices. Earlier lists in this drain
                 // cannot vouch for the stretch before it.
                 prices_skipped |= prices_applied.is_some();
