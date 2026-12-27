@@ -478,9 +478,6 @@ struct Backend {
     /// Core reconnect requests from the Connections button, drained into `session.reconnect`.
     /// Ported from egui's `SettingsActions.reconnect`.
     reconnect_request: Vec<CoreId>,
-    /// Requests from the eye button to show a group window, drained by opening or focusing it.
-    /// Ported from egui's `SettingsActions.show_group`.
-    show_group_request: Vec<String>,
     /// Open group windows mapped from group to handle, used for eye-button focus and deduplication.
     group_windows: HashMap<String, WindowHandle<Root>>,
     /// Groups whose `open_window` call is constructing a Shell before its handle can be registered.

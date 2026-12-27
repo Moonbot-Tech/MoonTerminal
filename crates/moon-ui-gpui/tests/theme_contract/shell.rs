@@ -35,7 +35,9 @@ fn active_trade_core_selection_is_layout_backed_and_sticky() {
     );
     assert!(
         layout.contains("pub active_trade_core_by_group: HashMap<String, u64>")
-            && startup.contains("layout: layout.clone(),"),
+            && braced_body(&startup, "cx.new(|cx| Backend {")
+                .lines()
+                .any(|line| line.trim() == "layout,"),
         "the stable per-group core UID must live in the layout loaded at startup"
     );
     assert!(

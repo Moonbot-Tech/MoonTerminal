@@ -344,12 +344,11 @@ pub(crate) fn show(backend: &Entity<Backend>, cx: &mut App) {
     let monitor = std::mem::take(&mut tray.monitor);
     // Closing the last window quits again, as it does without the tray.
     cx.set_quit_mode(QuitMode::Default);
-    let (cfg, epoch, layout) = {
-        let b = backend.read(cx);
-        (b.config.clone(), b.epoch, b.layout.clone())
-    };
-    for (i, group) in group_window::groups(&cfg).into_iter().enumerate() {
-        group_window::spawn_group_window(cx, backend, &cfg, group, epoch, &layout, i as f32 * 40.0);
+    for (i, group) in group_window::groups(&backend.read(cx).config)
+        .into_iter()
+        .enumerate()
+    {
+        group_window::spawn_group_window(cx, backend, group, i as f32 * 40.0, true);
     }
     // The Profit Monitor was open when the terminal went into the tray; it comes back as it does
     // at a launch, behind the main window.

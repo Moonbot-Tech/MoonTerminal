@@ -139,7 +139,7 @@ pub struct GroupLayout {
     pub orders_kind: u8,
     /// Window display UUID (`PlatformDisplay::uuid`) as a string. On macOS, window coordinates
     /// are display-relative, so x/y cannot restore the display; only the UUID can.
-    /// Point-containment detection remains the fallback for old layouts without this field.
+    /// On global desktops an unmatched display falls back to the largest overlap.
     #[serde(default)]
     pub display_uuid: Option<String>,
 }

@@ -550,7 +550,7 @@ impl SettingsView {
         bucket_keys_changed: bool,
         cx: &mut Context<Self>,
     ) {
-        let (close, cfg, epoch, layout, groups, gone_groups) = self.backend.update(cx, |b, _| {
+        let (close, groups, gone_groups) = self.backend.update(cx, |b, _| {
             let groups = crate::window::group_window::groups(&b.config);
             let intended: HashSet<&str> = groups.iter().map(String::as_str).collect();
             let mut gone_groups: Vec<String> = b
@@ -587,14 +587,7 @@ impl SettingsView {
             }
             changed |= prune_orphaned_chart_specs(&mut b.chart_specs, &delta.moved, &delta.removed);
             b.chart_specs_dirty |= changed;
-            (
-                close,
-                b.config.clone(),
-                b.epoch,
-                b.layout.clone(),
-                groups,
-                gone_groups,
-            )
+            (close, groups, gone_groups)
         });
         crate::window::windowing::close_all(close, cx);
         // Requests already queued before this save belong to windows the user closed, whose tabs
@@ -604,14 +597,12 @@ impl SettingsView {
         self.backend
             .update(cx, |b, _| b.chart_repin_request.clear());
         for (i, g) in groups.into_iter().enumerate() {
-            crate::window::group_window::spawn_group_window_deferred(
+            crate::window::group_window::spawn_group_window(
                 cx,
                 &self.backend,
-                &cfg,
                 g,
-                epoch,
-                &layout,
                 i as f32 * 40.0,
+                false,
             );
         }
         self.backend.update(cx, |b, bcx| {
@@ -627,73 +618,63 @@ impl SettingsView {
     /// cores, preserving open tabs and layout across server membership changes. Config invalidation,
     /// removals, and new windows are coalesced into one publication after the final registry state.
     fn reconcile_group_windows(&mut self, cx: &mut Context<Self>) {
-        let (close, spawn_groups, gone_groups, cfg, epoch, layout) =
-            self.backend.update(cx, |b, _| {
-                let want = crate::window::group_window::groups(&b.config);
-                let want_set: HashSet<&str> = want.iter().map(String::as_str).collect();
-                // Collect windows belonging to groups that no longer exist.
-                let mut close: Vec<WindowHandle<Root>> = b
-                    .group_windows
+        let (close, spawn_groups, gone_groups) = self.backend.update(cx, |b, _| {
+            let want = crate::window::group_window::groups(&b.config);
+            let want_set: HashSet<&str> = want.iter().map(String::as_str).collect();
+            // Collect windows belonging to groups that no longer exist.
+            let mut close: Vec<WindowHandle<Root>> = b
+                .group_windows
+                .iter()
+                .filter(|(g, _)| !want_set.contains(g.as_str()))
+                .map(|(_, h)| *h)
+                .collect();
+            let gone: HashSet<String> = b
+                .group_windows
+                .keys()
+                .filter(|g| !want_set.contains(g.as_str()))
+                .cloned()
+                .collect();
+            b.group_windows.retain(|g, _| want_set.contains(g.as_str()));
+            b.opening_group_windows
+                .retain(|group| want_set.contains(group.as_str()));
+            // A detached host keeps its group for life, so removed groups close their hosts.
+            close.extend(
+                b.detached_chart_windows
                     .iter()
-                    .filter(|(g, _)| !want_set.contains(g.as_str()))
-                    .map(|(_, h)| *h)
-                    .collect();
-                let gone: HashSet<String> = b
-                    .group_windows
-                    .keys()
-                    .filter(|g| !want_set.contains(g.as_str()))
-                    .cloned()
-                    .collect();
-                b.group_windows.retain(|g, _| want_set.contains(g.as_str()));
-                b.opening_group_windows
-                    .retain(|group| want_set.contains(group.as_str()));
-                // A detached host keeps its group for life, so removed groups close their hosts.
-                close.extend(
-                    b.detached_chart_windows
-                        .iter()
-                        .filter(|(g, _)| gone.contains(g))
-                        .map(|(_, h)| *h),
-                );
-                b.detached_chart_windows.retain(|(g, _)| !gone.contains(g));
-                // Detached panel windows of a removed group have no dock left to return to, and
-                // `take_windows` unregisters them before they close so their release stays silent.
-                // Their SPECS stay: the group can come back (a deactivated server, a rename undone) and
-                // the panel is absent from `dock_states`, so forgetting the spec would leave it nowhere.
-                close.extend(crate::window::detached::take_windows(b, |g| {
-                    gone.contains(g)
-                }));
-                crate::window::detached::prune_requests(b, |g| gone.contains(g));
-                // Same reasoning for the chart tabs of those windows: no `ChartTabs` exists for a
-                // departed group, so the request would wait for a future window of that name.
-                b.chart_repin_request.retain(|(g, _, _)| !gone.contains(g));
-                // Spawn groups requested by the config that do not already have a window.
-                let spawn_groups: Vec<String> = want
-                    .iter()
-                    .filter(|g| !b.group_windows.contains_key(g.as_str()))
-                    .cloned()
-                    .collect();
-                b.opening_group_windows.extend(spawn_groups.iter().cloned());
-                let mut gone_groups: Vec<String> = gone.iter().cloned().collect();
-                gone_groups.sort();
-                (
-                    close,
-                    spawn_groups,
-                    gone_groups,
-                    b.config.clone(),
-                    b.epoch,
-                    b.layout.clone(),
-                )
-            });
+                    .filter(|(g, _)| gone.contains(g))
+                    .map(|(_, h)| *h),
+            );
+            b.detached_chart_windows.retain(|(g, _)| !gone.contains(g));
+            // Detached panel windows of a removed group have no dock left to return to, and
+            // `take_windows` unregisters them before they close so their release stays silent.
+            // Their SPECS stay: the group can come back (a deactivated server, a rename undone) and
+            // the panel is absent from `dock_states`, so forgetting the spec would leave it nowhere.
+            close.extend(crate::window::detached::take_windows(b, |g| {
+                gone.contains(g)
+            }));
+            crate::window::detached::prune_requests(b, |g| gone.contains(g));
+            // Same reasoning for the chart tabs of those windows: no `ChartTabs` exists for a
+            // departed group, so the request would wait for a future window of that name.
+            b.chart_repin_request.retain(|(g, _, _)| !gone.contains(g));
+            // Spawn groups requested by the config that do not already have a window.
+            let spawn_groups: Vec<String> = want
+                .iter()
+                .filter(|g| !b.group_windows.contains_key(g.as_str()))
+                .cloned()
+                .collect();
+            b.opening_group_windows.extend(spawn_groups.iter().cloned());
+            let mut gone_groups: Vec<String> = gone.iter().cloned().collect();
+            gone_groups.sort();
+            (close, spawn_groups, gone_groups)
+        });
         crate::window::windowing::close_all(close, cx);
         for (i, g) in spawn_groups.into_iter().enumerate() {
-            crate::window::group_window::spawn_group_window_deferred(
+            crate::window::group_window::spawn_group_window(
                 cx,
                 &self.backend,
-                &cfg,
                 g,
-                epoch,
-                &layout,
                 i as f32 * 40.0,
+                false,
             );
         }
         self.backend.update(cx, |b, bcx| {

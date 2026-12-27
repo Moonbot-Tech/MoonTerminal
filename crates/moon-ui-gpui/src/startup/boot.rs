@@ -157,8 +157,8 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
     let (backend, feed_wake_rx) = new_backend(
         BackendParts {
             cfg: cfg.clone(),
-            layout: layout.clone(),
             layout_dirty: layout.is_first_run_profile() || policy_changed || report_migrated,
+            layout,
             epoch,
             persistence: persistence.clone(),
             reports,
@@ -181,7 +181,6 @@ pub(super) fn boot(cfg: AppConfig, input: BootInput, cx: &mut App) {
         backend,
         RunInput {
             cfg,
-            layout,
             epoch,
             persistence,
             group_list,
@@ -438,7 +437,7 @@ pub(crate) fn new_backend(
         debug_fill_main_chart_rev: 0,
         #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
         debug_main_chart_handles: HashMap::new(),
-        layout: layout.clone(),
+        layout,
         // Persist first-run workspace geometry even when the user makes no edits.
         layout_dirty,
         layout_save_failed: false,
@@ -509,7 +508,6 @@ pub(crate) fn new_backend(
         warn_last_prune_ms: 0,
         warn_persisted_rev: 0,
         reconnect_request: Vec::new(),
-        show_group_request: Vec::new(),
         group_windows: HashMap::new(),
         opening_group_windows: HashSet::new(),
         settings_window: None,
@@ -584,7 +582,6 @@ pub(crate) fn new_backend(
 /// What [`run`] takes beside the application state.
 struct RunInput {
     cfg: AppConfig,
-    layout: WindowLayout,
     epoch: f64,
     persistence: Rc<RefCell<PersistenceCoordinator>>,
     group_list: Vec<String>,
@@ -603,7 +600,6 @@ struct RunInput {
 fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     let RunInput {
         cfg,
-        layout,
         epoch,
         persistence,
         group_list,
@@ -969,8 +965,6 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
     // wake the GPUI tree through Backend notify, but it never stages high-rate chart pixels.
     let coord_backend = backend.clone();
     let coord_instance = instance;
-    let coord_cfg = cfg.clone();
-    let coord_layout = layout.clone();
     let coord_report_immediate_dirty = report_immediate_dirty;
     let coord_report_background_dirty = report_background_dirty;
     let coord_valuation_dirty = valuation_dirty;
@@ -1041,7 +1035,7 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                 );
                 edges.exit_archive = moon_core::db::exit_fills::take_dirty();
                 let revision = report_revision_gate.observe(edges, Instant::now());
-                let (show_reqs, open_debug_10) = coord_backend.update(cx, |b, cx| {
+                let open_debug_10 = coord_backend.update(cx, |b, cx| {
                     if revision.wake_valuation
                         && let Some(valuation) = &b.valuation {
                             valuation.wake();
@@ -1203,16 +1197,14 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                         }
                     }
                     b.flush_backend_notify(cx);
-                    let reqs = std::mem::take(&mut b.show_group_request);
                     #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
-                    let open_debug_10 = b.take_diag_open_10_btc();
+                    { b.take_diag_open_10_btc() }
                     #[cfg(not(any(
                         debug_assertions,
                         moon_profile_debug,
                         feature = "debug-tools"
                     )))]
-                    let open_debug_10 = false;
-                    (reqs, open_debug_10)
+                    { false }
                 });
                 let rejected = coord_backend
                     .read(cx)
@@ -1237,17 +1229,6 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     crate::diagnostics::debug_window::spawn_debug_chart_windows(
                         cx,
                         coord_backend.clone(),
-                    );
-                }
-                for g in show_reqs {
-                    crate::window::group_window::spawn_group_window(
-                        cx,
-                        &coord_backend,
-                        &coord_cfg,
-                        g,
-                        epoch,
-                        &coord_layout,
-                        0.0,
                     );
                 }
             });
@@ -1374,11 +1355,9 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
         crate::window::group_window::spawn_group_window(
             cx,
             &backend,
-            &cfg,
             group.clone(),
-            epoch,
-            &layout,
             i as f32 * 40.0,
+            true,
         );
     }
     if firetest_config.is_some() {
