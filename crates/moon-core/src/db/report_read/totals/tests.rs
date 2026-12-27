@@ -211,13 +211,22 @@ fn every_slice_equals_its_own_totals_read() {
     let conn = fixture();
     let (from, to) = (START, START + 6 * DAY + 50_000);
     for scope in [vec![], vec![1, 2, 3], vec![1, 2]] {
+        // The first core's offset changed inside the selected period.
+        let mut axis = axis();
+        axis.observe(
+            1,
+            crate::db::OffsetSegment {
+                from_utc: START + 3 * DAY,
+                offset_secs: 0,
+            },
+        );
         let base = ReportFilter {
             core_uids: scope.clone(),
             date_from: Some(from),
             date_to: Some(to),
             emulator: Some(false),
             rows: RowScope::Closed,
-            axis: axis(),
+            axis,
             ..ReportFilter::default()
         };
         let slices = slices(from, to)
@@ -333,12 +342,17 @@ fn one_pass(
     slices: &[TotalsSlice],
 ) -> Option<Vec<Option<super::ReportTotals>>> {
     let sources = super::read_sources_res(conn).expect("discover sources");
-    let now = crate::util::now_unix_ms_i64().div_euclid(1_000);
     let meta = super::super::report_strategy_meta(conn, base).expect("strategy meta");
-    super::sliced_attempt(conn, base, slices, &sources, &meta, false, now).expect("single pass")
+    super::sliced_attempt(conn, base, slices, &sources, &meta, false).expect("single pass")
 }
 
 use super::*;
+use crate::db::ReportAxis;
+
+/// Fixed-offset baseline of the original benchmark.
+fn core_offset(axis: &ReportAxis, core: i64, now: i64) -> i32 {
+    axis.offset_secs(core as u64, now).unwrap_or(0)
+}
 
 /// One slice's admission test over the base pass's rows.
 struct FormerSlicePlan {
@@ -528,7 +542,7 @@ fn sliced_refresh_scale_probe() {
     let meta = super::super::report_strategy_meta(&conn, &base).unwrap();
     let now = crate::util::now_unix_ms_i64().div_euclid(1_000);
     let old = former_sliced_attempt(&conn, &base, &slices, &sources, &meta, false, now).unwrap();
-    let new = super::sliced_attempt(&conn, &base, &slices, &sources, &meta, false, now).unwrap();
+    let new = super::sliced_attempt(&conn, &base, &slices, &sources, &meta, false).unwrap();
     assert_eq!(format!("{old:?}"), format!("{new:?}"));
     for round in 0..6 {
         let before = round % 2 == 0;
@@ -536,7 +550,7 @@ fn sliced_refresh_scale_probe() {
         let value = if before {
             former_sliced_attempt(&conn, &base, &slices, &sources, &meta, false, now)
         } else {
-            super::sliced_attempt(&conn, &base, &slices, &sources, &meta, false, now)
+            super::sliced_attempt(&conn, &base, &slices, &sources, &meta, false)
         }
         .unwrap();
         std::hint::black_box(value);

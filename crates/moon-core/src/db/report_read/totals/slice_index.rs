@@ -2,7 +2,8 @@
 
 use rusqlite::types::Value;
 
-use super::{ReportAxis, TotalsSlice, compare};
+use super::{TotalsSlice, compare};
+use crate::db::ReportAxis;
 
 /// One inclusive range, shifted to the same core clock as the SQL predicate.
 struct Interval {
@@ -14,7 +15,7 @@ struct Interval {
 /// Nonoverlapping lanes let one binary search find each range containing a row.
 ///
 /// A period total and its days occupy two lanes; arbitrary overlaps remain supported.
-/// Core membership and clock shifts are resolved once per core, rather than per row.
+/// Core membership and shifted bounds are reused for every row with that offset.
 pub(super) struct SliceIndex {
     lanes: Vec<Vec<Interval>>,
     all: Vec<usize>,
