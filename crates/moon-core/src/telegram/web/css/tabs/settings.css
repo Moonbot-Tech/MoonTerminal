@@ -296,6 +296,9 @@ textarea.settings-input {
 }
 .settings-status.saved { color: var(--pill-on); }
 .settings-spin { width: var(--sp-4); height: var(--sp-4); margin-left: var(--sp-2); vertical-align: middle; animation: spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+    .settings-spin { animation: none; }
+}
 .settings-loading .settings-menu :is(.settings-category-text, .settings-choices, .settings-title, .settings-sub, .settings-caption) {
     background: var(--shell-line);
     border-radius: var(--sp-1-5);
