@@ -117,7 +117,7 @@ fn keys_go_as_the_json_the_core_reads() {
 #[test]
 fn the_demo_settings_are_a_settings_archive_of_binance() {
     use moon_core::core_move::archive;
-    let composed = archive::compose(DEMO_SETTINGS, Some("Binance"), None).unwrap();
+    let composed = archive::compose(DEMO_SETTINGS, Some("Binance")).unwrap();
     assert!(composed.has_strategies);
     assert_eq!(composed.report_db, None);
     let exchanges = archive::strategy_exchanges(DEMO_SETTINGS).unwrap();

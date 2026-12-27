@@ -26,16 +26,15 @@ fn entry(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
 const INI: &[u8] = b"[Global]\r\nLang=1\r\n[Special]\r\nUseTestOrder=0\r\n[Charts]\r\nX=2\r\n";
 
 #[test]
-fn a_snapshot_gains_the_rebuilt_database_and_the_first_start_switch() {
+fn a_manual_snapshot_keeps_its_database_and_gains_the_first_start_switch() {
     let zip = snapshot(&[
         ("BotConfig.bcfg", b"cfg"),
         ("MoonBot.ini", INI),
+        ("data/ByBit Futures.db", b"sqlite"),
         ("data/ByBit Futures-USDT-strat.txt", b"strats"),
         ("bak/ByBit Futures-ChartFigures.zip", b"figs"),
     ]);
-    let db = std::env::temp_dir().join(format!("moon-core-move-db-{}", std::process::id()));
-    std::fs::write(&db, b"sqlite").unwrap();
-    let archive = compose(&zip, None, Some(&db)).unwrap();
+    let archive = compose(&zip, None).unwrap();
 
     assert_eq!(archive.exchange, "ByBit Futures");
     assert!(archive.has_strategies);
@@ -64,7 +63,7 @@ fn a_switch_the_user_already_set_is_left_alone_and_not_claimed() {
         ("MoonBot.ini", ini),
         ("data/Hyper-USDC-strat.txt", b""),
     ]);
-    let archive = compose(&zip, None, None).unwrap();
+    let archive = compose(&zip, None).unwrap();
     assert!(!archive.ini_flag_added);
     assert_eq!(entry(&archive.bytes, "MoonBot.ini").unwrap(), ini);
     assert_eq!(archive.report_db, None);
@@ -77,7 +76,7 @@ fn a_missing_section_or_ini_is_created() {
         ("MoonBot.ini", b"[Global]\nLang=1"),
         ("data/Gate-USDT-strat.txt", b""),
     ]);
-    let archive = compose(&zip, None, None).unwrap();
+    let archive = compose(&zip, None).unwrap();
     assert_eq!(
         entry(&archive.bytes, "MoonBot.ini").unwrap(),
         b"[Global]\nLang=1\n[Special]\nKeepOrdersAfterCrash=1\n"
@@ -87,7 +86,7 @@ fn a_missing_section_or_ini_is_created() {
         ("BotConfig.bcfg", b"cfg"),
         ("data/Gate-USDT-strat.txt", b""),
     ]);
-    let archive = compose(&zip, None, None).unwrap();
+    let archive = compose(&zip, None).unwrap();
     assert_eq!(
         entry(&archive.bytes, "MoonBot.ini").unwrap(),
         b"[Special]\r\nKeepOrdersAfterCrash=1\r\n"
@@ -101,8 +100,8 @@ fn several_exchanges_need_an_explicit_name() {
         ("data/Binance-USDT-strat.txt", b""),
         ("data/Binance Futures-USDT-strat.txt", b""),
     ]);
-    assert!(compose(&zip, None, None).is_err());
-    let archive = compose(&zip, Some("Binance Futures"), None).unwrap();
+    assert!(compose(&zip, None).is_err());
+    let archive = compose(&zip, Some("Binance Futures")).unwrap();
     assert_eq!(archive.exchange, "Binance Futures");
 }
 
@@ -118,20 +117,16 @@ fn an_unsettled_exchange_tells_no_one_to_pass_it() {
     ]);
     let none = snapshot(&[("BotConfig.bcfg", b"cfg")]);
     for zip in [&several, &none] {
-        let error = compose(zip, None, None)
-            .err()
-            .expect("an unsettled exchange");
+        let error = compose(zip, None).err().expect("an unsettled exchange");
         let text = format!("{error:#}");
         assert!(!text.contains("pass"), "{text}");
         assert!(is_exchange_unsettled(&error), "{text}");
     }
-    let text = format!("{:#}", compose(&several, None, None).err().unwrap());
+    let text = format!("{:#}", compose(&several, None).err().unwrap());
     assert!(text.contains("(Binance, ByBit Futures)"), "{text}");
 
     // Any other refusal of the snapshot is not one a name would settle.
-    let not_a_snapshot = compose(&snapshot(&[("x.txt", b"")]), None, None)
-        .err()
-        .unwrap();
+    let not_a_snapshot = compose(&snapshot(&[("x.txt", b"")]), None).err().unwrap();
     assert!(!is_exchange_unsettled(&not_a_snapshot));
 }
 
@@ -155,7 +150,7 @@ fn strategy_exchanges_lists_each_exchange_once() {
 #[test]
 fn unsafe_or_foreign_snapshots_are_refused() {
     let no_config = snapshot(&[("data/Gate-USDT-strat.txt", b"")]);
-    assert!(compose(&no_config, None, None).is_err());
+    assert!(compose(&no_config, None).is_err());
 
     for bad in [
         "../evil",
@@ -167,21 +162,10 @@ fn unsafe_or_foreign_snapshots_are_refused() {
     ] {
         let zip = snapshot(&[("BotConfig.bcfg", b"cfg"), (bad, b"x")]);
         assert!(
-            compose(&zip, Some("Gate"), None).is_err(),
+            compose(&zip, Some("Gate")).is_err(),
             "{bad} must be refused"
         );
     }
-
-    let carries_db = snapshot(&[
-        ("BotConfig.bcfg", b"cfg"),
-        ("data/Gate.db", b"own"),
-        ("data/Gate-USDT-strat.txt", b""),
-    ]);
-    let db = std::env::temp_dir().join(format!("moon-core-move-db2-{}", std::process::id()));
-    std::fs::write(&db, b"sqlite").unwrap();
-    assert!(compose(&carries_db, None, Some(&db)).is_err());
-    let kept = compose(&carries_db, None, None).unwrap();
-    assert_eq!(kept.report_db.as_deref(), Some("data/Gate.db"));
 }
 
 #[test]
@@ -191,6 +175,6 @@ fn a_snapshot_of_only_the_configuration_says_it_carries_no_strategies() {
         // A strategy-named file outside data/ is not the core's strategy file.
         ("bak/Hyper-USDC-strat.txt", b""),
     ]);
-    let archive = compose(&zip, Some("Hyper"), None).unwrap();
+    let archive = compose(&zip, Some("Hyper")).unwrap();
     assert!(!archive.has_strategies);
 }

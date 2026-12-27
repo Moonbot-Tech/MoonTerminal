@@ -239,7 +239,7 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
             archive: &plan.archive.bytes,
             key_packet: &plan.packet_text,
             ini_flag_added: plan.archive.ini_flag_added,
-            report_pending: plan.uid.is_some() && request.report_db,
+            report_pending: plan.report_uid.is_some(),
             egress,
         },
         say,
@@ -255,7 +255,7 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
             "new installation kept in {dir}. Check both services, auto-start, report and strategies. No start was requested"
         )
     };
-    if plan.uid.is_some() && request.report_db {
+    if plan.report_uid.is_some() {
         println!(
             "The report is not in the ZIP. It will be sent separately after shutdown. An interrupted move needs the stopped database restored and checked before starting."
         );
@@ -288,7 +288,7 @@ fn move_core(target: Target, args: &mut Args, say: &mut dyn FnMut(MoveStep)) -> 
             std::thread::sleep(STOP_RETRY);
         }
     }
-    if matches!(request.key, KeySource::Core(_)) && request.report_db {
+    if plan.report_uid.is_some() {
         let report = plan.copy_report(&conn, &privilege, dir, say, &|| false).with_context(|| {
             format!("report not transferred. The installation is kept in {dir}. Check the old database before starting")
         })?;

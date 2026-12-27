@@ -9,7 +9,7 @@ use crate::core_new::DEMO_SETTINGS;
 #[test]
 fn a_core_that_names_no_exchange_is_said_and_nothing_is_asked() {
     assert_eq!(settle_exchange(None, None, DEMO_SETTINGS).unwrap(), None);
-    let composed = archive::compose(DEMO_SETTINGS, None, None).err().unwrap();
+    let composed = archive::compose(DEMO_SETTINGS, None).err().unwrap();
     let error = with_core_silence(composed, true);
     let text = format!("{error:#}");
     assert!(
@@ -28,7 +28,7 @@ fn a_core_that_names_no_exchange_is_said_and_nothing_is_asked() {
 /// exchange: a ZIP move that never asked it, or any other refusal, reads as it did.
 #[test]
 fn the_silence_is_said_only_for_an_asked_core_and_an_unsettled_exchange() {
-    let composed = archive::compose(DEMO_SETTINGS, None, None).err().unwrap();
+    let composed = archive::compose(DEMO_SETTINGS, None).err().unwrap();
     let unasked = format!("{:#}", with_core_silence(composed, false));
     assert!(
         unasked.starts_with("the settings snapshot holds"),

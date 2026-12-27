@@ -55,8 +55,6 @@ pub struct Request {
 
 /// A move ready to install.
 pub struct Plan {
-    /// The terminal uid of the moved core, with [`KeySource::Core`].
-    pub uid: Option<u64>,
     /// The connection packet at the new address — the one the new core starts from.
     pub packet: ConnectionPacket,
     /// [`Plan::packet`] exported, for the install and for whoever keeps it.
@@ -64,7 +62,7 @@ pub struct Plan {
     /// The settings archive.
     pub archive: MoveArchive,
     /// The report to rebuild after the source stops, unless explicitly omitted.
-    report_uid: Option<u64>,
+    pub report_uid: Option<u64>,
     /// The old core's strategy set, to write to the new core.
     pub strategies: Option<StrategySet>,
     /// Whether the strategy carry must succeed: the snapshot has no strategy file of its own, or
@@ -191,7 +189,7 @@ impl Plan {
         };
         let core_named_none = asked && reported.is_none();
         let exchange = settle_exchange(request.exchange.as_deref(), reported, &settings)?;
-        let archive = archive::compose(&settings, exchange.as_deref(), None)
+        let archive = archive::compose(&settings, exchange.as_deref())
             .map_err(|e| with_core_silence(e, core_named_none))?;
         drop(settings);
         let report_uid = uid.filter(|_| request.report_db);
@@ -231,7 +229,6 @@ impl Plan {
             }
         };
         Ok(Plan {
-            uid,
             report_uid,
             packet_text: packet.export()?,
             packet,

@@ -354,7 +354,7 @@ fn run_move(
             archive: &plan.archive.bytes,
             key_packet: &plan.packet_text,
             ini_flag_added: plan.archive.ini_flag_added,
-            report_pending: true,
+            report_pending: plan.report_uid.is_some(),
             egress,
         },
         say,
