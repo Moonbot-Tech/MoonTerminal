@@ -396,13 +396,6 @@ pub(super) struct FlatSection {
     /// Brand whose logo the heading shows, when the directory names one. `None` draws no logo and
     /// deliberately no placeholder glyph.
     pub(super) brand: Option<Brand>,
-    /// How many cores this section holds.
-    ///
-    /// The heading draws [`Self::aggregate`], which carries this same count. The field stays so
-    /// the ordering tests can read the partition size without parsing that sentence. The binary
-    /// target does not read it.
-    #[allow(dead_code)]
-    pub(super) members: usize,
     /// Count, median ping, and not-connected tally for the caption.
     pub(super) aggregate: SectionAggregate,
 }
@@ -438,14 +431,7 @@ pub(super) fn flat_lines(
     // One heading plus every member, so the exact final length is known up front.
     let mut lines = Vec::with_capacity(rows.len() + sections.len());
     for (venue, members) in sections {
-        let member_rows: Vec<&CoreStatusRow> = members
-            .iter()
-            .filter_map(|index| rows.get(*index))
-            .collect();
-        // The caption count is the partition size. A missing index must not shrink it: the
-        // heading was built to name every member, and `section_row` no longer overwrites this.
-        let mut aggregate = section_aggregate(&member_rows);
-        aggregate.cores = members.len();
+        let member_rows: Vec<_> = members.iter().map(|&index| &rows[index]).collect();
         lines.push(FlatLine::Section(FlatSection {
             // Through the shared bucketing rule rather than re-deciding here what "unidentified"
             // means, so the heading and the partition it heads cannot drift apart.
@@ -454,8 +440,7 @@ pub(super) fn flat_lines(
             // Identity, not caption: every member of one section shares an `ExchangeId`, so the
             // brand is the same whichever member the partition handed back.
             brand: venue.and_then(CoreVenue::brand),
-            members: members.len(),
-            aggregate,
+            aggregate: section_aggregate(&member_rows),
         }));
         lines.extend(members.into_iter().map(FlatLine::Core));
     }
@@ -533,7 +518,7 @@ pub(super) fn flat_order(lines: &[FlatLine], rows: &[CoreStatusRow]) -> Vec<Opti
 ///
 /// Reads the layout invariant [`flat_lines`] builds: a heading is followed by exactly its own
 /// members, and the next heading ends the run. Walking the lines is what keeps this honest -- the
-/// heading's own `members` count says how many there are but not WHICH, and the two must never be
+/// heading's own `aggregate.cores` count says how many there are but not WHICH, and the two must never be
 /// able to disagree about a scope that reaches live cores.
 ///
 /// Args:

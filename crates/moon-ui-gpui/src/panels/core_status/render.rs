@@ -92,7 +92,7 @@ impl Render for CoreStatusView {
                         "core-status-table",
                         flat_rows,
                         flat_lines,
-                        Rc::new(column_keys),
+                        column_keys,
                         server_names,
                         self.exchange_logos_ready,
                         self.flat_sort.is_some() && saved_sort_visible,
@@ -162,7 +162,6 @@ impl Render for CoreStatusView {
                         &self.warn_table_state,
                         &self.warn_scroll,
                         &zone,
-                        now_ms,
                         window,
                         cx,
                     )

@@ -542,13 +542,13 @@ fn fit_core_name(
 ///     floors: Content floors from [`content_floors`].
 ///
 /// Returns:
-///     The keys rows render, and one descriptor per key, fitted to the active header font.
+///     One descriptor per key, fitted to the active header font.
 pub(super) fn filled_columns(
     keys: &[&'static str],
     state: &MoonDataTableState,
     floors: &HashMap<String, f32>,
     cx: &App,
-) -> (Vec<&'static str>, Vec<MoonDataTableColumn>) {
+) -> Vec<MoonDataTableColumn> {
     let fill = fill_target(keys, state);
     let mut descriptors: Vec<_> = columns(keys)
         .into_iter()
@@ -566,7 +566,7 @@ pub(super) fn filled_columns(
         })
         .collect();
     fit_core_name(&mut descriptors, state, floors, cx);
-    (keys.to_vec(), descriptors)
+    descriptors
 }
 
 /// Render the telemetry table: one row per core, under a heading per exchange.
@@ -629,8 +629,7 @@ pub(super) fn core_status_table(
     // Taken from `columns()` rather than written as a literal: a heading row must emit EXACTLY as
     // many cells as there are columns, or `MoonDataTable` skips the whole cell permutation for it.
     // Deriving the count keeps a column added elsewhere in this table a no-op for the headings.
-    let (keys, table_columns) = filled_columns(&column_keys, state.read(cx), floors, cx);
-    let column_keys = Rc::new(keys);
+    let table_columns = filled_columns(&column_keys, state.read(cx), floors, cx);
     let section_column_count = column_keys.len();
     let row_column_keys = column_keys.clone();
     // Cloned BEFORE `lines`/`rows`/`view` are moved into the row-builder and sort closures below:

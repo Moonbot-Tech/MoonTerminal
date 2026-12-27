@@ -104,20 +104,17 @@ impl AlarmsList {
 ///     state: Persisted table interaction state.
 ///     scroll: Row scroll handle shared with the always-visible vertical scrollbar.
 ///     zone: User-selected display time zone.
-///     now_ms: Injected clock for an episode that is still open.
 ///     window: Host window; the scrollbar keeps its drag state there.
 ///     cx: Application context.
 ///
 /// Returns:
 ///     The alarms table, or the title-and-body empty state when there are no episodes.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn warnings_table(
     id: &'static str,
     list: &AlarmsList,
     state: &Entity<MoonDataTableState>,
     scroll: &MoonVirtualListScrollHandle,
     zone: &jiff::tz::TimeZone,
-    now_ms: i64,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -137,7 +134,6 @@ pub(super) fn warnings_table(
                 &server_names,
                 &core_names,
                 &zone,
-                now_ms,
                 MoonPalette::active(app),
                 app,
             )
@@ -292,23 +288,6 @@ fn alarms_empty(cx: &App) -> impl IntoElement {
         )
 }
 
-/// Duration cell text. An open episode is only the word "ongoing", in the active locale.
-///
-/// Args:
-///     start_ms: Episode start. Used when the episode has ended.
-///     end_ms: Episode end, or `None` while it is still open.
-///     now_ms: Injected clock. The open cell does not print a clock.
-///
-/// Returns:
-///     The localized ongoing word, or the closed duration.
-pub(super) fn dur_text(start_ms: i64, end_ms: Option<i64>, now_ms: i64) -> String {
-    if end_ms.is_none() {
-        let _ = (start_ms, now_ms);
-        return t!("core_status.warn_ongoing").to_string();
-    }
-    crate::panels::common::warn_duration_text(start_ms, end_ms)
-}
-
 /// Render one warning episode row in column order.
 ///
 /// Args:
@@ -316,7 +295,6 @@ pub(super) fn dur_text(start_ms: i64, end_ms: Option<i64>, now_ms: i64) -> Strin
 ///     server_names: Display names keyed by server IP.
 ///     core_names: Display names keyed by core id.
 ///     zone: Selected IANA display zone used by the start timestamp.
-///     now_ms: Injected clock passed to [`dur_text`].
 ///     p: Active palette. An open duration is red; an unreachable type dot is red.
 ///     cx: Application context used to scale the type dot.
 ///
@@ -327,7 +305,6 @@ fn warn_row(
     server_names: &HashMap<IpAddr, String>,
     core_names: &HashMap<CoreId, String>,
     zone: &jiff::tz::TimeZone,
-    now_ms: i64,
     p: MoonPalette,
     cx: &App,
 ) -> MoonDataRow {
@@ -340,7 +317,7 @@ fn warn_row(
         .and_then(|id| core_names.get(&id).cloned())
         .unwrap_or_else(|| "—".to_string());
     let ongoing = episode.end_ms.is_none();
-    let duration = dur_text(episode.start_ms, episode.end_ms, now_ms);
+    let duration = crate::panels::common::warn_duration_text(episode.start_ms, episode.end_ms);
     let mut dur_cell = MoonDataCell::text(duration);
     if ongoing {
         dur_cell = dur_cell.text_color(p.red);
