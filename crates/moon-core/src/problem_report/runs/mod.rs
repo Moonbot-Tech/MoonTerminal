@@ -210,6 +210,11 @@ fn snapshot(now: i64) -> Option<Facts> {
     Some(facts)
 }
 
+/// Pair the live writer intervals with this launch, even before the next facts checkpoint.
+pub fn current_facts() -> Option<(&'static str, Facts)> {
+    Some((crash_log()?.native_file().0, snapshot()?))
+}
+
 /// Append one observation without holding a lock across I/O.
 pub fn note(fact: Fact) {
     if let Some(mut facts) = CURRENT.get().and_then(|c| c.facts.lock().ok()) {
