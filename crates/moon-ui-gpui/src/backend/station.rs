@@ -476,15 +476,6 @@ impl StationJobs {
         }
     }
 
-    /// An access write waits behind a background job before it starts.
-    pub(crate) fn applying_access(&self) -> bool {
-        self.applying
-            || matches!(
-                self.waiting,
-                Some((job::Job::Access { edits: true, .. }, _))
-            )
-    }
-
     /// A job the user sees as work in progress: buttons wait for it. A quiet read or a zone push
     /// does not count.
     pub(crate) fn busy(&self) -> bool {

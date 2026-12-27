@@ -873,7 +873,12 @@ impl SettingsView {
             }),
             cx,
         );
-        true
+        // A background read may still be finishing. The accepted write owns the next answer.
+        self.backend.update(cx, |b, _| {
+            b.station.applied = None;
+            b.station.applying = b.station.running;
+            b.station.applying
+        })
     }
 
     /// Drop the station draft's edits: chats, roles, cores and menu return to the server's as

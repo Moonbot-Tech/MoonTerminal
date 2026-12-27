@@ -749,7 +749,7 @@ impl SettingsView {
             return;
         };
         let station = &self.backend.read(cx).station;
-        if station.applying_access() {
+        if station.applying {
             if !self.draft_dirty && !self.security.has_unsaved(cx) {
                 self.close_after_station = Some(finish);
             }
