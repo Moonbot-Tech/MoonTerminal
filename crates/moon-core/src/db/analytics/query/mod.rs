@@ -531,30 +531,12 @@ fn quote_breakdown_with_stage_on(
     materialize: bool,
 ) -> ReadResult<QuoteBreakdown> {
     let sources = super::super::read_sources_res(conn)?;
-    let valuation_attached = super::super::valuation::is_attached(conn);
-    match quote_breakdown_attempt(conn, q, &sources, valuation_attached, materialize) {
-        Ok(totals) => Ok(totals),
-        Err(error)
-            if valuation_attached
-                && super::super::valuation::prove_derived_corruption(conn, &error) =>
-        {
-            let _ = conn.execute(
-                &format!("DETACH DATABASE {}", super::super::valuation::SCHEMA),
-                [],
-            );
-            quote_breakdown_attempt(conn, q, &sources, false, materialize).map_err(|retry_error| {
-                super::super::read_fail::read_fail(
-                    "analytics: quote breakdown native retry",
-                    retry_error,
-                )
-            })
-        }
-        // The guard above already performed schema attribution for this exact error.
-        Err(error) => Err(super::super::read_fail::read_fail(
-            "analytics: quote breakdown",
-            error,
-        )),
-    }
+    super::super::report_read::with_valuation_fallback(
+        conn,
+        "analytics: quote breakdown",
+        "analytics: quote breakdown native retry",
+        |attached| quote_breakdown_attempt(conn, q, &sources, attached, materialize),
+    )
 }
 
 /// Execute one complete Analytics quote-total pass with fresh accumulators.
@@ -851,7 +833,7 @@ pub(in crate::db) fn unified_from_mode(
     // Resolved ONCE above the source loop, for the same reason the totals pass does it: this
     // string is the rows half of a pair that must describe the same trades.
     let mask = StrategyMask::resolve(conn, q).map_err(|error| {
-        super::super::read_fail::read_fail("analytics: strategy name mask", error)
+        super::super::read_fail::read_fail_on(conn, "analytics: strategy name mask", error)
     })?;
     // Percent mode measures each trade as profit ÷ spent, so a trade without a positive
     // `spentbtc` has no percent at all.

@@ -1083,7 +1083,7 @@ impl AnalyticsView {
             }
             return recovered;
         };
-        match verdict {
+        match verdict.as_ref() {
             Integrity::Damaged(lines) => Some((
                 t!("analytics.integrity_damaged").to_string(),
                 lines.first().cloned().unwrap_or_default(),

@@ -20,7 +20,7 @@ use super::super::sql_sum::{GroupKey, SqliteSum, SumColumn};
 use super::{
     CLOSEDATE, PeriodBasis, QuoteBreakdown, ReadResult, ReadSource, ReportFilter, ReportTotals,
     RowScope, StrategyMeta, TotalsSlice, ValuationMode, build_where, entry_spend_sql,
-    profit_column, read_fail, read_sources_res, report_strategy_meta, source_partition,
+    profit_column, read_fail_on, read_sources_res, report_strategy_meta, source_partition,
     traded_volume_sql, with_valuation_fallback,
 };
 
@@ -357,7 +357,7 @@ pub fn query_totals_sliced(
     let _money = super::super::pin_money_read(conn);
     if one_pass_serves(base, slices) {
         let meta = report_strategy_meta(conn, base)
-            .map_err(|error| read_fail("reports: resolve strategy mask", error))?;
+            .map_err(|error| read_fail_on(conn, "reports: resolve strategy mask", error))?;
         let sources = read_sources_res(conn)?;
         let now = crate::util::now_unix_ms_i64().div_euclid(1_000);
         let sliced = with_valuation_fallback(

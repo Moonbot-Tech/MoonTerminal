@@ -65,7 +65,8 @@ pub fn query_chart_trade_history_for_cores(
     scope.rows = RowScope::Closed;
 
     let requested = limit.saturating_add(1);
-    let meta = report_strategy_meta(conn, &scope).map_err(|error| read_fail(CONTEXT, error))?;
+    let meta =
+        report_strategy_meta(conn, &scope).map_err(|error| read_fail_on(conn, CONTEXT, error))?;
     // Whether liquidation rows can be attributed to their owner strategy, decided once as the
     // Report's trade pass decides it (`stream.rs`): by the strategy database being attached.
     let strategies_attached = crate::db::analytics::strategies_attached(conn);
@@ -178,7 +179,7 @@ pub fn query_chart_trade_history_for_cores(
             params.iter().map(|value| value.as_ref()).collect();
         let mut statement = conn
             .prepare(&sql)
-            .map_err(|error| read_fail(CONTEXT, error))?;
+            .map_err(|error| read_fail_on(conn, CONTEXT, error))?;
         let rows = statement
             .query_map(refs.as_slice(), |row| {
                 let cell = |column| row.get::<_, Value>(column).map(report_cell);
@@ -207,9 +208,9 @@ pub fn query_chart_trade_history_for_cores(
                     cell(21)?,
                 ])
             })
-            .map_err(|error| read_fail(CONTEXT, error))?;
+            .map_err(|error| read_fail_on(conn, CONTEXT, error))?;
         for cells in rows {
-            let cells = cells.map_err(|error| read_fail(CONTEXT, error))?;
+            let cells = cells.map_err(|error| read_fail_on(conn, CONTEXT, error))?;
             records.extend(decode_chart_trade(RawRow(&cells)));
         }
     }

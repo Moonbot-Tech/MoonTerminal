@@ -19,7 +19,7 @@ pub fn archive_strategy_names(conn: &Connection) -> ReadResult<HashMap<(u64, i64
     let ctx = "trade pass: archived strategy names";
     let mut stmt = conn
         .prepare("SELECT core_uid, strategy_id, name FROM strat.strategies WHERE name IS NOT NULL")
-        .map_err(|error| read_fail(ctx, error))?;
+        .map_err(|error| read_fail_on(conn, ctx, error))?;
     let rows = stmt
         .query_map([], |row| {
             Ok((
@@ -27,9 +27,9 @@ pub fn archive_strategy_names(conn: &Connection) -> ReadResult<HashMap<(u64, i64
                 row.get::<_, String>(2)?,
             ))
         })
-        .map_err(|error| read_fail(ctx, error))?;
+        .map_err(|error| read_fail_on(conn, ctx, error))?;
     rows.collect::<rusqlite::Result<_>>()
-        .map_err(|error| read_fail(ctx, error))
+        .map_err(|error| read_fail_on(conn, ctx, error))
 }
 
 /// Visit every closed row the filter selects, in no particular order, without collecting them.
@@ -86,7 +86,7 @@ pub(crate) fn scan_closed_trades_moving(
         ..f.clone()
     };
     let meta = report_strategy_meta(conn, &closed)
-        .map_err(|error| read_fail("trade pass: resolve strategy mask", error))?;
+        .map_err(|error| read_fail_on(conn, "trade pass: resolve strategy mask", error))?;
     let sources = read_sources_res(conn)?;
     let margin = if cols.iter().any(|c| c == PROFIT_ABS_COLUMN) {
         crate::db::analytics::basis::margin_cores(conn)?

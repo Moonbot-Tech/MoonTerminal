@@ -3,6 +3,7 @@
 use rusqlite::OptionalExtension;
 
 use super::*;
+use crate::db::read_fail::read_file;
 
 /// Convert one generic Report value to its stored text identity.
 ///
@@ -33,7 +34,7 @@ pub(crate) fn max_core_uid_in(
             [table],
             |r| r.get(0),
         )
-        .map_err(|e| read_fail(ctx, e))?;
+        .map_err(|e| read_file(conn, ctx, e))?;
     if present == 0 {
         return Ok(None);
     }
@@ -41,7 +42,7 @@ pub(crate) fn max_core_uid_in(
         .query_row(&format!("SELECT MAX(core_uid) FROM {table}"), [], |r| {
             r.get::<_, Option<i64>>(0)
         })
-        .map_err(|e| read_fail(ctx, e))?;
+        .map_err(|e| read_file(conn, ctx, e))?;
     // A negative value cannot be a uid; dropping it beats wrapping into a huge `u64`.
     Ok(found.and_then(|v| u64::try_from(v).ok()))
 }
@@ -61,7 +62,7 @@ pub(crate) fn count_by_core(
             [table],
             |r| r.get(0),
         )
-        .map_err(|e| read_fail(ctx, e))?;
+        .map_err(|e| read_file(conn, ctx, e))?;
     if present == 0 {
         return Ok(HashMap::new());
     }
@@ -69,13 +70,13 @@ pub(crate) fn count_by_core(
         .prepare(&format!(
             "SELECT core_uid, COUNT(*) FROM {table} GROUP BY core_uid"
         ))
-        .map_err(|e| read_fail(ctx, e))?;
+        .map_err(|e| read_file(conn, ctx, e))?;
     let rows = stmt
         .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
-        .map_err(|e| read_fail(ctx, e))?;
+        .map_err(|e| read_file(conn, ctx, e))?;
     let mut out = HashMap::new();
     for row in rows {
-        let (uid, n) = row.map_err(|e| read_fail(ctx, e))?;
+        let (uid, n) = row.map_err(|e| read_file(conn, ctx, e))?;
         if let (Ok(uid), Ok(n)) = (u64::try_from(uid), u64::try_from(n)) {
             out.insert(uid, n);
         }
@@ -282,7 +283,7 @@ pub fn distinct_strategies(
     if has_strategy_names {
         let mut stmt = conn
             .prepare("SELECT core_uid, strategy_id, name FROM strat.strategies")
-            .map_err(|e| read_fail(CTX, e))?;
+            .map_err(|e| read_fail_on(conn, CTX, e))?;
         let rows = stmt
             .query_map([], |row| {
                 Ok((
@@ -291,9 +292,9 @@ pub fn distinct_strategies(
                     row.get::<_, String>(2)?,
                 ))
             })
-            .map_err(|e| read_fail(CTX, e))?;
+            .map_err(|e| read_fail_on(conn, CTX, e))?;
         for row in rows {
-            let (core_uid, strategy_id, name) = row.map_err(|e| read_fail(CTX, e))?;
+            let (core_uid, strategy_id, name) = row.map_err(|e| read_fail_on(conn, CTX, e))?;
             names.insert((core_uid, strategy_id), name);
         }
     }
@@ -373,14 +374,14 @@ pub fn distinct_strategies(
                 params.iter().map(|value| value.as_ref()).collect();
             refs.extend(second);
         }
-        let mut stmt = conn.prepare(&sql).map_err(|e| read_fail(CTX, e))?;
+        let mut stmt = conn.prepare(&sql).map_err(|e| read_fail_on(conn, CTX, e))?;
         let rows = stmt
             .query_map(refs.as_slice(), |row| {
                 Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)?))
             })
-            .map_err(|e| read_fail(CTX, e))?;
+            .map_err(|e| read_fail_on(conn, CTX, e))?;
         for row in rows {
-            let (core_uid, strategy_id) = row.map_err(|e| read_fail(CTX, e))?;
+            let (core_uid, strategy_id) = row.map_err(|e| read_fail_on(conn, CTX, e))?;
             if seen.insert((core_uid, strategy_id)) {
                 out.push(ReportStrategy {
                     key: ReportStrategyKey {

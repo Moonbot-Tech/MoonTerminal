@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use rusqlite::{Connection, params};
 
 use super::{BACKFILL_DEPTH, CLOCK_SLACK, replica_columns};
-use crate::db::read_fail::read_fail;
+use crate::db::read_fail::{read_fail_at, read_native_on};
 use crate::db::{ReadFail, ReadResult};
 
 /// Most trades one listing names: a month of a busy fleet, and one station request per
@@ -33,7 +33,7 @@ pub fn lacking_lines(now_ms: i64) -> ReadResult<BTreeMap<u64, Vec<i64>>> {
             "ATTACH DATABASE ?1 AS traces",
             [path.to_string_lossy().as_ref()],
         )
-        .map_err(|e| read_fail(CTX, e))?;
+        .map_err(|e| read_fail_at(CTX, &path, e))?;
     }
     lacking_lines_on(&conn, attached, now_ms)
 }
@@ -75,15 +75,17 @@ pub(super) fn lacking_lines_on(
          {deleted_filter}{lines_filter}\
          ORDER BY r.closedate DESC LIMIT ?2"
     );
-    let mut stmt = conn.prepare(&sql).map_err(|e| read_fail(CTX, e))?;
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| read_native_on(conn, CTX, e))?;
     let rows = stmt
         .query_map(params![cutoff_secs, STATION_LIMIT as i64], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
         })
-        .map_err(|e| read_fail(CTX, e))?;
+        .map_err(|e| read_native_on(conn, CTX, e))?;
     let mut out: BTreeMap<u64, Vec<i64>> = BTreeMap::new();
     for row in rows {
-        let (core, uid) = row.map_err(|e| read_fail(CTX, e))?;
+        let (core, uid) = row.map_err(|e| read_native_on(conn, CTX, e))?;
         out.entry(core as u64).or_default().push(uid);
     }
     Ok(out)

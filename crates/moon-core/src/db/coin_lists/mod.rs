@@ -38,8 +38,17 @@ use std::time::Duration;
 use rusqlite::{Connection, OpenFlags};
 
 use super::ReadResult;
-use super::read_fail::read_fail;
 use crate::symbol::parse_coin_list;
+
+/// Every coin-list query reads the strategy archive directly.
+fn read_fail(ctx: &'static str, error: rusqlite::Error) -> super::ReadFail {
+    use crate::config::paths;
+    super::read_fail::read_fail_at(
+        ctx,
+        &paths::db_dir_path().join(paths::STRATEGIES_DB_FILE),
+        error,
+    )
+}
 
 /// Timestamps at or below this are storage sentinels, not dates.
 ///

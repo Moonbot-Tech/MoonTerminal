@@ -96,7 +96,7 @@ const REPORTS_DB_FILE_NAMES: [&str; 3] =
 const DAMAGED_REPORTS_DIR_NAME: &str = "damaged-reports";
 
 /// File names that form the complete historical-valuation SQLite set.
-const VALUATION_DB_FILE_NAMES: [&str; 3] = [
+pub(crate) const VALUATION_DB_FILE_NAMES: [&str; 3] = [
     "valuation.sqlite",
     "valuation.sqlite-wal",
     "valuation.sqlite-shm",

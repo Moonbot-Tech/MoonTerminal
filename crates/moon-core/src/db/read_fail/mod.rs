@@ -240,6 +240,16 @@ pub(crate) fn read_fail(ctx: &'static str, error: rusqlite::Error) -> ReadFail {
     read_fail_at(ctx, &paths::reports_db_path_no_create(), error)
 }
 
+/// A statement on a single store has an unambiguous owner, even during startup.
+pub(super) fn read_file(
+    conn: &rusqlite::Connection,
+    ctx: &'static str,
+    error: rusqlite::Error,
+) -> ReadFail {
+    let path = Path::new(conn.path().unwrap_or_default());
+    read_fail_at(ctx, path, error)
+}
+
 /// Classify a SQLite error against a known file path.
 ///
 /// Same as [`read_fail`], for opens that target a file other than the reports replica
@@ -257,7 +267,7 @@ pub(crate) fn read_fail_at(ctx: &'static str, path: &Path, error: rusqlite::Erro
         return cancelled;
     }
     let kind = classify(&error);
-    if kind == FailKind::Corrupt {
+    if kind == FailKind::Corrupt && path == paths::reports_db_path_no_create() {
         super::integrity::record_corruption(&error);
     }
     let code = sqlite_code(&error);
@@ -265,10 +275,10 @@ pub(crate) fn read_fail_at(ctx: &'static str, path: &Path, error: rusqlite::Erro
     ReadFail::failed(kind, format!("{error}"), path, ctx, code)
 }
 
-/// Classify a report-reader failure while isolating proven attached-cache corruption.
+/// Classify a report-reader failure while isolating proven attachment corruption.
 ///
 /// A `SQLITE_CORRUPT` code does not name the damaged schema. This boundary suppresses the reports
-/// latch only after independent checks prove `main` healthy and `valuation` damaged. Any
+/// latch only after independent checks prove `main` healthy and an attachment damaged. Any
 /// inconclusive result delegates to [`read_fail`] and remains fail-closed.
 ///
 /// Args:
@@ -287,7 +297,7 @@ pub(crate) fn read_fail_on(
         return cancelled;
     }
     if super::valuation::prove_derived_corruption(conn, &error) {
-        let path = paths::reports_db_path();
+        let path = paths::db_dir_path().join(paths::VALUATION_DB_FILE_NAMES[0]);
         let code = sqlite_code(&error);
         log_throttled(
             ctx,
@@ -303,6 +313,23 @@ pub(crate) fn read_fail_on(
             ctx,
             code,
         );
+    }
+    read_native_on(conn, ctx, error)
+}
+
+/// Even native-money reads can join strategies or order traces.
+pub(in crate::db) fn read_native_on(
+    conn: &rusqlite::Connection,
+    ctx: &'static str,
+    error: rusqlite::Error,
+) -> ReadFail {
+    for (schema, file) in [
+        ("strat", paths::STRATEGIES_DB_FILE),
+        ("traces", paths::ORDER_TRACES_DB_FILE),
+    ] {
+        if super::valuation::damaged_attachment(conn, schema, &error) {
+            return read_fail_at(ctx, &paths::db_dir_path().join(file), error);
+        }
     }
     read_fail(ctx, error)
 }

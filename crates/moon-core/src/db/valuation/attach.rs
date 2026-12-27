@@ -215,31 +215,28 @@ fn validate_primary_key(
     }
 }
 
-/// Prove that a corruption error came from the attached derived cache, not `main`.
-///
-/// Both schema checks are explicit. Any inability to prove a healthy report main database returns
-/// `false`, preserving the existing fail-closed report integrity path.
-///
-/// Args:
-///     conn: Report reader carrying the candidate valuation attachment.
-///     error: Corruption-class failure from a statement that may reference valuation tables.
-///
-/// Returns:
-///     `true` only when `main` checks healthy and `valuation` checks damaged.
-pub(crate) fn prove_derived_corruption(conn: &Connection, error: &rusqlite::Error) -> bool {
+/// A failed schema probe alone cannot exonerate the report replica.
+pub(in crate::db) fn damaged_attachment(
+    conn: &Connection,
+    schema: &str,
+    error: &rusqlite::Error,
+) -> bool {
     if !is_corruption(error) {
         return false;
     }
-    if !main_is_healthy(conn) {
-        return false;
-    }
-    let valuation = conn.query_row("PRAGMA valuation.quick_check(1)", [], |row| {
+    let check = conn.query_row(&format!("PRAGMA {schema}.quick_check(1)"), [], |row| {
         row.get::<_, String>(0)
     });
-    let damaged = match valuation {
+    let damaged = match check {
         Ok(result) => result != "ok",
         Err(check_error) => is_corruption(&check_error),
     };
+    damaged && main_is_healthy(conn)
+}
+
+/// A proven valuation failure permits one retry in native money.
+pub(crate) fn prove_derived_corruption(conn: &Connection, error: &rusqlite::Error) -> bool {
+    let damaged = damaged_attachment(conn, SCHEMA, error);
     if damaged {
         mark_unhealthy(error);
     }

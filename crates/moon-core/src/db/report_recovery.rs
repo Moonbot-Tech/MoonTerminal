@@ -849,6 +849,7 @@ pub fn prepare_with_lease(before_recovery: impl FnOnce()) -> Option<ReportWriteP
     before_recovery();
     let files = paths::reports_db_files();
     let recovery_root = paths::damaged_reports_dir();
+    integrity::begin_check();
     let decision = prepare_at(&files, &recovery_root, now_unix_ms_i64());
     match decision {
         Decision::Ready => {
@@ -985,7 +986,6 @@ fn finish_background(decision: Decision, verdict: Integrity) -> bool {
         }
         Decision::Recovered(snapshot_dir) => {
             integrity::clear_after_recovery();
-            integrity::publish(Integrity::NotPresent);
             ACCESS_ENABLED.store(true, Ordering::Release);
             READ_ACCESS_ENABLED.store(true, Ordering::Release);
             log::warn!(
@@ -1062,8 +1062,7 @@ fn prepare_at(files: &[PathBuf; 3], recovery_root: &Path, now_ms: i64) -> Decisi
         Err(error) => return Decision::Failed(format!("{error:#}")),
     }
 
-    let verdict = integrity::active_damage().unwrap_or_else(|| integrity::quick(&files[0]));
-    decide_integrity(files, recovery_root, now_ms, verdict)
+    decide_integrity(files, recovery_root, now_ms, integrity::quick(&files[0]))
 }
 
 /// Remove only recognized files from unpublished staging left by a crashed recovery.

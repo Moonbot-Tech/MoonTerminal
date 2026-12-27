@@ -751,7 +751,7 @@ fn query_projected_reports(
     let _money = super::super::pin_money_read(conn);
     let (cols, row_key) = projection;
     let meta = report_strategy_meta(conn, f)
-        .map_err(|error| read_fail("reports: resolve strategy mask", error))?;
+        .map_err(|error| read_fail_on(conn, "reports: resolve strategy mask", error))?;
     let col = sort_column(&cols, sort_key);
     let sources = read_sources_res(conn)?;
     // Only ProfitAbs reads the spend basis; a projection without it skips the replica-wide probe.
