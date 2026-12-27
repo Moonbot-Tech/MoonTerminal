@@ -15,7 +15,6 @@ use super::chart::click_series::ClickSeries;
 use crate::Backend;
 use adapter::{BooksViewModel, Catalog, Grid, Instrument, Ledger, RowBinding};
 use columns::VenueKey;
-use lifecycle::OrderStatus;
 
 mod access;
 mod adapter;
@@ -24,7 +23,6 @@ mod columns;
 mod depth;
 mod grid;
 mod header;
-mod lifecycle;
 mod menu;
 mod panel;
 mod picker;
@@ -122,7 +120,6 @@ pub struct ExchangeBooksPanel {
     tracking: bool,
     ledger: Ledger,
     catalog: Catalog,
-    status: HashMap<VenueKey, OrderStatus>,
     click: ClickSeries,
     last_press: Option<RowBinding>,
     last_grid: Option<(Instrument, Grid)>,
@@ -282,7 +279,6 @@ impl ExchangeBooksPanel {
             tracking: false,
             ledger: Ledger::default(),
             catalog: Catalog::default(),
-            status: HashMap::new(),
             click: ClickSeries::default(),
             last_press: None,
             last_grid: None,

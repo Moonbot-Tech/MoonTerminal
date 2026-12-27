@@ -7,8 +7,7 @@ use moon_ui::{DockArea, DockEvent, Panel, PanelEvent, PanelState};
 
 use super::ExchangeBooksPanel;
 use super::access::CoreAccess;
-use super::adapter::{BookFeed, Feedback, RowBinding, known_uids};
-use super::lifecycle::SentOrder;
+use super::adapter::{BookFeed, RowBinding};
 use super::{
     header::{self, Header},
     view,
@@ -142,7 +141,6 @@ impl ExchangeBooksPanel {
                 self.last_press = None;
                 self.catalog_dirty = true;
                 self.market_dirty = true;
-                self.model.observe(b.session.store(), &mut self.status, now);
                 return false;
             }
             if self.catalog_dirty
@@ -162,7 +160,6 @@ impl ExchangeBooksPanel {
                 }
                 model.retain_offline(&self.model);
                 self.ledger.sync(b, model.desired());
-                model.reconcile_feedback(&self.model, &mut self.status);
                 if model.instrument != self.model.instrument {
                     reset_axis = true;
                     self.click.reset();
@@ -186,8 +183,7 @@ impl ExchangeBooksPanel {
                 );
             }
             chooser_changed |= self.model.sync_availability();
-            self.model.observe(b.session.store(), &mut self.status, now);
-            visible && self.gate.should_notify(self.model.signature(b), now as f64)
+            visible && self.gate.should_notify(self.model.signature(), now as f64)
         });
         let failed = backend.read(cx).layout_save_failed;
         if chooser_changed || self.menu.read(cx).failed != failed {
@@ -231,7 +227,7 @@ impl ExchangeBooksPanel {
         else {
             return;
         };
-        if column.cores.len() < 2 || column.feedback.locked() {
+        if column.cores.len() < 2 {
             return;
         }
         let Some(backend) = self.backend.upgrade() else {
@@ -265,7 +261,6 @@ impl ExchangeBooksPanel {
                         || !this.model.columns.iter().any(|c| {
                             c.selected.venue == venue
                                 && c.selected.core == selected
-                                && !c.feedback.locked()
                                 && c.cores.contains(&core)
                         })
                     {
@@ -381,54 +376,31 @@ impl ExchangeBooksPanel {
             }
             let core = target.core;
             let market = &target.market;
-            let known = known_uids(b.session.store().core(core)?, market);
-            let (short, pending, price, sent) = match intent {
+            let sent = match intent {
                 Placement::Market { short } => {
-                    let Some(price) = binding.submit_market(
+                    let entry = binding.submit_market(
                         current.as_ref(),
                         &self.group,
                         short,
                         |target, group, side| {
                             crate::hotkeys::market_entry(b, bcx, Some(target), Some(group), side)
                         },
-                    ) else {
-                        // Market entry already displays its own refusal.
-                        return Some(BookOrderSent::default());
-                    };
-                    let sent = BookOrderSent {
-                        placed: true,
+                    );
+                    // Market entry displays its own refusal.
+                    BookOrderSent {
+                        placed: entry.is_some(),
                         refusal: None,
-                    };
-                    (short, false, price, sent)
+                    }
                 }
-                Placement::AtPrice { short, pending } => {
+                Placement::AtPrice { short, .. } => {
                     let price = binding.price(current.as_ref(), short)?;
-                    let mut send =
-                        || send_book_order(b, Some(&self.group), core, market, price, intent, pos);
                     #[cfg(test)]
-                    let sent = match &self.bench {
-                        Some(bench) => bench.record(target, price, intent),
-                        None => send(),
-                    };
-                    #[cfg(not(test))]
-                    let sent = send();
-                    (short, pending, price, sent)
+                    if let Some(bench) = &self.bench {
+                        return Some(bench.record(target, price, intent));
+                    }
+                    send_book_order(b, Some(&self.group), core, market, price, intent, pos)
                 }
             };
-            if sent.placed {
-                self.status.entry(target.venue.clone()).or_default().begin(
-                    binding.price_ticks,
-                    SentOrder {
-                        side_short: short,
-                        pending,
-                        price,
-                        col_tick: target.col_tick,
-                        grid_tick: target.grid_tick,
-                    },
-                    self.started.elapsed().as_millis() as u64,
-                    known,
-                );
-            }
             Some(sent)
         })?;
         if let Some(reason) = sent.refusal.clone() {
@@ -436,14 +408,7 @@ impl ExchangeBooksPanel {
         }
         if sent.placed {
             self.click.reset();
-            if let Some(column) = self
-                .model
-                .columns
-                .iter_mut()
-                .find(|c| c.selected.venue == target.venue)
-            {
-                column.feedback = Feedback::Placing(binding.price_ticks);
-            }
+            self.model.queued(target);
             cx.notify();
         }
         cx.stop_propagation();

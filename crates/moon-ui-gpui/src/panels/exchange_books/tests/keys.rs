@@ -11,7 +11,7 @@ use gpui::{
 use moon_core::config::{BookKind, GestureSlot, KeySlot, MouseGestureBinding, Placement};
 use moon_core::session::CoreId;
 
-use super::super::adapter::{BookState, BooksViewModel, Feedback, OrderTarget};
+use super::super::adapter::{BookState, BooksViewModel, OrderTarget};
 use super::super::alignment::Band;
 use super::super::pointer::HOVERED;
 use super::super::{ExchangeBooksPanel, picker};
@@ -254,11 +254,10 @@ impl Stand {
         let panel = self.panel.upgrade().expect("panel");
         self.visual.update(|_, cx| {
             panel.update(cx, |panel, cx| {
-                panel.status.clear();
                 panel.click.reset();
                 panel.last_press = None;
                 for column in &mut panel.model.columns {
-                    column.feedback = Feedback::Idle;
+                    column.queued = None;
                 }
                 cx.notify();
             })
@@ -366,6 +365,7 @@ fn a_key_over_a_row_places_the_order_of_a_click_there() {
                             assert_eq!(said, Vec::<String>::new(), "{row}");
                             // Neither a repeated key nor a mouse click waits for an order update.
                             draw(&mut stand.visual);
+                            assert!(stand.visual.debug_bounds("books-status-2").is_some());
                             let (again, said) = stand.press(short);
                             assert_eq!(again, orders, "{row}");
                             assert!(said.is_empty(), "{row}");

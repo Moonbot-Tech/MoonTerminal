@@ -4,12 +4,12 @@ use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use moon_core::data::OrderBookModel;
 use moon_core::feed::ConnStatus;
 use moon_core::market::{MarketDataSource, MarketLabel, MarketRevisions};
 use moon_core::session::core_order::CoreOrder;
-use moon_core::session::store::CoreData;
 use moon_core::session::{CoreId, CoreStore};
 use moon_core::util::now_unix_ms_i64;
 use moon_core::venue::CoreVenue;
@@ -21,7 +21,6 @@ use super::columns::{
 };
 use super::depth::Depth;
 use super::grid::{self, BookLevel, GridRow};
-use super::lifecycle::{Candidate, OrderStatus};
 use super::venues::{self, Chooser, VenueRow};
 use crate::Backend;
 use crate::controls::{coin_search::COIN_MATCH_LIMIT, core_menu_sections};
@@ -534,8 +533,7 @@ pub(super) fn select_columns(
                 book_rev: None,
                 sampled_grid: None,
                 book: BookState::Loading,
-                feedback: Feedback::Idle,
-                confirmed_row: None,
+                queued: None,
             })
         })
         .collect()
@@ -602,7 +600,7 @@ impl Grid {
         })
     }
 
-    /// Display rows are buckets, but all feedback and orders retain native chart ticks.
+    /// Display rows are buckets, but orders retain native chart ticks.
     pub(super) fn unit(self) -> f64 {
         self.tick * self.step as f64
     }
@@ -791,8 +789,7 @@ impl RowBinding {
         grid::passive_price(self.price_ticks, target.grid_tick, target.col_tick, short)
     }
 
-    /// A market gesture identifies a column, never a row price. Only a successful enqueue
-    /// returns the crossing price used to recognize the order on this core.
+    /// A market gesture identifies a column, never a row price.
     pub(super) fn submit_market(
         &self,
         current: Option<&OrderTarget>,
@@ -802,22 +799,6 @@ impl RowBinding {
     ) -> Option<f64> {
         let target = self.checked_target(current, short)?;
         enqueue((target.core, target.market.clone()), group, short)
-    }
-}
-
-/// Only the visible part of an order observation, without cloning its potentially large UID set.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Feedback {
-    Idle,
-    Placing(i64),
-    Placed,
-    NotPlaced,
-}
-
-impl Feedback {
-    /// Keep the selected destination stable while its feedback is visible.
-    pub(super) fn locked(self) -> bool {
-        matches!(self, Self::Placing(_))
     }
 }
 
@@ -867,9 +848,8 @@ pub(super) struct BookColumn {
     pub(super) cores: Vec<CoreId>,
     pub(super) rows: Vec<GridRow>,
     pub(super) depth: Depth,
-    pub(super) feedback: Feedback,
-    /// The highlighted entry is a price on this grid, never an index into a scrolling book.
-    pub(super) confirmed_row: Option<i64>,
+    /// Brief local enqueue notice, tied to the process that received the click.
+    pub(super) queued: Option<(u64, Instant)>,
     binding: Option<Rc<OrderTarget>>,
     revision: Option<MarketRevisions>,
     book_rev: Option<u64>,
@@ -1094,7 +1074,7 @@ pub(super) struct BooksViewModel {
 }
 
 impl BooksViewModel {
-    /// Keep hidden columns in the feedback ledger so a toggle cannot release an order lock.
+    /// Keep hidden columns available to the venue chooser.
     pub fn project(&mut self, saved: Option<&moon_core::config::layout::BookVenues>) {
         self.chooser = Chooser::project(&self.venues, saved);
         // A selected core can lack the coin while its sibling carries it. In that case
@@ -1188,6 +1168,7 @@ impl BooksViewModel {
                 .iter_mut()
                 .find(|old| column.same_book(old))
             {
+                column.queued = old.queued;
                 column.rows = std::mem::take(&mut old.rows);
                 column.depth = std::mem::take(&mut old.depth);
                 column.book_rev = old.book_rev;
@@ -1242,6 +1223,17 @@ impl BooksViewModel {
         column.target(b.session.store(), instrument, grid, tick, revision)
     }
 
+    /// A later order on this book does not identify the click that submitted it.
+    pub(super) fn queued(&mut self, target: &OrderTarget) {
+        if let Some(column) = self
+            .columns
+            .iter_mut()
+            .find(|c| c.binding.as_deref() == Some(target))
+        {
+            column.queued = Some((target.incarnation, Instant::now()));
+        }
+    }
+
     /// Refresh only visible depth. Hold the chart scale on a transient disconnection.
     pub(super) fn sample(
         &mut self,
@@ -1266,6 +1258,13 @@ impl BooksViewModel {
         self.grid = grid;
         *last_grid = self.grid.map(|grid| (instrument.clone(), grid));
         for column in &mut self.columns {
+            column.queued = column.queued.filter(|&(incarnation, at)| {
+                at.elapsed() < Duration::from_secs(2)
+                    && feed
+                        .store
+                        .core(column.selected.core)
+                        .is_some_and(|data| data.operation_incarnation() == incarnation)
+            });
             if self.chooser.prefs.off.contains(&column.selected.venue)
                 || (!column.selected.connected && self.grid == column.sampled_grid)
             {
@@ -1276,71 +1275,8 @@ impl BooksViewModel {
         }
     }
 
-    /// Drop feedback when the instrument or the selected consumer changes.
-    pub(super) fn reconcile_feedback(
-        &self,
-        previous: &Self,
-        status: &mut HashMap<VenueKey, OrderStatus>,
-    ) {
-        if self.instrument != previous.instrument {
-            status.clear();
-            return;
-        }
-        status.retain(|venue, _| {
-            let Some(column) = self.columns.iter().find(|c| c.selected.venue == *venue) else {
-                return false;
-            };
-            previous.columns.iter().any(|old| {
-                old.selected.venue == *venue
-                    && old.selected.core == column.selected.core
-                    && !matches!((old.market(), column.market()), (Some(a), Some(b)) if a != b)
-            })
-        });
-    }
-
-    /// Derive feedback from the selected consumer's orders even on a hidden tab. The submitted
-    /// row belongs to its original price scale, independent of the last painted frame.
-    pub(super) fn observe(
-        &mut self,
-        store: &CoreStore,
-        status: &mut HashMap<VenueKey, OrderStatus>,
-        now: u64,
-    ) {
-        status.retain(|venue, state| {
-            let Some(column) = self.columns.iter_mut().find(|c| c.selected.venue == *venue) else {
-                return false;
-            };
-            if state.is_locked()
-                && let Some(market) = column.market()
-                && let Some(data) = store.core(column.selected.core)
-            {
-                state.observe(now, candidates(data, market));
-            }
-            state.tick(now);
-            column.confirmed_row = None;
-            column.feedback = match state {
-                OrderStatus::Idle => Feedback::Idle,
-                OrderStatus::Placing {
-                    row_price_ticks, ..
-                } => Feedback::Placing(*row_price_ticks),
-                OrderStatus::Placed {
-                    row_price_ticks,
-                    grid_tick,
-                    ..
-                } => {
-                    if self.grid.is_none_or(|grid| grid.tick == *grid_tick) {
-                        column.confirmed_row = Some(*row_price_ticks);
-                    }
-                    Feedback::Placed
-                }
-                OrderStatus::NotPlaced { .. } => Feedback::NotPlaced,
-            };
-            column.feedback != Feedback::Idle
-        });
-    }
-
     /// Include the effective order size and quote conversion even when the book itself is quiet.
-    pub(super) fn signature(&self, b: &Backend) -> u64 {
+    pub(super) fn signature(&self) -> u64 {
         let mut sig = DefaultHasher::new();
         self.state.hash(&mut sig);
         self.chooser.prefs.off.hash(&mut sig);
@@ -1360,15 +1296,9 @@ impl BooksViewModel {
             selected.access.hash(&mut sig);
             selected.listing.hash(&mut sig);
             selected.size_usdt.map(f64::to_bits).hash(&mut sig);
-            b.session
-                .store()
-                .core(selected.core)
-                .map(|data| data.orders_table_rev)
-                .hash(&mut sig);
             column.book_rev.hash(&mut sig);
             column.book.hash(&mut sig);
-            column.feedback.hash(&mut sig);
-            column.confirmed_row.hash(&mut sig);
+            column.queued.is_some().hash(&mut sig);
             column
                 .binding
                 .as_ref()
@@ -1382,37 +1312,6 @@ impl BooksViewModel {
         }
         sig.finish()
     }
-}
-
-/// Snapshot table and retained event IDs together immediately before the shared send.
-pub(super) fn known_uids(data: &CoreData, market: &str) -> HashSet<u64> {
-    data.orders
-        .iter()
-        .filter(|row| row.market == market)
-        .map(|row| row.uid)
-        .chain(data.order_lines.iter_market(market).map(|order| order.uid))
-        .collect()
-}
-
-/// The entry leg is buy_order for either position side. SellSet alone can also mean a spot
-/// disposal without an entry, so use actual entry execution for the price-improvement rule.
-fn candidates<'a>(data: &'a CoreData, market: &'a str) -> impl Iterator<Item = Candidate> + 'a {
-    data.orders
-        .iter()
-        .filter(move |row| row.market == market)
-        .filter_map(|row| {
-            Some(Candidate {
-                uid: row.uid,
-                short: row.is_short,
-                pending: row.pending,
-                entry_filled: row.fill_pct > 0.0,
-                price: if row.pending {
-                    row.pending_cond?
-                } else {
-                    row.buy_price
-                },
-            })
-        })
 }
 
 #[cfg(test)]

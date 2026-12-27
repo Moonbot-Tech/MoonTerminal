@@ -1641,7 +1641,7 @@ pub(crate) fn market_entry_terms<T>(
 /// visual feedback of its own, and a silent refusal is what the issue's traders read as "the
 /// hotkey does not work".
 ///
-/// Return the crossing price only after enqueue so a book can track the order it actually sent.
+/// Return the crossing price only after enqueue.
 pub(crate) fn market_entry(
     b: &mut Backend,
     cx: &mut Context<Backend>,

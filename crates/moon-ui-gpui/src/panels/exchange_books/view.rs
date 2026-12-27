@@ -15,7 +15,7 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
-use super::adapter::{BookColumn, BookState, BooksViewModel, Feedback, Grid, RowBinding};
+use super::adapter::{BookColumn, BookState, BooksViewModel, Grid, RowBinding};
 use super::columns::{Exclusion, Listing, PanelState};
 use super::grid::GridRow;
 use super::pointer::Rows;
@@ -126,7 +126,7 @@ fn title(text: String, cx: &App) -> Div {
         .child(text)
 }
 
-/// A fixed second line means feedback and the core picker never displace a price.
+/// A fixed second line keeps the core picker from displacing prices.
 fn detail(cx: &App) -> Div {
     h_flex()
         .w_full()
@@ -210,8 +210,7 @@ fn price_on_hover(line: Div, grid: Grid, ticks: i64, core: CoreId) -> AnyElement
         .into_any_element()
 }
 
-/// Reserve a usable core control beside the exact override. Measuring the amount even during
-/// feedback prevents adjacent order targets from moving when a result replaces the label.
+/// Reserve a usable core control beside the exact override.
 fn column_width(column: &BookColumn, size: Option<f64>, cx: &App) -> f32 {
     let standard = design::ui_value(cx, COLUMN_W);
     if !column.own_size(size) {
@@ -238,8 +237,7 @@ fn frozen_text(column: &BookColumn) -> Cow<'static, str> {
     }
 }
 
-/// Keep feedback visible even when the pending tick leaves the viewport. A final result
-/// remains the trigger for a shared market, while only a pending order locks the picker.
+/// Keep the core and amount visible even during an enqueue notice.
 fn core_line(
     column: &BookColumn,
     size: Option<f64>,
@@ -251,19 +249,10 @@ fn core_line(
     let selected = &column.selected;
     let core = selected.core;
     let line = detail(cx).debug_selector(|| format!("books-detail-{core}"));
-    let status = match column.feedback {
-        Feedback::Placing(_) => Some((t!("exchange_books.placing"), p.text)),
-        Feedback::Placed => Some((t!("exchange_books.placed"), p.text)),
-        Feedback::NotPlaced => Some((t!("exchange_books.not_placed"), p.text_muted)),
-        Feedback::Idle => None,
-    };
-    let has_status = status.is_some();
     let full = flatten_lines(&selected.name);
-    let picker = column.cores.len() > 1 && !column.feedback.locked();
+    let picker = column.cores.len() > 1;
     let warning = column.frozen() && !column.rows.is_empty() && !picker;
-    let suffix = if has_status {
-        None
-    } else if warning {
+    let suffix = if warning {
         Some(frozen_text(column).into_owned())
     } else if column.own_size(size) {
         Some(format!("· {}", order_size(selected.size_usdt)))
@@ -297,22 +286,14 @@ fn core_line(
         HEADER_PAD
     };
     let budget = remaining - design::ui_value(cx, 2.0 * pad);
-    let (name, color) = if let Some((text, color)) = status {
-        (text.into_owned(), color)
-    } else {
-        let (name, _) = design::fit_text(&full, budget, |s| measure(s, true));
-        (name, design::chrome_label_color(p))
-    };
-    let identity = h_flex().min_w_0().overflow_hidden().debug_selector(|| {
-        if has_status {
-            format!("books-status-{core}")
-        } else {
-            format!("books-name-{core}")
-        }
-    });
+    let (name, _) = design::fit_text(&full, budget, |s| measure(s, true));
+    let identity = h_flex()
+        .min_w_0()
+        .overflow_hidden()
+        .debug_selector(|| format!("books-name-{core}"));
     let identity = if picker {
         let trigger =
-            (measure(&name, !has_status).ceil() + chrome).max(design::ui_value(cx, PICKER_MIN_W));
+            (measure(&name, true).ceil() + chrome).max(design::ui_value(cx, PICKER_MIN_W));
         identity.child(super::picker::Trigger {
             button: MoonButton::new("exchange-books-pick")
                 .xsmall()
@@ -321,8 +302,8 @@ fn core_line(
                 .padding_x(4.0)
                 .segment(
                     MoonButtonSegment::new(name)
-                        .mono(!has_status)
-                        .color(if has_status { color } else { p.text })
+                        .mono(true)
+                        .color(p.text)
                         .font_size(design::BODY_TEXT + DETAIL_STEP)
                         .line_height(13.0)
                         .weight(400.0),
@@ -335,8 +316,8 @@ fn core_line(
         })
     } else {
         identity
-            .when(!has_status, |name| name.font_family(design::mono()))
-            .text_color(rgb(color))
+            .font_family(design::mono())
+            .text_color(rgb(design::chrome_label_color(p)))
             .child(name)
     };
     line.px(design::ui_px(cx, pad))
@@ -392,10 +373,6 @@ fn book_header(
     if column.own_size(size) {
         tip.push_str(&format!(" · {}", order_size(selected.size_usdt)));
     }
-    if column.feedback == Feedback::NotPlaced {
-        tip.push('\n');
-        tip.push_str(&t!("exchange_books.timeout"));
-    }
     if column.rows.first().is_some_and(|row| row.in_usd) {
         tip.push('\n');
         tip.push_str(&t!("exchange_books.volumes"));
@@ -405,10 +382,9 @@ fn book_header(
         .ceil()
         + design::ui_value(cx, HEADER_PAD + EYE_GAP);
     let mut heading = title(caption, cx).debug_selector(|| format!("books-title-{core}"));
-    // Give the warning its own slot when line two belongs to a result or picker.
-    let frozen = column.frozen()
-        && !column.rows.is_empty()
-        && (column.feedback != Feedback::Idle || column.cores.len() > 1);
+    // The first line has room for one message. A lost feed takes priority.
+    let frozen = column.frozen() && !column.rows.is_empty() && column.cores.len() > 1;
+    let queued = column.queued.is_some() && !column.frozen() && !column.view_only();
     if column.view_only() {
         // The name yields only what the eye and the warning need.
         heading = h_flex()
@@ -421,7 +397,7 @@ fn book_header(
                     .pr(design::ui_px(cx, EYE_GAP)),
             )
             .child(view_only_mark(core, cx));
-    } else if frozen {
+    } else if frozen || queued {
         heading = h_flex().w_full().flex_none().child(heading.flex_1());
     }
     // A viewed book has no order to warn about, so there the venue name outranks the word. The
@@ -443,18 +419,24 @@ fn book_header(
         tip.push('\n');
         tip.push_str(&warning);
     }
-    if warned {
+    if warned || queued {
+        let p = MoonPalette::active(cx);
+        let (slot, text, color) = if queued {
+            ("status", t!("exchange_books.placing").into_owned(), p.text)
+        } else {
+            ("offline", warning, design::danger_color(p))
+        };
         heading = heading.child(
             div()
                 .ml_auto()
-                .debug_selector(|| format!("books-offline-{core}"))
+                .debug_selector(|| format!("books-{slot}-{core}"))
                 .pr(design::ui_px(cx, HEADER_PAD))
                 .flex_none()
                 .whitespace_nowrap()
                 .line_height(design::ui_px(cx, 13.0))
                 .text_size(design::t_body_step_px(cx, DETAIL_STEP))
-                .text_color(rgb(design::danger_color(MoonPalette::active(cx))))
-                .child(warning),
+                .text_color(rgb(color))
+                .child(text),
         );
     }
     header(cx)
@@ -501,7 +483,6 @@ fn depth_cell(
     let core = column.selected.core;
     let ticks = row.price_ticks;
     let mut line = cell(cx).debug_selector(|| format!("books-row-{core}-{ticks}"));
-    let placing = column.feedback == Feedback::Placing(ticks);
     // The fill carries the side. Keep the digits legible even over a full-width bar.
     for (value, tint) in [(row.bid_value, p.green), (row.ask_value, p.red)] {
         if value <= 0.0 {
@@ -521,18 +502,16 @@ fn depth_cell(
                     if p.is_light() { 0.14 } else { 0.20 },
                 )),
         );
-        if !placing {
-            line = line.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_right()
-                    .truncate()
-                    .debug_selector(|| format!("books-value-{core}-{ticks}"))
-                    .when(fraction > 0.8, |value| value.font_weight(FontWeight::BOLD))
-                    .child(volume(value, row, quote)),
-            );
-        }
+        line = line.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_right()
+                .truncate()
+                .debug_selector(|| format!("books-value-{core}-{ticks}"))
+                .when(fraction > 0.8, |value| value.font_weight(FontWeight::BOLD))
+                .child(volume(value, row, quote)),
+        );
     }
     if mid == Some(ticks) {
         line = line.child(
@@ -543,30 +522,6 @@ fn depth_cell(
                 .border_t_1()
                 .border_dashed()
                 .border_color(rgb(p.text_muted)),
-        );
-    }
-    if placing {
-        line = line.child(
-            div()
-                .flex_none()
-                .debug_selector(|| "books-placing".into())
-                .font_family(design::ui_font())
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(if p.is_light() { p.text } else { p.accent }))
-                .child(t!("exchange_books.placing").to_string()),
-        );
-    }
-    if column.feedback == Feedback::Placed && column.confirmed_row == Some(ticks) {
-        line = line.child(
-            h_flex()
-                .flex_none()
-                .debug_selector(|| "books-confirmed".into())
-                .child(
-                    MoonIcon::empty()
-                        .path("icons/arrow-right.svg")
-                        .text_color(rgb(p.accent))
-                        .size(design::ui_px(cx, 12.0)),
-                ),
         );
     }
     line.gap(design::ui_px(cx, 4.0))

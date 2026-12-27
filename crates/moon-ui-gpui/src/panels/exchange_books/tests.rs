@@ -16,9 +16,7 @@ use moon_ui::MoonTheme;
 use rust_i18n::t;
 
 use super::access::CoreAccess;
-use super::adapter::{
-    BookState, BooksViewModel, Feedback, Grid, Instrument, select_columns, venue_key,
-};
+use super::adapter::{BookState, BooksViewModel, Grid, Instrument, select_columns, venue_key};
 use super::columns::{ChartMarket, CoreFacts, Exclusion, Listing, PanelState, build_columns};
 use super::grid::{self, BookLevel};
 use super::{eligibility_fingerprint, header, menu::Menu, observe_eligibility, venues, view};
@@ -177,8 +175,6 @@ enum Case {
     Offline,
     Quiet,
     Placing,
-    Placed,
-    Timeout,
     OwnSize,
     Many,
     OneCore,
@@ -189,7 +185,7 @@ enum Case {
     WaitingForChart,
 }
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 16] = [
     Case::Two,
     Case::Three,
     Case::Unlisted,
@@ -198,8 +194,6 @@ const CASES: [Case; 18] = [
     Case::Offline,
     Case::Quiet,
     Case::Placing,
-    Case::Placed,
-    Case::Timeout,
     Case::OwnSize,
     Case::Many,
     Case::OneCore,
@@ -303,7 +297,7 @@ fn model(case: Case) -> BooksViewModel {
                 quote: chart.quote.clone(),
             },
         };
-        let own = index == 0 && matches!(case, Case::OwnSize | Case::Many);
+        let own = index == 0 && matches!(case, Case::OwnSize | Case::Many | Case::Placing);
         facts.push(CoreFacts {
             core,
             name: name.into(),
@@ -344,15 +338,9 @@ fn model(case: Case) -> BooksViewModel {
         _ => {}
     }
     let first = columns.first_mut().expect("fixture has another exchange");
-    first.feedback = match case {
-        Case::Placing => Feedback::Placing(626),
-        Case::Placed => {
-            first.confirmed_row = Some(626);
-            Feedback::Placed
-        }
-        Case::Timeout => Feedback::NotPlaced,
-        _ => Feedback::Idle,
-    };
+    if case == Case::Placing {
+        first.queued = Some((1, std::time::Instant::now()));
+    }
     BooksViewModel {
         chooser: venues::Chooser::project(&roster, None),
         venues: roster,
@@ -783,61 +771,39 @@ fn check_rows(visual: &mut VisualTestContext, case: Case) {
     inside(bounds(visual, "books-row-2-634"), ask);
     assert_eq!(ask.origin.x, row.origin.x + px(6.0));
     assert_eq!(ask.right(), row.right() - px(6.0));
-    if case == Case::Placing {
-        let message = fits(
-            visual,
-            "books-placing",
-            &t!("exchange_books.placing"),
-            11.0,
-            false,
-        );
-        inside(row, message);
-        assert!(visual.debug_bounds("books-value-2-626").is_none());
-    } else {
-        let value = fits(visual, "books-value-2-626", "398 k", 11.0, true);
-        inside(row, value);
-        assert_eq!(value.origin.x, row.origin.x + px(6.0));
-        if case == Case::Placed {
-            let marker = bounds(visual, "books-confirmed");
-            inside(row, marker);
-            assert!(marker.origin.x >= value.right());
-        } else {
-            assert_eq!(
-                row.right() - value.right(),
-                px(6.0),
-                "amount must be right aligned"
-            );
-        }
-    }
+    let value = fits(visual, "books-value-2-626", "398 k", 11.0, true);
+    inside(row, value);
+    assert_eq!(value.origin.x, row.origin.x + px(6.0));
+    assert_eq!(
+        row.right() - value.right(),
+        px(6.0),
+        "amount must be right aligned"
+    );
 }
 
 /// Confirm the actual second-line content and click the real picker, not its parent column.
 fn check_detail(visual: &mut VisualTestContext, case: Case, picked: &Cell<Option<CoreId>>) {
     let detail = bounds(visual, "books-detail-2");
-    if matches!(case, Case::Placing | Case::Placed | Case::Timeout) {
-        let text = match case {
-            Case::Placing => t!("exchange_books.placing"),
-            Case::Placed => t!("exchange_books.placed"),
-            _ => t!("exchange_books.not_placed"),
-        };
-        inside(detail, fits(visual, "books-status-2", &text, 10.0, false));
-        assert!(visual.debug_bounds("books-name-2").is_none());
-    } else {
-        let name = fits(visual, "books-name-2", "CORE_B", 10.0, true);
-        inside(detail, name);
-        if matches!(case, Case::OwnSize | Case::Many) {
-            let size = fits(visual, "books-suffix-2", "· 100 USDT", 10.0, false);
-            inside(detail, size);
-            assert!(name.right() <= size.origin.x && name.origin.y < size.bottom());
-        }
-        if case == Case::Many {
-            assert!(
-                name.size.width >= px(56.0),
-                "picker must also fit its caret and padding"
-            );
-            visual.simulate_click(name.center(), Modifiers::default());
-            assert_eq!(picked.get(), Some(2), "the menu must target this column");
-        }
+    if case == Case::Placing {
+        let text = t!("exchange_books.placing");
+        let status = fits(visual, "books-status-2", &text, 10.0, false);
+        inside(bounds(visual, "books-head-2"), status);
+        assert!(status.bottom() <= detail.top());
+    }
+    let name = fits(visual, "books-name-2", "CORE_B", 10.0, true);
+    inside(detail, name);
+    if matches!(case, Case::OwnSize | Case::Many | Case::Placing) {
+        let size = fits(visual, "books-suffix-2", "· 100 USDT", 10.0, false);
+        inside(detail, size);
+        assert!(name.right() <= size.origin.x && name.origin.y < size.bottom());
+    }
+    if case == Case::Many {
+        assert!(
+            name.size.width >= px(56.0),
+            "picker must also fit its caret and padding"
+        );
+        visual.simulate_click(name.center(), Modifiers::default());
+        assert_eq!(picked.get(), Some(2), "the menu must target this column");
     }
     if matches!(case, Case::Offline | Case::Quiet) {
         let name = fits(visual, "books-name-3", "CORE_C", 10.0, true);
@@ -1021,7 +987,7 @@ fn all_off_keeps_the_books_for_feedback_but_no_subscriptions() {
     books.project(Some(&prefs));
     assert_eq!(books.state, PanelState::AllOff);
     assert!(books.desired().is_empty());
-    assert_eq!(books.columns[0].feedback, Feedback::Placing(626));
+    assert!(books.columns[0].queued.is_some());
     assert_eq!(books.chooser.count(), Some((0, 3)));
 }
 
@@ -1147,8 +1113,7 @@ fn check_long_override(cx: &mut TestAppContext) {
     visual.update(|window, _| window.remove_window());
 }
 
-/// Recenter past the pending tick in a short dock. The status survives alongside an
-/// independent connection warning and the menu becomes available on either final outcome.
+/// A connection warning outranks an enqueue notice and leaves the picker available.
 fn check_result_header(cx: &mut TestAppContext) {
     for quiet in [false, true] {
         check_result_beside_warning(cx, quiet);
@@ -1162,56 +1127,30 @@ fn check_result_beside_warning(cx: &mut TestAppContext, quiet: bool) {
     } else {
         t!("exchange_books.offline")
     };
-    for (feedback, message, picker) in [
-        (Feedback::Placing(616), t!("exchange_books.placing"), None),
-        (Feedback::Placed, t!("exchange_books.placed"), Some(2)),
-        (
-            Feedback::NotPlaced,
-            t!("exchange_books.not_placed"),
-            Some(2),
-        ),
-    ] {
-        let mut probe = Probe::new(Case::Many);
-        let instrument = probe.books.instrument.as_ref().expect("chart");
-        let old = probe.books.grid.expect("initial grid");
-        assert!(old.rows().contains(&616));
-        let grid = Grid::resolve(
-            instrument,
-            Some(&(instrument.clone(), old)),
-            None,
-            Some(0.0635),
-            14,
-        )
-        .expect("recentered grid");
-        assert!(!grid.rows().contains(&616));
-        probe.books.grid = Some(grid);
-        for (index, column) in probe.books.columns.iter_mut().enumerate() {
-            column.rows = levels(index, grid);
-        }
-        let first = &mut probe.books.columns[0];
-        first.feedback = feedback;
-        first.selected.connected = quiet;
-        if quiet {
-            first.state_fixture(BookState::Quiet);
-        }
-        let picked = probe.picked.clone();
-        let window = cx.open_window(size(px(420.0), px(85.0)), |_, _| probe);
-        let visual = &mut VisualTestContext::from_window(window.into(), cx);
-        draw(visual);
-        let header = bounds(visual, "books-head-2");
-        let title = bounds(visual, "books-title-2");
-        let offline = fits(visual, "books-offline-2", &reason, 10.0, false);
-        let status = fits(visual, "books-status-2", &message, 10.0, false);
-        inside(bounds(visual, "books-root"), header);
-        inside(header, title);
-        inside(header, offline);
-        inside(header, status);
-        assert!(title.right() <= offline.origin.x && offline.bottom() <= status.origin.y);
-        assert!(visual.debug_bounds("books-placing").is_none());
-        visual.simulate_click(status.center(), Modifiers::default());
-        assert_eq!(picked.take(), picker, "{feedback:?}");
-        visual.update(|window, _| window.remove_window());
+    let mut probe = Probe::new(Case::Many);
+    let first = &mut probe.books.columns[0];
+    first.queued = Some((1, std::time::Instant::now()));
+    first.selected.connected = quiet;
+    if quiet {
+        first.state_fixture(BookState::Quiet);
     }
+    let picked = probe.picked.clone();
+    let window = cx.open_window(size(px(420.0), px(85.0)), |_, _| probe);
+    let visual = &mut VisualTestContext::from_window(window.into(), cx);
+    draw(visual);
+    let header = bounds(visual, "books-head-2");
+    let title = bounds(visual, "books-title-2");
+    let offline = fits(visual, "books-offline-2", &reason, 10.0, false);
+    let name = fits(visual, "books-name-2", "CORE_B", 10.0, true);
+    assert!(visual.debug_bounds("books-status-2").is_none());
+    inside(bounds(visual, "books-root"), header);
+    inside(header, title);
+    inside(header, offline);
+    inside(header, name);
+    assert!(title.right() <= offline.origin.x && offline.bottom() <= name.origin.y);
+    visual.simulate_click(name.center(), Modifiers::default());
+    assert_eq!(picked.take(), Some(2));
+    visual.update(|window, _| window.remove_window());
 }
 
 /// The eye stays whole beside the venue name at the narrowest column, also next to the
