@@ -466,18 +466,25 @@ impl SettingsView {
         let side = self.bot_side(cx);
         let column_w = page_column_w(width, cx);
         let card_w = card_grid_col_w(column_w, 2, cx);
-        let body = self.page_column(
-            width,
-            vec![card_grid_el(
+        let issue = match (side, &self.telegram.server.access_base) {
+            (access::ChatsOf::Station, None) => Some(self.station_bot_words(cx)),
+            (access::ChatsOf::Station, Some(read)) if read.bot.is_none() => {
+                Some(t!("telegram.menu_editor.station_too_old").to_string())
+            }
+            _ => None,
+        };
+        let editor = match issue {
+            Some(reason) => MoonAlert::warning("tg-messages-state", reason).into_any_element(),
+            None => card_grid_el(
                 column_w,
                 vec![
                     self.bot_menu_keys_box(side, cx),
                     self.message_layout_box(side, card_w, cx),
                 ],
                 cx,
-            )],
-            cx,
-        );
+            ),
+        };
+        let body = self.page_column(width, vec![editor], cx);
         let mut parts = self.page_parts(Tab::TgMessages, body, Vec::new(), cx);
         if side == access::ChatsOf::Station {
             parts.bar = self.station_access_bar(cx);

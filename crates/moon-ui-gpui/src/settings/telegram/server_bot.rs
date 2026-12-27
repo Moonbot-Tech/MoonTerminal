@@ -66,8 +66,6 @@ pub(in crate::settings) struct ServerBotEd {
     lines_scroll: ScrollHandle,
     /// The backend's line counter at the last render: a newer one scrolls to the newest line.
     seen_line_seq: u64,
-    /// The bot's state was asked for once this window: the first render of a known station does.
-    bot_asked: bool,
     /// The backend's job end last seen: a newer one clears the secrets typed for it.
     seen_finished: u64,
     /// Start at the revision used to seed this window, even after an earlier handover.
@@ -148,7 +146,6 @@ pub(in crate::settings) fn build<T: 'static>(
         known,
         lines_scroll: ScrollHandle::new(),
         seen_line_seq: 0,
-        bot_asked: false,
         seen_finished: 0,
         seen_token,
         chats: ChatEd::new(window, cx),
@@ -307,7 +304,7 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (finished, probe_pending, token_revision, line_seq, bot_unknown, new_access, bot_gone) = {
+        let (finished, probe_pending, token_revision, line_seq, new_access, bot_gone) = {
             let b = self.backend.read(cx);
             let access = b.station.bot.as_ref().and_then(|s| s.access.as_ref());
             (
@@ -315,7 +312,6 @@ impl SettingsView {
                 b.station.install_probe.is_some(),
                 b.station.token_revision,
                 b.station.line_seq,
-                b.station.bot.is_none() && b.station.bot_error.is_none(),
                 // Cloned only when it differs from the last read.
                 (access != self.telegram.server.access_seen.as_ref()).then(|| access.cloned()),
                 // Known to run no bot: its chats are gone, not merely unread for a moment.
@@ -352,20 +348,11 @@ impl SettingsView {
         self.server_tape_sync(cx);
         self.station_cores_sync(cx);
         let ed = &mut self.telegram.server;
-        // A window opened straight on this tab never "activated" it: the first render asks.
-        let ask = matches!(
-            self.active,
-            super::super::Tab::TgBot | super::super::Tab::TgCore
-        ) && ed.known.is_some()
-            && bot_unknown
-            && !ed.bot_asked;
-        ed.bot_asked |= ask;
         if finished != ed.seen_finished {
             ed.seen_finished = finished;
             let known = self.backend.read(cx).station.known.clone();
             if ed.known.as_ref().map(Target::addr) != known.as_ref().map(Target::addr) {
                 ed.station_access.clear();
-                ed.bot_asked = false;
                 ed.access_seen = None;
                 ed.access_base = None;
                 ed.access_draft = None;
@@ -388,9 +375,6 @@ impl SettingsView {
         }
         // Only a hand-over empties the bot's token field: a token typed there and not saved yet
         // is the user's, whatever other job ended.
-        if ask {
-            self.backend.update(cx, |b, bcx| b.station_refresh_bot(bcx));
-        }
         let ed = &mut self.telegram.server;
         if token_revision != ed.seen_token {
             ed.seen_token = token_revision;
@@ -595,7 +579,6 @@ impl SettingsView {
         }
         let outcome = Ok(t!("telegram.server.forgotten", addr = source.addr).to_string());
         let ed = &mut self.telegram.server;
-        ed.bot_asked = false;
         ed.access_seen = None;
         ed.access_base = None;
         ed.access_draft = None;
@@ -609,13 +592,24 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// The same read status for the server card and its message editors.
+    pub(super) fn station_bot_words(&self, cx: &App) -> String {
+        let station = &self.backend.read(cx).station;
+        match (&station.bot_error, &station.bot) {
+            (Some(error), _) => {
+                t!("telegram.server.bot_unreadable", error = error.clone()).to_string()
+            }
+            (None, Some(bot)) => bot_words(bot),
+            (None, None) => t!("telegram.server.bot_unknown").to_string(),
+        }
+    }
+
     /// The bot on the server, on top of the bot's segment: how it is, its token.
     pub(in crate::settings) fn server_bot_block(&self, cx: &Context<Self>) -> impl IntoElement {
         let p = MoonPalette::active(cx);
         let b = self.backend.read(cx);
         let busy = b.station.busy();
         let bot = b.station.bot.clone();
-        let bot_error = b.station.bot_error.clone();
         let has_local = !b.config.telegram.token.is_empty();
         let addr = self
             .telegram
@@ -625,14 +619,8 @@ impl SettingsView {
             .map(Target::addr)
             .unwrap_or_default();
         let has_token = bot.as_ref().is_some_and(|b| b.has_token);
-        let words = match (&bot_error, &bot) {
-            (Some(error), _) => {
-                t!("telegram.server.bot_unreadable", error = error.clone()).to_string()
-            }
-            (None, Some(bot)) => bot_words(bot),
-            (None, None) => t!("telegram.server.bot_unknown").to_string(),
-        };
-        let words_color = match bot_error {
+        let words = self.station_bot_words(cx);
+        let words_color = match b.station.bot_error {
             Some(_) => rgba_from(p.red_text, 1.0),
             None => rgba_from(p.text, 1.0),
         };

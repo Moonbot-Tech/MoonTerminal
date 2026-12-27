@@ -963,7 +963,7 @@ impl SettingsView {
             });
         })
         .detach();
-        Self {
+        let mut view = Self {
             backend,
             owner_id,
             active: tab,
@@ -1020,7 +1020,9 @@ impl SettingsView {
             telegram: telegram_ed,
             mcp,
             ai,
-        }
+        };
+        view.telegram_tab_activated(cx);
+        view
     }
 }
 

@@ -14,7 +14,7 @@ use moon_ui::{
 };
 use rust_i18n::t;
 
-use super::super::SettingsView;
+use super::super::{SettingsView, Tab};
 use crate::design;
 use crate::panels::common::text_tooltip;
 use master::{CardBody, TgTag, card_plan, tg_tag};
@@ -155,9 +155,16 @@ impl SettingsView {
         master::split(master::core_list(rows, cx), card, column_w, cx)
     }
 
-    /// Refresh the picked core when the Telegram tab is opened, picking the first core in
-    /// canonical order when none is picked yet. Not called from `render`.
+    /// Read only the owner of the page being opened, also on direct window entry.
     pub(crate) fn telegram_tab_activated(&mut self, cx: &mut Context<Self>) {
+        match self.active {
+            Tab::TgBot | Tab::TgNotify | Tab::TgMessages => {
+                self.backend.update(cx, |b, bcx| b.station_refresh_bot(bcx));
+                return;
+            }
+            Tab::TgCore => {}
+            _ => return,
+        }
         if self.telegram.core.picked.is_none() {
             let first = {
                 let b = self.backend.read(cx);
@@ -173,10 +180,6 @@ impl SettingsView {
         if let Some(core) = self.telegram.core.picked {
             self.send_telegram(core, TelegramCmd::Refresh, cx);
         }
-        // The station's bot, when one runs on a server: its status and pairing code.
-        self.backend.update(cx, |b, bcx| b.station_refresh_bot(bcx));
-        // A catch-up already running starts its minute re-read now, not at the next answer.
-        self.server_tape_sync(cx);
     }
 
     /// The picked core's reader card: header, error banners, then the reader's rows and actions.
