@@ -368,7 +368,7 @@ impl Terminal {
         let plan = self
             .state
             .switch_plan(GROUP, mode, id, captured, |id| factory(mode, id));
-        self.apply(mode, id, &plan.apply);
+        self.apply(mode, id, &plan);
     }
 
     /// Leave one mode for the other, which keeps both docks.

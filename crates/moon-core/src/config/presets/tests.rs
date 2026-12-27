@@ -226,9 +226,9 @@ fn legacy_dock_inherits_the_destination_style_until_the_user_picks_one() {
     };
     remember(&mut state, dock.clone());
     let plan = state.switch_plan("A", PresetMode::Manual, &id, Sections::new(), factory);
-    assert_eq!(plan.apply["manual_dock"]["center"], center);
-    assert_eq!(plan.apply["manual_dock"]["exchange_books"], "bars");
-    assert_eq!(state.resolved("A", &id, factory), plan.apply);
+    assert_eq!(plan["manual_dock"]["center"], center);
+    assert_eq!(plan["manual_dock"]["exchange_books"], "bars");
+    assert_eq!(state.resolved("A", &id, factory), plan);
     dock["exchange_books"] = json!("ladder");
     remember(&mut state, dock);
     assert_eq!(
@@ -437,18 +437,17 @@ fn switching_restores_captured_edits_until_reset() {
         assert_eq!(id, &b);
         defaults.clone()
     });
-    assert_eq!(first.capture_into, a);
-    assert!(first.apply_is_factory);
-    assert_eq!(first.apply, defaults);
+    assert_eq!(state.group_mut(group).memory.get(&a), Some(&x));
+    assert!(!state.group_mut(group).memory.contains_key(&b));
+    assert_eq!(first, defaults);
     assert_eq!(state.active(group, mode), b);
     assert_eq!(state.active(group, PresetMode::Auto).0, "mine.auto");
 
     let bytes = serde_json::to_vec(&state).expect("serializable memory keys");
     let mut state: PresetState = serde_json::from_slice(&bytes).expect("restore captured edits");
     let second = state.switch_plan(group, mode, &a, y.clone(), |_| defaults.clone());
-    assert_eq!(second.capture_into, b);
-    assert!(!second.apply_is_factory);
-    assert_eq!(second.apply, x);
+    assert_eq!(state.group_mut(group).memory.get(&b), Some(&y));
+    assert_eq!(second, x);
     assert_eq!(state.active(group, mode), a);
 
     assert_eq!(state.reset(group, &a, |_| defaults.clone()), defaults);
@@ -495,10 +494,8 @@ fn shared_auto_has_one_selection_and_dock() {
     assert_eq!(state.active("B", PresetMode::Manual).0, MINE_MANUAL);
     assert_eq!(state.resolved("B", &mine, |_| Sections::new()), edit);
     assert_eq!(state.reset("B", &mine, |_| Sections::new()), dock);
-    assert_eq!(
-        state.undo_reset(state.reset_generation).expect("undo").2,
-        edit
-    );
+    state.undo_reset(state.reset_generation).expect("undo");
+    assert_eq!(state.resolved("B", &mine, |_| Sections::new()), edit);
 }
 
 /// A shared visibility edit must not overwrite another window's column order.
@@ -519,8 +516,8 @@ fn columns_follow_each_window_independently() {
     for (group, column) in [("A", "Price"), ("B", "Size")] {
         let plan = state.switch_plan(group, mode, &a, Sections::new(), |_| Sections::new());
         for table in ["report", "orders"] {
-            assert_eq!(plan.apply["columns"][table]["order"], json!([column]));
-            assert_eq!(plan.apply["columns"][table]["visible"], json!(["Size"]));
+            assert_eq!(plan["columns"][table]["order"], json!([column]));
+            assert_eq!(plan["columns"][table]["visible"], json!(["Size"]));
         }
     }
 }
@@ -547,7 +544,7 @@ fn personal_reset_and_undo_preserve_the_upgrade() {
     assert!(!state.is_edited("A", &mine, factory));
     assert_eq!(
         state.undo_reset(state.reset_generation),
-        Some(("A".into(), mine.clone(), edit.clone()))
+        Some(("A".into(), mine.clone()))
     );
     assert_eq!(state.group_mut("A").memory.get(&mine), Some(&edit));
     assert!(state.undo_reset(state.reset_generation).is_none());
@@ -571,15 +568,10 @@ fn only_remembered_keys_override_factory_sections() {
     assert!(!state.group_mut("A").memory.contains_key(&a));
     let edit = Sections::from([("lite".into(), json!({"cfg": {"on": true}}))]);
     let plan = state.switch_plan("A", mode, &a, edit.clone(), factory);
-    assert!(plan.apply_is_factory);
-    assert_eq!(plan.apply, defaults);
+    assert_eq!(plan, defaults);
     let partial = state.switch_plan("A", mode, &b, Sections::new(), factory);
-    assert!(!partial.apply_is_factory);
-    assert_eq!(partial.apply.get("lite"), edit.get("lite"));
-    assert_eq!(
-        partial.apply.get("manual_dock"),
-        defaults.get("manual_dock")
-    );
+    assert_eq!(partial.get("lite"), edit.get("lite"));
+    assert_eq!(partial.get("manual_dock"), defaults.get("manual_dock"));
 }
 
 /// An invalid or future file must survive attempts to save fallback settings.

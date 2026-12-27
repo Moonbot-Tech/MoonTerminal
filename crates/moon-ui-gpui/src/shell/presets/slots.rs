@@ -266,7 +266,7 @@ fn roots(tree: &mut PresetTopology) -> impl Iterator<Item = &mut Node> {
 }
 
 /// Every panel below this node.
-fn names(node: &Node) -> Vec<String> {
+pub(super) fn names(node: &Node) -> Vec<String> {
     match node {
         Node::Empty => Vec::new(),
         Node::Panel { name, .. } => vec![name.clone()],
@@ -462,7 +462,7 @@ fn add_row(tree: &mut PresetTopology, part: Node, size: Option<f32>) {
 }
 
 /// The size a slot keeps in every window.
-fn fixed_px(node: &Node) -> Option<f32> {
+pub(super) fn fixed_px(node: &Node) -> Option<f32> {
     match node {
         Node::Panel { fixed_px, .. } | Node::Split { fixed_px, .. } => *fixed_px,
         Node::Tabs { .. } | Node::Empty => None,

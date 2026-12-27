@@ -81,9 +81,7 @@ fn user_round_trip_with_two_undo_paths() {
         state.load_users(root);
         let empty = |_: &PresetId| Sections::new();
         assert_eq!(
-            state
-                .switch_plan(group, mode, &id, Sections::new(), empty)
-                .apply,
+            state.switch_plan(group, mode, &id, Sections::new(), empty),
             base
         );
         state.remember(group, &id, edited.clone());
@@ -102,9 +100,7 @@ fn user_round_trip_with_two_undo_paths() {
         let name = state.restore_user(root, &removed).expect("undo");
         assert_eq!(name, PresetName::Text("Example".into()));
         assert_eq!(
-            state
-                .switch_plan(group, mode, &id, Sections::new(), empty)
-                .apply,
+            state.switch_plan(group, mode, &id, Sections::new(), empty),
             edited
         );
         assert_eq!(state.active(group, mode), id);

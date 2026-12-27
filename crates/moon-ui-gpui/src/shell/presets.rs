@@ -622,7 +622,7 @@ impl Shell {
         let appearing = crate::chrome::lite::hidden_mask(
             ctx.shell.backend.read(ctx.app).layout.lite_for(&group),
         );
-        ctx.apply(mode, id, &plan.apply, true);
+        ctx.apply(mode, id, &plan, true);
         if appearing != 0 && !ctx.shell.backend.read(ctx.app).lite_cfg(&group).on {
             crate::chrome::lite::start_reveal_mask(appearing, ctx.window.window_handle(), ctx.app);
         }
@@ -671,7 +671,7 @@ impl Shell {
         };
         let mut state = ctx.shell.backend.read(ctx.app).presets.clone();
         let undo_open = state.undo.as_ref().and_then(|u| u.autopilot_show_open);
-        let Some((group, id, _)) = state.undo_reset(generation) else {
+        let Some((group, id)) = state.undo_reset(generation) else {
             return false;
         };
         if ctx.group != group || state.active(&group, mode) != id {
@@ -692,18 +692,17 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let backend = self.backend.read(cx);
-        if !backend.presets_writable || !backend.presets.groups.contains_key(&self.group) {
+        // A deferred first apply owns the target. There is no departing view to save yet.
+        if !backend.presets_writable
+            || !backend.presets.groups.contains_key(&self.group)
+            || backend.presets.pending_first_apply.contains(&self.group)
+        {
             self.apply_workspace_mode(next, window, cx);
             return;
         }
         let previous = self.applied_workspace_mode.into();
         let group = self.group.clone();
-        let mut state = self.backend.read(cx).presets.clone();
-        if state.pending_first_apply.contains(&group) {
-            // The deferred attempt owns first application. There is no departing view to save yet.
-            self.apply_workspace_mode(next, window, cx);
-            return;
-        }
+        let mut state = backend.presets.clone();
         let mut ctx = PresetCx {
             group: group.clone(),
             shell: self,

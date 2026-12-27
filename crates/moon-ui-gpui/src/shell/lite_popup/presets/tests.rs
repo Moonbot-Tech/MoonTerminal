@@ -884,10 +884,10 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
         factory,
     );
     assert_eq!(
-        plan.apply["manual_dock"]["center"]["children"][0][0]["fixed_px"],
+        plan["manual_dock"]["center"]["children"][0][0]["fixed_px"],
         375
     );
-    let tree = serde_json::from_value(plan.apply["manual_dock"].clone()).expect("destination");
+    let tree = serde_json::from_value(plan["manual_dock"].clone()).expect("destination");
     cx.update(|app| {
         super::manual_dock::apply_book(&tree, &other, app);
         assert_eq!(*other.read(app), Some(BookKind::Bars));
@@ -914,10 +914,10 @@ fn exchange_books_selection_overrides_the_factory_on_capture(cx: &mut gpui::Test
         factory,
     );
     assert_eq!(
-        plan.apply["manual_dock"]["center"]["children"][0][0]["fixed_px"],
+        plan["manual_dock"]["center"]["children"][0][0]["fixed_px"],
         375
     );
-    let tree = serde_json::from_value(plan.apply["manual_dock"].clone()).expect("pinned dock");
+    let tree = serde_json::from_value(plan["manual_dock"].clone()).expect("pinned dock");
     cx.update(|app| {
         ExchangeBooksPanel::select_kind(&other, Some(BookKind::Ladder), app);
         super::manual_dock::apply_book(&tree, &other, app);

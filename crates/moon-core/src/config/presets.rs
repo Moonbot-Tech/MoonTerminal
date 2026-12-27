@@ -18,7 +18,7 @@ pub use model::{
     BUILTIN_FULL_AUTO, MINE_AUTO, MINE_MANUAL, Preset, PresetId, PresetMode, PresetName, Sections,
     mode_default,
 };
-pub use state::{GroupPresets, LoadResult, PresetState, SwitchPlan, UndoEntry};
+pub use state::{GroupPresets, LoadResult, PresetState, UndoEntry};
 pub use topology::{Axis, PresetNode, PresetTopology, frac_from_px, px_from_frac};
 
 /// Wire version shared by the preset envelope and saved selections.

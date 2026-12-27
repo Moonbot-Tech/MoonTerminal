@@ -365,9 +365,7 @@ fn picker_upgrade_lite_round_trip() {
             PresetId::builtin("style_moonbot"),
             mine,
         ] {
-            fields = state
-                .switch_plan(group, mode, &id, fields, |id| super::factory(mode, id))
-                .apply;
+            fields = state.switch_plan(group, mode, &id, fields, |id| super::factory(mode, id));
             let lite = serde_json::from_value(fields["lite"].clone()).expect("lite");
             let inherited = super::sections::lite::inherits(&state, group, &id);
             super::sections::lite::restore(&mut layout, group, lite, inherited);
@@ -1218,24 +1216,18 @@ fn dock_switch_reset_and_undo(cx: &mut gpui::TestAppContext) {
                 json!(topology::raw(&area.read(cx).dump(cx), extent)),
             )]);
             let lean = state.switch_plan(group, mode, &minimal, captured, factory);
-            assert_eq!(apply(lean.apply, cx).panel_names(), ["ChartTabs"]);
+            assert_eq!(apply(lean, cx).panel_names(), ["ChartTabs"]);
             let back = state.switch_plan(group, mode, &expanded, Sections::new(), factory);
-            assert_eq!(apply(back.apply, cx), moved);
+            assert_eq!(apply(back, cx), moved);
             let reset = apply(state.reset(group, &expanded, factory), cx);
             let DockTopologyNode::Split { sizes, .. } = reset.center else {
                 panic!("split lost")
             };
             assert_eq!(sizes, [None, Some(expected)]);
-            assert_eq!(
-                apply(
-                    state
-                        .undo_reset(state.reset_generation)
-                        .expect("prior position")
-                        .2,
-                    cx
-                ),
-                moved
-            );
+            state
+                .undo_reset(state.reset_generation)
+                .expect("prior position");
+            assert_eq!(apply(state.resolved(group, &expanded, factory), cx), moved);
         })
         .expect("live window");
     }
@@ -1733,10 +1725,10 @@ fn reset_and_undo_broadcast_visibility_without_order() {
     columns::update(&mut layout, "B", &columns("core_name", "closedate"));
     state.remember("A", &id, section("core_name"));
     let reset = state.reset("A", &id, |_| section("buydate"));
-    let undo = state
+    state
         .undo_reset(state.reset_generation)
-        .expect("current notification")
-        .2;
+        .expect("current notification");
+    let undo = state.resolved("A", &id, |_| section("buydate"));
     for (fields, expected) in [(reset, "buydate"), (undo, "core_name")] {
         let shared = super::shared_fields(&fields);
         let shared: ColumnsSection =
