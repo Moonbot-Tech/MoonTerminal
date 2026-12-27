@@ -923,25 +923,29 @@ const SERDE_READERS: &[&str] = &[
 pub(super) fn integral_tool_args(tool: &Tool, arguments: &mut Value) {
     let name = tool.name.as_ref();
     if REPORT_TOOLS.contains(&name) || SERDE_READERS.contains(&name) {
-        integral_by_schema(&Value::Object((*tool.input_schema).clone()), arguments);
+        integral_by_schema(&tool.input_schema, arguments);
     }
 }
 
 /// Rewrite an integer-valued float wherever `schema` says `integer`; see [`integral_value`].
-fn integral_by_schema(schema: &Value, value: &mut Value) {
-    if schema["type"] == "integer" {
+fn integral_by_schema(schema: &serde_json::Map<String, Value>, value: &mut Value) {
+    if schema.get("type").is_some_and(|kind| kind == "integer") {
         integral_value(value);
-    } else if let (Some(properties), Some(object)) =
-        (schema["properties"].as_object(), value.as_object_mut())
-    {
+    } else if let (Some(properties), Some(object)) = (
+        schema.get("properties").and_then(Value::as_object),
+        value.as_object_mut(),
+    ) {
         for (key, member) in object.iter_mut() {
-            if let Some(member_schema) = properties.get(key) {
+            if let Some(member_schema) = properties.get(key).and_then(Value::as_object) {
                 integral_by_schema(member_schema, member);
             }
         }
-    } else if let Some(array) = value.as_array_mut() {
+    } else if let (Some(items), Some(array)) = (
+        schema.get("items").and_then(Value::as_object),
+        value.as_array_mut(),
+    ) {
         for item in array {
-            integral_by_schema(&schema["items"], item);
+            integral_by_schema(items, item);
         }
     }
 }

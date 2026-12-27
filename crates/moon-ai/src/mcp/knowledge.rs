@@ -254,24 +254,30 @@ fn published_document(path: &str) -> bool {
                 && (path.ends_with(".md") || path.ends_with(".tsv"))))
 }
 
+/// The guide shows the first match. A citation requires a unique heading.
+fn section(document: &str, matches: impl Fn(&str) -> bool, unique: bool) -> Option<(usize, usize)> {
+    let mut lines = document.lines();
+    let first = lines.position(&matches)?;
+    if unique && lines.clone().any(matches) {
+        return None;
+    }
+    let count = 1 + lines.take_while(|line| !line.starts_with("## ")).count();
+    Some((first, count))
+}
+
 impl Snapshot {
     /// Attach the relevant maintained workflow to live facts instead of relying on model memory.
     /// Missing guidance is explicit while an installation waits for its first public snapshot.
     pub fn context(&self, topic: &str) -> Value {
         let path = "reference/station-mcp-guide.md";
         let heading = format!("## {topic}");
-        let section = self.documents.get(path).and_then(|document| {
-            let first = document.lines().position(|line| line == heading)?;
-            let count = 1 + document
-                .lines()
-                .skip(first + 1)
-                .take_while(|line| !line.starts_with("## "))
-                .count();
-            Some((first, count.min(40)))
-        });
+        let section = self
+            .documents
+            .get(path)
+            .and_then(|document| section(document, |line| line == heading, false));
         match section {
             Some((first, count)) => self
-                .read(path, first + 1, count)
+                .read(path, first + 1, count.min(40))
                 .unwrap_or_else(|_| json!({"available":false,"path":path})),
             None => {
                 json!({"available":false,"path":path,"topic":topic,"instruction":"Use knowledge_search for current reference; do not invent missing capabilities or field meanings."})
@@ -281,7 +287,8 @@ impl Snapshot {
 
     /// A compact, revision-qualified guide continuation; the full section remains explicitly readable.
     pub fn context_reference(&self, topic: &str) -> Value {
-        self.section_reference("reference/station-mcp-guide.md", &format!("## {topic}"))
+        let heading = format!("## {topic}");
+        self.section_reference("reference/station-mcp-guide.md", |line| line == heading)
             .unwrap_or_else(|| json!({"available":false,"topic":topic,"reason":"guide section unavailable or ambiguous","instruction":"Use knowledge_search; do not invent missing guidance."}))
     }
 
@@ -431,15 +438,13 @@ impl Snapshot {
     /// Project maintained meaning and a real section from the cached TSV, never a second catalogue.
     pub fn parameter(&self, name: &str) -> Value {
         let unavailable = || json!({"available":false,"reason":"parameter index or section unavailable, malformed or ambiguous"});
-        let matches: Vec<_> = self
+        let mut matches = self
             .index_rows()
-            .filter(|(field, _, _)| field.eq_ignore_ascii_case(name))
-            .map(|(_, _, line)| line)
-            .collect();
-        if matches.len() != 1 {
+            .filter(|(field, _, _)| field.eq_ignore_ascii_case(name));
+        let (Some((_, _, line)), None) = (matches.next(), matches.next()) else {
             return unavailable();
-        }
-        let columns: Vec<_> = matches[0].splitn(6, '\t').collect();
+        };
+        let columns: Vec<_> = line.splitn(6, '\t').collect();
         if columns.len() != 6 || columns.iter().any(|column| column.trim().is_empty()) {
             return unavailable();
         }
@@ -459,18 +464,9 @@ impl Snapshot {
             return unavailable();
         }
         let path = format!("reference/params/{file}");
-        let Some(document) = self.documents.get(&path) else {
-            return unavailable();
-        };
         let prefix = format!("## {section}. ");
-        let headings: Vec<_> = document
-            .lines()
-            .filter(|line| line.starts_with(&prefix))
-            .collect();
-        if headings.len() != 1 {
-            return unavailable();
-        }
-        let Some(reference) = self.section_reference(&path, headings[0]) else {
+        let Some(reference) = self.section_reference(&path, |line| line.starts_with(&prefix))
+        else {
             return unavailable();
         };
         json!({"available":true,"name":columns[0],"meaning":columns[5],
@@ -479,28 +475,12 @@ impl Snapshot {
     }
 
     /// Resolve an actual unique heading, with bounded read arguments and explicit remainder.
-    fn section_reference(&self, path: &str, heading: &str) -> Option<Value> {
+    fn section_reference(&self, path: &str, matches: impl Fn(&str) -> bool) -> Option<Value> {
         if self.revision.len() != 40 || !self.revision.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
             return None;
         }
-        let document = self.documents.get(path)?;
-        let lines: Vec<_> = document.lines().collect();
-        let positions: Vec<_> = lines
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| **line == heading)
-            .map(|(index, _)| index)
-            .collect();
-        if positions.len() != 1 {
-            return None;
-        }
-        let first = positions[0];
-        let total = 1 + lines
-            .iter()
-            .skip(first + 1)
-            .take_while(|line| !line.starts_with("## "))
-            .count();
+        let (first, total) = section(self.documents.get(path)?, matches, true)?;
         let count = total.min(100);
         Some(
             json!({"available":true,"revision":self.revision,"path":path,"first_line":first+1,
