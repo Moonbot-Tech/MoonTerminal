@@ -59,6 +59,25 @@ const METADATA_TIMEOUT: Duration = Duration::from_secs(30);
 /// Longest wait for each download step before the body: name lookup, connect, request write.
 const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Release downloads share a deadline per silent read. The caller checks the HTTP status.
+pub(crate) fn download_agent(https_only: bool) -> ureq::Agent {
+    use ureq::unversioned::transport::{Connector, DefaultConnector};
+    let config = ureq::Agent::config_builder()
+        .timeout_resolve(Some(DOWNLOAD_CONNECT_TIMEOUT))
+        .timeout_connect(Some(DOWNLOAD_CONNECT_TIMEOUT))
+        .timeout_send_request(Some(DOWNLOAD_CONNECT_TIMEOUT))
+        .https_only(https_only)
+        .max_redirects(5)
+        .http_status_as_error(false)
+        .build();
+    ureq::Agent::with_parts(
+        config,
+        DefaultConnector::default()
+            .chain(crate::market::trade_replay::archive::transport::ReadTimeout),
+        ureq::unversioned::resolver::DefaultResolver::default(),
+    )
+}
+
 impl GitHubReleaseClient {
     /// Build a bounded HTTPS-only client for public release metadata and assets.
     ///
@@ -101,26 +120,9 @@ impl GitHubReleaseClient {
             .max_redirects(5)
             .http_status_as_error(false)
             .build();
-        let download_config = ureq::Agent::config_builder()
-            .timeout_resolve(Some(DOWNLOAD_CONNECT_TIMEOUT))
-            .timeout_connect(Some(DOWNLOAD_CONNECT_TIMEOUT))
-            .timeout_send_request(Some(DOWNLOAD_CONNECT_TIMEOUT))
-            .https_only(https_only)
-            .max_redirects(5)
-            .http_status_as_error(false)
-            .build();
-        let download_agent = {
-            use ureq::unversioned::transport::{Connector, DefaultConnector};
-            ureq::Agent::with_parts(
-                download_config,
-                DefaultConnector::default()
-                    .chain(crate::market::trade_replay::archive::transport::ReadTimeout),
-                ureq::unversioned::resolver::DefaultResolver::default(),
-            )
-        };
         Self {
             agent: ureq::Agent::new_with_config(config),
-            download_agent,
+            download_agent: download_agent(https_only),
             releases_url: releases_url.to_owned(),
         }
     }

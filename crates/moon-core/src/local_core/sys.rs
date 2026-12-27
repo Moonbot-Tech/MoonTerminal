@@ -101,6 +101,44 @@ pub(super) fn installed(root: &Path) -> Vec<LocalCore> {
         .collect()
 }
 
+/// A mirror can return headers and then stall, or serve an error page with HTTP 200.
+/// Finish choosing the archive before touching the disk or asking Windows to run anything.
+fn download_release() -> Result<(Vec<u8>, Vec<u8>), Error> {
+    let [first, mirrors @ ..] = [
+        "https://api.moonbot.pro/files/win-core/MoonBot.zip",
+        "https://api.moonbot.eu/files/win-core/MoonBot.zip",
+        "https://api.moonbot.tech/files/win-core/MoonBot.zip",
+        "https://api.moon-bot.com/files/win-core/MoonBot.zip",
+    ];
+    let agent = crate::update::download_agent(true);
+    let fetch = |url: &str| {
+        log::info!("local core install: downloading {url}");
+        let mut response = agent
+            .get(url)
+            .call()
+            .map_err(|e| Error::Download(format!("download {url}: {e}")))?;
+        let status = response.status();
+        if status != 200 {
+            return Err(Error::Download(format!("download {url}: HTTP {status}")));
+        }
+        moonbot_windows::read_zip(url, response.body_mut())
+            .map_err(|e| Error::Download(format!("{e:#}")))
+            .and_then(with_setup)
+    };
+    let mut package = fetch(first);
+    for url in mirrors {
+        let Err(e) = package else { break };
+        log::warn!("local core install: {e}");
+        package = fetch(url);
+    }
+    package
+}
+
+fn with_setup(bytes: Vec<u8>) -> Result<(Vec<u8>, Vec<u8>), Error> {
+    let installer = setup_of(&bytes)?;
+    Ok((bytes, installer))
+}
+
 /// Install a core in `root` with Moonbot's installer, which asks for the administrator itself.
 pub(super) fn install(
     root: &Path,
@@ -108,7 +146,8 @@ pub(super) fn install(
     settings: Option<&[u8]>,
     reserved: &[u16],
 ) -> Result<(LocalCore, Option<Zeroizing<String>>), Error> {
-    let bytes = match package {
+    let (bytes, installer) = match package {
+        Package::WindowsRelease => download_release()?,
         Package::File(path) => {
             log::info!(
                 "local core install: the package is the file {}",
@@ -119,11 +158,13 @@ pub(super) fn install(
             if size > moonbot_windows::MAX_BYTES {
                 return Err(Error::BadPackage(format!("{size} bytes")));
             }
-            step(what, path, std::fs::read(path))?
+            with_setup(step(what, path, std::fs::read(path))?)?
         }
         Package::Url(url) => {
             log::info!("local core install: downloading {url}");
-            moonbot_windows::download(url).map_err(|e| Error::Download(format!("{e:#}")))?
+            moonbot_windows::download(url)
+                .map_err(|e| Error::Download(format!("{e:#}")))
+                .and_then(with_setup)?
         }
     };
     let digest: String = Sha256::digest(&bytes)
@@ -142,7 +183,6 @@ pub(super) fn install(
         std::fs::write(&archive, &bytes),
     )?;
     let setup = work.0.join(SETUP);
-    let installer = setup_of(&bytes)?;
     step(
         "write the installer",
         &setup,

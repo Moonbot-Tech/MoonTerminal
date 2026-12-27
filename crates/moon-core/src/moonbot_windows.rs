@@ -60,12 +60,16 @@ pub(crate) fn download(url: &str) -> anyhow::Result<Vec<u8>> {
         .https_only(true)
         .build();
     let agent = ureq::Agent::new_with_config(config);
-    agent
+    let mut response = agent
         .get(url)
         .call()
-        .with_context(|| format!("download {url}"))?
-        .body_mut()
-        .with_config()
+        .with_context(|| format!("download {url}"))?;
+    read_zip(url, response.body_mut())
+}
+
+/// Read a bounded Windows archive after the caller has accepted the response.
+pub(crate) fn read_zip(url: &str, body: &mut ureq::Body) -> anyhow::Result<Vec<u8>> {
+    body.with_config()
         .limit(MAX_BYTES)
         .read_to_vec()
         .with_context(|| format!("read {url}"))

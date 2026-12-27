@@ -52,9 +52,7 @@ use crate::Backend;
 /// The core for Windows: Moonbot's full package with its signed installer. No SHA-256 is pinned:
 /// the terminal computes it, and the installer checks the archive by it as the administrator.
 #[cfg(windows)]
-const RELEASE: Option<Package<'static>> = Some(Package::Url(
-    "https://api.moon-bot.com/files/win-core/MoonBot.zip",
-));
+const RELEASE: Option<Package<'static>> = Some(Package::WindowsRelease);
 /// The core for Linux: the package a Linux server installs, which the server's own install script
 /// fetches and checks.
 #[cfg(target_os = "linux")]
