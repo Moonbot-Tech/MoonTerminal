@@ -175,7 +175,7 @@ impl SettingsView {
             CoreAction::Import => self.start_moonbot_import(cx),
             CoreAction::SetActive(on) => self.edit_selected(cx, |s| set_core_active(s, on)),
             CoreAction::ForStation(on) => self.edit_selected(cx, |s| set_for_station(s, on)),
-            CoreAction::SetGroup(name) => self.move_selected_to_group(&name, window, cx),
+            CoreAction::SetGroup(name) => self.move_selected_to_group(&name, cx),
             CoreAction::NewGroup => self.ask_new_group(window, cx),
             CoreAction::Feed(ix, on) => self.edit_selected(cx, |s| {
                 let changed = feed_get(&s.feed, ix) != on;
@@ -452,25 +452,18 @@ impl SettingsView {
         window.open_fitted_moon_context_menu(cx, "cores-group-menu", at, items, 220.0, 560.0);
     }
 
-    /// Move the selected core to `name` in the draft and in its group field.
-    fn move_selected_to_group(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Move the selected core to `name` in the draft.
+    fn move_selected_to_group(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(i) = self.conn_selected_index() else {
             return;
         };
-        let moved = self.backend.update(cx, |b, bcx| {
-            let moved = b
-                .preview
-                .as_mut()
-                .is_some_and(|p| set_core_group(p, i, name));
-            if moved {
+        self.backend.update(cx, |b, bcx| {
+            if let Some(p) = b.preview.as_mut()
+                && set_core_group(p, i, name)
+            {
                 bcx.notify();
             }
-            moved
         });
-        if moved && let Some(row) = self.conn.get(i) {
-            let name = name.trim().to_string();
-            row.group.update(cx, |st, c| st.set_value(name, window, c));
-        }
         cx.notify();
     }
 
@@ -492,9 +485,7 @@ impl SettingsView {
                             return;
                         }
                         window.close_dialog(app);
-                        let _ = weak.update(app, |this, cx| {
-                            this.move_selected_to_group(&name, window, cx)
-                        });
+                        let _ = weak.update(app, |this, cx| this.move_selected_to_group(&name, cx));
                     })
                     .render()
             };

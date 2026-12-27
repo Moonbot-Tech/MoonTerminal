@@ -59,7 +59,6 @@ pub(super) struct ConnRow {
     ///
     /// See `ServerConfig::endpoint_override` and [`address_placeholder`].
     address: Entity<MoonInputState>,
-    group: Entity<MoonInputState>,
     /// AddToChart bundle name; empty delegates to the global setting.
     ///
     /// See `ServerConfig::chart_bundle`.
@@ -87,7 +86,6 @@ pub(crate) fn sync_groups_from_servers(
 ///     init: Initial field value.
 ///     get: Accessor for the draft field.
 ///     set: Mutator for the draft field.
-///     sync_groups: Whether a change must synchronize draft group rows.
 ///
 /// Returns:
 ///     Input state synchronized with the specified draft-server field.
@@ -98,7 +96,6 @@ fn conn_input(
     init: String,
     get: fn(&ServerConfig) -> String,
     set: fn(&mut ServerConfig, String),
-    sync_groups: bool,
 ) -> Entity<MoonInputState> {
     // The placeholders are set where the core card draws these fields, so they follow a live
     // locale switch and the key's endpoint without a subscription of their own.
@@ -112,9 +109,6 @@ fn conn_input(
                     && get(s) != val
                 {
                     set(s, val);
-                    if sync_groups {
-                        sync_groups_from_servers(&p.servers, &mut p.groups);
-                    }
                     bcx.notify();
                 }
             });
@@ -192,7 +186,6 @@ pub(super) fn build_conn(
                     s.name.clone(),
                     |s| s.name.clone(),
                     |s, v| s.name = v,
-                    false,
                 ),
                 // Treat the key as a password field, matching egui's `.password(true)`: mask its
                 // characters and provide `mask_toggle` for optional visibility.
@@ -217,7 +210,6 @@ pub(super) fn build_conn(
                                 manual.id = 0;
                             }
                         },
-                        false,
                     );
                     st.update(cx, |st, c| st.set_masked(true, window, c));
                     st
@@ -229,19 +221,6 @@ pub(super) fn build_conn(
                     s.endpoint_override.clone(),
                     |s| s.endpoint_override.clone(),
                     set_endpoint_override,
-                    false,
-                ),
-                group: conn_input(
-                    window,
-                    cx,
-                    i,
-                    s.group.clone(),
-                    // This state is never drawn — the card picks the group from a menu — and
-                    // `move_selected_to_group` only mirrors the choice into it. An empty value is
-                    // the unnamed group of cores stored before a name was required.
-                    |s| s.group.clone(),
-                    |s, v| s.group = v,
-                    true,
                 ),
                 bundle: conn_input(
                     window,
@@ -250,7 +229,6 @@ pub(super) fn build_conn(
                     s.chart_bundle.clone(),
                     |s| s.chart_bundle.clone(),
                     |s, v| s.chart_bundle = v,
-                    false,
                 ),
                 color: conn_color(window, cx, i, s.color),
             }
