@@ -154,7 +154,14 @@ fn an_acknowledged_or_expired_sell_price_request_stops_overriding_the_core() {
     assert!(host.edit().tick_ignore_sell());
 
     click(&mut host, true);
+    publish(&mut host, true, 3.0);
+    assert_eq!(host.edit().view().ignore_strat_sell_price(CORE), Some(true));
+    assert!(host.edit().tick_ignore_sell());
+    assert_eq!(host.edit().view().ignore_strat_sell_price(CORE), Some(true));
+
+    click(&mut host, false);
     host.state.ignore_sell_local.get_mut(&CORE).unwrap().at -= IGNORE_SELL_LOCAL_TTL;
+    assert_eq!(host.edit().view().ignore_strat_sell_price(CORE), Some(true));
     assert!(host.edit().tick_ignore_sell());
     assert!(host.state.ignore_sell_local.is_empty());
     assert_eq!(host.state.panic_rev, 0);

@@ -1,7 +1,6 @@
 //! Per-core manual strategy slots and sell-price overrides.
 
 use super::state::{ManualEdit, ManualView};
-use super::terms::effective_ignore_sell;
 use super::types::{IGNORE_SELL_LOCAL_TTL, IgnoreSellLocal};
 use moon_core::config::{DEFAULT_ORDER_SIZES_USD, MANUAL_STRAT_SLOTS, StratSlot};
 use moon_core::session::CoreId;
@@ -96,12 +95,10 @@ impl ManualEdit<'_> {
         let pending = &mut self.state.ignore_sell_local;
         let before = pending.len();
         pending.retain(|core, local| {
-            local.at.elapsed() < IGNORE_SELL_LOCAL_TTL
-                && self
-                    .session
-                    .store()
-                    .core(*core)
-                    .is_some_and(|data| local.pending(data))
+            self.session
+                .store()
+                .core(*core)
+                .is_some_and(|data| local.pending(data))
         });
         pending.len() != before
     }
@@ -153,6 +150,9 @@ impl IgnoreSellLocal {
     /// transition to the opposite value is still the first click's echo.
     /// Two transitions necessarily passed through the requested value.
     fn pending(self, data: &moon_core::session::store::CoreData) -> bool {
+        if self.at.elapsed() >= IGNORE_SELL_LOCAL_TTL {
+            return false;
+        }
         match data.ignore_sell_rev.wrapping_sub(self.sent_rev) {
             0 => true,
             1 => data
@@ -173,14 +173,13 @@ impl<'a> ManualView<'a> {
     pub fn ignore_strat_sell_price(self, core: CoreId) -> Option<bool> {
         let data = self.session.store().core(core)?;
         let core_value = data.core_config.as_ref()?.manual.ignore_strat_sell_price;
-        Some(effective_ignore_sell(
+        Some(
             self.state
                 .ignore_sell_local
                 .get(&core)
                 .filter(|local| local.pending(data))
-                .map(|local| (local.want, local.at.elapsed())),
-            core_value,
-        ))
+                .map_or(core_value, |local| local.want),
+        )
     }
 
     /// This core's OWN slots, or `None` while it still follows the core's.

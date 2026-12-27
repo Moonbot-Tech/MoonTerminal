@@ -1,11 +1,8 @@
 //! Pure strategy resolution and manual-order term conversions.
 
-use super::types::{
-    FIELD_USE_HOOK_STRATEGY, HOOK_STRATEGY_KIND, IGNORE_SELL_LOCAL_TTL, MANUAL_STRATEGY_KIND,
-};
+use super::types::{FIELD_USE_HOOK_STRATEGY, HOOK_STRATEGY_KIND, MANUAL_STRATEGY_KIND};
 use moon_core::config::{GroupExitSettings, GroupTradeSettings, ManualStratState, TakeProfitMode};
 use moon_core::feed::{ClientSettingsEdit, StrategyRow, percentage_take_price};
-use std::time::Duration;
 
 /// Refuse only a known spot account/quote mismatch; incomplete identities and derivatives
 /// cannot establish that the account currency gates this market. Enabled or unknown margin
@@ -128,27 +125,6 @@ pub(super) fn expected_fill(price: f64, short: bool, touch: Option<f64>) -> f64 
         Some(ask) if !short && ask < price => ask,
         Some(bid) if short && bid > price => bid,
         _ => price,
-    }
-}
-
-/// Resolve the sell-price flag to show: a fresh request the core has not answered yet, or the
-/// core's own value.
-///
-/// Settles the moment the core AGREES rather than only on the TTL, exactly like
-/// `panic_override::panic_local_settled`: an override still asserting a value the core already holds would make
-/// the next click — which asks for the opposite — look like the no-op this override exists to
-/// prevent.
-///
-/// Args:
-///     local: The requested value and how long ago it was queued, when one is in flight.
-///     core_value: What the core's own configuration currently says.
-///
-/// Returns:
-///     The value the checkbox must render.
-pub(super) fn effective_ignore_sell(local: Option<(bool, Duration)>, core_value: bool) -> bool {
-    match local {
-        Some((want, age)) if want != core_value && age < IGNORE_SELL_LOCAL_TTL => want,
-        _ => core_value,
     }
 }
 

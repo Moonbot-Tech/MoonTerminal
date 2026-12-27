@@ -109,14 +109,14 @@ use moon_core::feed::{ClientSettingsEdit, ConnStatus, OrderRow, StrategyRow};
 
 use super::selectors::{cancel_all_buys_markets, ready_cores};
 use super::terms::{
-    apply_group_exit_edit, core_take_profit_is_visible, effective_ignore_sell,
-    effective_manual_strat_state, exit_source, expected_fill, manual_selection_is_broken,
-    manual_strat_seed, manual_strategy_id, planned_sell_price, resolve_manual_selection,
-    stop_write_is_redundant, update_group_trade_pair, usd_to_base_amount,
+    apply_group_exit_edit, core_take_profit_is_visible, effective_manual_strat_state, exit_source,
+    expected_fill, manual_selection_is_broken, manual_strat_seed, manual_strategy_id,
+    planned_sell_price, resolve_manual_selection, stop_write_is_redundant, update_group_trade_pair,
+    usd_to_base_amount,
 };
 use super::types::{
-    HOOK_STRATEGY_KIND, IGNORE_SELL_LOCAL_TTL, MANUAL_STRATEGY_KIND, PANIC_TOGGLE_DEBOUNCE,
-    PinStep, panic_press_absorbed, pin_at_fill_step, seed_on_enable, stop_price,
+    HOOK_STRATEGY_KIND, MANUAL_STRATEGY_KIND, PANIC_TOGGLE_DEBOUNCE, PinStep, panic_press_absorbed,
+    pin_at_fill_step, seed_on_enable, stop_price,
 };
 
 /// Regression target, three times over in one session: the rule deciding whether the per-order stop
@@ -493,30 +493,6 @@ fn enabling_own_trade_seeds_from_the_group_only_when_the_core_has_no_set() {
         None,
         "a core that already has one must keep it across an off/on cycle"
     );
-}
-
-/// Regression target: rendering the sell-price checkbox from the core's value alone leaves a click
-/// with no effect on screen for a whole slow-channel round trip, and holding the override past the
-/// core's agreement makes the NEXT click look like the no-op instead.
-#[test]
-fn a_queued_sell_price_request_outranks_the_core_until_it_agrees() {
-    // Fresh disagreement: what the trader asked for is what the checkbox shows.
-    assert!(effective_ignore_sell(
-        Some((true, Duration::from_secs(1))),
-        false
-    ));
-    // The core came back with the same value: the override has nothing left to assert.
-    assert!(effective_ignore_sell(
-        Some((true, Duration::from_secs(1))),
-        true
-    ));
-    // Stale request the core never took: the core's own value comes back rather than a lie.
-    assert!(!effective_ignore_sell(
-        Some((true, IGNORE_SELL_LOCAL_TTL)),
-        false
-    ));
-    // No request at all.
-    assert!(effective_ignore_sell(None, true));
 }
 
 /// Regression target: the visible take profit reaches a manual order ONLY as a price stored with
