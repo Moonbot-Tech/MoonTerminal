@@ -84,6 +84,9 @@ const POLL: Duration = Duration::from_millis(250);
 pub enum Package<'a> {
     /// A Windows package on this computer, for development; Linux refuses it.
     File(&'a Path),
+    /// The Windows wizard's release, available from several official mirrors.
+    #[cfg(windows)]
+    WindowsRelease,
     /// The published package, downloaded over https. On Windows the terminal computes its SHA-256,
     /// and the installer inside checks the archive by it once it runs as the administrator; on
     /// Linux the server's own install script fetches it and checks its `SHA256SUMS`.
