@@ -31,15 +31,6 @@ fn a_similar_order_cannot_stand_in_for_the_test_buy() {
 }
 
 #[test]
-fn changing_main_stops_the_test() {
-    use super::same_main;
-    assert!(same_main(Some((7, "X".into())), 7, "X"));
-    assert!(!same_main(Some((8, "X".into())), 7, "X"));
-    assert!(!same_main(Some((7, "Y".into())), 7, "X"));
-    assert!(!same_main(None, 7, "X"));
-}
-
-#[test]
 fn an_unpainted_or_older_frame_cannot_confirm_cancellation() {
     use super::{display_delay, shows_buy};
     let mut probe = crate::chartdx::OrderRenderProbe {

@@ -52,7 +52,6 @@ use logging::{firetest_error, firetest_info};
 use plan::{DONE_STAGE_NAME, StageDef, StageStep, plan_for};
 use sample::Sample;
 use stages::arrival_flash::FlashRun;
-use stages::order_cancel::OrderCancelRun;
 use storm::MouseStorm;
 
 /// The live state of one FireTest run.
@@ -95,7 +94,8 @@ pub(crate) struct Runtime {
     /// Two independent chart consumers of the generated history, when that fixture is selected.
     dense: Option<dense::DenseRun>,
     locale_switch: Option<(Language, Language)>,
-    order_cancel: Option<OrderCancelRun>,
+    /// Once sent, a cancellation must not be repeated on a later frame.
+    order_cancel_submitted_ms: Option<i64>,
     text_overlay_enabled: bool,
     present_pressure_enabled: bool,
     last_wait_log: Instant,
@@ -145,7 +145,7 @@ impl Runtime {
             f1_probe: None,
             dense: None,
             locale_switch: None,
-            order_cancel: None,
+            order_cancel_submitted_ms: None,
             text_overlay_enabled: false,
             present_pressure_enabled: false,
             last_wait_log: now,
