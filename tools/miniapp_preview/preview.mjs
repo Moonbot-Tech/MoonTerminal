@@ -3512,7 +3512,7 @@ async function shellFrames(p, t) {
 async function shellOutcomes(page) {
     await page.evaluate(async base => {
         const { failure } = await import(base + "/js/core/api.js");
-        const { commandResult, orderNotice } = await import(base + "/js/tabs/outcomes.js");
+        const { commandResult } = await import(base + "/js/tabs/outcomes.js");
         const { reportRead } = await import(base + "/js/ui/cmd-line.js");
         const t = window.telegramLabels;
         for (const [status, error, expected] of [
@@ -3526,10 +3526,15 @@ async function shellOutcomes(page) {
         }
         const stack = document.getElementById("cmd-status");
         const last = () => stack.lastElementChild.textContent;
-        for (const [reason, expected] of [["partial", t.mini_cancel_partial], ["gone", t.mini_order_gone],
-            ["denied", t.mini_no_rights], ["changed", t.mini_panic_changed], ["old", t.mini_orders_old.replace("{age}", "40 s")]]) {
-            orderNotice(reason, {}, "40 s");
-            if (!expected || last() !== expected) throw new Error(reason + ": " + last());
+        for (const [path, error, expected] of [
+            ["/api/core/cancel_all", "unavailable", t.mini_cancel_partial + " " + t.mini_check_buys.replace("{core}", "8")],
+            ["/api/order/cancel", "not_found", t.mini_cmd_not_found],
+            ["/api/core/switch", "not_found", t.mini_cmd_core_not_found],
+            ["/api/strategy/toggle", "not_found", t.mini_strategy_missing],
+            ["/api/order/cancel", "offline", t.mini_cmd_offline],
+        ]) {
+            commandResult(path, { core: 8 }, { ok: true, data: { ok: false, error } }, {});
+            if (!expected || last() !== expected) throw new Error(path + ": " + last());
         }
         const scope = data => commandResult("/api/cores/switch", { cores: [1, 2, 3, 4, 5] }, { ok: true, data }, {});
         scope({ ok: true, sent: 5, already: 0, requested: 5 });
