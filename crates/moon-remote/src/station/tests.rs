@@ -1574,8 +1574,8 @@ fn helper_version_covers_the_installed_script_and_its_bootstrap() {
     assert_eq!(
         (version, format!("{digest:x}")),
         (
-            1,
-            "6bc8525df790ab301edd8fa7604216bda9195a650969d99ce5eb07805f608332".to_string()
+            2,
+            "6243e9db7b9eded1d252b59f6476bf53a2e45c383bc48407601699c5bb13629b".to_string()
         ),
         "bump the helper version and update the script digest together"
     );

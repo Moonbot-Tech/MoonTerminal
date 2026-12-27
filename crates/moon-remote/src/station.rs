@@ -788,7 +788,7 @@ fn edit_config_using(
 }
 
 /// Bump for changes to the installed helper or the setup steps delivered with it.
-const HELPER_VERSION: u32 = 1;
+const HELPER_VERSION: u32 = 2;
 
 /// A newer helper can omit a capability without authorizing a downgrade.
 fn helper_is_current(status: &str) -> bool {
