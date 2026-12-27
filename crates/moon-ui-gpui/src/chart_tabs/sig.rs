@@ -48,7 +48,7 @@ pub(super) fn chart_tabs_sig(b: &Backend, group: &str) -> u64 {
                 .wrapping_mul(31)
                 .wrapping_add(*n as u64)
                 .wrapping_mul(31)
-                .wrapping_add(text_sig(&format!("{bucket:?}")));
+                .wrapping_add(moon_core::util::fnv1a64(format!("{bucket:?}").as_bytes()));
         }
     }
     #[cfg(any(debug_assertions, moon_profile_debug, feature = "debug-tools"))]
@@ -76,15 +76,6 @@ pub(super) fn chart_tabs_sig(b: &Backend, group: &str) -> u64 {
             // strip.
             sig = sig.wrapping_mul(31).wrapping_add(d.fav_markets_rev);
         }
-    }
-    sig
-}
-
-fn text_sig(text: &str) -> u64 {
-    let mut sig = 0xcbf29ce484222325u64;
-    for byte in text.bytes() {
-        sig ^= byte as u64;
-        sig = sig.wrapping_mul(0x100000001b3);
     }
     sig
 }
