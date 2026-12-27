@@ -147,7 +147,9 @@ fn strategy_edit_summary(preview: &Value, apply_to_orders: bool) -> Summary {
     let (subject, mut changes) = match changed.as_slice() {
         [one] => (
             strategy_name(&one["after"]).or_else(|| strategy_name(&one["before"])),
-            strategy_diff(&one["before"], &one["after"]),
+            strategy_diff(&one["before"], &one["after"])
+                .map(|(name, was, is)| change(name, was, is))
+                .collect(),
         ),
         many => (None, batch_fields(many)),
     };
@@ -262,18 +264,20 @@ fn bounded(subject: Option<String>, mut changes: Vec<AuditChange>) -> Summary {
 ///     changed: Preview entries of the strategies the batch changes.
 fn batch_fields(changed: &[&Value]) -> Vec<AuditChange> {
     // Per field: the one old and the one new value every changing strategy shares, or None.
-    let mut fields: BTreeMap<String, (Option<Value>, Option<Value>)> = BTreeMap::new();
+    let mut fields = BTreeMap::new();
     for strategy in changed {
-        for line in strategy_diff(&strategy["before"], &strategy["after"]) {
-            let was = diff_value(&strategy["before"], &line.field);
-            let is = diff_value(&strategy["after"], &line.field);
-            let shared = fields
-                .entry(line.field)
-                .or_insert_with(|| (Some(was.clone()), Some(is.clone())));
-            if shared.0.as_ref() != Some(&was) {
+        let (before, after) = (&strategy["before"], &strategy["after"]);
+        for (field, was, is) in strategy_diff(before, after) {
+            // In a batch the top-level attributes take precedence over any same-named field.
+            let (was, is) = match field {
+                "checked" | "path" => (&before[field], &after[field]),
+                _ => (was, is),
+            };
+            let shared = fields.entry(field).or_insert((Some(was), Some(is)));
+            if shared.0 != Some(was) {
                 shared.0 = None;
             }
-            if shared.1.as_ref() != Some(&is) {
+            if shared.1 != Some(is) {
                 shared.1 = None;
             }
         }
@@ -282,22 +286,13 @@ fn batch_fields(changed: &[&Value]) -> Vec<AuditChange> {
         .into_iter()
         .map(|(field, (was, is))| {
             // An old value with no common new one would read as "changed to nothing".
-            let was = is.as_ref().and(was);
             AuditChange {
-                field,
-                before: was.as_ref().and_then(text),
-                after: is.as_ref().and_then(text),
+                field: field.to_owned(),
+                before: is.and(was).and_then(text),
+                after: is.and_then(text),
             }
         })
         .collect()
-}
-
-/// The value [`strategy_diff`] compared for `field`: a top-level attribute or a strategy field.
-fn diff_value(row: &Value, field: &str) -> Value {
-    match field {
-        "checked" | "path" => row[field].clone(),
-        _ => row["fields"][field].clone(),
-    }
 }
 
 /// A strategy's name from its preview row.
@@ -307,13 +302,10 @@ fn strategy_name(row: &Value) -> Option<String> {
 
 /// The fields a strategy edit changes, plus its enabled flag and folder. Revision numbers move on
 /// every edit and say nothing to the owner, so they stay out.
-fn strategy_diff(before: &Value, after: &Value) -> Vec<AuditChange> {
-    let mut changes = Vec::new();
-    for field in ["checked", "path"] {
-        if before[field] != after[field] {
-            changes.push(change(field, &before[field], &after[field]));
-        }
-    }
+fn strategy_diff<'a>(
+    before: &'a Value,
+    after: &'a Value,
+) -> impl Iterator<Item = (&'a str, &'a Value, &'a Value)> {
     let old = before["fields"].as_object();
     let new = after["fields"].as_object();
     let names = old
@@ -321,14 +313,14 @@ fn strategy_diff(before: &Value, after: &Value) -> Vec<AuditChange> {
         .chain(new)
         .flat_map(|fields| fields.keys())
         .collect::<std::collections::BTreeSet<_>>();
-    for name in names {
-        let was = &before["fields"][name.as_str()];
-        let is = &after["fields"][name.as_str()];
-        if was != is {
-            changes.push(change(name, was, is));
-        }
-    }
-    changes
+    ["checked", "path"]
+        .into_iter()
+        .map(move |key| (key, &before[key], &after[key]))
+        .chain(names.into_iter().map(move |name| {
+            let key = name.as_str();
+            (key, &before["fields"][key], &after["fields"][key])
+        }))
+        .filter(|(_, was, is)| was != is)
 }
 
 /// An order as the journal names it, from the preview's factual order row.
