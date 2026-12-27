@@ -271,36 +271,42 @@ impl AnalyticsView {
 
     /// Finish a slider drag: clear the flag and recompute the KPIs ONCE (on release).
     fn slider_release(&mut self, cx: &mut Context<Self>) {
-        if self.time_tuner.slider_drag.take().is_some() {
-            self.rescore_time_draft(cx);
+        if let Some((_, _, press)) = self.time_tuner.slider_drag.take() {
+            if press.is_none() {
+                self.rescore_time_draft(cx);
+            }
             cx.notify();
         }
     }
 
     /// Move one circular endpoint, allowing either handle to cross the other.
-    pub(in crate::analytics::tuner) fn slider_drag_to(
-        &mut self,
-        field: usize,
-        is_from: bool,
-        value: u16,
-        cx: &mut Context<Self>,
-    ) {
-        let (from, to) = dragged_range(
-            self.slider_range(field),
-            is_from,
-            value,
-            Self::slider_max(field),
-        );
-        self.set_slider_range(field, from, to, cx);
+    fn slider_drag_to(&mut self, field: usize, is_from: bool, x: Pixels, cx: &mut Context<Self>) {
+        let range = self.slider_range(field);
+        let value = self.slider_value_at(field, x);
+        let next = dragged_range(range, is_from, value, Self::slider_max(field));
+        if next != range {
+            self.time_tuner.slider_drag = Some((field, is_from, None));
+            self.set_slider_range(field, next.0, next.1, cx);
+        }
     }
 
-    /// LMB down on the track: pick the nearest handle, start the drag and move it at once.
+    /// Pressing a visible handle only grabs it. A track click still moves the nearer endpoint.
     fn slider_mouse_down(&mut self, field: usize, x: Pixels, cx: &mut Context<Self>) {
-        let value = self.slider_value_at(field, x);
+        let Some(track) = self.time_tuner.slider_track[field] else {
+            return;
+        };
         let (from, to) = self.slider_range(field);
-        let is_from = (value as i32 - from as i32).abs() <= (value as i32 - to as i32).abs();
-        self.time_tuner.slider_drag = Some((field, is_from));
-        self.slider_drag_to(field, is_from, value, cx);
+        let max = Self::slider_max(field);
+        let step = f32::from(track.size.width) / f32::from(max);
+        let at = f32::from(x - track.origin.x);
+        let left = (at - f32::from(from) * step).abs();
+        let right = (at - f32::from(to) * step).abs();
+        let is_from = left <= right;
+        self.time_tuner.slider_drag = Some((field, is_from, Some(x)));
+        if (from, to) == (0, max) || left.min(right) > f32::from(design::ui_px(cx, 4.0)) {
+            self.slider_drag_to(field, is_from, x, cx);
+        }
+        cx.notify();
     }
 
     /// Build the block of three schedule sliders below the row grid.
@@ -521,9 +527,10 @@ impl AnalyticsView {
                 .bottom_0()
                 .cursor(CursorStyle::ClosedHand)
                 .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _w, cx| {
-                    if let Some((field, is_from)) = this.time_tuner.slider_drag {
-                        let v = this.slider_value_at(field, e.position.x);
-                        this.slider_drag_to(field, is_from, v, cx);
+                    if let Some((field, is_from, press)) = this.time_tuner.slider_drag
+                        && press != Some(e.position.x)
+                    {
+                        this.slider_drag_to(field, is_from, e.position.x, cx);
                     }
                 }))
                 // Release inside the body AND outside it (`_out`, not hover-gated) — otherwise

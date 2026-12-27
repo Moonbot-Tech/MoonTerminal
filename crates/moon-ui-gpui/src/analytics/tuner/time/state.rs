@@ -79,8 +79,8 @@ pub(in crate::analytics) struct TimeTunerState {
     /// Track bounds of the three By time sliders (week/day/hour), captured through `canvas`
     /// to convert the mouse coordinate into a value while dragging.
     pub(in crate::analytics::tuner) slider_track: [Option<Bounds<Pixels>>; 3],
-    /// Active slider drag: `(field 0..2, whether the left "from" handle is being dragged)`.
-    pub(in crate::analytics::tuner) slider_drag: Option<(usize, bool)>,
+    /// Field, From/To handle and press position until the first range edit.
+    pub(in crate::analytics::tuner) slider_drag: Option<(usize, bool, Option<Pixels>)>,
 }
 
 impl TimeTunerState {
