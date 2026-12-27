@@ -19,7 +19,7 @@ use super::presentation::{
 use super::startup::{
     startup_cell, startup_cell_text, startup_facts, startup_level, startup_tooltip,
 };
-use super::time_offset::{tz_offset_cell, tz_offset_cell_text, tz_offset_facts, tz_offset_tooltip};
+use super::time_offset::{tz_offset_cell_text, tz_offset_tooltip};
 use super::update_menu;
 use super::version_mark::version_mark;
 use super::*;
@@ -1056,7 +1056,7 @@ pub(super) fn cell_text_for(row: &CoreStatusRow, key: &str) -> String {
         "cpus" => count(sys.logical_cpu_count),
         "api_quota" => api_quota_text(row.api_quota),
         "startup" => startup_cell_text(startup_cell(&row.status, &row.startup)),
-        "tz_off" => tz_offset_cell_text(tz_offset_cell(&row.time_offset)),
+        "tz_off" => tz_offset_cell_text(row.time_offset.offset_secs),
         "core" => row.name.clone(),
         "api_key" => api_expiry_text(row.api_key),
         _ => String::new(),
@@ -1428,7 +1428,7 @@ fn name_hover(r: &CoreStatusRow, diag: Option<&Diagnosis>, column_keys: &[&str])
         parts.push(startup_tooltip(&startup_facts(&r.startup)));
     }
     if !column_keys.contains(&"tz_off") {
-        parts.push(tz_offset_tooltip(&tz_offset_facts(&r.time_offset)));
+        parts.push(tz_offset_tooltip(&r.time_offset));
     }
     parts.join("\n")
 }
@@ -1580,7 +1580,7 @@ fn tz_offset_hover_cell(r: &CoreStatusRow, offline: bool, p: MoonPalette) -> Sta
         .when(offline, |cell| cell.child(offline_band(p)))
         .child(cell_text_for(r, "tz_off"))
         .tooltip(crate::panels::common::text_tooltip(tz_offset_tooltip(
-            &tz_offset_facts(&r.time_offset),
+            &r.time_offset,
         )))
 }
 

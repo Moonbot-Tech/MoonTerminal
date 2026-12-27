@@ -21,7 +21,7 @@ use crate::design;
 
 use super::CoreStatusView;
 use super::chart::paint_series;
-use super::ip_cell::{ip_cell, ip_text};
+use super::ip_cell::ip_text;
 use super::model::{ServerKey, ServerStatusGroup};
 use super::ordering::natural_cmp;
 use super::presentation::{
@@ -288,9 +288,7 @@ fn server_card(
     let server_menu_view = weak_view.clone();
     let name = group.display_name.clone();
     let editing_this = editing == Some(key);
-    let cell = ip_cell(group.address, ip_masked);
-    let ip_unknown = matches!(cell, super::ip_cell::IpCell::Unknown);
-    let ip_label = ip_text(cell);
+    let ip_label = ip_text(group.address, ip_masked);
 
     let designed = design::ui_px(cx, CARD_MIN_W);
     // Grid padding is 12 on each side. A measured dock narrower than the design minimum
@@ -400,7 +398,7 @@ fn server_card(
                         .font_family(design::mono())
                         .text_size(design::t_caption(cx))
                         .text_color(rgb(p.text_muted))
-                        .when(ip_unknown, |cell| {
+                        .when(group.address.is_none(), |cell| {
                             cell.tooltip(crate::panels::common::text_tooltip(
                                 t!("core_status.ip_unknown").to_string(),
                             ))

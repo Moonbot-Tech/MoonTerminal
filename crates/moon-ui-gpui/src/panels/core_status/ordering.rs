@@ -16,7 +16,7 @@ use moon_core::session::core_order::{self, ExchangeSection};
 
 use super::model::{CoreStatusRow, ServerStatusGroup};
 use super::startup::{StartupCell, startup_cell};
-use super::time_offset::{tz_offset_cell, tz_offset_rank};
+use super::time_offset::tz_offset_rank;
 
 /// Restore a valid Flat-mode sort, leaving `None` as the historical attention order.
 pub(super) fn restore_flat_sort(
@@ -359,8 +359,8 @@ pub(super) fn compare_flat_rows(a: &CoreStatusRow, b: &CoreStatusRow, key: &str)
         ),
         // Same rank the By-IP column sorts by, over the per-core cell, so the two modes cannot
         // disagree about which core is ahead of or behind UTC.
-        "tz_off" => tz_offset_rank(tz_offset_cell(&a.time_offset))
-            .cmp(&tz_offset_rank(tz_offset_cell(&b.time_offset))),
+        "tz_off" => tz_offset_rank(a.time_offset.offset_secs)
+            .cmp(&tz_offset_rank(b.time_offset.offset_secs)),
         // "core" and any unknown key sort by name.
         _ => a.name.cmp(&b.name),
     }

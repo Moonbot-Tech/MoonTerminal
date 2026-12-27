@@ -6,7 +6,7 @@ use super::*;
 /// A positive whole-hour offset renders with the ASCII sign and two-digit fields.
 #[test]
 fn a_positive_offset_renders_utc_plus_two_digits() {
-    let text = tz_offset_cell_text(TzOffsetCell::Measured { offset_secs: 7_200 });
+    let text = tz_offset_cell_text(Some(7_200));
     assert_eq!(text, "UTC+02:00");
 }
 
@@ -14,16 +14,14 @@ fn a_positive_offset_renders_utc_plus_two_digits() {
 /// is the whole reason `offset_secs` is `Option<i32>` rather than a bare number.
 #[test]
 fn a_measured_zero_renders_as_a_real_offset() {
-    let text = tz_offset_cell_text(TzOffsetCell::Measured { offset_secs: 0 });
+    let text = tz_offset_cell_text(Some(0));
     assert_eq!(text, "UTC+00:00");
 }
 
 /// A negative offset uses the ASCII minus, not a Unicode dash.
 #[test]
 fn a_negative_offset_renders_utc_minus_two_digits() {
-    let text = tz_offset_cell_text(TzOffsetCell::Measured {
-        offset_secs: -14_400,
-    });
+    let text = tz_offset_cell_text(Some(-14_400));
     assert_eq!(text, "UTC-04:00");
 }
 
@@ -31,44 +29,33 @@ fn a_negative_offset_renders_utc_minus_two_digits() {
 /// rounding to the hour.
 #[test]
 fn a_quarter_hour_offset_keeps_its_minutes() {
-    let text = tz_offset_cell_text(TzOffsetCell::Measured {
-        offset_secs: 20_700,
-    });
+    let text = tz_offset_cell_text(Some(20_700));
     assert_eq!(text, "UTC+05:45");
 }
 
-/// `Unknown` never renders with the `UTC` prefix: a core that runs on UTC and a core nobody has
+/// `None` never renders with the `UTC` prefix: a core that runs on UTC and a core nobody has
 /// measured must not read the same.
 #[test]
 fn unknown_never_renders_as_utc() {
     let _locale = crate::test_locale::force("en");
-    let text = tz_offset_cell_text(TzOffsetCell::Unknown);
+    let text = tz_offset_cell_text(None);
     assert!(!text.starts_with("UTC"), "unknown text was {text:?}");
 }
 
-/// `tz_offset_rank`: every measured value, whatever its sign, sorts before `Unknown`.
+/// `tz_offset_rank`: every measured value, whatever its sign, sorts before `None`.
 #[test]
 fn the_rank_puts_unknown_last() {
-    let mut cells = [
-        TzOffsetCell::Unknown,
-        TzOffsetCell::Measured { offset_secs: 7_200 },
-        TzOffsetCell::Measured {
-            offset_secs: -14_400,
-        },
-        TzOffsetCell::Measured { offset_secs: 0 },
-    ];
+    let mut cells = [None, Some(7_200), Some(-14_400), Some(0)];
     cells.sort_by_key(|&cell| tz_offset_rank(cell));
-    assert_eq!(cells.last(), Some(&TzOffsetCell::Unknown));
+    assert_eq!(cells.last(), Some(&None));
 }
 
 /// `tz_offset_rank`: measured values order by the offset itself, not by magnitude.
 #[test]
 fn measured_values_order_by_signed_offset() {
-    let west = tz_offset_rank(TzOffsetCell::Measured {
-        offset_secs: -14_400,
-    });
-    let utc = tz_offset_rank(TzOffsetCell::Measured { offset_secs: 0 });
-    let east = tz_offset_rank(TzOffsetCell::Measured { offset_secs: 7_200 });
+    let west = tz_offset_rank(Some(-14_400));
+    let utc = tz_offset_rank(Some(0));
+    let east = tz_offset_rank(Some(7_200));
     assert!(west < utc);
     assert!(utc < east);
 }
@@ -78,7 +65,7 @@ fn measured_values_order_by_signed_offset() {
 #[test]
 fn an_unmeasured_status_reports_no_offset_line() {
     let _locale = crate::test_locale::force("en");
-    let facts = TzOffsetFacts {
+    let facts = CoreTimeOffsetStatus {
         offset_secs: None,
         observed_at_utc: 0,
         source: OffsetSource::None,
@@ -95,7 +82,7 @@ fn an_unmeasured_status_reports_no_offset_line() {
 #[test]
 fn the_tooltip_is_built_from_the_facts_not_restated() {
     let _locale = crate::test_locale::force("en");
-    let base = TzOffsetFacts {
+    let base = CoreTimeOffsetStatus {
         offset_secs: Some(3_600),
         observed_at_utc: 1_700_000_000_000,
         source: OffsetSource::Log,
@@ -103,13 +90,13 @@ fn the_tooltip_is_built_from_the_facts_not_restated() {
     let base_tooltip = tz_offset_tooltip(&base);
     assert!(base_tooltip.contains("UTC+01:00"));
 
-    let later = TzOffsetFacts {
+    let later = CoreTimeOffsetStatus {
         observed_at_utc: 1_700_086_400_000,
         ..base
     };
     assert_ne!(tz_offset_tooltip(&later), base_tooltip);
 
-    let other_source = TzOffsetFacts {
+    let other_source = CoreTimeOffsetStatus {
         source: OffsetSource::Skew,
         ..base
     };
@@ -122,12 +109,8 @@ fn the_tooltip_is_built_from_the_facts_not_restated() {
 /// Seconds appear only when there are any, in both directions.
 #[test]
 fn an_offset_with_seconds_renders_them() {
-    let fast = tz_offset_cell_text(TzOffsetCell::Measured {
-        offset_secs: 10_840,
-    });
+    let fast = tz_offset_cell_text(Some(10_840));
     assert_eq!(fast, "UTC+03:00:40");
-    let slow = tz_offset_cell_text(TzOffsetCell::Measured {
-        offset_secs: -18_012,
-    });
+    let slow = tz_offset_cell_text(Some(-18_012));
     assert_eq!(slow, "UTC-05:00:12");
 }

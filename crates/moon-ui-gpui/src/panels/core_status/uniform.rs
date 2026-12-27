@@ -11,9 +11,7 @@
 use super::model::CoreStatusRow;
 use super::presentation::{LoadLevel, status_level};
 
-use super::time_offset::{
-    TzOffsetCell, tz_offset_cell, tz_offset_cell_text, tz_offset_facts, tz_offset_tooltip,
-};
+use super::time_offset::{tz_offset_cell_text, tz_offset_tooltip};
 
 /// One column that every reporting core agrees on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,11 +61,11 @@ fn uniform_one(key: &'static str, rows: &[CoreStatusRow]) -> Option<UniformFact>
     match key {
         "tz_off" => {
             let mut fact = agree(rows, known_tz, key, |offset_secs| {
-                tz_offset_cell_text(TzOffsetCell::Measured { offset_secs })
+                tz_offset_cell_text(Some(offset_secs))
             })?;
             fact.tip = rows.iter().find_map(|row| {
                 known_tz(row)?;
-                Some(tz_offset_tooltip(&tz_offset_facts(&row.time_offset)))
+                Some(tz_offset_tooltip(&row.time_offset))
             });
             Some(fact)
         }
@@ -108,10 +106,7 @@ fn known_tz(row: &CoreStatusRow) -> Option<i32> {
     if !reports(row) {
         return None;
     }
-    match tz_offset_cell(&row.time_offset) {
-        TzOffsetCell::Measured { offset_secs } => Some(offset_secs),
-        TzOffsetCell::Unknown => None,
-    }
+    row.time_offset.offset_secs
 }
 
 fn known_cpus(row: &CoreStatusRow) -> Option<u8> {
