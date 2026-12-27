@@ -20,7 +20,7 @@ use super::fit::Check;
 use super::fold;
 use super::look::{Found, Hints, Look, chart_of, check, own_market, shifted};
 use super::pack::Given;
-use super::{Step, Stores, Stretch, Watch, patient};
+use super::{Step, Stores, Stretch, Watch};
 use crate::candles::ChartCandle;
 use crate::kline::cache::{KIND_5M_MS, KlineCache, MergeItem, RING_5M_KIND};
 use crate::store::tiles::TileSource;
@@ -566,8 +566,10 @@ fn put_one(
 
 /// The last price of the five minutes that end at a moment, where the store has their candle.
 fn close_before(klines: &KlineCache, exchange: &str, market: &str, ms: i64) -> Option<f32> {
-    let read = || klines.read_range(exchange, market, 5, ms - KIND_5M_MS, ms - 1);
-    patient(read)?.last().map(|row| row.close)
+    klines
+        .read_range(exchange, market, 5, ms - KIND_5M_MS, ms - 1)?
+        .last()
+        .map(|row| row.close)
 }
 
 /// Whether candles may fill the store's holes ([`are_known`]). Why not goes to the log.
@@ -610,8 +612,7 @@ fn are_known(
         return Some(true);
     }
     let (from, to) = (first.t_open_ms as i64, last.t_open_ms as i64);
-    let read = || klines.read_range(exchange, market, kind_min, from, to);
-    let own = patient(read)?;
+    let own = klines.read_range(exchange, market, kind_min, from, to)?;
     let near = |a: f32, b: f32| (a - b).abs() <= a.max(b) * APART;
     let (mut both, mut apart) = (0, 0);
     for row in rows {

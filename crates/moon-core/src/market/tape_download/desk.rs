@@ -222,13 +222,9 @@ impl Desk<'_> {
     /// The last price of the five minutes that end by a moment, where their candle is known.
     pub fn close_before(&self, ms: i64) -> Option<f32> {
         let end = ms.div_euclid(KIND_5M_MS) * KIND_5M_MS;
-        let rows = self.klines?.read_range_waiting(
-            self.exchange,
-            self.market,
-            5,
-            end - KIND_5M_MS,
-            end - 1,
-        )?;
+        let rows =
+            self.klines?
+                .read_range(self.exchange, self.market, 5, end - KIND_5M_MS, end - 1)?;
         rows.last().map(|row| row.close)
     }
 

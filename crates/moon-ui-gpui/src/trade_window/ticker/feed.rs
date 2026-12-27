@@ -37,9 +37,6 @@ const PRINTS_SPAN_MS: i64 = 12 * 60 * MINUTE_MS;
 /// How much further in than a thinned read the chart may be zoomed before it is read finer.
 const REFINE_FROM: i64 = 4;
 
-/// How many times a store that did not answer is asked again.
-const READ_TRIES: usize = 4;
-
 /// The cached kinds beside the core's own five-minute ring, finest first, in minutes: each is made
 /// of whole candles of the one before it.
 const KINDS_MIN: [u32; 5] = [1, 5, 60, 240, 1440];
@@ -68,7 +65,7 @@ impl PeriodCandles {
     /// Read them off the cache. Blocks: off the UI thread only.
     ///
     /// Returns:
-    ///     `None` when the cache stayed busy, which is not "no candles".
+    ///     `None` when the cache could not be read.
     pub(super) fn read(
         cache: &KlineCache,
         exchange_key: &str,
@@ -76,8 +73,7 @@ impl PeriodCandles {
         (from_ms, to_ms): Span,
     ) -> Option<Self> {
         let read = |kind: u32| {
-            let mut rows = (0..READ_TRIES)
-                .find_map(|_| cache.read_range(exchange_key, market, kind, from_ms, to_ms))?;
+            let mut rows = cache.read_range(exchange_key, market, kind, from_ms, to_ms)?;
             rows.retain(is_drawable);
             Some(rows)
         };

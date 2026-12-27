@@ -242,8 +242,9 @@ fn candles_come_along_and_never_over_the_exchanges_own() {
     assert_eq!((put.totals().new, put.stretches()), (2, stretches.to_vec()));
     let rows = |bench: &Bench, market: &str, kind| {
         let klines = bench.stores.klines.as_ref().unwrap();
-        let read = || klines.read_range(EXCHANGE, market, kind, NOON - 26 * HOUR, NOON + HOUR);
-        crate::share::patient(read).unwrap()
+        klines
+            .read_range(EXCHANGE, market, kind, NOON - 26 * HOUR, NOON + HOUR)
+            .unwrap()
     };
     let got = rows(&bench, "ETHUSDT", 5);
     let mut expected = rows(&sender, "ETHUSDT", 5);
@@ -412,8 +413,9 @@ fn candles_of_another_price_are_left_out() {
     assert!(put.placed.iter().all(|placed| !placed.candles));
     let rows = |bench: &Bench| {
         let klines = bench.stores.klines.as_ref().unwrap();
-        let read = || klines.read_range(EXCHANGE, MARKET, 5, NOON - 30 * HOUR, NOON + HOUR);
-        crate::share::patient(read).unwrap()
+        klines
+            .read_range(EXCHANGE, MARKET, 5, NOON - 30 * HOUR, NOON + HOUR)
+            .unwrap()
     };
     // The hour it had, and the candle the tape has whole, at the tape's own price.
     let own = rows(&bench);
@@ -456,8 +458,9 @@ const MIDNIGHT: i64 = NOON - 12 * HOUR;
 /// after it.
 fn fives(bench: &Bench) -> Vec<ChartCandle> {
     let klines = bench.stores.klines.as_ref().unwrap();
-    let read = || klines.read_range(EXCHANGE, MARKET, 5, MIDNIGHT - 2 * DAY, MIDNIGHT + 3 * DAY);
-    crate::share::patient(read).unwrap()
+    klines
+        .read_range(EXCHANGE, MARKET, 5, MIDNIGHT - 2 * DAY, MIDNIGHT + 3 * DAY)
+        .unwrap()
 }
 
 /// A day of an archive as Moonbot converts it.

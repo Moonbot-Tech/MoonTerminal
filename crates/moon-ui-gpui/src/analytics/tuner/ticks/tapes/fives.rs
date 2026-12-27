@@ -290,7 +290,7 @@ fn answered(exchange: &str, venue: Venue, market: &str, of: FillWindow, after: u
 /// Whether the cache holds a bar of a market in a window, or cannot tell.
 fn holds_any(klines: &KlineCache, (exchange, market): &CoinKey, of: FillWindow) -> bool {
     let (from, to) = (of.from_ms, of.to_ms - 1);
-    let rows = klines.read_range_waiting(exchange, market, of.kind_min, from, to);
+    let rows = klines.read_range(exchange, market, of.kind_min, from, to);
     rows.is_none_or(|rows| !rows.is_empty())
 }
 

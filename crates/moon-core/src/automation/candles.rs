@@ -258,24 +258,20 @@ fn row(bar: &ChartCandle) -> Value {
     ])
 }
 
-/// The station's bars of one market inside the plan, ascending; `None` when the cache did not
-/// answer twice in a row.
+/// The stored bars in the plan, in order. A failed read returns `None`.
 fn cached(
     cache: &KlineCache,
     exchange: &str,
     market: &str,
     plan: &Plan,
 ) -> Option<Vec<ChartCandle>> {
-    let read = || {
-        cache.read_range(
-            exchange,
-            market,
-            plan.kind_min,
-            plan.from_ms,
-            plan.to_ms - 1,
-        )
-    };
-    let mut rows = read().or_else(read)?;
+    let mut rows = cache.read_range(
+        exchange,
+        market,
+        plan.kind_min,
+        plan.from_ms,
+        plan.to_ms - 1,
+    )?;
     rows.retain(|bar| {
         let open = bar.t_open_ms as i64;
         open >= plan.from_ms && open < plan.to_ms
@@ -358,7 +354,7 @@ pub fn read(
             continue;
         };
         let Some(rows) = cached(cache, exchange_key, &market.name, plan) else {
-            notes.insert(&market.name, STORE_BUSY);
+            notes.insert(&market.name, STORE_UNAVAILABLE);
             continue;
         };
         let Some(mut window) = fill_window(&rows, plan) else {
@@ -397,7 +393,7 @@ pub fn read(
                         "the core does not list this market; use its exact core name")});
             }
             let Some(rows) = cached(cache, exchange_key, &market.name, plan) else {
-                return json!({"market":market.name,"error":STORE_BUSY});
+                return json!({"market":market.name,"error":STORE_UNAVAILABLE});
             };
             let missing = plan.bars().saturating_sub(rows.len());
             let pending = busy(market);
@@ -416,8 +412,8 @@ pub fn read(
 
 /// The venue has no public candle route in this build.
 const NO_ROUTE: &str = "MoonStation has no public candle source for this exchange";
-/// The station's candle store did not answer in time.
-const STORE_BUSY: &str = "the station's candle store is busy; retry shortly";
+/// The worker was unavailable or could not read the market.
+const STORE_UNAVAILABLE: &str = "could not read the station's candle store";
 /// The missing bars are older than the station keeps at this interval.
 const TOO_OLD: &str = "older than the station keeps at this interval (1m about 29 days, 5m about 14 days); use 30m or coarser";
 /// Fetching would eat into the disk reserve.

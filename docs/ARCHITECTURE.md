@@ -688,7 +688,7 @@ parameters, V1, the ranges, the search and the write are the ones of Entry/Exit,
   tapes (`tapes::worth_of`), once per market of a run. A tape nobody can size is refused
   (`Missing::ContractSize`), never run on a guess; the exchanges that count coins need no core.
 - A run waits its turn for the prints and the candles (`trade_replay::held_waiting`,
-  `KlineCache::read_range_waiting`), so a refusal means a store that cannot be read or a tape that is
+  `KlineCache::read_range`), so a refusal means a store that cannot be read or a tape that is
   gone, never a busy one.
 - The store may let tapes go under the page: the cleaning of a start, and a store at its size limit
   with every new tape. `trade_cache::cleanings` counts it and `let_go_since` tells which rows went, so

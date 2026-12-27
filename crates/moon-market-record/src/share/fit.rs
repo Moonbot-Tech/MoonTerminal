@@ -25,7 +25,7 @@ use moon_tape_model::coverage::Coverage;
 use moon_tape_model::tape::Tick;
 use moon_tape_model::ticks::deltas::{CANDLE_MS, MINUTE_MS};
 
-use super::{Stores, patient};
+use super::Stores;
 use crate::kline::cache::RING_5M_KIND;
 use crate::store::tiles::TileSource;
 
@@ -172,8 +172,7 @@ impl Known {
         let mut known = Self::default();
         if let Some(klines) = &stores.klines {
             for kind in [1, 5, RING_5M_KIND] {
-                let read = || klines.read_range(exchange, market, kind, from_ms, to_ms);
-                for row in patient(read)? {
+                for row in klines.read_range(exchange, market, kind, from_ms, to_ms)? {
                     let range = (f64::from(row.low), f64::from(row.high));
                     if !(range.0 > 0.0 && range.1 >= range.0 && range.1.is_finite()) {
                         continue;

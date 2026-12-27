@@ -150,10 +150,5 @@ fn is_key(exchange: &str) -> bool {
     })
 }
 
-/// Ask a store that gives up after a quarter of a second until it answers, ten seconds in all.
-fn patient<T>(ask: impl Fn() -> Option<T>) -> Option<T> {
-    (0..40).find_map(|_| ask())
-}
-
 #[cfg(test)]
 mod tests;

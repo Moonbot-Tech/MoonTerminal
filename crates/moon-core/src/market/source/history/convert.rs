@@ -99,10 +99,7 @@ pub(super) const HISTORY_RETRY_MIN_S: u32 = 30;
 pub(super) const WAKE_DEEP_ASKS: u8 = 2;
 /// Upper bound of every history-retry delay in this file, in seconds.
 pub(super) const HISTORY_RETRY_MAX_S: u32 = 600;
-/// Minimum gap between two attempts at a cache read that timed out, in milliseconds.
-///
-/// The read itself gives up after 250 ms, and this block runs on the frame path, so an unthrottled
-/// retry would ask a worker that is already busy again on the very next frame.
+/// Minimum gap between frame retries when the worker could not accept a prefix read.
 pub(super) const CACHE_RETRY_MS: u64 = 500;
 /// Period of the core's automatic 5-minute snapshot ring, in milliseconds.
 ///

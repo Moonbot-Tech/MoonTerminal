@@ -59,7 +59,7 @@ fn fives(
     (from_ms, to_ms): (i64, i64),
 ) -> Result<(Vec<ChartCandle>, Vec<ChartCandle>), Missing> {
     let read = |kind_min| {
-        let rows = cache.read_range_waiting(exchange_key, market, kind_min, from_ms, to_ms);
+        let rows = cache.read_range(exchange_key, market, kind_min, from_ms, to_ms);
         let mut rows = rows.ok_or(Missing::Candles)?;
         // One broken row and the library refuses the whole run.
         rows.retain(is_candle);

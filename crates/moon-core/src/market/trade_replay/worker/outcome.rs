@@ -279,35 +279,18 @@ pub(super) fn cached_rows_cover(rows: &[ChartCandle], request: &TradeReplayReque
 ///     request: The request being served.
 ///
 /// Returns:
-///     The bars, possibly empty, or `None` when there is no cache or it timed out twice.
+///     The bars, possibly empty, or `None` when the cache is missing or unreadable.
 pub(super) fn read_cached_rows(
     cache: Option<&KlineCache>,
     request: &TradeReplayRequest,
 ) -> Option<Vec<ChartCandle>> {
-    let cache = cache?;
-    // `read_range` answers `None` for a TIMEOUT and `Some(vec![])` for an authoritative empty, and
-    // the two must never be conflated: folding a timeout into "the cache holds nothing" would send
-    // a window to the network that the cache could have answered. One retry, then fall through.
-    let rows = match cache.read_range(
+    cache?.read_range(
         &request.address.exchange_key,
         &request.market,
         1,
         request.window.from_ms,
         request.window.to_ms,
-    ) {
-        Some(rows) => rows,
-        None => {
-            std::thread::sleep(Duration::from_millis(300));
-            cache.read_range(
-                &request.address.exchange_key,
-                &request.market,
-                1,
-                request.window.from_ms,
-                request.window.to_ms,
-            )?
-        }
-    };
-    Some(rows)
+    )
 }
 
 /// Merge freshly fetched bars into the shared kline cache.
