@@ -146,11 +146,14 @@ fn dense_page(
 ) -> Result<rest::TradePage, rest::FetchError> {
     let backward = matches!(
         route,
-        venue_caps::TradeRoute::OkxHistoryTrades | venue_caps::TradeRoute::BitgetMixFills
+        venue_caps::TradeRoute::OkxHistoryTrades
+            | venue_caps::TradeRoute::BitgetMixFills
+            | venue_caps::TradeRoute::GateFuturesTrades
     );
     let (lo, hi) = if backward {
         let hi = match cursor {
             Some(rest::TradeCursor::LessThanId(id)) => id as i64 - 1,
+            Some(rest::TradeCursor::Before { boundary_ms, .. }) => boundary_ms - 1,
             None => to,
             _ => panic!("wrong backward cursor"),
         };
@@ -164,7 +167,12 @@ fn dense_page(
         (lo, (lo + width - 1).min(to))
     };
     fetched.borrow_mut().push((lo, hi));
-    let next = if backward {
+    let next = if route == venue_caps::TradeRoute::GateFuturesTrades {
+        (lo > from).then_some(rest::TradeCursor::Before {
+            boundary_ms: lo,
+            below_id: lo as u64,
+        })
+    } else if backward {
         (lo > from).then_some(rest::TradeCursor::LessThanId(lo as u64))
     } else {
         (hi < to).then_some(rest::TradeCursor::FromId((hi + 1) as u64))
@@ -355,7 +363,12 @@ fn trade_first_paging_keeps_progress_contiguous_across_both_margins_and_retentio
 #[test]
 fn trade_first_paging_partial_margins_never_expand_past_fetched_coverage() {
     use venue_caps::TradeRoute::*;
-    for route in [OkxHistoryTrades, BitgetMixFills, BinanceUsdMAggTrades] {
+    for route in [
+        OkxHistoryTrades,
+        BitgetMixFills,
+        GateFuturesTrades,
+        BinanceUsdMAggTrades,
+    ] {
         for budget in [6, 16] {
             let window = replay_window_ms(100_000_000, 100_120_000, MARGIN_MS).unwrap();
             let plan = tick_plan(window, route, None, ReplayIntent::Chart);
@@ -1168,9 +1181,9 @@ fn tick_plan_of_a_long_position_tiles_the_entry_and_the_exit_only() {
     let open_ms = 100_000_000;
     let close_ms = open_ms + 8 * 60 * MINUTE_MS;
     let window = replay_window_ms(open_ms, close_ms, MARGIN_MS).expect("window");
-    for route in [BinanceUsdMAggTrades, OkxHistoryTrades] {
+    for route in [BinanceUsdMAggTrades, OkxHistoryTrades, GateFuturesTrades] {
         let plan = tick_plan(window, route, None, ReplayIntent::Chart);
-        let backward = route == OkxHistoryTrades;
+        let backward = matches!(route, OkxHistoryTrades | GateFuturesTrades);
         let entry_trade = (open_ms, open_ms + MARGIN_MS);
         let exit_trade = (close_ms - MARGIN_MS, close_ms);
         let lead = (open_ms - MARGIN_MS, open_ms - 1);

@@ -447,6 +447,18 @@ fn gate_futures_full_page_pages_back_by_time_and_drops_the_rows_already_taken() 
     };
     assert_eq!(boundary_ms, 1_789_726_950_929, "the oldest row's stamp");
     assert_eq!(below_id, 29202, "the oldest row's id");
+    let second = boundary_ms.div_euclid(MS_PER_S) * MS_PER_S;
+    let walked = |cursor, end| {
+        crate::fetch::paging::walked_part(
+            &moon_tape_model::coverage::Coverage::none(),
+            (second, end),
+            &page.ticks,
+            cursor,
+        )
+    };
+    let end = second + 5_000;
+    assert_eq!(walked(page.next, end), Some((boundary_ms + 1, end)));
+    assert_eq!(walked(page.next, boundary_ms), None);
     // The next page, as the venue answers `to=1789726951`: the two rows of that second again
     // (ids 29203, 29202 — already held) plus one older row.
     let next_body = serde_json::json!([
@@ -517,6 +529,8 @@ fn gate_futures_full_page_pages_back_by_time_and_drops_the_rows_already_taken() 
     ]);
     let asc = parse_futures_trades(&ascending, 3, drained.next).expect("parses");
     assert_eq!(asc.ticks.len(), 3);
+    assert_eq!(walked(asc.next, end), Some((second + MS_PER_S, end)));
+    assert_eq!(walked(asc.next, second + 999), None);
     // A short drain page ends the second: back to time, up to the second's own start, so the
     // next `to` is the second itself and the rows of it are not asked a third time.
     let tail = serde_json::json!([
@@ -524,6 +538,7 @@ fn gate_futures_full_page_pages_back_by_time_and_drops_the_rows_already_taken() 
     ]);
     let ended = parse_futures_trades(&tail, 3, drained.next).expect("parses");
     assert_eq!(ended.ticks.len(), 1);
+    assert_eq!(walked(ended.next, end), Some((second, end)));
     assert_eq!(
         ended.next,
         Some(TradeCursor::Before {

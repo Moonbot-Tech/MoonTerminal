@@ -1825,16 +1825,20 @@ fn hole_rest(
 #[test]
 fn holed_trade_sends_no_request_for_held_slices() {
     let _guard = SWITCH_LOCK.lock().unwrap();
-    HOLE_REQUESTS.lock().unwrap().clear();
-    let mut job = job(1, Brand::Gate, MarketKind::Spot);
-    let from = job.trade.open_ms;
-    job.missing = Coverage::from_spans([(from, from + 999), (from + 2000, from + 2999)]);
-    let outcome = executor::run_job_at(&job, NOW, &gate::ReplayGate::new(), hole_rest, no_archive);
-    assert_eq!(outcome.file, job.missing);
-    assert_eq!(
-        *HOLE_REQUESTS.lock().unwrap(),
-        vec![(from, from + 999), (from + 2000, from + 2999)]
-    );
+    for kind in [MarketKind::Spot, MarketKind::Futures] {
+        HOLE_REQUESTS.lock().unwrap().clear();
+        let mut job = job(1, Brand::Gate, kind);
+        let from = job.trade.open_ms;
+        let mut spans = [(from, from + 999), (from + 2000, from + 2999)];
+        job.missing = Coverage::from_spans(spans);
+        let outcome =
+            executor::run_job_at(&job, NOW, &gate::ReplayGate::new(), hole_rest, no_archive);
+        assert_eq!(outcome.file, job.missing);
+        if kind == MarketKind::Futures {
+            spans.reverse();
+        }
+        assert_eq!(*HOLE_REQUESTS.lock().unwrap(), spans);
+    }
 }
 
 static BUDGET_CALLS: AtomicUsize = AtomicUsize::new(0);

@@ -248,30 +248,21 @@ fn rest_plan(missing: &Coverage, route: TradeRoute, now_ms: i64) -> TickPlan {
             .saturating_add(RETENTION_SAFETY_MS)
     });
     let planned = tick_plan(window, route, earliest, ReplayIntent::Model);
-    let backward = matches!(
-        route,
-        TradeRoute::OkxHistoryTrades | TradeRoute::BitgetSpotFills | TradeRoute::BitgetMixFills
-    );
-    let mut result = TickPlan {
-        slices: Vec::new(),
-        trade_len: 0,
-        focus_len: 0,
-    };
-    for (index, &span) in planned.slices.iter().enumerate() {
+    let mut slices = Vec::new();
+    for span in planned.slices {
         let clipped = Coverage::one(span).clip(missing);
-        let mut slices = clipped.spans().to_vec();
-        if backward {
-            slices.reverse();
+        if route.walks_backward() {
+            slices.extend(clipped.spans().iter().rev().copied());
+        } else {
+            slices.extend_from_slice(clipped.spans());
         }
-        if index < planned.trade_len {
-            result.trade_len += slices.len();
-        }
-        if index < planned.focus_len {
-            result.focus_len += slices.len();
-        }
-        result.slices.extend(slices);
     }
-    result
+    // The entire hull is a single position with zero margins.
+    TickPlan {
+        trade_len: slices.len(),
+        focus_len: slices.len(),
+        slices,
+    }
 }
 
 /// Run the real paginator through an offline page seam and settle its shared-gate verdict.
