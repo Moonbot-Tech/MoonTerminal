@@ -627,7 +627,7 @@ impl SessionManager {
     ///     sent: The revision as [`SentRevision`] recorded it at submission.
     ///
     /// Returns:
-    ///     `{status, kept_by_core?}` — up to 16 `{field, sent, saved}` with long values clipped —
+    ///     `{status, kept_by_core?, kept_by_core_count?}` — up to 16 changes and their total —
     ///     or `None` while no resolution of that revision is retained.
     pub fn automation_strategy_resolution(
         &self,
@@ -648,6 +648,7 @@ impl SessionManager {
         let mut resolution = json!({"status":status,"echo":strategies::evidence::compare(
             requested, &note.actual, None)});
         if !note.changes.is_empty() {
+            resolution["kept_by_core_count"] = json!(note.changes.len());
             resolution["kept_by_core"] = note
                 .changes
                 .iter()

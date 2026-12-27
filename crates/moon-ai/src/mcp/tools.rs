@@ -1388,7 +1388,7 @@ fn build_catalog() -> Vec<Tool> {
         ),
         tool(
             "strategy_compare",
-            "Compare saved strategies of one name across current core snapshots and return fields that differ. Check coverage per core for matched, missing, stale or unavailable. Null means the saved field was not sent; use strategy_read with fields for schema provenance. Long coin lists are shown as counts and differences from the first strategy; full_lists returns them whole.",
+            "Compare saved strategies of one name across current core snapshots and return fields that differ. Check coverage per core for matched, missing, stale or unavailable. Null means the saved field was not sent; use strategy_read with fields for schema provenance. Long coin lists show counts and up to 20 differences each way from the first strategy. Use full_lists to read them whole.",
             json!({"strategy_name":{"type":"string","minLength":1,"maxLength":128},"cores":{"type":"array","items":core,"maxItems":64},"full_lists":{"type":"boolean"}}),
             &["strategy_name"],
             true,

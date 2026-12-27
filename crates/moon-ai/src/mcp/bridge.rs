@@ -432,8 +432,11 @@ fn strategy_result(
                 "sent_revision":{"version":sent.version,"last_date":sent.last_date.to_string()},
                 "observation":echo}));
         }
-        if let Some(kept) = found.and_then(|found| found.get("kept_by_core")) {
-            adjusted.push(json!({"id":sent.id.to_string(),"kept_by_core":kept}));
+        if let Some(row) = found.filter(|row| row.get("kept_by_core").is_some()) {
+            adjusted.push(
+                json!({"id":sent.id.to_string(),"kept_by_core":row["kept_by_core"],
+                "kept_by_core_count":row["kept_by_core_count"]}),
+            );
         }
     }
     let status = ["unknown", "superseded", "adjusted", "confirmed"]
@@ -1710,9 +1713,11 @@ fn compare(name: &str, found: &[(String, BTreeMap<String, String>)], full_lists:
                     None => Value::Null,
                     Some(value) if long => {
                         let own = items(value);
+                        let (added, added_count) = super::edit_view::list_sample(own.difference(&first));
+                        let (missing, missing_count) = super::edit_view::list_sample(first.difference(&own));
                         json!({"items": own.len(),
-                            "not_in_first": own.difference(&first).take(20).collect::<Vec<_>>(),
-                            "missing_from_first": first.difference(&own).take(20).collect::<Vec<_>>()})
+                            "not_in_first": added, "not_in_first_count": added_count,
+                            "missing_from_first": missing, "missing_from_first_count": missing_count})
                     }
                     Some(value) => json!(value),
                 };

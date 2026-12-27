@@ -216,7 +216,7 @@ fn a_batch_reports_its_worst_outcome_and_names_every_strategy() {
         (1, json!({"status":"confirmed"})),
         (
             2,
-            json!({"status":"adjusted","kept_by_core":[{"field":"OrderSize"}]}),
+            json!({"status":"adjusted","kept_by_core":[{"field":"OrderSize"}],"kept_by_core_count":19}),
         ),
     ]);
     let result = strategy_result(&[sent(1), sent(2), sent(3)], &outcomes, Some("timeout"));
@@ -226,6 +226,7 @@ fn a_batch_reports_its_worst_outcome_and_names_every_strategy() {
     assert_eq!(result["strategies"]["adjusted"], json!(["2"]));
     assert_eq!(result["strategies"]["unknown"], json!(["3"]));
     assert_eq!(result["adjusted"][0]["id"], "2");
+    assert_eq!(result["adjusted"][0]["kept_by_core_count"], 19);
     assert_eq!(result["reason"], "timeout");
     let absent = BTreeMap::from([(
         1,
@@ -279,6 +280,15 @@ fn a_space_separated_list_is_compared_coin_by_coin() {
     assert_eq!(list["2:7"]["items"], 41);
     assert_eq!(list["2:7"]["missing_from_first"], json!(["GALA"]));
     assert_eq!(list["2:7"]["not_in_first"], json!([]));
+    let mut different = found.clone();
+    different[1].1 = strategy(rest.replace('C', "D"));
+    let answer = compare("Night", &different, false);
+    let diff = &answer["differing_fields"]["CoinsBlackList"]["2:7"];
+    assert_eq!(diff["not_in_first_count"], 40);
+    assert_eq!(diff["missing_from_first_count"], 42);
+    for key in ["not_in_first", "missing_from_first"] {
+        assert_eq!(diff[key].as_array().unwrap().len(), 20);
+    }
 }
 
 /// A long free-text field is not a coin list: two comments of words without commas compare as one

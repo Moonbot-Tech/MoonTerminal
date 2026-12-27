@@ -141,12 +141,19 @@ fn pair(field: &str, was: &Value, is: &Value, full_lists: bool) -> Value {
     }
     let old = list_items(field, was.as_str().unwrap_or_default());
     let new = list_items(field, is.as_str().unwrap_or_default());
-    let added: Vec<_> = new.difference(&old).collect();
-    let removed: Vec<_> = old.difference(&new).collect();
+    let (added, added_count) = list_sample(new.difference(&old));
+    let (removed, removed_count) = list_sample(old.difference(&new));
     json!({"before":{"items":old.len()},"after":{"items":new.len()},
-        "added":added.iter().take(LIST_ITEMS).collect::<Vec<_>>(),"added_count":added.len(),
-        "removed":removed.iter().take(LIST_ITEMS).collect::<Vec<_>>(),"removed_count":removed.len(),
+        "added":added,"added_count":added_count,
+        "removed":removed,"removed_count":removed_count,
         "whole_value":"pass full_lists=true to action_preview to see it"})
+}
+
+/// Keep just the displayed prefix while counting the entire difference.
+pub(super) fn list_sample<T>(mut items: impl Iterator<Item = T>) -> (Vec<T>, usize) {
+    let sample: Vec<_> = items.by_ref().take(LIST_ITEMS).collect();
+    let count = sample.len() + items.count();
+    (sample, count)
 }
 
 /// The items of one strategy field's long value, trimmed, upper-cased and unique — the way
