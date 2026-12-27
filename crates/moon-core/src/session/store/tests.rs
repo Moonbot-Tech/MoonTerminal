@@ -2357,6 +2357,9 @@ fn a_created_row_needs_its_own_complete_echo() {
     batch.refusals = vec![omitted("Active", FieldOmission::Service)];
     assert_eq!(core.created_strategies(&batch), Some(vec![Confirmed(7)]));
     batch.refusals = vec![omitted("OrderSizePercent", FieldOmission::Absent)];
+    core.apply(FeedMsg::Strategies(vec![row(8)]));
+    assert_eq!(core.created_strategies(&batch), None);
+    core.apply(FeedMsg::Strategies(vec![row(7)]));
     assert_eq!(
         core.created_strategies(&batch),
         Some(vec![Unverified(vec!["OrderSizePercent".into()])])

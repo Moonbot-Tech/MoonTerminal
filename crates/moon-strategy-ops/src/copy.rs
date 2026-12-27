@@ -139,6 +139,7 @@ fn copy_item(core: u64, row: &StrategySnapshot) -> CopyItem {
             .map(|(name, value)| (name.to_string(), field_text(value)))
             .collect(),
         src: Some((core, row.strategy_id)),
+        checked: false,
     }
 }
 

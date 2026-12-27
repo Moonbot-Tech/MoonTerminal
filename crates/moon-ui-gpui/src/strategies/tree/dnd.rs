@@ -7,17 +7,43 @@ use super::super::*;
 use super::ops;
 use super::ui::{CutFollowUp, FolderDrag, StratDrag, TreeNote};
 use moon_core::feed::{CreatedStrategy, strategy_path};
-use moon_strategy_ops::plan::{copy_folder, copy_rows, move_folder, move_to, paste_plan};
+use moon_strategy_ops::plan::{copy_rows, move_folder, move_to, paste_plan};
 
 #[cfg(test)]
 mod tests;
+
+/// Only newly assigned IDs with all fields confirmed may receive the saved folder selection.
+fn confirmed_checks(indices: &[usize], rows: &[CreatedStrategy]) -> Vec<(u64, bool)> {
+    indices
+        .iter()
+        .filter_map(|&index| match rows.get(index)? {
+            CreatedStrategy::Confirmed(id) => Some((*id, true)),
+            CreatedStrategy::Unverified(_) => None,
+        })
+        .collect()
+}
+
+/// A text editor can put the very same export back without owning the tree operation.
+pub(super) fn strategy_clipboard(
+    local: Option<&ops::Clipboard>,
+    item: Option<ClipboardItem>,
+) -> (Option<&ops::Clipboard>, Option<String>) {
+    let Some(item) = item else {
+        return (local, None);
+    };
+    (
+        local.filter(|clip| item.metadata() == Some(&clip.marker)),
+        item.text(),
+    )
+}
 
 impl StrategiesView {
     /// A copy made outside the tree cancels its pending cut before targets or result wording resolve.
     pub(super) fn retire_replaced_cut(&mut self, cx: &mut Context<Self>) {
         if self.cut.is_some() {
-            let text = cx.read_from_clipboard().and_then(|item| item.text());
-            if !ops::clipboard_matches_internal(self.clipboard.as_ref(), text.as_deref()) {
+            let (local, text) =
+                strategy_clipboard(self.clipboard.as_ref(), cx.read_from_clipboard());
+            if !ops::clipboard_matches_internal(local, text.as_deref()) {
                 self.cut = None;
                 cx.notify();
             }
@@ -26,7 +52,7 @@ impl StrategiesView {
 
     /// Read the current clipboard against the destination core's authoritative strategy kinds.
     pub(super) fn clipboard_for_core(&self, core: CoreId, cx: &App) -> Option<Vec<ops::ClipItem>> {
-        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        let (local, text) = strategy_clipboard(self.clipboard.as_ref(), cx.read_from_clipboard());
         let kinds = self
             .backend
             .read(cx)
@@ -36,7 +62,7 @@ impl StrategiesView {
             .and_then(|data| data.schema.as_ref())
             .map(|schema| schema.kinds.as_slice())
             .unwrap_or_default();
-        ops::resolve_clipboard(self.clipboard.as_ref(), text.as_deref(), kinds)
+        ops::resolve_clipboard(local, text.as_deref(), kinds)
     }
 
     // ── Clipboard: copy and paste ────────────────────────────────────────────
@@ -75,7 +101,7 @@ impl StrategiesView {
         let clip = {
             let store = self.backend.read(cx).session.store();
             let Some(cd) = store.core(core) else { return };
-            copy_folder(&cd.strategies, &path)
+            ops::folder_clip(core, &cd.strategies, &path, &self.staged)
                 .into_iter()
                 .map(|item| (core, item))
                 .collect()
@@ -102,22 +128,18 @@ impl StrategiesView {
         }
         let clip = {
             let store = self.backend.read(cx).session.store();
-            let owned: Vec<(CoreId, Vec<StrategyRow>)> = folders
+            let borrowed: Vec<_> = folders
                 .iter()
                 .map(|(core, _)| *core)
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
-                .filter_map(|core| store.core(core).map(|cd| (core, cd.strategies.clone())))
-                .collect();
-            let borrowed: Vec<(CoreId, &[StrategyRow])> = owned
-                .iter()
-                .map(|(core, rows)| (*core, rows.as_slice()))
+                .filter_map(|core| store.core(core).map(|cd| (core, cd.strategies.as_slice())))
                 .collect();
             let paths: Vec<(CoreId, Vec<String>)> = folders
                 .iter()
                 .map(|(core, path)| (*core, strategy_path::split_path(path)))
                 .collect();
-            ops::copy_folders(&borrowed, &paths)
+            ops::copy_folders(&self.staged, &borrowed, &paths)
         };
         if clip.is_empty() {
             // Every selected folder is empty. Returning quietly would leave whatever was copied
@@ -186,7 +208,10 @@ impl StrategiesView {
             return Some(TreeNote::CoreNotCut);
         }
         self.copy_folders(folders, cx);
-        self.clipboard.as_ref()?;
+        // A subsequent paste-to-all consumes this clipboard as copies, even after a cut.
+        for item in &mut self.clipboard.as_mut()?.items {
+            item.checked = false;
+        }
         let marks: Vec<(CoreId, Vec<String>)> = folders
             .iter()
             .map(|(core, path)| (*core, strategy_path::split_path(path)))
@@ -234,7 +259,10 @@ impl StrategiesView {
                 .collect();
             ops::make_clipboard(entries)
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(clipboard.text.clone()));
+        cx.write_to_clipboard(ClipboardItem::new_string_with_metadata(
+            clipboard.text.clone(),
+            clipboard.marker.clone(),
+        ));
         self.clipboard = Some(clipboard);
         // A COPY retires any pending cut, here rather than at each caller: the clipboard is what a
         // paste reads, so a cut left standing beside a newer copy would move rows the operator has
@@ -266,7 +294,12 @@ impl StrategiesView {
         if specs.is_empty() {
             return 0;
         }
-        match backend.submit_creations(cx.entity_id(), core, specs, select, cut) {
+        let checks = clip
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| item.checked.then_some(i))
+            .collect();
+        match backend.submit_creations(cx.entity_id(), core, specs, select, cut, checks) {
             Ok(n) => n,
             Err(error) => {
                 log::warn!("copy strategies failed: {error}");
@@ -358,6 +391,13 @@ impl StrategiesView {
                 .core(core)
                 .map(|cd| ops::cut_move_plan(&cd.strategies, &cut, core, &segments))
                 .unwrap_or_default();
+            if sources
+                .iter()
+                .any(|&src| store.core(src).is_none_or(|cd| !cd.strategy_rows_current))
+            {
+                self.pending_notes.push(TreeNote::CutSourceGone);
+                return 0;
+            }
             let borrowed: Vec<_> = sources
                 .into_iter()
                 .filter_map(|c| store.core(c).map(|cd| (c, cd.strategies.as_slice())))
@@ -412,27 +452,38 @@ impl StrategiesView {
         let store = backend.session.store();
         let ready = backend.take_creations(cx.entity_id(), &mut notes);
         let settled = !notes.is_empty() || !ready.is_empty();
-        for (mut pending, echoes) in ready {
-            if pending.select
-                && let Some(CreatedStrategy::Confirmed(id)) = echoes.first()
-            {
-                reveal = Some((pending.dst, *id, pending.group.take()));
-            }
-            let Some(cut) = pending.cut.take() else {
-                continue;
-            };
+        for (pending, echoes) in ready {
             let allowed = |core| match pending.group.as_deref() {
                 Some(group) => backend.strategy_group_allows(group, core),
                 None => strategy_core_is_visible(self.workspace_cores.as_deref(), core),
+            };
+            if !pending.checks.is_empty() {
+                let checks = confirmed_checks(&pending.checks, &echoes);
+                if !checks.is_empty()
+                    && (!allowed(pending.dst)
+                        || backend
+                            .session
+                            .apply_strategies(pending.dst, checks, None)
+                            .is_err())
+                {
+                    notes.push(TreeNote::CopyChecksFailed);
+                }
+            }
+            let Some(cut) = pending.cut else {
+                if pending.select
+                    && let Some(CreatedStrategy::Confirmed(id)) = echoes.first()
+                {
+                    reveal = Some((pending.dst, *id, pending.group));
+                }
+                continue;
             };
             if !allowed(pending.dst) || !allowed(cut.src) {
                 notes.push(TreeNote::CutScopeMoved);
                 continue;
             }
-            let Some(src) = store
-                .core(cut.src)
-                .filter(|_| connection(store, cut.src) == Some(cut.connection))
-            else {
+            let Some(src) = store.core(cut.src).filter(|cd| {
+                cd.strategy_rows_current && connection(store, cut.src) == Some(cut.connection)
+            }) else {
                 notes.push(TreeNote::CutSourceGone);
                 continue;
             };
@@ -440,7 +491,13 @@ impl StrategiesView {
             let mut editing = 0;
             for (row, echo) in cut.rows.into_iter().zip(echoes) {
                 if matches!(echo, CreatedStrategy::Confirmed(_)) {
-                    if src.strategy_edit(row.id).is_some() {
+                    if src.strategy_edit(row.id).is_some()
+                        || self.staged.contains_key(&(cut.src, row.id))
+                        || self
+                            .field_edits
+                            .keys()
+                            .any(|&(core, id, _)| core == cut.src && id == row.id)
+                    {
                         editing += 1;
                     } else {
                         carried.push(row);
@@ -513,7 +570,6 @@ impl StrategiesView {
             .into_iter()
             .map(|(core, _)| (core, String::new()))
             .collect::<Vec<_>>();
-        self.retire_replaced_cut(cx);
         // Even with one visible core, the explicit fan-out action creates copies only.
         self.cut = None;
         self.paste_all(cores, window, cx);
@@ -665,7 +721,7 @@ impl StrategiesView {
                 .session
                 .store()
                 .core(drag.core)
-                .map(|c| copy_folder(&c.strategies, &path))
+                .map(|c| ops::folder_clip(drag.core, &c.strategies, &path, &self.staged))
                 .unwrap_or_default();
             self.send_copies(target_core, &clip, &target, false, None, cx);
         }

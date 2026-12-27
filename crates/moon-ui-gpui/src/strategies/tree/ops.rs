@@ -19,7 +19,8 @@ use moon_strategy_ops::path::{join_path, path_starts_with, split_path, starts_wi
 pub use moon_strategy_ops::plan::CopyItem as ClipItem;
 use moon_strategy_ops::plan::copy_item_is_hidden as clip_item_is_hidden;
 use moon_strategy_ops::plan::{
-    NewStrategySpec, copy_folder, copy_rows, move_folder, move_to, rows_under,
+    NewStrategySpec, copy_folder, copy_folder_with_checks, copy_rows, move_folder, move_to,
+    rows_under,
 };
 
 pub(in crate::strategies) mod moonbot_text;
@@ -78,6 +79,8 @@ impl PasteBlock {
 /// which a later paste on another core does not have.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Clipboard {
+    /// Private pasteboard marker. Plain text never carries a cut or a checkbox selection.
+    pub marker: String,
     pub items: Vec<ClipItem>,
     pub text: String,
 }
@@ -91,6 +94,11 @@ pub fn make_clipboard(entries: Vec<(ClipItem, Option<&SchemaKind>)>) -> Clipboar
         entries.iter().map(|(item, kind)| (item, *kind)).collect();
     let text = moonbot_text::write(&refs);
     Clipboard {
+        marker: format!(
+            "moon-strategies:{}:{}",
+            std::process::id(),
+            moon_core::util::now_unix_ms_i64()
+        ),
         items: entries.into_iter().map(|(item, _)| item).collect(),
         text,
     }
@@ -293,6 +301,7 @@ pub fn clip_from_text(text: &str) -> Option<Vec<ClipItem>> {
                 fields: Vec::new(),
                 // Text arrives from another terminal, where a strategy id names something else.
                 src: None,
+                checked: false,
             });
             continue;
         }
@@ -778,6 +787,18 @@ pub fn cut_retire_plan(
 
 // --- Copying a whole selection of folders ---------------------------------
 
+/// An internal folder copy remembers the checkboxes displayed in the tree.
+pub fn folder_clip(
+    core: CoreId,
+    rows: &[StrategyRow],
+    path: &[String],
+    staged: &std::collections::HashMap<(CoreId, u64), bool>,
+) -> Vec<ClipItem> {
+    copy_folder_with_checks(rows, path, |row| {
+        staged.get(&(core, row.id)).copied().unwrap_or(row.checked)
+    })
+}
+
 /// Concatenates [`copy_folder`] over a selection, each folder relative to its OWN parent.
 ///
 /// So pasting two selected folders recreates BOTH by name, which is what a file manager does with
@@ -795,6 +816,7 @@ pub fn cut_retire_plan(
 ///     written for it needs that core's schema. EMPTY when every selected folder is empty - the
 ///     caller must not treat that as "nothing happened" and leave a previous clipboard armed.
 pub fn copy_folders(
+    staged: &std::collections::HashMap<(CoreId, u64), bool>,
     rows_by_core: &[(CoreId, &[StrategyRow])],
     folders: &[(CoreId, Vec<String>)],
 ) -> Vec<(CoreId, ClipItem)> {
@@ -812,7 +834,7 @@ pub fn copy_folders(
             continue;
         };
         out.extend(
-            copy_folder(rows, path)
+            folder_clip(*core, rows, path, staged)
                 .into_iter()
                 .map(|item| (*core, item)),
         );

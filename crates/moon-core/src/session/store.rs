@@ -1309,6 +1309,8 @@ impl CoreData {
                 let CreateItem::Queued(id) = item else {
                     return Some(Unverified(Vec::new()));
                 };
+                // Keep the reservation until the submitted ID actually owns a live row.
+                let row = rows.get(id)?;
                 let mut fields = omitted.remove(id).unwrap_or_default();
                 if !fields.is_empty() {
                     return Some(Unverified(fields));
@@ -1319,7 +1321,7 @@ impl CoreData {
                     || note.result == StrategyEditResult::Superseded
                     || note.sent_revision.1 != batch.last_date
                     || self.strategy_edit(*id).is_some()
-                    || rows.get(id)?.last_edit_ms != note.actual.last_edit_time().unix_millis()
+                    || row.last_edit_ms != note.actual.last_edit_time().unix_millis()
                 {
                     return Some(Unverified(fields));
                 }

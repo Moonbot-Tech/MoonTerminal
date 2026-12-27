@@ -1565,7 +1565,7 @@ impl StrategiesView {
             return Ok(());
         };
         let spec = ops::new_strategy(kind, &name, &target);
-        backend.submit_creations(cx.entity_id(), core, vec![spec], true, None)?;
+        backend.submit_creations(cx.entity_id(), core, vec![spec], true, None, Vec::new())?;
         self.expanded_cores.insert(core);
         self.persist_session(cx);
         Ok(())

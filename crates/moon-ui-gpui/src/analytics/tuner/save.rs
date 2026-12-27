@@ -457,11 +457,14 @@ impl AnalyticsView {
             fields,
             insert_after: Some((core, source.row.id)),
         };
-        if let Err(error) =
-            self.backend
-                .read(cx)
-                .submit_creations(cx.entity_id(), core, vec![spec], true, None)
-        {
+        if let Err(error) = self.backend.read(cx).submit_creations(
+            cx.entity_id(),
+            core,
+            vec![spec],
+            true,
+            None,
+            Vec::new(),
+        ) {
             let err = format!("{}: {error:#}", item.label);
             self.set_write_error(t!("analytics.copy_failed", err = err).to_string(), cx);
         }

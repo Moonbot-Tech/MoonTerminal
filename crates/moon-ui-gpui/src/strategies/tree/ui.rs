@@ -212,7 +212,13 @@ pub(crate) enum TreeNote {
     /// Rows are marked for a move and will travel on the next paste.
     Cut { marked: usize },
     /// Copies with missing fields, rejected rows or no verifiable saved revision.
-    CopyIncomplete { rows: String, size_unit: bool },
+    CopyIncomplete {
+        rows: String,
+        size_unit: bool,
+        cut: bool,
+    },
+    /// Verified folder copies could not receive the original checkboxes.
+    CopyChecksFailed,
     /// A pending cut was abandoned.
     CutCancelled,
     /// A same-core paste moved rows rather than copying them.
@@ -234,8 +240,6 @@ pub(crate) enum TreeNote {
     CutScopeMoved,
     /// Every selected folder was empty, so there was nothing to put on the clipboard.
     NothingToCopy,
-    /// The destination never confirmed, so the source was left exactly as it was.
-    CutTimedOut,
     /// A core root cannot be cut - there is nothing above it to move it into.
     CoreNotCut,
     /// A move was dispatched to the core.
@@ -350,12 +354,24 @@ impl TreeNote {
             Self::Cut { marked } => {
                 MoonNotification::info(t!("strat.note_cut", n = marked).to_string())
             }
-            Self::CopyIncomplete { rows, size_unit } => {
-                let mut text = t!("strat.copy_incomplete", rows = rows).to_string();
+            Self::CopyChecksFailed => {
+                MoonNotification::warning(t!("strat.copy_checks_failed").to_string())
+            }
+            Self::CopyIncomplete {
+                rows,
+                size_unit,
+                cut,
+            } => {
+                let mut text = String::new();
                 if *size_unit {
-                    text.push(' ');
                     text.push_str(&t!("strat.copy_size_unit"));
+                    text.push(' ');
                 }
+                if *cut {
+                    text.push_str(&t!("strat.note_cut_timeout"));
+                    text.push(' ');
+                }
+                text.push_str(&t!("strat.copy_incomplete", rows = rows));
                 MoonNotification::warning(text)
             }
             Self::CutCancelled => {
@@ -397,9 +413,6 @@ impl TreeNote {
             }
             Self::NothingToCopy => {
                 MoonNotification::info(t!("strat.note_nothing_to_copy").to_string())
-            }
-            Self::CutTimedOut => {
-                MoonNotification::warning(t!("strat.note_cut_timeout").to_string())
             }
             Self::CoreNotCut => {
                 MoonNotification::warning(t!("strat.note_core_not_cut").to_string())

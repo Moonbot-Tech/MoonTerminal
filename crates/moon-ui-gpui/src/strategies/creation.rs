@@ -26,6 +26,7 @@ pub(crate) struct PendingCreate {
     pub(crate) names: Vec<String>,
     pub(crate) select: bool,
     pub(crate) cut: Option<CutFollowUp>,
+    pub(crate) checks: Vec<usize>,
     sent: Instant,
     reply: std::sync::mpsc::Receiver<CreateOutcome>,
     batch: Option<CreateOutcome>,
@@ -35,34 +36,48 @@ pub(crate) struct PendingCreate {
 impl PendingCreate {
     /// The command reply identifies the new rows. Only the subsequent strategy echo verifies them.
     fn poll(&mut self, store: &CoreStore) -> Result<Option<Vec<CreatedStrategy>>, TreeNote> {
-        let failed = || {
-            if self.cut.is_some() {
-                TreeNote::CutTimedOut
-            } else {
-                TreeNote::CopyIncomplete {
-                    rows: self.names.join(", "),
-                    size_unit: false,
-                }
-            }
-        };
-        if self.sent.elapsed() >= ECHO_WINDOW
-            || connection(store, self.dst) != Some(self.connection)
-        {
-            return Err(failed());
-        }
+        let lost = self.sent.elapsed() >= ECHO_WINDOW
+            || connection(store, self.dst) != Some(self.connection);
         if self.batch.is_none() {
-            self.batch = Some(match self.reply.try_recv() {
-                Ok(batch) => batch,
-                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(None),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => return Err(failed()),
-            });
+            self.batch = match self.reply.try_recv() {
+                Ok(batch) => Some(batch),
+                Err(std::sync::mpsc::TryRecvError::Empty) if !lost => return Ok(None),
+                Err(_) => None,
+            };
         }
-        let data = store.core(self.dst).ok_or_else(failed)?;
+        let Some(batch) = self.batch.as_ref().filter(|_| !lost) else {
+            let size_unit = self.batch.as_ref().is_some_and(|batch| {
+                batch
+                    .refusals
+                    .iter()
+                    .flat_map(|r| &r.fields)
+                    .any(|f| f.name.eq_ignore_ascii_case("OrderSizePercent"))
+            });
+            return Err(self.issue(&self.names, size_unit));
+        };
+        let data = store.core(self.dst).expect("checked connection");
         let rev = (data.strategy_edit_note_rev, data.strategies_rev);
         if self.seen.replace(rev) == Some(rev) {
             return Ok(None);
         }
-        Ok(data.created_strategies(self.batch.as_ref().unwrap()))
+        Ok(data.created_strategies(batch))
+    }
+
+    fn issue(&self, names: &[String], size_unit: bool) -> TreeNote {
+        let core = moon_core::feed::core_label(self.dst);
+        log::warn!(
+            "core {core}: incomplete or unconfirmed strategies: {}",
+            names.join(", ")
+        );
+        let mut rows = format!("{core} — {}", names[..names.len().min(3)].join(", "));
+        if names.len() > 3 {
+            rows.push_str(&format!(" +{}", names.len() - 3));
+        }
+        TreeNote::CopyIncomplete {
+            rows,
+            size_unit,
+            cut: self.cut.is_some(),
+        }
     }
 }
 
@@ -83,6 +98,7 @@ impl Backend {
         specs: Vec<NewStrategySpec>,
         select: bool,
         cut: Option<CutFollowUp>,
+        checks: Vec<usize>,
     ) -> anyhow::Result<usize> {
         let connection = connection(self.session.store(), core)
             .ok_or_else(|| anyhow::anyhow!(t!("analytics.purge.gate_offline").to_string()))?;
@@ -113,6 +129,7 @@ impl Backend {
             names,
             select,
             cut,
+            checks,
             sent: Instant::now(),
             reply,
             batch: None,
@@ -163,10 +180,7 @@ impl Backend {
                 }
             }
             if !incomplete.is_empty() {
-                notes.push(TreeNote::CopyIncomplete {
-                    rows: incomplete.join(", "),
-                    size_unit,
-                });
+                notes.push(pending.issue(&incomplete, size_unit));
             }
 
             ready.push((pending, echoes));

@@ -184,6 +184,7 @@ fn paste_plan_rebases_and_dedups() {
             rel_path: vec![],
             fields: vec![(STRATEGY_NAME_FIELD.to_string(), "S".to_string())],
             src: None,
+            checked: false,
         },
         CopyItem {
             kind_ordinal: 1,
@@ -192,6 +193,7 @@ fn paste_plan_rebases_and_dedups() {
             rel_path: split_path("sub"),
             fields: vec![(STRATEGY_NAME_FIELD.to_string(), "S".to_string())],
             src: None,
+            checked: false,
         },
     ];
     let mut taken = HashSet::new();

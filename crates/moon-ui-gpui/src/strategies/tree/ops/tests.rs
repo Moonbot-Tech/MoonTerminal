@@ -142,6 +142,7 @@ fn a_former_strategy_block_text_still_pastes() {
         ],
         // Text comes from another terminal, where a strategy id names a different strategy.
         src: None,
+        checked: false,
     }];
     assert_eq!(clip_from_text(text), Some(clip));
     assert_eq!(clip_from_text("случайный текст"), None);
@@ -167,6 +168,7 @@ fn chart_wall_text_roundtrips_unchanged_but_cannot_be_pasted() {
             ("CustomValue".to_string(), "17.25".to_string()),
         ],
         src: None,
+        checked: false,
     }];
     let own = clipboard(&clip);
     let text = own.text.clone();
@@ -217,6 +219,46 @@ fn chart_wall_text_roundtrips_unchanged_but_cannot_be_pasted() {
     );
 }
 
+#[test]
+fn folder_clip_keeps_the_displayed_selection_only_for_a_local_copy() {
+    let rows = vec![
+        row(1, "off", "f", true),
+        row(2, "on", "f/sub", false),
+        row(3, "also on", "f", true),
+    ];
+    let mut staged =
+        std::collections::HashMap::from([((7, 1), false), ((7, 2), true), ((8, 3), false)]);
+    let path = split_path("f");
+    let items = folder_clip(7, &rows, &path, &staged);
+    staged.clear();
+    assert_eq!(
+        items.iter().map(|item| item.checked).collect::<Vec<_>>(),
+        [false, true, true]
+    );
+    assert!(
+        folder_clip(7, &rows, &[], &staged)
+            .iter()
+            .all(|item| !item.checked)
+    );
+    assert!(!copy_rows(&[(7, &rows[0])])[0].checked);
+    assert!(
+        copy_folder(&rows, &path).iter().all(|item| !item.checked),
+        "cut"
+    );
+    let own = clipboard(&items);
+    let marked =
+        gpui::ClipboardItem::new_string_with_metadata(own.text.clone(), own.marker.clone());
+    let plain = gpui::ClipboardItem::new_string(own.text.clone());
+    for (item, matches) in [(Some(marked), true), (Some(plain), false), (None, true)] {
+        let (local, text) = super::super::dnd::strategy_clipboard(Some(&own), item);
+        assert_eq!(clipboard_matches_internal(local, text.as_deref()), matches);
+        assert_eq!(
+            resolve_clipboard(local, text.as_deref(), &[]),
+            matches.then(|| items.clone())
+        );
+    }
+}
+
 /// The text clipboard must NOT carry a source id across terminals.
 ///
 /// Plausible edit this catches: `src` is written into the clipboard text for symmetry, and a
@@ -231,7 +273,10 @@ fn the_text_clipboard_drops_the_source_anchor() {
     item.fields
         .push(("SignalType".to_string(), "Long".to_string()));
     let own = make_clipboard(vec![(item, Some(&kind()))]);
-    let parsed = resolve_clipboard(None, Some(&own.text), &[kind()]).expect("round trip");
+    let external = own.text.replace("Active=0", "Active=1");
+    assert!(external.contains("Active=1"));
+    let parsed = resolve_clipboard(None, Some(&external), &[kind()]).expect("round trip");
+    assert!(!parsed[0].checked);
     assert_eq!(parsed[0].src, None, "text sharing must not carry it");
 }
 
