@@ -300,6 +300,25 @@ impl AnalyticsView {
         busy
     }
 
+    /// Only an explicit dismissal is silent. A missing file picker needs a visible reason.
+    fn file_choice<T>(
+        &mut self,
+        choice: anyhow::Result<Option<T>>,
+        cx: &mut Context<Self>,
+    ) -> Option<T> {
+        match choice {
+            Ok(value) => value,
+            Err(error) => {
+                log::warn!("analytics: tape file dialog failed — {error}");
+                self.tell_files(
+                    t!("backtest_files.dialog_failed", error = error).to_string(),
+                    cx,
+                );
+                None
+            }
+        }
+    }
+
     /// Save stretches as a file: one as a `.bin`, several as a `.zip`. Asks where to.
     ///
     /// Args:
@@ -324,14 +343,13 @@ impl AnalyticsView {
             Some(&offered),
         );
         cx.spawn(async move |this, cx| {
-            // A closed dialog is an answer too.
-            let Ok(Ok(Some(path))) = chosen.await else {
-                return;
-            };
-            let path = with_ending(path, &offered, Path::exists);
-            cx.update(|cx| {
-                let _ = this.update(cx, |this, cx| this.write_file(name, of, path, cx));
-            });
+            if let Ok(choice) = chosen.await {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(path) = this.file_choice(choice, cx) {
+                        this.write_file(name, of, with_ending(path, &offered, Path::exists), cx);
+                    }
+                });
+            }
         })
         .detach();
     }
@@ -627,8 +645,12 @@ impl AnalyticsView {
             prompt: Some(t!("backtest_files.insert").to_string().into()),
         });
         cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = chosen.await {
-                let _ = this.update_in(cx, |this, window, cx| this.open_files(paths, window, cx));
+            if let Ok(choice) = chosen.await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if let Some(paths) = this.file_choice(choice, cx) {
+                        this.open_files(paths, window, cx);
+                    }
+                });
             }
         })
         .detach();

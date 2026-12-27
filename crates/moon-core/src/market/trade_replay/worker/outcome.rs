@@ -126,22 +126,12 @@ pub(super) fn remember_lookup(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let hit = cache.iter().find(|(k, _)| k == key)?;
-    Some(match hit.1.clone() {
-        Remembered::Ready {
-            mut series,
-            ticks_settled,
-        } => {
-            // The identity belongs to the WINDOW that asked, not to the cached rows: two windows
-            // on the same trade must not share a chart revision, or the second would be told
-            // nothing changed and would draw nothing.
-            series.identity = identity;
-            Remembered::Ready {
-                series,
-                ticks_settled,
-            }
-        }
-        Remembered::Empty => Remembered::Empty,
-    })
+    let mut answer = hit.1.clone();
+    if let Remembered::Ready(series) = &mut answer {
+        // The identity belongs to the window so two charts never share a revision.
+        series.identity = identity;
+    }
+    Some(answer)
 }
 
 /// Remember one answered window, evicting the oldest when full.
@@ -219,7 +209,7 @@ pub(super) fn total_ticks(cache: &VecDeque<(OutcomeKey, Remembered)>) -> usize {
         .map(|(_, answer)| match answer {
             // The slots ride the same entry and are not bounded by the tick budget, so they
             // count toward the same cap.
-            Remembered::Ready { series, .. } => series.ticks.len() + series.side_slots.len(),
+            Remembered::Ready(series) => series.ticks.len() + series.side_slots.len(),
             Remembered::Empty => 0,
         })
         .sum()
@@ -279,35 +269,18 @@ pub(super) fn cached_rows_cover(rows: &[ChartCandle], request: &TradeReplayReque
 ///     request: The request being served.
 ///
 /// Returns:
-///     The bars, possibly empty, or `None` when there is no cache or it timed out twice.
+///     The bars, possibly empty, or `None` when the cache is missing or unreadable.
 pub(super) fn read_cached_rows(
     cache: Option<&KlineCache>,
     request: &TradeReplayRequest,
 ) -> Option<Vec<ChartCandle>> {
-    let cache = cache?;
-    // `read_range` answers `None` for a TIMEOUT and `Some(vec![])` for an authoritative empty, and
-    // the two must never be conflated: folding a timeout into "the cache holds nothing" would send
-    // a window to the network that the cache could have answered. One retry, then fall through.
-    let rows = match cache.read_range(
+    cache?.read_range(
         &request.address.exchange_key,
         &request.market,
         1,
         request.window.from_ms,
         request.window.to_ms,
-    ) {
-        Some(rows) => rows,
-        None => {
-            std::thread::sleep(Duration::from_millis(300));
-            cache.read_range(
-                &request.address.exchange_key,
-                &request.market,
-                1,
-                request.window.from_ms,
-                request.window.to_ms,
-            )?
-        }
-    };
-    Some(rows)
+    )
 }
 
 /// Merge freshly fetched bars into the shared kline cache.

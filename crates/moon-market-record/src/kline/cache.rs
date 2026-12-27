@@ -74,15 +74,14 @@
 //!
 //! Database open and schema creation run synchronously. Startup retention, the one-time repair
 //! (`repair`) and queued reads and writes run on a dedicated worker because `Connection` is not
-//! `Sync`. Retention and the repair run before the first queued operation. Synchronous reads wait for startup retention before
-//! starting their reply timeout; expired queued reads then skip the query. Chart merges coalesce
-//! without blocking, while background batch writers use bounded backpressure instead of dropping rows.
+//! `Sync`. Chart reads and merges never wait. Background reads and writes take their turn on
+//! the same bounded queue after startup retention and repair.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 use super::{kept, repair};
 use crate::candles::{self, ChartCandle};
@@ -100,25 +99,6 @@ const ROW_BYTES_V1: usize = 24;
 /// Bytes per row in the `chunks_v2` table: `u32 offset_ms + 6×f32`, the sixth being
 /// quote-currency turnover.
 pub(super) const ROW_BYTES_V2: usize = 28;
-/// Read-response timeout that avoids hanging when the cache thread is busy or dead.
-const READ_TIMEOUT: Duration = Duration::from_millis(250);
-
-/// Counts queries from the explicitly instrumented worker, excluding concurrent test workers.
-#[cfg(test)]
-static READ_QUERIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// Startup delay used only by the caller that explicitly opts its worker into the prune test.
-#[cfg(test)]
-static PRUNE_DELAY_MS: AtomicU64 = AtomicU64::new(0);
-
-#[cfg(test)]
-std::thread_local! {
-    /// Only the deadline regression's worker contributes to the shared query count.
-    static COUNT_READ_QUERIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Keeps the delayed-prune regression from slowing unrelated parallel cache workers.
-    static DELAY_PRUNE_FOR_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 /// The kind code the core's 5-minute ring rows are stored under (module doc, "The core's 5-minute
 /// ring").
 ///
@@ -242,11 +222,10 @@ impl PendingPrefixRead {
     }
 }
 
-/// Bounded operation queue; chart merges additionally coalesce outside it.
+/// Bounded queue shared by chart and background operations.
 const OP_QUEUE_CAP: usize = 64;
 
-/// Queued cache operations; a synchronous read carries its caller's useful-response deadline, or
-/// none where the caller waits its turn ([`KlineCache::read_range_waiting`]).
+/// Operations served by one worker in queue order.
 #[doc(hidden)]
 pub enum Op {
     Merge {
@@ -273,7 +252,6 @@ pub enum Op {
         from_ms: i64,
         to_ms: i64,
         selected: Option<HashSet<i64>>,
-        deadline: Option<Instant>,
         reply: mpsc::Sender<Vec<ChartCandle>>,
     },
     ReadPrefix {
@@ -317,39 +295,15 @@ impl Drop for SettledOnDrop {
     }
 }
 
-/// Releases startup readers after retention finishes or unwinds, so a failed worker cannot park them.
-struct PrunedOnDrop(Arc<(Mutex<bool>, Condvar)>);
-
-impl PrunedOnDrop {
-    /// Holds the startup flag until the retention scope ends.
-    fn new(pruned: Arc<(Mutex<bool>, Condvar)>) -> Self {
-        Self(pruned)
-    }
-}
-
-impl Drop for PrunedOnDrop {
-    /// Publishes completion even if retention panicked while another holder poisoned the mutex.
-    fn drop(&mut self) {
-        let (ready, wake) = &*self.0;
-        *ready
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
-        wake.notify_all();
-    }
-}
-
 /// Cheaply cloneable cache handle that sends queued reads and writes to the database worker.
 #[derive(Clone)]
 pub struct KlineCache {
     tx: mpsc::SyncSender<Op>,
-    /// Shared startup completion, so the first read's timeout excludes retention work.
-    pruned: Arc<(Mutex<bool>, Condvar)>,
 }
 
 impl KlineCache {
     /// Opens the database and initializes its schema synchronously, then starts its worker.
-    /// The worker prunes expired chunks before serving its first queued read or merge;
-    /// synchronous reads wait for this completion before starting their response timeout.
+    /// The worker prunes expired chunks before serving its first queued read or merge.
     ///
     /// Returns `None` when opening or initialization fails because charts can operate
     /// without this optional cache.
@@ -396,24 +350,18 @@ impl KlineCache {
         // so a hook installed here captures background WRITE timings too, mixed in with reads.
         crate::sqlite::trace::install_on(&mut conn);
         let (tx, rx) = mpsc::sync_channel::<Op>(OP_QUEUE_CAP);
-        let pruned = Arc::new((Mutex::new(false), Condvar::new()));
-        let worker_pruned = Arc::clone(&pruned);
         #[cfg(any(test, feature = "test-support"))]
         let clock = crate::clock::frozen_clock();
-        #[cfg(test)]
-        let delay_prune = DELAY_PRUNE_FOR_TEST.with(|delay| delay.get());
         std::thread::Builder::new()
             .name("kline-cache".into())
             .spawn(move || {
                 #[cfg(any(test, feature = "test-support"))]
                 let _clock = crate::clock::freeze_clock(clock);
-                #[cfg(test)]
-                DELAY_PRUNE_FOR_TEST.with(|delay| delay.set(delay_prune));
-                run(conn, rx, worker_pruned, lease, tapes);
+                run(conn, rx, lease, tapes);
             })
             .ok()?;
         log::info!(target: LOG_TARGET, "kline cache открыт: {}", path.display());
-        Some(Self { tx, pruned })
+        Some(Self { tx })
     }
 
     /// Drain the private recorder's queue and close its SQLite connection.
@@ -486,8 +434,7 @@ impl KlineCache {
     #[doc(hidden)]
     pub fn stalled_for_tests() -> (Self, mpsc::Receiver<Op>) {
         let (tx, rx) = mpsc::sync_channel::<Op>(OP_QUEUE_CAP);
-        let pruned = Arc::new((Mutex::new(true), Condvar::new()));
-        (Self { tx, pruned }, rx)
+        (Self { tx }, rx)
     }
 
     /// Queues one chart's whole prefix read and returns at once.
@@ -547,9 +494,8 @@ impl KlineCache {
 
     /// Same as [`Self::merge_batch`], but returns only once the worker has settled the transaction.
     ///
-    /// Reads and writes share ONE worker thread and ONE bounded FIFO queue, and a read gives up
-    /// after [`READ_TIMEOUT`]. Waiting per chunk keeps at most one recorder transaction ahead of a
-    /// chart read and applies backpressure during the cold-start pass over thousands of markets.
+    /// Waiting per chunk keeps at most one recorder transaction ahead of a chart read
+    /// during the cold-start pass over thousands of markets.
     ///
     /// For BACKGROUND writers only: it blocks the caller until the write lands.
     pub fn merge_batch_blocking(&self, items: Vec<MergeItem>) {
@@ -617,13 +563,9 @@ impl KlineCache {
         stored
     }
 
-    /// Reads rows whose `t_open` lies in the inclusive `[from_ms, to_ms]` range.
-    ///
-    /// Waits, unbounded, for the worker's one-time startup retention (work `open` used to do
-    /// before returning), then at most [`READ_TIMEOUT`] for the reply.
-    ///
-    /// `None` means the worker was gone, the bounded queue was full, or the answer did not arrive
-    /// in time, as opposed to `Some(vec![])`, which is an authoritative empty range.
+    /// Read an inclusive range on a background thread. Wait for room in the queue and
+    /// for the preceding writes. A failed query or lost worker returns `None`, a range
+    /// with no candles returns `Some(vec![])`. Chart frames use [`Self::request_prefix`].
     pub fn read_range(
         &self,
         exchange: &str,
@@ -633,35 +575,6 @@ impl KlineCache {
         to_ms: i64,
     ) -> Option<Vec<ChartCandle>> {
         self.read_selection(exchange, market, kind_min, from_ms, to_ms, None)
-    }
-
-    /// [`Self::read_range`] for a BACKGROUND caller that cannot do without the answer: it waits for
-    /// a place in the queue and for its turn however long the writes before it take, so a busy
-    /// cache is never mistaken for one that does not answer.
-    ///
-    /// `None` means the worker is gone or the rows could not be read.
-    pub fn read_range_waiting(
-        &self,
-        exchange: &str,
-        market: &str,
-        kind_min: u32,
-        from_ms: i64,
-        to_ms: i64,
-    ) -> Option<Vec<ChartCandle>> {
-        let (reply, rx) = mpsc::channel();
-        let read = Op::Read {
-            exchange: exchange.to_string(),
-            market: market.to_string(),
-            kind_min,
-            from_ms,
-            to_ms,
-            selected: None,
-            deadline: None,
-            reply,
-        };
-        self.tx.send(read).ok()?;
-        // The worker answers or drops the sender, so a dead one cannot park the caller.
-        rx.recv().ok()
     }
 
     /// One inclusive range request for sparse trade closes. Skip unrequested day blobs
@@ -677,7 +590,7 @@ impl KlineCache {
         self.read_selection(exchange, market, 1, from_ms, to_ms, Some(selected))
     }
 
-    /// Both range shapes share the startup barrier and one queue/reply deadline.
+    /// Both background range reads share the same queue and response contract.
     fn read_selection(
         &self,
         exchange: &str,
@@ -687,34 +600,20 @@ impl KlineCache {
         to_ms: i64,
         selected: Option<HashSet<i64>>,
     ) -> Option<Vec<ChartCandle>> {
-        {
-            let (ready, wake) = &*self.pruned;
-            let ready = ready
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let _ready = wake
-                .wait_while(ready, |pruned| !*pruned)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-        }
-        let deadline = Instant::now() + READ_TIMEOUT;
         let (reply, rx) = mpsc::channel();
-        if self
-            .tx
-            .try_send(Op::Read {
+        self.tx
+            .send(Op::Read {
                 exchange: exchange.to_string(),
                 market: market.to_string(),
                 kind_min,
                 from_ms,
                 to_ms,
                 selected,
-                deadline: Some(deadline),
                 reply,
             })
-            .is_err()
-        {
-            return None;
-        }
-        rx.recv_timeout(READ_TIMEOUT).ok()
+            .ok()?;
+        // A dropped operation or worker disconnects the reply channel too.
+        rx.recv().ok()
     }
 }
 
@@ -981,30 +880,17 @@ fn write_batch(
     }
 }
 
-/// Publishes startup retention completion and serves the bounded FIFO.
+/// Prune and repair before serving the first queued operation.
 fn run(
     conn: rusqlite::Connection,
     rx: mpsc::Receiver<Op>,
-    pruned: Arc<(Mutex<bool>, Condvar)>,
     lease: Option<crate::sqlite::lease::PathLease>,
     tapes: Option<TapesHeld>,
 ) {
-    let pruned = PrunedOnDrop::new(pruned);
-    #[cfg(test)]
-    if DELAY_PRUNE_FOR_TEST.with(|delay| delay.get()) {
-        std::thread::sleep(Duration::from_millis(
-            PRUNE_DELAY_MS.load(Ordering::Relaxed),
-        ));
-    }
     prune_expired(&conn, tapes);
-    // After the prune, so the rows it rewrites are only the ones kept, and before `pruned` is
-    // published, so a synchronous read waits for it as it waits for the prune instead of timing
-    // out into an empty answer its caller may not retry (2.7 s for a real 800 MB cache, measured
-    // on 2026-11-25 in a debug build). A repair that failed leaves the cache read-only for this
-    // session: a fresh row written beside an unrepaired one in the same day chunk would be
-    // rewritten as a wrong one by the retry on the next open.
+    // Repair only the rows kept. If it fails the session stays read-only: a fresh row
+    // beside an unrepaired one could be rewritten incorrectly on the next open.
     let writable = repair::apply_once(&conn);
-    drop(pruned);
     let mut announced = false;
     let mut seen: std::collections::HashSet<(String, String, u32)> =
         std::collections::HashSet::new();
@@ -1063,33 +949,24 @@ fn run(
                 from_ms,
                 to_ms,
                 selected,
-                deadline,
                 reply,
             } => {
-                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                    continue;
-                }
-                let rows = if selected.is_none() && deadline.is_some() {
-                    read_or_empty(&conn, &exchange, &market, kind_min, from_ms, to_ms)
-                } else {
-                    // These callers must tell rows that could not be read from no rows.
-                    match read_selected_rows(
-                        &conn,
-                        &exchange,
-                        &market,
-                        kind_min,
-                        from_ms,
-                        to_ms,
-                        selected.as_ref(),
-                    ) {
-                        Ok(rows) => rows,
-                        Err(error) => {
-                            log::warn!(target: LOG_TARGET, "candle read failed: {error}");
-                            continue;
-                        }
+                match read_selected_rows(
+                    &conn,
+                    &exchange,
+                    &market,
+                    kind_min,
+                    from_ms,
+                    to_ms,
+                    selected.as_ref(),
+                ) {
+                    Ok(rows) => {
+                        let _ = reply.send(rows);
                     }
-                };
-                let _ = reply.send(rows);
+                    Err(error) => {
+                        log::warn!(target: LOG_TARGET, "candle read failed {exchange}/{market}/{kind_min}: {error}")
+                    }
+                }
             }
             Op::MinuteInventory { reply } => {
                 let _ = reply.send(kept::minute_inventory(&conn));
@@ -1162,12 +1039,6 @@ fn read_or_empty(
     from_ms: i64,
     to_ms: i64,
 ) -> Vec<ChartCandle> {
-    #[cfg(test)]
-    COUNT_READ_QUERIES.with(|count| {
-        if count.get() {
-            READ_QUERIES.fetch_add(1, Ordering::Relaxed);
-        }
-    });
     read_rows(conn, exchange, market, kind_min, from_ms, to_ms).unwrap_or_else(|e| {
         log::warn!(target: LOG_TARGET, "kline cache read failed {exchange}/{market}/{kind_min}: {e}");
         Vec::new()
@@ -1193,8 +1064,8 @@ fn writable_row(row: &ChartCandle) -> bool {
 /// A day whose merged rows come out byte-identical to the stored chunk is NOT rewritten. The
 /// recorder hands the core's whole ring (up to 500 rows, two or three days) to this one worker for
 /// every market again after each reconnect, and a ring that only re-sends what is stored would
-/// otherwise rewrite every day of every market — WAL pages, `updated_ms` and all — on the worker a
-/// chart read waits behind for at most 250 ms. The one exception keeps the downgrade rule of
+/// otherwise rewrite every day of every market on the worker that serves chart reads.
+/// The one exception keeps the downgrade rule of
 /// [`read_rows`] intact: when the legacy `chunks` row for that day is NEWER than the stored v2 one,
 /// the day is rewritten anyway, so the fresh `updated_ms` lets these rows win over it as before.
 ///

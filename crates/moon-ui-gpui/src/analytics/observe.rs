@@ -107,6 +107,7 @@ impl AnalyticsView {
         self.cancel_reads_for_axis_move();
         // A running list replay holds the database gate that the new base must pass through.
         self.ready.invalidate(&mut self.latest_reads);
+        self.auto_picks.scope_changed(&mut self.latest_reads);
         self.tuner.invalidate_for_axis();
         self.time_tuner.invalidate();
         self.coins.invalidate();

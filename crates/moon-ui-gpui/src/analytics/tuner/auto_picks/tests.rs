@@ -144,6 +144,41 @@ fn a_stale_batch_is_cancelled_and_dropped() {
     assert_eq!(auto.view(true).class("1@7"), AutoClass::Pending);
 }
 
+/// Leaving during a scan or fit frees its lane and permits the same request on return.
+#[test]
+fn leaving_and_returning_restarts_only_unfinished_coin_batches() {
+    use crate::analytics::bg::{LatestReads, ReadLane};
+    let mut reads = LatestReads::default();
+    let mut auto = AutoPicks::default();
+    let (old, progress) = auto.begin(key(1));
+    let token = reads.replace(&[ReadLane::CoinPickAll]);
+    auto.cancel_pending(&mut reads);
+    assert!(progress.is_cancelled());
+    assert!(token.is_cancelled());
+    assert_eq!(auto.launched, None);
+    let (new, _) = auto.begin(key(1));
+    auto.ticker = Some(gpui::Task::ready(()));
+    assert_eq!(auto.land(old, 30, Ok(None)), (false, false));
+    assert!(auto.ticker.is_some());
+    assert_eq!(auto.launched, Some(key(1)));
+    assert_eq!(auto.land(new, 30, Ok(Some(HashMap::new()))), (true, false));
+    auto.cancel_pending(&mut reads);
+    assert_eq!(auto.launched, Some(key(1)));
+    assert!(matches!(auto.run, AutoRun::Done));
+    auto.scope_changed(&mut reads);
+    assert!(auto.ran.is_none() && matches!(auto.run, AutoRun::Idle));
+    let (next, active) = auto.begin(key(2));
+    auto.scope_changed(&mut reads);
+    assert!(active.is_cancelled());
+    assert_eq!(
+        auto.land(next, 30, Ok(Some(HashMap::new()))),
+        (false, false)
+    );
+    let (next, _) = auto.begin(key(3));
+    auto.land(next, 30, Ok(None));
+    assert_eq!(auto.launched, None);
+}
+
 /// A busy database is retried by itself and says so; a corrupt one is not, and its rows read
 /// as unread rather than as "still computing".
 #[test]
@@ -152,7 +187,7 @@ fn only_a_busy_database_is_retried() {
     let mut auto = AutoPicks::default();
     let (seq, _) = auto.begin(key(1));
     assert_eq!(auto.land(seq, 30, Err(fail(FailKind::Busy))), (true, true));
-    assert!(auto.status(5).is_some_and(|(_, warn)| warn));
+    assert!(auto.status(0, 5).is_some_and(|(_, warn)| warn));
 
     let (seq, _) = auto.begin(key(2));
     assert_eq!(
@@ -217,7 +252,7 @@ fn the_done_line_uses_the_list_total_it_is_given() {
         pick(&["XALPHA"], &[], PickVerdict::Useful),
     );
     assert_eq!(auto.land(seq, 30, Ok(Some(picks))), (true, false));
-    let (text, warn) = auto.status(595).expect("done");
+    let (text, warn) = auto.status(1, 595).expect("done");
     assert!(!warn);
     assert!(
         text.contains("595"),

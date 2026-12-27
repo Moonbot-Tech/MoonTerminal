@@ -141,6 +141,16 @@ impl AnalyticsView {
         self.cancel_prefetch();
     }
 
+    /// Writer catch-up can keep the previous list visible across a day or axis change.
+    pub(super) fn strategy_window_pending(&self) -> bool {
+        self.strategy_dirty
+            && self.snapshot_keys[Tab::Strategies.snapshot_index()]
+                .as_ref()
+                .is_some_and(|base| {
+                    !base.same_window(&self.axis, self.strat_period.range(self.bound_zone()))
+                })
+    }
+
     /// Reuse an exact hit, retiring any pass that counted another Strategies window.
     ///
     /// The return value means no foreground query is needed: a fresh hit or a matching prefetch
@@ -160,8 +170,12 @@ impl AnalyticsView {
             if request.tab == Tab::Strategies
                 && let Some(previous) = &self.snapshot_keys[index]
             {
-                self.ready
-                    .check_scope(previous, &request.key, &mut self.latest_reads);
+                self.ready.check_scope(
+                    previous,
+                    &request.key,
+                    &mut self.auto_picks,
+                    &mut self.latest_reads,
+                );
             }
             self.retire_snapshot(request.tab);
         }
@@ -340,8 +354,12 @@ impl AnalyticsView {
         let current = self.snapshot_request(request.tab);
         if !request.key.same_scope(&current.key) || !request.key.same_read_state(&current.key) {
             if request.tab == Tab::Strategies {
-                self.ready
-                    .check_scope(&request.key, &current.key, &mut self.latest_reads);
+                self.ready.check_scope(
+                    &request.key,
+                    &current.key,
+                    &mut self.auto_picks,
+                    &mut self.latest_reads,
+                );
             }
             self.retire_snapshot(request.tab);
             self.request_report_refresh(super::refresh::RefreshUrgency::User, false, cx);

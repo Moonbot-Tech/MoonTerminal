@@ -58,7 +58,7 @@ fn progressive_trade_ticks_preserve_view_and_accept_core_completion() {
     series.source = TradeReplaySource::CoreTicks;
     series.tick_status = TickStatus::Served;
     let final_core = fold_outcome(&state, true, &TradeReplayOutcome::Ready(series.clone()));
-    assert!(final_core.accept && final_core.restore_candle_mode);
+    assert!(final_core.accept);
     let awaiting = TradeWindowState::Ready {
         source: TradeReplaySource::Klines1m,
         tf_min: 1,
@@ -69,7 +69,7 @@ fn progressive_trade_ticks_preserve_view_and_accept_core_completion() {
         brand: Some(moon_core::venue::Brand::Bybit),
     };
     let delayed_core = fold_outcome(&awaiting, true, &TradeReplayOutcome::Ready(series.clone()));
-    assert!(delayed_core.accept && delayed_core.restore_candle_mode);
+    assert!(delayed_core.accept);
     assert!(
         !delayed_core.frame,
         "a delayed archive must preserve the candle view's pan and zoom"
@@ -88,7 +88,7 @@ fn progressive_trade_ticks_preserve_view_and_accept_core_completion() {
         true,
         &TradeReplayOutcome::Ready(series.clone()),
     );
-    assert!(delayed_core.accept && delayed_core.restore_candle_mode && !delayed_core.frame);
+    assert!(delayed_core.accept && !delayed_core.frame);
     series.source = TradeReplaySource::Klines1m;
     series.ticks.clear();
     series.candles.push(moon_core::market::ChartCandle {

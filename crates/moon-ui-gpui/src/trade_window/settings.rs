@@ -46,8 +46,7 @@
 //! The window pins its candles to one minute and, until a tick series arrives, refuses candle
 //! mode Off — a candle replay has no ticks to draw instead. Both forces live in
 //! [`pinned_candle_view`] so the constructor and a mode picked here go through the
-//! one rule, and the pinned timeframe never leaks into the stored set:
-//! [`candles_for_default`] restores the stored timeframe before the write.
+//! same rule. Popup edits start from the stored set, before either force.
 
 use gpui::*;
 use moon_core::config::{
@@ -132,23 +131,12 @@ pub(super) fn pinned_candle_view(user: CandleViewCfg, ticks_on_screen: bool) -> 
     view
 }
 
-/// The candle settings a row here stores for the trade-window kind.
-///
-/// The pin is the WINDOW's rule, not the stored set's: the set keeps whatever timeframe it
-/// already carried, so a row here never writes the pinned minute into `layout.toml`. Everything
-/// else is what this window shows.
-///
-/// Args:
-///     shown: The user's choice as this window holds it — pinned timeframe included.
-///     stored_tf_min: The timeframe the kind's stored set carries.
-///
-/// Returns:
-///     The set to store.
-pub(super) fn candles_for_default(shown: CandleViewCfg, stored_tf_min: u32) -> CandleViewCfg {
-    CandleViewCfg {
-        tf_min: stored_tf_min,
-        ..shown
-    }
+/// A ticker pins its timeframe and both candle zones locally. Only edit the stored choice.
+fn edit_candles(layout: &mut WindowLayout, edit: impl FnOnce(&mut CandleViewCfg)) -> bool {
+    let kind = ChartTabKind::Trade;
+    let mut cfg = layout.candle_view_for(kind);
+    edit(&mut cfg);
+    layout.store_candle_view(kind, cfg)
 }
 
 /// The trade-cross size the main chart of `core`'s window draws at.
@@ -227,26 +215,12 @@ pub(super) fn drawn_graphics_now(backend: &Backend, core: CoreId) -> ChartGraphi
     drawn_graphics(backend.layout.chart_graphics_for(ChartTabKind::Trade), main)
 }
 
-/// The graphics a row here stores for the trade-window kind.
-///
-/// The cross size is the main chart's and only borrowed for drawing, so a row here never writes
-/// it into the kind's set: the set keeps the size it already carried, as
-/// [`candles_for_default`] keeps the timeframe.
-///
-/// Args:
-///     shown: The graphics as this window draws them, main chart's cross size included.
-///     stored_marker_scale: The cross size the kind's stored set carries.
-///
-/// Returns:
-///     The set to store.
-pub(super) fn graphics_for_default(
-    shown: ChartGraphicsCfg,
-    stored_marker_scale: f32,
-) -> ChartGraphicsCfg {
-    ChartGraphicsCfg {
-        marker_scale: stored_marker_scale,
-        ..shown
-    }
+/// Keep the borrowed Main marker scale out of the stored graphics.
+fn edit_graphics(layout: &mut WindowLayout, edit: impl FnOnce(&mut ChartGraphicsCfg)) -> bool {
+    let kind = ChartTabKind::Trade;
+    let mut cfg = layout.chart_graphics_for(kind);
+    edit(&mut cfg);
+    layout.store_chart_graphics(kind, moon_chart::normalize_chart_graphics(cfg))
 }
 
 /// One checkbox bound to a single [`ChartGraphicsCfg`] flag on the window.
@@ -292,12 +266,6 @@ impl TradeWindowView {
         }
     }
 
-    /// The chart-drawing settings as the chart draws them: the trade-window kind's stored set with
-    /// the main chart's cross size, normalised — the override [`Self::follow_graphics`] pinned.
-    pub(super) fn graphics_cfg(&self, cx: &App) -> ChartGraphicsCfg {
-        self.panel.read(cx).effective_chart_graphics(cx)
-    }
-
     /// Re-pin the graphics when the trade-window kind's set or the main chart's cross size moved.
     ///
     /// Run from the backend observer, so the common case — nothing moved — costs two short lookups
@@ -314,56 +282,26 @@ impl TradeWindowView {
         cx.notify();
     }
 
-    /// The candle settings as the USER chose them: the panel's effective set with the user's own
-    /// mode in place of whatever the candle-stage force is currently drawing.
-    pub(super) fn candle_cfg(&self, cx: &App) -> CandleViewCfg {
-        let mut view = self.panel.read(cx).effective_candle_view(cx);
-        view.mode = self.user_candle_mode;
-        view
-    }
-
-    /// Edit the trade-window graphics, for every trade window at once.
-    ///
-    /// The cross size stays out of the write ([`graphics_for_default`]); this window re-pins at
-    /// once through [`Self::follow_graphics`], the others through their observers.
+    /// Edit the saved graphics and re-pin each open window from its own Main chart.
     fn write_graphics(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut ChartGraphicsCfg)) {
-        let mut cfg = self.graphics_cfg(cx);
-        f(&mut cfg);
         self.backend.update(cx, |b, bcx| {
-            let kind = ChartTabKind::Trade;
-            let stored = graphics_for_default(cfg, b.layout.chart_graphics_for(kind).marker_scale);
-            // Normalised on the way in, as the ⧉ row's slot does: the value is COMPARED on every
-            // notification, and an out-of-range number would read as a change for ever.
-            if b.layout
-                .store_chart_graphics(kind, moon_chart::normalize_chart_graphics(stored))
-            {
+            if edit_graphics(&mut b.layout, f) {
                 b.layout_dirty = true;
+                bcx.notify();
             }
-            // Every trade window re-pins the kind's graphics on this.
-            bcx.notify();
         });
         self.follow_graphics(cx);
-        cx.notify();
     }
 
-    /// Edit the trade-window candles, for every trade window at once.
-    ///
-    /// The mode picked here is the user's choice, stored as such: the pin and the candle-stage
-    /// force are applied on the way back by [`Self::follow_candle_default`], which this calls at
-    /// once for this window and which the other windows reach through their observers.
+    /// Edit the saved candles and re-pin each window according to the series it shows.
     fn write_candles(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut CandleViewCfg)) {
-        let mut cfg = self.candle_cfg(cx);
-        f(&mut cfg);
         self.backend.update(cx, |b, bcx| {
-            let kind = ChartTabKind::Trade;
-            let stored = candles_for_default(cfg, b.layout.candle_view_for(kind).tf_min);
-            if b.layout.store_candle_view(kind, stored) {
+            if edit_candles(&mut b.layout, f) {
                 b.layout_dirty = true;
+                bcx.notify();
             }
-            bcx.notify();
         });
         self.follow_candle_default(cx);
-        cx.notify();
     }
 
     /// Re-pin the candles from the trade-window kind's stored set when it moved.
@@ -382,7 +320,6 @@ impl TradeWindowView {
             return;
         }
         self.candles_followed = now;
-        self.user_candle_mode = now.mode;
         let view = self.drawn_candles(now);
         self.panel
             .update(cx, |panel, pcx| panel.set_candle_view(Some(view), pcx));
@@ -434,8 +371,8 @@ impl TradeWindowView {
                 load_ticks: self.load_ticks,
                 show_corridor: self.show_corridor,
             }),
-            self.graphics_cfg(cx),
-            self.candle_cfg(cx),
+            self.graphics_followed,
+            self.candles_followed,
             p,
             cx,
         ));
@@ -443,7 +380,7 @@ impl TradeWindowView {
     }
 }
 
-/// The popup's content, read from the panel on every render for the stateless controls.
+/// The popup's content, read from the followed settings for the stateless controls.
 ///
 /// Args:
 ///     entity: The window, for the rows' handlers.

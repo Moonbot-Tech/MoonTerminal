@@ -385,10 +385,7 @@ impl MarketDataSource {
                 // a day each is not, and the WAL budget in this module's docstring is sized
                 // against the small case.
                 if batch.len() >= MERGE_CHUNK_MARKETS {
-                    // Blocking, so at most ONE chunk is ever queued ahead of a chart read. The
-                    // cache has a single worker and a chart read gives up after 250 ms, so queueing
-                    // every chunk at once would park the reads behind all of them — during exactly
-                    // the cold start when charts are being opened.
+                    // At most one chunk of this pass can stand ahead of a chart read.
                     cache.merge_batch_blocking(std::mem::take(&mut batch));
                 }
             }

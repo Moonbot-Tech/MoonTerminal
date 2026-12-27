@@ -36,11 +36,9 @@ pub(in crate::analytics::tuner) const DEFAULT_GATE_PCT: u32 = 80;
 /// out-of-sample check. The By-filter axis keeps its own default (`filter::state::DEFAULT_TRAIN`).
 pub(in crate::analytics::tuner) const TICKS_DEFAULT_TRAIN: usize = 70;
 
-/// Bytes of tape kept in memory across every fit row, for the variants and the search — what
-/// four million prints took before they were packed ([`PackedTape`]), which now holds three times
-/// as many. Past it a row is still "covered" — the model ran on it — but its tape is let go and
-/// the row sits out of the variant columns; the caption says how many.
-pub(in crate::analytics::tuner) const MAX_RETAINED_BYTES: usize = 4_000_000 * 24;
+/// Retain the same twelve million packed prints. Unpackable tapes count at their actual size.
+pub(in crate::analytics::tuner) const MAX_RETAINED_BYTES: usize =
+    12_000_000 * std::mem::size_of::<super::tape::PackedPrint>();
 
 pub(in crate::analytics::tuner) use moon_core::db::tuner::ticks::{DealId, DealKey};
 
@@ -329,12 +327,7 @@ pub(in crate::analytics::tuner) struct TicksData {
     /// sample the variants replay, and the baseline they are compared with. The whole scope is not shown: the axis
     /// works on the fit rows only (the developer's call, 2026-09-23).
     pub(in crate::analytics::tuner) kpi: Vec<VarStats>,
-    /// `(hits, total)` of the entry group over the covered rows, not-judged included.
-    pub(in crate::analytics::tuner) entry_share: (usize, usize),
-    /// `(hits, total)` of the exit group over the covered rows, not-judged included.
-    pub(in crate::analytics::tuner) exit_share: (usize, usize),
-    /// The model's accuracy over every covered row — unjudged ones counted against it — for
-    /// the line under the grid after a search (`accuracy.rs`).
+    /// One population for the footer and the group warnings, including pending verdicts.
     pub(in crate::analytics::tuner) accuracy: super::accuracy::Accuracy,
     /// Strategy kinds present among the rows, for the entry group's availability.
     pub(in crate::analytics::tuner) kinds: Vec<String>,
@@ -404,6 +397,7 @@ impl TicksData {
     }
 
     /// Rows whose window the tape covers.
+    #[cfg(test)]
     pub(in crate::analytics::tuner) fn covered(&self) -> usize {
         self.rows
             .iter()
@@ -502,12 +496,13 @@ impl TicksData {
             .then(|| self.share_of(group))
     }
 
-    /// `(hits, total)` of one group over the covered rows, not-judged included.
+    /// Keep a verdict in both counters while a source tries to extend the tail.
     pub(in crate::analytics::tuner) fn share_of(&self, group: ParamGroup) -> (usize, usize) {
-        match group {
-            ParamGroup::Entry => self.entry_share,
-            ParamGroup::Exit => self.exit_share,
-        }
+        let count = match group {
+            ParamGroup::Entry => self.accuracy.entry,
+            ParamGroup::Exit => self.accuracy.exit,
+        };
+        (count.hits, count.total())
     }
 
     /// The one kind of the scope, when there is exactly one; the search needs one to know
@@ -2050,21 +2045,17 @@ impl TicksData {
         budget
     }
 
-    /// Recompute the fit-subset KPI and the ✓ shares from the rows — after a load or a fetch
-    /// changed them. The shares stay over every covered row: they are how much of the tape the
-    /// model reproduces, which is what the fit subset is cut from.
+    /// Refresh the usable subset separately from model accuracy. An incomplete tail
+    /// can still carry a verdict, and covered tape may still await one.
     pub(in crate::analytics::tuner) fn refresh_summary(&mut self) {
         // Over the rows the variants replay, not every fit row: a fit row whose tape the cap
         // let go is in no variant column, so it is in no "Fact" either.
         let subset = moon_core::db::tuner::ticks::fact_stats(self.replayable().map(|r| &r.deal));
         self.kpi = vec![subset];
-        let verdicts = || self.rows.iter().filter_map(|r| r.verdict.as_ref());
-        self.entry_share = moon_core::db::tuner::ticks::verify::share(verdicts().map(|v| v.entry));
-        self.exit_share = moon_core::db::tuner::ticks::verify::share(verdicts().map(|v| v.exit));
         self.accuracy = super::accuracy::Accuracy::of(
             self.rows
                 .iter()
-                .filter(|r| r.tape == TapeStatus::Covered)
+                .filter(|r| r.tape == TapeStatus::Covered || r.verdict.is_some())
                 .map(|r| r.verdict.as_ref()),
         );
     }

@@ -186,9 +186,7 @@ impl TradeWindowView {
             .store()
             .core(self.core)
             .is_some_and(|core| core.status == moon_core::feed::ConnStatus::Ready);
-        let live_name = (!self.strategy_pending)
-            .then(|| super::strategy_name(backend, self.core, strategy_id))
-            .flatten();
+        let live_name = self.live_strategy_name.clone();
         let presence = presence(
             live_name.is_some(),
             core_connected,

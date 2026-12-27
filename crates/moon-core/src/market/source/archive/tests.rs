@@ -21,6 +21,48 @@ fn replay_demand_deadlines_survive_spacing_refusal_and_client_replacement() {
     assert_eq!(gate.retry_at(1, "XALPHA", 2, deadline), Some(deadline));
 }
 
+#[test]
+fn replay_waits_for_all_current_archives_and_retryable_downloads() {
+    let gate = ArchiveGate::default();
+    let done = || [1, 2].into_iter().all(|id| gate.replay_settled(id, "A", 4));
+    let answer = |id, server| {
+        let mut request = ArchiveRequest::new(4, Outcome::Answered);
+        request.server = server;
+        claim(&gate, id, "A", request);
+    };
+    answer(1, Server::SwitchedOff);
+    assert!(!done());
+    claim(&gate, 2, "A", accepted(4));
+    assert!(!done());
+    for server in [
+        Server::Unasked,
+        Server::Sending { tries: 1 },
+        Server::Accepted {
+            ticket: 8,
+            tries: 1,
+            waited: true,
+        },
+        Server::Busy {
+            tries: 1,
+            at: Instant::now(),
+        },
+    ] {
+        answer(2, server);
+        assert!(!done());
+    }
+    answer(
+        2,
+        Server::Busy {
+            tries: server::SERVER_BUSY_TRIES,
+            at: Instant::now(),
+        },
+    );
+    assert!(done());
+    answer(2, Server::Answered);
+    assert!(done());
+    assert!(!gate.replay_settled(2, "A", 5));
+}
+
 fn accepted(epoch: u64) -> ArchiveRequest {
     ArchiveRequest::new(epoch, Outcome::Accepted)
 }
@@ -518,6 +560,7 @@ fn a_core_wide_refusal_stops_chart_server_asks_for_that_connection_only() {
 
         assert_eq!(server_of(&gate, 1, "BTCUSDT"), Server::Answered);
         assert_eq!(gate.retry_at(1, "ETHUSDT", 1, now), None, "code {code}");
+        assert!(gate.replay_settled(1, "ETHUSDT", 1));
         let state = gate.state.lock().unwrap();
         assert!(!state.server_open(1, 1));
         assert!(state.server_open(1, 2), "a new connection may ask again");

@@ -406,8 +406,9 @@ fn trade_window_open_50k() {
     ));
     let buy = axis.stamp_to_utc_ms(focus.buy_stamp(), 7);
     let close = axis.stamp_to_utc_ms(focus.close_stamp(), 7);
-    let (start, end) = super::super::frame::trade_frame(buy, close, 60_000).unwrap();
-    let span = (start as f64, end as f64);
+    // Keep the original benchmark viewport comparable across changes to the opening zoom.
+    let margin = 90 * 60_000;
+    let span = ((buy - margin) as f64, (close + margin) as f64);
     measure(
         "bench_s_trade_window_open_50k_ui_thread stimulus=attach_history_first_CPU_frame rows=50000 partial_(no_Backend_wiring)",
         12,

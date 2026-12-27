@@ -3,7 +3,7 @@
 //!
 //! The pick runs by itself in the background with the auto-pick card's settings and each
 //! strategy's own saved lists (`moon_core::db::tuner::coin_pick::suggest_coins_by_strategy`).
-//! It reruns when the list's scope is reloaded by hand (period, mode, metric, cores), when a
+//! It reruns when the list's scope changes (period, mode, metric, cores, report axis), when a
 //! list is saved, or when the card's settings change — not on every live report commit, which
 //! would rescan the whole period every few seconds for answers that barely move.
 
@@ -20,6 +20,7 @@ use rust_i18n::t;
 
 use super::super::AnalyticsView;
 use super::coins::state::{PickCfg, PickState, SuggestedLists};
+use crate::analytics::bg::{LatestReads, ReadLane};
 use crate::analytics::refresh::CatchUpOutcome;
 
 /// How long a burst of setting edits keeps coalescing before the batch is launched: typing
@@ -190,7 +191,7 @@ pub(in crate::analytics) enum AutoEmpty {
 /// What a batch was launched for. A different key supersedes the running batch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::analytics) struct AutoKey {
-    /// Bumped on every hand-made reload of the strategy list (period, mode, metric, cores).
+    /// Changed when the batch loses its scope, even across a civil-day boundary.
     pub(in crate::analytics) scope_gen: u64,
     /// Bumped after every list save.
     pub(in crate::analytics) lists_gen: u64,
@@ -321,14 +322,43 @@ impl AutoPicks {
         }
     }
 
-    /// The strategy list was reloaded by hand: every pick belongs to the old scope.
-    pub(in crate::analytics) fn scope_changed(&mut self) {
-        self.scope_gen = self.scope_gen.wrapping_add(1);
+    /// Retire even finished picks before a cached page or a debounced launch can reuse them.
+    pub(in crate::analytics) fn scope_changed(&mut self, reads: &mut LatestReads) {
+        if self.launched.is_none() && self.ran.is_none() {
+            return;
+        }
+        self.cancel_pending(reads);
+        *self = Self {
+            scope_gen: self.scope_gen.wrapping_add(1),
+            lists_gen: self.lists_gen,
+            seq: self.seq,
+            generation: self.generation.wrapping_add(1),
+            chosen: self.chosen,
+            ..Self::default()
+        };
     }
 
     /// A list was saved: each strategy's manual baseline may have moved.
     pub(in crate::analytics) fn lists_changed(&mut self) {
         self.lists_gen = self.lists_gen.wrapping_add(1);
+    }
+
+    /// Cancel both the SQL scan and any fitting that outlived it. A completed
+    /// batch can still be reused when returning to its original scope.
+    pub(super) fn cancel_pending(&mut self, reads: &mut LatestReads) {
+        self.launch_task = None;
+        self.ticker = None;
+        if let AutoRun::Running { progress } = &self.run {
+            progress.cancel();
+            reads.cancel(&[ReadLane::CoinPickAll]);
+            self.seq = self.seq.wrapping_add(1);
+            self.run = AutoRun::Idle;
+        }
+        self.launched = if matches!(self.run, AutoRun::Done) {
+            self.ran
+        } else {
+            None
+        };
     }
 
     /// Start a batch of generation `seq + 1`, retiring whatever ran before.
@@ -372,6 +402,7 @@ impl AutoPicks {
         if seq != self.seq {
             return (false, false);
         }
+        self.ticker = None;
         self.generation = self.generation.wrapping_add(1);
         match result {
             Ok(Some(picks)) => {
@@ -388,6 +419,7 @@ impl AutoPicks {
             }
             Ok(None) => {
                 self.run = AutoRun::Idle;
+                self.launched = None;
                 (false, false)
             }
             Err(fail) => {
@@ -401,33 +433,29 @@ impl AutoPicks {
     /// The auto-pick progress sentence and whether it is a warning.
     ///
     /// Args:
-    ///     total: The strategy list after every filter but the auto-pick one. Both sentences
-    ///         use it as "of M", the same population the list header calls "of Y". The batch's
-    ///         own count is a different set (every strategy the scan fits) and must not replace it.
+    ///     found: Matching results in the filtered list or explicit selection.
+    ///     total: Size of that same set.
     ///
     /// Returns:
     ///     `None` before the first batch, or when the database is simply absent.
-    pub(in crate::analytics) fn status(&self, total: usize) -> Option<(String, bool)> {
+    pub(in crate::analytics) fn status(
+        &self,
+        found: usize,
+        total: usize,
+    ) -> Option<(String, bool)> {
         match &self.run {
             AutoRun::Idle => None,
             AutoRun::Running { progress } => {
-                let (done, _) = progress.counts();
+                let (done, total) = progress.counts();
                 Some((
                     t!("analytics.auto.progress", k = done, m = total).to_string(),
                     false,
                 ))
             }
-            AutoRun::Done => {
-                let n = self
-                    .classes
-                    .values()
-                    .filter(|c| AutoFilter::Found.keeps(**c))
-                    .count();
-                Some((
-                    t!("analytics.auto.done", n = n, m = total).to_string(),
-                    false,
-                ))
-            }
+            AutoRun::Done => Some((
+                t!("analytics.auto.done", n = found, m = total).to_string(),
+                false,
+            )),
             AutoRun::Failed {
                 fail: ReadFail::NotReady,
                 ..
@@ -505,13 +533,20 @@ impl AnalyticsView {
     /// Called on every render of the strategy list; cheap when nothing moved. The launch is
     /// debounced, so a burst of setting edits costs one scan.
     pub(in crate::analytics::tuner) fn ensure_auto_picks(&mut self, cx: &mut Context<Self>) {
+        if !self.strat_mode.shows_auto() {
+            return;
+        }
+        let key = self.auto_key();
+        if self.auto_picks.launched == Some(key) {
+            return;
+        }
+        self.auto_picks.cancel_pending(&mut self.latest_reads);
         let ready = self.strategy_data.data().is_some()
             && !matches!(
                 self.strategy_data,
                 crate::analytics::profit_load::ProfitLoadState::Loading
             );
-        let key = self.auto_key();
-        if !ready || self.auto_picks.launched == Some(key) {
+        if !ready || self.strategy_window_pending() {
             return;
         }
         // Marked as launched now so the next render does not re-arm the timer.
@@ -540,9 +575,8 @@ impl AnalyticsView {
         };
         let q = self.tuner_query_all();
         let (seq, progress) = self.auto_picks.begin(key);
-        let worker = progress.clone();
         self.spawn_latest_db(
-            &[crate::analytics::bg::ReadLane::CoinPickAll],
+            &[ReadLane::CoinPickAll],
             false,
             cx,
             move || {
@@ -550,16 +584,18 @@ impl AnalyticsView {
                 // CPU budget.
                 moon_core::db::tuner::threshold_search::install_job(|| {
                     moon_core::db::tuner::coin_pick::suggest_coins_by_strategy(
-                        &q, settings, &worker,
+                        &q, settings, &progress,
                     )
                 })
             },
             move |this, result, cx| {
                 let (landed, retry) = this.auto_picks.land(seq, settings.holdout_pct, result);
-                this.auto_picks.ticker = None;
+                if !landed {
+                    return;
+                }
                 // A finished batch changes what the list filters and sorts by.
                 this.strat_visible = None;
-                if landed && retry {
+                if retry {
                     this.arm_auto_retry(key, cx);
                 }
                 cx.notify();
@@ -567,14 +603,24 @@ impl AnalyticsView {
         );
         // Repaint the progress line while the batch runs; the ticker ends with it.
         self.auto_picks.ticker = Some(cx.spawn(async move |this, cx| {
+            let mut last = (0, 0);
             loop {
                 let executor = cx.update(|cx| cx.background_executor().clone());
                 executor.timer(PROGRESS_TICK).await;
                 let running = cx.update(|cx| {
                     this.update(cx, |this, cx| {
-                        cx.notify();
-                        this.auto_picks.seq == seq
-                            && matches!(this.auto_picks.run, AutoRun::Running { .. })
+                        let AutoRun::Running { progress } = &this.auto_picks.run else {
+                            return false;
+                        };
+                        if this.auto_picks.seq != seq || !this.strat_mode.shows_auto() {
+                            return false;
+                        }
+                        let now = progress.counts();
+                        if now != last {
+                            last = now;
+                            cx.notify();
+                        }
+                        true
                     })
                     .unwrap_or(false)
                 });

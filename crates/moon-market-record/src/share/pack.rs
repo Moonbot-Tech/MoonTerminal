@@ -39,7 +39,7 @@ use zip::{ZipArchive, ZipWriter};
 
 use super::bin::{BadFile, TAG_VERSION, Tag};
 use super::name::{Names, clean};
-use super::{Stores, Stretch, patient};
+use super::{Stores, Stretch};
 use crate::candles::{BasePart, ChartCandle, merge_bases};
 use crate::kline::cache::RING_5M_KIND;
 
@@ -238,7 +238,7 @@ fn closed(
         return Some(Vec::new());
     };
     let read = |kind: u32, span_ms: i64| {
-        let mut rows = patient(|| klines.read_range(exchange, market, kind, from_ms, to_ms))?;
+        let mut rows = klines.read_range(exchange, market, kind, from_ms, to_ms)?;
         rows.retain(|row| is_candle(row, span_ms) && row.t_open_ms as i64 + span_ms <= now_ms);
         Some(rows)
     };

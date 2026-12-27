@@ -103,14 +103,14 @@ impl ReplayedDeal {
 ///     deals: The deals.
 ///     of_deal: Each deal's index into `params` ([`Bases::of_deal`]), as long as `deals`.
 ///     params: The point's parameters per base ([`Bases::params`]).
-///     fills: Each deal's entry fill under `params`, when read already ([`fills::FillCache`]);
+///     training: Entry fills and optional EMA windows indexed by the training row;
 ///         `None` replays the entry too.
 /// Deals with an unknown take are left unjudged without replaying entry or exit.
 pub(super) fn results(
     deals: &[PreparedDeal],
     of_deal: &[usize],
     params: &[(EntryParams, ExitParams)],
-    fills: Option<&[Option<Fill>]>,
+    training: Option<(&[Option<Fill>], &[SeriesMemo])>,
 ) -> Vec<ReplayedDeal> {
     deals
         .par_iter()
@@ -121,10 +121,12 @@ pub(super) fn results(
             if take_unknown(&d.deal, exit) {
                 return ReplayedDeal::failed();
             }
-            let outcome = super::super::custom_ema::with_series_tape(&d.ticks, || match fills {
-                Some(fills) => simulate_from(&d.deal, &d.ticks, fills[i], exit),
+            let outcome = match training {
+                Some((fills, series)) => {
+                    simulate_prepared(&d.deal, &d.ticks, fills[i], exit, series.get(i))
+                }
                 None => simulate(&d.deal, &d.ticks, entry, exit, d.entry_line.as_deref()),
-            });
+            };
             ReplayedDeal::of(d, &outcome)
         })
         .collect()

@@ -249,11 +249,10 @@ fn new_view(
     // explicit Auto pick. Applied onto the new panel after construction, so a fresh window
     // opens on the last chosen zoom rather than on the panel's default Auto.
     let saved_scale = crate::controls::remembered_scale(owner.read(vcx).layout.trade_window_scale);
-    // Resolved HERE, while the session is in hand: naming the strategy is a session lookup. Whether
-    // it could be named travels with it — a core still connecting has no list yet, and the window
-    // keeps asking until it does.
-    let (resolved, named) = super::trade_labels(owner.read(vcx), core, record.strategy_id, &meta);
-    let labels = std::rc::Rc::new(resolved);
+    let live_strategy_name = record
+        .strategy_id
+        .and_then(|id| super::strategy_name(owner.read(vcx), core, id))
+        .map(str::to_owned);
     // Whether they are printed at all, per host like the rail: a window prints them unless told
     // not to, the tuner's pane only when told to.
     let show_labels = {
@@ -287,49 +286,19 @@ fn new_view(
         // told later.
         ChartPanel::new_historical(panel_backend, Some((core, panel_market)), epoch, theme, pcx)
     });
-    // THE ONE-MINUTE PIN, and it must be in place BEFORE the first fetch answers.
-    //
-    // The replay is always fetched at one minute, but the rows are DRAWN at whatever timeframe
-    // the panel asks for, and a fresh panel asks for the global `layout.candle_view` — five
-    // minutes by default, or whatever the user's main chart is on. The read then resamples the
-    // minute rows into that coarser bucket
-    // (`moon-core/src/market/trade_replay/mod.rs`: the caller's `tf_ms` wins, and a wider one
-    // resamples), while the caption underneath claims minutes. That is the whole of the user's
-    // "I need one-minute candles, not five-minute candles."
-    //
-    // Only `tf_min` is forced. Starting from the EFFECTIVE settings rather than
-    // `CandleViewCfg::default()` keeps the user's candle mode, outline width, in-zone colours
-    // and MoonShot corridor exactly as they are on their own charts.
-    // Captured immediately BEFORE the candle-stage force below, so `TradeWindowView::apply`
-    // can hand it back to `restore_candle_mode` once a tick outcome lands and that force's
-    // reason is gone. A window that never gets past the candle stage never reaches the
-    // restore path either, and keeps the forced mode for its whole life by construction —
-    // which is exactly right, since a candle replay genuinely has no ticks to fall back to.
-    let mut user_candle_mode = 0;
-    // What the pin was taken from: with no override yet, the effective view IS the
-    // trade-window kind's stored set, and `follow_candle_default` re-pins when it moves.
-    let mut candles_followed = moon_core::market::CandleViewCfg::default();
-    // The graphics, pinned before the first frame so the crosses never flash at the kind's own
-    // size: the trade-window set with the main chart's cross size (#1261).
-    let mut graphics_followed = moon_core::config::ChartGraphicsCfg::default();
+    // Start from the saved set. Pin minutes for a one-minute replay and keep candles
+    // visible until a series with actual ticks lets the user's Off choice stand.
+    let candles_followed = owner
+        .read(vcx)
+        .layout
+        .candle_view_for(moon_core::config::ChartTabKind::Trade);
+    let graphics_followed = super::settings::drawn_graphics_now(owner.read(vcx), core);
     panel.update(vcx, |panel, pcx| {
-        graphics_followed = super::settings::drawn_graphics_now(owner.read(pcx), core);
         panel.set_chart_graphics(Some(graphics_followed), pcx);
-        let user = panel.effective_candle_view(pcx);
-        user_candle_mode = user.mode;
-        candles_followed = user;
-        // THE INITIAL CANDLE-MODE FORCE, and the timeframe pin with it — both in
-        // `settings::pinned_candle_view`, the one rule this window, its popup and its reset
-        // draw candles through. The mode force holds until a tick outcome arrives: a fresh
-        // request yields candles before its optional tick upgrade, while a settled tick-cache
-        // hit can yield ticks as its FIRST outcome. Candle mode Off is a pure TICK chart, and
-        // a candle replay has no ticks. Inherited unchanged it would draw an empty pane under
-        // a caption naming candles — the same dishonesty the timeframe pin exists to remove,
-        // one step further along. A user who turned candles off on their live chart still
-        // asked to SEE this trade, so the window falls back to the shipped drawing mode rather
-        // than to nothing, until `apply` restores the real choice once a tick series is on
-        // offer.
-        panel.set_candle_view(Some(super::settings::pinned_candle_view(user, false)), pcx);
+        panel.set_candle_view(
+            Some(super::settings::pinned_candle_view(candles_followed, false)),
+            pcx,
+        );
         // Frame the trade NOW, before the REST fetch answers. The pane used to stay live until
         // `publish`, so a window opened with toolbar Live on sat on `now` for the whole load
         // and the closed trade was off the left edge. The 1-minute pin above is the bar width
@@ -348,11 +317,9 @@ fn new_view(
         if let Some(((start_ms, end_ms), pad)) = frame {
             panel.show_time_range(start_ms, end_ms, pad);
         }
-        // THE TRADE'S OWN CAPTIONS, published before the first fetch answers like the
-        // timeframe pin above: they come from the replica, not from the network, so the window
-        // states what this trade WAS even while the picture behind it is still loading — and
-        // never has to swap one set of captions for another once it lands.
-        panel.attach_trade_labels(show_labels.then(|| labels.clone()), pcx);
+        let labels = show_labels
+            .then(|| super::trade_labels(record.strategy_id, live_strategy_name.as_deref(), &meta));
+        panel.attach_trade_labels(labels, pcx);
         // The remembered scale is a trade's; a ticker opens fitted to its prices.
         if ticker.is_none() {
             restore_price_frame(panel, saved_scale, &record, pcx);
@@ -413,11 +380,14 @@ fn new_view(
         stamps,
         state: TradeWindowState::Loading,
         framed_this_sequence: false,
-        user_candle_mode,
         meta,
-        strategy_pending: !named,
-        // Nothing searched yet; the first notification does the walk.
-        strategies_rev: None,
+        live_strategy_name,
+        strategies_rev: owner
+            .read(vcx)
+            .session
+            .store()
+            .core(core)
+            .map(|core| core.strategies_rev),
         strategy_lookup: None,
         // Asked for below, once the observers are in place to hear the answer.
         traces: super::traces::TraceState::Pending,
@@ -492,14 +462,9 @@ fn new_view(
         })
         .detach();
     }
-    // What the view watches the application for: the strategy list of a core that was still
-    // connecting when it opened — a revision compare per notification, see
-    // `retry_strategy_name`, and nothing at all once the name is in...
-    // ...and the trade-window candle and graphics settings, which any trade view's popup moves,
-    // with the main chart's cross size beside them: a compare per notification, a re-pin only
-    // when one changed (captions reach the panel on their own, since it holds no override).
+    // Follow the strategy list and the shared trade settings while the window is open.
     vcx.observe(owner, |this: &mut TradeWindowView, _backend, cx| {
-        this.retry_strategy_name(cx);
+        this.follow_strategy_name(cx);
         this.retry_saved_chart(cx);
         this.follow_candle_default(cx);
         this.follow_graphics(cx);

@@ -39,8 +39,6 @@ impl AnalyticsView {
     }
 
     /// Snapshot the report inputs, then build and save off the UI thread.
-    ///
-    /// Only the generation that requested the report may copy it and publish the completion notice.
     fn ticks_make_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(data) = self.ticks.data.data().cloned() else {
             return;
@@ -53,9 +51,8 @@ impl AnalyticsView {
             .map(|(from, to)| (to - from) as f64 / 86_400.0);
         let cores = core_facts(self, cx);
         let model = super::model_cfg::current();
-        let generation = (self.ticks.seq, self.ticks.rows_rev);
         let window_handle = window.window_handle();
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |_, cx| {
             let (text, saved) = cx
                 .background_spawn(async move {
                     let text = report_text(&data, period_days, cores, model);
@@ -64,12 +61,6 @@ impl AnalyticsView {
                 })
                 .await;
             cx.update(|cx| {
-                let current = this
-                    .update(cx, |this, _| (this.ticks.seq, this.ticks.rows_rev))
-                    .ok();
-                if current != Some(generation) {
-                    return;
-                }
                 let _ = window_handle.update(cx, |_, window, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                     let note = match saved {

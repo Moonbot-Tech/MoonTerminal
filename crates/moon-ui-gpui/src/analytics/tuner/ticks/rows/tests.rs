@@ -495,7 +495,7 @@ fn population_counts_match_uncached_rows_and_refresh_on_publication_and_floor() 
         let expected_ready = super::super::readiness::Readiness::of_rows(&data.rows, 0, floor);
         let counts = super::population_at(&state, floor, 0);
         assert_eq!(counts.fit, expected_fit);
-        assert_eq!(counts.covered, data.covered());
+        assert_eq!(counts.readiness.covered, data.covered());
         assert_eq!(counts.replayable, expected_replayable);
         assert_eq!(counts.readiness, expected_ready);
         assert_eq!(super::population_at(&state, floor, 1), counts);
@@ -505,7 +505,7 @@ fn population_counts_match_uncached_rows_and_refresh_on_publication_and_floor() 
     state.rows_rev += 1;
     let after = super::population_at(&state, 60, 0);
     assert_eq!(after.fit + 1, before.fit);
-    assert_eq!(after.covered + 1, before.covered);
+    assert_eq!(after.readiness.covered + 1, before.readiness.covered);
 }
 
 /// Retention can admit a short tail without a row edit, and a backwards clock must undo it.
@@ -762,12 +762,33 @@ fn variant_edits_fold_to_sorted_changes_and_empty_cells_clear() {
 }
 
 #[test]
+fn a_verdict_counts_while_fetching_and_after_a_refused_tail() {
+    use moon_core::db::tuner::ticks::params::ParamGroup;
+    let mut s = state();
+    let data = s.data.data_mut().unwrap();
+    data.rows[0].tape = TapeStatus::Covered; // No verdict yet.
+    for tape in [
+        TapeStatus::Fetching,
+        TapeStatus::Refused(TickStatus::NoRoute),
+        TapeStatus::Covered,
+    ] {
+        data.rows[2].tape = tape;
+        data.refresh_summary();
+        assert_eq!(data.accuracy.n(), 3);
+        assert_eq!(data.share_of(ParamGroup::Entry), (1, 3));
+        assert_eq!(data.share_of(ParamGroup::Exit), (1, 3));
+    }
+}
+
+#[test]
 fn the_share_gate_answers_per_group_and_only_once_something_answered() {
     use moon_core::db::tuner::ticks::params::ParamGroup;
     let mut data = TicksData::default();
     assert_eq!(data.group_passes(ParamGroup::Entry, 0.8), None);
-    data.entry_share = (8, 10);
-    data.exit_share = (7, 10);
+    data.accuracy.entry.hits = 8;
+    data.accuracy.entry.misses = 2;
+    data.accuracy.exit.hits = 7;
+    data.accuracy.exit.misses = 3;
     assert_eq!(data.group_passes(ParamGroup::Entry, 0.8), Some(true));
     assert_eq!(data.group_passes(ParamGroup::Exit, 0.8), Some(false));
     // The gate is the search settings' own: lowered, the exit group passes too.
@@ -785,7 +806,8 @@ fn the_share_gate_answers_per_group_and_only_once_something_answered() {
         None,
         "no kind, no entry model: no warning"
     );
-    data.exit_share = (0, 10);
+    data.accuracy.exit.hits = 0;
+    data.accuracy.exit.misses = 10;
     assert_eq!(data.under_gate(ParamGroup::Exit, 0.8), Some((0, 10)));
     data.kinds = vec!["MoonShot".into()];
     assert_eq!(data.single_kind(), Some("MoonShot"));
@@ -802,8 +824,10 @@ fn a_group_is_searched_with_a_model_and_a_fit_trade_whatever_its_share() {
     let data = st.data.data_mut().unwrap();
     // Row 2 is covered, reproduced on both sides and holds enough tape past its close.
     assert_eq!(data.fit(), 1);
-    data.entry_share = (1, 10);
-    data.exit_share = (1, 10);
+    data.accuracy.entry.hits = 1;
+    data.accuracy.entry.misses = 9;
+    data.accuracy.exit.hits = 1;
+    data.accuracy.exit.misses = 9;
     assert!(
         data.group_searchable(ParamGroup::Exit, data.fit()),
         "under the gate, searched"
@@ -1089,7 +1113,7 @@ fn the_cap_keeps_only_the_fit_rows_tapes_and_counts_them_packed() {
         (budget.rows, budget.fit, budget.replayable, budget.dropped),
         (2, 1, 1, 0)
     );
-    assert_eq!((budget.prints, budget.bytes), (10, 80));
+    assert_eq!((budget.prints, budget.bytes), (10, 120));
 }
 
 /// A fit row the cap left tapeless is what a scope reload must read again; a row that holds

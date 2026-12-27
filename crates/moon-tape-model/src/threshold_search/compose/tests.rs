@@ -630,7 +630,7 @@ fn the_outer_gate_reports_each_distinct_decision() {
 /// clamp the user's restart setting before it reaches every Beam candidate.
 #[test]
 fn composition_has_a_budget_exactly_above_the_core_bar() {
-    let bar = super::super::search::HEAVY_SEARCH_MIN_CORES;
+    let bar = 8;
     for cores in 0..bar {
         assert!(
             budget_for(cores).is_none(),

@@ -29,8 +29,8 @@ use moon_core::db::ReadFail;
 use moon_core::db::tuner::ticks::{Deal, ModelSettings};
 use rust_i18n::t;
 
-use super::super::{AnalyticsView, Tab};
-use super::auto_picks::AutoEmpty;
+use super::super::AnalyticsView;
+use super::auto_picks::{AutoEmpty, AutoPicks};
 use super::ticks::Fetched;
 use super::ticks::fetch::UnlistedMarkets;
 use super::ticks::fetch::autoload::tape_work_active;
@@ -687,10 +687,12 @@ impl ReadyPass {
         &mut self,
         previous: &CacheKey,
         current: &CacheKey,
+        auto: &mut AutoPicks,
         reads: &mut LatestReads,
     ) {
         if !previous.same_scope(current) {
             self.invalidate(reads);
+            auto.scope_changed(reads);
         }
     }
 
@@ -1140,48 +1142,42 @@ impl ReadyPass {
     /// The waiting or progress sentence and whether it is a warning.
     ///
     /// Args:
-    ///     total: The strategies the pass counts, as the caller has them: the strategy list after
-    ///         every filter but this one — the header's "of Y" — or, under "recount on request
-    ///         only", the selected strategies.
+    ///     tunable: Matching results in the filtered list or explicit selection.
+    ///     total: Size of that same set.
     ///
     /// Returns:
     ///     `None` before the first pass, or when the database is simply absent.
-    pub(in crate::analytics) fn status(&self, total: usize) -> Option<(String, bool)> {
+    pub(in crate::analytics) fn status(
+        &self,
+        tunable: usize,
+        total: usize,
+    ) -> Option<(String, bool)> {
         if self.waiting_for_tape() {
             return Some((t!("analytics.ready.waiting_tape").to_string(), false));
         }
         match &self.run {
             ReadyRun::Idle => None,
             ReadyRun::Running { progress } => {
-                let (done, _) = progress.counts();
+                let (done, total) = progress.counts();
                 let remaining = self
                     .started
                     .and_then(|start| progress.remaining(start.elapsed()));
                 let text = match remaining {
                     Some(remaining) => t!(
                         "analytics.ready.progress_eta",
-                        k = done.min(total),
+                        k = done,
                         m = total,
                         eta = super::ticks::estimate::duration_text(remaining)
                     )
                     .to_string(),
-                    None => {
-                        t!("analytics.ready.progress", k = done.min(total), m = total).to_string()
-                    }
+                    None => t!("analytics.ready.progress", k = done, m = total).to_string(),
                 };
                 Some((text, false))
             }
-            ReadyRun::Done => {
-                let n = self
-                    .classes
-                    .values()
-                    .filter(|c| ReadyFilter::Can.keeps(**c))
-                    .count();
-                Some((
-                    t!("analytics.ready.done", n = n, m = total).to_string(),
-                    false,
-                ))
-            }
+            ReadyRun::Done => Some((
+                t!("analytics.ready.done", n = tunable, m = total).to_string(),
+                false,
+            )),
             ReadyRun::Failed {
                 fail: ReadFail::NotReady,
                 ..
@@ -1716,10 +1712,7 @@ impl AnalyticsView {
         }
         // A writer refresh keeps the old list visible until its replacement arrives. A pass
         // launched for a different clock or day would count the wrong rows and delay that read.
-        if self.strategy_dirty
-            && let Some(base) = &self.snapshot_keys[Tab::Strategies.snapshot_index()]
-            && !base.same_window(&self.axis, self.strat_period.range(self.bound_zone()))
-        {
+        if self.strategy_window_pending() {
             self.ready.invalidate(&mut self.latest_reads);
             return;
         }
@@ -1851,7 +1844,7 @@ impl AnalyticsView {
         // The selected rows this pass covers, so one without a trade in the scope still reads
         // as examined when it lands (`ReadyPass::land`).
         self.ready.counted_selection = if self.ticks.manual_refresh {
-            self.selected_row_keys()
+            self.selected_row_keys().cloned().collect()
         } else {
             HashSet::new()
         };

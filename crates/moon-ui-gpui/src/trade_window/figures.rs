@@ -156,7 +156,8 @@ pub(super) fn rail(
     // exists to prevent: a loss of -0.001 prints as `0.00` and would have been painted red.
     let (profit_text, profit_tone) = match record.profit {
         Some(value) => {
-            let (text, sign) = fmt::signed_amount(value, 2);
+            let (text, sign) =
+                fmt::signed_amount(value, record.quote.map_or(2, |q| q.display_decimals()));
             let tone = sign.pick(moon(p.green_text), moon(p.red_text), moon(p.text));
             (format!("{text} {ticker}").trim_end().to_string(), tone)
         }

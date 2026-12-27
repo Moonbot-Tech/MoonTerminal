@@ -89,14 +89,6 @@ fn bench_kline_open_latency() {
         let cache = KlineCache::open(copy).expect("populated open");
         let elapsed = started.elapsed();
         total += elapsed;
-        // An acknowledged batch with no rows waits for startup pruning without changing the file.
-        // The public read timeout stays short even when pruning the full fixture takes seconds.
-        cache.merge_batch_blocking(vec![MergeItem {
-            exchange: "synx".into(),
-            market: "SYN0000-USDT".into(),
-            kind_min: 60,
-            rows: Vec::new(),
-        }]);
         assert!(
             !cache
                 .read_range("synx", "SYN0000-USDT", 60, today, today + DAY_MS)
@@ -618,56 +610,33 @@ fn both_write_paths_share_batch_trace_and_announce_helpers() {
     );
 }
 
-/// An expired queued read runs no query and drops its reply; the following read runs one query.
+/// A query failure must not stand in for an authoritative empty range.
 #[test]
-fn kline_expired_read_runs_no_query() {
-    let conn = rusqlite::Connection::open_in_memory().expect("deadline database");
-    init_schema(&conn).expect("schema");
+fn a_failed_candle_read_differs_from_a_missing_market() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
     let day = now_unix_ms() / DAY_MS * DAY_MS;
     upsert_one(
         &conn,
         "synx",
-        "SYN0000-USDT",
+        "BAD",
         1,
         &[candle(day as f64, 10.0)],
         1,
         false,
     )
-    .expect("seed candle");
-    let (tx, rx) = mpsc::sync_channel(OP_QUEUE_CAP);
-    let pruned = Arc::new((Mutex::new(false), Condvar::new()));
-    let worker_pruned = Arc::clone(&pruned);
-    let worker = std::thread::spawn(move || {
-        COUNT_READ_QUERIES.with(|count| count.set(true));
-        run(conn, rx, worker_pruned, None, None);
-    });
-    let cache = KlineCache { tx, pruned };
-    let before = READ_QUERIES.load(Ordering::Relaxed);
-    let (reply, expired) = mpsc::channel();
-    cache
-        .tx
-        .send(Op::Read {
-            exchange: "synx".into(),
-            market: "SYN0000-USDT".into(),
-            kind_min: 1,
-            from_ms: day,
-            to_ms: day + DAY_MS,
-            selected: None,
-            deadline: Some(Instant::now() - Duration::from_secs(1)),
-            reply,
-        })
-        .expect("expired request");
-    let rows = cache
-        .read_range("synx", "SYN0000-USDT", 1, day, day + DAY_MS)
-        .expect("normal request");
-    assert_eq!(rows, vec![candle(day as f64, 10.0)]);
-    assert_eq!(READ_QUERIES.load(Ordering::Relaxed) - before, 1);
-    assert!(matches!(
-        expired.recv_timeout(READ_TIMEOUT),
-        Err(mpsc::RecvTimeoutError::Disconnected)
-    ));
+    .unwrap();
+    conn.execute("UPDATE chunks_v2 SET rows='invalid type'", [])
+        .unwrap();
+    let (cache, rx) = KlineCache::stalled_for_tests();
+    let worker = std::thread::spawn(move || run(conn, rx, None, None));
+    assert_eq!(cache.read_range("synx", "BAD", 1, day, day), None);
+    assert_eq!(
+        cache.read_range("synx", "MISSING", 1, day, day),
+        Some(vec![])
+    );
     drop(cache);
-    worker.join().expect("worker shutdown");
+    worker.join().unwrap();
 }
 
 /// Moving pruning behind the first receive would expose expired candles to the first chart read.
@@ -773,11 +742,8 @@ fn direct_batches_and_chart_merges_keep_fifo_order() {
     for direct_first in [true, false] {
         let conn = rusqlite::Connection::open_in_memory().expect("in-memory db");
         init_schema(&conn).expect("schema");
-        let (tx, rx) = mpsc::sync_channel(OP_QUEUE_CAP);
-        let pruned = Arc::new((Mutex::new(false), Condvar::new()));
-        let worker_pruned = Arc::clone(&pruned);
-        let worker = std::thread::spawn(move || run(conn, rx, worker_pruned, None, None));
-        let cache = KlineCache { tx, pruned };
+        let (cache, rx) = KlineCache::stalled_for_tests();
+        let worker = std::thread::spawn(move || run(conn, rx, None, None));
         let day = now_unix_ms() / DAY_MS * DAY_MS;
         let direct = || MergeItem {
             exchange: "synx".into(),
@@ -833,120 +799,44 @@ fn full_queue_merge_returns_rows_for_chart_retry() {
     assert_eq!(rejected, vec![expected]);
 }
 
-/// A full queue must fail a synchronous read instead of blocking beyond its response deadline.
-#[test]
-fn full_queue_read_returns_without_waiting_for_recv_timeout() {
-    let (cache, _ops) = KlineCache::stalled_for_tests();
-    let day = now_unix_ms() / DAY_MS * DAY_MS;
-    for index in 0..OP_QUEUE_CAP {
-        let _ = cache.merge(
-            "synx".into(),
-            "COIN_A".into(),
-            1,
-            vec![candle(day as f64, 10.0 + index as f32)],
-        );
-    }
-    let started = std::time::Instant::now();
-    let rows = cache.read_range("synx", "COIN_A", 1, day, day);
-    assert!(rows.is_none());
-    assert!(started.elapsed() < Duration::from_millis(200));
-}
-
-/// A waiting read outlasts both a full queue and a worker busy past [`READ_TIMEOUT`], and only a
-/// worker that is gone leaves it without rows.
-///
-/// Mutation: give the read a deadline or a `try_send`, and a backtest refuses tapes of a busy cache.
+/// The first read survives a full queue and a delayed startup prune. A worker that goes
+/// away instead must release its reader.
 #[test]
 fn a_waiting_read_outlasts_a_busy_cache() {
-    let (cache, ops) = KlineCache::stalled_for_tests();
-    let day = now_unix_ms() / DAY_MS * DAY_MS;
-    for index in 0..OP_QUEUE_CAP {
-        let _ = cache.merge(
-            "synx".into(),
-            "COIN_A".into(),
-            1,
-            vec![candle(day as f64, 10.0 + index as f32)],
-        );
-    }
-    let asker = cache.clone();
-    let asked = std::thread::spawn(move || asker.read_range_waiting("synx", "COIN_A", 1, day, day));
-    std::thread::sleep(READ_TIMEOUT * 2);
-    assert!(!asked.is_finished());
-    let expected = candle(day as f64, 42.0);
-    for op in &ops {
-        if let Op::Read {
-            deadline, reply, ..
-        } = op
-        {
-            assert!(deadline.is_none());
-            reply.send(vec![expected]).expect("the asker is there");
-            break;
-        }
-    }
-    assert_eq!(asked.join().expect("the asker"), Some(vec![expected]));
-    drop(ops);
-    assert_eq!(
-        cache.read_range_waiting("synx", "COIN_A", 1, day, day),
-        None
-    );
-}
-
-/// Starting the reply timeout before startup retention completes loses a valid first-read answer.
-#[test]
-fn kline_read_during_prune_waits_for_rows() {
-    let dir = BenchDir::new("kline-delayed-prune");
-    let path = dir.0.join("synthetic.sqlite");
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
     let today = now_unix_ms() / DAY_MS * DAY_MS;
     let expired = today - (retention_days(5) + 1) * DAY_MS;
-    {
-        let conn = rusqlite::Connection::open(&path).expect("fixture database");
-        init_schema(&conn).expect("schema");
-        upsert_one(
-            &conn,
-            "synx",
-            "SYN0000-USDT",
-            5,
-            &[candle(expired as f64, 10.0), candle(today as f64, 12.0)],
-            1,
-            false,
-        )
-        .expect("seed expired and current rows");
+    let kept = candle(today as f64, 42.0);
+    upsert_one(
+        &conn,
+        "synx",
+        "A",
+        5,
+        &[candle(expired as f64, 10.0), kept],
+        1,
+        false,
+    )
+    .unwrap();
+    let (cache, rx) = KlineCache::stalled_for_tests();
+    for _ in 0..OP_QUEUE_CAP {
+        cache
+            .merge("synx".into(), "B".into(), 1, vec![kept])
+            .unwrap();
     }
-    let _delay_reset = PruneDelayReset;
-    PRUNE_DELAY_MS.store(500, Ordering::Relaxed);
-    DELAY_PRUNE_FOR_TEST.with(|delay| delay.set(true));
-    let cache = KlineCache::open(path).expect("cache open");
-    DELAY_PRUNE_FOR_TEST.with(|delay| delay.set(false));
-    assert!(
-        !*cache.pruned.0.lock().expect("startup flag"),
-        "exercise the startup window"
-    );
-    let rows = cache.read_range("synx", "SYN0000-USDT", 5, expired, today + DAY_MS);
-    assert_eq!(rows, Some(vec![candle(today as f64, 12.0)]));
+    let asker = cache.clone();
+    let asked = std::thread::spawn(move || asker.read_range("synx", "A", 5, expired, today));
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!asked.is_finished());
+    let worker = std::thread::spawn(move || run(conn, rx, None, None));
+    assert_eq!(asked.join().unwrap(), Some(vec![kept]));
     drop(cache);
-}
+    worker.join().unwrap();
 
-/// Restores the test-only startup delay and opt-in even if a fixture assertion unwinds.
-struct PruneDelayReset;
-
-impl Drop for PruneDelayReset {
-    /// Prevents a failed test from leaving later workers delayed.
-    fn drop(&mut self) {
-        PRUNE_DELAY_MS.store(0, Ordering::Relaxed);
-        DELAY_PRUNE_FOR_TEST.with(|delay| delay.set(false));
-    }
-}
-
-/// Omitting unwind publication leaves synchronous readers blocked after a retention panic.
-#[test]
-fn prune_flag_guard_releases_on_panic() {
-    let pruned = Arc::new((Mutex::new(false), Condvar::new()));
-    let result = std::panic::catch_unwind(|| {
-        let _guard = PrunedOnDrop::new(Arc::clone(&pruned));
-        panic!("synthetic retention panic");
-    });
-    assert!(result.is_err());
-    assert!(*pruned.0.lock().expect("startup flag"));
+    let (cache, rx) = KlineCache::stalled_for_tests();
+    let asked = std::thread::spawn(move || cache.read_range("synx", "A", 5, expired, today));
+    drop(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    assert_eq!(asked.join().unwrap(), None);
 }
 
 /// Measure queued candle ownership when chart producers outrun a stalled cache worker.
@@ -1312,11 +1202,8 @@ fn sparse_close_range_preserves_only_requested_minutes() {
         candle(last as f64, 40.0),
     ];
     upsert_one(&conn, "x", "XALPHA", 1, &rows, 1, false).unwrap();
-    let (tx, rx) = mpsc::sync_channel(OP_QUEUE_CAP);
-    let pruned = Arc::new((Mutex::new(false), Condvar::new()));
-    let ready = pruned.clone();
-    let worker = std::thread::spawn(move || run(conn, rx, ready, None, None));
-    let cache = KlineCache { tx, pruned };
+    let (cache, rx) = KlineCache::stalled_for_tests();
+    let worker = std::thread::spawn(move || run(conn, rx, None, None));
     let selected = cache
         .read_minute_range("x", "XALPHA", day, last, [day, last].into_iter().collect())
         .unwrap();

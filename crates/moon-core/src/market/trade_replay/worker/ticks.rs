@@ -3,6 +3,19 @@
 use super::super::archive::{self, ArchiveError};
 use super::*;
 
+/// Clip only the fetch window. An exhaustive empty page blocks later captures over
+/// the same span, so the unset tail must stay outside both the plan and the tiles.
+pub fn settled_window(mut window: ReplayWindow, now_ms: i64) -> Option<ReplayWindow> {
+    // The trade itself is already known. Give only its continuation time to settle.
+    let mut through = now_ms.saturating_sub(CAPTURE_SETTLE_SLACK.as_millis() as i64);
+    if window.close_ms <= now_ms {
+        through = through.max(window.close_ms);
+    }
+    window.to_ms = window.to_ms.min(through);
+    // Clock skew can leave us with pre-entry context alone.
+    (window.to_ms >= window.open_ms).then_some(window)
+}
+
 /// Run one queued tick stage to completion.
 ///
 /// The tile store answers first: the stage's plan is reduced to what no earlier window already
@@ -21,11 +34,7 @@ use super::*;
 ///     tiles: The worker's tile store.
 ///
 /// Returns:
-///     `Ok((series, retry_on_reopen))` with the tick series to send as the SECOND outcome —
-///     `retry_on_reopen` is carried out here so the caller can decide whether this answer is safe
-///     to remember settled (see [`run_lane`]'s `Ticks` arm): it is set when the venue itself
-///     refused mid-walk ([`TickHarvest::venue_refused`]), and when the walk was abandoned but the
-///     store still had part of the focus to serve — the missing part is still owed.
+///     `Ok(series)` carries the tick answer, including any partial coverage.
 ///     `Err(Some(status))` when the stage ended for a reason the window must print instead — the
 ///     caller composes that second outcome from [`TickStage::candles`] carrying `status`.
 ///     `Err(None)` only for a cancelled window, where the requester is already gone and nothing
@@ -36,7 +45,7 @@ pub(super) fn serve_ticks(
     request: &TradeReplayRequest,
     stage: &TickStage,
     tiles: &Mutex<TickTileStore>,
-) -> Result<(TradeReplaySeries, bool), Option<TickStatus>> {
+) -> Result<TradeReplaySeries, Option<TickStatus>> {
     let persisted = super::trade_cache::handle();
     serve_ticks_with(
         agent,
@@ -70,7 +79,7 @@ pub(super) fn serve_ticks_with(
         &Coverage,
         &ReplayGate,
     ) -> Result<archive::ArchiveFill, ArchiveError>,
-) -> Result<(TradeReplaySeries, bool), Option<TickStatus>> {
+) -> Result<TradeReplaySeries, Option<TickStatus>> {
     // The archive may have arrived while other candle jobs had priority in the worker queue.
     // For a chart, answered straight from the ring and not filed: a thinned answer is not a
     // tile, and the chart shows the series it is sent. A tiles reader gets the ring THROUGH
@@ -86,16 +95,18 @@ pub(super) fn serve_ticks_with(
             .filter(|series| preserves_coverage(&series.covered, &baseline_coverage))
         {
             series.candles = stage.candles.clone();
-            return Ok((series, false));
+            return Ok(series);
         }
     }
+    let now_ms = crate::util::time::now_unix_ms_i64();
+    let window = settled_window(request.window, now_ms).ok_or(Some(TickStatus::Failed))?;
     let key: TileKey = (request.address.exchange_key.clone(), request.market.clone());
     let chart_archive =
         request.intent == ReplayIntent::Chart && stage.route.is_none() && stage.archive.is_some();
     let focus = if chart_archive {
-        archive_chart_focus(request.window)
+        archive_chart_focus(window)
     } else {
-        request.window.focus_spans()
+        window.focus_spans()
     };
     // A requester that reads the tiles gets the ring THROUGH them: what the ring holds inside
     // the focus is filed as `Core` tiles before the stage decides what is left to fetch, so a
@@ -152,26 +163,20 @@ pub(super) fn serve_ticks_with(
         }
         let partial = !covered.contains((request.window.from_ms, request.window.to_ms));
         let (ticks, thinning) = fit_ticks_around(ticks, TICK_BUDGET, &request.window.raw_spans());
-        Ok((
-            compose_ticks(
-                request,
-                request.address.venue,
-                ticks,
-                thinning,
-                side_slots,
-                partial,
-                covered,
-                stage.candles.clone(),
-            ),
-            // Not settled: a later capture (the settle pass, a neighbouring trade) may widen
-            // what the tiles hold, and a reopen should see it.
-            true,
+        Ok(compose_ticks(
+            request,
+            request.address.venue,
+            ticks,
+            thinning,
+            side_slots,
+            partial,
+            covered,
+            stage.candles.clone(),
         ))
     };
     // Re-derived rather than trusted from `tick_stage_for`'s own permissive pass: that check ran
     // BEFORE this stage was even queued, and a clock that could not be read then still cannot
     // prove the window is too old now, so the same `now_ms > 0` guard applies here.
-    let now_ms = crate::util::time::now_unix_ms_i64();
     let earliest_ms = match now_ms > 0 {
         true => stage
             .route
@@ -266,9 +271,9 @@ pub(super) fn serve_ticks_with(
     }
     if let Some(status) = archive_limited {
         return match serve_held(status) {
-            Ok((mut series, _)) => {
+            Ok(mut series) => {
                 series.tick_status = status;
-                Ok((series, true))
+                Ok(series)
             }
             Err(_) => Err(Some(status)),
         };
@@ -283,20 +288,20 @@ pub(super) fn serve_ticks_with(
         if archive_retry && held.is_err() {
             let mut series = compose(request, request.address.venue, stage.candles.clone());
             series.tick_status = empty_status;
-            return Ok((series, true));
+            return Ok(series);
         }
-        return held.map(|(mut series, retry)| {
+        return held.map(|mut series| {
             if matches!(empty_status, TickStatus::ArchivePending { .. }) {
                 series.tick_status = empty_status;
             } else if chart_archive && stage.fallback.is_some() {
                 series.tick_status = TickStatus::ContextUnavailable;
             }
-            (series, retry)
+            series
         });
     };
     let deadline = Instant::now() + JOB_DEADLINE;
     let trade_deadline = deadline + (TRADE_DEADLINE - JOB_DEADLINE);
-    let plan = tick_plan(request.window, route, earliest_ms, request.intent);
+    let plan = tick_plan(window, route, earliest_ms, request.intent);
     if plan.slices.is_empty() {
         // The FOCUS itself — the trade, not its optional context — lies entirely before
         // `earliest_ms`: nothing is left for the venue, and the tiles answer alone. With nothing
@@ -326,9 +331,6 @@ pub(super) fn serve_ticks_with(
         residual_ms,
         residual.slices.len()
     );
-    // Whether a reopen must re-walk: the venue refused mid-walk, or the walk was abandoned and
-    // what follows is served from the store alone.
-    let mut retry_on_reopen = false;
     // A weight stop or a 429 cut the walk. A non-empty harvest is still served — the prints
     // were paid for — but it is not a settled tape: the tuner defers on RateLimited.
     let mut host_limited = false;
@@ -452,7 +454,7 @@ pub(super) fn serve_ticks_with(
                 return Err(None);
             }
             series.candles = stage.candles.clone();
-            return Ok((series, false));
+            return Ok(series);
         }
         host_limited = gate::settle_verdict(gate, route.host(), &verdict, asked_at);
         match verdict {
@@ -461,8 +463,7 @@ pub(super) fn serve_ticks_with(
                     mut ticks,
                     covered,
                     complete: walked_whole,
-                    venue_refused,
-                    stop: _,
+                    ..
                 } = harvest;
                 // Clipped to what the walk actually finished (`covered`), not to the request
                 // window: a walk cut short still holds a complete answer for the slices it
@@ -473,7 +474,6 @@ pub(super) fn serve_ticks_with(
                 ticks.retain(|t| t.time_ms.is_finite() && covered.contains_ms(t.time_ms as i64));
                 harvest_coverage = Some(covered);
                 harvest_ticks = ticks;
-                retry_on_reopen = venue_refused || host_limited;
                 complete = walked_whole;
             }
             TickVerdict::Abandoned(reason) => {
@@ -496,7 +496,6 @@ pub(super) fn serve_ticks_with(
                     }
                     _ => {
                         abandoned = Some(reason);
-                        retry_on_reopen = true;
                         complete = false;
                     }
                 }
@@ -601,9 +600,8 @@ pub(super) fn serve_ticks_with(
         series.tick_status = TickStatus::RateLimited {
             retry_in_s: gate.refused_for(route.host(), Instant::now()).unwrap_or(1),
         };
-        retry_on_reopen = true;
     }
-    Ok((series, retry_on_reopen))
+    Ok(series)
 }
 
 /// Use at most two UTC days per trade endpoint and keep any intervening gap as candles.

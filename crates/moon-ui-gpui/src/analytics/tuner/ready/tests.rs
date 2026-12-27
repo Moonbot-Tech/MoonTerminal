@@ -40,6 +40,20 @@ fn eta_waits_for_work_and_warmup_and_stops_at_completion() {
     );
 }
 
+/// A filtered list of 120 rows still reports one complete background batch.
+#[test]
+fn readiness_progress_uses_the_running_batch_even_with_a_short_list() {
+    let _locale = crate::test_locale::force("en");
+    let mut pass = ReadyPass::default();
+    let (_, progress) = pass.begin(key(1, 1), Instant::now());
+    progress.total.store(450, Ordering::Relaxed);
+    progress.done.store(450, Ordering::Relaxed);
+    assert_eq!(
+        pass.status(30, 120).unwrap().0,
+        rust_i18n::t!("analytics.ready.progress", k = 450, m = 450).to_string()
+    );
+}
+
 /// Kept strategies must not inflate measured speed during a partial readiness pass.
 #[test]
 fn partial_eta_excludes_kept_strategies() {
@@ -339,7 +353,7 @@ fn a_tape_move_that_touches_no_tapeless_row_keeps_the_finished_pass() {
     assert!(matches!(pass.run, ReadyRun::Done));
     assert_eq!(pass.counts.len(), 2);
     assert_eq!(
-        pass.status(2),
+        pass.status(1, 2),
         Some((
             rust_i18n::t!("analytics.ready.done", n = 1, m = 2).to_string(),
             false
@@ -736,10 +750,10 @@ fn fit_verdict() -> moon_core::db::tuner::ticks::Verdict {
 #[test]
 fn each_strategy_is_held_to_its_own_memory_cap() {
     let cap = super::super::ticks::state::MAX_RETAINED_BYTES;
-    // Packed prints are 8 bytes; 5/8 of the cap each.
+    // Each tape uses 5/8 of the cap.
     let tape = PackedTape::Packed {
         base_ms: 0,
-        prints: vec![(0u32, 1.0f32); cap / 8 * 5 / 8].into(),
+        prints: vec![(0, 1.0, 1.0); cap / 12 * 5 / 8].into(),
     };
     assert!(tape.bytes() < cap);
     assert!(2 * tape.bytes() > cap);
@@ -1449,7 +1463,7 @@ fn automatic_readiness_waits_for_tape_without_hiding_uncounted_rows() {
     assert!(pass.chosen.is_none());
     for language in moon_core::config::Language::ALL {
         let _locale = crate::test_locale::force(language.code());
-        let (text, warn) = pass.status(10).unwrap();
+        let (text, warn) = pass.status(0, 10).unwrap();
         assert!(!warn && !text.is_empty() && !text.contains("analytics."));
         assert_eq!(
             text,
@@ -1467,7 +1481,7 @@ fn automatic_readiness_waits_for_tape_without_hiding_uncounted_rows() {
     ));
     pass.chosen = None;
     assert!(!pass.pause_for_tape(&mut reads, false, || false, pending));
-    assert!(pass.status(10).is_none());
+    assert!(pass.status(0, 10).is_none());
     assert_eq!(pass.filter(true), ReadyFilter::All);
     let (seq, progress) = pass.begin(same, Instant::now());
     assert_eq!(pass.filter(true), ReadyFilter::All);
@@ -1760,11 +1774,25 @@ fn hidden_readiness_checks_the_resolved_window_without_losing_incremental_reuse(
     let previous = strategy_snapshot(&today, 0);
     for window in windows {
         let mut reads = LatestReads::default();
+        let mut auto = super::AutoPicks::default();
         let mut pass = ReadyPass::default();
         let (seq, _) = pass.begin(key(1, 1), Instant::now());
         assert!(pass.land(seq, Ok(Some(HashMap::new()))).0);
         pass.leave_axis(&mut reads);
-        pass.check_scope(&previous, &strategy_snapshot(&today, 1), &mut reads);
+        let pick_key = super::super::auto_picks::AutoKey {
+            scope_gen: 0,
+            lists_gen: 0,
+            cfg: Default::default(),
+        };
+        let (seq, _) = auto.begin(pick_key);
+        assert!(auto.land(seq, 30, Ok(Some(HashMap::new()))).0);
+        pass.check_scope(
+            &previous,
+            &strategy_snapshot(&today, 1),
+            &mut auto,
+            &mut reads,
+        );
+        assert_eq!(auto.ran, Some(pick_key));
         let none = HashSet::new();
         let same = key(1, 1);
         let stale = pass.stale_strategies(&same, &none, 0);
@@ -1773,7 +1801,13 @@ fn hidden_readiness_checks_the_resolved_window_without_losing_incremental_reuse(
         let stale = pass.stale_strategies(&report, &none, 0);
         assert_eq!(stale, Some(HashSet::new()), "the report can be diffed");
         assert!(!pass.stands(&report, stale.as_ref()), "re-read the deals");
-        pass.check_scope(&previous, &strategy_snapshot(&window, 1), &mut reads);
+        pass.check_scope(
+            &previous,
+            &strategy_snapshot(&window, 1),
+            &mut auto,
+            &mut reads,
+        );
+        assert!(auto.ran.is_none() && auto.launched.is_none());
         assert!(pass.stale_strategies(&report, &none, 0).is_none());
         assert_eq!(pass.view_missing(), ReadyClass::Pending);
     }
@@ -1795,6 +1829,7 @@ fn visible_readiness_retires_held_counts_when_the_resolved_window_changes() {
         assert!(current.same_window(&window.axis, range));
         for manual in [false, true] {
             let mut reads = LatestReads::default();
+            let mut auto = super::AutoPicks::default();
             let mut pass = ReadyPass {
                 selective: manual,
                 ..ReadyPass::default()
@@ -1806,12 +1841,12 @@ fn visible_readiness_retires_held_counts_when_the_resolved_window_changes() {
             let (seq, _) = pass.begin(same, Instant::now());
             let counts = HashMap::from([("1@1".into(), ready(fit, fit))]);
             assert!(pass.land(seq, Ok(Some(counts))).0);
-            pass.check_scope(&previous, &publication, &mut reads);
+            pass.check_scope(&previous, &publication, &mut auto, &mut reads);
             assert_eq!(pass.launched, Some(same));
             assert_eq!(pass.class("1@1"), ReadyClass::Can { fit });
             assert_eq!(pass.held_on_request(manual, &same), manual);
 
-            pass.check_scope(&previous, &current, &mut reads);
+            pass.check_scope(&previous, &current, &mut auto, &mut reads);
             assert!(pass.launched.is_none() && pass.ran.is_none());
             assert_eq!(pass.class("1@1"), ReadyClass::Pending);
             assert!(!pass.held_on_request(manual, &same));
@@ -1828,16 +1863,27 @@ fn visible_readiness_cancels_the_old_window_and_rejects_late_answers() {
     let previous = strategy_snapshot(&today, 0);
     for window in windows {
         let mut reads = LatestReads::default();
+        let mut auto = super::AutoPicks::default();
         let token = reads.replace(&[ReadLane::TicksReady]);
         let search = reads.replace(&[ReadLane::TicksSearch]);
         let mut pass = ReadyPass::default();
         let same = key(1, 1);
         let (old, progress) = pass.begin(same, Instant::now());
         pass.queued = true;
-        pass.check_scope(&previous, &strategy_snapshot(&today, 1), &mut reads);
+        pass.check_scope(
+            &previous,
+            &strategy_snapshot(&today, 1),
+            &mut auto,
+            &mut reads,
+        );
         assert!(!token.is_cancelled() && !progress.is_cancelled() && pass.queued);
 
-        pass.check_scope(&previous, &strategy_snapshot(&window, 0), &mut reads);
+        pass.check_scope(
+            &previous,
+            &strategy_snapshot(&window, 0),
+            &mut auto,
+            &mut reads,
+        );
         assert!(token.is_cancelled() && progress.is_cancelled());
         assert!(!reads.contains(ReadLane::TicksReady) && !pass.queued);
         assert!(!search.is_cancelled() && reads.contains(ReadLane::TicksSearch));

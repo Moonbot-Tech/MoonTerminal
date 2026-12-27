@@ -536,8 +536,6 @@ impl AnalyticsView {
                     service: read.service,
                     untunable: read.untunable,
                     kpi: Vec::new(),
-                    entry_share: (0, 0),
-                    exit_share: (0, 0),
                     accuracy: Default::default(),
                     kinds,
                     now: scope.now,

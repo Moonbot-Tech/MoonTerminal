@@ -45,9 +45,13 @@ impl GroupCount {
         }
     }
 
+    pub(super) fn total(&self) -> usize {
+        self.judged() + self.unjudged
+    }
+
     /// Reproduced trades over every trade with tape, per cent; `None` with none.
     pub fn pct(&self) -> Option<f64> {
-        let n = self.hits + self.misses + self.unjudged;
+        let n = self.total();
         (n > 0).then(|| self.hits as f64 / n as f64 * 100.0)
     }
 
@@ -197,7 +201,7 @@ impl Accuracy {
 
     /// Trades with tape the counts are over.
     pub fn n(&self) -> usize {
-        self.exit.hits + self.exit.misses + self.exit.unjudged
+        self.exit.total()
     }
 }
 

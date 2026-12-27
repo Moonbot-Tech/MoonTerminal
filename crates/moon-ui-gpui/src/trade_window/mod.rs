@@ -267,50 +267,21 @@ pub(super) fn utc_stamps_ms(
     axis.stamp_pair_to_utc_ms(record.buy_stamp(), record.close_stamp(), record.core_uid)
 }
 
-/// Resolve one trade's metadata into the strings its chart captions print.
-///
-/// The STRATEGY is the half that has to happen up here: the replica stores a Delphi-signed id, and
-/// the name behind it lives in the session's strategy store — the same lookup the Report row menu
-/// makes, so a trade names its strategy identically in both places. A core the terminal is no
-/// longer connected to has no name to give, and the id is printed instead: a number the reader can
-/// still match against their own strategy list beats an empty caption.
-///
-/// The id is the RECORD's ([`ChartTradeRecord::strategy_id`]), not a second read of the raw
-/// column: it is the Report's own attribution, so a liquidation the Report credits to its owner
-/// strategy is named — and painted — as that strategy here too.
-///
-/// Args:
-///     backend: Live state holding the session and its strategy store.
-///     core: Core that recorded the trade.
-///     strategy_id: The strategy the Report credits the trade to; `None` for none.
-///     meta: What the replica answered for it.
-///
-/// Returns:
-///     The caption strings, and whether the strategy could actually be NAMED — `false` means the
-///     number is standing in, and the window keeps asking until the core's strategy list arrives.
-pub(super) fn trade_labels(
-    backend: &Backend,
-    core: CoreId,
+/// Use the Report's attributed strategy, including for liquidations. Until a name
+/// arrives the caption shows the same signed id as the Report.
+fn trade_labels(
     strategy_id: Option<i64>,
+    name: Option<&str>,
     meta: &TradeMeta,
-) -> (crate::chartdx::TradeLabels, bool) {
-    let name = strategy_id.and_then(|id| strategy_name(backend, core, id));
-    // Named when there was nothing to name, too: a trade that carries no strategy at all is not
-    // waiting for one to arrive.
-    let named = strategy_id.is_none() || name.is_some();
-    let strategy = name
-        // The signed number, because that is what the Report's own `strategyid` cell shows the
-        // reader — a caption standing in for a name has to match the table the window opened from.
-        .or_else(|| strategy_id.map(|id| id.to_string()))
-        .unwrap_or_default();
-    (
-        crate::chartdx::TradeLabels {
-            strategy,
-            detect: meta.detect.clone(),
-            sell_reason: meta.sell_reason.clone(),
-        },
-        named,
-    )
+) -> std::rc::Rc<crate::chartdx::TradeLabels> {
+    std::rc::Rc::new(crate::chartdx::TradeLabels {
+        strategy: name
+            .map(str::to_owned)
+            .or_else(|| strategy_id.map(|id| id.to_string()))
+            .unwrap_or_default(),
+        detect: meta.detect.clone(),
+        sell_reason: meta.sell_reason.clone(),
+    })
 }
 
 /// What one worker answer does to an already-drawn (or still-loading) window.
@@ -323,8 +294,6 @@ pub(super) struct Fold {
     /// empty message; once it is [`TradeWindowState::Ready`], only a tick upgrade or a terminal
     /// answer that resolves its provisional `Pending` caption is let through.
     pub accept: bool,
-    /// Whether the user's own candle mode should be restored before this outcome is drawn.
-    pub restore_candle_mode: bool,
     /// Whether the trade's arrows and viewport should be (re)framed for this outcome.
     pub frame: bool,
 }
@@ -372,11 +341,6 @@ pub(super) fn fold_outcome(
     };
     Fold {
         accept,
-        // Keyed on the outcome's SOURCE, never on its position in the sequence: protocol item 2's
-        // reopen case delivers a settled `Ticks` series as the FIRST outcome, and a position-keyed
-        // rule would leave a reopened window stuck in the candle stage's forced mode.
-        restore_candle_mode: accept
-            && matches!(outcome, TradeReplayOutcome::Ready(series) if series.source.is_ticks()),
         // The upgrade re-uses the picture already framed rather than re-framing it, so a user who
         // panned while the ticks loaded is not yanked back to the trade.
         frame: accept && !published_this_sequence,
@@ -395,8 +359,8 @@ pub(super) fn fold_outcome(
 ///
 /// Returns:
 ///     The user's own name for it, or `None` while that core's list has not arrived.
-fn strategy_name(backend: &Backend, core: CoreId, id: i64) -> Option<String> {
-    crate::strategies::logic::row(backend.session.store(), core, id as u64).map(|s| s.name.clone())
+fn strategy_name(backend: &Backend, core: CoreId, id: i64) -> Option<&str> {
+    crate::strategies::logic::row(backend.session.store(), core, id as u64).map(|s| s.name.as_str())
 }
 
 /// One trade-detail window.
@@ -420,7 +384,7 @@ pub(crate) struct TradeWindowView {
     history_generation: u64,
     /// This window's drawing preference, remembered for later opens.
     show_other_trades: bool,
-    /// Frame the window on the trade itself rather than on the fixed context; see [`frame`].
+    /// Include entry placement and nearby trades when framing the fills; see [`frame`].
     fit_trade: bool,
     /// Whether the reader asked for the fitted frame IN THIS WINDOW (ticked the fit switch or the
     /// neighbours while it is on). Until then the window stays on the trade's own fills — the
@@ -475,11 +439,6 @@ pub(crate) struct TradeWindowView {
     /// tick upgrade landing on top of it does not yank back a user who panned while it loaded.
     /// Reset to `false` every [`Self::fetch`], set once `fold_outcome`'s `frame` fires.
     framed_this_sequence: bool,
-    /// The mode the user's own chart is actually on, captured in `window.rs` before the candle
-    /// stage's `CANDLE_MODE_OFF` force is applied. A tick outcome restores it — see
-    /// [`Self::restore_candle_mode`] — because a tick series has no reason to hide behind that
-    /// force: it draws points, not candles.
-    user_candle_mode: u8,
     /// Monotonic dispatch counter, so a Retry supersedes an in-flight fetch instead of racing it.
     sequence: u64,
     /// What the replica said this trade carried — detect line and exit reason — kept so the
@@ -490,9 +449,8 @@ pub(crate) struct TradeWindowView {
     /// rebuilding it, so there is no second chance anywhere else. The id itself is
     /// [`Self::record`]'s, the Report's own attribution.
     meta: TradeMeta,
-    /// Whether the strategy still has to be named. Cleared the moment it is, so the backend
-    /// observer stops walking a core's strategy list — which runs into the thousands — per notify.
-    strategy_pending: bool,
+    /// Shared by the rail and the chart. Search the live list only once per revision.
+    live_strategy_name: Option<String>,
     /// Strategy revision this window last searched, so an unchanged list costs one compare.
     ///
     /// `None` covers "that core is not in the store at all", which is its own state and must not
@@ -655,7 +613,7 @@ impl TradeWindowView {
         cx.notify();
     }
 
-    /// Switch between framing on the trade and framing on the fixed context, and remember it.
+    /// Remember whether the frame should include nearby trades and entry placement.
     fn set_fit_trade(&mut self, fit: bool, cx: &mut Context<Self>) {
         if self.fit_trade == fit {
             return;
@@ -723,7 +681,7 @@ impl TradeWindowView {
         }
         self.show_labels = show;
         let embedded = self.host.embedded();
-        let labels = self.backend.update(cx, |backend, _| {
+        self.backend.update(cx, |backend, _| {
             let slot = match embedded {
                 true => &mut backend.layout.analytics_trade_labels,
                 false => &mut backend.layout.trade_window_labels,
@@ -732,10 +690,13 @@ impl TradeWindowView {
                 *slot = Some(show);
                 backend.layout_dirty = true;
             }
-            show.then(|| {
-                let strategy_id = self.record.strategy_id;
-                std::rc::Rc::new(trade_labels(backend, self.core, strategy_id, &self.meta).0)
-            })
+        });
+        let labels = show.then(|| {
+            trade_labels(
+                self.record.strategy_id,
+                self.live_strategy_name.as_deref(),
+                &self.meta,
+            )
         });
         self.panel.update(cx, |panel, pcx| {
             panel.attach_trade_labels(labels, pcx);
@@ -913,23 +874,12 @@ impl TradeWindowView {
         .detach();
     }
 
-    /// Name the trade's strategy once the core's list has arrived, and hand it to the chart.
-    ///
-    /// Called from the backend observer. Cheap while there is nothing to do: one boolean.
-    ///
-    /// Args:
-    ///     cx: View context.
-    fn retry_strategy_name(&mut self, cx: &mut Context<Self>) {
-        if !self.strategy_pending {
-            return;
-        }
+    /// Follow renames while this window stays open. A partial list or a deletion
+    /// updates the rail's live status but does not erase a name already on the chart.
+    fn follow_strategy_name(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.record.strategy_id else {
-            self.strategy_pending = false;
             return;
         };
-        // The core's own strategy revision, compared BEFORE the list is walked: this runs on every
-        // backend notification, the list runs into the thousands, and a core that never connects
-        // would otherwise be searched for the window's whole life.
         let backend = self.backend.read(cx);
         let rev = backend
             .session
@@ -940,29 +890,17 @@ impl TradeWindowView {
             return;
         }
         self.strategies_rev = rev;
-        // A list that does not hold this id is NOT a reason to stop: the feed republishes the whole
-        // set whenever its signature moves, and a set that is still filling publishes as non-empty,
-        // so "not there yet" and "deleted since the trade closed" look identical here. The cost of
-        // keeping the door open is one walk per REVISION — the gate above is what makes that cheap
-        // — and a deleted strategy simply keeps printing its number, which is the honest answer.
-        let Some(name) = strategy_name(backend, self.core, id) else {
+        let name = strategy_name(backend, self.core, id);
+        if name == self.live_strategy_name.as_deref() {
             return;
-        };
-        self.strategy_pending = false;
-        // Switched off, the name waits in the store: the switch builds the captions afresh.
-        if self.show_labels {
-            let labels = std::rc::Rc::new(crate::chartdx::TradeLabels {
-                strategy: name,
-                detect: self.meta.detect.clone(),
-                sell_reason: self.meta.sell_reason.clone(),
-            });
+        }
+        self.live_strategy_name = name.map(str::to_owned);
+        if self.show_labels && name.is_some() {
+            let labels = trade_labels(Some(id), name, &self.meta);
             self.panel.update(cx, |panel, pcx| {
-                panel.attach_trade_labels(Some(labels), pcx);
+                panel.attach_trade_labels(Some(labels), pcx)
             });
         }
-        // The rail's strategy block reads `strategy_pending` on render. This view's repaint must
-        // not depend on the panel's own notify above reaching the window: state of THIS view
-        // changed, so THIS view says so.
         cx.notify();
     }
 
@@ -1187,9 +1125,6 @@ impl TradeWindowView {
                 let ends =
                     focus.is_split() && series.covered.is_split() && series.covered.covers(&focus);
                 let brand = series.venue.map(|venue| venue.brand);
-                if fold.restore_candle_mode {
-                    self.restore_candle_mode(cx);
-                }
                 self.publish(series, fold.frame, cx);
                 if fold.frame {
                     self.framed_this_sequence = true;
@@ -1216,22 +1151,6 @@ impl TradeWindowView {
         };
         self.note_chart_gap(gap, cx);
         cx.notify();
-    }
-
-    /// Restore the user's own candle mode once a tick series is about to be drawn.
-    ///
-    /// `window.rs` forces candles on while no tick series has arrived because a candle replay has
-    /// no ticks; a tick series does, so that force's reason is gone and the user's real choice —
-    /// including Off, a pure tick chart — comes back.
-    ///
-    /// Args:
-    ///     cx: View context.
-    fn restore_candle_mode(&mut self, cx: &mut Context<Self>) {
-        // Through the one rule the constructor and the popup use, with ticks declared on screen:
-        // the caller is about to publish a tick series, so Off is honoured.
-        let view = settings::pinned_candle_view(self.candle_cfg(cx), true);
-        self.panel
-            .update(cx, |panel, pcx| panel.set_candle_view(Some(view), pcx));
     }
 
     /// The price scale this window's chart is set to, for its own control to state.
@@ -1289,8 +1208,7 @@ impl TradeWindowView {
     ///         are skipped and only the chart's own rows are replaced.
     ///     cx: View context.
     fn publish(&mut self, series: TradeReplaySeries, first_publish: bool, cx: &mut Context<Self>) {
-        // The frame this window wants, by the one rule `reframe` applies later — fitted to the
-        // trade or on the fixed context. Skipped entirely on an upgrade: the frame this trade
+        // Use the same frame as `reframe`. Skip it on an upgrade: the frame this trade
         // opened on is not recomputed, only reused. The stamps are resolved on the same axis the
         // fetch resolved its own, so the frame and the fetched rows describe the same instants.
         let frame = first_publish.then(|| self.wanted_frame(cx)).flatten();
@@ -1301,7 +1219,10 @@ impl TradeWindowView {
         // (`chartdx/trade_history_sync.rs`) already applies the axis inside
         // `append_trade_history_geometry`.
         let history = first_publish.then(|| self.chart_history(cx));
+        // The previous series may have allowed candles to be off. Use the incoming source.
+        let view = settings::pinned_candle_view(self.candles_followed, series.source.is_ticks());
         self.panel.update(cx, |panel, pcx| {
+            panel.set_candle_view(Some(view), pcx);
             panel.attach_trade_replay(Some(std::rc::Rc::new(series)), pcx);
             let Some(history) = history else {
                 return;

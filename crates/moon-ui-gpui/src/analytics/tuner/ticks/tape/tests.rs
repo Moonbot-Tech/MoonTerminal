@@ -9,13 +9,12 @@ fn tick(time_ms: f64, price: f32, qty: f32, side: Side) -> Tick {
     }
 }
 
-/// What the model reads of a print — time, price, side — comes back unchanged.
-fn as_read(t: &Tick) -> (f64, f32, bool) {
-    (t.time_ms, t.price, matches!(t.side, Side::Sell))
+fn as_read(t: &Tick) -> (f64, f32, f32, Side) {
+    (t.time_ms, t.price, t.qty, t.side)
 }
 
 #[test]
-fn a_tape_packs_to_eight_bytes_a_print_and_comes_back_as_the_model_reads_it() {
+fn a_packed_print_holds_all_four_inputs_in_twelve_bytes() {
     let ticks = vec![
         tick(1_790_129_435_428.0, 2.799, 12.0, Side::Sell),
         tick(1_790_129_435_428.0, 2.799, 3.0, Side::Buy),
@@ -25,15 +24,11 @@ fn a_tape_packs_to_eight_bytes_a_print_and_comes_back_as_the_model_reads_it() {
     let tape = PackedTape::pack(ticks.clone());
     assert!(matches!(tape, PackedTape::Packed { .. }));
     assert_eq!(tape.len(), 4);
-    assert_eq!(tape.bytes(), 4 * 8);
+    assert_eq!(tape.bytes(), 4 * 12);
     let back = tape.unpack();
     assert_eq!(
         back.iter().map(as_read).collect::<Vec<_>>(),
         ticks.iter().map(as_read).collect::<Vec<_>>()
-    );
-    assert!(
-        back.iter().all(|t| t.qty == 0.0),
-        "the quantity is not kept"
     );
 }
 
@@ -43,10 +38,9 @@ fn a_tape_that_would_lose_something_is_kept_as_it_came() {
         let tape = PackedTape::pack(ticks.clone());
         assert!(matches!(tape, PackedTape::Plain(_)), "{ticks:?}");
         assert_eq!(tape.bytes(), ticks.len() * std::mem::size_of::<Tick>());
-        let full = |t: &Tick| (as_read(t), t.qty);
         assert_eq!(
-            tape.unpack().iter().map(full).collect::<Vec<_>>(),
-            ticks.iter().map(full).collect::<Vec<_>>()
+            tape.unpack().iter().map(as_read).collect::<Vec<_>>(),
+            ticks.iter().map(as_read).collect::<Vec<_>>()
         );
     };
     // A fractional millisecond.
@@ -67,6 +61,57 @@ fn a_tape_that_would_lose_something_is_kept_as_it_came() {
     ]);
     // A price the sign bit cannot carry.
     plain(vec![tick(1_000.0, 0.0, 1.0, Side::Sell)]);
+}
+
+/// Small dips do not move the weighted stop. Large ones do. The volume
+/// expression needs the same quantities even when no stop fires.
+#[test]
+fn packed_variants_keep_weighted_stops_and_volume_exits() {
+    use moon_core::db::tuner::ticks::{
+        EntryParams, ExitKind, ExitParams, ModelSettings, StopAnchor, custom_ema, simulate,
+    };
+    let mut deal = crate::test_support::fixtures::deals(1).pop().unwrap();
+    deal.buy_ms = 10_000;
+    deal.close_ms = 11_000;
+    deal.buy_price = 100.0;
+    deal.sell_price = 102.0;
+    let mut exit = ExitParams {
+        sell_price_pct: 2.0,
+        stop_loss_pct: -3.0,
+        use_market_order: true,
+        model: ModelSettings {
+            latency_ms: 100.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    deal.stop_anchor = Some(StopAnchor::of(&deal, &exit, None));
+    let check = |ticks: Vec<Tick>, exit: &ExitParams, expected| {
+        let run = |t: &[Tick]| simulate(&deal, t, &EntryParams::Fact, exit, None);
+        let original = run(&ticks);
+        assert_eq!(original.exit.unwrap().kind, expected);
+        assert_eq!(run(&PackedTape::pack(ticks).unpack()), original);
+    };
+    exit.stop_loss_pct = -1.0;
+    for (dip, other, expected) in [(1., 9., ExitKind::Take), (9., 1., ExitKind::Stop)] {
+        let prints = [0, 300, 350, 380, 390, 430, 460, 470, 600, 1000].map(|ms| {
+            let (price, qty) = match ms {
+                380 | 460 => (98., dip),
+                1000 => (102., other),
+                _ => (100., other),
+            };
+            tick(10_000. + f64::from(ms), price, qty, Side::Sell)
+        });
+        check(prints.to_vec(), &exit, expected);
+    }
+    exit.custom_ema = Some(Arc::new(custom_ema::parse("Vol(0,5s)>100").unwrap()));
+    let prints = (5..=12)
+        .map(|s| {
+            let qty = if s == 10 { 0.5 } else { 0.01 };
+            tick(f64::from(s * 1000), 100., qty, Side::Sell)
+        })
+        .collect();
+    check(prints, &exit, ExitKind::CustomEma);
 }
 
 #[test]

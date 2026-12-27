@@ -191,8 +191,7 @@ pub struct Inputs<'a> {
     pub deal: &'a Deal,
     /// Where it was traded; `None` for an exchange the terminal's directory does not name.
     pub venue: Option<Venue>,
-    /// Its prints WITH their quantities in coins, ascending. The tuner's table keeps them without
-    /// (`PackedTape`); the tape store has them.
+    /// Its prints with their quantities in coins, ascending.
     pub ticks: &'a [Tick],
     /// What the prints are exhaustive over.
     pub covered: &'a Coverage,

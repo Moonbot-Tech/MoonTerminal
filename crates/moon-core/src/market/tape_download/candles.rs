@@ -100,7 +100,7 @@ pub(super) fn fives(
     stop: &AtomicBool,
 ) -> Result<Vec<ChartCandle>, Lack> {
     let read = || {
-        let rows = klines.read_range_waiting(of.0, of.2, 5, from_ms, to_ms - 1);
+        let rows = klines.read_range(of.0, of.2, 5, from_ms, to_ms - 1);
         rows.ok_or(Lack::Silent)
     };
     let rows = read()?;

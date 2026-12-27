@@ -67,13 +67,7 @@ pub(super) const TICK_PAGE_BUDGET: usize = 60;
 #[allow(clippy::large_enum_variant)]
 pub(super) enum Remembered {
     /// Rows to draw.
-    Ready {
-        series: TradeReplaySeries,
-        /// Whether these rows are already a SETTLED tick series, so a reopen never re-asks for
-        /// ticks it already has, and a fresh entry (candles only, no tick attempt made yet) still
-        /// earns one.
-        ticks_settled: bool,
-    },
+    Ready(TradeReplaySeries),
     /// The venue answered and its answer held nothing in this window.
     Empty,
 }
@@ -282,10 +276,11 @@ impl NativeWait {
         }
     }
 
-    /// Finish on usable native data or expiry; otherwise retain the original fallback and retry.
+    /// Finish on usable prints, a final archive answer or expiry.
     pub(super) fn advance(
         &mut self,
         native: Option<TradeReplaySeries>,
+        archives_settled: bool,
         now: Instant,
     ) -> Option<TradeReplayOutcome> {
         let required = match &self.fallback {
@@ -299,7 +294,7 @@ impl NativeWait {
                 &self.fallback,
             )));
         }
-        if now >= self.expires {
+        if archives_settled || now >= self.expires {
             return Some(self.fallback.clone());
         }
         self.next = now + Duration::from_millis(500);

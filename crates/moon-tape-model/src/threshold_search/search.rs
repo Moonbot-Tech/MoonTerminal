@@ -153,7 +153,7 @@ pub fn cap_global_pool() {
 }
 
 /// Logical cores a machine must have before the tuner offers its most expensive settings.
-pub const HEAVY_SEARCH_MIN_CORES: usize = 16;
+pub const HEAVY_SEARCH_MIN_CORES: usize = 8;
 
 /// Whether this machine is offered the tuner's expensive settings at all: automatic field-set
 /// composition, the finest quantile depth, and the higher restart ceiling.

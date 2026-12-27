@@ -137,7 +137,7 @@ pub(in crate::analytics::tuner) const DEAL_COLS: &[DealCol] = &[
     col(
         COL_DURATION,
         "analytics.ticks.col.duration",
-        52.0,
+        64.0,
         44.0,
         Align::Right,
         false,
@@ -145,7 +145,7 @@ pub(in crate::analytics::tuner) const DEAL_COLS: &[DealCol] = &[
     col(
         COL_HELD,
         "analytics.ticks.col.held",
-        84.0,
+        100.0,
         64.0,
         Align::Center,
         false,

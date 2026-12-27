@@ -60,7 +60,7 @@ impl MarketDataSource {
     ) -> Option<LiveTicks> {
         let address = self.replay_address(core).ok()?;
         let last_tick_ms = self.latest_trade_ms(core, market);
-        let (donors, archive) = self.venue_donors(&address);
+        let (donors, archive, _) = self.venue_donors(&address);
         let mut best: Option<LiveTicks> = None;
         for (provider, slot) in donors {
             let Some((client, epoch)) = slot.get_with_epoch() else {
@@ -120,7 +120,7 @@ impl MarketDataSource {
         let Ok(address) = self.replay_address(core) else {
             return out;
         };
-        let (donors, _archive) = self.venue_donors(&address);
+        let (donors, _, _) = self.venue_donors(&address);
         for (_provider, slot) in donors {
             if out.marks.is_some() && out.liquidations.is_some() {
                 break;
@@ -185,9 +185,9 @@ impl MarketDataSource {
         address: &ReplayAddress,
         market: &str,
         window: ReplayWindow,
-    ) -> Option<CoreReplayTicks> {
-        self.core_ticks(address, market, window, CoreSpanRule::BracketPosition, None)
-            .0
+    ) -> (Option<CoreReplayTicks>, bool) {
+        let read = self.core_ticks(address, market, window, CoreSpanRule::BracketPosition, None);
+        (read.best, read.all_settled)
     }
 
     /// Copy whatever a matching core's ring holds inside `[from_ms, to_ms]` — the capture a
@@ -237,13 +237,14 @@ impl MarketDataSource {
             long_position_ms: crate::market::trade_replay::long_position_ms(),
             over_budget: false,
         };
-        self.core_ticks(
+        let read = self.core_ticks(
             address,
             market,
             window,
             CoreSpanRule::Overlap,
             archive_deadline,
-        )
+        );
+        (read.best, read.answered_miss)
     }
 
     /// Ask every matching core for `market`'s chart archive and wait, up to
@@ -256,7 +257,7 @@ impl MarketDataSource {
     /// per market and client the wait is real; later calls return at once.
     pub(crate) fn await_core_archive(&self, address: &ReplayAddress, market: &str) {
         let deadline = std::time::Instant::now() + super::ARCHIVE_WAIT;
-        let (donors, archive) = self.venue_donors(address);
+        let (donors, archive, _) = self.venue_donors(address);
         // The first core that answers is enough: its ring is the one the capture copies, and
         // every further ask is another multi-megabyte archive for the same prints.
         for (provider, slot) in donors {
@@ -286,26 +287,30 @@ impl MarketDataSource {
         }
     }
 
-    /// Every connected core on `address`'s exchange, with the archive gate — read under one lock.
+    /// Every known core on the exchange, including slots still waiting for a client.
     fn venue_donors(
         &self,
         address: &ReplayAddress,
     ) -> (
         Vec<(CoreId, crate::feed::SharedMoonClient)>,
         std::sync::Arc<super::archive::ArchiveGate>,
+        usize,
     ) {
         let inner = self.inner.read().expect("market source poisoned");
-        let donors: Vec<_> = inner
+        let mut total = 0;
+        let donors = inner
             .core_venue
             .iter()
             .filter_map(|(id, venue)| {
                 let exchange = venue.id;
-                (format!("{}:{:08x}", exchange.code, exchange.dex) == address.exchange_key)
-                    .then(|| inner.clients.get(id).map(|slot| (*id, slot.clone())))
-                    .flatten()
+                if format!("{}:{:08x}", exchange.code, exchange.dex) != address.exchange_key {
+                    return None;
+                }
+                total += 1;
+                inner.clients.get(id).map(|slot| (*id, slot.clone()))
             })
             .collect();
-        (donors, inner.archive.clone())
+        (donors, inner.archive.clone(), total)
     }
 
     /// Copy the best donor span and separately retain clean, answered window misses.
@@ -318,8 +323,9 @@ impl MarketDataSource {
         // One deadline for every donor, and the caller's for every span: a venue with a dozen
         // cores, or a long position's two ends, must not wait a dozen times.
         deadline: Option<std::time::Instant>,
-    ) -> (Option<CoreReplayTicks>, bool) {
-        let (donors, archive) = self.venue_donors(address);
+    ) -> DonorRead {
+        let (donors, archive, total) = self.venue_donors(address);
+        let mut settled = 0;
         let mut best: Option<CoreReplayTicks> = None;
         let mut answered_miss = false;
         for (provider, slot) in donors {
@@ -385,6 +391,8 @@ impl MarketDataSource {
             let Some(reader) = readers.futures_trades.or(readers.spot_trades) else {
                 continue;
             };
+            let archive_settled = rule == CoreSpanRule::BracketPosition
+                && archive.replay_settled(provider, market, epoch);
             // Inspect bounds across the retained ring, but copy only the narrow tick window.
             // Total ring length does not spend the replay's copy budget.
             let captured = reader.with_last(reader.capacity(), |view| {
@@ -397,6 +405,9 @@ impl MarketDataSource {
                         side: if row.is_buy() { Side::Buy } else { Side::Sell },
                     })
                 });
+                if archive_settled && capture.last >= window.close_ms {
+                    settled += 1;
+                }
                 let (ticks, missed) = capture.finish_answer(archive_answered);
                 answered_miss |= missed;
                 ticks
@@ -417,7 +428,11 @@ impl MarketDataSource {
                 break;
             }
         }
-        (best, answered_miss)
+        DonorRead {
+            best,
+            answered_miss,
+            all_settled: total > 0 && settled == total,
+        }
     }
 }
 
@@ -487,6 +502,13 @@ fn serves_exchange(snapshot: &moonproto::MoonClientSnapshot, exchange_key: &str)
         info.dex_name.as_deref().unwrap_or_default(),
     );
     format!("{}:{:08x}", exchange.code, exchange.dex) == exchange_key
+}
+
+/// A clean miss by one capture donor does not settle a chart waiting on all donors.
+struct DonorRead {
+    best: Option<CoreReplayTicks>,
+    answered_miss: bool,
+    all_settled: bool,
 }
 
 /// What a ring must hold before its copy of a window counts.

@@ -22,10 +22,9 @@
 //!
 //! Per `(exchange, market)`, the union of its trades' windows, in segments of the stretch the lists
 //! vouch for ([`store`]). A list that stops arriving leaves an honest gap: the segment ends and the
-//! next begins when lists come again. Retention follows the tape's settings: a station drops what
-//! is older than its tape's age limit, and either host drops the oldest first only when its disk
-//! reaches the shared reserve ([`crate::disk`]), as the tape does, and on a terminal never what lies
-//! over a tape it holds ([`RuntimeConfig::tapes`]) — so the file holds as far back as the tape. Emulator trades are recorded only while the tape records them, and when a switch
+//! next begins when lists come again. A station drops what is older than its tape's age limit.
+//! A disk shortfall cannot be recovered by deleting rows from this file. Emulator trades are
+//! recorded only while the tape records them, and when a switch
 //! narrows, the tape's own retention pass hands its keep map here ([`Runtime::apply_keep`]), so the price
 //! history of the trades the tape drops goes with it.
 //!
@@ -197,27 +196,7 @@ impl QuoteStore {
 
 use crate::ids::KeepMap;
 use crate::ids::TradeId;
-use crate::store::trade::{SavedStretches, Spared, Words};
 use moon_tape_model::coverage::Coverage;
-
-/// What the file may hold in use: its size on disk plus what the disk can still spare above the
-/// shared reserve, the tape's own rule ([`crate::disk`]). Below the reserve the ceiling falls under
-/// the file's size by the shortfall, and retention frees that much, oldest end first. Freed pages
-/// stay in the file and take the next writes, so the disk figure does not move and the next pass
-/// finds nothing more to free: the file stops growing, save by what [`Store::trim`] spares. A disk
-/// that cannot be measured imposes no ceiling.
-///
-/// Args:
-///     file: Bytes of the file's pages, free ones included.
-///     disk: `(free, total)` of the file's filesystem, when it could be measured.
-fn ceiling(file: u64, disk: Option<(u64, u64)>) -> u64 {
-    match disk {
-        Some((free, total)) if total != 0 => file
-            .saturating_add(free)
-            .saturating_sub(crate::disk::reserve(total)),
-        _ => u64::MAX,
-    }
-}
 
 /// How often the thread looks at its queues.
 const TICK: Duration = Duration::from_millis(250);
@@ -255,9 +234,6 @@ pub struct RuntimeConfig {
     pub window: fn() -> Window,
     /// Read the host retention cutoff for the supplied Unix timestamp.
     pub retention_edge_ms: fn(i64) -> Option<i64>,
-    /// Every stretch of prints a run may read the prices over: the size ceiling leaves them, and
-    /// deletes nothing while this fails. Empty on a host whose tapes no run reads.
-    pub tapes: SavedStretches,
 }
 
 impl RuntimeConfig {
@@ -581,7 +557,6 @@ fn tx(writer: &Writer, config: RuntimeConfig) -> std::io::Result<&Tx> {
     if !started
         && (!std::ptr::fn_addr_eq(active.config.window, config.window)
             || !std::ptr::fn_addr_eq(active.config.retention_edge_ms, config.retention_edge_ms)
-            || !std::ptr::fn_addr_eq(active.config.tapes, config.tapes)
             || !same_path(
                 active
                     .path
@@ -690,12 +665,6 @@ fn run(
         }
     };
     let mut rec = Recorder::new(store);
-    let words = Words {
-        target: LOG_TARGET,
-        file: "price recorder",
-        owner: "tapes held or still to come",
-    };
-    let mut spared = Spared::of(config.tapes, words);
     rec.path = Some(path);
     let started = Instant::now();
     let mut next_flush = started + FLUSH_EVERY;
@@ -755,7 +724,7 @@ fn run(
         }
         if now >= next_retention {
             next_retention = now + RETENTION_EVERY;
-            rec.retention(now_ms, config.retention_edge_ms, &mut spared);
+            rec.retention((config.retention_edge_ms)(now_ms));
         }
         if now >= next_summary {
             next_summary = now + SUMMARY_EVERY;
@@ -927,30 +896,12 @@ impl Recorder {
         result
     }
 
-    /// Age (a station's tape limit) and disk retention.
-    fn retention(
-        &mut self,
-        now_ms: i64,
-        retention_edge_ms: fn(i64) -> Option<i64>,
-        spared: &mut Spared,
-    ) {
-        let Some(store) = self.store.as_mut() else {
+    /// Only the configured station retention period expires recorded prices.
+    fn retention(&mut self, edge_ms: Option<i64>) {
+        let (Some(store), Some(edge)) = (&self.store, edge_ms) else {
             return;
         };
-        let edge = retention_edge_ms(now_ms);
-        let file = match store.file_bytes() {
-            Ok(file) => file,
-            Err(e) => {
-                log::warn!(target: LOG_TARGET, "price recorder: retention could not size the file: {e}");
-                return;
-            }
-        };
-        let disk = self
-            .path
-            .as_deref()
-            .and_then(std::path::Path::parent)
-            .and_then(crate::disk::disk_space);
-        match store.trim(edge, ceiling(file, disk), spared, now_ms) {
+        match store.trim(edge) {
             Ok(0) => {}
             Ok(rows) => {
                 log::info!(target: LOG_TARGET, "price recorder: retention removed {rows} segments")

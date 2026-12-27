@@ -604,7 +604,7 @@ impl TradeWindowView {
         let Some((_, series)) = self.ticker.as_ref().and_then(|ticker| ticker.fed.clone()) else {
             return;
         };
-        let view = self.drawn_candles(self.candle_cfg(cx));
+        let view = self.drawn_candles(self.candles_followed);
         self.panel.update(cx, |panel, pcx| {
             panel.set_candle_view(Some(view), pcx);
             panel.attach_trade_replay(Some(series), pcx);

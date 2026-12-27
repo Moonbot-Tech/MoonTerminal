@@ -415,40 +415,31 @@ impl AnalyticsView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let population = self.ticks.population();
-        let (fit, covered, entry, exit, replayable, entry_on) = self
+        let fit = population.fit;
+        let replayable = population.replayable;
+        let (accuracy, entry_on) = self
             .ticks
             .data
             .data()
-            .map(|d| {
-                (
-                    population.fit,
-                    population.covered,
-                    d.entry_share,
-                    d.exit_share,
-                    population.replayable,
-                    d.entry_modelled(),
-                )
-            })
+            .map(|d| (d.accuracy, d.entry_modelled()))
             .unwrap_or_default();
-        let share = |(hits, n): (usize, usize)| -> String {
-            if n == 0 {
-                "—".to_string()
-            } else {
-                format!("{:.0} %", hits as f64 / n as f64 * 100.0)
-            }
+        let share = |group: accuracy::GroupCount| {
+            group
+                .pct()
+                .map_or_else(|| "—".to_string(), |pct| format!("{pct:.0} %"))
         };
         // Each replay uses its deal's own held trail, as the columns and search do.
         let mut subset_sub = t!(
             "analytics.ticks.subset_sub",
             n = fit,
-            m = covered,
+            m = accuracy.n(),
             // A kind without an entry model reproduces no entry: its share would read 0 %.
             entry = if entry_on {
-                share(entry)
+                share(accuracy.entry)
             } else {
                 "—".to_string()
             },
-            exit = share(exit)
+            exit = share(accuracy.exit)
         )
         .to_string();
         if replayable > 0 {
@@ -723,11 +714,11 @@ fn fetch_wait_text(wait: Duration) -> String {
 fn duration_text(ms: i64) -> String {
     let s = ms.max(0) as f64 / 1000.0;
     if s < 60.0 {
-        format!("{s:.0}s")
+        format!("{s:.0}{}", t!("chart_labels.unit_second"))
     } else if s < 3600.0 {
-        format!("{:.1}m", s / 60.0)
+        format!("{:.1}{}", s / 60.0, t!("chart_labels.unit_minute"))
     } else {
-        format!("{:.1}h", s / 3600.0)
+        format!("{:.1}{}", s / 3600.0, t!("chart_labels.unit_hour"))
     }
 }
 

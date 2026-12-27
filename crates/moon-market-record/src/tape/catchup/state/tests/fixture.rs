@@ -122,7 +122,7 @@ pub(super) mod catchup {
     ) -> CatchupPlan {
         tape::plan_refs(
             &trades.iter().collect::<Vec<_>>(),
-            held,
+            |trade| Some(held(trade)),
             latched,
             shape,
             PlanningWindow {

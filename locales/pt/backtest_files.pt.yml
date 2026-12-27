@@ -74,3 +74,4 @@ backtest_files.cut.part: "Não há negócios de todo o tempo, entrarão %{held}.
 backtest_files.cut.gap: "Há uma lacuna dentro: entrarão %{n} trechos, %{held} no total."
 backtest_files.cut.into_file: "Para um arquivo"
 backtest_files.cut.into_set: "Para um conjunto"
+backtest_files.dialog_failed: "Não foi possível abrir a janela de seleção de ficheiros. %{error}"

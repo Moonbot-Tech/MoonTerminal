@@ -220,6 +220,8 @@ fn the_ready_column_is_migrated_in_once() {
         "a hide saved after the column is kept"
     );
     let fresh = restore_strat_columns(None, None, None, None, None);
+    assert_eq!(fresh.coins, STRAT_COLS_DEFAULT_COINS);
+    assert_eq!(fresh.filter, STRAT_COLS_DEFAULT);
     assert_ne!(
         fresh.ticks.unwrap_or(0) & COL_BIT_READY,
         0,

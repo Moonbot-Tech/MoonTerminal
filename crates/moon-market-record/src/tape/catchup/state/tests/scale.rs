@@ -24,7 +24,7 @@ fn tape_scale_catchup_prepare() {
     let mut state = fixture_state();
     state.submit(rows);
     let mut samples = Vec::new();
-    for repetition in 0..5 {
+    for _ in 0..5 {
         let reads = std::cell::Cell::new(0);
         let started = std::time::Instant::now();
         let planned = state.prepare(
@@ -37,9 +37,8 @@ fn tape_scale_catchup_prepare() {
             true,
         );
         let elapsed = started.elapsed().as_secs_f64() * 1_000.0;
-        let expected = if repetition == 0 { 20_000 } else { 0 };
-        assert_eq!(planned.too_fresh, expected);
-        assert_eq!(reads.get(), expected as usize);
+        assert!(planned.jobs.is_empty());
+        assert_eq!(reads.get(), 0);
         println!(
             "[tape_scale] catchup_prepare rows=20000 held_reads={} elapsed_ms={elapsed:.3}",
             reads.get()

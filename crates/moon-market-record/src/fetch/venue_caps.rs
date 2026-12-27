@@ -435,6 +435,17 @@ pub enum TradeRoute {
 }
 
 impl TradeRoute {
+    /// Whether an interrupted page proves coverage from the newest edge of its slice.
+    pub(crate) const fn walks_backward(self) -> bool {
+        matches!(
+            self,
+            Self::GateFuturesTrades
+                | Self::OkxHistoryTrades
+                | Self::BitgetSpotFills
+                | Self::BitgetMixFills
+        )
+    }
+
     /// Return the fully qualified request URL for this route.
     ///
     /// Returns:

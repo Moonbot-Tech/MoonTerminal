@@ -137,7 +137,7 @@ fn coverage_chips_wait_for_the_shown_scope_including_all_strategies() {
         );
         assert_eq!(
             super::chip_label(counts, DealChip::NoTape, false),
-            format!("without tape: {total}")
+            format!("missing or partial tape: {total}")
         );
         assert_eq!(super::chip_label(counts, DealChip::Fit, false), "usable: 0");
         let answered = super::rows::ChipCounts {
@@ -153,6 +153,13 @@ fn coverage_chips_wait_for_the_shown_scope_including_all_strategies() {
             "usable: …"
         );
     }
+}
+
+#[test]
+fn trade_durations_keep_fractional_minutes_and_hours_in_local_units() {
+    let _locale = crate::test_locale::force("uk");
+    assert_eq!(super::duration_text(12_300), "12с");
+    assert_eq!(super::held_text(Some((320_000, 7_200_000))), "5.3хв/2.0год");
 }
 
 /// A pending read must not claim no tape, even when a reload carries old reproduction shares.
@@ -190,7 +197,7 @@ fn reproduction_note_waits_then_restores_the_settled_explanation(cx: &mut gpui::
                 ))
             );
         }
-        data.exit_share = (0, 400);
+        data.accuracy.exit.misses = 400;
         state.tape_reading = true;
         assert_eq!(
             super::grid::group_note(&state, ParamGroup::Exit, &data, data.fit(), p),

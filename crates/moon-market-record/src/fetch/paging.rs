@@ -218,10 +218,7 @@ pub fn tick_plan(
         None => from,
     };
 
-    let backward = matches!(
-        route,
-        TradeRoute::OkxHistoryTrades | TradeRoute::BitgetSpotFills | TradeRoute::BitgetMixFills
-    );
+    let backward = route.walks_backward();
     let tiles = |from_ms, to_ms, reverse| {
         let mut slices = time_slices(
             ReplayWindow {
@@ -706,7 +703,10 @@ pub(crate) fn paginate_ticks_with_limit(
             });
             let remaining = tick_budget.saturating_sub(ticks.len());
             if hard && (rows.len() > remaining || rows.len() == remaining && page.next.is_some()) {
-                if let Some(span) = limit_page(
+                if matches!(cursor, Some(TradeCursor::Within { .. })) {
+                    // Offset pages can start at either end of the second.
+                    interrupted = Some((slice_from, slice_to, start_len, cursor));
+                } else if let Some(span) = limit_page(
                     route,
                     (slice_from, slice_to),
                     &mut rows,
@@ -800,13 +800,7 @@ fn limit_page(
     if route == TradeRoute::GateSpotTrades && more {
         return None;
     }
-    let reverse = matches!(
-        route,
-        TradeRoute::GateFuturesTrades
-            | TradeRoute::OkxHistoryTrades
-            | TradeRoute::BitgetSpotFills
-            | TradeRoute::BitgetMixFills
-    );
+    let reverse = route.walks_backward();
     rows.sort_by(|a, b| {
         let order = a.time_ms.total_cmp(&b.time_ms);
         if reverse { order.reverse() } else { order }
@@ -826,9 +820,10 @@ fn limit_page(
 ///
 /// Within one slice a paginated run is contiguous, but its direction is per-venue: Binance's
 /// `FromId` cursor walks FORWARD from the tile's own `slice_from`, so the rows so far are every
-/// print from that edge to the last one seen; Bitget/OKX's `LessThanId` and Gate futures'
-/// `Before`/`Within` walk BACKWARD from `slice_to`, so they are every print from the first one
-/// seen to that edge. Gate spot's `Page` cursor carries an UNDOCUMENTED order (`venue_caps.rs`), so its
+/// print from that edge to the last one seen. Bitget/OKX and Gate futures walk backward.
+/// Gate futures can split a millisecond across pages and drain a dense second in either
+/// order. Keep the unfinished millisecond or second open for the next walk.
+/// Gate spot's `Page` cursor carries an UNDOCUMENTED order (`venue_caps.rs`), so its
 /// rows prove nothing while a completed stretch exists to keep honest — and only when NO slice
 /// completed at all does the observed extent of the rows stand in, which can only UNDER-state
 /// true coverage, never claim more than was walked (D2-2). `AfterMs` is treated as undocumented:
@@ -850,15 +845,21 @@ fn walked_span(
     cursor: Option<TradeCursor>,
 ) -> Option<(i64, i64)> {
     let first = rows.first()?;
+    let suffix = |start: i64| (start <= slice.1).then_some((start.max(slice.0), slice.1));
+    match cursor {
+        Some(TradeCursor::Before { boundary_ms, .. }) => {
+            return suffix(boundary_ms.checked_add(1)?);
+        }
+        Some(TradeCursor::Within { second_s, .. }) => return suffix((second_s + 1) * 1_000),
+        _ => {}
+    }
     let (lo, hi) = rows.iter().fold(
         (first.time_ms as i64, first.time_ms as i64),
         |(lo, hi), t| (lo.min(t.time_ms as i64), hi.max(t.time_ms as i64)),
     );
     match cursor {
         Some(TradeCursor::FromId(_)) => Some((slice.0, hi)),
-        Some(
-            TradeCursor::LessThanId(_) | TradeCursor::Before { .. } | TradeCursor::Within { .. },
-        ) => Some((lo, slice.1)),
+        Some(TradeCursor::LessThanId(_)) => Some((lo, slice.1)),
         _ if covered.is_empty() => Some((lo, hi)),
         _ => None,
     }

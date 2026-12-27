@@ -6,7 +6,7 @@
 //! https://moonbot.pro/documentation/advanced-strategy-parameters/ema-strategy-and-its-parameters
 
 use std::ops::Range;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex};
 
 use super::deltas::Bar;
 use crate::tape::Tick;
@@ -332,85 +332,21 @@ pub struct SecondSeries {
     minute_prices: Vec<Option<f64>>,
 }
 
-/// A live prepared tape owns cache identity; weak ownership prevents pointer-reuse hits.
-struct CachedSeries {
-    tape: Weak<[Tick]>,
-    series: Arc<SecondSeries>,
-}
-
-/// Pointer identity, slice length and inclusive dense-series window.
-type SeriesKey = (usize, usize, i64, i64);
-/// Shared results keyed by prepared tape and dense window.
-type SeriesEntries = std::collections::HashMap<SeriesKey, CachedSeries>;
-
-/// Amortize expired-tape scans over cache growth rather than every missed window.
+/// One immutable training tape within one search. Different entries or
+/// formula delays can require different warm-up intervals on the same tape.
 #[derive(Default)]
-struct SeriesCache {
-    entries: SeriesEntries,
-    prune_at: usize,
-}
+pub(super) struct SeriesMemo(Mutex<std::collections::HashMap<(i64, i64), Arc<SecondSeries>>>);
 
-thread_local! {
-    /// Only search replays provide immutable, shared tape ownership to the cache.
-    static SERIES_TAPE: std::cell::RefCell<Option<Weak<[Tick]>>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Restore an outer replay's tape even if the inner replay unwinds.
-struct TapeScope(Option<Weak<[Tick]>>);
-
-impl Drop for TapeScope {
-    /// Leave no borrowed replay identity in a rayon worker after a request ends.
-    fn drop(&mut self) {
-        SERIES_TAPE.with(|slot| *slot.borrow_mut() = self.0.take());
-    }
-}
-
-/// Share dense series across variants while the prepared tape remains alive.
-pub(super) fn with_series_tape<T>(tape: &Arc<[Tick]>, replay: impl FnOnce() -> T) -> T {
-    let _scope = TapeScope(SERIES_TAPE.with(|slot| slot.replace(Some(Arc::downgrade(tape)))));
-    replay()
-}
-
-/// Cache by immutable tape identity and exact inclusive window; ordinary borrowed tapes bypass it.
-pub(super) fn cached_series(ticks: &[Tick], from_s: i64, to_s: i64) -> Arc<SecondSeries> {
-    static CACHE: OnceLock<Mutex<SeriesCache>> = OnceLock::new();
-    let tape = SERIES_TAPE.with(|slot| slot.borrow().as_ref().and_then(Weak::upgrade));
-    let Some(tape) = tape.filter(|tape| std::ptr::eq(tape.as_ref(), ticks)) else {
-        return Arc::new(SecondSeries::from_ticks(ticks, from_s, to_s));
-    };
-    let mut cache = CACHE
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let key = (tape.as_ptr() as usize, tape.len(), from_s, to_s);
-    if let Some(entry) = cache.entries.get(&key).filter(|entry| {
-        entry
-            .tape
-            .upgrade()
-            .is_some_and(|own| Arc::ptr_eq(&own, &tape))
-    }) {
-        return Arc::clone(&entry.series);
-    }
-    if cache.entries.len() >= cache.prune_at.max(64) {
-        cache
-            .entries
-            .retain(|_, entry| entry.tape.strong_count() > 0);
-        cache.prune_at = cache.entries.len().saturating_mul(2).max(64);
-    }
-    drop(cache);
-    let series = Arc::new(SecondSeries::from_ticks(ticks, from_s, to_s));
-    CACHE
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .entries
-        .entry(key)
-        .or_insert_with(|| CachedSeries {
-            tape: Arc::downgrade(&tape),
-            series,
-        })
-        .series
-        .clone()
+pub(super) fn cached_series(
+    ticks: &[Tick],
+    from_s: i64,
+    to_s: i64,
+    memo: Option<&SeriesMemo>,
+) -> Arc<SecondSeries> {
+    let build = || Arc::new(SecondSeries::from_ticks(ticks, from_s, to_s));
+    let Some(memo) = memo else { return build() };
+    let mut windows = memo.0.lock().unwrap_or_else(|poison| poison.into_inner());
+    Arc::clone(windows.entry((from_s, to_s)).or_insert_with(build))
 }
 
 impl SecondSeries {

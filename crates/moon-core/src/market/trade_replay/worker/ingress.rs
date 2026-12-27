@@ -336,7 +336,8 @@ pub(super) fn run(rx: &Receiver<Inbound>, shared: Arc<Shared>) {
                 if request.cancel.load(Ordering::Relaxed) {
                     continue;
                 }
-                let outcome = wait.advance(read_core(&request), Instant::now());
+                let (series, settled) = probe_core(&request);
+                let outcome = wait.advance(series, settled, Instant::now());
                 if request.cancel.load(Ordering::Relaxed) {
                     continue;
                 }
@@ -446,18 +447,8 @@ pub(super) fn run_lane(rx: &Receiver<LaneJob>, shared: &Shared) {
                 }
                 let stage = *stage;
                 match serve_ticks(agent, gate, &request, &stage, tiles) {
-                    Ok((series, retry_on_reopen)) => {
+                    Ok(series) => {
                         let series = retain_baseline(series, stage.baseline.as_ref());
-                        // A PARTIAL harvest is still a COMPLETE run of the stage: the walk is
-                        // done deciding what it can serve, so a reopen must not re-ask for ticks
-                        // it already answered, whether or not `series.partial` is set — UNLESS
-                        // the venue's own account of why it stopped was `Transient`: serving the
-                        // partial rows is right (throwing away paid-for data is what this goal
-                        // removes), but calling that answer SETTLED is not, because the venue
-                        // called its own refusal transient. An exact-key reopen must retry it
-                        // rather than pin the same partial answer until unrelated cache eviction.
-                        // The same holds when the walk was abandoned and the tile store served
-                        // the part of the focus it held: what it did not hold is still owed.
                         // A held-tape stage leaves the remembered bar-less answer in place: a
                         // reopen queues the same stage, which reuses the filed tape.
                         if stage.fallback.is_none() {
@@ -465,10 +456,7 @@ pub(super) fn run_lane(rx: &Receiver<LaneJob>, shared: &Shared) {
                                 cache,
                                 request.intent,
                                 stage.key,
-                                Remembered::Ready {
-                                    series: series.clone(),
-                                    ticks_settled: !retry_on_reopen,
-                                },
+                                Remembered::Ready(series.clone()),
                             );
                         }
                         // Normal, not an error, for the same reason as the candle send above.
@@ -518,20 +506,6 @@ pub(super) fn run_lane(rx: &Receiver<LaneJob>, shared: &Shared) {
                         } else {
                             status
                         };
-                        // `NoTrades` is authoritative — the venue answered and held nothing — and
-                        // is remembered settled exactly like a `Ready` harvest. `Failed` is not:
-                        // the fetch itself did not produce an answer, so a reopen must retry it.
-                        if status == TickStatus::NoTrades {
-                            remember_store(
-                                cache,
-                                request.intent,
-                                stage.key,
-                                Remembered::Ready {
-                                    series: series.clone(),
-                                    ticks_settled: true,
-                                },
-                            );
-                        }
                         let mut served = Served {
                             outcome: TradeReplayOutcome::Ready(series),
                             tick_stage: None,

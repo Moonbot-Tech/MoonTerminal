@@ -250,8 +250,12 @@ fn tuner_avg_order_text(group: &GroupStat) -> String {
 /// Returns:
 ///     Signed amount with stable fiat decimals or compact crypto precision.
 fn signed_quote_amount(value: f64, currency: moon_core::db::QuoteCurrency) -> String {
-    let sign = if value >= 0.0 { "+" } else { "-" };
-    format!("{sign}{}", quote_amount(value.abs(), currency))
+    let amount = quote_amount(value.abs(), currency);
+    if amount.bytes().all(|b| matches!(b, b'0' | b'.')) {
+        return amount;
+    }
+    let sign = if value < 0.0 { "-" } else { "+" };
+    format!("{sign}{amount}")
 }
 
 /// Format an unsigned quote amount with grouped thousands and currency-aware precision.

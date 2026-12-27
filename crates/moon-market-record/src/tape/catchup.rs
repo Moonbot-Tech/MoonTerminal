@@ -96,35 +96,16 @@ pub struct Shape {
 }
 
 /// A pure planning pass and the reasons trades did not require a request.
+#[derive(Default)]
 pub struct CatchupPlan {
     pub jobs: Vec<CatchupJob>,
     pub complete: u32,
     pub no_route: u32,
     pub out_of_reach: u32,
-    pub too_fresh: u32,
-    /// Fresh tails wait for their exact recording deadline without another coverage read.
-    pub too_fresh_ids: Vec<(TradeId, i64)>,
     /// IDs let the recorder settle a whole planning batch without planning each row again.
     pub complete_ids: Vec<TradeId>,
     pub permanent_ids: Vec<TradeId>,
     pub tail_final_ids: Vec<TradeId>,
-}
-
-impl Default for CatchupPlan {
-    /// Start a planning pass with no jobs or settled trades.
-    fn default() -> Self {
-        Self {
-            jobs: Vec::new(),
-            complete: 0,
-            no_route: 0,
-            out_of_reach: 0,
-            too_fresh: 0,
-            too_fresh_ids: Vec::new(),
-            complete_ids: Vec::new(),
-            permanent_ids: Vec::new(),
-            tail_final_ids: Vec::new(),
-        }
-    }
 }
 
 /// Terminal refusals stay closed; recoverable failures wait for the next hourly pass.
@@ -132,8 +113,6 @@ impl Default for CatchupPlan {
 pub enum Latch {
     Permanent,
     RetryAfter(i64),
-    /// A live tail is not fetchable until its recording deadline; settings changes clear this latch.
-    Fresh(i64),
 }
 
 /// Shape exactly the same focus as live recording, using the settings of this planning pass.
@@ -166,10 +145,18 @@ pub struct PlanningWindow {
     pub archives: bool,
 }
 
-/// Plan borrowed rows against shared coverage and the choices captured for this pass.
+/// Skip live tails as well as latched jobs before querying storage or scheduling a fetch.
+fn waits(trade: &CatchupTrade, latch: Option<&Latch>, shape: &Shape, now_ms: i64) -> bool {
+    latch.is_some_and(|latch| match latch {
+        Latch::Permanent => true,
+        Latch::RetryAfter(at) => now_ms < *at,
+    }) || now_ms < super::plan::tail_settles_at_ms(trade.close_ms, shape.margin_ms, shape.tail_ms)
+}
+
+/// Plan only answered markets. An unanswered read gives no evidence of a gap.
 pub fn plan_refs<H: Borrow<Coverage>>(
     trades: &[&CatchupTrade],
-    held: impl Fn(&CatchupTrade) -> H,
+    held: impl Fn(&CatchupTrade) -> Option<H>,
     latched: &HashMap<TradeId, Latch>,
     shape: &Shape,
     window: PlanningWindow,
@@ -182,13 +169,7 @@ pub fn plan_refs<H: Borrow<Coverage>>(
     } = window;
     let mut result = CatchupPlan::default();
     for &trade in trades {
-        if skipped(trade) {
-            continue;
-        }
-        if latched.get(&trade.id).is_some_and(|latch| match latch {
-            Latch::Permanent => true,
-            Latch::RetryAfter(at) | Latch::Fresh(at) => now_ms < *at,
-        }) {
+        if skipped(trade) || waits(trade, latched.get(&trade.id), shape, now_ms) {
             continue;
         }
         if trade.close_ms < edge {
@@ -196,8 +177,9 @@ pub fn plan_refs<H: Borrow<Coverage>>(
             result.permanent_ids.push(trade.id);
             continue;
         }
+        let Some(held) = held(trade) else { continue };
         let focus = needed(trade, shape).clip(&Coverage::one((edge, i64::MAX)));
-        let mut missing = focus.minus(held(trade).borrow());
+        let mut missing = focus.minus(held.borrow());
         if missing.is_empty() {
             result.complete += 1;
             result.complete_ids.push(trade.id);
@@ -205,13 +187,6 @@ pub fn plan_refs<H: Borrow<Coverage>>(
         }
         let tail_start_ms = trade.close_ms.saturating_add(shape.margin_ms.max(0));
         let tail_only = tail_only(&missing, tail_start_ms);
-        let fetch_at =
-            super::plan::tail_settles_at_ms(trade.close_ms, shape.margin_ms, shape.tail_ms);
-        if fetch_at > now_ms {
-            result.too_fresh += 1;
-            result.too_fresh_ids.push((trade.id, fetch_at));
-            continue;
-        }
         let Some((from, to)) = focus.hull() else {
             continue;
         };
