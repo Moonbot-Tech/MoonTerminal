@@ -745,37 +745,12 @@ impl ReadyPass {
     /// Args:
     ///     key: The inputs it runs with.
     ///     now: When it starts.
+    ///     only: Recount just these stale strategies and count the rest as done.
     ///
     /// Returns:
     ///     The new generation and its progress handle. The counts of the last pass stay on
     ///     screen until this one replaces them, unless the scope or the model moved: those
     ///     counts describe nothing any more.
-    pub(in crate::analytics) fn begin(
-        &mut self,
-        key: ReadyKey,
-        now: Instant,
-    ) -> (u64, Arc<ReadyProgress>) {
-        self.start(key, now, None)
-    }
-
-    /// Start a pass that recounts only `only`, keeping every other strategy's count.
-    ///
-    /// Args:
-    ///     key: The inputs it runs with.
-    ///     now: When it starts.
-    ///     only: The strategies whose counts went stale ([`Self::stale_strategies`]).
-    ///
-    /// Returns:
-    ///     As [`Self::begin`]; the progress counts the kept strategies as done.
-    pub(in crate::analytics) fn begin_partial(
-        &mut self,
-        key: ReadyKey,
-        now: Instant,
-        only: &HashSet<String>,
-    ) -> (u64, Arc<ReadyProgress>) {
-        self.start(key, now, Some(only))
-    }
-
     fn start(
         &mut self,
         key: ReadyKey,
@@ -1826,10 +1801,7 @@ impl AnalyticsView {
             HashSet::new()
         };
         let mut resolver = self.address_resolver(cx);
-        let (seq, progress) = match &only {
-            Some(only) => self.ready.begin_partial(key, Instant::now(), only),
-            None => self.ready.begin(key, Instant::now()),
-        };
+        let (seq, progress) = self.ready.start(key, Instant::now(), only.as_ref());
         self.spawn_latest_db(
             &[ReadLane::TicksReady],
             false,
