@@ -7,3 +7,5 @@ pub mod freezes;
 pub mod history;
 pub mod link_drops;
 pub mod runs;
+
+pub use history::enable;

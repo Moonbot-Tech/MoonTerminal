@@ -26,19 +26,27 @@ fn created(uid: u64) -> Receipt<'static> {
 #[test]
 fn two_late_orders_keep_both_clocks() {
     let mut history = warm();
-    history.observe(RECEIVED, [created(1), created(2), Receipt::Snapshot], None, Some(1000));
+    history.observe(
+        RECEIVED,
+        [created(1), created(2), Receipt::Snapshot],
+        None,
+        Some(1000),
+    );
     let snapshot = history.snapshot(RECEIVED);
     assert_eq!(snapshot.last_order_set_ms, Some(RECEIVED));
     assert_eq!(snapshot.events.len(), 2);
     for (event, uid) in snapshot.events.iter().zip([1, 2]) {
         assert_eq!(event.at_ms, RECEIVED);
-        assert_eq!(event.kind, EventKind::FirstSeen {
-            uid,
-            coin: Arc::from("XALPHA"),
-            created_ms: CREATED,
-            clock_checked: true,
-            with_new_market: false,
-        });
+        assert_eq!(
+            event.kind,
+            EventKind::FirstSeen {
+                uid,
+                coin: Arc::from("XALPHA"),
+                created_ms: CREATED,
+                clock_checked: true,
+                with_new_market: false,
+            }
+        );
     }
 }
 
@@ -52,15 +60,33 @@ fn initial_pages_and_closed_or_undated_rows_are_not_late() {
         history.observe(RECEIVED + tick * 5000, [], None, None);
     }
     history.observe(RECEIVED + 60_000, [created(2)], None, None);
-    history.observe(RECEIVED + 60_001, [
-        created(1), created(2),
-        Receipt::Created { uid: 3, coin: "XALPHA", created_ms: 0, closed: false },
-        Receipt::Created { uid: 4, coin: "XALPHA", created_ms: CREATED, closed: true },
-        created(5),
-    ], None, None);
-    assert!(matches!(history.events.as_slices(), ([HistoryEvent {
-        kind: EventKind::FirstSeen { uid: 5, .. }, ..
-    }], [])));
+    history.observe(
+        RECEIVED + 60_001,
+        [
+            created(1),
+            created(2),
+            Receipt::Created {
+                uid: 3,
+                coin: "XALPHA",
+                created_ms: 0,
+                closed: false,
+            },
+            Receipt::Created {
+                uid: 4,
+                coin: "XALPHA",
+                created_ms: CREATED,
+                closed: true,
+            },
+            created(5),
+        ],
+        None,
+        None,
+    );
+    assert_eq!(history.events.len(), 1);
+    assert!(matches!(
+        history.events[0].kind,
+        EventKind::FirstSeen { uid: 5, .. }
+    ));
 }
 
 /// Subtracting a negative skew must eliminate an eight-hour apparent delay.
@@ -72,9 +98,14 @@ fn lagging_clock_is_only_corrected_with_evidence() {
     history.observe(now, [created(1)], None, Some(-lag));
     history.observe(now, [created(2)], None, None);
     assert_eq!(history.events.len(), 1);
-    assert!(matches!(history.events[0].kind, EventKind::FirstSeen {
-        uid: 2, clock_checked: false, ..
-    }));
+    assert!(matches!(
+        history.events[0].kind,
+        EventKind::FirstSeen {
+            uid: 2,
+            clock_checked: false,
+            ..
+        }
+    ));
 }
 
 /// Do not blame an order for time lost by the feed itself or a repeated delivery.
@@ -86,7 +117,10 @@ fn stall_suppresses_only_its_turn_and_the_known_uid() {
     history.observe(RECEIVED + 1, [created(1), created(2)], None, None);
     assert_eq!(history.events.len(), 2);
     assert_eq!(history.events[0].kind, EventKind::FeedStalled { ms: 5001 });
-    assert!(matches!(history.events[1].kind, EventKind::FirstSeen { uid: 2, .. }));
+    assert!(matches!(
+        history.events[1].kind,
+        EventKind::FirstSeen { uid: 2, .. }
+    ));
 }
 
 /// Removal churn must evict old events, free identities and disclose the cut.
@@ -94,7 +128,12 @@ fn stall_suppresses_only_its_turn_and_the_known_uid() {
 fn churn_and_expiration_bound_the_history() {
     let mut history = warm();
     for uid in 1..=10_000 {
-        history.observe(RECEIVED + uid as i64, [created(uid), Receipt::Removed(uid)], None, None);
+        history.observe(
+            RECEIVED + uid as i64,
+            [created(uid), Receipt::Removed(uid)],
+            None,
+            None,
+        );
     }
     assert!(history.known.is_empty());
     let snapshot = history.snapshot(RECEIVED + 10_000);
@@ -112,15 +151,95 @@ fn churn_and_expiration_bound_the_history() {
 #[test]
 fn waiting_until_confirmed_release() {
     let mut history = warm();
-    let order = ParkedOrder { uid: 7, coin: Arc::from("XALPHA"), created_ms: Some(CREATED) };
+    let order = ParkedOrder {
+        uid: 7,
+        coin: Arc::from("XALPHA"),
+        created_ms: Some(CREATED),
+    };
     history.observe(RECEIVED, [], Some(vec![order.clone()]), None);
     history.observe(RECEIVED + 1, [], None, None);
     history.observe(RECEIVED + 2, [], Some(vec![order]), None);
     history.observe(RECEIVED + 3, [], Some(vec![]), None);
     assert_eq!(history.events.len(), 2);
-    assert!(matches!(history.events[0].kind, EventKind::Waiting { uid: 7, .. }));
+    assert!(matches!(
+        history.events[0].kind,
+        EventKind::Waiting { uid: 7, .. }
+    ));
     assert_eq!(history.events[1].at_ms, RECEIVED + 3);
     assert_eq!(history.events[1].kind, EventKind::Released { uid: 7 });
+}
+
+/// A market notification belongs to its drain, even when two drains share a timestamp.
+#[test]
+fn new_market_is_scoped_to_one_turn_in_either_order() {
+    let registry = Registry::default();
+    let feed = register(&registry, 1, ("", "A"), CREATED).unwrap();
+    feed.status(CREATED, true);
+    let market = Event::Markets(MarketsEvent::NewMarketsAdded {
+        names: vec!["XALPHA".into()],
+    });
+    feed.observe(RECEIVED, std::slice::from_ref(&market), None);
+    feed.record(RECEIVED, [created(1)], None);
+    feed.record(
+        RECEIVED,
+        [created(2), receipt(&market).unwrap(), created(3)],
+        None,
+    );
+    let snapshot = feed.read_orders(RECEIVED).unwrap();
+    assert_eq!(snapshot.events.len(), 3);
+    for (event, expected) in snapshot.events.iter().zip([false, true, true]) {
+        assert!(
+            matches!(event.kind, EventKind::FirstSeen { with_new_market, .. }
+            if with_new_market == expected)
+        );
+    }
+}
+
+/// A retiring feed must not stamp its successor or undo its current epoch on drop.
+#[test]
+fn respawn_keeps_only_the_same_endpoint_and_key() {
+    let registry = Registry::default();
+    let first = register(&registry, 1, ("A", "A"), CREATED).unwrap();
+    let snapshot = [Event::Order(OrderEvent::Snapshot)];
+    first.observe(CREATED, &snapshot, None);
+    let second = register(&registry, 1, ("A", "A"), RECEIVED).unwrap();
+    first.observe(RECEIVED, &snapshot, None);
+    first.retire();
+    assert_eq!(
+        second.read_orders(RECEIVED).unwrap().last_order_set_ms,
+        Some(CREATED)
+    );
+    let third = register(&registry, 1, ("B", "A"), RECEIVED).unwrap();
+    first.observe(RECEIVED, &snapshot, None);
+    assert_eq!(third.read_orders(RECEIVED).unwrap().last_order_set_ms, None);
+    third.observe(RECEIVED, &snapshot, None);
+    let fourth = register(&registry, 1, ("B", "B"), RECEIVED).unwrap();
+    assert_eq!(
+        fourth.read_orders(RECEIVED).unwrap().last_order_set_ms,
+        None
+    );
+}
+
+/// A confirmed zero and a missing estimate have different diagnostic meanings at the boundary.
+#[test]
+fn adopted_clock_and_lateness_boundary() {
+    let registry = Registry::default();
+    let feed = register(&registry, 1, ("", "A"), 0).unwrap();
+    feed.status(0, true);
+    feed.adopt_clock(-1000.0);
+    feed.record(CREATED + 60_000, [created(1)], None);
+    feed.adopt_clock(0.0);
+    feed.record(CREATED + 60_000, [created(2)], None);
+    let snapshot = feed.read_orders(CREATED + 60_000).unwrap();
+    assert_eq!(snapshot.events.len(), 1);
+    assert!(matches!(
+        snapshot.events[0].kind,
+        EventKind::FirstSeen {
+            uid: 2,
+            clock_checked: true,
+            ..
+        }
+    ));
 }
 
 /// Replay a minute of duplicate catalogue traffic to expose growth or expensive hot paths.

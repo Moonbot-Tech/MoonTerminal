@@ -56,6 +56,7 @@ use moonproto::MoonClient;
 use crate::config::ServerConfig;
 use crate::db::ReportTx;
 use crate::market::SharedMarketStore;
+use crate::problem_report::history;
 
 /// Feed messages sent and not yet drained, across every core.
 ///
@@ -250,9 +251,11 @@ impl MoonClientSlot {
     }
 }
 
+/// The live client slot and optional terminal recorder shared by a feed and its session.
 #[derive(Clone, Default)]
 pub struct SharedMoonClient {
     inner: Arc<RwLock<MoonClientSlot>>,
+    pub(crate) history: Option<Arc<history::HistoryHandle>>,
 }
 
 impl SharedMoonClient {
@@ -1356,6 +1359,9 @@ impl Drop for FeedBacklog {
 impl Drop for FeedHandle {
     /// Hand the old core's FIFO to a named background thread instead of draining it on the caller.
     fn drop(&mut self) {
+        if let Some(history) = &self.client.history {
+            history.retire();
+        }
         let backlog = FeedBacklog {
             rx: std::mem::replace(&mut self.rx, FeedRx::closed()),
         };
@@ -1367,9 +1373,10 @@ impl Drop for FeedHandle {
     }
 }
 
-/// Clear order-local manual state when session management removes a core, not on reconnect.
+/// Clear manual state and report history when session management removes a core.
 pub(crate) fn forget_stop_core(server_id: u64) {
     trade::forget_stop_core(server_id);
+    history::forget(server_id);
 }
 
 /// Initial backoff step and its cap between initial connection attempts.
@@ -1437,7 +1444,10 @@ pub fn spawn(
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
     let latest_market_role = LatestMarketRole::default();
     let cmd_tx = CoreCmdTx::new(cmd_data_tx, run_wake_tx.clone(), latest_market_role.clone());
-    let client = SharedMoonClient::default();
+    let client = SharedMoonClient {
+        history: history::attach(server.id, (&server.endpoint_override, server.key.expose())),
+        ..SharedMoonClient::default()
+    };
     let thread_client = client.clone();
     let log_kept = server.feed.log_delivery && server.feed.log;
     let join = std::thread::Builder::new()
@@ -1461,7 +1471,7 @@ pub fn spawn(
                 // also clears the sequence the moment an established connection stops being ready.
                 client_settings_sequence.drop_lost_connection(server.id, &tx);
                 shared_config_sequence.prepare_reconnect();
-                live::run(
+                let result = live::run(
                     &server,
                     chart_memory_percent,
                     &tx,
@@ -1475,7 +1485,13 @@ pub fn spawn(
                     &mut market_role,
                     &latest_market_role,
                     &mut chart_text,
-                )
+                );
+                if result.as_ref().is_err_and(retry_can_help) {
+                    if let Some(history) = &thread_client.history {
+                        history.status(unix_ms_now(), false);
+                    }
+                }
+                result
             });
         })
         .expect("spawn feed thread");

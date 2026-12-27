@@ -595,6 +595,7 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
         }
     };
 
+    moon_core::problem_report::enable();
     // Native crashes (an access violation in DirectX/the GPUI fork, such as presenting through a
     // stale window handle during reconnect) bypass Rust's panic hook: the process exits silently
     // and leaves `panic.log` empty. Install a top-level SEH filter so these crashes also reach

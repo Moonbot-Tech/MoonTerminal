@@ -823,6 +823,7 @@ impl SessionManager {
                                 FeedMsg::Orders(orders),
                                 &mut self.order_retirement,
                                 self.feed_wake.clone(),
+                                sess.handle.client.history.as_deref(),
                             );
                             stats.order_lines_data |= core.order_lines_rev != before;
                             stats.ui_state = true;
@@ -838,6 +839,7 @@ impl SessionManager {
                                 FeedMsg::OrderLines(orders),
                                 &mut self.order_retirement,
                                 self.feed_wake.clone(),
+                                sess.handle.client.history.as_deref(),
                             );
                             let changed = core.order_lines_rev != before;
                             stats.order_lines_data |= changed;

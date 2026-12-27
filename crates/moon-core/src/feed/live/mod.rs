@@ -1161,6 +1161,9 @@ pub(super) fn run(
             if !is_ready {
                 version_sent = false;
             }
+            if let Some(history) = &client_slot.history {
+                history.status(super::unix_ms_now(), ready);
+            }
             let _ = tx.send(FeedMsg::Status(st));
             if reconnected {
                 // Mark the retained snapshot stale BEFORE asking for a new one, so a pre-outage
@@ -1342,6 +1345,7 @@ pub(super) fn run(
         // only after an actual event instead of polling continuously every 8 ms.
         events.clear();
         event_queue.drain_events_into(&mut events);
+        let received_ms = client_slot.history.as_ref().map(|_| super::unix_ms_now());
         market_probes.drive_books(
             &client,
             &events,
@@ -1369,6 +1373,9 @@ pub(super) fn run(
                 publish_build_now = true;
             }
             restart_confirmed_in_batch = restart_identity.take_restart_confirmed();
+        }
+        if let (Some(history), Some(now_ms)) = (&client_slot.history, received_ms) {
+            history.observe(now_ms, &events, parked::waiting(&client));
         }
         // Read before the station filter, which has no reason to keep market-list events: a hot
         // exchange switch shows only as a refresh that adds most of a new venue's universe.
