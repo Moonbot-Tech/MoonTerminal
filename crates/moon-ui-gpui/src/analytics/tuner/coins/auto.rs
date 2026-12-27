@@ -648,10 +648,7 @@ fn result_el(
             };
             chips.push(
                 h_flex()
-                    .debug_selector({
-                        let id = id.clone();
-                        move || format!("{id}-chip")
-                    })
+                    .debug_selector(|| format!("{id}-chip"))
                     .flex_none()
                     .max_w_full()
                     .whitespace_nowrap()
@@ -676,10 +673,7 @@ fn result_el(
                             .when(c.excluded, |el| el.line_through())
                             .child(
                                 div()
-                                    .debug_selector({
-                                        let id = id.clone();
-                                        move || format!("{id}-text")
-                                    })
+                                    .debug_selector(|| format!("{id}-text"))
                                     .w_full()
                                     .flex_none()
                                     .truncate()

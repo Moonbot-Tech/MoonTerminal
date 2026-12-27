@@ -543,7 +543,6 @@ fn day_table_row(
             design::mono()
         });
     for col in 0..3 {
-        let selector = format!("days-cell-{id}-{col}");
         let color = if col == 1 && !heading {
             sign.map_or(palette.text_muted, |sign| {
                 sign.pick(palette.green, palette.red, palette.text)
@@ -558,7 +557,7 @@ fn day_table_row(
                 .flex_none()
                 .when(!stacked, |el| el.w(px(widths[col])))
                 .when(col > 0 && !stacked, |el| el.text_right())
-                .debug_selector(move || selector)
+                .debug_selector(|| format!("days-cell-{id}-{col}"))
                 .text_color(moon(color))
                 .child(values[col].clone()),
         );

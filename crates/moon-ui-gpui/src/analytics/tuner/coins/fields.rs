@@ -439,20 +439,14 @@ fn chip_el(c: &FieldChip, acts: &ListFieldActs, p: MoonPalette, cx: &App) -> Any
         } else {
             moon_alpha(p.border, 0.0)
         })
-        .debug_selector({
-            let sel = format!("{}-chip", c.id);
-            move || sel
-        })
+        .debug_selector(|| format!("{}-chip", c.id))
         .child({
             let name_el = div()
                 .id(c.id.clone())
                 .w(px(design::mono_caption_text_width(cx, &label, 400.0).ceil()))
                 .min_w_0()
                 .truncate()
-                .debug_selector({
-                    let sel = c.id.to_string();
-                    move || sel
-                })
+                .debug_selector(|| c.id.to_string())
                 .font_family(design::mono())
                 .text_size(design::t_caption(cx))
                 .text_color(fg)

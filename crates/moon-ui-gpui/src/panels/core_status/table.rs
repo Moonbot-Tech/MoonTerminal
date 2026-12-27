@@ -920,10 +920,6 @@ fn section_row(
     let summary = ordering::section_aggregate_text(&section.aggregate);
     // The sort arrow MoonUI draws says nothing about being section-scoped, so the hover says it.
     // The caption itself no longer needs the hover to be readable — the banner gives it the row.
-    // Layout-test handles for the heading and its two texts, keyed like the element id.
-    let banner_selector = format!("cs-section-{key}");
-    let label_selector = format!("cs-section-{key}-label");
-    let aggregate_selector = format!("cs-section-{key}-agg");
     let mut hover = format!("{} - {}", section.label, summary);
     if sorted {
         hover.push('\n');
@@ -943,7 +939,7 @@ fn section_row(
         .banner(
             h_flex()
                 .id(SharedString::from(format!("cs-exchange-{key}")))
-                .debug_selector(move || banner_selector)
+                .debug_selector(|| format!("cs-section-{key}"))
                 .size_full()
                 .bg(rgb(p.panel_head))
                 .border_b_1()
@@ -986,7 +982,7 @@ fn section_row(
                                         .truncate()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(rgb(p.text))
-                                        .debug_selector(move || label_selector)
+                                        .debug_selector(|| format!("cs-section-{key}-label"))
                                         .child(section.label.clone()),
                                 )
                                 .child(
@@ -996,7 +992,7 @@ fn section_row(
                                         p,
                                         cx,
                                     )
-                                    .debug_selector(move || aggregate_selector),
+                                    .debug_selector(|| format!("cs-section-{key}-agg")),
                                 ),
                         ),
                 )
@@ -1169,14 +1165,12 @@ fn metric_cell(
     id: SharedString,
     align: MetricAlign,
 ) -> MoonDataCell {
-    let selector = id.to_string();
     if !offline {
-        let selector = selector.clone();
         return MoonDataCell::element(
             align_cell(
                 div()
+                    .debug_selector(|| id.to_string())
                     .id(id)
-                    .debug_selector(move || selector)
                     .size_full()
                     .flex()
                     .items_center()
@@ -1191,8 +1185,8 @@ fn metric_cell(
     MoonDataCell::element(
         align_cell(
             div()
+                .debug_selector(|| id.to_string())
                 .id(id)
-                .debug_selector(move || selector)
                 .relative()
                 .size_full()
                 .flex()
@@ -1229,7 +1223,6 @@ fn cpu_bar_cell(
     if offline {
         return metric_cell(text, color, true, p, id, MetricAlign::Start);
     }
-    let selector = id.to_string();
     let bar = value.map(|pct| {
         div().w(design::ui_px(app, CPU_BAR_W)).flex_none().child(
             MoonProgress::new(SharedString::from(format!("cs-cpu-bar-{which}-{}", r.id)))
@@ -1240,8 +1233,8 @@ fn cpu_bar_cell(
     });
     MoonDataCell::element(
         h_flex()
+            .debug_selector(|| id.to_string())
             .id(id)
-            .debug_selector(move || selector)
             .w_full()
             .items_center()
             .gap(design::ui_px(app, CPU_BAR_GAP))
@@ -1269,9 +1262,8 @@ fn status_dot(r: &CoreStatusRow, p: MoonPalette) -> Div {
     } else {
         level_color(level, p)
     };
-    let selector = format!("cs-status-dot-{}", r.id);
     div()
-        .debug_selector(move || selector)
+        .debug_selector(|| format!("cs-status-dot-{}", r.id))
         .flex_none()
         .size(px(STATUS_DOT))
         .rounded_full()
@@ -1301,11 +1293,9 @@ fn name_cell(
     let protect_tail = r.name.chars().nth(7).is_some();
     let reason = problem_reason(r, diag);
     let tip = name_hover(r, diag, column_keys);
-    let cell_selector = format!("cs-core-cell-{}", r.id);
-    let name_selector = format!("cs-core-name-{}", r.id);
     let mut cell = div()
         .id(SharedString::from(format!("cs-core-{}", r.id)))
-        .debug_selector(move || cell_selector)
+        .debug_selector(|| format!("cs-core-cell-{}", r.id))
         .relative()
         .size_full()
         .min_w_0()
@@ -1316,7 +1306,7 @@ fn name_cell(
         .child(status_dot(r, p).mr(design::ui_px(app, DOT_GAP - NAME_GAP)))
         .child(
             design::core_name()
-                .debug_selector(move || name_selector)
+                .debug_selector(|| format!("cs-core-name-{}", r.id))
                 // A long identity gets a small protected basis even beside a fault.
                 // It can still yield to a saved drag below the normal column minimum.
                 .flex_shrink(YIELD_FIRST)
@@ -1359,11 +1349,10 @@ fn name_cell(
             }),
         );
     if let Some((text, level)) = reason {
-        let selector = format!("cs-core-reason-{}", r.id);
         // Keep the full fault on hover when it cannot fit beside the identifying suffix.
         cell = cell.child(
             div()
-                .debug_selector(move || selector)
+                .debug_selector(|| format!("cs-core-reason-{}", r.id))
                 .min_w_0()
                 .when(protect_tail, |reason| reason.flex_shrink(YIELD_FIRST))
                 .truncate()
@@ -1557,10 +1546,9 @@ fn version_hover_cell(
 /// Returns:
 ///     The cell element.
 fn startup_hover_cell(r: &CoreStatusRow, offline: bool, p: MoonPalette) -> Stateful<Div> {
-    let selector = format!("cs-startup-{}", r.id);
     div()
         .id(SharedString::from(format!("cs-startup-{}", r.id)))
-        .debug_selector(move || selector)
+        .debug_selector(|| format!("cs-startup-{}", r.id))
         .relative()
         .size_full()
         .flex()
@@ -1583,10 +1571,9 @@ fn startup_hover_cell(r: &CoreStatusRow, offline: bool, p: MoonPalette) -> State
 /// Returns:
 ///     The cell element.
 fn tz_offset_hover_cell(r: &CoreStatusRow, offline: bool, p: MoonPalette) -> Stateful<Div> {
-    let selector = format!("cs-tz-off-{}", r.id);
     div()
         .id(SharedString::from(format!("cs-tz-off-{}", r.id)))
-        .debug_selector(move || selector)
+        .debug_selector(|| format!("cs-tz-off-{}", r.id))
         .relative()
         .size_full()
         .flex()

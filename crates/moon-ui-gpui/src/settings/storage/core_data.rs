@@ -299,10 +299,9 @@ fn count_widths(cx: &App) -> [f32; 5] {
 fn count_cells(row: &str, texts: [String; 5], widths: [f32; 5], color: u32) -> Div {
     let mut cells = h_flex().flex_shrink_0().items_center();
     for (i, (text, w)) in texts.into_iter().zip(widths).enumerate() {
-        let selector = format!("core-data-{row}-{i}");
         cells = cells.child(
             div()
-                .debug_selector(move || selector.clone())
+                .debug_selector(|| format!("core-data-{row}-{i}"))
                 .w(px(w))
                 .flex()
                 .justify_end()

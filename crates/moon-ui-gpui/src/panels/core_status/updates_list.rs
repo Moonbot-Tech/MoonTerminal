@@ -252,10 +252,7 @@ fn outcome_cell(ix: usize, phase: &CoreUpdatePhase) -> AnyElement {
     let tip = update_tooltip(phase, None);
     let host = div()
         .id(SharedString::from(format!("cs-update-outcome-{ix}")))
-        .debug_selector({
-            let selector = format!("cs-update-outcome-{ix}");
-            move || selector
-        })
+        .debug_selector(|| format!("cs-update-outcome-{ix}"))
         .size_full()
         .min_w_0()
         .overflow_hidden()

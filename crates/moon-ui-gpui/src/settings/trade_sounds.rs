@@ -311,10 +311,7 @@ pub(super) fn sound_picker_el(
     cx: &App,
 ) -> AnyElement {
     let mut field = v_flex()
-        .debug_selector({
-            let sel = format!("{prefix}-field");
-            move || sel.clone()
-        })
+        .debug_selector(|| format!("{prefix}-field"))
         .flex_none()
         .gap(design::ui_px(cx, 4.0));
     if labelled {
@@ -330,7 +327,6 @@ pub(super) fn sound_picker_el(
                 }),
         );
     }
-    let selector = format!("{preview_id}-cell");
     field
         .child(
             h_flex()
@@ -347,7 +343,7 @@ pub(super) fn sound_picker_el(
                         .items(items),
                 )
                 .child(
-                    div().debug_selector(move || selector.clone()).child(
+                    div().debug_selector(|| format!("{preview_id}-cell")).child(
                         MoonButton::new(SharedString::from(preview_id))
                             .label("▶")
                             .tooltip(t!("trade_sounds.preview").to_string())

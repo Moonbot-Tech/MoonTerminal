@@ -177,8 +177,6 @@ pub(super) fn aside_row(
     cx: &App,
 ) -> AnyElement {
     let p = MoonPalette::active(cx);
-    let controls_sel = format!("{id}-controls");
-    let aside_sel = format!("{id}-aside");
     h_flex()
         .w_full()
         .min_w_0()
@@ -192,7 +190,7 @@ pub(super) fn aside_row(
         })
         .child(
             v_flex()
-                .debug_selector(move || controls_sel.clone())
+                .debug_selector(|| format!("{id}-controls"))
                 .flex_shrink_1()
                 .flex_basis(px(design::font_w(cx, ASIDE_CONTROLS_W).max(controls_min)))
                 .max_w_full()
@@ -202,7 +200,7 @@ pub(super) fn aside_row(
         .children(aside.map(|text| {
             cap_prose(
                 div()
-                    .debug_selector(move || aside_sel.clone())
+                    .debug_selector(|| format!("{id}-aside"))
                     .flex_grow(1.0)
                     .flex_basis(design::font_w_px(cx, ASIDE_TEXT_MIN_W))
                     .min_w_0()
@@ -234,7 +232,6 @@ pub(super) fn checkbox_with_caption(
     caption: String,
     cx: &App,
 ) -> AnyElement {
-    let selector = format!("{id}-caption");
     v_flex()
         .w_full()
         .min_w_0()
@@ -242,7 +239,7 @@ pub(super) fn checkbox_with_caption(
         .child(floored_checkbox(id, label, checkbox, cx))
         .child(cap_prose(
             div()
-                .debug_selector(move || selector.clone())
+                .debug_selector(|| format!("{id}-caption"))
                 .pl(design::ui_px(cx, CHECKBOX_LEAD))
                 .font_family(design::ui_font())
                 .text_size(design::t_caption(cx))

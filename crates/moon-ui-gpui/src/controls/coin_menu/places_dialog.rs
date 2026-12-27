@@ -541,7 +541,6 @@ fn action_button(id: String, selector: String, action: &FaceAction) -> impl Into
 
 /// Draw the complete path at the row's available width, including long unbroken names.
 fn title_run(selector: &str, text: &str, cx: &App, color: Hsla) -> impl IntoElement + use<> {
-    let selector = selector.to_string();
     let text = text.to_string();
     div()
         .w_full()
@@ -552,7 +551,7 @@ fn title_run(selector: &str, text: &str, cx: &App, color: Hsla) -> impl IntoElem
         .line_height(design::t_body(cx) + px(3.0))
         .font_weight(FontWeight::NORMAL)
         .text_color(color)
-        .debug_selector(move || selector)
+        .debug_selector(|| selector.to_owned())
         .child(text)
 }
 
@@ -564,7 +563,6 @@ fn text_run(
     weight: FontWeight,
     color: Hsla,
 ) -> impl IntoElement + use<> {
-    let selector = selector.to_string();
     let text = text.to_string();
     div()
         .flex_none()
@@ -574,7 +572,7 @@ fn text_run(
         .line_height(size + px(3.0))
         .font_weight(weight)
         .text_color(color)
-        .debug_selector(move || selector.clone())
+        .debug_selector(|| selector.to_owned())
         .child(text)
 }
 
@@ -596,7 +594,6 @@ fn sentence(
     weight: FontWeight,
     color: Hsla,
 ) -> impl IntoElement + use<> {
-    let selector = selector.to_string();
     let text = text.to_string();
     div()
         .w_full()
@@ -607,7 +604,7 @@ fn sentence(
         .line_height(size + px(3.0))
         .font_weight(weight)
         .text_color(color)
-        .debug_selector(move || selector)
+        .debug_selector(|| selector.to_owned())
         .child(text)
 }
 

@@ -851,11 +851,7 @@ fn db_row(
     cx: &App,
 ) -> AnyElement {
     let p = MoonPalette::active(cx);
-    let id = format!("storage-db-{key}");
-    let sel = |part: &str| {
-        let s = format!("{id}{part}");
-        move || s.clone()
-    };
+    let sel = |part: &'static str| move || format!("storage-db-{key}{part}");
     let size = size
         .map(|(main, wal)| moon_tg::size_text(main.saturating_add(wal)))
         .unwrap_or_else(|| t!("storage.no_file").to_string());

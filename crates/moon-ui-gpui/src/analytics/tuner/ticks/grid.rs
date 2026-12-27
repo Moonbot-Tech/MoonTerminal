@@ -103,7 +103,6 @@ pub(super) fn field_name_el(
     p: MoonPalette,
 ) -> Stateful<Div> {
     let label = field_label(key);
-    let selector = format!("an-ticks-name-{key}");
     // One tooltip: an element takes no second.
     let tip = match odd {
         None => key.to_string(),
@@ -117,7 +116,7 @@ pub(super) fn field_name_el(
     };
     div()
         .id(SharedString::from(format!("an-ticks-name-{key}")))
-        .debug_selector(move || selector.clone())
+        .debug_selector(|| format!("an-ticks-name-{key}"))
         .flex_1()
         .min_w_0()
         .when(
@@ -167,10 +166,9 @@ pub(super) fn current_cell_el(
     } else {
         design::ui_body_text_width(cx, &text, 400.0)
     };
-    let selector = format!("an-ticks-current-cell-{key}");
     div()
         .id(SharedString::from(format!("an-ticks-chip-{key}")))
-        .debug_selector(move || selector.clone())
+        .debug_selector(|| format!("an-ticks-current-cell-{key}"))
         .w(px(f32::from(current_column_width(cx)).max(measured)))
         .flex_none()
         .whitespace_nowrap()
@@ -280,17 +278,16 @@ pub(super) fn field_row_el(
 ) -> AnyElement {
     let selector = format!("an-ticks-field-{key}");
     let cell = |role: &str, content: AnyElement| {
-        let selector = format!("an-ticks-{role}-cell-{key}");
         div()
-            .debug_selector(move || selector.clone())
+            .debug_selector(|| format!("an-ticks-{role}-cell-{key}"))
             .w(design::font_w_px(cx, CELL_W))
             .flex_none()
             .font_family(design::mono())
             .child(content)
     };
     h_flex()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
+        .debug_selector(|| selector.clone())
+        .id(SharedString::from(selector))
         .w_full()
         .px(design::ui_px(cx, ROW_RIGHT))
         .pl(design::ui_px(cx, ROW_INDENT))
@@ -392,8 +389,8 @@ pub(super) fn section_body_el(
             let selector = format!("an-ticks-sec-note-{id}");
             column.child(
                 div()
-                    .id(SharedString::from(selector.clone()))
-                    .debug_selector(move || selector.clone())
+                    .debug_selector(|| selector.clone())
+                    .id(SharedString::from(selector))
                     .w_full()
                     .min_w_0()
                     .px(design::ui_px(cx, 12.0))

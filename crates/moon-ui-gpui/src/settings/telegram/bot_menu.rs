@@ -111,11 +111,10 @@ pub(super) fn box_column_el(
     body: AnyElement,
     cx: &App,
 ) -> AnyElement {
-    let selector = format!("bot-box-{id}");
     div()
         .w_full()
         .min_w(design::ui_px(cx, COLUMN_MIN_W))
-        .debug_selector(move || selector.clone())
+        .debug_selector(|| format!("bot-box-{id}"))
         .child(
             MoonGroupBox::new(id)
                 .child(crate::settings::common::group_title(title, cx))

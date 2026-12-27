@@ -319,10 +319,9 @@ fn server_card(
     } else {
         designed
     };
-    let card_selector = format!("cs-server-{}", key.tree_id());
     v_flex()
         .id(SharedString::from(format!("cs-server-{}", key.tree_id())))
-        .debug_selector(move || card_selector)
+        .debug_selector(|| format!("cs-server-{}", key.tree_id()))
         .min_w(min_w)
         .max_w_full()
         .overflow_hidden()
@@ -514,10 +513,8 @@ fn metric_row(
     p: MoonPalette,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let selector = id.to_string();
-    let figure = format!("cs-fig-{id}");
     h_flex()
-        .debug_selector(move || selector)
+        .debug_selector(|| id.to_string())
         .w_full()
         .min_w(px(0.0))
         .items_center()
@@ -532,7 +529,7 @@ fn metric_row(
         )
         .child(
             div().flex_1().min_w_0().child(
-                MoonProgress::new(id)
+                MoonProgress::new(id.clone())
                     .value(value.clamp(0.0, 100.0))
                     .color(color)
                     .height(5.0),
@@ -540,7 +537,7 @@ fn metric_row(
         )
         .child(
             div()
-                .debug_selector(move || figure)
+                .debug_selector(|| format!("cs-fig-{id}"))
                 .flex_none()
                 .font_family(design::mono())
                 .text_size(design::t_caption(cx))
@@ -598,10 +595,9 @@ fn core_chips(
         } else {
             MoonTag::new()
         };
-        let chip_selector = format!("cs-chip-{id}");
         div()
             .id(SharedString::from(format!("cs-chip-{id}")))
-            .debug_selector(move || chip_selector)
+            .debug_selector(|| format!("cs-chip-{id}"))
             .max_w_full()
             .overflow_hidden()
             .tooltip(crate::panels::common::text_tooltip(name.clone()))
@@ -656,9 +652,8 @@ fn core_chips(
                     .child(div().max_w_full().overflow_hidden().truncate().child(name)),
             )
     });
-    let selector = format!("cs-cores-{}", group.key.tree_id());
     div()
-        .debug_selector(move || selector)
+        .debug_selector(|| format!("cs-cores-{}", group.key.tree_id()))
         .flex()
         .flex_wrap()
         .gap(design::ui_px(cx, 6.0))

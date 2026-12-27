@@ -80,9 +80,8 @@ pub(super) fn amounts_line(
         .items_center()
         .gap(design::ui_px(cx, AMOUNT_GAP))
         .children(amounts.into_iter().map(|(state, what, label)| {
-            let field = format!("{}-field", id(what));
             h_flex()
-                .debug_selector(move || field.clone())
+                .debug_selector(|| format!("{}-field", id(what)))
                 .flex_none()
                 .gap(design::ui_px(cx, AMOUNT_LABEL_GAP))
                 .items_center()

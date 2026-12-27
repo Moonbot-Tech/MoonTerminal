@@ -407,10 +407,7 @@ fn venue_heading(
         })
         .flatten();
     h_flex()
-        .debug_selector({
-            let id = id.clone();
-            move || id.clone()
-        })
+        .debug_selector(|| id.clone())
         .flex_none()
         .w_full()
         .h(design::ui_px(cx, 30.0))
@@ -419,10 +416,7 @@ fn venue_heading(
         .gap(design::ui_px(cx, 4.0))
         .child(
             div()
-                .debug_selector({
-                    let id = id.clone();
-                    move || format!("{id}-caret")
-                })
+                .debug_selector(|| format!("{id}-caret"))
                 .flex_none()
                 .child(
                     MoonDisclosure::button(SharedString::from(format!("{id}-collapse")), expanded)

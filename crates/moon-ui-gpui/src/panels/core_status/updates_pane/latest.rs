@@ -83,9 +83,8 @@ fn latest_row(
     action: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
-    let label_selector = format!("{selector}-label");
     h_flex()
-        .debug_selector(move || selector.clone())
+        .debug_selector(|| selector.clone())
         .w_full()
         .min_w_0()
         .flex_none()
@@ -94,7 +93,7 @@ fn latest_row(
         .gap(design::ui_px(cx, 8.0))
         .child(
             div()
-                .debug_selector(move || label_selector.clone())
+                .debug_selector(|| format!("{selector}-label"))
                 .w(design::ui_px(cx, 64.0))
                 .flex_none()
                 .font_family(design::ui_font())
@@ -180,9 +179,8 @@ fn test_row(
     p: MoonPalette,
     cx: &App,
 ) -> impl IntoElement {
-    let value_selector = format!("cs-latest-test-{index}-value");
     let value = div()
-        .debug_selector(move || value_selector.clone())
+        .debug_selector(|| format!("cs-latest-test-{index}-value"))
         .flex_1()
         .min_w_0()
         .font_family(design::mono())
@@ -193,7 +191,6 @@ fn test_row(
     let line = line.clone();
     let count = line.cores.len();
     let disabled = line.disabled;
-    let button_selector = format!("cs-latest-test-{index}-button");
     let button = MoonButton::new(SharedString::from(format!(
         "core-status-install-test-{index}"
     )))
@@ -206,7 +203,7 @@ fn test_row(
     .on_click(move |_, window, app| install(line.clone(), window, app))
     .render();
     let action = div()
-        .debug_selector(move || button_selector.clone())
+        .debug_selector(|| format!("cs-latest-test-{index}-button"))
         .flex_none()
         .child(button)
         .into_any_element();

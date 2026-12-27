@@ -39,16 +39,18 @@ pub(in crate::analytics::tuner) struct SummaryActs {
 
 /// A wrapping prose line has no fixed height, so translations can grow vertically.
 fn prose(text: String, color: u32, cx: &App) -> Div {
-    let selector = format!("an-ticks-prose-{text}");
-    let content = format!("an-ticks-prose-content-{text}");
     div()
-        .debug_selector(move || selector.clone())
+        .debug_selector(|| format!("an-ticks-prose-{text}"))
         .w_full()
         .min_w_0()
         .font_family(design::ui_font())
         .text_size(design::t_caption(cx))
         .text_color(moon(color))
-        .child(div().debug_selector(move || content.clone()).child(text))
+        .child(
+            div()
+                .debug_selector(|| format!("an-ticks-prose-content-{text}"))
+                .child(text),
+        )
 }
 
 /// A short label beside a sibling in a wrapping row: it never shrinks, so a narrow row wraps
@@ -647,9 +649,8 @@ pub(in crate::analytics::tuner) fn summary_card_el(
                                 .text_size(design::t_body(cx))
                                 .child(
                                     div()
-                                        .debug_selector({
-                                            let key = row.key.clone();
-                                            move || format!("an-ticks-change-old-{key}")
+                                        .debug_selector(|| {
+                                            format!("an-ticks-change-old-{}", row.key)
                                         })
                                         .text_color(moon(p.text_muted))
                                         .child(row.old.clone()),
