@@ -115,6 +115,13 @@ impl ChartDataState {
             .wrapping_add(self.order_signature(session))
     }
 
+    /// Which captions need position rows in addition to line geometry.
+    pub(super) fn wants_position_labels(&self) -> bool {
+        self.chart_labels.any_drawn(|f| {
+            f.uses_pnl_basis() || f == moon_core::config::ChartLabelField::OrderStrategy
+        })
+    }
+
     /// Wakes order synchronization for each pane's order and confirmed strategy streams.
     pub(crate) fn order_signature(&self, session: &SessionManager) -> u64 {
         let mut sig = 0u64;
@@ -137,6 +144,8 @@ impl ChartDataState {
             && self
                 .chart_labels
                 .any_drawn(|f| f == moon_core::config::ChartLabelField::StrategyFilters);
+        let wants_rows =
+            self.draws_live_market() && (self.show_position_age || self.wants_position_labels());
         let shared_sigs = (self.figures_sig(), self.news_sig(), self.warn_sig());
         // The same gate the order sync applies before it draws a notice: live, and with a plot.
         let wants_entry_range = self.draws_live_market() && !self.orderbook_only;
@@ -222,6 +231,11 @@ impl ChartDataState {
                 sig = sig
                     .wrapping_mul(31)
                     .wrapping_add(super::entry_range::entry_range_sig(range.as_ref()));
+            }
+            // A fast line batch may have already published the fill. The table
+            // that supplies its timestamp and label inputs then moves on its own.
+            if wants_rows {
+                sig = sig.wrapping_mul(31).wrapping_add(core_st.orders_table_rev);
             }
             if wants_filters {
                 sig = sig.wrapping_mul(31).wrapping_add(core_st.chart_text_rev);

@@ -77,12 +77,7 @@ impl ChartDataState {
         // captions per pane per order revision is real work for an answer that never differs.
         let wants_venue_cfg =
             shot || history_wide || labels_cfg.any_drawn(|f| f == ChartLabelField::Venue);
-        // `!frozen` for the same reason the order lines below are emptied: these captions read the
-        // core's CURRENT open position and the strategy behind it. Printed over a trade that closed
-        // hours ago they are not stale, they are about a different thing entirely — and a caption
-        // is read as describing the picture under it.
-        let wants_position_cfg = !frozen
-            && labels_cfg.any_drawn(|f| f.uses_pnl_basis() || f == ChartLabelField::OrderStrategy);
+        let wants_position_cfg = !frozen && self.wants_position_labels();
         // Which venues have a core behind them, for the column's dimming. Read ONCE for the sync,
         // like the caption gates beside it: it is a property of the connected cores, not of a pane,
         // and a walk per pane would repeat it for every chart in a stack.
@@ -168,12 +163,12 @@ impl ChartDataState {
                 .unwrap_or_default();
             pr.venue = venue;
             let core_st = session.store().core_or_absent(pane.core);
-            let (basis, strategy) = wants_position_cfg
-                .then(|| crate::chartdx::text::collect_open_stats(&core_st.orders, &pane.market))
-                .unwrap_or_default();
-            // Deliberately NOT `pixels_changed`: these move with every mark tick, while the caption
-            // they feed is printed to two decimals. `refresh_pane_labels` below compares the
-            // FORMATTED result and is the one that decides whether anything has to repaint.
+            let (basis, strategy) = if wants_position_cfg {
+                crate::chartdx::text::collect_open_stats(&core_st.orders, &pane.market)
+            } else {
+                Default::default()
+            };
+            // Only the formatted labels decide whether a change needs a repaint.
             pr.label_basis = basis;
             pr.label_strategy = strategy;
             // The newest detect THIS core fired on THIS market, straight off the store's index —

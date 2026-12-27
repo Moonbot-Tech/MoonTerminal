@@ -189,7 +189,7 @@ pub(in crate::chartdx) struct BasisStats {
 impl BasisStats {
     /// Sum of (mark - entry) * signed quantity over the orders with an entry.
     pub(super) fn pnl_quote(&self, mark: f64) -> Option<f64> {
-        (self.spent > 0.0).then(|| self.priced_qty * mark - self.signed_spent)
+        (self.spent > 0.0).then_some(self.priced_qty * mark - self.signed_spent)
     }
 }
 
