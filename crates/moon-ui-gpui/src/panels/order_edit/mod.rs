@@ -12,7 +12,7 @@ use moon_core::session::CoreId;
 use moon_core::util::fmt::{DecimalPolicy, fixed_trimmed, parse_decimal};
 use moon_ui::{
     MoonButton, MoonButtonVariant, MoonCheckbox, MoonDialog, MoonInput, MoonInputState,
-    MoonNotification, MoonPalette, MoonTone, MoonWindowExt as _, h_flex, v_flex,
+    MoonNotification, MoonPalette, MoonWindowExt as _, h_flex, v_flex,
 };
 use rust_i18n::t;
 
@@ -96,16 +96,6 @@ fn parse_num(s: &str) -> Option<f64> {
 /// Compares numeric edits with a relative epsilon suitable for both large and micro prices.
 fn differs(a: f64, b: f64) -> bool {
     (a - b).abs() > a.abs().max(b.abs()) * 1e-9 + 1e-12
-}
-
-/// Returns the same long/short and entry/exit side label and tone used by the Orders table.
-fn side_label(r: &OrderRow, executed: bool) -> (&'static str, MoonTone) {
-    match (r.is_short, executed) {
-        (false, false) => ("BUY", MoonTone::Negative),
-        (false, true) => ("SELL", MoonTone::Info),
-        (true, false) => ("Short-S", MoonTone::Negative),
-        (true, true) => ("Short-B", MoonTone::Info),
-    }
 }
 
 /// Apply the modal frame shared by active-order and spot-order dialogs.
@@ -268,8 +258,8 @@ pub(crate) fn open_order_edit(
         let footer_state = state.clone();
         let title = {
             let s = state.read(cx);
-            let token = s.row.coin.clone();
-            let (side, _) = side_label(&s.row, s.executed);
+            let token = &s.row.coin;
+            let (side, _) = super::orders::side_word(&s.row, s.executed);
             format!("{} — {token} ({side})", t!("orders.edit.title"))
         };
         order_dialog_chrome(dialog, 470.0, title, cx)

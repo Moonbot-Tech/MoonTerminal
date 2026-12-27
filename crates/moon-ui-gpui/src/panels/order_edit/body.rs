@@ -15,12 +15,7 @@ pub(super) fn dialog_body(state: &Entity<OrderEditState>, cx: &mut App) -> AnyEl
     let p = MoonPalette::active(cx);
     let s = state.read(cx);
     let r = &s.row;
-    let (side, side_tone) = side_label(r, s.executed);
-    let side_text = if r.emulator {
-        format!("{side}(E)")
-    } else {
-        side.to_string()
-    };
+    let (side_text, side_tone) = crate::panels::orders::side_label(r, s.executed);
     let strat = if r.strat.is_empty() {
         "—".to_string()
     } else {

@@ -26,6 +26,7 @@ mod tests;
 
 pub(crate) use sort::executed;
 use sort::{apply_main_lift, sort_or_reuse_entries};
+pub(super) use table::{side_label, side_word};
 use view::{
     ALL_COLUMNS_MASK, MainOnTop, OrdCol, OrderKind, OrderOrigin, OrdersViewState, PrimarySort,
 };

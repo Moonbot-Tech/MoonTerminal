@@ -329,15 +329,18 @@ fn cell_for(
 /// - `SELL`: long entry is executed and the sell exit leg is active;
 /// - `Short-S`: short sell-to-open entry is pending;
 /// - `Short-B`: short entry is executed and the buy-to-close exit leg is active.
-///
-/// Emulated orders add the `(E)` suffix.
-pub(super) fn side_label(r: &OrderRow) -> (String, MoonTone) {
-    let (side, tone) = match (r.is_short, executed(r)) {
+pub(in crate::panels) fn side_word(r: &OrderRow, executed: bool) -> (&'static str, MoonTone) {
+    match (r.is_short, executed) {
         (false, false) => ("BUY", MoonTone::Negative),
         (false, true) => ("SELL", MoonTone::Info),
         (true, false) => ("Short-S", MoonTone::Negative),
         (true, true) => ("Short-B", MoonTone::Info),
-    };
+    }
+}
+
+/// The table and the dialog body show the emulator suffix. The dialog title omits it.
+pub(in crate::panels) fn side_label(r: &OrderRow, executed: bool) -> (String, MoonTone) {
+    let (side, tone) = side_word(r, executed);
     let side = if r.emulator {
         format!("{side}(E)")
     } else {
@@ -568,7 +571,7 @@ fn side_cell(
     view: &Entity<OrdersPanel>,
     p: MoonPalette,
 ) -> impl IntoElement + 'static {
-    let (side, tone) = side_label(&e.row);
+    let (side, tone) = side_label(&e.row, executed(&e.row));
     let core = e.core;
     let uid = e.row.uid;
     let view = view.clone();
