@@ -533,12 +533,7 @@ pub(super) fn detect_strat_name(s: Option<&StrategySnapshot>) -> String {
     // leading blanks come back empty, which is the one answer this must never give for a strategy
     // that exists. Anything left with nothing to show falls back to the identifier, exactly as
     // `strat_display_name` does for the same strategy elsewhere.
-    let bounded: String = flattened
-        .trim()
-        .chars()
-        .take(crate::feed::DETECT_STRAT_NAME_KEEP)
-        .collect();
-    match bounded.trim_end() {
+    match crate::util::fmt::bounded_name(&flattened, crate::feed::DETECT_STRAT_NAME_KEEP) {
         "" => strat_id_name(s.strategy_id),
         name => name.to_string(),
     }

@@ -73,18 +73,10 @@ pub fn sanitize_core_groups(groups: &mut Vec<CoreGroup>) -> bool {
 
     let mut seen_names: Vec<String> = Vec::new();
     groups.retain_mut(|group| {
-        let trimmed: String = group
-            .name
-            .trim()
-            .chars()
-            .take(CORE_GROUP_NAME_MAX)
-            .collect();
-        // Re-trim: truncation can leave a trailing space that the first trim had inside the name.
-        let trimmed = trimmed.trim().to_string();
+        let trimmed = unique_group_name(&seen_names, &group.name);
         if trimmed.is_empty() {
             return false;
         }
-        let trimmed = unique_group_name(&seen_names, &trimmed);
 
         let mut cores = Vec::with_capacity(group.cores.len().min(CORE_GROUP_MEMBERS_MAX));
         for core in &group.cores {
@@ -129,27 +121,26 @@ pub fn sanitize_core_groups(groups: &mut Vec<CoreGroup>) -> bool {
 /// Returns:
 ///     A trimmed unique name, or an empty string when `proposed` holds no visible characters.
 pub fn unique_group_name(existing: &[String], proposed: &str) -> String {
-    let base: String = proposed.trim().chars().take(CORE_GROUP_NAME_MAX).collect();
-    let base = base.trim().to_string();
+    let base = crate::util::fmt::bounded_name(proposed, CORE_GROUP_NAME_MAX);
     if base.is_empty() {
         return String::new();
     }
     let taken: Vec<String> = existing.iter().map(|name| name.to_lowercase()).collect();
     if !taken.contains(&base.to_lowercase()) {
-        return base;
+        return base.to_owned();
     }
     // Bounded by construction: each candidate is distinct, and the list this runs against is
     // capped at CORE_GROUPS_MAX, so a free ordinal exists well inside the range.
     for n in 2..=CORE_GROUPS_MAX + 2 {
         let suffix = format!(" ({n})");
         let room = CORE_GROUP_NAME_MAX.saturating_sub(suffix.chars().count());
-        let stem: String = base.chars().take(room).collect();
-        let candidate = format!("{}{suffix}", stem.trim_end());
+        let stem = crate::util::fmt::bounded_name(base, room);
+        let candidate = format!("{stem}{suffix}");
         if !taken.contains(&candidate.to_lowercase()) {
             return candidate;
         }
     }
-    base
+    base.to_owned()
 }
 
 /// Move one saved group to another position in the list.

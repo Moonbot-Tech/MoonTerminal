@@ -67,14 +67,8 @@ const NAMED_LIST_ROW_H: f32 = 18.0;
 ///     The build name to send, or `None` when there is nothing to send.
 pub(crate) fn typed_build_name(raw: &str) -> Option<String> {
     let normalized = moon_core::feed::normalize_named_build(raw)?;
-    // Re-trim: truncation can leave a trailing space the normalized name had inside it.
-    let typed: String = normalized
-        .chars()
-        .take(NAMED_BUILD_NAME_MAX)
-        .collect::<String>()
-        .trim()
-        .to_string();
-    (!typed.is_empty()).then_some(typed)
+    let typed = moon_core::util::fmt::bounded_name(&normalized, NAMED_BUILD_NAME_MAX);
+    (!typed.is_empty()).then(|| typed.to_owned())
 }
 
 /// What the build field asks for: a release by its number (`7.74`), else a named test build.

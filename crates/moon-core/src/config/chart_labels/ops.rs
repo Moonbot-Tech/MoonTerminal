@@ -36,12 +36,9 @@ impl ChartLabelsCfg {
             // is a value that never equals itself: the panel's settings signature would then report
             // a change on every notification, which is exactly what the `nan` guard below prevents.
             row.gap = row.gap.min(LABEL_GAP_MAX);
-            let repaired = {
-                let cut: String = row.name.trim().chars().take(LABEL_ROW_NAME_MAX).collect();
-                cut.trim_end().to_string()
-            };
+            let repaired = crate::util::fmt::bounded_name(&row.name, LABEL_ROW_NAME_MAX);
             if row.name != repaired {
-                row.name = repaired;
+                row.name = repaired.to_string();
             }
             compact(&mut row.parts, ChartLabelPart::is_used);
             for part in &mut row.parts {
