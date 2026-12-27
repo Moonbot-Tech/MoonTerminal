@@ -176,9 +176,6 @@ pub struct ChartPanel {
     /// `sync_market_ref_epoch` clears this panel's local ownership sets. The current runtime
     /// initializes the epoch once and neither advances it nor clears the registry after startup.
     market_ref_epoch: u64,
-    /// Latest market-data signature copied during backend observation or explicit data sync.
-    /// Notification throttling uses `last_axis_notify_data_sig` instead.
-    data_sig: u64,
     /// UI settings applied during rendering. Cached dock panels are no longer awakened by every
     /// top-down Shell render, so a changed signature must notify this panel directly.
     settings_sig: ChartSettingsSig,
@@ -321,29 +318,21 @@ pub struct ChartPanel {
     focus: FocusHandle,
 }
 
-/// Whether a live-data axis notice may wake this chart's window.
-///
-/// Hidden charts never wake, however long the last wake was. A visible chart
-/// wakes only when the signature changed and the previous wake is missing or
-/// at least `floor` old.
-///
-/// Args:
-///     visible: Whether this panel's scene is on screen.
-///     changed: Whether the data signature differs from the last axis wake.
-///     last: Time of the previous axis wake, if one has happened.
-///     now: Observation time.
-///     floor: Minimum gap between axis wakes.
-///
-/// Returns:
-///     `true` only when the caller should stamp the wake and notify.
-fn chart_axis_notify_due(
+/// Read the axis signature only when a wake is possible. An unchanged signature
+/// leaves the last wake time alone, so the very next change can still be shown.
+fn chart_axis_change(
     visible: bool,
-    changed: bool,
+    previous: u64,
     last: Option<Instant>,
     now: Instant,
     floor: Duration,
-) -> bool {
-    visible && changed && last.is_none_or(|t| now.saturating_duration_since(t) >= floor)
+    read: impl FnOnce() -> u64,
+) -> Option<u64> {
+    if !visible || last.is_some_and(|t| now.saturating_duration_since(t) < floor) {
+        return None;
+    }
+    let sig = read();
+    (sig != previous).then_some(sig)
 }
 
 impl EventEmitter<PanelEvent> for ChartPanel {}

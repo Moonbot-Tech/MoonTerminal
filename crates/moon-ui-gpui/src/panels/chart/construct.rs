@@ -244,11 +244,18 @@ impl ChartPanel {
             let now = Instant::now();
             let (sig, settings_sig, panic_rev, fav_rev, ban_rev) = {
                 let b = backend.read(cx);
-                let sig = if this.scene_visible {
-                    this.chart.notify_signature(&b.session)
-                } else {
-                    this.data_sig
-                };
+                let sig = chart_axis_change(
+                    this.scene_visible,
+                    this.last_axis_notify_data_sig,
+                    this.last_adaptive_notify_at,
+                    now,
+                    if this.fast {
+                        Duration::from_millis(250)
+                    } else {
+                        Duration::from_millis(1_000)
+                    },
+                    || this.chart.notify_signature(&b.session),
+                );
                 (
                     sig,
                     chart_settings_sig(
@@ -283,24 +290,7 @@ impl ChartPanel {
                 crate::diag::bump(&crate::diag::CHART_OBS_NOTIFY);
                 cx.notify();
             }
-            if this.scene_visible {
-                this.data_sig = sig;
-            }
-            // Axis overlay only. The own pass presents market data itself. A hidden chart
-            // has no canvas, so a live-data notice must not wake the window. Fast panels
-            // floor at 250 ms and slow panels at 1 s. Settings and orders above stay immediate.
-            let floor = if this.fast {
-                Duration::from_millis(250)
-            } else {
-                Duration::from_millis(1_000)
-            };
-            if chart_axis_notify_due(
-                this.scene_visible,
-                sig != this.last_axis_notify_data_sig,
-                this.last_adaptive_notify_at,
-                now,
-                floor,
-            ) {
+            if let Some(sig) = sig {
                 this.last_axis_notify_data_sig = sig;
                 this.last_adaptive_notify_at = Some(now);
                 crate::diag::bump(&crate::diag::CHART_OBS_NOTIFY);
@@ -340,7 +330,6 @@ impl ChartPanel {
             registered_markets,
             registered_orderbook,
             market_ref_epoch,
-            data_sig: 0,
             settings_sig,
             applied_report_axis_rev: None,
             fast: true,
@@ -479,11 +468,14 @@ impl ChartPanel {
             let now = Instant::now();
             let (sig, settings_sig, panic_rev, fav_rev, ban_rev) = {
                 let b = backend.read(cx);
-                let sig = if this.scene_visible {
-                    this.chart.notify_signature(&b.session)
-                } else {
-                    this.data_sig
-                };
+                let sig = chart_axis_change(
+                    this.scene_visible,
+                    this.last_axis_notify_data_sig,
+                    this.last_adaptive_notify_at,
+                    now,
+                    Duration::from_millis(1_000),
+                    || this.chart.notify_signature(&b.session),
+                );
                 (
                     sig,
                     chart_settings_sig(
@@ -516,19 +508,7 @@ impl ChartPanel {
                 crate::diag::bump(&crate::diag::CHART_OBS_NOTIFY);
                 cx.notify();
             }
-            if this.scene_visible {
-                this.data_sig = sig;
-            }
-            // Numbered panels cap the axis overlay at 1 Hz. A hidden tile still receives this
-            // observation, and the helper refuses the wake. The TTL timer prunes unpinned panes
-            // on its own clock. Settings and orders above stay immediate.
-            if chart_axis_notify_due(
-                this.scene_visible,
-                sig != this.last_axis_notify_data_sig,
-                this.last_adaptive_notify_at,
-                now,
-                Duration::from_millis(1_000),
-            ) {
+            if let Some(sig) = sig {
                 this.last_axis_notify_data_sig = sig;
                 this.last_adaptive_notify_at = Some(now);
                 crate::diag::bump(&crate::diag::CHART_OBS_NOTIFY);
@@ -568,7 +548,6 @@ impl ChartPanel {
             registered_markets: HashSet::new(),
             registered_orderbook: HashSet::new(),
             market_ref_epoch,
-            data_sig: 0,
             settings_sig,
             applied_report_axis_rev: None,
             fast: false,

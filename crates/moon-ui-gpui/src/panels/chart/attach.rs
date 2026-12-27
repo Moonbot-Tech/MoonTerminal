@@ -211,7 +211,6 @@ impl ChartPanel {
         }
         {
             let b = self.backend.read(cx);
-            self.data_sig = self.chart.notify_signature(&b.session);
             self.chart.sync_orders_if_visible(&b.session, force);
         }
         // The view may have moved: the trades nearest the right edge are a different set now.
