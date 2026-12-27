@@ -44,10 +44,7 @@ impl ChartPanel {
         let Some(map) = self.pane_map(pane) else {
             return false;
         };
-        let plot = map.plot;
-        if !(plot.x..=plot.x + plot.w).contains(&pos.0)
-            || !(plot.y..=plot.y + plot.h).contains(&pos.1)
-        {
+        if !map.plot.contains(pos) {
             return false;
         }
         // The drawing magnet, on the same modifier as for figures: the ends snap to candle prices

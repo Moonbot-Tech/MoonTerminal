@@ -58,7 +58,6 @@ pub(in crate::chartdx) struct ChartDataState {
     /// entry line of a position-holding order prints how long it has held it. Beside
     /// `draw_take_profit` for the same reason.
     pub(in crate::chartdx) show_position_age: bool,
-    pub(in crate::chartdx) follow: bool,
     pub(in crate::chartdx) present_rate_hz: f32,
     pub(in crate::chartdx) w: u32,
     pub(in crate::chartdx) h: u32,

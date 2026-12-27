@@ -2200,7 +2200,6 @@ fn draw_price_ring(
             ring.m4(view.time_to_px, &mut decim);
             ring.decim = decim;
             decim_buffer.write(device, decim_label, &ring.decim);
-            ring.decim_len = ring.decim.len() as u32;
             ring.decim_key = Some(key);
         }
         let (dlo, dhi) = ring.decim_visible(left, right);

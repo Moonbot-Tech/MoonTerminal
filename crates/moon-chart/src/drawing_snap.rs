@@ -54,10 +54,7 @@ fn inside(plot: Rect, point: (f32, f32)) -> bool {
         .all(f32::is_finite)
         && plot.w > 0.0
         && plot.h > 0.0
-        && point.0 >= plot.x
-        && point.0 <= plot.x + plot.w
-        && point.1 >= plot.y
-        && point.1 <= plot.y + plot.h
+        && plot.contains(point)
 }
 
 #[cfg(test)]

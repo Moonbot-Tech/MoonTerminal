@@ -192,6 +192,13 @@ pub struct Rect {
     pub h: f32,
 }
 
+impl Rect {
+    /// Include both edges. A shared boundary belongs to the first pane tested.
+    pub fn contains(self, (x, y): (f32, f32)) -> bool {
+        x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
+    }
+}
+
 // --- Behavior constants ---
 /// Auto-scale convergence rate toward the visible range (fraction per 60 Hz reference frame).
 const AUTO_LERP: f32 = 0.15;

@@ -207,12 +207,7 @@ impl ChartPanel {
         let pane = self.pane_at_with_fallback(pos)?;
         let rect = self.local_pane_rect(pane)?;
         let zone = self.local_pane_areas(rect).hvol;
-        (zone.w > 0.0
-            && pos.0 >= zone.x
-            && pos.0 <= zone.x + zone.w
-            && pos.1 >= zone.y
-            && pos.1 <= zone.y + zone.h)
-            .then_some(pane)
+        (zone.w > 0.0 && zone.contains(pos)).then_some(pane)
     }
 
     /// Returns whether a position is inside any pane rectangle, including its glass/order-book zone.
@@ -225,7 +220,7 @@ impl ChartPanel {
         if !within {
             return false;
         }
-        self.with_pane_rects(|rects| local_pos_in_any_pane_rect(x, y, rects))
+        self.with_pane_rects(|rects| local_pane_rect_at(x, y, rects).is_some())
     }
 
     /// Returns whether the latest right-button gesture moved the price scale rather than clicking.
@@ -403,12 +398,7 @@ impl ChartPanel {
         let pane = self.pane_at_with_fallback(pos)?;
         let zone = self.control_zone_rect(pane)?;
         // A zone of zero width is a pane with no book and no reserved strip; nothing to be inside.
-        (zone.w > 0.0
-            && pos.0 >= zone.x
-            && pos.0 <= zone.x + zone.w
-            && pos.1 >= zone.y
-            && pos.1 <= zone.y + zone.h)
-            .then_some(pane)
+        (zone.w > 0.0 && zone.contains(pos)).then_some(pane)
     }
 
     pub(super) fn price_at_pane_y(&self, pane: usize, y: f32) -> Option<f64> {
@@ -430,20 +420,13 @@ impl ChartPanel {
     }
 }
 
-fn local_pos_in_any_pane_rect(x: f32, y: f32, rects: &[(usize, moon_chart::view::Rect)]) -> bool {
-    local_pane_rect_at(x, y, rects).is_some()
-}
-
 /// The pane rectangle holding a point, if any.
 fn local_pane_rect_at(
     x: f32,
     y: f32,
     rects: &[(usize, moon_chart::view::Rect)],
 ) -> Option<(usize, moon_chart::view::Rect)> {
-    rects
-        .iter()
-        .find(|(_, r)| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h)
-        .copied()
+    rects.iter().find(|(_, r)| r.contains((x, y))).copied()
 }
 
 /// The order-control zone of a pane laid out as `areas`.

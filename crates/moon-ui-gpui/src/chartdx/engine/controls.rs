@@ -164,7 +164,6 @@ impl ChartEngine {
             // Live flag is not enough: until the trade is framed, `follow_edge` still walks the
             // default-true view to the live edge and the window opens hours away from the trade.
             self.follow = false;
-            self.data.borrow_mut().follow = false;
             for pane in self.container.borrow_mut().panes_mut() {
                 pane.view.set_manual_persistent();
             }
@@ -184,7 +183,6 @@ impl ChartEngine {
             return false;
         }
         self.follow = follow;
-        self.data.borrow_mut().follow = follow;
         for p in self.container.borrow_mut().panes_mut() {
             if follow {
                 // Explicit toolbar Live resumes only panes that were not following. Leave already
@@ -325,9 +323,7 @@ impl ChartEngine {
             p.view.center_on_price(now_ms);
         }
         self.follow = true;
-        let mut data = self.data.borrow_mut();
-        data.follow = true;
-        data.mark_view_dirty();
+        self.data.borrow_mut().mark_view_dirty();
         true
     }
 
@@ -364,9 +360,7 @@ impl ChartEngine {
             .is_some_and(|view| view.request_time_range(start_ms, end_ms, padding_fraction));
         if changed {
             self.follow = false;
-            let mut data = self.data.borrow_mut();
-            data.follow = false;
-            data.mark_view_dirty();
+            self.data.borrow_mut().mark_view_dirty();
         }
         changed
     }
@@ -398,7 +392,6 @@ impl ChartEngine {
             false
         } else {
             self.follow = follow;
-            self.data.borrow_mut().follow = follow;
             true
         }
     }
