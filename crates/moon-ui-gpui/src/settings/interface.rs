@@ -426,8 +426,7 @@ impl SettingsView {
     /// Switch the interface theme from a theme card.
     ///
     /// The per-mode editors hold a SNAPSHOT of the colour set that was live when their widgets
-    /// were built, so a mode change rebuilds them, exactly as the theme-mode select does; the
-    /// select is moved along so the two never disagree.
+    /// were built, so a mode change rebuilds them.
     fn pick_theme_mode(&mut self, mode: UiThemeMode, window: &mut Window, cx: &mut Context<Self>) {
         let changed = self.backend.update(cx, |b, bcx| {
             let Some(p) = b.preview.as_mut() else {
@@ -441,8 +440,6 @@ impl SettingsView {
             true
         });
         if changed {
-            self.theme_mode
-                .update(cx, |s, _| s.set_selected_value(&mode));
             self.iface = build(&self.backend, window, cx);
             self.lines = super::lines::build(&self.backend, window, cx);
             self.badges = super::badges::build(&self.backend, window, cx);

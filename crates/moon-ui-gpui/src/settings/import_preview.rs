@@ -202,18 +202,6 @@ impl SettingsView {
             self.iface = interface::build(&self.backend, window, cx);
             self.lines = lines::build(&self.backend, window, cx);
             self.badges = badges::build(&self.backend, window, cx);
-            // The theme dropdown carries its own selection and does not re-read the draft on
-            // render, so an import that moved the mode has to move the control too. Without this
-            // the General tab lists the old theme while the window is already painted in the new
-            // one. Import is the only path that writes this field behind the selector's back --
-            // `paste_tab` cannot reach it.
-            let imported_mode = {
-                let b = self.backend.read(cx);
-                b.preview.as_ref().unwrap_or(&b.config).ui_theme_mode
-            };
-            self.theme_mode.update(cx, |state, _| {
-                state.set_selected_value(&imported_mode);
-            });
         }
         self.status = Some((
             super::StatusMsg::Text(t!("import.applied", n = applied).to_string()),

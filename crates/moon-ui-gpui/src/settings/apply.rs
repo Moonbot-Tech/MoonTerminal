@@ -255,8 +255,6 @@ impl SettingsView {
         self.ui_zoom = super::general::build_zoom(&self.backend, cx);
         // Selectors keep their own selection and do not re-read the draft on render.
         let saved = self.backend.read(cx).config.clone();
-        self.theme_mode
-            .update(cx, |s, _| s.set_selected_value(&saved.ui_theme_mode));
         self.valuation.update(cx, |s, _| {
             s.set_selected_value(&saved.report_valuation_mode)
         });
@@ -357,12 +355,8 @@ impl SettingsView {
     /// keeps the selected value and emits nothing, so the draft is not touched.
     fn relabel_selects(&mut self, cx: &mut Context<Self>) {
         use super::{
-            CORE_SORT_LABELS, LIVE_SCOPE_LABELS, MODE_LABELS, THEME_MODE_LABELS, VALUATION_LABELS,
-            localized_items,
+            CORE_SORT_LABELS, LIVE_SCOPE_LABELS, MODE_LABELS, VALUATION_LABELS, localized_items,
         };
-        self.theme_mode.update(cx, |state, cx| {
-            state.set_items(localized_items(&THEME_MODE_LABELS), cx)
-        });
         self.valuation.update(cx, |state, cx| {
             state.set_items(localized_items(&VALUATION_LABELS), cx)
         });

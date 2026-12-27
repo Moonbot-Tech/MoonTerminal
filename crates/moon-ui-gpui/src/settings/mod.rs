@@ -462,8 +462,6 @@ pub struct SettingsView {
     ui_zoom: Entity<MoonSliderState>,
     /// Immediate, automatically persisted trade-only loudness slider.
     trade_volume: Entity<MoonSliderState>,
-    /// Interface-theme selector for the General tab.
-    theme_mode: Entity<MoonSelectState<UiThemeMode>>,
     /// Language selector for the General tab.
     lang: Entity<LanguageState>,
     /// Quote-money conversion selector for the General tab.
@@ -633,7 +631,7 @@ impl SettingsView {
         .detach();
 
         // Initialize the language dropdown, ported from egui's ComboBox, from the current draft.
-        let (cur_lang, cur_mode, cur_core_sort, cur_valuation, cur_theme_mode, cur_live_scope) = {
+        let (cur_lang, cur_mode, cur_core_sort, cur_valuation, cur_live_scope) = {
             let b = backend.read(cx);
             let d = b.preview.as_ref().unwrap_or(&b.config);
             (
@@ -641,64 +639,10 @@ impl SettingsView {
                 d.market_mode,
                 d.core_sort,
                 d.report_valuation_mode,
-                d.ui_theme_mode,
                 d.live_scope,
             )
         };
 
-        // Interface theme. Unlike every other selector here it is consumed LIVE from the draft:
-        // the palette is installed on change and rolls back with the draft if Settings closes
-        // unsaved, which is what makes picking a theme feel like previewing one.
-        let theme_mode_items = localized_items(&THEME_MODE_LABELS);
-        let theme_mode_idx = THEME_MODE_LABELS
-            .iter()
-            .position(|(_, m)| *m == cur_theme_mode)
-            .unwrap_or(0);
-        let theme_mode = cx.new(|cx| {
-            MoonSelectState::new(
-                theme_mode_items,
-                Some(IndexPath::new(theme_mode_idx)),
-                window,
-                cx,
-            )
-        });
-        // `subscribe_in` rather than `subscribe`: the per-mode colour editors below need a
-        // `&mut Window` to be rebuilt, and a plain subscription does not carry one.
-        cx.subscribe_in(
-            &theme_mode,
-            window,
-            |this, _e, ev: &MoonSelectEvent<UiThemeMode>, window, cx| {
-                let MoonSelectEvent::Confirm(Some(mode)) = ev else {
-                    return;
-                };
-                let mode = *mode;
-                let changed = this.backend.update(cx, |b, bcx| {
-                    let Some(p) = b.preview.as_mut() else {
-                        return false;
-                    };
-                    if p.ui_theme_mode == mode {
-                        return false;
-                    }
-                    p.ui_theme_mode = mode;
-                    crate::install_moon_theme_for_config(p, bcx);
-                    bcx.notify();
-                    true
-                });
-                if changed {
-                    // The per-mode editors hold a SNAPSHOT of the variant that was live when
-                    // their widgets were built: a slider or colour picker keeps its own state
-                    // entity and does not re-read the draft on render. The write side resolves
-                    // the mode live, so leaving those snapshots in place would show one
-                    // variant's numbers while the next edit wrote them into the other. Rebuild
-                    // them here, exactly as paste and import already do.
-                    this.iface = interface::build(&this.backend, window, cx);
-                    this.lines = lines::build(&this.backend, window, cx);
-                    this.badges = badges::build(&this.backend, window, cx);
-                    cx.notify();
-                }
-            },
-        )
-        .detach();
         let picked = |this: &mut Self, language, cx: &mut Context<Self>| {
             this.backend.update(cx, |b, bcx| {
                 if let Some(p) = b.preview.as_mut() {
@@ -978,7 +922,6 @@ impl SettingsView {
             next_row_key,
             ui_zoom,
             trade_volume,
-            theme_mode,
             lang,
             valuation,
             live_scope,
