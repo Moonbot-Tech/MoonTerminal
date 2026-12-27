@@ -255,10 +255,8 @@ pub struct DetectsPanel {
     last_sig: (u64, bool),
     prune_timer_armed: bool,
     focus: FocusHandle,
-    /// Whether the gear configuration popup is open and which card-size tab it edits. Opening the
-    /// popup selects the tab corresponding to the feed's active size.
+    /// The popup always edits the active card size.
     popup_open: bool,
-    popup_tab: u8,
     /// The group window that docks this panel: Lite's reveal is aimed at a window, and the Lite
     /// observer has none in hand. Known from construction, so a panel that has never been drawn
     /// (behind another tab) still arms its flash when «Show» brings it forward.
@@ -376,8 +374,7 @@ impl DetectsPanel {
         // The gradient slider spans the maximum card width. Configuration clamps its effective
         // value to the selected card width, and the caption displays that clamped value.
         let grad_slider = mk_slider(cx, 0.0, 320.0, 2.0);
-        // Write slider changes to the size tab currently being edited. `write_view` ignores the
-        // unchanged values emitted while sliders are seeded.
+        // A preset can change the active size while the popup stays open.
         for (sl, apply) in [
             (
                 &w_slider,
@@ -391,10 +388,7 @@ impl DetectsPanel {
             cx.subscribe(sl, move |this, _, ev: &MoonSliderEvent, cx| {
                 if let MoonSliderEvent::Change(v) = ev {
                     let v = v.end();
-                    let tab = this.popup_tab;
-                    this.write_view(cx, |cfg| {
-                        apply(cfg.size_cfg_mut(tab), v);
-                    });
+                    this.write_view(cx, |cfg| apply(cfg.size_cfg_mut(cfg.size_clamped()), v));
                 }
             })
             .detach();
@@ -414,7 +408,6 @@ impl DetectsPanel {
             prune_timer_armed: false,
             focus: cx.focus_handle(),
             popup_open: false,
-            popup_tab: 0,
             window,
             lite: crate::chrome::lite::LiteHost::default(),
             w_slider,
@@ -459,7 +452,7 @@ impl DetectsPanel {
     }
 
     /// Apply a changed display preference immediately and mark it for the shared deferred writer.
-    /// An unchanged mutation emits neither a write request nor a notification (slider seeding).
+    /// An unchanged mutation emits neither a write request nor a notification.
     fn write_view(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut DetectViewCfg)) {
         let group = self.group.clone();
         let changed = self.backend.update(cx, |b, bcx| {
@@ -863,6 +856,9 @@ impl Render for DetectsPanel {
         let gear_shown = lite.shows(crate::chrome::lite::LiteControl::DetectsGear);
         if self.popup_open && !gear_shown {
             self.popup_open = false;
+        }
+        if self.popup_open {
+            self.seed_sliders(&cfg, _window, cx);
         }
         let toolbar = gear_shown.then(|| popup::toolbar(self, &cfg, &lite, p, cx));
         let divider = gear_shown.then(|| {

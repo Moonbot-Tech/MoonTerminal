@@ -103,18 +103,24 @@ pub(super) fn field_key(f: DetectField) -> &'static str {
 }
 
 impl DetectsPanel {
-    /// Seeds the sliders from the edited tab's configuration; `write_view` suppresses unchanged
-    /// echoes.
-    fn seed_sliders(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let cfg = self.view_cfg(cx);
-        let s = *cfg.size_cfg(self.popup_tab);
+    /// Keep the thumbs aligned even when another window applies a preset.
+    /// SliderState::set_value updates the thumb without emitting Change.
+    pub(super) fn seed_sliders(
+        &self,
+        cfg: &DetectViewCfg,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let s = cfg.active();
         for (sl, v) in [
             (&self.w_slider, f32::from(s.w)),
             (&self.h_slider, f32::from(s.h)),
             (&self.rail_slider, f32::from(s.rail_w_clamped())),
             (&self.grad_slider, f32::from(s.rail_grad)),
         ] {
-            sl.update(cx, |s, c| s.set_value(v, window, c));
+            if sl.read(cx).value().end() != v {
+                sl.update(cx, |s, c| s.set_value(v, window, c));
+            }
         }
     }
 
@@ -144,8 +150,6 @@ impl DetectsPanel {
             return;
         };
         self.write_view(cx, |c| *c = cfg);
-        self.popup_tab = cfg.size_clamped();
-        self.seed_sliders(window, cx);
     }
 }
 
@@ -192,13 +196,9 @@ pub(super) fn toolbar(
         // gear are the dismissal paths.
         .overlay_closable(false)
         .open(this.popup_open)
-        .on_open_change(move |open, window, app| {
+        .on_open_change(move |open, _, app| {
             entity.update(app, |this, cx| {
                 this.popup_open = open;
-                if open {
-                    this.popup_tab = this.view_cfg(cx).size_clamped();
-                    this.seed_sliders(window, cx);
-                }
                 cx.notify();
             });
         })
@@ -406,7 +406,7 @@ fn content(
     p: MoonPalette,
     cx: &mut Context<DetectsPanel>,
 ) -> AnyElement {
-    let tab = this.popup_tab.min(DETECT_SIZE_LARGE);
+    let tab = cfg.size_clamped();
     let scfg = cfg.size_cfg(tab);
     let entity = cx.entity();
 
@@ -448,14 +448,11 @@ fn content(
             }
             it
         }))
-        .on_click(move |ix, _, window, app| {
+        .on_click(move |ix, _, _, app| {
             if let Some((sz, _)) = TABS.get(ix) {
                 let sz = *sz;
                 entity_tab.update(app, |this, cx| {
-                    this.popup_tab = sz;
                     this.write_view(cx, |c| c.size = sz);
-                    this.seed_sliders(window, cx);
-                    cx.notify();
                 });
             }
         })
@@ -540,8 +537,7 @@ fn content(
             if let Some((k, _)) = CHARTS.get(ix) {
                 let k = *k;
                 entity_chart.update(app, |this, cx| {
-                    let tab = this.popup_tab;
-                    this.write_view(cx, |c| c.size_cfg_mut(tab).chart = k);
+                    this.write_view(cx, |c| c.size_cfg_mut(c.size_clamped()).chart = k);
                 });
             }
         })
