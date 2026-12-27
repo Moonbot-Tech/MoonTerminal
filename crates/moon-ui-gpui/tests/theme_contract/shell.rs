@@ -1292,6 +1292,7 @@ fn toolbar_launcher_labels_are_measured_and_all_or_none() {
     let text = read_unsplit("controls/toolbar.rs");
     let fit = fn_body(&text, "fn row_fit(");
     let measure = fn_body(&text, "fn launcher_label_width(");
+    let resolve = fn_body(&text, "fn resolve_row(");
     let toolbar = fn_body(&text, "pub fn toolbar(");
     let button = fn_body(&text, "fn open_window_button(");
 
@@ -1323,8 +1324,9 @@ fn toolbar_launcher_labels_are_measured_and_all_or_none() {
         ("launchers.screener", "fit.screener_width"),
     ] {
         assert!(
-            fit.contains(&format!("launcher_label_width(cx, {label})")),
-            "row_fit must measure {label}"
+            resolve.contains(&format!("launcher_label_width(cx, {label})"))
+                && fit.contains(width.trim_start_matches("fit.")),
+            "resolve_row must measure {label} and row_fit must budget its width"
         );
         assert!(
             toolbar.contains(width),
