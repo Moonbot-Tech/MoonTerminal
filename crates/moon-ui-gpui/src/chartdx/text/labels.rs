@@ -26,7 +26,7 @@ use rust_i18n::t;
 
 use super::column_scroll;
 
-use moon_core::feed::order_math::{MONEY_DECIMALS, order_pnl, position_qty};
+use moon_core::feed::order_math::{MONEY_DECIMALS, position_qty};
 
 mod arb;
 mod filter_line;
@@ -441,6 +441,12 @@ fn action_mark(field: ChartLabelField) -> Option<LabelAction> {
 /// else, which is also why they read as a table.
 fn resolve(part: &ChartLabelPart, inputs: &LabelInputs) -> Option<(String, Option<DeltaSign>)> {
     let stats = stats_for(inputs, part.pnl_basis);
+    let last_price = || {
+        inputs
+            .last_price
+            .filter(|p| p.is_finite() && *p > 0.0)
+            .map(f64::from)
+    };
     match part.field {
         ChartLabelField::None => None,
         ChartLabelField::Coin => non_empty(&inputs.ticker).map(|t| (t, None)),
@@ -509,15 +515,15 @@ fn resolve(part: &ChartLabelPart, inputs: &LabelInputs) -> Option<(String, Optio
             let min = part.resolved_style().color_min_pct;
             (super::fmt_pct(pct), colored_sign(min, f64::from(pct), sign))
         }),
-        ChartLabelField::LastPrice => inputs
-            .last_price
-            .filter(|p| p.is_finite() && *p > 0.0)
-            .map(|p| (fmt::adaptive(f64::from(p)), None)),
+        ChartLabelField::LastPrice => last_price().map(|p| (fmt::adaptive(p), None)),
         ChartLabelField::Delta1h => inputs.delta_1h.and_then(|v| signed_pct_label(part, v)),
         ChartLabelField::Delta24h => inputs.delta_24h.and_then(|v| signed_pct_label(part, v)),
-        ChartLabelField::OpenPnlPct => stats.pnl_pct().and_then(|v| signed_pct_label(part, v)),
-        ChartLabelField::OpenPnlMoney => stats.has_position.then(|| {
-            let (text, sign) = fmt::signed_amount(stats.pnl_quote, MONEY_DECIMALS);
+        ChartLabelField::OpenPnlPct => {
+            let pnl = stats.pnl_quote(last_price()?)?;
+            signed_pct_label(part, pnl / stats.spent * 100.0)
+        }
+        ChartLabelField::OpenPnlMoney => stats.pnl_quote(last_price()?).map(|pnl| {
+            let (text, sign) = fmt::signed_amount(pnl, MONEY_DECIMALS);
             (text, Some(sign))
         }),
         // Zero prints nothing rather than "0": the caption reports a position, and an empty corner
@@ -627,9 +633,10 @@ fn resolve(part: &ChartLabelPart, inputs: &LabelInputs) -> Option<(String, Optio
             .position_since_ms
             .and_then(|since| fmt_position_age(since, inputs.now_ms))
             .map(|text| (text, None)),
-        ChartLabelField::Exposure => stats
-            .has_exposure
-            .then(|| (plain(&short_label(stats.exposure)), None)),
+        ChartLabelField::Exposure => {
+            let exposure = stats.exposure_qty * last_price()?;
+            (exposure > 0.0).then(|| (plain(&short_label(exposure)), None))
+        }
         // Expanded before this point, into its own run range: one caption, a dozen lines. Reaching
         // here would mean the expansion was skipped, and a single line saying "arbitrage" is not
         // what the caption is for.
@@ -654,7 +661,7 @@ fn resolve(part: &ChartLabelPart, inputs: &LabelInputs) -> Option<(String, Optio
         // disagree with the candle beside it.
         ChartLabelField::MarkDelta => {
             let mark = figure(inputs, |f| f.mark)?;
-            let last = f64::from(inputs.last_price.filter(|p| p.is_finite() && *p > 0.0)?);
+            let last = last_price()?;
             signed_pct_label(part, (mark - last) / last * 100.0)
         }
         ChartLabelField::PriceStep => figure(inputs, |f| f.price_step).map(price_label),

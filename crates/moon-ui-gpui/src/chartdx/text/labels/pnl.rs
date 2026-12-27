@@ -2,11 +2,9 @@ use super::*;
 
 /// Collect the open-position figures for every basis in ONE pass over a market's orders.
 ///
-/// The arithmetic is [`moon_core::feed::order_math`]'s, not this module's: the Orders table, the Assets panel
-/// and the chart's own overlay all state this number, and a second formula here would be a fourth
-/// answer to the same question. In particular the entry price is the one the feed RESOLVED — the
-/// raw `buy_price` is a break-even including round-trip commission — and every price flows through
-/// a NaN-rejecting gate.
+/// Keep only mark-independent sums. `order_math::pnl_at_mark` uses each row's
+/// resolved entry and side. The chart applies the same mark to every leg,
+/// including a long and a short on the same market.
 ///
 /// Args:
 ///     rows: The core's order rows, unfiltered.
@@ -25,53 +23,26 @@ pub(in crate::chartdx) fn collect_open_stats(
         if !row.strat_name.is_empty() && newest.is_none_or(|(uid, _)| row.uid > uid) {
             newest = Some((row.uid, row.strat_name.as_str()));
         }
-        // Every live row counts as an OPEN ORDER, whether or not it holds a position yet: that
-        // figure is about orders, and a working entry is one.
-        for basis in PnlBasis::ALL {
-            if basis.accepts(row.emulator) {
-                out[basis_index(basis)].open_orders += 1;
-            }
-        }
-        // The stopwatch's start: the earliest entry fill among the orders that hold a position.
-        // `entry_fill_time_ms` is the entry leg's CLOSE, and only an order that holds a position
-        // makes that a fill — a cancelled entry that filled nothing carries one too. A holder with
-        // no stated fill (a sale of coins already held has no entry leg) contributes nothing
-        // rather than a start invented from when this terminal first saw it.
-        if let Some(fill) = position_since(row) {
-            for basis in PnlBasis::ALL {
-                if basis.accepts(row.emulator) {
-                    let s = &mut out[basis_index(basis)];
-                    s.position_since_ms =
-                        Some(s.position_since_ms.map_or(fill, |held| held.min(fill)));
-                }
-            }
-        }
-        // Exposure asks less than the PnL does: a size and a mark, no entry price. Each figure
-        // degrades on its own inputs rather than dragging the others down with it — the rule the
-        // chart overlay these captions replaced was careful about.
-        let mark = f64::from(row.price);
-        if let Some(qty) = position_qty(row).filter(|_| mark.is_finite() && mark > 0.0) {
-            for basis in PnlBasis::ALL {
-                if basis.accepts(row.emulator) {
-                    let s = &mut out[basis_index(basis)];
-                    s.exposure += qty * mark;
-                    s.has_exposure = true;
-                }
-            }
-        }
-        let (Some(qty), Some(pnl)) = (position_qty(row), order_pnl(row)) else {
-            continue;
-        };
-        let spent = row.buy_price * qty;
+        let qty = position_qty(row).filter(|q| q.is_finite());
+        let fill = position_since(row);
         for basis in PnlBasis::ALL {
             if !basis.accepts(row.emulator) {
                 continue;
             }
             let s = &mut out[basis_index(basis)];
-            s.pos_size += if row.is_short { -qty } else { qty };
-            s.spent += spent;
-            s.pnl_quote += pnl;
-            s.has_position = true;
+            s.open_orders += 1;
+            let Some(qty) = qty else { continue };
+            if let Some(fill) = fill {
+                s.position_since_ms = Some(s.position_since_ms.map_or(fill, |held| held.min(fill)));
+            }
+            let signed = if row.is_short { -qty } else { qty };
+            s.pos_size += signed;
+            s.exposure_qty += qty;
+            if row.buy_price.is_finite() && row.buy_price > 0.0 {
+                s.priced_qty += signed;
+                s.signed_spent += signed * row.buy_price;
+                s.spent += qty * row.buy_price;
+            }
         }
     }
     let strategy = newest.map(|(_, name)| name.to_string()).unwrap_or_default();
