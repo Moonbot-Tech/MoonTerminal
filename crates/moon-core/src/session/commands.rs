@@ -223,6 +223,18 @@ fn order_inputs_ok(market: &str, price: f64, size: f64) -> bool {
 }
 
 impl SessionManager {
+    /// Reject an offline core before a trading dialog can mistake a local queue for delivery.
+    fn ready_core(&self, core: CoreId) -> Result<&super::store::CoreData> {
+        let data = self
+            .store
+            .core(core)
+            .ok_or_else(|| anyhow!("no such core"))?;
+        if !matches!(data.status, crate::feed::ConnStatus::Ready) {
+            return Err(anyhow!("core is not connected"));
+        }
+        Ok(data)
+    }
+
     /// Queue a typed command without exposing the transport handle to other application layers.
     pub(crate) fn send_core_cmd(&self, core: CoreId, cmd: CoreCmd, action: &str) -> Result<()> {
         let Some(s) = self.sessions.iter().find(|s| s.id == core) else {
