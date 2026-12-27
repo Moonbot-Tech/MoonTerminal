@@ -696,6 +696,8 @@ alerts.delete_core: "Удалить фигуру — и в Moonbot Classic то�
 alerts.arm.hint: "Отправить фигуру в ядро как алерт"
 alerts.arm.from_core: "Алерт нарисован в Moonbot Classic. Снять его можно только удалением"
 alerts.arm.disarm_hint: "Снять алерт в ядре"
+alerts.arm.unconfirmed: "Не подтверждено"
+alerts.arm.different: "На ядре другие точки"
 alerts.arm.shared: "Фигура общая для всех ядер — алерт ставится на одно"
 alerts.arm.offline: "Ядро не на связи — команда не дойдёт"
 alerts.duration: "Длительность, сек"

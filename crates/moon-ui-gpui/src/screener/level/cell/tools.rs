@@ -168,7 +168,7 @@ impl LevelCell {
     fn line_to_take(&self, (x, y): (f32, f32), cx: &App) -> Option<AlertLine> {
         let scale = self.chart.scale().filter(|s| s.plot().contains((x, y)))?;
         let line = self.alerts.at((x, y), &scale)?;
-        self.host.can_command(line.core, cx).then(|| line.clone())
+        (line.figure.can_move_alert() && self.host.can_command(line.core, cx)).then(|| line.clone())
     }
 
     /// The alert line whose cross is at the pixel.

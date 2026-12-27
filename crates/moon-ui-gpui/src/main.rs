@@ -710,9 +710,6 @@ struct Backend {
     /// and the app-wide keystroke interceptor already reach this entity. Keyed on
     /// `AnyWindowHandle` so the hold knows which window armed it.
     cancel_hold: crate::hotkeys::cancel_hold::CancelHold<gpui::AnyWindowHandle>,
-    /// Last observed aggregate revision of server-side chart alerts, gating remote-figure
-    /// reconciliation in the feed-drain path.
-    last_chart_alerts_activity: u64,
     /// Trade edges waiting for their serialized playback turn.
     trade_playback: backend::trade_sound::TradePlayback,
     /// Latest out-of-view trade sound started while an Auto group window was active.

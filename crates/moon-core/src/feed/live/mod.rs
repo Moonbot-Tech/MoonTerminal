@@ -1291,8 +1291,10 @@ pub(super) fn run(
                     );
                 }
                 account_reconciliation.mark_balance_attempt(Instant::now());
-                // Chart alerts are authoritative on the core. Request a full snapshot after
-                // initialization/reconnect so the local set cannot lag behind the server.
+                // A reconnect starts a new series even when there are no live alerts.
+                let _ = tx.send(FeedMsg::ChartAlerts(vec![
+                    crate::feed::ChartAlertUpdate::Reset,
+                ]));
                 if server.feed.alerts {
                     if let Err(error) = client.chart_alerts().request_snapshot() {
                         log::warn!(

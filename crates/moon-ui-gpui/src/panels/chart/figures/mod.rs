@@ -656,25 +656,24 @@ impl ChartPanel {
                 if let Some(d) = self.fig_drag.as_mut() {
                     d.last = cur;
                 }
-                let edited =
-                    self.backend
-                        .read(cx)
-                        .figures
-                        .borrow_mut()
-                        .edit(core, &market, id, |fig| {
-                            // Correct from the actual handle, not the grab cursor: the latter can
-                            // be several pixels away and would leave a permanent snap offset.
-                            let delta = match (grab, target) {
-                                (Grab::Handle(i), Some(target)) => {
-                                    fig.kind.shape().handle(i).map(|at| {
-                                        (target.time_ms - at.time_ms, target.price - at.price)
-                                    })
-                                }
-                                _ => None,
-                            };
-                            let (dt, dp) = delta.unwrap_or((dt_ms, dp));
-                            drag_figure(fig, grab, dt, dp)
-                        });
+                let backend = self.backend.read(cx);
+                let edited = backend.figures.borrow_mut().edit(core, &market, id, |fig| {
+                    if fig.alert && !(fig.can_move_alert() && backend.core_can_command(core)) {
+                        return false;
+                    }
+                    // Correct from the actual handle, not the grab cursor: the latter can
+                    // be several pixels away and would leave a permanent snap offset.
+                    let delta = match (grab, target) {
+                        (Grab::Handle(i), Some(target)) => fig
+                            .kind
+                            .shape()
+                            .handle(i)
+                            .map(|at| (target.time_ms - at.time_ms, target.price - at.price)),
+                        _ => None,
+                    };
+                    let (dt, dp) = delta.unwrap_or((dt_ms, dp));
+                    drag_figure(fig, grab, dt, dp)
+                });
                 if let Some(d) = self.fig_drag.as_mut() {
                     d.moved |= edited;
                 }
@@ -926,11 +925,12 @@ impl ChartPanel {
             }
             .to_string();
             let backend = self.backend.clone();
+            let market = market.clone();
             items.push(MoonMenuItem::with_key("fig-alert", label).on_click(
                 move |_, window, app| {
                     window.close_context_menu(app);
                     backend.update(app, |b, _| {
-                        b.toggle_selected_figure_alert();
+                        b.set_figure_alert(core, &market, id, !armed);
                     });
                 },
             ));

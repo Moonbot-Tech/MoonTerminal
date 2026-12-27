@@ -64,14 +64,4 @@ impl CoreStore {
     pub fn cores(&self) -> impl Iterator<Item = (CoreId, &CoreData)> + '_ {
         self.cores.iter().map(|(id, d)| (*id, d))
     }
-
-    /// Return the combined chart-alert revision across all cores.
-    ///
-    /// This cheaply detects whether any server-owned alert set changed and gates remote-figure
-    /// reconciliation.
-    pub fn chart_alerts_activity(&self) -> u64 {
-        self.cores
-            .values()
-            .fold(0u64, |a, c| a.wrapping_add(c.chart_alerts_rev))
-    }
 }

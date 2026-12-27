@@ -564,7 +564,6 @@ pub(crate) fn new_backend(
         fig_styles: std::collections::HashMap::new(),
         fig_tool_settings: std::collections::HashMap::new(),
         fig_selected: None,
-        last_chart_alerts_activity: 0,
         trade_playback: Default::default(),
         trade_sound_toast: None,
         last_detect_seq: std::collections::HashMap::new(),
@@ -917,13 +916,11 @@ fn run(backend: Entity<Backend>, input: RunInput, cx: &mut App) {
                     if !drain.any {
                         return;
                     }
-                    // The server-side chart-alert set changed, so decode remote figures again
-                    // (alerts created in the core/Moonbot). Gate on activity to avoid decoding
-                    // blobs on every ui_state tick.
-                    let alerts_activity = b.session.store().chart_alerts_activity();
-                    if alerts_activity != b.last_chart_alerts_activity {
-                        b.last_chart_alerts_activity = alerts_activity;
-                        b.sync_remote_alerts();
+                    if !drain.chart_alerts.is_empty() {
+                        let mut figures = b.figures.borrow_mut();
+                        for (core, update) in drain.chart_alerts {
+                            figures.apply_alert(core, update);
+                        }
                     }
                     // Scans walk every core. Run them only when this drain carried something
                     // they read, including the status that seeds a core the first time.

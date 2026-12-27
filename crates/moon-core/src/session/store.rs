@@ -12,12 +12,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::applog::LogLine;
 use crate::feed::{
-    AssetsSnapshot, ChartAlertUpdate, ChartTextRows, ClientSettings, ConnStatus, CoreFeatures,
-    CoreTelegramState, CoreTgEvent, DetectRow, EngineActionKind, EngineActionResult,
-    EntryPriceNotice, FeedMsg, LicenseState, MoonStreamerReport, NewsSnapshot, OrderRow,
-    RuntimeState, STRATEGY_EDIT_NOTE_CAP, STRATEGY_EDIT_NOTE_KEEP_MS, StrategyEditNote,
-    StrategyEditOutcome, StrategyEditPhase, StrategyEditRow, StrategyRow, StrategySchemaModel,
-    TempBlacklistRow, TransferAssetsSnapshot,
+    AssetsSnapshot, ChartTextRows, ClientSettings, ConnStatus, CoreFeatures, CoreTelegramState,
+    CoreTgEvent, DetectRow, EngineActionKind, EngineActionResult, EntryPriceNotice, FeedMsg,
+    LicenseState, MoonStreamerReport, NewsSnapshot, OrderRow, RuntimeState, STRATEGY_EDIT_NOTE_CAP,
+    STRATEGY_EDIT_NOTE_KEEP_MS, StrategyEditNote, StrategyEditOutcome, StrategyEditPhase,
+    StrategyEditRow, StrategyRow, StrategySchemaModel, TempBlacklistRow, TransferAssetsSnapshot,
 };
 use crate::session::clock_skew::CoreClockSkew;
 use crate::session::order_lines::OrderLineStore;
@@ -335,11 +334,6 @@ pub struct CoreData {
     pub deployers: Vec<crate::venue::market::Deployer>,
     /// The deployer switch this terminal sent and has not seen answered yet ([`DexSwitchWait`]).
     pub dex_switch: Option<DexSwitchWait>,
-    /// Authoritative core chart alerts keyed by `(market, obj_uid)`, with opaque
-    /// `TChartObject.Save()` blobs. The server owns the set; after reconnect, the feed requests a
-    /// snapshot delivered through the same `Upserted` updates that overwrite entries by key. The
-    /// blob is retained for re-upserts when toggling alerts and for format round-tripping.
-    pub chart_alerts: HashMap<(String, u64), Vec<u8>>,
     /// Core-built strategy-filter overlay rows, keyed by market name.
     ///
     /// Replaced per market when `FeedMsg::ChartText` arrives. Kept across a brief disconnect so a
@@ -626,7 +620,6 @@ pub struct CoreData {
     /// [`CoreData::log_since`] for the difference, which is what lets the Log panel append new
     /// lines instead of re-reading and re-parsing the whole ring on every batch.
     pub log_seq: u64,
-    pub chart_alerts_rev: u64,
     /// Advances when any market's filter-overlay rows change.
     pub chart_text_rev: u64,
     /// Advances with every filed entry-price notice; also the source of [`EntryPriceNotice::seq`].
@@ -883,7 +876,6 @@ impl CoreData {
             deployers: Vec::new(),
             dex_switch: None,
             restart_offer: None,
-            chart_alerts: HashMap::new(),
             chart_text: HashMap::new(),
             entry_price_notices: HashMap::new(),
             log: VecDeque::new(),
@@ -932,7 +924,6 @@ impl CoreData {
             api_quota_rev: 0,
             log_rev: 0,
             log_seq: 0,
-            chart_alerts_rev: 0,
             chart_text_rev: 0,
             entry_price_rev: 0,
             report_traces: HashMap::new(),
@@ -2186,20 +2177,6 @@ impl CoreData {
                     self.engine_actions.pop_front();
                 }
             }
-            FeedMsg::ChartAlerts(updates) => {
-                for u in updates {
-                    match u {
-                        ChartAlertUpdate::Upserted(row) => {
-                            self.chart_alerts
-                                .insert((row.market, row.obj_uid), row.blob);
-                        }
-                        ChartAlertUpdate::Deleted { market, obj_uid } => {
-                            self.chart_alerts.remove(&(market, obj_uid));
-                        }
-                    }
-                }
-                self.chart_alerts_rev = self.chart_alerts_rev.wrapping_add(1);
-            }
             FeedMsg::ChartText(rows) => {
                 let mut changed = false;
                 // The relay tracks one selected market per core. Rows from the previous selection
@@ -2378,6 +2355,7 @@ impl CoreData {
             | FeedMsg::SpotCurrencies(_)
             | FeedMsg::MarketDataChanged(_)
             | FeedMsg::MarketCatalogChanged
+            | FeedMsg::ChartAlerts(_)
             | FeedMsg::ChartArchiveAnswered { .. }
             | FeedMsg::TradeSounds(_)
             | FeedMsg::TradeOpened { .. }

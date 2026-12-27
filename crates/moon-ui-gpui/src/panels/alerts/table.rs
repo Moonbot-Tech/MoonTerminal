@@ -2,6 +2,7 @@
 //! open its chart, assign a strategy, and the pair of action buttons.
 
 use super::*;
+use moon_core::figures::AlertState;
 use moon_ui::{
     MoonButton, MoonButtonVariant, MoonCheckbox, MoonDataCell, MoonDataRow, MoonDataTable,
     MoonDataTableColumn, MoonDropdown, MoonPopover, MoonPopoverPlacement, MoonSize, MoonTone,
@@ -196,11 +197,21 @@ fn cell_for(col: AlCol, row: &FigRow, ctx: &RowCtx, app: &mut App) -> MoonDataCe
         AlCol::Time => {
             MoonDataCell::text(fmt_time(row.time_ms, &ctx.display_zone)).tone(MoonTone::Muted)
         }
-        // The strategy is what the CORE runs when the alert fires, so it belongs to an armed
-        // figure and to no other. An unarmed row leaves the cell empty.
-        AlCol::Strategy => match row.armed {
-            true => MoonDataCell::element(strategy_cell(row, ctx)),
-            false => MoonDataCell::text(""),
+        // Changing a strategy sends the whole drawing. Do not replace unknown points
+        // on the core by offering that action before the matching geometry arrives.
+        AlCol::Strategy => match (row.armed, row.alert_state) {
+            (true, AlertState::Unconfirmed)
+            | (
+                false,
+                AlertState::Disarming | AlertState::Confirmed | AlertState::DifferentGeometry,
+            ) => {
+                MoonDataCell::text(t!("alerts.arm.unconfirmed").to_string()).tone(MoonTone::Warning)
+            }
+            (true, AlertState::DifferentGeometry) => {
+                MoonDataCell::text(t!("alerts.arm.different").to_string()).tone(MoonTone::Warning)
+            }
+            (true, _) => MoonDataCell::element(strategy_cell(row, ctx)),
+            (false, _) => MoonDataCell::text(""),
         },
         AlCol::Actions => MoonDataCell::element(actions_cell(row, ctx, app)),
     }
@@ -321,7 +332,11 @@ fn strategy_cell(row: &FigRow, ctx: &RowCtx) -> AnyElement {
         // A strategy name is the user's own, so it has no longest value: it grows to the column's
         // default width and ellipsizes past it, the whole name in the tooltip.
         .trigger_tooltip(row.strategy.clone())
-        .label(row.strategy.clone())
+        .label(if row.alert_state == AlertState::Sent {
+            format!("? {}", row.strategy)
+        } else {
+            row.strategy.clone()
+        })
         .trigger_caret(true)
         .trigger_variant(MoonButtonVariant::Soft)
         .trigger_size(MoonSize::Sm.into())

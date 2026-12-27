@@ -8,18 +8,9 @@
 //! serve a figure already drawn ([`Target::Figure`], opened by right-click) and the style the NEXT
 //! figure will be drawn with ([`Target::ToolDefaults`], opened from the toolbar's settings button).
 //!
-//! Only the WRITE differs between the two, and it differs in three functions — [`edit_style`],
-//! [`edit_style_held`] and [`edit_switch`]. The first two write a style: `edit_style` for a click,
-//! `edit_style_held` for a slider, which keeps the core's copy of an armed figure back while the
-//! thumb moves and sends it once when the thumb is let go (the way a figure drag sends on
-//! mouse-up), so a drag is not a stream of uploads and the core's echo of an earlier step cannot
-//! pull the thumb back. A fourth writer, [`edit_hotkey_cycle`], belongs to the tool alone and is
-//! offered for no figure at all: it carries Moonbot's `HotKey` switch, which says whether the
-//! switch-figure hotkey stops on this tool. An authorized figure edit goes through
-//! `Backend::edit_figure`, which persists the store and re-upserts an armed figure's blob; a stale
-//! Alerts-owned figure is refused before that write. A tool default goes to `Backend::fig_style_mut` and
-//! `Backend::set_tool_setting`, where the next draft picks it up. Every row calls one of those
-//! funnels and knows only the explicit [`WorkspaceAuthority`] supplied by its host.
+//! Styles and tool switches are local. Uploading a style could re-arm an alert that has
+//! already fired before the terminal sees its removal. Send the current style with the
+//! next deliberate move or activation instead.
 //!
 //! Two asymmetries between the targets are deliberate and are NOT "the same rows drifting apart":
 //! a host may retain its own arbitrary-color picker (`custom_color`); other hosts use the shared
@@ -62,7 +53,7 @@ pub(crate) struct FigStyleTarget {
 /// What the panel is aimed at.
 #[derive(Clone, PartialEq)]
 pub(crate) enum Target {
-    /// One figure already on a chart. Authorized edits reach the store, file, and core; a scoped
+    /// One figure already on a chart. Authorized edits update the store; a scoped
     /// host may refuse the write when this core is no longer visible.
     Figure(FigStyleTarget),
     /// The style and switches the next figure of this tool will be drawn with. Edits reach nothing
@@ -128,7 +119,7 @@ fn snapshot(backend: &Backend, target: &Target) -> Option<Snapshot> {
             let def = fig.tool().def();
             Some(Snapshot {
                 style: fig.style(),
-                // A figure the core owns has no fill in its blob (`sync_remote_alerts` reads none),
+                // A figure the core owns has no fill in its blob (the display supplies it),
                 // so one set here would be reverted by the next reconcile — a control that changes
                 // nothing.
                 fills: def.fills && !fig.from_server,
@@ -249,68 +240,7 @@ fn style_key(id_prefix: &str, backend: &Entity<Backend>, target: &Target) -> Str
     }
 }
 
-/// The writes a slider makes: `edit` while the thumb moves, then one flush when it is let go.
-///
-/// A move updates the figure and the store but holds back the core's copy of an armed figure
-/// ([`Wire::Hold`]): a drag crosses dozens of steps, and a core-owned figure is rebuilt from the
-/// blob the core echoes, so an echo of an earlier step would pull the thumb back under the user's
-/// hand. The release sends the final state once, the way a figure drag does on mouse-up. Both go
-/// through [`edit_style_held`], so `authority` is checked on each and a stale Alerts row changes
-/// nothing. The first closure returns whether the style changed, the second sends the held copy.
-fn style_writer(
-    backend: &Entity<Backend>,
-    target: &Target,
-    authority: &WorkspaceAuthority,
-    edit: fn(&mut DrawStyle, f32) -> bool,
-) -> (
-    impl Fn(f32, &mut App) -> bool + 'static,
-    impl Fn(&mut App) + 'static,
-) {
-    let write = {
-        let backend = backend.clone();
-        let target = target.clone();
-        let authority = authority.clone();
-        move |value: f32, app: &mut App| {
-            backend.update(app, |b, bcx| {
-                let changed =
-                    edit_style_held(b, &target, &authority, Wire::Hold, |s| edit(s, value));
-                if changed {
-                    bcx.notify();
-                }
-                changed
-            })
-        }
-    };
-    let flush = {
-        let backend = backend.clone();
-        let target = target.clone();
-        let authority = authority.clone();
-        move |app: &mut App| {
-            backend.update(app, |b, _| {
-                edit_style_held(b, &target, &authority, Wire::Flush, |_| false);
-            });
-        }
-    };
-    (write, flush)
-}
-
-/// What a style edit does about the core's copy of an armed figure.
-#[derive(Clone, Copy, PartialEq)]
-enum Wire {
-    /// Update the figure and re-upsert it, as every click does.
-    Send,
-    /// Update the figure only; a slider mid-drag, whose last state [`Wire::Flush`] sends.
-    Hold,
-    /// Apply no edit, only send the figure's current state to the core.
-    Flush,
-}
-
-/// Applies a style edit to whichever target the panel is aimed at, sending it to the core at once.
-///
-/// The write path for every click-shaped control, so no row can reach past it and edit one target
-/// while the panel is showing the other. `authority` is checked before the callback, so a stale
-/// group-owned figure changes nothing. Returns whether an authorized edit changed anything, so a
-/// refused click or one that moved nothing wakes no observer.
+/// Apply the same workspace guard for clicks and slider changes.
 fn edit_style(
     b: &mut Backend,
     target: &Target,
@@ -320,51 +250,12 @@ fn edit_style(
     if !authority.allows(b, target) {
         return false;
     }
-    apply_style(b, target, Wire::Send, f)
-}
-
-/// [`edit_style`] for a slider: the same target, the same `authority` check, but the core's copy of
-/// an armed figure is held back ([`Wire::Hold`]) or sent ([`Wire::Flush`]) rather than sent per
-/// call. Returns whether an authorized edit changed anything; a flush never does.
-fn edit_style_held(
-    b: &mut Backend,
-    target: &Target,
-    authority: &WorkspaceAuthority,
-    wire: Wire,
-    f: impl FnOnce(&mut DrawStyle) -> bool,
-) -> bool {
-    if !authority.allows(b, target) {
-        return false;
-    }
-    apply_style(b, target, wire, f)
-}
-
-/// The write itself, after the caller's authority check: `f` on the figure or tool default, and
-/// `wire` for what then happens to the core's copy. A tool default has none, so a flush does
-/// nothing to it.
-fn apply_style(
-    b: &mut Backend,
-    target: &Target,
-    wire: Wire,
-    f: impl FnOnce(&mut DrawStyle) -> bool,
-) -> bool {
-    match (target, wire) {
-        (Target::Figure(t), Wire::Send) => b.edit_figure(t.core, &t.market, t.id, |fig| {
+    match target {
+        Target::Figure(t) => b.figures.borrow_mut().edit(t.core, &t.market, t.id, |fig| {
             let mut style = fig.style();
             f(&mut style) && fig.set_style(style)
         }),
-        (Target::Figure(t), Wire::Hold) => {
-            b.figures.borrow_mut().edit(t.core, &t.market, t.id, |fig| {
-                let mut style = fig.style();
-                f(&mut style) && fig.set_style(style)
-            })
-        }
-        (Target::Figure(t), Wire::Flush) => {
-            b.reupsert_figure_alert(t.core, &t.market, t.id);
-            false
-        }
-        (Target::ToolDefaults(_), Wire::Flush) => false,
-        (Target::ToolDefaults(tool), _) => f(b.fig_style_mut(*tool)),
+        Target::ToolDefaults(tool) => f(b.fig_style_mut(*tool)),
     }
 }
 
@@ -403,7 +294,7 @@ fn edit_switch(
         return false;
     }
     match target {
-        Target::Figure(t) => b.edit_figure(t.core, &t.market, t.id, |fig| {
+        Target::Figure(t) => b.figures.borrow_mut().edit(t.core, &t.market, t.id, |fig| {
             fig.kind.shape_mut().set_setting(key, on)
         }),
         Target::ToolDefaults(tool) => b.set_tool_setting(*tool, key, on),
@@ -434,15 +325,17 @@ pub(crate) fn rows<V: 'static>(
                   value: f32,
                   caption: String,
                   edit: fn(&mut DrawStyle, f32) -> bool| {
-        let (write, flush) = style_writer(backend, target, &authority, edit);
-        FigSlider::new(
-            style_key(id, backend, target),
-            scale,
-            value,
-            caption,
-            write,
-            flush,
-        )
+        let key = style_key(id, backend, target);
+        let backend = backend.clone();
+        let target = target.clone();
+        let authority = authority.clone();
+        FigSlider::new(key, scale, value, caption, move |value, app| {
+            backend.update(app, |b, bcx| {
+                if edit_style(b, &target, &authority, |s| edit(s, value)) {
+                    bcx.notify();
+                }
+            });
+        })
     };
 
     let mut rows = v_flex().gap(design::ui_px(cx, 6.0));

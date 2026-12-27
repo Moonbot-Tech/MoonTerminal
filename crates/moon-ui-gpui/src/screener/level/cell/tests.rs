@@ -140,6 +140,7 @@ impl CellHost for Rc<Desk> {
         let line = FigureKind::HLine(HLine { price });
         let mut figure = Figure::new(line, DrawStyle::default(), 0.0);
         (figure.id, figure.alert) = (self.rev.get(), true);
+        figure.alert_state = moon_core::figures::AlertState::Sent;
         let line = AlertLine { core, figure };
         self.alerts.borrow_mut().push((market.to_string(), line));
     }

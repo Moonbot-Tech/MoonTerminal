@@ -260,6 +260,8 @@ pub struct DrainStats {
     pub order_lines_data: bool,
     /// Slow GPUI chrome/account state changed and the Backend entity should be notified.
     pub ui_state: bool,
+    /// Ordered updates for the drawing store. An upsert and a removal can share one drain.
+    pub chart_alerts: Vec<(CoreId, crate::feed::ChartAlertUpdate)>,
     /// A core filed an archived-trace answer (`FeedMsg::ReportTraces`). The UI's one trace
     /// resolver adopts it on this edge; nothing else reads `CoreData::report_traces`.
     pub report_traces: bool,

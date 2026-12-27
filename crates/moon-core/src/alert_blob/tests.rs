@@ -360,7 +360,7 @@ fn the_terminals_own_round_trip_moves_only_the_creation_instant_and_only_by_roun
     for hx in [MB_FIB_A, MB_FIB_B, MB_FIB_STRAT] {
         let orig = bytes(hx);
         let d = decode(&orig).expect("a fibo decodes");
-        // Exactly what `sync_remote_alerts` stores and `figure_blob` sends back.
+        // Exactly what `FigureStore::apply_alert` stores and `send_figure_alert` sends back.
         let stored_ms = d.created_ms.round() as i64;
         let enc = encode(
             &d.kind,

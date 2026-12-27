@@ -92,10 +92,15 @@ impl CellHost for Entity<Backend> {
 
     fn move_alert(&self, line: &AlertLine, market: &str, (ms, price): (f64, f64), cx: &mut App) {
         self.update(cx, |b, cx| {
-            b.edit_figure(line.core, market, line.figure.id, |figure| {
-                drag_figure(figure, Grab::Body, ms, price)
-            });
-            cx.notify();
+            if b.figures
+                .borrow_mut()
+                .edit(line.core, market, line.figure.id, |figure| {
+                    figure.can_move_alert() && drag_figure(figure, Grab::Body, ms, price)
+                })
+            {
+                b.reupsert_figure_alert(line.core, market, line.figure.id);
+                cx.notify();
+            }
         });
     }
 

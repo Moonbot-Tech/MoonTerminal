@@ -36,6 +36,7 @@ pub(super) struct FigRow {
     pub(super) from_server: bool,
     /// Whether the figure is armed as a core alert.
     pub(super) armed: bool,
+    pub(super) alert_state: moon_core::figures::AlertState,
     /// Whether arming is even possible: the core must know the tool, and a figure shared across
     /// cores has no single core to arm it on.
     pub(super) can_arm: bool,
@@ -77,6 +78,7 @@ impl FigRow {
             alertable: fig.tool().def().alertable,
             from_server: fig.from_server,
             armed: fig.alert,
+            alert_state: fig.alert_state,
             can_arm: fig.can_alert(),
             shared: fig.shared,
             core_online,

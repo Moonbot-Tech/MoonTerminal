@@ -197,9 +197,7 @@ pub struct CoreLogLine {
 /// One chart alert accepted by the core through `Event::ChartAlert::Upserted`.
 ///
 /// In Moonbot an alert is a drawn chart object, such as a line, channel, or Fibonacci tool, with
-/// its Alert option enabled. `blob` is its opaque `TChartObject.Save()` binary. The terminal keeps
-/// it unchanged for subsequent `upsert` calls that enable or disable the alert and for format
-/// reverse engineering in phase zero. This type is decoupled from moonproto.
+/// its Alert option enabled. `blob` is decoded by the drawing store in arrival order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChartAlertRow {
     pub market: String,
@@ -212,8 +210,13 @@ pub struct ChartAlertRow {
 /// The server owns the set, and the terminal requests a full snapshot after reconnecting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChartAlertUpdate {
+    /// Start a new observation. Silence after this is not a deletion.
+    Reset,
     Upserted(ChartAlertRow),
-    Deleted { market: String, obj_uid: u64 },
+    Deleted {
+        market: String,
+        obj_uid: u64,
+    },
 }
 
 /// Core-built strategy-filter overlay rows for one market.

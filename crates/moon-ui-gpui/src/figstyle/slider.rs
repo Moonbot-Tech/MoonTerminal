@@ -20,12 +20,7 @@ pub(super) struct Scale {
     pub(super) step: f32,
 }
 
-/// The write a host supplies, called with the slider's new value on every move. Returns whether
-/// the move changed anything stored.
-type Change = Rc<dyn Fn(f32, &mut App) -> bool>;
-
-/// The host's call for when the thumb is let go after a move that changed something.
-type Release = Rc<dyn Fn(&mut App)>;
+type Change = Rc<dyn Fn(f32, &mut App)>;
 
 /// The slider's state entity and the subscription that carries its moves to the host.
 ///
@@ -33,22 +28,13 @@ type Release = Rc<dyn Fn(&mut App)>;
 struct Binding {
     slider: Entity<MoonSliderState>,
     on_change: Change,
-    on_release: Release,
-    /// Whether a move since the last release changed something, so a release has work to do.
-    moved: bool,
     _subscription: Subscription,
 }
 
 impl Binding {
     /// Builds the slider seeded at `value`. Seeding emits nothing, so opening a panel is not an
     /// edit: a stored value that the grid cannot represent stays stored until the thumb moves.
-    fn new(
-        scale: Scale,
-        value: f32,
-        on_change: Change,
-        on_release: Release,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    fn new(scale: Scale, value: f32, on_change: Change, cx: &mut Context<Self>) -> Self {
         let slider = cx.new(|_| {
             MoonSliderState::new()
                 .max(scale.max)
@@ -56,37 +42,14 @@ impl Binding {
                 .step(scale.step)
                 .default_value(value)
         });
-        let subscription = cx.subscribe(
-            &slider,
-            |this, _, event: &MoonSliderEvent, cx| match event {
-                // `Change` fires on every move and on a wheel notch.
-                MoonSliderEvent::Change(value) => {
-                    let on_change = this.on_change.clone();
-                    this.moved |= on_change(value.end(), cx);
-                }
-                // Let go: a wheel notch sends `Release` right after its `Change`, a drag at mouse-up.
-                MoonSliderEvent::Release(_) => {
-                    if std::mem::take(&mut this.moved) {
-                        let on_release = this.on_release.clone();
-                        on_release(cx);
-                    }
-                }
-            },
-        );
-        // A window that closes mid-drag never sees the release, and the figure was updated while the
-        // core's copy was held back: the entity's own release sends it.
-        cx.on_release(|this, cx| {
-            if std::mem::take(&mut this.moved) {
-                let on_release = this.on_release.clone();
-                on_release(cx);
+        let subscription = cx.subscribe(&slider, |this, _, event: &MoonSliderEvent, cx| {
+            if let MoonSliderEvent::Change(value) = event {
+                (this.on_change)(value.end(), cx);
             }
-        })
-        .detach();
+        });
         Self {
             slider,
             on_change,
-            on_release,
-            moved: false,
             _subscription: subscription,
         }
     }
@@ -104,7 +67,6 @@ pub(super) struct FigSlider {
     value: f32,
     caption: String,
     on_change: Change,
-    on_release: Release,
 }
 
 impl FigSlider {
@@ -115,8 +77,7 @@ impl FigSlider {
         scale: Scale,
         value: f32,
         caption: String,
-        on_change: impl Fn(f32, &mut App) -> bool + 'static,
-        on_release: impl Fn(&mut App) + 'static,
+        on_change: impl Fn(f32, &mut App) + 'static,
     ) -> Self {
         Self {
             id: id.into(),
@@ -124,7 +85,6 @@ impl FigSlider {
             value,
             caption,
             on_change: Rc::new(on_change),
-            on_release: Rc::new(on_release),
         }
     }
 }
@@ -133,17 +93,10 @@ impl RenderOnce for FigSlider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = MoonPalette::active(cx);
         let binding = window.use_keyed_state(self.id.clone(), cx, |_, cx| {
-            Binding::new(
-                self.scale,
-                self.value,
-                self.on_change.clone(),
-                self.on_release.clone(),
-                cx,
-            )
+            Binding::new(self.scale, self.value, self.on_change.clone(), cx)
         });
         let slider = binding.update(cx, |binding, cx| {
             binding.on_change = self.on_change.clone();
-            binding.on_release = self.on_release.clone();
             let shown = binding.slider.read(cx).value().end();
             // A tolerance, not equality: the slider hands back `0.30000001` for the `0.3` the host
             // then stores, and that must not look like an outside change.

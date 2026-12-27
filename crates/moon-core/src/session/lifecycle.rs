@@ -758,6 +758,12 @@ impl SessionManager {
                         self.core_spot_currencies.insert(sess.id, offered);
                         stats.ui_state = true;
                     }
+                    FeedMsg::ChartAlerts(updates) => {
+                        stats
+                            .chart_alerts
+                            .extend(updates.into_iter().map(|update| (sess.id, update)));
+                        stats.ui_state = true;
+                    }
                     FeedMsg::ChartArchiveAnswered {
                         market,
                         epoch,

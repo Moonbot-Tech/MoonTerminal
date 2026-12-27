@@ -103,6 +103,16 @@ fn an_armed_figure_inverts_only_its_stroke_in_every_state() {
     let original = fig.clone();
     let (idle_fill, ..) = build_one(&fig, None, None);
     fig.alert = true;
+    use moon_core::figures::AlertState;
+    for state in [AlertState::DifferentGeometry, AlertState::Unconfirmed] {
+        fig.alert_state = state;
+        assert_eq!(resting_stroke(&fig).color, resting_stroke(&original).color);
+        assert_eq!(
+            resting_stroke(&fig).thickness,
+            resting_stroke(&original).thickness
+        );
+    }
+    fig.alert_state = AlertState::Confirmed;
     for (hovered, selected) in [(None, None), (Some(7), None), (None, Some(7))] {
         let (fill, lines, ..) = build_one(&fig, hovered, selected);
         for line in lines {
@@ -185,6 +195,7 @@ fn arming_and_hovering_each_make_a_figure_stand_out_more_than_idle() {
     let fig = hline_fig(1);
     let mut armed = fig.clone();
     armed.alert = true;
+    armed.alert_state = moon_core::figures::AlertState::Sent;
     let (_, idle, ..) = build_one(&fig, None, None);
     let (_, armed_lines, ..) = build_one(&armed, None, None);
     let (_, hovered, ..) = build_one(&fig, Some(1), None);
