@@ -2,8 +2,8 @@
 //! a 'Fact vs variants' KPI matrix, a
 //! from/to range builder per field and a profit histogram over the quantile buckets of
 //! the selected field. The scope is the strategy selected in the list (or all). Bounds retain
-//! the raw strings the user typed and start empty on every open because they describe one
-//! strategy's search. Only the search SETTINGS persist — restart count, quantile depth, seed,
+//! the entered text except where the core requires an integer. They start empty when
+//! opening the window. Only the search SETTINGS persist — restart count, quantile depth, seed,
 //! train share, which fields the checkboxes admit, and whether the search composes their set.
 //! The Detect group is offered only when every strategy in the current scope is a Drops detect,
 //! and its parameter is never written onto a strategy of another kind.
@@ -502,20 +502,32 @@ impl AnalyticsView {
             slot.0.clone()
         };
         let state = cx.new(|cx| MoonInputState::new(window, cx).default_value(value));
-        cx.subscribe(&state, move |this, state, ev: &MoonInputEvent, cx| {
-            // Typing alone retires a running v1 suggestion, without committing the half-typed
-            // value or recomputing. The joint search runs WITHOUT the blocking overlay, so the
-            // user can type into this box while it works — and its completion overwrites every
-            // enabled v1 bound and drops the input entity. Waiting for Blur to notice would
-            // silently throw that edit away.
-            if vi == 0 && matches!(ev, MoonInputEvent::Change) {
-                this.tuner.invalidate_suggest();
-            }
-            if matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
-                let value = state.read(cx).value().to_string();
-                this.commit_bound(vi, fi, is_to, value, cx);
-            }
-        })
+        cx.subscribe_in(
+            &state,
+            window,
+            move |this, state, ev: &MoonInputEvent, window, cx| {
+                // Typing alone retires a running v1 suggestion, without committing the half-typed
+                // value or recomputing. The joint search runs WITHOUT the blocking overlay, so the
+                // user can type into this box while it works — and its completion overwrites every
+                // enabled v1 bound and drops the input entity. Waiting for Blur to notice would
+                // silently throw that edit away.
+                if vi == 0 && matches!(ev, MoonInputEvent::Change) {
+                    this.tuner.invalidate_suggest();
+                }
+                if matches!(ev, MoonInputEvent::Blur | MoonInputEvent::PressEnter { .. }) {
+                    let mut value = state.read(cx).value().to_string();
+                    if let Some(v) = parse_num(&value) {
+                        let saved = FIELDS[fi].saved_bound(v, is_to);
+                        if saved != v {
+                            value = fmt_bound(saved);
+                            state
+                                .update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+                        }
+                    }
+                    this.commit_bound(vi, fi, is_to, value, cx);
+                }
+            },
+        )
         .detach();
         self.tuner.inputs.insert(id, state.clone());
         state

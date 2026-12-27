@@ -18,6 +18,29 @@ fn suggestion_inputs_clear_open_zero_off_sides() {
     );
 }
 
+/// Keep tiny deltas in the command and send a real zero to clear a disabled side.
+#[test]
+fn saved_ranges_keep_fractional_thresholds_and_explicit_zero() {
+    let mut state = super::super::state::TunerState::load(None, None, None, None, None, false);
+    let index = |col: &str| {
+        moon_core::db::tuner::FIELDS
+            .iter()
+            .position(|f| f.col == col)
+            .unwrap()
+    };
+    state.bounds[0][index("hvolf")] = ("0".into(), "88".into());
+    state.bounds[0][index("d24h")].0 = "0,00567".into();
+    state.bounds[0][index("d1h")].1 = "0.00012345".into();
+    let (changes, _) = state.build_strategy_changes(false, false);
+    assert!(changes.contains(&("MinHourlyVolFast".into(), "0".into())));
+    assert!(changes.contains(&("Delta_24h_Min".into(), "0.00567".into())));
+    assert!(
+        changes
+            .iter()
+            .any(|(k, v)| k.ends_with("_Max") && v == "0.00012345")
+    );
+}
+
 /// A hidden Detect bound must neither serialize an unscored threshold nor keep Save amber.
 #[test]
 fn seam_scope_expansion_omits_detect_from_the_actual_save_payload() {

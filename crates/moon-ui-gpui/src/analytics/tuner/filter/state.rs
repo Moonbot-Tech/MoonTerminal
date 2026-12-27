@@ -777,11 +777,17 @@ pub(in crate::analytics::tuner) fn parse_num(s: &str) -> Option<f64> {
             t = &s[..s.len() - c.len_utf8()];
         }
     }
-    t.trim()
-        .parse::<f64>()
-        .ok()
-        .map(|v| v * mult)
-        .filter(|v| v.is_finite())
+    let value = t.trim().parse::<f64>().ok()?;
+    let scaled = value * mult;
+    if !scaled.is_finite() {
+        return None;
+    }
+    // A compact integer such as 1.001k can land just below a whole unit.
+    // Restore it only when division recovers the original mantissa exactly.
+    if mult != 1.0 && scaled.round() / mult == value {
+        return Some(scaled.round());
+    }
+    Some(scaled)
 }
 
 /// Number formatting for bounds/chips: large ones carry a k/M/B/T suffix (read

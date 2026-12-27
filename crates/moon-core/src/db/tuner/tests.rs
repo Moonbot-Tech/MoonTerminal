@@ -145,6 +145,22 @@ fn single_field_scores_rounded_bounds() {
     );
 }
 
+/// The profitable tick at 87.4 cannot be isolated from 87.9 by a volume threshold.
+#[test]
+fn volume_thresholds_score_whole_bounds_even_without_optional_rounding() {
+    for round in [false, true] {
+        for col in ["lev", "dvol", "hvol", "hvolf"] {
+            let spec = FIELDS.iter().find(|s| s.col == col);
+            let mut vals = [(86., -100.), (87.4, 30.), (87.9, -10.), (89., -100.)];
+            let s = best_range_with_passing(&mut vals, 1, 4, round, spec, (0, 0.)).unwrap();
+            assert_eq!(
+                (s.from, s.to, s.profit, s.n),
+                (Some(87.), Some(88.), 20., 2)
+            );
+        }
+    }
+}
+
 /// Exercise the numeric picker with no always-passing rows.
 fn best_range(
     vals: &mut [(f64, f64)],

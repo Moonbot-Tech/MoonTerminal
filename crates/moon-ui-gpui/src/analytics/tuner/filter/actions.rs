@@ -391,8 +391,7 @@ impl AnalyticsView {
                 match sugg {
                     Ok(Some(s)) => {
                         this.tuner.sugg = SuggestState::Idle;
-                        let from = s.from.map(fmt_bound).unwrap_or_default();
-                        let to = s.to.map(fmt_bound).unwrap_or_default();
+                        let (from, to) = suggestion_inputs(&FIELDS[fi], s.from, s.to);
                         this.apply_bounds(0, fi, from, to, cx);
                     }
                     // A genuine "no threshold beats the baseline".
@@ -726,7 +725,7 @@ impl super::state::TunerState {
             for (txt, param) in [(from, spec.p_min), (to, spec.p_max)] {
                 let Some(param) = param else { continue };
                 let Some(v) = parse_num(txt) else { continue };
-                changes.push((param.to_string(), fmt_plain(v)));
+                changes.push((param.to_string(), v.to_string()));
                 filter_touched |= *class != FieldClass::Detect;
                 match class {
                     FieldClass::Delta => delta_touched = true,
@@ -771,10 +770,10 @@ impl super::state::TunerState {
             // Order matters: the slot type first, then its thresholds.
             changes.push((format!("Delta{n}_Type"), ty.to_string()));
             if let Some(v) = lo {
-                changes.push((format!("Delta{n}_Min"), fmt_plain(v)));
+                changes.push((format!("Delta{n}_Min"), v.to_string()));
             }
             if let Some(v) = hi {
-                changes.push((format!("Delta{n}_Max"), fmt_plain(v)));
+                changes.push((format!("Delta{n}_Max"), v.to_string()));
             }
             delta_touched = true;
             filter_touched = true;
@@ -844,20 +843,6 @@ impl AnalyticsView {
         };
         ("Comment".to_string(), comment)
     }
-}
-
-/// A number for a strategy parameter: plain decimal format, no suffixes.
-fn fmt_plain(v: f64) -> String {
-    let mut s = format!("{v:.4}");
-    if s.contains('.') {
-        while s.ends_with('0') {
-            s.pop();
-        }
-        if s.ends_with('.') {
-            s.pop();
-        }
-    }
-    s
 }
 
 #[cfg(test)]

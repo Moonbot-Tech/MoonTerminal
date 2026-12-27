@@ -604,6 +604,10 @@ fn a_pinned_seed_reopens_as_the_seed_the_search_uses() {
 /// — a fifth of the way off, on a bound the search had chosen precisely.
 #[test]
 fn a_displayed_bound_reads_back_as_the_same_number() {
+    assert_eq!(parse_num("1.001k"), Some(1001.0));
+    assert_eq!(parse_num("2,007К"), Some(2007.0));
+    assert_eq!(parse_num("1.2345k"), Some(1234.5));
+    assert_eq!(parse_num("infk"), None);
     for v in [
         0.0,
         1.0,

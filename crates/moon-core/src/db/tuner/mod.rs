@@ -989,9 +989,6 @@ fn best_range_with_passing(
     }
     pos.sort_unstable();
     pos.dedup();
-    // Cumulative profit AT each edge, which is what the shared picker slices. Full data
-    // coverage (min..max) is a no-op filter, and the picker rejects it by exact count.
-    let profit_at: Vec<f64> = pos.iter().map(|&p| pre[p]).collect();
     let total = pre[len];
     // Suggest a range only when it REALLY improves profit over no filter by more than
     // floating-point summation noise. Otherwise a range excluding only zero-profit trades
@@ -999,9 +996,12 @@ fn best_range_with_passing(
     let floor = total + improvement_margin(total + passing_profit);
     let valued_min = min_n.saturating_sub(passing_n).max(1);
     let open_top = spec.is_some_and(|spec| spec.min_only());
-    if round || spec.is_some_and(|spec| spec.zero_disables() != (false, false)) {
+    if round || spec.is_some_and(|s| s.integer_bounds() || s.zero_disables() != (false, false)) {
         return best_rounded_range(vals, &pre, &pos, valued_min, (spec, round), passing, floor);
     }
+    // Cumulative profit AT each edge, which is what the shared picker slices. Full data
+    // coverage (min..max) is a no-op filter, and the picker rejects it by exact count.
+    let profit_at: Vec<f64> = pos.iter().map(|&p| pre[p]).collect();
     range_pick::best_pair(&profit_at, &pos, valued_min, len, floor, open_top, None).map(|(i, j)| {
         let (a, b) = (pos[i], pos[j]);
         // Distribution edges use observed values; unsavable sides remain absent.
