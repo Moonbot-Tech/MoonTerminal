@@ -486,6 +486,7 @@ pub(super) fn mouse_down_left(
     // business either, however the window happens to count it. The grab carries its native answer
     // as an argument rather than a condition: its built-in half needs the gate, its configured
     // double-click gestures are exactly the presses the gate rejects.
+    let previous = this.click_series.main_press();
     let clicks = press_count(
         this,
         MouseButton::Left,
@@ -696,7 +697,8 @@ pub(super) fn mouse_down_left(
         return;
     }
     // On AddToChart tabs, double-clicking the CHART opens its coin on fullscreen Main.
-    let allow_to_main = this.num.is_some();
+    let open_on_main =
+        this.num.is_some() && within && clicks.is_some() && this.click_series.opens_main(previous);
     let fb = this.chart.slot_dev_width();
     let input_changed = {
         let input = &mut this.input;
@@ -705,7 +707,7 @@ pub(super) fn mouse_down_left(
                 input::Btn::Left,
                 true,
                 within,
-                allow_to_main,
+                open_on_main,
                 container,
                 sf,
                 fb,
