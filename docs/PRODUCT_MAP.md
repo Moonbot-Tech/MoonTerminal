@@ -27,8 +27,9 @@ feature — a row in the map, a new user word — a row in the dictionary.
    dock, workspace, city, import, update, core_update, storage, security, sounds, trade_sounds,
    lines, horizontal_ray, tick_volume, coin_bl_places, moon_streamer, key_change (changing a
    core's connection key), presets (the window preset picker), lite (the names of the controls a preset
-   shows or hides), exchange_books (the Exchange books panel) and tour (the newcomer tour and the
-   Screener's).
+   shows or hides), exchange_books (the Exchange books panel), tour (the newcomer tour and the
+   Screener's), backtest_* (the Tuner's Backtest page: tapes, sets, conditions, files, downloads)
+   and tape_download (a tape download's entry in the status bar).
 2. The dictionary below — users' words that are not in the labels.
 3. `docs/ARCHITECTURE.md` — chapters on the mechanics (Rendering, Data Path, manual
    trading, Core order, Classic/Auto, venue directory, editing strategies,
@@ -83,9 +84,9 @@ feature — a row in the map, a new user word — a row in the dictionary.
 
 - **«Карта ордеров»** (“order map”) = an order-book heatmap over time, as in Bookmap (book
   walls in colour on history). There is no such feature. #489 was closed: that reading was
-  not the request. The open ask is #496, Moonbot Classic's HMap — large-trade dots under the
-  bottom volumes. Do not confuse either with the
-  **order book on the chart** — that exists: cumulative bid/ask walls on the sides of
+  not the request. The real ask is #496, Moonbot Classic's HMap — large-trade dots under the
+  bottom volumes; it is closed, deferred until the chart gets indicator panes. Do not confuse
+  either with the **order book on the chart** — that exists: cumulative bid/ask walls on the sides of
   the chart + thin lines of individual levels on top (colours and level lines: Settings →
   Theme and colors → Order book; drawn by the shaders, the same in DX11/native/Metal); per tab the
   book is shown or hidden, gets its width, and can instead be a price ladder — one row per
@@ -245,7 +246,11 @@ request, for the selected strategies alone), and a Backtest axis: Moonbot's own 
 whole strategy over the recorded tapes of a period, whoever traded on them, as it stands and as
 V1, coin by coin and tape by tape on a chart and in total, over saved sets of tapes (conditions and
 hand-picked collections), and searches any field of it (the library is installed
-from the page by a button); history of
+from the page by a button); a set can be downloaded from the exchanges that give past trades,
+keeping everything or only the pieces that meet conditions on price and volume, in the background
+and with its progress in the status bar; the sets unfold into a table with what each collection
+weighs and what deleting it frees, where pieces are picked out by the same conditions and tapes
+nobody needs are cleaned; history of
 strategy versions with each version's profit (a station with the Account profile keeps the archive
 too and exchanges it with its terminals on its own, so a fresh terminal gets the whole history); a
 strategy-name mask everywhere.
@@ -409,6 +414,8 @@ cores; any other one is connected by hand with the text, path and command under 
 application". Single cores can be kept from AI under "AI sees all cores". With a Station set up the
 page starts with a choice, through the Station or through this computer, never both; switching to this
 computer revokes the Station's AI clients and happens only once the Station has confirmed it.
+With read access alone, here or through the Station, an AI application can also backtest saved
+strategies and variants of them over the recorded tapes; nothing in the core changes.
 
 **AI access through the Station**: the same page, with "Through the Station" chosen, sets up trusted
 HTTPS on the server and gives the address to paste into Claude as an MCP connector. ChatGPT does not connect to a server by
@@ -446,7 +453,7 @@ only by an explicit Silent/`NONE`.
 
 ## Known gaps (frequently requested)
 
-Moonbot Classic's HMap — large trades under the volume bars (#496). A Bookmap-style
+Moonbot Classic's HMap — large trades under the volume bars (#496, deferred). A Bookmap-style
 order-book heatmap is also absent; #489 was
 closed because that description was the wrong ask. Before
 answering the user “no” or “yes” — check the open issues and the code:
