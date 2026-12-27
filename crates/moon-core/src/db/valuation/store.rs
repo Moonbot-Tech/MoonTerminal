@@ -1,7 +1,7 @@
 use moon_report_model::valuation::source::HYPERLIQUID_GENUINE_TICKERS;
 
 use super::*;
-use crate::config::paths::is_plain_directory;
+use crate::config::paths::{VALUATION_DB_FILE_NAMES, is_plain_directory};
 
 /// Return whether one SQLite error proves database-page corruption.
 ///
@@ -97,6 +97,11 @@ fn existing_store_is_healthy(path: &Path) -> Result<bool, String> {
     match validate_store_schema(&conn) {
         Ok(()) => Ok(true),
         Err(error) if is_corruption(&error) => Ok(false),
+        Err(rusqlite::Error::SqliteFailure(code, _))
+            if code.code != rusqlite::ErrorCode::Unknown =>
+        {
+            Err(format!("inspect valuation schema failed: {code}"))
+        }
         Err(error) => {
             log::warn!("valuation: existing schema is unusable: {error}");
             Ok(false)
@@ -148,187 +153,90 @@ pub(in crate::db::valuation) fn prove_detached_store_corruption(
         && matches!(existing_store_is_healthy(path), Ok(false))
 }
 
-/// Create or validate one recovery directory without following a substituted final component.
-///
-/// Args:
-///     path: Damage root or persistent pending retirement directory.
-///
-/// Returns:
-///     Success only when the resulting path is a plain directory.
-fn ensure_plain_directory(path: &Path) -> std::io::Result<()> {
+/// Missing paths are normal, but inspection errors and substituted links are not.
+fn cache_path_exists(path: &Path, valid: fn(&std::fs::Metadata) -> bool) -> Result<bool, String> {
     match std::fs::symlink_metadata(path) {
-        Ok(metadata) if is_plain_directory(&metadata) => return Ok(()),
-        Ok(_) => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("recovery path is not a plain directory: {}", path.display()),
-            ));
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    std::fs::create_dir_all(path)?;
-    let metadata = std::fs::symlink_metadata(path)?;
-    if is_plain_directory(&metadata) {
-        Ok(())
-    } else {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("recovery path is not a plain directory: {}", path.display()),
-        ))
+        Ok(metadata) if valid(&metadata) => Ok(true),
+        Ok(_) => Err(format!("unexpected cache path: {}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("inspect {} failed: {error}", path.display())),
     }
 }
 
-/// Move every remaining live cache member into the persistent pending directory.
-///
-/// WAL and SHM move before the main database. A crash therefore cannot permit replacement
-/// creation while an old main file is still live, and the same pending directory is resumed on
-/// the next launch.
-///
-/// Args:
-///     files: Main, WAL, and SHM paths in that order.
-///     pending: Stable retirement directory.
-///
-/// Returns:
-///     Filesystem success only after no live cache member remains.
-///
-/// Errors:
-///     Returns an I/O error when the recovery boundary is unsafe or any family member cannot be
-///     inspected or moved.
-fn retire_live_family(files: &[PathBuf; 3], pending: &Path) -> std::io::Result<()> {
-    ensure_plain_directory(pending)?;
-    for index in [1usize, 2, 0] {
-        let source = &files[index];
-        if !source.try_exists()? {
-            continue;
-        }
-        let name = source.file_name().ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "valuation member has no name",
-            )
-        })?;
-        let destination = pending.join(name);
-        if destination.try_exists()? {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                format!(
-                    "pending valuation member already exists: {}",
-                    destination.display()
-                ),
-            ));
-        }
-        std::fs::rename(source, destination)?;
-    }
+/// Remove the main file first. Interruption can leave only orphaned sidecars,
+/// which the next open discards before creating a replacement.
+pub(super) fn discard_cache(files: &[PathBuf; 3]) -> Result<(), String> {
     for path in files {
-        if path.try_exists()? {
-            return Err(std::io::Error::other(format!(
-                "live valuation member remains: {}",
-                path.display()
-            )));
+        if cache_path_exists(path, std::fs::Metadata::is_file)? {
+            std::fs::remove_file(path)
+                .map_err(|error| format!("remove {} failed: {error}", path.display()))?;
         }
     }
     Ok(())
 }
 
-/// Publish one completed pending retirement under a unique immutable directory.
-///
-/// Args:
-///     pending: Stable pending directory containing the complete retired family.
-///     damage_root: Plain parent directory for the immutable archive.
-///
-/// Returns:
-///     Published quarantine path, or a filesystem failure that leaves `pending` resumable.
-///
-/// Errors:
-///     Returns an I/O error when either boundary is unsafe or the atomic publish rename fails.
-fn finalize_pending_retirement(
-    pending: &Path,
-    damage_root: &Path,
-) -> std::io::Result<std::path::PathBuf> {
-    ensure_plain_directory(damage_root)?;
-    ensure_plain_directory(pending)?;
-    let mut timestamp = crate::util::now_unix_ms_i64();
-    let process_id = std::process::id();
-    loop {
-        let archive =
-            crate::config::paths::valuation_recovery_archive_in(damage_root, timestamp, process_id);
-        if !archive.try_exists()? {
-            std::fs::rename(pending, &archive)?;
-            return Ok(archive);
-        }
-        timestamp = timestamp.saturating_add(1);
+/// Legacy retirement moved the WAL before the main file. An inaccessible
+/// pending directory cannot certify that the live database is still complete.
+fn finish_legacy_reset(files: &[PathBuf; 3], pending: &Path) -> Result<(), String> {
+    if !cache_path_exists(pending, is_plain_directory)? {
+        return Ok(());
     }
+    let old = VALUATION_DB_FILE_NAMES.map(|name| pending.join(name));
+    let mut interrupted = false;
+    for path in &old {
+        interrupted |= cache_path_exists(path, std::fs::Metadata::is_file)?;
+    }
+    if interrupted {
+        discard_cache(files)?;
+        discard_cache(&old)?;
+    }
+    let _ = std::fs::remove_dir(pending);
+    Ok(())
 }
 
-/// Resume or begin crash-consistent retirement of the canonical derived cache.
-///
-/// Args:
-///     files: Main, WAL, and SHM paths in that order.
-///     damage_root: Plain parent directory for immutable quarantine archives.
-///     pending: Stable directory used to resume an interrupted retirement.
-///
-/// Returns:
-///     Published quarantine directory after every live member is retired.
-///
-/// Errors:
-///     Returns a diagnostic string when directory validation, retirement, or publication fails.
-pub(in crate::db::valuation) fn retire_store_family(
-    files: &[PathBuf; 3],
-    damage_root: &Path,
-    pending: &Path,
-) -> Result<std::path::PathBuf, String> {
-    ensure_plain_directory(damage_root)
-        .map_err(|error| format!("create {} failed: {error}", damage_root.display()))?;
-    retire_live_family(files, pending)
-        .map_err(|error| format!("retire valuation family failed: {error}"))?;
-    finalize_pending_retirement(pending, damage_root)
-        .map_err(|error| format!("publish valuation retirement failed: {error}"))
+/// Completed archives are independent of the live database. Leave links and
+/// unexpected entries alone even when they keep an old directory on disk.
+fn discard_legacy_archives(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix("valuation-"))
+            .and_then(|name| name.rsplit_once('-'))
+            .is_some_and(|(stamp, pid)| stamp.parse::<i64>().is_ok() && pid.parse::<u32>().is_ok())
+        {
+            continue;
+        }
+        let dir = entry.path();
+        if cache_path_exists(&dir, is_plain_directory) == Ok(true) {
+            let _ = discard_cache(&VALUATION_DB_FILE_NAMES.map(|name| dir.join(name)));
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+    let _ = std::fs::remove_dir(root);
 }
 
-/// Open one derived store after validating or retiring its complete SQLite family.
-///
-/// Args:
-///     files: Main, WAL, and SHM paths in that order.
-///     damage_root: Parent for immutable quarantine directories.
-///     pending: Stable directory used to resume interrupted retirement.
-///
-/// Returns:
-///     Healthy read-write cache connection, or a diagnostic failure before replacement.
+/// Only rebuildable valuation files belong to this recovery path.
 pub(in crate::db::valuation) fn open_recoverable_store(
     files: [PathBuf; 3],
     damage_root: &Path,
     pending: &Path,
 ) -> Result<Connection, String> {
-    let path = &files[0];
-    let pending_exists = pending
-        .try_exists()
-        .map_err(|error| format!("inspect {} failed: {error}", pending.display()))?;
-    let main_exists = path
-        .try_exists()
-        .map_err(|error| format!("inspect {} failed: {error}", path.display()))?;
-    let orphan_exists = files[1..]
-        .iter()
-        .try_fold(false, |found, member| {
-            member.try_exists().map(|exists| found || exists)
-        })
-        .map_err(|error| format!("inspect valuation sidecar failed: {error}"))?;
-
-    let needs_retirement = if pending_exists || (!main_exists && orphan_exists) {
-        true
-    } else if main_exists {
-        !existing_store_is_healthy(path)?
-    } else {
-        false
-    };
-    if needs_retirement {
-        let archive = retire_store_family(&files, damage_root, pending)?;
-        log::warn!(
-            "valuation: damaged derived cache retired to {}",
-            archive.display()
-        );
+    if cache_path_exists(damage_root, is_plain_directory)? {
+        finish_legacy_reset(&files, pending)?;
+        discard_legacy_archives(damage_root);
     }
-
+    let path = &files[0];
+    let main_exists = cache_path_exists(path, std::fs::Metadata::is_file)?;
+    for sidecar in &files[1..] {
+        cache_path_exists(sidecar, std::fs::Metadata::is_file)?;
+    }
+    if !main_exists || !existing_store_is_healthy(path)? {
+        discard_cache(&files)?;
+    }
     let conn = open_store(path).map_err(|error| format!("initialize fresh store: {error}"))?;
     validate_store_schema(&conn).map_err(|error| format!("validate fresh store: {error}"))?;
     Ok(conn)

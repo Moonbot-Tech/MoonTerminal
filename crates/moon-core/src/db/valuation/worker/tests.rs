@@ -1602,7 +1602,7 @@ fn reconciliation_restores_pending_rows_without_bypassing_the_retry_boundary() {
 }
 
 /// Adding an empty-outbox early return to `worker/trades.rs:reconciliation_batch` would strand historical
-/// rows whose events were acknowledged before cache quarantine; reconciliation must discover them
+/// rows whose events were acknowledged before cache replacement; reconciliation must discover them
 /// independently of durable change notifications.
 #[test]
 fn empty_replacement_reconciles_rows_after_outbox_acknowledgement() {

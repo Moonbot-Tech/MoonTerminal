@@ -1358,8 +1358,10 @@ Unknown denominations retain their core identities and counts but publish no mon
 
 A missing candle up to the current closed horizon is not a final "rate unavailable".
 `rate_searches` stores the reached horizon and the wall-clock time of the next attempt; the row stays
-pending, survives a restart and is retried without a hot loop. Changing `ALGORITHM_VERSION` moves
-the old derived-cache family into archive and fully rebuilds the valuations, without changing the report DBs.
+pending, survives a restart and is retried without a hot loop. Changing `ALGORITHM_VERSION` invalidates the
+old valuations. Recovery discards a damaged valuation cache, starting with its main file so any
+interruption leaves recognizable orphaned sidecars. The worker rebuilds it from the report rows.
+Report replicas have their own recovery protocol and are never discarded along with this cache.
 
 Both branches build the same `CoverageSql` through `valuation::projection(mode, attached, ...)`, so
 Report per-column values, the totals row, export, the Analytics summary, calendar, groups and

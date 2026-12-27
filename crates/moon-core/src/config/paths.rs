@@ -102,10 +102,10 @@ pub(crate) const VALUATION_DB_FILE_NAMES: [&str; 3] = [
     "valuation.sqlite-shm",
 ];
 
-/// Directory containing quarantined derived valuation caches.
+/// Legacy directory containing quarantined derived valuation caches.
 const DAMAGED_VALUATION_DIR_NAME: &str = "damaged-valuation";
 
-/// Stable staging directory used to resume an interrupted valuation retirement.
+/// Legacy staging directory for an interrupted valuation retirement.
 const VALUATION_RECOVERY_PENDING_NAME: &str = "pending";
 
 /// Coordination database used only for the process-lifetime reports lease.
@@ -932,23 +932,6 @@ pub fn damaged_valuation_dir() -> PathBuf {
 ///     Pending directory resumed before a replacement cache may be created.
 pub fn valuation_recovery_pending_dir() -> PathBuf {
     damaged_valuation_dir().join(VALUATION_RECOVERY_PENDING_NAME)
-}
-
-/// Build one completed valuation-cache quarantine path below a caller-supplied root.
-///
-/// Args:
-///     root: Canonical damage root or isolated fixture equivalent.
-///     timestamp_ms: Wall-clock retirement time in Unix milliseconds.
-///     process_id: Process identity disambiguating equal timestamps.
-///
-/// Returns:
-///     Unique completed-retirement directory below `root`.
-pub(crate) fn valuation_recovery_archive_in(
-    root: &Path,
-    timestamp_ms: i64,
-    process_id: u32,
-) -> PathBuf {
-    root.join(format!("valuation-{timestamp_ms}-{process_id}"))
 }
 
 /// SQLite database for strategies and their versions (`strat_db`). DELIBERATELY separate from
