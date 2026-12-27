@@ -444,6 +444,9 @@ impl ChartTabs {
         // republish that into the application-wide Live flag, clearing a Pause set before it opened.
         let initial_center_chart_rev = backend.read(cx).center_chart_rev;
         let initial_market_switch_seq = backend.read(cx).market_switch_seq();
+        let initial_switch_rev = backend.read(cx).switch_charts_rev;
+        let initial_close_all_rev = backend.read(cx).close_all_charts_rev;
+        let initial_close_active_rev = backend.read(cx).close_active_chart_rev;
         // Nor a scale pick addressed to a group of the same name: the consumer now FORCES the
         // scale, so a replay would drop the manual Y view of every fresh panel on creation.
         let initial_scale_rev = backend.read(cx).price_scale_rev;
@@ -753,11 +756,11 @@ impl ChartTabs {
             ),
             last_scale_rev: initial_scale_rev,
             last_super_zoom_rev: initial_super_zoom_rev,
-            last_switch_charts_rev: 0,
-            last_close_all_charts_rev: 0,
+            last_switch_charts_rev: initial_switch_rev,
+            last_close_all_charts_rev: initial_close_all_rev,
             last_market_switch_seq: initial_market_switch_seq,
             last_center_chart_rev: initial_center_chart_rev,
-            last_close_active_chart_rev: 0,
+            last_close_active_chart_rev: initial_close_active_rev,
             last_x_sync_rev: initial_x_sync_rev,
             restore_pending,
             window_handle: window.window_handle(),
