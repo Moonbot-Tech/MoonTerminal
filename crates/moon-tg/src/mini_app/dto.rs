@@ -475,6 +475,7 @@ pub(super) fn command_miss(error: CommandErrorDto) -> CommandResultDto {
 ///     The report, or `ReadFailed` when a window edge has no civil date.
 pub(super) fn report_dto(
     report: MiniReport,
+    as_of: i64,
     scope: String,
     valid_until_ms: i64,
 ) -> Result<ReportDto, MiniAppApiError> {
@@ -487,7 +488,7 @@ pub(super) fn report_dto(
         from,
         to,
         from_text: stamp(report.from, &zone),
-        to_text: stamp(report.to, &zone),
+        to_text: stamp(as_of, &zone),
         total: money_of(&report.total),
         by_exchange: report
             .by_exchange
@@ -533,7 +534,7 @@ pub(super) fn report_dto(
 ///
 /// Returns:
 ///     The stamp, or an empty string outside jiff's range.
-fn stamp(secs: i64, zone: &TimeZone) -> String {
+pub(super) fn stamp(secs: i64, zone: &TimeZone) -> String {
     display_time::at(secs, zone)
         .map(|value| value.strftime("%d.%m.%Y %H:%M").to_string())
         .unwrap_or_default()
