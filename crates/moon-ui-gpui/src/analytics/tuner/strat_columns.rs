@@ -241,15 +241,14 @@ fn restore_without_auto(
         fill_late_slots(&mut current);
         return current;
     }
-    let mut restored = previous.unwrap_or_else(|| {
-        let mut by_mode = moon_core::config::layout::StratColsByMode::default();
-        for mode in super::STRAT_MODES {
-            *mode.cols_slot(&mut by_mode) = legacy_single.unwrap_or(mode.default_cols());
-        }
-        by_mode
-    });
+    let mut restored = previous.unwrap_or_default();
     for mode in super::STRAT_MODES {
-        *mode.cols_slot(&mut restored) |= STRAT_COLS_V3_ADDITIONS;
+        let slot = mode.cols_slot(&mut restored);
+        *slot = match (previous, legacy_single) {
+            (Some(_), _) => *slot | STRAT_COLS_V3_ADDITIONS,
+            (_, Some(mask)) => mask | STRAT_COLS_V3_ADDITIONS,
+            _ => mode.default_cols(),
+        };
     }
     restored
 }
