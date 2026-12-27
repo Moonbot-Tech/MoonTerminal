@@ -101,10 +101,13 @@ pub(super) fn execute(
                 // The count is the log line's; zero would also tell the caller nothing went.
                 outcome.as_ref().map_or(0, |(_, sent)| sent.len())
             });
-            let queued = sync.queued();
             log_sync(server.id, "automation", &sync);
             let (_, sent) = outcome?;
-            ensure!(queued, "ActiveLib rejected the strategy submission");
+            sync.submission
+                .context("strategy submission was not queued")?
+                .map_err(|error| {
+                    anyhow::anyhow!("ActiveLib rejected the strategy submission: {error}")
+                })?;
             for revision in &sent {
                 local_edits.mark(revision.id);
             }
