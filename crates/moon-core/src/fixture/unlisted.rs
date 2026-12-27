@@ -19,7 +19,7 @@ pub const EXCHANGE_KEY: &str = "200:00000000";
 pub fn source(core: CoreId) -> MarketDataSource {
     let source = MarketDataSource::new(MarketStore::shared(0.0));
     source.set_provider_map(&HashMap::from([(core, core)]));
-    source.set_provider_exchanges(&HashMap::from([(core, ExchangeId::new(CODE))]));
+    source.set_provider_exchanges(HashMap::from([(core, ExchangeId::new(CODE))]));
     source.set_core_venues(&HashMap::from([(
         core,
         crate::venue::CoreVenue::identify(CODE, "", Some(CAPTION)),

@@ -1003,10 +1003,12 @@ impl MarketDataSource {
                 // `leverage_x` is the tell for the first case: the core sets it to 1 when it resets
                 // a market it did not state, so `lev=1` beside an all-zero row means no balance row
                 // for this market rather than a flat one.
-                if super::market_diag_due(
-                    format!("figures:{core:?}:{market}"),
-                    super::market_diag_floor(),
-                ) {
+                if super::market_diag_enabled()
+                    && super::market_diag_due(
+                        format!("figures:{core:?}:{market}"),
+                        super::market_diag_floor(),
+                    )
+                {
                     super::market_diag(format!(
                         "figures core={core:?} market={market} tp_b={} tp_l={} tp_s={} total={} \
                          session={:?} base_ccy={:?} rate={} pos_size={} lev={}",

@@ -415,8 +415,7 @@ impl SessionManager {
             .values()
             .filter_map(|p| self.core_venue.get(p).map(|venue| (*p, venue.id)))
             .collect();
-        self.market_source
-            .set_provider_exchanges(&provider_exchange);
+        self.market_source.set_provider_exchanges(provider_exchange);
         // Every core's venue, not just the elected providers': the arbitrage column keeps a pane's
         // own exchange out of its own column, and a pane sits on a core whether or not that core
         // serves prices.

@@ -416,8 +416,13 @@ fn pans_inside_the_retained_span_never_rebuild_the_series() {
 #[test]
 #[ignore = "synthetic candle registry timing probe"]
 fn candle_registry_scale_probe() {
+    struct FormerSub {
+        kind_min: u32,
+        last_want: Instant,
+        subscribed: bool,
+    }
     fn former_stale(
-        subs: &HashMap<(CoreId, String), CandleSubState>,
+        subs: &HashMap<(CoreId, String), FormerSub>,
         provider: CoreId,
         now: Instant,
     ) -> Vec<String> {
@@ -436,7 +441,7 @@ fn candle_registry_scale_probe() {
     for index in 0..5_500 {
         subs.insert(
             (1, format!("COIN_{index:04}USDT")),
-            CandleSubState {
+            FormerSub {
                 kind_min: 1,
                 last_want: now,
                 subscribed: true,
@@ -452,7 +457,6 @@ fn candle_registry_scale_probe() {
                     market.clone(),
                     CandleSubState {
                         kind_min: state.kind_min,
-                        last_want: state.last_want,
                         subscribed: state.subscribed,
                     },
                 )

@@ -513,7 +513,6 @@ impl MarketDataSource {
             {
                 let inner = self.inner.read().expect("market source poisoned");
                 let mut subs = inner.candle_subs.lock().expect("candle subs poisoned");
-                let now_i = Instant::now();
                 if use_deep {
                     let entry = subs
                         .entry(provider)
@@ -521,7 +520,6 @@ impl MarketDataSource {
                         .entry(market.to_string())
                         .or_insert(super::CandleSubState {
                             kind_min: deep_kind_min,
-                            last_want: now_i,
                             subscribed: false,
                         });
                     if (!entry.subscribed || entry.kind_min != deep_kind_min)
@@ -533,7 +531,6 @@ impl MarketDataSource {
                         entry.subscribed = true;
                         entry.kind_min = deep_kind_min;
                     }
-                    entry.last_want = now_i;
                 } else {
                     // Candles may be disabled while this market remains open for trade crosses.
                     // Release its now-unused subscription immediately instead of waiting for close.

@@ -647,7 +647,7 @@ fn coin_chart_empty_source_and_busy_admission() {
         moon_core::market::MarketDataSource::new(moon_core::market::MarketStore::shared(0.0));
     source.set_provider_map(&[(1, 1)].into_iter().collect());
     source.set_provider_exchanges(
-        &[(1, moon_core::feed::ExchangeId::with_dex(1, ""))]
+        [(1, moon_core::feed::ExchangeId::with_dex(1, ""))]
             .into_iter()
             .collect(),
     );

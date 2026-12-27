@@ -68,7 +68,6 @@ fn chart_release_forgets_candle_and_deep_request_state() {
                 "COIN_A".to_string(),
                 super::super::CandleSubState {
                     kind_min: 1,
-                    last_want: now,
                     subscribed: false,
                 },
             )]),
@@ -114,7 +113,6 @@ fn seed_slot_state(source: &crate::market::MarketDataSource, cores: &[crate::ses
                 "COIN_A".to_string(),
                 super::super::CandleSubState {
                     kind_min: 1,
-                    last_want: now,
                     subscribed: false,
                 },
             )]),

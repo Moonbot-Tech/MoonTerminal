@@ -94,7 +94,6 @@ use ring_helpers::{
 /// Live timeframe-bar subscription state for one `(provider, market)`; see `candle_subs`.
 struct CandleSubState {
     kind_min: u32,
-    last_want: Instant,
     subscribed: bool,
 }
 
