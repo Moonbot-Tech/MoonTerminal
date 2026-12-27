@@ -8,10 +8,12 @@ use moon_core::config::layout::StratColsByMode;
 /// A selection change must still block writes even while old aggregates remain renderable.
 #[test]
 fn coins_write_ready_after_adoption_while_kpi_recomputes() {
-    use super::{CoinsState, coins_write_ready};
+    use super::{CoinListsState, CoinsState, coins_write_ready};
     use crate::load_state::LoadState;
     use moon_core::db::tuner::coin_pick::{CoinPick, CoinSuggestion, PickVerdict};
 
+    let mut lists = CoinListsState::default();
+    lists.rows.apply(Ok(Default::default()));
     let mut coins = CoinsState::default();
     coins.stats.apply(Ok(Vec::new()));
     coins.kpi.apply(Ok(Vec::new()));
@@ -37,29 +39,23 @@ fn coins_write_ready_after_adoption_while_kpi_recomputes() {
             verdict: PickVerdict::Useful,
         })
     ));
-    assert!(coins_write_ready(&coins));
+    assert!(coins_write_ready(&lists));
 
     coins.adopt_pick();
     assert!(coins.has_changes());
     assert_eq!(coins.pending_delta().added_bl, ["XALPHA"]);
     coins.bump_kpi();
     assert!(matches!(coins.kpi, LoadState::Loading { .. }));
-    assert!(coins_write_ready(&coins), "the same click must reach Save");
-
-    coins.invalidate();
-    assert!(coins.stats.data().is_some(), "the old figures are retained");
-    assert!(!coins_write_ready(&coins), "selection changes block writes");
+    assert!(coins_write_ready(&lists), "the same click must reach Save");
     coins.stats.begin();
-    assert!(!coins_write_ready(&coins));
-    coins.dirty = false;
-    assert!(
-        !coins_write_ready(&coins),
-        "a pending stats read still blocks"
-    );
-    coins.stats.apply(Ok(Vec::new()));
-    assert!(coins_write_ready(&coins));
-    coins.stats.apply(Err(moon_core::db::ReadFail::NotReady));
-    assert!(!coins_write_ready(&coins));
+    lists.rows.begin();
+    assert!(coins_write_ready(&lists), "same selection during refresh");
+    coins.invalidate();
+    lists.invalidate();
+    assert!(coins.stats.data().is_some(), "the old figures are retained");
+    assert!(!coins_write_ready(&lists), "selection changes block writes");
+    lists.rows.apply(Err(moon_core::db::ReadFail::NotReady));
+    assert!(!coins_write_ready(&lists));
 }
 
 /// Leaving an axis cancels its ordinary work, without claiming searches or another axis' reads.
@@ -407,27 +403,6 @@ fn hidden_tuner_continuations_keep_the_strategies_period_and_read_authority() {
     );
 }
 
-/// A retained figure may render during a refresh but cannot seed a new strategy write.
-#[test]
-fn pending_tuner_read_keeps_figures_without_enabling_writes() {
-    use super::fresh_tuner_data;
-    use crate::load_state::LoadState;
-
-    let mut result = LoadState::default();
-    result.apply(Ok(vec![41, 42]));
-    assert!(fresh_tuner_data(&result, false));
-    assert!(!fresh_tuner_data(&result, true));
-
-    result.begin();
-    assert_eq!(result.data().unwrap().as_slice(), &[41, 42]);
-    assert!(!fresh_tuner_data(&result, false));
-
-    result.apply(Err(moon_core::db::ReadFail::NotReady));
-    assert!(!fresh_tuner_data(&result, false));
-    result.apply(Ok(Vec::new()));
-    assert!(fresh_tuner_data(&result, false));
-}
-
 /// Axis reads use local progress, while stale-render Save/Copy clicks recheck fresh inputs.
 #[test]
 fn nonblocking_tuner_reads_keep_write_entry_points_guarded() {
@@ -482,13 +457,13 @@ fn nonblocking_tuner_reads_keep_write_entry_points_guarded() {
                 kind => format!("super::super::shared::TunerKind::{kind}"),
             };
             assert!(
-                entry.contains(&format!("if !self.axis_write_ready({guard})")),
+                entry.contains(&format!("if !self.axis_write_ready({guard}, cx)")),
                 "{method} must guard a click delivered from an older frame"
             );
         }
     }
-    assert!(include_str!("shell.rs").contains("&& self.axis_write_ready(kind)"));
-    assert!(include_str!("ticks/summary.rs").contains("&& self.axis_write_ready(axis.kind())"));
+    assert!(include_str!("shell.rs").contains("&& self.axis_write_ready(kind, cx)"));
+    assert!(include_str!("ticks/summary.rs").contains("&& self.axis_write_ready(axis.kind(), cx)"));
     // The matrix's reads show local progress in its title caption, never a blocking overlay.
     assert!(
         include_str!("kpi.rs").contains("let caption = refreshing_caption(caption, refreshing);")

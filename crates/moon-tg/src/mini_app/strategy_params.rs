@@ -35,52 +35,6 @@ fn control_of(field: &SchemaField) -> StrategyFieldControlDto {
     }
 }
 
-/// The open edit of `id` that still waits for the core. A timed-out one is left out: the core
-/// never confirmed it, so its sent values are not what the strategy holds.
-fn waiting_edit(data: &CoreData, id: u64) -> Option<&moon_core::feed::StrategyEditRow> {
-    data.strategy_edit(id)
-        .filter(|edit| edit.phase == moon_core::feed::StrategyEditPhase::Pending)
-}
-
-/// The text a strategy shows for `field`: the value of its open edit while the core is still
-/// resolving it, else its stored value, else the schema default.
-///
-/// Returns:
-///     `(text, from_default)`; a field with no stored value and no default is empty text.
-fn field_text(data: &CoreData, row: &StrategyRow, field: &SchemaField) -> (String, bool) {
-    let sent = waiting_edit(data, row.id).and_then(|edit| {
-        edit.fields
-            .iter()
-            .rfind(|(name, _)| *name == field.name)
-            .map(|(_, text)| text.clone())
-    });
-    if let Some(text) = sent {
-        return (text, false);
-    }
-    match row.fields.iter().rfind(|(name, _)| *name == field.name) {
-        Some((_, text)) => (text.clone(), false),
-        None => (field.default.clone().unwrap_or_default(), true),
-    }
-}
-
-/// The schema sections of kind `ordinal` on this core, `None` without a schema or that kind.
-fn kind_sections(data: &CoreData, ordinal: u8) -> Option<&[moon_core::feed::SchemaSection]> {
-    data.schema
-        .as_ref()?
-        .kinds
-        .iter()
-        .find(|kind| kind.ordinal == ordinal)
-        .map(|kind| kind.sections.as_slice())
-}
-
-/// The schema field `name` of kind `ordinal`, matched exactly as a draft is keyed.
-fn kind_field<'a>(data: &'a CoreData, ordinal: u8, name: &str) -> Option<&'a SchemaField> {
-    kind_sections(data, ordinal)?
-        .iter()
-        .flat_map(|section| &section.fields)
-        .find(|field| field.name == name)
-}
-
 /// A name is an individual identity, never a shared setting, even within one kind.
 fn editable_in_selection(name: &str, count: usize) -> bool {
     count == 1 || name != "StrategyName"
@@ -112,7 +66,6 @@ pub(super) fn build_params(
         .iter()
         .map(|id| data.strategies.iter().find(|row| row.id == *id))
         .collect::<Option<_>>()?;
-    let first = rows.first()?;
     let targets = rows
         .iter()
         .map(|row| StrategyTargetDto {
@@ -127,13 +80,10 @@ pub(super) fn build_params(
             checked: row.checked,
             active: row.active,
             revision: row.last_edit_ms,
-            pending: waiting_edit(data, row.id).is_some(),
+            pending: data.pending_strategy_edit(row.id).is_some(),
         })
         .collect();
-    let all_kinds: Option<Vec<&[moon_core::feed::SchemaSection]>> = rows
-        .iter()
-        .map(|row| kind_sections(data, row.kind_ordinal))
-        .collect();
+    let all_kinds: Option<Vec<_>> = rows.iter().map(|row| data.strategy_fields(row)).collect();
     let Some(kinds) = all_kinds else {
         return Some(StrategyParamsDto {
             core,
@@ -144,14 +94,11 @@ pub(super) fn build_params(
             sections: Vec::new(),
         });
     };
-    let in_every_kind = |name: &str| {
-        kinds.iter().all(|sections| {
-            sections
-                .iter()
-                .any(|section| section.fields.iter().any(|field| field.name == name))
-        })
-    };
-    let sections = kinds[0]
+    let in_every_kind = |name: &str| kinds.iter().all(|strategy| strategy.field(name).is_some());
+    let first = kinds.first()?;
+    let sections = first
+        .kind
+        .sections
         .iter()
         .filter_map(|section| {
             let fields: Vec<StrategyFieldDto> = section
@@ -161,16 +108,16 @@ pub(super) fn build_params(
                     editable_in_selection(&field.name, rows.len()) && in_every_kind(&field.name)
                 })
                 .map(|field| {
-                    let (text, mut default) = field_text(data, first, field);
+                    let (text, mut default) = first.field_text(field);
                     let mut values = Vec::new();
-                    for (i, row) in rows.iter().enumerate().skip(1) {
-                        let (other, other_default) = field_text(data, row, field);
+                    for (i, strategy) in kinds.iter().enumerate().skip(1) {
+                        let (other, other_default) = strategy.field_text(field);
                         default &= other_default;
                         if values.is_empty() && other != text {
-                            values.resize(i, text.clone());
+                            values.resize(i, text.to_string());
                         }
                         if !values.is_empty() {
-                            values.push(other);
+                            values.push(other.to_string());
                         }
                     }
                     let control = control_of(field);
@@ -183,7 +130,7 @@ pub(super) fn build_params(
                         } else {
                             Vec::new()
                         },
-                        value: values.is_empty().then_some(text),
+                        value: values.is_empty().then(|| text.to_string()),
                         values,
                         default,
                     }
@@ -256,14 +203,15 @@ pub(super) fn check_edit(
             if !editable_in_selection(name, rows.len()) {
                 return true;
             }
-            rows.iter()
-                .any(|row| match kind_field(data, row.kind_ordinal, name) {
+            rows.iter().any(
+                |row| match data.strategy_fields(row).and_then(|s| s.field(name)) {
                     None => true,
                     Some(field) => {
                         control_of(field) == StrategyFieldControlDto::Text
                             && !moon_core::feed::field_text_is_valid(&field.type_name, text)
                     }
-                })
+                },
+            )
         })
         .map(|(name, _)| name.clone())
         .collect();

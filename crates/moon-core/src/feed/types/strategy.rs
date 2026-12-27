@@ -375,6 +375,41 @@ pub struct SchemaKind {
     pub sections: Vec<SchemaSection>,
 }
 
+/// One strategy and the schema and in-flight settings of its own core.
+#[derive(Clone, Copy)]
+pub struct StrategySource<'a> {
+    pub row: &'a StrategyRow,
+    pub kind: &'a SchemaKind,
+    pub pending: Option<&'a StrategyEditRow>,
+}
+
+impl<'a> StrategySource<'a> {
+    pub fn field(&self, name: &str) -> Option<&'a SchemaField> {
+        self.kind
+            .sections
+            .iter()
+            .flat_map(|section| &section.fields)
+            .find(|f| f.name == name)
+    }
+
+    /// A pending edit wins over the stored text. The server omits fields at their defaults.
+    pub fn field_text(&self, field: &'a SchemaField) -> (&'a str, bool) {
+        let find = |(name, _): &&(String, String)| name == &field.name;
+        match self
+            .pending
+            .and_then(|edit| edit.fields.iter().rfind(find))
+            .or_else(|| self.row.fields.iter().rfind(find))
+        {
+            Some((_, text)) => (text, false),
+            None => (field.default.as_deref().unwrap_or_default(), true),
+        }
+    }
+
+    pub fn text(&self, name: &str) -> Option<&'a str> {
+        Some(self.field_text(self.field(name)?).0)
+    }
+}
+
 /// Complete schema for all core strategy kinds, sent when the schema revision changes.
 #[derive(Debug, Clone, Default)]
 pub struct StrategySchemaModel {

@@ -190,16 +190,7 @@ impl AnalyticsView {
         let req = self.tuner.seq;
         let report_req = self.current_report_generation();
         let q = self.tuner_query();
-        // The "in strategy" chips are the ANCHOR's own thresholds — a per-strategy value
-        // that only means something for a lone selection (`current_if_single` blanks them
-        // otherwise). So they are read from the anchor, NOT from the multi-strategy scope
-        // of `q`: the diff Save computes must be against the core the write targets.
-        let anchor = self
-            .sel_strategy
-            .as_ref()
-            .and_then(|(k, _)| super::parse_strat_key(k));
-        let sid = anchor.map(|(s, _)| s);
-        let core = anchor.and_then(|(_, c)| c);
+        let strategy = self.filter_reader(cx);
         let drops_only = self.scope_is_drops_only();
         let variants = self.tuner.variants(drops_only);
         let wake = self.wake_inputs();
@@ -209,7 +200,6 @@ impl AnalyticsView {
         self.tuner.hist_loading = true;
         self.tuner.hist.begin();
         let hist_req = self.tuner.hist_seq;
-        let defaults = self.filter_defaults(cx);
         // Starting a KPI recomputation does not by itself retire the auto-suggestion. Input and
         // v1-destination edits retire it at their mutation sites, while unrelated refreshes may
         // carry the last completed verdict until one of those inputs changes.
@@ -224,11 +214,7 @@ impl AnalyticsView {
             show_overlay,
             cx,
             move || {
-                // The card first: the bounds a save would wake belong to THIS scope's strategy,
-                // and the one held from the previous read may be another's.
-                let sf = sid
-                    .map(|sid| moon_core::db::tuner::strategy_filters(sid, core, &defaults))
-                    .unwrap_or_default();
+                let sf = strategy();
                 let variants = match &wake {
                     Some(staged) => wake::with_woken(variants, &sf, staged, drops_only),
                     None => variants,
@@ -283,6 +269,33 @@ impl AnalyticsView {
         );
     }
 
+    /// Score woken fields and show the card from one source. Historical rows still work offline.
+    fn filter_reader(
+        &mut self,
+        cx: &Context<Self>,
+    ) -> impl FnOnce() -> Arc<StratFilters> + Send + use<> {
+        let live = self
+            .live_fields(cx)
+            .map(|source| Arc::new(StratFilters::from_live(source)));
+        let offline = if let Some(card) = &live {
+            self.tuner.strat = card.clone();
+            None
+        } else {
+            self.sel_strategy
+                .as_ref()
+                .and_then(|(key, _)| super::parse_strat_key(key))
+                .map(|(sid, core)| (sid, core, self.filter_defaults(cx)))
+        };
+        move || {
+            live.or_else(|| {
+                offline.map(|(sid, core, defaults)| {
+                    Arc::new(moon_core::db::tuner::strategy_filters(sid, core, &defaults))
+                })
+            })
+            .unwrap_or_default()
+        }
+    }
+
     /// The staged toggles the what-if needs to lay the woken bounds under its variants, or
     /// `None` when it must not: with several strategies selected each wakes its own numbers,
     /// and the anchor's card is not theirs (the bulk save dialog says so instead).
@@ -321,23 +334,14 @@ impl AnalyticsView {
         let drops_only = self.scope_is_drops_only();
         let variants = self.tuner.variants(drops_only);
         let wake = self.wake_inputs();
-        let anchor = self
-            .sel_strategy
-            .as_ref()
-            .and_then(|(key, _)| super::parse_strat_key(key));
-        let sid = anchor.map(|(sid, _)| sid);
-        let core = anchor.and_then(|(_, core)| core);
-        let defaults = self.filter_defaults(cx);
+        let strategy = self.filter_reader(cx);
         self.tuner.stats.begin();
         self.spawn_latest_db(
             &[super::super::bg::ReadLane::FilterKpi],
             show_overlay,
             cx,
             move || {
-                // The card first, as in the full reload: the woken bounds are this scope's.
-                let filters = sid
-                    .map(|sid| moon_core::db::tuner::strategy_filters(sid, core, &defaults))
-                    .unwrap_or_default();
+                let filters = strategy();
                 let variants = match &wake {
                     Some(staged) => wake::with_woken(variants, &filters, staged, drops_only),
                     None => variants,

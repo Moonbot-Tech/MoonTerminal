@@ -1229,6 +1229,29 @@ impl CoreData {
         self.strategy_edits.iter().find(|row| row.id == id)
     }
 
+    /// Only pending edits contribute to the displayed value. A timeout is not a confirmation.
+    pub fn pending_strategy_edit(&self, id: u64) -> Option<&StrategyEditRow> {
+        self.strategy_edit(id)
+            .filter(|edit| edit.phase == StrategyEditPhase::Pending)
+    }
+
+    /// Pair a live strategy with the matching schema, never with one from another core.
+    pub fn strategy_fields<'a>(
+        &'a self,
+        row: &'a StrategyRow,
+    ) -> Option<crate::feed::StrategySource<'a>> {
+        Some(crate::feed::StrategySource {
+            row,
+            kind: self
+                .schema
+                .as_ref()?
+                .kinds
+                .iter()
+                .find(|kind| kind.ordinal == row.kind_ordinal)?,
+            pending: self.pending_strategy_edit(row.id),
+        })
+    }
+
     /// Return resolved strategy-edit notes pushed since `seq`, oldest first.
     ///
     /// `seq` is a value returned by [`StrategyEditNote::seq`] from a previous read, or `0` to read

@@ -34,6 +34,22 @@ use crate::design::{moon, moon_alpha};
 use moon_core::db::analytics::HourStat;
 
 impl AnalyticsView {
+    fn live_schedule(&self, cx: &gpui::App) -> Option<([String; 2], bool, bool)> {
+        let fields = self.live_fields(cx)?;
+        let flag = |name| {
+            fields
+                .text(name)
+                .and_then(moon_core::feed::strategy_deps::as_bool)
+                .unwrap_or(false)
+        };
+        Some((
+            ["WorkingWeekTime", "WorkingTime"]
+                .map(|name| fields.text(name).unwrap_or_default().to_string()),
+            flag("IgnoreTime"),
+            flag("IgnoreFilters"),
+        ))
+    }
+
     /// Recompute the time axis after a user-controlled draft or scope change.
     ///
     /// Args:
@@ -152,8 +168,10 @@ impl AnalyticsView {
             .sel_strategy
             .as_ref()
             .and_then(|(k, _)| super::parse_strat_key(k));
-        let sid = sid_core.map(|(s, _)| s);
-        let core = sid_core.and_then(|(_, c)| c);
+        let live = self.live_schedule(cx);
+        if live.is_some() {
+            self.time_tuner.apply_current_read(live.clone(), false);
+        }
         self.spawn_latest_db(
             &[crate::analytics::bg::ReadLane::Time],
             show_overlay,
@@ -161,8 +179,9 @@ impl AnalyticsView {
             move || {
                 let report = moon_core::db::tuner::time_tuner_data(&base, &variants);
                 // Raw field values + the ignore flags (for display and the Save logic).
-                let current: Option<([String; 2], bool, bool)> = match sid {
-                    Some(sid) => moon_core::db::tuner::strategy_current_values_opt(
+                let current = match (live, sid_core) {
+                    (Some(live), _) => Some(live),
+                    (None, Some((sid, core))) => moon_core::db::tuner::strategy_current_values_opt(
                         sid,
                         core,
                         &[
@@ -188,7 +207,7 @@ impl AnalyticsView {
                             truthy("IgnoreFilters"),
                         )
                     }),
-                    None => Some(Default::default()),
+                    (None, None) => Some(Default::default()),
                 };
                 (report.profiles, report.stats, current, report.slider)
             },

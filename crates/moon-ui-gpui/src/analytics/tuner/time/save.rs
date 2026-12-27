@@ -14,7 +14,7 @@ impl AnalyticsView {
     /// schedule is never wiped). The MoonBot field formats are unconfirmed — the strings
     /// are visible in the confirmation dialog.
     pub(in crate::analytics::tuner) fn time_open_save_dialog(&mut self, cx: &mut Context<Self>) {
-        if !self.axis_write_ready(super::super::shared::TunerKind::Time) {
+        if !self.axis_write_ready(super::super::shared::TunerKind::Time, cx) {
             return;
         }
         let targets = self.selected_targets();
@@ -47,7 +47,7 @@ impl AnalyticsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.axis_write_ready(super::super::shared::TunerKind::Time) {
+        if !self.axis_write_ready(super::super::shared::TunerKind::Time, cx) {
             return;
         }
         // Copy is single-target only (button hidden in multi-select) — take the anchor.

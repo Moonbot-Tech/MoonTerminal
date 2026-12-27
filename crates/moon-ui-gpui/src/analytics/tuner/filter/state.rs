@@ -695,11 +695,11 @@ impl TunerState {
     /// Explicit scope changes pass `false` so fields from the old strategy cannot remain visible.
     pub(in crate::analytics::tuner) fn apply_strategy_read(
         &mut self,
-        strat: StratFilters,
+        strat: Arc<StratFilters>,
         preserve_missing: bool,
     ) {
         if strat.found || !preserve_missing {
-            self.strat = Arc::new(strat);
+            self.strat = strat;
         }
     }
 

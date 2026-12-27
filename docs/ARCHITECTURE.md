@@ -416,7 +416,8 @@ page base, sharing an exact foreground request and yielding to new foreground wo
 Queued user refreshes cancel unpromoted speculation before entering the shared cancellation-
 acknowledgement gate; a joined foreground base keeps its ownership.
 Speculation never starts tuner replay. A ready strategy list remains interactive while its axis
-loads; new Save/Copy actions require settled current axis data in both rendering and dispatch.
+loads. Save and Copy use the selected core's live strategy and schema. Coin list edits also
+require a baseline for that selection. A report refresh alone does not retire these inputs.
 Initial replaceable reads use page-local loading feedback, keeping tab, filter and Calendar
 navigation accessible; writes and explicit blocking operations retain the delayed modal overlay.
 Switching tuner axes retires only the hidden axis' ordinary reads and their publication identities,

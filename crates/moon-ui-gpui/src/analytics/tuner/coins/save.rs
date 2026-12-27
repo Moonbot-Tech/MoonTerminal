@@ -61,7 +61,7 @@ impl AnalyticsView {
     /// Args:
     ///     cx: GPUI context used to read live values and open the guarded dialog.
     pub(in crate::analytics::tuner) fn coins_open_save_dialog(&mut self, cx: &mut Context<Self>) {
-        if !self.axis_write_ready(super::super::shared::TunerKind::Coins) {
+        if !self.axis_write_ready(super::super::shared::TunerKind::Coins, cx) {
             return;
         }
         let targets = self.selected_targets();
@@ -294,7 +294,7 @@ impl AnalyticsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.axis_write_ready(super::super::shared::TunerKind::Coins) {
+        if !self.axis_write_ready(super::super::shared::TunerKind::Coins, cx) {
             return;
         }
         let Some(target) = self.selected_targets().into_iter().next() else {

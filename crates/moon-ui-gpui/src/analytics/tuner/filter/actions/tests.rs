@@ -39,6 +39,13 @@ fn saved_ranges_keep_fractional_thresholds_and_explicit_zero() {
             .iter()
             .any(|(k, v)| k.ends_with("_Max") && v == "0.00012345")
     );
+    let fields = std::sync::Arc::make_mut(&mut state.strat);
+    fields.bounds.insert("hvolf", (None, Some(88.0)));
+    fields.bounds.insert("d24h", (Some(0.00567), Some(55.0)));
+    fields.slots.push((2, "d1h", Some(0.0), Some(0.000123)));
+    assert!(state.save_dirty(false));
+    std::sync::Arc::make_mut(&mut state.strat).slots[0].3 = Some(0.00012345);
+    assert!(!state.save_dirty(false));
 }
 
 /// A hidden Detect bound must neither serialize an unscored threshold nor keep Save amber.

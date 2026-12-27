@@ -893,7 +893,7 @@ impl AnalyticsView {
         let mut model = SummaryModel::from_state(&self.ticks[axis], self.scope_label(), human);
         model.write_enabled = !self.selected_targets().is_empty()
             && self.ticks[axis].has_changes()
-            && self.axis_write_ready(axis.kind());
+            && self.axis_write_ready(axis.kind(), cx);
         model.copy_visible = !self.is_multi();
         model.write_error = self.write_error.clone();
         if let Some(data) = self.ticks[axis].data.data() {
@@ -990,7 +990,7 @@ impl AnalyticsView {
 
     /// Prepare inline consent and warning checks once, without opening another dialog.
     pub(super) fn ticks_begin_write(&mut self, axis: TicksAxis, cx: &mut Context<Self>) {
-        if !self.axis_write_ready(axis.kind()) {
+        if !self.axis_write_ready(axis.kind(), cx) {
             return;
         }
         let targets = self.selected_targets();

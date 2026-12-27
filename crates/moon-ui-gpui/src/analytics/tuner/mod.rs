@@ -958,29 +958,30 @@ impl AnalyticsView {
         requested && self.strategy_data.data().is_none()
     }
 
-    /// Require a settled current baseline before preparing a new Save or Copy payload.
-    ///
-    /// Stale results remain useful on screen while cards refresh, but must not supply a
-    /// previous strategy's thresholds or coin lists to a write after selection changes.
-    ///
-    /// "Entry/Exit" is judged by scope, not by report freshness: its write sends the variant's
-    /// own values, so a report that moved under the same selection does not hold it back — on a
-    /// strategy that keeps trading, no reload ever ended on the generation it started with and
-    /// the buttons never lit (issue #1332). The other axes still wait for a settled read.
-    /// Coins waits for current per-coin stats, but not its display-only KPI matrix: a local
-    /// list edit re-arms that matrix before the same click requests the Save dialog.
-    pub(in crate::analytics::tuner) fn axis_write_ready(&self, kind: shared::TunerKind) -> bool {
+    /// A saved report can be analysed offline. Writing needs the selected core's own row and schema.
+    fn live_fields<'a>(&self, cx: &'a App) -> Option<moon_core::feed::StrategySource<'a>> {
+        let (sid, core, _) = self.visible_targets(self.read_core_ids()).next()?;
+        let data = self.backend.read(cx).session.store().core(core?)?;
+        if data.status != moon_core::feed::ConnStatus::Ready {
+            return None;
+        }
+        data.strategy_fields(data.strategies.iter().find(|row| row.id == sid as u64)?)
+    }
+
+    /// A report refresh cannot make edits to live settings stale. The lists, unlike
+    /// their KPIs, belong to the selection and are cleared by scope changes.
+    pub(in crate::analytics::tuner) fn axis_write_ready(
+        &self,
+        kind: shared::TunerKind,
+        cx: &App,
+    ) -> bool {
         if self.strategy_data.data().is_none() {
             return false;
         }
         match kind {
             shared::TunerKind::Ticks(axis) => self.ticks[axis].write_scope_settled(),
-            _ if self.strategy_dirty => false,
-            shared::TunerKind::Filter => fresh_tuner_data(&self.tuner.stats, self.tuner.dirty),
-            shared::TunerKind::Time => {
-                fresh_tuner_data(&self.time_tuner.stats, self.time_tuner.dirty)
-            }
-            shared::TunerKind::Coins => coins_write_ready(&self.coins),
+            shared::TunerKind::Filter | shared::TunerKind::Time => self.live_fields(cx).is_some(),
+            shared::TunerKind::Coins => coins_write_ready(&self.coin_lists),
         }
     }
 
@@ -1074,14 +1075,8 @@ impl AnalyticsView {
     }
 }
 
-/// Renderable stale data is insufficient authority for a new write while a read is pending.
-fn fresh_tuner_data<T>(state: &crate::load_state::LoadState<T>, dirty: bool) -> bool {
-    !dirty && matches!(state, crate::load_state::LoadState::Ready(_))
-}
-
-/// Check the Coins baseline independently of the window and its shared strategy-list guard.
-fn coins_write_ready(coins: &CoinsState) -> bool {
-    fresh_tuner_data(&coins.stats, coins.dirty)
+fn coins_write_ready(lists: &CoinListsState) -> bool {
+    lists.rows.data().is_some()
 }
 
 /// Retire only ordinary reads of the axis being left, preserving its edits and explicit jobs.

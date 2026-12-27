@@ -334,15 +334,15 @@ fn ignore_badge_is_green_only_while_no_parent_switch_turns_the_class_off() {
 fn automatic_missing_strategy_read_preserves_the_save_baseline() {
     let mut state = TunerState::load(None, None, None, None, None, false);
     state.apply_strategy_read(
-        StratFilters {
+        Arc::new(StratFilters {
             found: true,
             ignore_filters: true,
             ..Default::default()
-        },
+        }),
         false,
     );
 
-    state.apply_strategy_read(StratFilters::default(), true);
+    state.apply_strategy_read(Default::default(), true);
 
     assert!(state.strat.found);
     assert!(state.strat.ignore_filters);

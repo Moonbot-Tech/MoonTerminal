@@ -1119,7 +1119,7 @@ impl AnalyticsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.axis_write_ready(axis.kind()) {
+        if !self.axis_write_ready(axis.kind(), cx) {
             return;
         }
         let Some(target) = self.selected_targets().into_iter().next() else {

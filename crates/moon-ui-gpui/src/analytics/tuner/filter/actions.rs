@@ -502,7 +502,7 @@ impl AnalyticsView {
     /// (d1h/d15m/d5m/d1m/Pump1H/Dump1H) go through Delta2/Delta3: first
     /// `DeltaN_Type`, then `DeltaN_Min/Max`; there are two slots — the rest go to the log.
     pub(in crate::analytics::tuner) fn open_save_dialog(&mut self, cx: &mut Context<Self>) {
-        if !self.axis_write_ready(super::super::shared::TunerKind::Filter) {
+        if !self.axis_write_ready(super::super::shared::TunerKind::Filter, cx) {
             return;
         }
         let targets = self.selected_targets();
@@ -552,7 +552,7 @@ impl AnalyticsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.axis_write_ready(super::super::shared::TunerKind::Filter) {
+        if !self.axis_write_ready(super::super::shared::TunerKind::Filter, cx) {
             return;
         }
         // Copy is single-target only (the button is hidden in multi-select) — take the anchor.
@@ -656,11 +656,8 @@ impl super::state::TunerState {
         if staged_dirty(&self.strat, &self.staged_ignore) {
             return true;
         }
-        let near = |a: Option<f64>, b: Option<f64>| match (a, b) {
-            (None, None) => true,
-            (Some(a), Some(b)) => (a - b).abs() <= a.abs().max(b.abs()).max(1.0) * 1e-9,
-            _ => false,
-        };
+        // Empty sides are never sent. A missing bound can also mean an explicit zero.
+        let near = |a: f64, b: f64| (a - b).abs() <= a.abs().max(b.abs()).max(1.0) * 1e-9;
         let f = &self.strat;
         for (fi, spec) in FIELDS.iter().enumerate() {
             if !super::offer_field(spec.class, drops_only) {
@@ -680,9 +677,13 @@ impl super::state::TunerState {
             } else {
                 f.bounds.get(spec.col).copied()
             };
-            match cur {
-                Some((cl, ch)) if near(lo, cl) && near(hi, ch) => {}
-                _ => return true,
+            let (cl, ch) = cur.unwrap_or_default();
+            for (value, baseline, upper) in [(lo, cl, false), (hi, ch, true)] {
+                if let Some(v) = value
+                    && !baseline.map_or_else(|| spec.bound_is_off(upper, v), |b| near(v, b))
+                {
+                    return true;
+                }
             }
         }
         false
