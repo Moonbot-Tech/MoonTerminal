@@ -104,6 +104,10 @@ impl<'a> Evidence<'a> {
             let Some(part) = span.intersect(day) else {
                 continue;
             };
+            // A discarded interval could name a second writer, including one named "app".
+            if run.facts.omitted {
+                return Err(Reason::UnknownWriter);
+            }
             if source == Source::Terminal && run.labels == 1 {
                 allowed.push(part);
             }
@@ -129,7 +133,8 @@ impl<'a> Evidence<'a> {
                 match source {
                     Source::Terminal => return Err(Reason::TerminalCollision),
                     Source::Core(id) if id != *uid => return Err(Reason::Shared),
-                    Source::Core(_) => allowed.push(writer),
+                    Source::Core(_) if run.labels == 1 => allowed.push(writer),
+                    Source::Core(_) => {}
                 }
             }
         }

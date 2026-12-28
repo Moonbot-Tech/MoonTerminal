@@ -111,6 +111,26 @@ fn midnight_gaps_and_fatal_edge() -> io::Result<()> {
     Ok(())
 }
 
+/// A later downgrade with no run file must never extend the previous labelled interval.
+#[test]
+fn unmarked_tail_and_truncated_writer_evidence() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut run = launch(MIDNIGHT, MIDNIGHT + MINUTE);
+    let req = LogRequest::ending_at(MIDNIGHT + WINDOW_MS, &Verdict::None);
+    fs::write(
+        dir.path().join("2024-01-02_app.log"),
+        "00:01:00.000\tINFO\tapp\tlast\n00:01:00.001\tINFO\tapp\told build\n",
+    )?;
+    let b = read(dir.path(), &req, std::slice::from_ref(&run), BUDGET);
+    assert_eq!(lines(&b[0]), ["00:01:00.000\tINFO\tapp\tlast"]);
+    assert_eq!(b[0].notes.unlabelled, 1);
+    run.run.as_mut().unwrap().facts.omitted = true;
+    let b = read(dir.path(), &req, &[run], BUDGET);
+    assert_eq!(b[0].state, CoverageState::NotTaken(Reason::UnknownWriter));
+    assert!(b[0].records.is_empty());
+    Ok(())
+}
+
 /// The watchdog can keep logging after the last UI stamp. Disk midnight is eight hours ahead.
 #[test]
 fn core_midnight_and_utc_memory() -> io::Result<()> {
@@ -268,6 +288,7 @@ fn disabled_disk_and_memory_caps() -> io::Result<()> {
     let b = load(Some(&run.id));
     assert_eq!(b[0].state, CoverageState::DiskOff);
     assert_eq!(b[0].records.len(), 398);
+    assert_eq!(b[0].notes.memory_lines, 398);
     assert_eq!(b[1].records.len(), 200);
     assert_eq!(b[2].state, CoverageState::StreamOff);
     assert!(load(None).iter().all(|block| block.records.is_empty()));
@@ -318,6 +339,37 @@ fn only_protected_and_zero_budget() -> io::Result<()> {
     let b = read(dir.path(), &req, &runs, 0);
     assert_eq!(b[0].bytes(), 0);
     assert_eq!(b[0].notes.protected.as_ref().unwrap().lines, 3);
+    Ok(())
+}
+
+/// Applying a cap per file alone can exceed the report budget and displace quiet sources.
+#[test]
+fn shared_budget_removes_the_noisy_middle_first() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut run = launch(MIDNIGHT, MIDNIGHT + WINDOW_MS);
+    writer(&mut run, 1, "CORE_A");
+    let mut req = LogRequest::ending_at(MIDNIGHT + WINDOW_MS, &Verdict::None);
+    req.cores.push(core(1, "CORE_A"));
+    fs::write(
+        dir.path().join("2024-01-02_app.log"),
+        "00:02:00.000\tINFO\tapp\tok\n",
+    )?;
+    fs::write(
+        dir.path().join("2024-01-02_CORE_A.log"),
+        "00:01:00.000\tINFO\t\tAAA\n00:02:00.000\tINFO\t\tBBB\n00:03:00.000\tINFO\t\tCCC\n",
+    )?;
+    let blocks = read(dir.path(), &req, &[run], 71);
+    assert_eq!(blocks[0].state, CoverageState::Whole);
+    assert_eq!(
+        lines(&blocks[1]),
+        ["00:01:00.000\tINFO\t\tAAA", "00:03:00.000\tINFO\t\tCCC"]
+    );
+    let gap = blocks[1].notes.middle.as_ref().unwrap();
+    assert_eq!(
+        (gap.lines, gap.from_ms, gap.to_ms),
+        (1, MIDNIGHT + 120_000, MIDNIGHT + 120_000)
+    );
+    assert_eq!(blocks.iter().map(LogBlock::bytes).sum::<usize>(), 71);
     Ok(())
 }
 

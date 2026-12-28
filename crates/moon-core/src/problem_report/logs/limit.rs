@@ -1,6 +1,6 @@
 //! Bound retained text while the file streams in. Only the cleaner can admit a record.
 
-use super::{CoverageState, LogBlock, Notes, Source};
+use super::{CoverageState, LogBlock, Notes};
 use std::collections::VecDeque;
 
 const MESSAGE_BYTES: usize = 2048;
@@ -15,6 +15,21 @@ pub struct CleanRecord {
 }
 
 impl CleanRecord {
+    /// Only a whole-record cleaner result can enter the byte limiter.
+    pub(super) fn cleaned(
+        at_ms: i64,
+        protected: bool,
+        clean: impl FnOnce() -> Option<String>,
+    ) -> Option<Self> {
+        Some(Self {
+            at_ms,
+            protected,
+            text: clean()?,
+            dropped_bytes: 0,
+            order: 0,
+        })
+    }
+
     /// Count the separator as well as the UTF-8 bytes.
     pub(super) fn bytes(&self) -> usize {
         self.text.len() + 1
@@ -59,33 +74,22 @@ pub(super) struct Pending {
     tail_bytes: usize,
     bytes: usize,
     order: usize,
+    memory_start: Option<usize>,
 }
 
 impl Pending {
-    /// The callback owns the redaction policy. None counts as an intentional cleaner drop.
-    pub fn push(
-        &mut self,
-        line: Option<String>,
-        at_ms: i64,
-        protected: bool,
-        cap: usize,
-        notes: &mut Notes,
-    ) {
-        let Some(text) = line else {
-            notes.cleaner_drops += 1;
-            return;
-        };
-        let mut row = CleanRecord {
-            at_ms,
-            text,
-            dropped_bytes: 0,
-            order: self.order,
-            protected,
-        };
+    /// Only retained rows beyond this boundary count as memory coverage.
+    pub fn begin_memory(&mut self) {
+        self.memory_start = Some(self.order);
+    }
+
+    /// Bound a source while it streams in, before competing with other sources.
+    pub fn push(&mut self, mut row: CleanRecord, cap: usize, notes: &mut Notes) {
+        row.order = self.order;
         self.order += 1;
         row.shorten();
         self.bytes += row.bytes();
-        if protected {
+        if row.protected {
             self.protected.push_back(row);
         } else {
             self.tail_bytes += row.bytes();
@@ -144,9 +148,13 @@ impl Pending {
         self.head.extend(self.tail);
         self.head.extend(self.protected);
         self.head.sort_unstable_by_key(|r| r.order);
+        block.notes.memory_lines = self.memory_start.map_or(0, |start| {
+            self.head.iter().filter(|r| r.order >= start).count()
+        });
         block.notes.shortened = self.head.iter().filter(|r| r.dropped_bytes != 0).count();
         if block.state == CoverageState::Whole
-            && (block.notes.shortened != 0
+            && (block.notes.memory_lines != 0
+                || block.notes.shortened != 0
                 || block.notes.middle.is_some()
                 || block.notes.protected.is_some())
         {
@@ -180,6 +188,18 @@ pub(super) fn fit(blocks: &mut [(LogBlock, Pending)], cap: usize) {
         let before = rows.bytes;
         rows.remove(&mut block.notes);
         total -= before - rows.bytes;
+    }
+    // A long list of noisy sources must not retain one full allocation per source.
+    for (_, rows) in blocks {
+        if rows.head.capacity() > 2 * rows.head.len() {
+            rows.head.shrink_to_fit();
+        }
+        if rows.tail.capacity() > 2 * rows.tail.len() {
+            rows.tail.shrink_to_fit();
+        }
+        if rows.protected.capacity() > 2 * rows.protected.len() {
+            rows.protected.shrink_to_fit();
+        }
     }
 }
 

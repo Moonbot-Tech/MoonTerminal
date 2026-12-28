@@ -1,6 +1,6 @@
 //! Resolve daily files from trusted labels, then admit only records with matching evidence.
 
-use super::limit::{self, Pending};
+use super::limit::{self, CleanRecord, Pending};
 use super::span::{self, DAY, Evidence, Span};
 use super::{CoverageState, LogBlock, LogRequest, Notes, Reason, Source, clock, read};
 use crate::applog::{self, LogLine};
@@ -43,7 +43,11 @@ impl Selection<'_> {
         let protected = (self.attached && at >= self.evidence.window.to.saturating_sub(300_000))
             || self.marker.is_some_and(|m| line.contains(m));
         notes.last_ms = Some(notes.last_ms.map_or(at, |last| last.max(at)));
-        rows.push(clean(self.source, line), at, protected, self.budget, notes);
+        if let Some(record) = CleanRecord::cleaned(at, protected, || clean(self.source, line)) {
+            rows.push(record, self.budget, notes);
+        } else {
+            notes.cleaner_drops += 1;
+        }
     }
 
     /// The daily prefix follows the writer's calendar. The bounds and writer facts are UTC.
@@ -139,6 +143,7 @@ impl Selection<'_> {
         if last.is_some() && notes.offset_secs.is_none() {
             return;
         }
+        rows.begin_memory();
         let cap = if self.source == Source::Terminal {
             400
         } else {
@@ -161,7 +166,6 @@ impl Selection<'_> {
             let text = row.msg.replace(['\r', '\n'], " ");
             let line = format!("{time}\t{}\t{}\t{text}", row.level, row.target);
             self.admit(at, &line, notes, rows, clean);
-            notes.memory_lines += 1;
         }
     }
 }
@@ -188,8 +192,7 @@ fn state(block: &LogBlock, live: bool) -> CoverageState {
         }
         return CoverageState::NoLines;
     }
-    if n.incomplete + n.unlabelled + n.malformed + n.cleaner_drops + n.memory_lines + n.excluded
-        != 0
+    if n.incomplete + n.unlabelled + n.malformed + n.cleaner_drops + n.excluded != 0
         || n.read_limit
         || !n.skipped_days.is_empty()
     {
