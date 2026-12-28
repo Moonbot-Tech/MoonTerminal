@@ -86,13 +86,13 @@ impl ExchangeBooksPanel {
             &self.group,
             &self.name,
             |entry| {
-                let settings = entry.settings.get_or_insert_with(|| {
-                    BlockSettings::Books(BooksBlock {
+                let settings = entry
+                    .settings
+                    .get_or_insert(BlockSettings::Books(BooksBlock {
                         style: None,
                         coin: CoinRef::Shared,
                         venues: None,
-                    })
-                });
+                    }));
                 if let BlockSettings::Books(books) = settings {
                     edit(books);
                 }

@@ -70,12 +70,40 @@ fn auto_workspace_keeps_one_dock_and_the_chart_route() {
         "Auto must transform the existing dock rather than construct another"
     );
     let reconcile = code_only(braced_body(&workspace, "fn reconcile_workspace_window("));
+    let reveal = braced_body(&reconcile, "if let Some(surface) = surface");
     assert!(
-        reconcile.contains("auto_workspace_surface_request(&self.group)")
-            && reconcile.contains("resolve_auto_workspace_surface(")
-            && reconcile.contains("activate_panel_by_name(surface.panel_name()")
-            && !reconcile.contains("open_main_request"),
+        in_order(
+            &reconcile,
+            &[
+                "auto_workspace_surface_request(&self.group)",
+                "let surface = crate::workspace::resolve_auto_workspace_surface(",
+                "&mut self.last_auto_surface_revision",
+                "surface_request,",
+                "if let Some(surface) = surface",
+            ]
+        ) && !reconcile.contains("open_main_request"),
         "only this group's latest unseen Auto surface may reach named dock activation"
+    );
+    let chart = braced_body(
+        reveal,
+        "let name = if surface == crate::workspace::AutoWorkspaceSurface::ChartTabs",
+    );
+    assert!(
+        chart.contains("match b.main_host(&self.group)")
+            && chart.contains("Some(host) => host.to_owned()")
+            && chart.contains(
+                "None if bridge::marked(&b.presets, &self.group, PresetMode::Auto) => return"
+            )
+            && chart.contains("None => surface.panel_name().to_owned()")
+            && braced_body(reveal, "else {").contains("surface.panel_name().to_owned()")
+            && in_order(
+                reveal,
+                &[
+                    "self.sync_auto_dock_topology(Some(&name)",
+                    "dock.activate_panel_by_name(&name, window, cx)"
+                ]
+            ),
+        "Auto must reveal the receiving chart host or the requested non-chart panel in the same dock"
     );
     let open = code_only(braced_body(&chart_tabs, "fn handle_open_request("));
     assert!(
@@ -724,12 +752,51 @@ fn view_only_books_never_widen_the_dispatch_check() {
 /// aggregate exceptions, so a new direct retained-core consumer cannot bypass the authority.
 #[test]
 fn every_workspace_scoped_surface_uses_the_effective_authority() {
+    // The binding resolves the workspace first. A saved selection can only narrow it.
+    let binding = code_only(&read_src("panels/common/table_scope.rs"));
+    let scope = braced_body(&binding, "fn scope(");
+    let narrow = braced_body(&binding, "fn narrow(");
+    assert!(
+        scope.contains("return b.effective_workspace_scope(&self.group, retained)")
+            && scope.contains("self.narrow(")
+            && scope.contains("b.effective_workspace_scope(&self.group, RetainedCoreScope::All)")
+            && in_order(
+                narrow,
+                &[
+                    "let ids: Vec<_> = scope",
+                    ".ids()",
+                    ".filter(|id| selected.contains(id))",
+                    "resolve_group_scope(mode, rail, &ids,"
+                ]
+            ),
+        "table copies must intersect the saved filter with the workspace"
+    );
+    for (path, method, selection) in [
+        ("panels/alerts/mod.rs", "effective_scope", "retained"),
+        ("panels/core_status/scope.rs", "effective_scope", "retained"),
+        ("panels/orders/mod.rs", "effective_scope", "retained"),
+        ("panels/assets/mod.rs", "effective_scope", "retained"),
+        ("panels/report/mod.rs", "workspace_scope", "retained"),
+        (
+            "panels/log/mod.rs",
+            "effective_selection",
+            "RetainedCoreScope::All",
+        ),
+        (
+            "panels/log/mod.rs",
+            "data_sources",
+            "RetainedCoreScope::All",
+        ),
+    ] {
+        let panel = code_only(&read_src(path));
+        assert!(
+            braced_body(&panel, &format!("fn {method}("))
+                .contains(&format!("self.block.scope(b, {selection})")),
+            "{path}: {method} must read the workspace through the table binding"
+        );
+    }
     let scoped = [
-        ("panels/alerts/mod.rs", "effective_workspace_scope"),
-        ("panels/core_status/scope.rs", "effective_workspace_scope"),
         ("panels/core_status/interactions.rs", "effective_scope"),
-        ("panels/log/mod.rs", "effective_workspace_scope"),
-        ("panels/orders/mod.rs", "effective_workspace_scope"),
         ("panels/news/mod.rs", "scope_cores(b)"),
         ("panels/detects/mod.rs", "detection_core_visible"),
         ("panels/chart/trade.rs", "workspace_action_allows_core"),

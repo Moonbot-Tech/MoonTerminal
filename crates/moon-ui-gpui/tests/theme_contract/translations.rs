@@ -226,6 +226,15 @@ fn exchange_and_core_follow_the_dictionary() {
     for (key, text) in values_of("zh") {
         assert!(!text.contains("核心"), "zh {key}: use 内核");
     }
+    for (key, text) in values_of("vi") {
+        assert!(
+            !text
+                .to_lowercase()
+                .split(|ch: char| !ch.is_alphabetic())
+                .any(|word| word == "lõi"),
+            "vi {key}: use core"
+        );
+    }
 }
 
 /// English pasted into a translation satisfies `every_language_has_exactly_en_keys` and reads as

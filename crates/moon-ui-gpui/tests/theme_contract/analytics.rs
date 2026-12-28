@@ -682,13 +682,30 @@ fn report_table_uses_scrollable_preserved_widths() {
 /// column set would otherwise override the migrated defaults and keep Profit % invisible.
 #[test]
 fn report_layout_uses_the_versioned_context_for_dock_and_window() {
-    let state = read_src("panels/report/state.rs");
-    assert_eq!(
-        state.matches("ctx_id(\"report-table-v2\"").count(),
-        2,
+    let state = code_only(&read_src("panels/report/state.rs"));
+    let dock = braced_body(&state, "fn new_with_scope(");
+    let window = braced_body(&state, "fn mark_table_detached(");
+    assert!(
+        dock.contains(r#"let widths_id = block.table_id("report-table-v2", false)"#)
+            && window.contains(r#"self.widths_id = self.block.table_id("report-table-v2", true)"#)
+            && state.matches(r#"table_id("report-table-v2""#).count() == 2,
         "both dock and standalone contexts must move together"
     );
-    assert!(!state.contains("ctx_id(\"report-table\""));
+    assert!(!state.contains(r#""report-table""#));
+    let instance = code_only(&read_src("panels/instance.rs"));
+    let id = braced_body(&instance, "fn table_id(");
+    assert!(
+        in_order(
+            id,
+            &[
+                "if is_copy(&self.name)",
+                r#"ctx_id(&format!("{base}:{}", self.name), detached)"#,
+                "else",
+                "ctx_id(base, detached)",
+            ]
+        ),
+        "only copies may add their name before the dock or window suffix"
+    );
 }
 
 /// A Report column added later must be migrated into the PER-CONTEXT visible sets, not only into
@@ -2100,7 +2117,7 @@ fn calendar_hover_is_element_state_not_view_state() {
 /// higher-priority facts alongside lower-priority ones.
 #[test]
 fn the_report_totals_row_degrades_by_priority_not_by_wrapping() {
-    let render = read_src("panels/report/render.rs");
+    let render = code_only(&read_src("panels/report/render.rs"));
     let body = braced_body(&render, "fn render(");
     let totals = read_src("panels/report/totals.rs");
 
@@ -2135,10 +2152,30 @@ fn the_report_totals_row_degrades_by_priority_not_by_wrapping() {
             "{inline} must reach the row through footer_facts, not as an inline chip"
         );
     }
-    assert_eq!(
-        body.matches(".overflow_hidden()").count(),
-        1,
-        "exactly one clipping box: the fact tail"
+    // The row mask keeps a figure at the panel edge whole or absent. Only the tail
+    // may shrink inside that mask, leaving the head and the commands independent.
+    let footer = chain_between(body, "let fact_group =", "let root =", "Report footer");
+    let compact = footer.split_whitespace().collect::<String>();
+    let tail = chain_between(&compact, "letclipping=", ";", "Report fact tail");
+    assert!(
+        footer.contains("whole_rows::figure(fact_el(index, fact))")
+            && footer.contains("facts.essential).flex_none()")
+            && tail
+                == r#"fact_group("rep-totals-tail",tip.clone(),facts.tail).flex_1().min_w_0().overflow_hidden()"#
+            && footer.matches(".flex_1()").count() == 1
+            && compact.contains("footer_row(cx).overflow_hidden()")
+            && in_order(
+                footer,
+                &[
+                    ".child(essential)",
+                    ".child(clipping)",
+                    ".children(shown)",
+                    ".children(selection_actions)"
+                ]
+            )
+            && body.matches(".overflow_hidden()").count() == 2
+            && !footer.contains(".flex_wrap()"),
+        "only the tail may shrink and clip inside the fixed, masked footer row"
     );
     assert_eq!(
         body.matches(".flex_wrap()").count(),

@@ -16,7 +16,7 @@ fn active_trade_core_selection_is_layout_backed_and_sticky() {
     let startup = read_startup();
     let backend = read_backend();
     let chrome = fs::read_to_string(root.join("chrome").join("terminal_chrome.rs")).unwrap();
-    let chart_tabs = fs::read_to_string(root.join("chart_tabs").join("mod.rs")).unwrap();
+    let chart_tabs = code_only(&read_unsplit("chart_tabs/mod.rs"));
     let main_stack = fs::read_to_string(root.join("chart_tabs").join("main_stack.rs")).unwrap()
         + &read_src("chart_tabs/main_stack/open.rs")
         + &read_src("chart_tabs/main_stack/close.rs")
@@ -74,12 +74,31 @@ fn active_trade_core_selection_is_layout_backed_and_sticky() {
     assert_eq!(
         target_publishers.len(),
         1,
-        "ChartTabs must be the sole Main-target publisher; found: {target_publishers:?}"
+        "only the window projection may publish the Main target; found: {target_publishers:?}"
+    );
+    let publish = braced_body(&chart_tabs, "fn publish_host(");
+    let projection = code_only(braced_body(&backend, "fn refresh_chart_window("));
+    assert!(
+        braced_body(&chart_tabs, "fn initialize_main_chart_target(")
+            .contains("self.publish_host(true, cx)")
+            && braced_body(&chart_tabs, "fn sync_main_chart_target(")
+                .contains("self.publish_host(false, cx)")
+            && publish.contains("let keys = self.screen_target(cx)")
+            && publish.contains("let leads = self.leads_header(cx)")
+            && publish.contains("hosts.by_name.get_mut(&self.host)")
+            && braced_body(publish, "if leads {").contains("state.target = keys.market()")
+            && publish.contains("b.refresh_chart_window(&self.group, initial)")
+            && !main_stack.contains(".set_main_chart_target("),
+        "ChartTabs must publish its own anchor-aware target and preserve initialization semantics"
     );
     assert!(
-        chart_tabs.contains("b.set_main_chart_target(&self.group, target)")
-            && !main_stack.contains(".set_main_chart_target("),
-        "the sole publisher must compute the visible anchor-aware target at ChartTabs level"
+        projection.contains(".main_host(group)")
+            && projection.contains("let target = state.and_then(|s| s.target.clone())")
+            && braced_body(&projection, "if initial {")
+                .contains("self.initialize_main_chart_target(group, target)")
+            && braced_body(&projection, "else if tab.is_none() {")
+                .contains("self.set_main_chart_target(group, target)"),
+        "only a runtime change of the leading host may update the saved selection"
     );
     assert!(
         // The OBSERVER is the contract, not what its closure calls the entity: the same observer
@@ -133,17 +152,22 @@ fn active_trade_core_selection_is_layout_backed_and_sticky() {
         "invalid incoming Main targets must be discarded before persistence"
     );
 
-    let target_getter_start = target_end;
-    let target_getter_end = backend[target_getter_start..]
-        .find("pub(crate) fn set_main_open_markets")
-        .map(|offset| target_getter_start + offset)
-        .expect("Main open-market setter must follow the target getter");
-    let target_getter = &backend[target_getter_start..target_getter_end];
     assert!(
-        target_getter.contains(".filter(|(core, _)| self.core_belongs_to_group(group, *core))")
-            && target_getter.matches("self.live_target(").count() == 3,
-        "every direct Main-target consumer must receive None after a core leaves the group"
+        braced_body(&backend, "fn live_target<'a>(")
+            .contains(".filter(|(core, _)| self.core_belongs_to_group(group, *core))")
     );
+    for (getter, value) in [
+        ("main_chart_target_ref", "shown"),
+        ("header_chart", "market"),
+        ("leading_chart_target", "self.main_chart_targets.get(group)"),
+        ("books_target_ref", "books"),
+    ] {
+        let body = braced_body(&backend, &format!("fn {getter}("));
+        assert!(
+            code_only(body).contains(&format!("self.live_target(group, {value})")),
+            "{getter} must return None after a core leaves the group"
+        );
+    }
 
     let active_start = backend
         .find("pub(crate) fn active_trade_core")
@@ -413,8 +437,8 @@ fn shared_core_selectors_batch_exchange_changes_once() {
 /// closes. The live firetest independently verifies that the fitted cap shows the observed name.
 #[test]
 fn orders_pinned_scope_selector_fits_its_own_label() {
-    let controls = read_src("panels/orders/controls.rs");
-    let render = read_src("panels/orders/render.rs");
+    let controls = code_only(&read_src("panels/orders/controls.rs"));
+    let render = code_only(&read_src("panels/orders/render.rs"));
     let combo = braced_body(&controls, "pub(super) fn source_combo(");
     let owned_branch = combo
         .split_once("if workspace_owned {")
@@ -473,7 +497,10 @@ fn orders_pinned_scope_selector_fits_its_own_label() {
         .expect("Orders Classic layout branch must end before the table");
     assert!(
         render_body.contains("let scope = self.effective_scope(self.backend.read(cx));")
-            && render_body.contains("let auto_core = scope.is_auto_core();")
+            && render_body.split_whitespace().collect::<String>().contains(
+                "letauto_core=self.block.header_scope(self.backend.read(cx),scope.clone()).is_auto_core();"
+            )
+            && combo.contains("let scope = self.block.header_scope(b, self.effective_scope(b));")
             && auto_layout.contains("controls.flex_wrap()")
             && auto_layout.contains(".ml_auto()")
             && auto_layout.contains(".child(self.columns_menu(cx))")
@@ -886,15 +913,15 @@ fn log_exchange_headers_select_a_live_exchange_aggregate() {
         "known Log exchange headers must select an exchange source while Unknown stays passive"
     );
 
-    let panel = read_src("panels/log/mod.rs");
+    let panel = code_only(&read_src("panels/log/mod.rs"));
     let snapshot = braced_body(&panel, "fn snapshot(");
     let membership = braced_body(&panel, "fn resolve_membership(");
     let pull = braced_body(&panel, "fn pull_rows(");
     let reload = braced_body(&panel, "fn reload_rows(");
-    // The two places that must treat an exchange source exactly like the aggregate: the reload path
-    // in the panel, and the file-selector visibility in its element tree. They live in separate
-    // files and are counted separately — a sum would let one arm vanish while the other doubled.
-    let view = read_src("panels/log/view.rs");
+    // The reload, file-selection guard and selector each classify exchanges as aggregates.
+    // Count them separately so a duplicated check cannot hide a missing one.
+    let view = code_only(&read_src("panels/log/view.rs"));
+    let set_file = braced_body(&panel, "fn set_file(");
     let arms = |text: &str| {
         text.matches("LogSource::Aggregate | LogSource::Exchange(_)")
             .count()
@@ -903,14 +930,16 @@ fn log_exchange_headers_select_a_live_exchange_aggregate() {
         panel.contains("Exchange(ExchangeId)")
             && snapshot.contains("LogSource::Exchange(_)")
             && snapshot.contains("exchange_membership")
-            && arms(&panel) == 1
+            && arms(reload) == 1
+            && arms(set_file) == 1
             && arms(&view) == 1
+            && braced_body(reload, "if !is_agg").contains("self.refresh_available_files(")
+            && braced_body(&view, "if !is_agg").contains("self.file_combo(")
             && membership.contains("render::exchange_core_ids(")
             // A membership change cannot be appended to: rows written by a departed core would stay
             // under the selected exchange's label. Only a full reload drops them.
-            && pull.contains("exchange_membership_changed(")
-            && pull.contains("self.reload_rows(b, cx);")
-            && reload.contains("self.cursors.clear();"),
+            && braced_body(pull, "if exchange_membership_changed(").contains("self.reload_rows(b, cx);")
+            && chain_between(reload, "self.buf.clear();", "let fresh =", "Log reload").contains("self.cursors.clear();"),
         "the selected Log exchange source must read only its current live membership"
     );
 
@@ -1176,18 +1205,18 @@ fn leverage_presets_only_stage_values_until_apply() {
         "pub fn metric_popup_content(",
     ));
     assert_eq!(
-        metric.matches("b.session.set_leverage(").count(),
+        metric.matches(".set_leverage(").count(),
         1,
         "metric_popup_content must contain exactly one exchange leverage write"
     );
     let apply = chain_between(
         &metric,
         "MoonButton::new(\"toolbar-lev-apply\")",
-        ".render(),",
+        ".render();",
         "leverage Apply button",
     );
     assert!(
-        apply.contains("b.session.set_leverage("),
+        braced_body(apply, ".on_click(").contains("b.session.set_leverage("),
         "the only exchange leverage write must remain inside toolbar-lev-apply"
     );
 }
@@ -1680,9 +1709,10 @@ fn chart_tab_strips_are_in_flow_and_yield_to_chrome() {
         strip.contains(".children(fig_dismiss)"),
         "the dismiss layer must stay on the chart body so it cannot cover the in-row cluster"
     );
+    let flat = strip.split_whitespace().collect::<Vec<_>>().join(" ");
     let tab_row = chain_between(
-        &strip,
-        "h_flex()\n                    .h(px(strip_h))",
+        &flat,
+        "h_flex() .h(px(strip_h))",
         ".child(right_cluster),",
         "the shared chart tab row",
     );
@@ -1709,7 +1739,7 @@ fn chart_tab_strips_are_in_flow_and_yield_to_chrome() {
     );
     assert!(
         continued_rule.contains(
-            ".child(\n                        div()\n                            .absolute()\n                            .left(px(0.0))\n                            .bottom(px(0.0))\n                            .w_full()\n                            .h(px(1.0))\n"
+            ".child( div() .absolute() .left(px(0.0)) .bottom(px(0.0)) .w_full() .h(px(1.0))"
         ) && continued_rule.contains("line.bg(rgba_from(p_strip.border, 0.78))"),
         "the row must continue the strip's full-width one-pixel bottom rule behind the chrome"
     );
