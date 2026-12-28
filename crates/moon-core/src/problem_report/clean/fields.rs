@@ -34,11 +34,17 @@ pub(super) fn classify(name: &str) -> Option<Kind> {
     if matches!(parts.as_str(), "market_name" | "coin_name") {
         return None;
     }
+    if matches!(parts.as_str(), "tp_b" | "tp_l" | "tp_s") {
+        return Some(Kind::Sum);
+    }
     let mut result = None;
     for part in parts.split(['-', '_']).filter(|p| !p.is_empty()) {
         let class = kind(part);
         if class == Some(Kind::Key) {
             return class;
+        }
+        if part == "full" && result == Some(Kind::Sum) {
+            continue;
         }
         if result.is_none() || !SUFFIXES.contains(&part) {
             result = class;
@@ -158,16 +164,6 @@ fn enclosure(value: &str) -> Option<(usize, usize)> {
     (quote.is_some() || !stack.is_empty()).then_some((0, value.len()))
 }
 
-/// A separate writer label ends a quantity. Recognize its printed form on repeat export.
-fn quantity_end(part: &str) -> Option<usize> {
-    static PRINTED: LazyLock<Regex> = LazyLock::new(|| {
-        fixed(r"^<сумма>\s+(?:(?:Ядро|стратегия) (?:\?[0-9]*|[0-9]+)|группа|свой пресет|пресет «)")
-    });
-    part.find(LABEL)
-        .filter(|&i| i > 0)
-        .or_else(|| PRINTED.is_match(part).then_some("<сумма>".len()))
-}
-
 /// Yield disjoint private spans. A comma can separate the two halves of a private name,
 /// so a following colon needs a recognized heading to end the field.
 fn spans<'a>(
@@ -184,7 +180,13 @@ fn spans<'a>(
             }
             let mut from = h.from;
             let mut end = from;
-            if let Some((width, len)) = enclosure(&text[from..]) {
+            let quantity = (kind == Kind::Sum)
+                .then(|| super::shapes::quantity_end(&text[from..]))
+                .flatten();
+            if let Some(length) = quantity {
+                end += length;
+                while fields.next_if(|next| next.start < end).is_some() {}
+            } else if let Some((width, len)) = enclosure(&text[from..]) {
                 end += len;
                 while fields.next_if(|next| next.start < end).is_some() {}
                 // Keep the delimiters when stripping them would pull following prose into
@@ -207,7 +209,7 @@ fn spans<'a>(
                     let part = &text[end..limit];
                     let line = part.split(['\r', '\n']).next().unwrap_or_default();
                     let length = match kind {
-                        Kind::Sum => quantity_end(line).unwrap_or(line.len()),
+                        Kind::Sum => line.find(LABEL).filter(|&i| i > 0).unwrap_or(line.len()),
                         _ => line.len(),
                     };
                     if length < part.len() {

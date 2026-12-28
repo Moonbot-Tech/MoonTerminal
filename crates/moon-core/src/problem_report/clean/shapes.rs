@@ -260,13 +260,53 @@ fn keys(record: &mut Record) {
     });
 }
 
+/// Share the grouping and decimal grammar between labelled and free amounts.
+const NUMBER: &str = r"[+−-]?[0-9](?:[0-9 .,\x{a0}]*[0-9])?(?:[eE][+-]?[0-9]+)?";
+
+/// Include optional scale and currency. A labelled sum can have a delisted ticker.
+fn unit_end(after: &str, coin: impl Fn(&str) -> bool) -> Option<usize> {
+    static UNIT: LazyLock<Regex> = LazyLock::new(|| fixed(r"^(?:[$€₽£¥]|\p{L}+)"));
+    let suffix = after.trim_start_matches([' ', '\u{a0}', '\t']);
+    let scaled = suffix
+        .strip_prefix(['k', 'K', 'к', 'К', 'm', 'M', 'м', 'М'])
+        .map(|s| s.trim_start_matches([' ', '\u{a0}', '\t']));
+    for candidate in std::iter::once(suffix).chain(scaled) {
+        let Some(unit) = UNIT.find(candidate) else {
+            continue;
+        };
+        let tail = &candidate[unit.end()..];
+        if !tail.starts_with(word) && (currency(unit.as_str()) || coin(unit.as_str())) {
+            return Some(after.len() - tail.len());
+        }
+    }
+    None
+}
+
+/// A numeric field ends before the diagnostic. Keep the conservative field boundary
+/// for names with a numeric prefix and recognize our own mask on repeat export.
+pub(super) fn quantity_end(value: &str) -> Option<usize> {
+    static START: LazyLock<Regex> = LazyLock::new(|| fixed(&format!("^{NUMBER}")));
+    if value.starts_with("<сумма>") {
+        return Some("<сумма>".len());
+    }
+    let end = START.find(value)?.end();
+    let tail = &value[end..];
+    if let Some(unit) = unit_end(tail, |s| s.chars().all(char::is_uppercase)) {
+        if !tail[unit..].starts_with('=') {
+            return Some(end + unit);
+        }
+    }
+    (!tail.starts_with(|c| word(c) || matches!(c, '-' | '+'))).then_some(end)
+}
+
 /// Hide monetary quantities while retaining market pairs and minute candle intervals.
 fn sums(record: &mut Record, coins: &HashSet<String>) {
     // Consume a clock as a whole so its seconds cannot absorb an adjacent amount.
     static AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
-        fixed(r"[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?|[+−-]?[0-9](?:[0-9 .,\x{a0}]*[0-9])?")
+        fixed(&format!(
+            r"[0-9]{{2}}:[0-9]{{2}}:[0-9]{{2}}(?:\.[0-9]+)?|{NUMBER}"
+        ))
     });
-    static UNIT: LazyLock<Regex> = LazyLock::new(|| fixed(r"^(?:[$€₽£¥]|\p{L}+)"));
     record.edit(|text, out| {
         for m in AMOUNT.find_iter(text) {
             if m.as_str().contains(':') {
@@ -325,27 +365,15 @@ fn sums(record: &mut Record, coins: &HashSet<String>) {
                 }
                 amount = m.end() - remaining.len();
             }
-            let suffix = after.trim_start_matches([' ', '\u{a0}', '\t']);
-            let scaled = suffix
-                .strip_prefix(['k', 'K', 'к', 'К', 'm', 'M', 'м', 'М'])
-                .map(|s| s.trim_start_matches([' ', '\u{a0}', '\t']));
-            for candidate in std::iter::once(suffix).chain(scaled) {
-                let Some(unit) = UNIT.find(candidate) else {
-                    continue;
-                };
-                if (currency(unit.as_str()) || coins.contains(unit.as_str()))
-                    && !candidate[unit.end()..].starts_with(word)
-                {
-                    out.hide(amount..text.len() - candidate.len() + unit.end(), "<сумма>");
-                    break;
-                }
+            if let Some(length) = unit_end(after, |unit| coins.contains(unit)) {
+                out.hide(amount..m.end() + length, "<сумма>");
             }
         }
     });
 }
 
 /// Only fiat and stable currencies can precede an amount without looking like a market price.
-fn currency(unit: &str) -> bool {
+pub(super) fn currency(unit: &str) -> bool {
     matches!(
         unit.to_uppercase().as_str(),
         "$" | "€"

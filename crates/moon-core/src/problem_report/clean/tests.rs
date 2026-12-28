@@ -87,7 +87,7 @@ fn golden_own_log() {
         ("group «DESK 9»", "группа"),
         ("preset «NIGHT DESK»", "свой пресет"),
         ("preset «Скальпинг»", "пресет «Скальпинг»"),
-        ("size=1.37, order sent", "size=<сумма>"),
+        ("size=1.37, order sent", "size=<сумма>, order sent"),
         (
             "ignore strat sell price failed: core=3: no session",
             "ignore strat sell price failed: core=Ядро ?",
@@ -139,7 +139,10 @@ fn golden_sums() {
     words(
         &mut Cleaner::new(values()).unwrap(),
         &[
-            ("size=1.37 usd=250 at (10, 20)", "size=<сумма> usd=<сумма>"),
+            (
+                "size=1.37 usd=250 at (10, 20)",
+                "size=<сумма> usd=<сумма> at (10, 20)",
+            ),
             ("250 $", "<сумма>"),
             ("$250", "<сумма>"),
             ("USDT 12 480.5", "<сумма>"),
@@ -377,7 +380,7 @@ fn field_boundaries() {
     );
     assert_eq!(
         cleaner.log("size=2, sent\n", Source::Core).text,
-        "size=<сумма>\n"
+        "size=<сумма>, sent\n"
     );
 }
 
@@ -442,7 +445,7 @@ fn three_mb() {
         let elapsed = start.elapsed();
         eprintln!("{} bytes in {elapsed:?}", log.len());
         assert_eq!(clean.dropped, 0);
-        assert_eq!(clean.text.matches("11:22:16.418\tINFO\tmoon_core::feed\tЯдро 60 Стратегия 500 (48190) size=<сумма>\n").count(), count * copies);
+        assert_eq!(clean.text.matches("11:22:16.418\tINFO\tmoon_core::feed\tЯдро 60 Стратегия 500 (48190) size=<сумма>, order sent\n").count(), count * copies);
         assert_eq!(clean.text.matches("password=<ключ>\n").count(), copies);
         assert_eq!(clean.text.matches("password: <ключ>\n").count(), copies);
         assert_eq!(clean.text.matches("core=Ядро ?\n").count(), copies);

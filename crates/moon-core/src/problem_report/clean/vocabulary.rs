@@ -39,9 +39,8 @@ pub(super) fn kind(part: &str) -> Option<Kind> {
         "path" | "dir" | "folder" | "file" | "путь" | "папка" | "файл" => Kind::Path,
         "chat" | "user" | "username" | "usr" | "чат" => Kind::Id,
         "size" | "qty" | "amount" | "usd" | "usdt" | "balance" | "equity" | "pnl" | "profit"
-        | "margin" | "notional" | "размер" | "баланс" | "сумма" | "прибыль" | "объём" => {
-            Kind::Sum
-        }
+        | "margin" | "notional" | "total" | "value" | "tp" | "размер" | "баланс" | "сумма"
+        | "прибыль" | "объём" => Kind::Sum,
         _ => return None,
     })
 }

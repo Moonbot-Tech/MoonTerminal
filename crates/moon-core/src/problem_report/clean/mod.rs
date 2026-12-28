@@ -10,6 +10,7 @@ use known::Known;
 pub use known::KnownValues;
 use record::Record;
 
+mod angles;
 mod fields;
 mod known;
 mod labels;
@@ -118,6 +119,9 @@ impl Cleaner {
         let mut record = Record::new(text);
         secrets::hide(&mut record, self.secrets.as_ref());
         self.labels(&mut record);
+        if let Some(source) = source {
+            angles::hide(&mut record, source, &self.known);
+        }
         let headers = self.known.hide(&mut record);
         self.fields(&mut record, &headers);
         shapes::hide(&mut record, &self.known);

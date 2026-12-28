@@ -240,6 +240,66 @@ fn value<'a>(arg: &'a [&'a str]) -> &'a [&'a str] {
     }
 }
 
+/// Check identifier components even through conversions such as wallet.total_usd.abs().
+fn money_word(token: &str) -> bool {
+    if !token.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+        return false;
+    }
+    let mut lower = false;
+    let mut name = String::new();
+    for c in token.chars() {
+        if lower && c.is_ascii_uppercase() {
+            name.push('_');
+        }
+        name.push(c.to_ascii_lowercase());
+        lower = c.is_ascii_lowercase();
+    }
+    name.split('_').any(|word| {
+        matches!(
+            word,
+            "value"
+                | "total"
+                | "balance"
+                | "amount"
+                | "qty"
+                | "pnl"
+                | "profit"
+                | "equity"
+                | "margin"
+                | "notional"
+                | "usd"
+                | "usdt"
+                | "size"
+        )
+    })
+}
+
+/// Probe the public cleaner so field names cannot drift from the private classifier.
+fn unprotected_money(prefix: &str, expression: &[&str], key: &str) -> bool {
+    use moon_core::problem_report::clean::{Cleaner, KnownValues, Source};
+    let bare = matches!(expression.last().copied(), Some("qty" | "size" | "usd"))
+        || matches!(key, "qty" | "size" | "usd");
+    let Some(left) = prefix.trim_end().strip_suffix('=') else {
+        return bare;
+    };
+    if !bare && !expression.iter().any(|token| money_word(token)) {
+        return false;
+    }
+    let name = left
+        .trim_end()
+        .rsplit(|c: char| !c.is_alphanumeric() && !"_.-".contains(c))
+        .next()
+        .unwrap_or_default();
+    if name.is_empty() {
+        return bare;
+    }
+    let mut cleaner = Cleaner::new(KnownValues::default()).expect("empty vocabulary");
+    cleaner
+        .log(&format!("{name}=XALPHA\n"), Source::Own)
+        .text
+        .contains("XALPHA")
+}
+
 /// Match a positional, numbered or named argument to its placeholder before checking the prefix.
 fn invalid(ts: &[&str], bindings: &[(&str, bool)], logged: bool) -> bool {
     let args = arguments(ts);
@@ -281,16 +341,9 @@ fn invalid(ts: &[&str], bindings: &[(&str, bool)], logged: bool) -> bool {
         if arg.is_none() && (private(key) || logged && indirect(key)) && !bound(bindings, key) {
             return true;
         }
-        let amount = match arg {
-            Some(arg) => value(arg).last().copied().unwrap_or(key),
-            None => key,
-        };
-        if logged
-            && (matches!(amount, "qty" | "size" | "usd") || matches!(key, "qty" | "size" | "usd"))
-            && !["size=", "qty=", "usd="]
-                .iter()
-                .any(|field| prefix.ends_with(field))
-        {
+        let captured = [key];
+        let expr = arg.map_or(&captured[..], |arg| value(arg));
+        if logged && unprotected_money(prefix, expr, key) {
             return true;
         }
         if ["core ", "core=", "strat ", "group ", "preset "]
@@ -321,7 +374,7 @@ fn writer(before: &[&str]) -> bool {
                 "log" | "format" | "format_args" | "anyhow" | "bail" | "ensure",
                 "!"
             ]
-            | [.., "Err"]
+            | [.., "Err" | "market_diag"]
             | [
                 ..,
                 ".",
@@ -480,6 +533,11 @@ fn log_labels_recognize_private_arguments_and_prefixes() {
         r#"struct A { #[cfg(test)] f: u8 } fn run() { log::info!("{title}"); }"#,
         r#"anyhow::ensure!(ok, "bad {name}");"#,
         r#"log::warn!("limit {usd:.2}");"#,
+        r#"log::warn!("unsafe={:.2}", row.wallet_balance.abs());"#,
+        r#"log::warn!("unsafe={v}", v = get(&row.pnl_usdt));"#,
+        r#"log::warn!("unsafe={total_profit}");"#,
+        r#"market_diag(format!("left={}", row.remainingSize));"#,
+        r#"log::warn!("unsafe={1:?}", 0, order.notional);"#,
         r#"Err(format!("bad {subject}"));"#,
         r#"value.map_err(|_| format!("bad {title}"));"#,
         r#"value.ok_or(format!("bad {label}"));"#,
@@ -501,6 +559,8 @@ fn log_labels_recognize_private_arguments_and_prefixes() {
         r#"format!("{}", core_label(id).identity());"#,
         r#"format!("{name} {title} {subject} {label} {usd} {size} {qty} {}", row.name);"#,
         r#"log::info!("usd={usd:.2}");"#,
+        r#"log::info!("qty_full={} tp_b={}", wallet.amount, balance);"#,
+        r#"log::info!("price={}", "size");"#,
         r#"match result { Err(name) => show(name), _ => {} }"#,
         r#"let name = core_label(id); { let name = title; } log::info!("{name}");"#,
         r#"log::info!("{}", group_label(&anything.name));"#,

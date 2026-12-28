@@ -9,6 +9,7 @@ moon-ai/src/mcp/recorded_archive.rs | self.view!=WindowView::Spans||(self.offset
 moon-ai/src/mcp/recorded_archive.rs | self.view==WindowView::Spans||self.view==detail,"allowed views for this source: spans, {name}" | Archive view keyword.
 moon-ai/src/mcp/tools.rs | tool_available(&name,can_act(&access)),auth::Denied("action requires a scope absent from this a | Tool identifier tested for authorization, absent from the message.
 moon-ai/src/mcp/tunnel.rs | "mcp tunnel: command headers {:?}, subject={}",headers.keys().collect::<Vec<_>>(),subject.is_some() | Reports subject presence as a boolean.
+moon-app/src/manual_trading/sizing.rs | exit.take_profit_mode | The take-profit mode is an enum, not a profit amount.
 moon-app/src/manual_trading/sizing.rs | ManualOrderRefusal::MissingStrategy(name.to_string()) | Typed refusal shown to the trader.
 moon-app/src/manual_trading/sizing.rs | ManualOrderRefusal::QuoteMismatch{core,account:account.unwrap_or_default().trim().to_string(),m | Market quote currency in a typed order refusal.
 moon-backtest/src/library.rs | InstallError::Damaged(path) | Backtest library under the masked application data root.
@@ -83,6 +84,7 @@ moon-core/src/db/reader_open.rs | read_fail::io_fail(ctx,path,&e) | Application 
 moon-core/src/db/reader_open.rs | |error|{ReadFail::failed(FailKind::ReplicaAccessDenied,error.to_string(),&path,"reports: access after reade | Application database or recovery file under the masked data root.
 moon-core/src/db/reader_open.rs | |error|{ReadFail::failed(FailKind::ReplicaAccessDenied,error.to_string(),&path,"reports: access",FailCode::None,)} | Application database or recovery file under the masked data root.
 moon-core/src/db/reader_open.rs | |e|read_fail::read_fail_at("отчёты(reader)",&path,e) | Application database or recovery file under the masked data root.
+moon-core/src/db/rep.rs | done.page_count,done.total_rows,done.epoch | Count of replicated rows.
 moon-core/src/db/rep.rs | "reports(rep): added column '{name}' {sql_spec} for core schema {core_uid}" | Database column name from schema.
 moon-core/src/db/rep.rs | "reports(rep): replica index {} built in {index_took:?} (one-off)",index.name | Replica schema index name.
 moon-core/src/db/rep.rs | rusqlite::Error::InvalidParameterName(name) | SQLite schema identifier.
@@ -272,6 +274,7 @@ moon-ui-gpui/src/strategies/distribution/edit_view.rs | "distribution: {name} of
 moon-ui-gpui/src/strategies/tree/dialogs.rs | t!("strat.rename_taken",name=name).to_string() | Localized strategy rename refusal for the dialog.
 moon-ui-gpui/src/strategies/triggers/matrix.rs | "{core_name}: {error}" | Strategy editor controls and notifications.
 moon-ui-gpui/src/update.rs | "missing update {label} argument" | Updater process or option identifier.
+moon-ui-gpui/src/backend/core_new.rs | check.mem_available_mb,check.mem_total_mb,check.ufw_active | Server memory capacity in MiB.
 moon-ui-gpui/src/update.rs | "timed out waiting for {label}" | Updater process or option identifier.
 moon-ui-gpui/src/update.rs | "{label} process exited with {status}" | Updater process or option identifier.
 moon-ui-gpui/src/window/detached.rs | "panel:{group}/{panel}" | Detached window key and title.

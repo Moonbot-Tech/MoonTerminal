@@ -2,6 +2,121 @@
 
 use super::*;
 
+/// Deleted strategies no longer appear in the inventory when a report reads yesterday's file.
+#[test]
+fn strategy_angles() {
+    let mut known = values();
+    known.strategies.push((1, 7, "UNIT_01".into()));
+    let mut cleaner = Cleaner::new(known).unwrap();
+    for line in [
+        "Task 678 started; USDT-SOL (strategy <Night Fox>) UseAsk: 1.2345  BUY 1.2 (signal price -2%)",
+        "Strategy (strategy <Night Fox>) Second stop applied. Level: 0.99800000 …",
+        "… Autodetected [ DropsDetection: <Night Fox> USDT-SOL … ] (strategy <Night Fox>)",
+        "FALSE BV/SV: 1.2 is less then strategy <Night Fox> filter (1.1)",
+        "Strategy (strategy <Night Fox>) Second stop applied. Level: 0.99800000 (SecondStopLoss=-0.2000) LastAsk: 1.0100 BuyPrice:1.0000",
+        "Strategy (strategy <Night Fox>) StopLoss3 applied. Level: 1.0050",
+        "Strategy (strategy <Night Fox>) StopAboveLiq Level changed: 1.0300",
+        "10:00:01  COIN_A: [7] (345) StopLoss AutoActivated on price drop: BID = 0.9900 ASK: 0.9910 BidEMA: 0.9920 LastPrice = 0.9905 BuyPrice = 1.0000 (strategy <Night Fox>); StopLoss fixed: 0.9950 AllowedDrop: BUY -1% spread: 1%",
+        "10:00:02  COIN_A: [8] (345) Using (strategy <Night Fox>) SELL price: 2% = 1.0200",
+    ] {
+        for source in [Source::Core, Source::Own] {
+            assert_eq!(
+                twice(&mut cleaner, line, Some(source)),
+                line.replace("Night Fox", "стратегия ?")
+            );
+        }
+    }
+    for (input, expected) in [
+        (
+            "<Night Fox> <UNIT_01> <SOLUSDT> <42> <имя>",
+            "<стратегия ?> <Стратегия 7> <SOLUSDT> <42> <имя>",
+        ),
+        ("<temp> <USDT-SOL> <1.25>", "<temp> <USDT-SOL> <1.25>"),
+        ("lost <Night Fox\nnext", "lost <стратегия ?\nnext"),
+    ] {
+        assert_eq!(twice(&mut cleaner, input, Some(Source::Core)), expected);
+    }
+    assert_eq!(
+        twice(&mut cleaner, "Vec<Result>", Some(Source::Own)),
+        "Vec<Result>"
+    );
+}
+
+/// Money under diagnostic field names must disappear even without a currency suffix.
+#[test]
+fn financial_diagnostics() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    for (input, expected) in [
+        (
+            "[assets_diag]   wallet-spot currency=USDT total=12480.5 amount=12480.5 value=12480.50",
+            "[assets_diag]   wallet-spot currency=USDT total=<сумма> amount=<сумма> value=<сумма>",
+        ),
+        (
+            "[assets_diag]   market=SOLUSDT coin=SOL pos_size=8 qty=8 qty_full=83.1 value=12480.50 …",
+            "[assets_diag]   market=SOLUSDT coin=SOL pos_size=<сумма> qty=<сумма> qty_full=<сумма> value=<сумма> …",
+        ),
+        (
+            "[market_diag] figures core=2 market=SOLUSDT tp_b=812.4 tp_l=0 tp_s=812.4 total=812.4 …",
+            "[market_diag] figures core=Ядро 2 market=SOLUSDT tp_b=<сумма> tp_l=<сумма> tp_s=<сумма> total=<сумма> …",
+        ),
+        ("key_value=123 full=on", "key_value=<ключ> full=on"),
+        (
+            "size=2 remaining_size=1 min_lot_usd=5 price=10",
+            "size=<сумма> remaining_size=<сумма> min_lot_usd=<сумма> price=10",
+        ),
+    ] {
+        assert_eq!(twice(&mut cleaner, input, Some(Source::Own)), expected);
+    }
+}
+
+/// An amount or an absent strategy must not turn a failed operation into an apparent success.
+#[test]
+fn failures_keep_the_reason() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    for (input, expected) in [
+        (
+            "core 2 «CORE_B» transfer qty=250 USDT Spot->Futures failed: insufficient balance",
+            "Ядро 2 transfer qty=<сумма> Spot->Futures failed: insufficient balance",
+        ),
+        (
+            "core 2 «CORE_B» place order SOLUSDT … size=0.5 not sent: the core does not trade this market",
+            "Ядро 2 place order SOLUSDT … size=<сумма> not sent: the core does not trade this market",
+        ),
+        (
+            "core 2 «CORE_B» place pending order SOLUSDT … size=0.5 manual failed: command channel closed",
+            "Ядро 2 place pending order SOLUSDT … size=<сумма> manual failed: command channel closed",
+        ),
+        (
+            "manual order refused: core=2 market=SOLUSDT usd=4.00 is below this market's minimum order value $5.00 (Coins, wire size=0.02666667)",
+            "manual order refused: core=Ядро 2 market=SOLUSDT usd=<сумма> is below this market's minimum order value <сумма> (Coins, wire size=<сумма>)",
+        ),
+        (
+            "ignore strat sell price failed: core 2 «CORE_B»: command channel closed",
+            "ignore strat sell price failed: Ядро 2: command channel closed",
+        ),
+        (
+            "ignore strat sell price: core 2 «CORE_B» has not reported its configuration",
+            "ignore strat sell price: Ядро 2 has not reported its configuration",
+        ),
+        (
+            "qty=-12 480.5 SOL refused: login=XALPHA",
+            "qty=<сумма> refused: login=<имя>",
+        ),
+        ("qty=+2k USDT rejected", "qty=<сумма> rejected"),
+        ("amount=731 XALPHA denied", "amount=<сумма> denied"),
+        (
+            "amount=1.5e-5 failed: retry",
+            "amount=<сумма> failed: retry",
+        ),
+    ] {
+        assert_eq!(
+            twice(&mut cleaner, input, Some(Source::Own)),
+            expected,
+            "{input}"
+        );
+    }
+}
+
 /// A missing log record must not count as a successful redaction by a named rule.
 fn twice(cleaner: &mut Cleaner, input: &str, mode: Option<Source>) -> String {
     if let Some(source) = mode {

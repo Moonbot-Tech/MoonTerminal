@@ -105,7 +105,10 @@ impl ManualEdit<'_> {
             .core(core)
             .and_then(|data| Some((data.core_config.clone()?, data.ignore_sell_rev)))
         else {
-            log::warn!("ignore strat sell price: core={core} has not reported its configuration");
+            log::warn!(
+                "ignore strat sell price: {} has not reported its configuration",
+                moon_core::feed::core_label(core)
+            );
             return;
         };
         cfg.manual.ignore_strat_sell_price = on;
@@ -114,7 +117,10 @@ impl ManualEdit<'_> {
             cfg,
             FieldMask::EMPTY.with_ignore_strat_sell_price(),
         ) {
-            log::warn!("ignore strat sell price failed: core={core}: {error:#}");
+            log::warn!(
+                "ignore strat sell price failed: {}: {error:#}",
+                moon_core::feed::core_label(core)
+            );
             return;
         }
         // Optimistic, for the same reason the manual-strategy toggle and Panic Sell keep one: this
