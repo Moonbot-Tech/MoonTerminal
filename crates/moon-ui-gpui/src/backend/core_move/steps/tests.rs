@@ -51,7 +51,11 @@ fn first_three() -> Vec<(StepEvent, Duration)> {
             s(20),
         ),
         (
-            mark(StepId::Install, StepState::Running, StepNote::Installing),
+            mark(
+                StepId::Install,
+                StepState::Running,
+                StepNote::Installing(Default::default()),
+            ),
             s(20),
         ),
         (

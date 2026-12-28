@@ -5,6 +5,32 @@ use moon_remote::setup::FirstAccess;
 use moon_remote::ssh::OpenError;
 use zeroize::Zeroizing;
 
+/// Demo and archive restores must keep their settings without overriding the selected download.
+#[test]
+fn server_installs_keep_the_version_with_each_source_of_settings() {
+    use super::{CoreVersion, core_new, install_package};
+    for (version, url) in [
+        (
+            CoreVersion::default(),
+            "https://api.moonbot.pro/files/linux/MoonBot.zip",
+        ),
+        (
+            CoreVersion::Test,
+            "https://api.moonbot.pro/files/latest-linux-test.php",
+        ),
+    ] {
+        assert_eq!(install_package(version, false, None), (url, None));
+        let (package, demo) = install_package(version, true, None);
+        assert_eq!(package, url);
+        assert!(demo == Some(core_new::DEMO_SETTINGS));
+        let archive = b"saved settings".as_slice();
+        assert_eq!(
+            install_package(version, false, Some(archive)),
+            (url, Some(archive))
+        );
+    }
+}
+
 /// A generic SSH refusal hides which account was tried and where newcomers can find it.
 #[test]
 fn password_refusal_names_login_and_provider_email() {

@@ -17,9 +17,17 @@ connect_wizard.install_failed: "Çekirdek kurulmadı, sunucuda hiçbir şey kalm
 
 # --- Progress lines ---
 connect_wizard.line.logged_in: "Sunucuya %{user} olarak girildi"
+connect_wizard.version.stable: "Kararlı sürüm (önerilen)"
+connect_wizard.version.test: "Test sürümü (en son)"
+connect_wizard.version.unavailable: "En son test sürümü bulunamadı"
 connect_wizard.line.downloading: "Moonbot çekirdeği indiriliyor ve hizmeti kuruluyor…"
 connect_wizard.line.downloading_demo: "Moonbot çekirdeği indiriliyor, demo ayarları ekleniyor ve hizmeti kuruluyor…"
 connect_wizard.line.downloading_archive: "Moonbot çekirdeği indiriliyor, arşivdeki ayarlar ekleniyor ve hizmeti kuruluyor…"
+connect_wizard.line.downloading_test: "Moonbot çekirdeğinin en son test sürümü indiriliyor ve hizmeti kuruluyor…"
+connect_wizard.line.downloading_test_demo: "Moonbot çekirdeğinin en son test sürümü indiriliyor, demo ayarları ekleniyor ve hizmeti kuruluyor…"
+connect_wizard.line.downloading_test_archive: "Moonbot çekirdeğinin en son test sürümü indiriliyor, arşivdeki ayarlar ekleniyor ve hizmeti kuruluyor…"
+connect_wizard.move.note.installing_test: "Ayarlar yükleniyor ve çekirdeğin test sürümü kuruluyor…"
+connect_wizard.local.step.installing_test: "Test sürümü indiriliyor ve arşivden çıkarılıyor"
 connect_wizard.line.installed: "Çekirdek %{dir} içine kuruldu ve çalışıyor"
 connect_wizard.line.swap_made: "Sunucuda 1 GB veya daha az bellek var ve swap yoktu: %{mb} MB swap dosyası oluşturuldu, yeniden başlatmadan sonra da açık kalır"
 connect_wizard.line.swap_no_room: "Swap oluşturulmadı: diskte %{free} MB boş, bir swap dosyası çok az yer bırakırdı. Kurulum devam ediyor"
@@ -159,6 +167,7 @@ connect_wizard.eula.save_failed: "Kabul kaydedilmedi: %{reason}"
 connect_wizard.install.title: "Çekirdek kuruluyor"
 connect_wizard.install.sub: "Genellikle 1–2 dakika. Pencereyi kapatabilirsiniz — kurulum devam eder."
 connect_wizard.install.running: "Moonbot çekirdeği indiriliyor, kontrol ediliyor ve başlatılıyor…"
+connect_wizard.install.running_test: "Moonbot çekirdeğinin test sürümü indiriliyor, kontrol ediliyor ve başlatılıyor…"
 
 # --- The exchange and its keys ---
 connect_wizard.keys.title: "Borsa ve anahtarlar"
@@ -398,6 +407,12 @@ connect_wizard.by_key.inactive: "Ayarlar - Bağlantılar bölümünde %{core} ç
 
 # --- A core on this computer ---
 connect_wizard.local.title: "Bu bilgisayarda çekirdek"
+connect_wizard.local.checking: "Bu bilgisayarda çekirdek aranıyor…"
+connect_wizard.local.found: "%{port} bağlantı noktasında bir çekirdek çalışıyor"
+connect_wizard.local.existing: "Sürümü bilinmiyor. Başka bir çekirdek kurarsanız bu çekirdek çalışmaya devam eder."
+connect_wizard.local.resume: "Kuruluma devam et"
+connect_wizard.local.add_stable: "Kararlı çekirdek ekle"
+connect_wizard.local.add_test: "Test çekirdeği ekle"
 connect_wizard.local.desc: "Sunucu gerekmez. Çekirdek bu bilgisayarın bir hizmeti olarak çalışır ve MoonTerminal kapalıyken de çalışmaya devam eder. Kurulum bir kez yönetici parolasını sorar."
 connect_wizard.local.first_sub: "Terminal bir Moonbot çekirdeği üzerinden çalışır. En kolayı onu bu bilgisayara kurmaktır."
 connect_wizard.local.no_demo_desc: "Çekirdek borsasız kurulur ve işlem yapmaz: terminal ona henüz anahtar veremiyor. Kendi anahtarlarınız için başka bir yol seçin."
@@ -416,7 +431,7 @@ connect_wizard.local.unreachable: "Çekirdek çalışıyor ama henüz borsaya gi
 connect_wizard.local.step.install: "Çekirdek kurulumu"
 connect_wizard.local.step.installing: "İndiriliyor ve açılıyor"
 connect_wizard.local.step.start: "Çekirdeğin başlatılması"
-connect_wizard.local.step.starting_linux: "Çekirdeğin başlaması bekleniyor"
+connect_wizard.local.step.starting: "Çekirdeğin başlaması bekleniyor"
 connect_wizard.local.step.connect: "Terminalle bağlantı"
 connect_wizard.local.step.connecting: "Çekirdek borsaya giriyor. İlk yanıt bekleniyor"
 connect_wizard.local.here: "bu bilgisayar"

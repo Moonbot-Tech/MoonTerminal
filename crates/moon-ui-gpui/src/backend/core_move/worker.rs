@@ -29,6 +29,7 @@ const WATCH: Duration = Duration::from_secs(30);
 pub(crate) struct MoveForm {
     /// Bind the source installation before the terminal's saved address changes.
     pub(crate) local: Option<moon_core::local_core::LocalCore>,
+    pub(crate) version: core_move::CoreVersion,
     pub(crate) target: Target,
     /// The host key the user confirmed.
     pub(crate) pin: String,
@@ -48,6 +49,29 @@ pub(crate) struct MoveForm {
     /// The server address the new core's outgoing connections leave from; `None`: the primary
     /// one. Checked against the server's addresses before anything is installed.
     pub(crate) egress: Option<Ipv4Addr>,
+}
+
+impl MoveForm {
+    /// Combine the user's destination and version with the old core's state before any stop.
+    pub(super) fn install<'a>(
+        &'a self,
+        archive: &'a [u8],
+        key_packet: &'a str,
+        ini_flag_added: bool,
+        report_pending: bool,
+        egress: Option<Ipv4Addr>,
+    ) -> core_move::Install<'a> {
+        core_move::Install {
+            dir: &self.dir,
+            proto_port: self.proto_port,
+            package_url: self.version.linux_package(),
+            archive,
+            key_packet,
+            ini_flag_added,
+            report_pending,
+            egress,
+        }
+    }
 }
 
 /// The user's answer to an old core that refuses to stop.
@@ -318,22 +342,23 @@ fn run_move(
             port: form.proto_port,
         },
     );
-    progress.mark(StepId::Install, StepState::Running, StepNote::Installing);
+    progress.mark(
+        StepId::Install,
+        StepState::Running,
+        StepNote::Installing(form.version),
+    );
     anyhow::ensure!(!cancelled(), "move cancelled");
     *stage = Stage::Installing;
     let installed = core_move::install(
         &conn,
         &privilege,
-        &core_move::Install {
-            dir: &form.dir,
-            proto_port: form.proto_port,
-            package_url: core_move::RELEASE_PACKAGE,
-            archive: &plan.archive.bytes,
-            key_packet: &plan.packet_text,
-            ini_flag_added: plan.archive.ini_flag_added,
-            report_pending: plan.report_uid.is_some(),
+        &form.install(
+            &plan.archive.bytes,
+            &plan.packet_text,
+            plan.archive.ini_flag_added,
+            plan.report_uid.is_some(),
             egress,
-        },
+        ),
         say,
         cancelled,
     )?;

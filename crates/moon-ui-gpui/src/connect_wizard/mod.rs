@@ -27,6 +27,7 @@ mod tests;
 use gpui::*;
 use moon_core::config::eula::EulaAcceptance;
 use moon_core::config::{Language, UiThemeMode};
+use moon_remote::core_move::CoreVersion;
 use moon_ui::{
     IndexPath, MoonBackgroundPolicy, MoonInputState, MoonSelectEvent, MoonSelectItem,
     MoonSelectState, MoonTextAreaState, Root,
@@ -105,6 +106,8 @@ pub(crate) struct ConnectWizardView {
     branch: Option<Branch>,
     /// The branch picked on the start screen.
     choice: Branch,
+    /// Only the current install or move owns this choice. It never enters the settings.
+    version: CoreVersion,
     /// The new-core card's demo tick: the core starts on MoonBot's demo settings and account, so
     /// the wizard asks for no exchange keys. An install takes it with its first step; from then
     /// on the install's own flag speaks ([`Self::demo_install`]).
@@ -174,6 +177,7 @@ pub(crate) struct ConnectWizardView {
 }
 
 impl ConnectWizardView {
+    /// Open with stable selected unless this window resumes an existing install.
     fn new(backend: Entity<Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let observe = cx.observe(&backend, |_, _, cx| cx.notify());
         let input = |masked: bool, window: &mut Window, cx: &mut Context<Self>| {
@@ -202,6 +206,12 @@ impl ConnectWizardView {
         let ai = ai::AiPart::new(&backend, window, cx);
         by_key.observe_inputs(cx);
         Self {
+            version: backend
+                .read(cx)
+                .core_new
+                .as_ref()
+                .map(|job| job.version)
+                .unwrap_or_default(),
             server: ServerFields::new(DEFAULT_DIR, window, cx),
             eula: EulaAcceptance::load().filter(EulaAcceptance::covers_current),
             eula_ticked: false,
@@ -271,6 +281,15 @@ impl ConnectWizardView {
         }
     }
 
+    /// A pending host-key review belongs to its original job, even after visiting a move.
+    fn install_version(&self, cx: &App) -> CoreVersion {
+        self.backend
+            .read(cx)
+            .core_new
+            .as_ref()
+            .map_or(self.version, |job| job.version)
+    }
+
     /// Whether the new-core install starts on ready settings — the demo's or a settings archive's —
     /// so its login is part of the install and no keys step comes: the install's own word while
     /// the backend holds one, the start screen's choice before that.
@@ -331,15 +350,37 @@ impl ConnectWizardView {
         cx.notify();
     }
 
+    /// Changing cards abandons the previous form. Clicking its own card keeps the current pick.
+    fn choose(&mut self, branch: Branch) {
+        if self.choice != branch {
+            self.version = CoreVersion::default();
+            self.move_uid = None;
+            self.choice = branch;
+        }
+    }
+
+    /// A Windows recovery prompt left behind by a detour belongs to the old card settings.
+    /// Close its worker before another attempt, even if the new worker cannot start.
+    fn begin_install(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.accept_eula(cx) {
+            return false;
+        }
+        #[cfg(windows)]
+        if matches!(self.job_phase(cx), Some(NewPhase::ExistingLocal { .. })) {
+            self.backend.update(cx, |b, cx| b.core_new_forget(cx));
+        }
+        true
+    }
+
     /// Go into the branch picked on the start screen.
     fn next_from_start(&mut self, cx: &mut Context<Self>) {
         self.error = None;
         if self.choice == Branch::Local {
-            self.install_here(cx);
+            self.install_here(Backend::local_install, cx);
             return;
         }
         // The steps after this one ask for it no more.
-        if self.choice == Branch::NewCore && !self.accept_eula(cx) {
+        if self.choice == Branch::NewCore && !self.begin_install(cx) {
             return;
         }
         if self.choice == Branch::ByKey && self.by_key.uid.is_none() {
@@ -365,11 +406,12 @@ impl ConnectWizardView {
         };
         self.error = None;
         self.branch = Some(Branch::Move);
-        self.choice = Branch::Move;
+        self.choose(Branch::Move);
         self.leave_login();
         self.move_at_server = true;
         // A host key ticked for another flow is never this core's confirmation.
         self.server.fingerprint_ok = false;
+        self.version = self.move_version(uid, cx);
         if self.move_uid != Some(uid) {
             self.move_uid = Some(uid);
             let name = self
@@ -396,6 +438,7 @@ impl ConnectWizardView {
         };
         self.error = None;
         self.branch = Some(Branch::Login);
+        self.version = CoreVersion::default();
         // A host key ticked for another flow is never this login's confirmation.
         self.server.fingerprint_ok = false;
         self.server.login_only = true;
@@ -409,7 +452,6 @@ impl ConnectWizardView {
     fn back_to_start(&mut self, cx: &mut Context<Self>) {
         self.error = None;
         self.ai_forget(cx);
-        self.move_uid = None;
         self.move_at_server = false;
         if self.branch == Some(Branch::Attach) {
             self.by_key.forget_attempt();
@@ -419,6 +461,8 @@ impl ConnectWizardView {
             return;
         }
         if matches!(self.branch, Some(Branch::Move | Branch::Login)) {
+            // Going back through the core picker is still the same draft until another card
+            // or core is selected.
             self.branch = None;
             self.leave_login();
             cx.notify();
@@ -431,8 +475,35 @@ impl ConnectWizardView {
             .as_ref()
             // A checked server has nothing on it yet: turning back there drops the job as well.
             .filter(|job| job.phase.ended() || matches!(job.phase, NewPhase::Checked { .. }))
-            .map(|job| (matches!(job.phase, NewPhase::Done) && !job.local, job.demo));
-        if let Some((done_on_server, demo)) = ended {
+            .map(|job| {
+                let draft = !matches!(job.phase, NewPhase::Done | NewPhase::Removed);
+                // A background job can finish its check after the user chose another card.
+                // Back from failure or recovery edits that job. A pending server review
+                // must still never transfer its version to the local card.
+                let owner = if job.local {
+                    Branch::Local
+                } else {
+                    Branch::NewCore
+                };
+                let restore = self.choice == owner
+                    || job.local
+                    || matches!(job.phase, NewPhase::Failed { .. });
+                (
+                    matches!(job.phase, NewPhase::Done) && !job.local,
+                    job.demo,
+                    (draft && restore).then_some((owner, job.version)),
+                )
+            });
+        if let Some((done_on_server, demo, draft)) = ended {
+            if let Some((owner, version)) = draft {
+                self.choose(owner);
+                self.version = version;
+                if owner == Branch::Local {
+                    self.local_demo = demo;
+                }
+            } else {
+                self.version = CoreVersion::default();
+            }
             // The tick follows what a finished install ended as: one that went on to the user's
             // own keys is no demo to offer again by default.
             if done_on_server {
@@ -449,8 +520,12 @@ impl ConnectWizardView {
         cx.notify();
     }
 
-    /// Read the server's host key: sends no credential.
-    fn probe(&mut self, cx: &mut Context<Self>) {
+    /// Attach the draft to the new probe before the review can outlive this window.
+    fn probe(
+        &mut self,
+        start: impl FnOnce(&mut Backend, moon_remote::ssh::Target, bool, &mut Context<Backend>),
+        cx: &mut Context<Self>,
+    ) {
         match self.server.target(cx) {
             Ok(target) => {
                 self.error = None;
@@ -466,7 +541,7 @@ impl ConnectWizardView {
                 let archive =
                     !demo && self.archive.is_some() && self.branch == Some(Branch::NewCore);
                 self.backend.update(cx, |b, bcx| {
-                    b.core_new_probe(target, demo, bcx);
+                    start(b, target, demo, bcx);
                     // Only the probe just made: an install under way keeps its own word.
                     if let Some(job) = b
                         .core_new
@@ -474,6 +549,11 @@ impl ConnectWizardView {
                         .filter(|job| matches!(job.phase, NewPhase::Probing))
                     {
                         job.archive = archive;
+                        job.version = if self.branch == Some(Branch::NewCore) {
+                            self.version
+                        } else {
+                            CoreVersion::default()
+                        };
                     }
                 });
             }
@@ -482,17 +562,17 @@ impl ConnectWizardView {
         cx.notify();
     }
 
-    /// Log in against the confirmed host key and check the server.
+    /// Route login-only requests or return the install form for the confirmed host key.
     fn check_server(
         &mut self,
         target: moon_remote::ssh::Target,
         pin: String,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<NewForm> {
         if matches!(self.branch, Some(Branch::Login | Branch::Attach)) {
             if self.login.task.is_some() {
-                return;
+                return None;
             }
             match self.server.login_credentials(target, cx) {
                 Ok((target, first)) if self.branch == Some(Branch::Attach) => {
@@ -504,21 +584,22 @@ impl ConnectWizardView {
                     cx.notify();
                 }
             }
-            return;
+            return None;
         }
         let access = match self.server.access(target, cx) {
             Ok(access) => access,
             Err(error) => {
                 self.error = Some(error);
                 cx.notify();
-                return;
+                return None;
             }
         };
         self.error = None;
         // The login is in the install's hands now; the fields forget it.
         self.server.forget_secrets(window, cx);
         let demo = self.demo_install(cx);
-        let form = NewForm {
+        Some(NewForm {
+            version: self.install_version(cx),
             target: access.target,
             pin,
             first: access.first,
@@ -529,9 +610,7 @@ impl ConnectWizardView {
             // The two never go together: the demo's settings would be replaced by the archive's.
             archive: self.archive.clone().filter(|_| !demo),
             close_password: access.close_password,
-        };
-        self.backend
-            .update(cx, |b, bcx| b.core_new_start(form, bcx));
+        })
     }
 
     /// Whether Moonbot's agreement is accepted, recording it first when it was ticked now. Says
@@ -605,7 +684,7 @@ impl ConnectWizardView {
                     let _ = view.update(cx, |this, cx| {
                         this.archive = Some(path);
                         this.demo = false;
-                        this.choice = Branch::NewCore;
+                        this.choose(Branch::NewCore);
                         cx.notify();
                     });
                 }

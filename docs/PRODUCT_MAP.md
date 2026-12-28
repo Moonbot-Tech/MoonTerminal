@@ -270,7 +270,11 @@ core updates from the terminal (multi-select, a named build).
 
 **Connections**: a core = key + address, core colour, MoonProto transport mode
 per-core (a hint for “the one that works” from the user's bots' experience),
-servers.enc bound to the machine, moved with a password. The connect wizard can put a core on this computer (Demo mode by
+servers.enc bound to the machine, moved with a password. For a local or server install and for a
+move, the connect wizard offers the stable core (recommended) or the latest test core, regardless
+of the terminal version. Each new attempt starts on stable, including demo and archive installs.
+On Windows a running core without a saved connection can be resumed separately when its demo
+mode matches. The connect wizard can put a core on this computer (Demo mode by
 default) as a service of the system that starts with the computer and keeps working when the
 terminal is closed, behind one administrator's password prompt; on Windows through Moonbot's own
 signed installer, after which the exchange and its keys are given to the core as on a server. Its

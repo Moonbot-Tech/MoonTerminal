@@ -6,6 +6,67 @@ use moon_core::session::store::CoreData;
 
 use super::{Exposure, LocalAct, LocalCores, exposure};
 
+/// Replacing either local package selector with a fixed release would undo an explicit test pick.
+#[test]
+fn local_install_passes_the_chosen_package_to_the_installer() {
+    use super::{CoreVersion, linux_package, with_windows_package};
+    use moon_core::local_core::Package;
+    let path = std::path::Path::new("development.zip");
+    let capture = |package: Package<'_>| match package {
+        Package::Url(url) => Ok(url.to_owned()),
+        #[cfg(windows)]
+        Package::WindowsRelease => Ok("release mirrors".to_owned()),
+        Package::File(_) => panic!("a development ZIP replaced a published download"),
+    };
+    for (version, expected) in [
+        (
+            CoreVersion::default(),
+            "https://api.moonbot.pro/files/linux/MoonBot.zip",
+        ),
+        (
+            CoreVersion::Test,
+            "https://api.moonbot.pro/files/latest-linux-test.php",
+        ),
+    ] {
+        assert_eq!(capture(linux_package(version)).unwrap(), expected);
+    }
+    let stable = with_windows_package(
+        CoreVersion::default(),
+        None,
+        |version| {
+            assert_eq!(version, CoreVersion::Stable);
+            version.windows_package()
+        },
+        capture,
+    );
+    let release = if cfg!(windows) {
+        "release mirrors"
+    } else {
+        "https://api.moonbot.pro/files/win-core/MoonBot.zip"
+    };
+    assert_eq!(stable.unwrap(), release);
+    let test_url = "https://api.moonbot.pro/files/win-core/MoonBot-A5.zip";
+    for development in [None, Some(path)] {
+        let picked = with_windows_package(
+            CoreVersion::Test,
+            development,
+            |version| {
+                assert_eq!(version, CoreVersion::Test);
+                Ok(test_url.to_owned())
+            },
+            capture,
+        );
+        assert_eq!(picked.unwrap(), test_url);
+    }
+    let file = with_windows_package(
+        CoreVersion::Stable,
+        Some(path),
+        |_| panic!("unexpected lookup"),
+        |package| Ok(matches!(package, Package::File(file) if file == path)),
+    );
+    assert!(file.unwrap());
+}
+
 /// An order of `coin`, filled by `fill_pct` percent.
 fn order(coin: &str, fill_pct: f32, filled: bool) -> OrderRow {
     OrderRow {

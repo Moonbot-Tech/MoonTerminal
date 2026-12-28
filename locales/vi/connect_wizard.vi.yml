@@ -17,9 +17,17 @@ connect_wizard.install_failed: "Core chưa được cài và không còn gì tr�
 
 # --- Progress lines ---
 connect_wizard.line.logged_in: "Đã đăng nhập máy chủ với tên %{user}"
+connect_wizard.version.stable: "Phiên bản ổn định (khuyên dùng)"
+connect_wizard.version.test: "Phiên bản thử nghiệm (mới nhất)"
+connect_wizard.version.unavailable: "Không tìm thấy phiên bản thử nghiệm mới nhất"
 connect_wizard.line.downloading: "Đang tải core Moonbot và cài dịch vụ…"
 connect_wizard.line.downloading_demo: "Đang tải core Moonbot, thêm cài đặt demo và cài dịch vụ…"
 connect_wizard.line.downloading_archive: "Đang tải core Moonbot, thêm cài đặt từ tệp lưu và cài dịch vụ…"
+connect_wizard.line.downloading_test: "Đang tải phiên bản thử nghiệm mới nhất của core Moonbot và cài dịch vụ…"
+connect_wizard.line.downloading_test_demo: "Đang tải phiên bản thử nghiệm mới nhất của core Moonbot, thêm cài đặt demo và cài dịch vụ…"
+connect_wizard.line.downloading_test_archive: "Đang tải phiên bản thử nghiệm mới nhất của core Moonbot, thêm cài đặt từ tệp lưu và cài dịch vụ…"
+connect_wizard.move.note.installing_test: "Đang tải cài đặt lên và cài phiên bản thử nghiệm của core…"
+connect_wizard.local.step.installing_test: "Đang tải và giải nén phiên bản thử nghiệm"
 connect_wizard.line.installed: "Core đã được cài vào %{dir} và đang chạy"
 connect_wizard.line.swap_made: "Máy chủ có từ 1 GB bộ nhớ trở xuống và chưa có swap: đã tạo tệp swap %{mb} MB, vẫn bật sau khi khởi động lại"
 connect_wizard.line.swap_no_room: "Chưa tạo swap: đĩa chỉ trống %{free} MB, thêm tệp swap sẽ không còn đủ chỗ. Việc cài đặt vẫn tiếp tục"
@@ -159,6 +167,7 @@ connect_wizard.eula.save_failed: "Chưa lưu được sự chấp nhận: %{reas
 connect_wizard.install.title: "Đang cài core"
 connect_wizard.install.sub: "Thường mất 1–2 phút. Bạn có thể đóng cửa sổ — việc cài đặt vẫn tiếp tục."
 connect_wizard.install.running: "Đang tải core Moonbot, kiểm tra và khởi động…"
+connect_wizard.install.running_test: "Đang tải phiên bản thử nghiệm của core Moonbot, kiểm tra và khởi động…"
 
 # --- The exchange and its keys ---
 connect_wizard.keys.title: "Sàn và khóa"
@@ -398,6 +407,12 @@ connect_wizard.by_key.inactive: "Trong Cài đặt - Kết nối, bật core %{c
 
 # --- A core on this computer ---
 connect_wizard.local.title: "Core trên máy tính này"
+connect_wizard.local.checking: "Đang tìm core trên máy tính này…"
+connect_wizard.local.found: "Có một core đang chạy ở cổng %{port}"
+connect_wizard.local.existing: "Chưa rõ phiên bản. Nếu cài thêm core, core này vẫn tiếp tục chạy."
+connect_wizard.local.resume: "Tiếp tục thiết lập"
+connect_wizard.local.add_stable: "Thêm core ổn định"
+connect_wizard.local.add_test: "Thêm core thử nghiệm"
 connect_wizard.local.desc: "Không cần máy chủ. Core chạy như một dịch vụ của máy tính này và vẫn hoạt động khi MoonTerminal đã đóng. Khi cài đặt sẽ hỏi mật khẩu quản trị một lần."
 connect_wizard.local.first_sub: "Terminal hoạt động thông qua một core Moonbot. Cách dễ nhất là cài core trên máy tính này."
 connect_wizard.local.no_demo_desc: "Core được cài mà không có sàn và sẽ không giao dịch: terminal chưa thể cấp khóa cho core. Nếu dùng khóa của bạn, hãy chọn cách khác."
@@ -416,7 +431,7 @@ connect_wizard.local.unreachable: "Core đang chạy nhưng chưa đăng nhập 
 connect_wizard.local.step.install: "Cài core"
 connect_wizard.local.step.installing: "Đang tải và giải nén"
 connect_wizard.local.step.start: "Khởi động core"
-connect_wizard.local.step.starting_linux: "Đang đợi core khởi động"
+connect_wizard.local.step.starting: "Đang đợi core khởi động"
 connect_wizard.local.step.connect: "Kết nối với terminal"
 connect_wizard.local.step.connecting: "Core đang đăng nhập vào sàn. Đang đợi phản hồi đầu tiên"
 connect_wizard.local.here: "máy tính này"

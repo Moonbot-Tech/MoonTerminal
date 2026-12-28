@@ -7,6 +7,7 @@
 //! so the card says so before the install and the result says what to do instead.
 
 use gpui::*;
+use moon_remote::core_move::CoreVersion;
 use moon_ui::{MoonButton, MoonCheckbox, MoonPalette, h_flex, rgba_from, v_flex};
 use rust_i18n::t;
 
@@ -34,6 +35,11 @@ impl ConnectWizardView {
             );
             return card.disabled(true).into_any_element();
         }
+        self.available_local_option(cx)
+    }
+
+    /// The install card on a supported computer, with options only while selected.
+    pub(super) fn available_local_option(&self, cx: &mut Context<Self>) -> AnyElement {
         let card = self.option(
             Branch::Local,
             t!("connect_wizard.local.title").to_string(),
@@ -63,17 +69,23 @@ impl ConnectWizardView {
         // A core with no exchange answers no question worth asking.
         let ai = traded(self.local_demo).then(|| self.ai_tick(cx)).flatten();
         card.child(demo)
+            .child(self.version_choice(cx).pt(design::ui_px(cx, 8.0)))
             .children(ai.map(|ai| div().pt(design::ui_px(cx, 8.0)).child(ai)))
             .into_any_element()
     }
 
     /// Install a core on this computer as the card is ticked.
-    pub(super) fn install_here(&mut self, cx: &mut Context<Self>) {
-        if !self.accept_eula(cx) {
+    pub(super) fn install_here(
+        &mut self,
+        start: impl FnOnce(&mut crate::Backend, bool, CoreVersion, &mut Context<crate::Backend>),
+        cx: &mut Context<Self>,
+    ) {
+        if !self.begin_install(cx) {
             return;
         }
         let demo = self.local_demo;
-        self.backend.update(cx, |b, cx| b.local_install(demo, cx));
+        self.backend
+            .update(cx, |b, cx| start(b, demo, self.version, cx));
         // Another install still under way keeps its place: show that one.
         let local = self
             .backend
@@ -92,6 +104,39 @@ impl ConnectWizardView {
         cx.notify();
     }
 
+    /// Recovery is a separate choice because the existing core cannot confirm its release channel.
+    #[cfg(windows)]
+    pub(super) fn existing_local(&self, port: u16, cx: &mut Context<Self>) -> Screen {
+        use crate::backend::core_new::NewCommand;
+        let answer = |id: &'static str, label: String, resume: bool| {
+            div().debug_selector(move || id.into()).child(
+                MoonButton::new(id)
+                    .size(design::CONTROL_TIER)
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.command(NewCommand::LocalChoice { resume }, cx);
+                    }))
+                    .render(),
+            )
+        };
+        let install = match self.install_version(cx) {
+            CoreVersion::Stable => t!("connect_wizard.local.add_stable"),
+            CoreVersion::Test => t!("connect_wizard.local.add_test"),
+        };
+        Screen::new(t!("connect_wizard.local.found", port = port))
+            .sub(t!("connect_wizard.local.existing"))
+            .child(
+                super::render::buttons(cx)
+                    .child(answer(
+                        "cw-resume-local",
+                        t!("connect_wizard.local.resume").to_string(),
+                        true,
+                    ))
+                    .child(answer("cw-separate-local", install.to_string(), false)),
+            )
+            .left(self.back_button(cx))
+    }
+
     /// Where the install stands.
     pub(super) fn local_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Screen {
         // The Windows install runs the server install's steps, so it shows its screens.
@@ -99,8 +144,11 @@ impl ConnectWizardView {
             return self.new_core_screen(window, cx);
         }
         let job = self.backend.read(cx).core_new.as_ref();
-        let Some((phase, uid, demo)) = job.map(|job| (job.phase.clone(), job.uid, job.demo)) else {
+        let Some((phase, uid, demo, version)) =
+            job.map(|job| (job.phase.clone(), job.uid, job.demo, job.version))
+        else {
             // The core was deleted from its card meanwhile.
+            self.version = CoreVersion::default();
             self.branch = None;
             return self.start_screen(cx);
         };
@@ -121,8 +169,9 @@ impl ConnectWizardView {
         let ai = self.ai_waiting(cx);
         let running = Screen::new(t!("connect_wizard.install.title"))
             .sub(t!("connect_wizard.install.sub"))
-            .child(steps(&phase, demo, ai.clone(), cx));
-        let stopped = |title: String| Screen::new(title).child(steps(&phase, demo, ai.clone(), cx));
+            .child(steps(&phase, demo, version, ai.clone(), cx));
+        let stopped =
+            |title: String| Screen::new(title).child(steps(&phase, demo, version, ai.clone(), cx));
         match &phase {
             NewPhase::Done => {
                 let mut screen = Screen::new(if demo {
@@ -149,7 +198,8 @@ impl ConnectWizardView {
                     .left(self.back_button(cx))
                     .right(retry_button(cx, move |this, cx| {
                         if this.accept_eula(cx) {
-                            this.backend.update(cx, |b, cx| b.local_install(demo, cx));
+                            this.backend
+                                .update(cx, |b, cx| b.local_install(demo, version, cx));
                         }
                     }))
             }
@@ -254,7 +304,13 @@ fn retry_button(
 /// The install's steps at `phase`. A core without the demo has no exchange to log in to, so its
 /// install ends with the start.
 /// `ai` is the step of the application connected after the core.
-fn steps(phase: &NewPhase, demo: bool, ai: Option<String>, cx: &App) -> AnyElement {
+fn steps(
+    phase: &NewPhase,
+    demo: bool,
+    version: CoreVersion,
+    ai: Option<String>,
+    cx: &App,
+) -> AnyElement {
     let (at, error) = match phase {
         NewPhase::Starting => (1, None),
         NewPhase::Connecting { .. } => (2, None),
@@ -266,12 +322,15 @@ fn steps(phase: &NewPhase, demo: bool, ai: Option<String>, cx: &App) -> AnyEleme
     let rows = [
         (
             t!("connect_wizard.local.step.install"),
-            t!("connect_wizard.local.step.installing"),
+            match version {
+                CoreVersion::Stable => t!("connect_wizard.local.step.installing"),
+                CoreVersion::Test => t!("connect_wizard.local.step.installing_test"),
+            },
         ),
         // Shown on Linux alone: the Windows install shows the server install's screens.
         (
             t!("connect_wizard.local.step.start"),
-            t!("connect_wizard.local.step.starting_linux"),
+            t!("connect_wizard.local.step.starting"),
         ),
         (
             t!("connect_wizard.local.step.connect"),

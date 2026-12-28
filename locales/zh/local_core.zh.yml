@@ -68,7 +68,6 @@ local_core.error.setup_code: "安装程序以代码 %{code} 停止。请重试�
 
 # --- Lines of the Windows install ---
 local_core.line.uac: "Windows 会请求管理员许可以安装内核。"
-local_core.line.continued: "找到之前安装在端口 %{port} 的内核：继续其设置。"
 
 # --- The tray icon, while a core on this computer runs ---
 local_core.tray.open: "打开 MoonTerminal"

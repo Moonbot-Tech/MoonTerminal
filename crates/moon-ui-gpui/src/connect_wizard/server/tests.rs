@@ -3,6 +3,14 @@
 use super::{ServerFields, effective_login, text};
 
 impl ServerFields {
+    /// Fill the provider fields so wizard tests can validate the real outbound forms offline.
+    pub(crate) fn fill_provider(&self, window: &mut gpui::Window, cx: &mut gpui::App) {
+        self.set_host("203.0.113.7", window, cx);
+        self.password.update(cx, |state, cx| {
+            state.set_value("fixture".to_owned(), window, cx)
+        });
+    }
+
     /// Return the current host input for login request verification in test builds.
     pub(crate) fn host_value(&self, cx: &gpui::App) -> String {
         text(&self.host, cx)

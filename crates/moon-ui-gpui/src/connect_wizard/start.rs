@@ -178,7 +178,7 @@ impl ConnectWizardView {
                     if *on {
                         this.archive = None;
                     }
-                    this.choice = Branch::NewCore;
+                    this.choose(Branch::NewCore);
                     cx.notify();
                 })),
             t!("connect_wizard.start.demo_desc").to_string(),
@@ -266,7 +266,7 @@ impl ConnectWizardView {
         MoonSelectableCard::new(id)
             .selected(self.choice == branch)
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.choice = branch;
+                this.choose(branch);
                 cx.notify();
             }))
             .child(option_body(system, title, description, badge, cx))

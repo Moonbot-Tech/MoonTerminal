@@ -20,9 +20,72 @@ use crate::ssh::Conn;
 
 /// The server-side script.
 pub const SCRIPT: &str = include_str!("../remote/moonbot-move.sh");
-/// MoonBot's full Linux release distribution (7.73 from 2026-11-07): the package a new install
-/// starts from. `botupdate.zip` only updates an installed core. Any other package URL may be given.
+/// The full stable Linux distribution, also the default for both command-line installers.
 pub const RELEASE_PACKAGE: &str = "https://api.moonbot.pro/files/linux/MoonBot.zip";
+const WINDOWS_PACKAGES: &str = "https://api.moonbot.pro/files/win-core/";
+
+/// Which full core package to install for this attempt, independent of the terminal build.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CoreVersion {
+    #[default]
+    Stable,
+    Test,
+}
+
+impl CoreVersion {
+    /// The Linux installer follows the test channel's HTTPS redirect on the destination machine.
+    pub fn linux_package(self) -> &'static str {
+        match self {
+            Self::Stable => RELEASE_PACKAGE,
+            Self::Test => "https://api.moonbot.pro/files/latest-linux-test.php",
+        }
+    }
+
+    /// Resolve the Windows ZIP on the install thread. Only test builds need a metadata request.
+    pub fn windows_package(self) -> anyhow::Result<String> {
+        self.windows_package_with(|url| {
+            let agent = ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(15)))
+                .https_only(true)
+                .max_redirects(0)
+                .build()
+                .new_agent();
+            let mut response = agent.get(url).call()?;
+            anyhow::ensure!(response.status().is_success(), "test package lookup failed");
+            Ok(response
+                .body_mut()
+                .with_config()
+                .limit(16384)
+                .read_to_vec()?)
+        })
+    }
+
+    /// Never let a manifest supply a path, query, escape sequence or a different download host.
+    fn windows_package_with(
+        self,
+        fetch: impl FnOnce(&str) -> anyhow::Result<Vec<u8>>,
+    ) -> anyhow::Result<String> {
+        if self == Self::Stable {
+            return Ok(format!("{WINDOWS_PACKAGES}MoonBot.zip"));
+        }
+        let body = fetch(&format!("{WINDOWS_PACKAGES}latest-test.php"))?;
+        let manifest: serde_json::Value = serde_json::from_slice(&body)?;
+        let name = manifest
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .context("missing Windows test package name")?;
+        anyhow::ensure!(
+            name.ends_with(".zip")
+                && !name.starts_with('.')
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
+            "invalid Windows test package name"
+        );
+        Ok(format!("{WINDOWS_PACKAGES}{name}"))
+    }
+}
+
 /// Download and unpack of the package together — and, for a fresh core, its first start.
 pub(crate) const INSTALL_TIMEOUT: Duration = Duration::from_secs(1200);
 /// The first start: the core takes its key (up to 60 s in the script) and listens (30 s).

@@ -6,7 +6,7 @@ use std::sync::mpsc;
 
 use moon_core::diagnostics::CORE_MOVE_TARGET;
 use moon_remote::core_cmds::{self, RunningCore};
-use moon_remote::core_move;
+use moon_remote::core_move::{self, CoreVersion};
 use moon_remote::core_new::{self, ApiKeys, Channel, CoreState, CoreStatus, Mb};
 use moon_remote::key_only::{self, Closed};
 use moon_remote::script::Privilege;
@@ -23,6 +23,7 @@ mod tests;
 
 /// What the user's form gives an install.
 pub(crate) struct NewForm {
+    pub(crate) version: CoreVersion,
     pub(crate) target: Target,
     /// The host key the user confirmed.
     pub(crate) pin: String,
@@ -130,6 +131,9 @@ pub(crate) fn close_password(
 
 /// The user's next step.
 pub(crate) enum NewCommand {
+    /// Resume the service on offer, or install the selected package on another port.
+    #[cfg(windows)]
+    LocalChoice { resume: bool },
     /// Install the core and turn on its MoonProto server; `egress` binds its outgoing
     /// connections to that server address before its first start (`None`: the primary one).
     /// `static_ipv4` pins a Vultr server's address statically first ([`vultr_ipv4`]).
@@ -304,6 +308,31 @@ fn check(
     Ok((found, core_cmds::running_cores(&conn, &privilege)?))
 }
 
+/// Pair the selected Linux build with its startup settings. An archive takes the place of demo data.
+fn install_package(
+    version: CoreVersion,
+    demo: bool,
+    archive: Option<&[u8]>,
+) -> (&'static str, Option<&[u8]>) {
+    (
+        version.linux_package(),
+        archive.or(demo.then_some(core_new::DEMO_SETTINGS)),
+    )
+}
+
+/// Keep settings details on the download line, even when installing the latest test build.
+pub(in crate::backend) fn download_line(version: CoreVersion, demo: bool, archive: bool) -> String {
+    match (version, demo, archive) {
+        (CoreVersion::Test, _, true) => t!("connect_wizard.line.downloading_test_archive"),
+        (CoreVersion::Test, true, _) => t!("connect_wizard.line.downloading_test_demo"),
+        (CoreVersion::Test, false, _) => t!("connect_wizard.line.downloading_test"),
+        (CoreVersion::Stable, _, true) => t!("connect_wizard.line.downloading_archive"),
+        (CoreVersion::Stable, true, _) => t!("connect_wizard.line.downloading_demo"),
+        (CoreVersion::Stable, false, _) => t!("connect_wizard.line.downloading"),
+    }
+    .to_string()
+}
+
 /// Install the package and the service, start the core, wait out its initialization and read its
 /// exchanges. MoonProto waits for the exchange: MoonBot keeps its settings per exchange, so the key
 /// handed out now would belong to the default exchange rather than the user's. A demo core starts
@@ -333,26 +362,22 @@ fn install(
         (conn, privilege) =
             pin_address(form, conn, privilege, send).map_err(Installing::Nothing)?;
     }
-    send(Event::Line(
-        if archive.is_some() {
-            t!("connect_wizard.line.downloading_archive")
-        } else if form.demo {
-            t!("connect_wizard.line.downloading_demo")
-        } else {
-            t!("connect_wizard.line.downloading")
-        }
-        .to_string(),
-    ));
-    let settings = match archive.as_deref() {
-        Some(archive) => Some(archive.as_slice()),
-        None => form.demo.then_some(core_new::DEMO_SETTINGS),
-    };
+    send(Event::Line(download_line(
+        form.version,
+        form.demo,
+        archive.is_some(),
+    )));
+    let (package_url, settings) = install_package(
+        form.version,
+        form.demo,
+        archive.as_deref().map(Vec::as_slice),
+    );
     let installed = core_new::install(
         &conn,
         &privilege,
         &form.dir,
         form.proto_port,
-        core_move::RELEASE_PACKAGE,
+        package_url,
         settings,
         egress,
     )

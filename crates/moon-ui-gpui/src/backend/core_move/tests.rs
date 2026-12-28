@@ -7,6 +7,77 @@ use moon_remote::core_move::plan::old_core_endpoint;
 use super::old_core_target;
 use super::worker::old_core_from;
 
+impl super::CoreMoves {
+    /// A pending host-key review without contacting the destination or touching the old core.
+    pub(crate) fn stage_review(
+        &mut self,
+        uid: u64,
+        version: moon_remote::core_move::CoreVersion,
+    ) -> &mut super::MoveJob {
+        self.jobs.insert(
+            uid,
+            super::MoveJob {
+                phase: super::MovePhase::Review(moon_remote::setup::HostKey {
+                    target: moon_remote::ssh::Target {
+                        host: "203.0.113.7".into(),
+                        port: 22,
+                    },
+                    fingerprint: "fixture".into(),
+                    changed: false,
+                }),
+                version,
+                lines: Vec::new(),
+                cleanup_warning: None,
+                auto_start: None,
+                orders: None,
+                station: None,
+                steps: Default::default(),
+                old: None,
+                started: None,
+                answering: false,
+                commands: None,
+                _task: gpui::Task::ready(()),
+            },
+        );
+        self.jobs.get_mut(&uid).expect("staged move")
+    }
+}
+
+/// A move must install the chosen build before the old core gives up its exchange.
+#[test]
+fn move_uses_the_package_picked_for_its_destination() {
+    use moon_remote::{core_move::CoreVersion, setup::FirstAccess, ssh::Target};
+    let mut form = super::MoveForm {
+        version: CoreVersion::default(),
+        local: None,
+        target: Target {
+            host: "203.0.113.7".into(),
+            port: 22,
+        },
+        pin: "pin".into(),
+        first: FirstAccess::Password {
+            user: "admin".into(),
+            password: zeroize::Zeroizing::new("fixture".into()),
+        },
+        public_ip: Ipv4Addr::new(203, 0, 113, 7),
+        dir: "mbcore".into(),
+        proto_port: 5160,
+        close_password: true,
+        egress: None,
+    };
+    assert_eq!(
+        form.install(b"settings", "packet", false, false, None)
+            .package_url,
+        "https://api.moonbot.pro/files/linux/MoonBot.zip"
+    );
+    form.version = CoreVersion::Test;
+    assert_eq!(
+        form.install(b"settings", "packet", false, false, None)
+            .package_url,
+        "https://api.moonbot.pro/files/latest-linux-test.php"
+    );
+}
+
 /// A core row `uid` 7 holding `key`, with `address` typed into its Address field.
 fn row(key: &str, address: &str) -> ServerConfig {
     let mut server: ServerConfig =
@@ -192,7 +263,14 @@ fn a_queued_start_reply_cannot_overrule_cancellation_or_restart_the_move() {
                         };
                         let (_worker, events) = mpsc::channel();
                         let (commands, replies) = mpsc::channel();
-                        b.core_move_track(uid, MovePhase::Running, Some(commands), events, cx);
+                        b.core_move_track(
+                            uid,
+                            Default::default(),
+                            MovePhase::Running,
+                            Some(commands),
+                            events,
+                            cx,
+                        );
                         assert!(b.core_moves.in_progress());
                         drop(replies);
                         b.core_move_command(uid, Command::Cancel, cx);
@@ -212,7 +290,14 @@ fn a_queued_start_reply_cannot_overrule_cancellation_or_restart_the_move() {
 
                         let (_worker, events) = mpsc::channel();
                         let (commands, _replies) = mpsc::channel();
-                        b.core_move_track(uid, MovePhase::Running, Some(commands), events, cx);
+                        b.core_move_track(
+                            uid,
+                            Default::default(),
+                            MovePhase::Running,
+                            Some(commands),
+                            events,
+                            cx,
+                        );
                         b.core_move_event(uid, started(), cx);
                         let job = b.core_moves.get(uid).unwrap();
                         let MovePhase::Failed {

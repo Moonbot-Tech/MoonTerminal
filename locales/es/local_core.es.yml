@@ -68,7 +68,6 @@ local_core.error.setup_code: "El instalador se detuvo con el código %{code}. In
 
 # --- Lines of the Windows install ---
 local_core.line.uac: "Windows pide el permiso del administrador para instalar el núcleo."
-local_core.line.continued: "Se encontró un núcleo instalado antes en el puerto %{port}: su configuración continúa."
 
 # --- The tray icon, while a core on this computer runs ---
 local_core.tray.open: "Abrir MoonTerminal"

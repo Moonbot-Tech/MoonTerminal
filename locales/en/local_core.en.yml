@@ -68,7 +68,6 @@ local_core.error.setup_code: "The installer stopped with code %{code}. Try again
 
 # --- Lines of the Windows install ---
 local_core.line.uac: "Windows asks for the administrator's permission to install the core."
-local_core.line.continued: "A core installed earlier at port %{port} is found: its setup goes on."
 
 # --- The tray icon, while a core on this computer runs ---
 local_core.tray.open: "Open MoonTerminal"

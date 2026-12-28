@@ -68,7 +68,6 @@ local_core.error.setup_code: "O instalador parou com o código %{code}. Tente de
 
 # --- Lines of the Windows install ---
 local_core.line.uac: "O Windows pede a permissão do administrador para instalar o núcleo."
-local_core.line.continued: "Foi encontrado um núcleo instalado antes na porta %{port}: a sua configuração continua."
 
 # --- The tray icon, while a core on this computer runs ---
 local_core.tray.open: "Abrir o MoonTerminal"

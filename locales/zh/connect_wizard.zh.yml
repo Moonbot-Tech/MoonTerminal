@@ -17,9 +17,17 @@ connect_wizard.install_failed: "内核未安装，服务器上未留下任何内
 
 # --- Progress lines ---
 connect_wizard.line.logged_in: "已登录服务器：%{user}"
+connect_wizard.version.stable: "稳定版（推荐）"
+connect_wizard.version.test: "测试版（最新）"
+connect_wizard.version.unavailable: "无法找到最新测试版"
 connect_wizard.line.downloading: "正在下载 Moonbot 内核并安装服务…"
 connect_wizard.line.downloading_demo: "正在下载 Moonbot 内核、添加演示设置并安装服务…"
 connect_wizard.line.downloading_archive: "正在下载 Moonbot 内核，放入存档中的设置并安装服务…"
+connect_wizard.line.downloading_test: "正在下载 Moonbot 内核的最新测试版并安装服务…"
+connect_wizard.line.downloading_test_demo: "正在下载 Moonbot 内核的最新测试版、添加演示设置并安装服务…"
+connect_wizard.line.downloading_test_archive: "正在下载 Moonbot 内核的最新测试版，放入存档中的设置并安装服务…"
+connect_wizard.move.note.installing_test: "正在上传设置并安装内核测试版…"
+connect_wizard.local.step.installing_test: "正在下载并解压测试版"
 connect_wizard.line.installed: "内核已安装到 %{dir} 并已启动"
 connect_wizard.line.swap_made: "服务器内存不超过 1 GB 且没有 swap：已创建 %{mb} MB 的 swap 文件，重启后仍会启用"
 connect_wizard.line.swap_no_room: "未创建 swap：磁盘仅剩 %{free} MB 可用，再放 swap 文件空间就不够了。安装继续进行"
@@ -159,6 +167,7 @@ connect_wizard.eula.save_failed: "接受记录未保存：%{reason}"
 connect_wizard.install.title: "正在安装内核"
 connect_wizard.install.sub: "通常需要 1–2 分钟。可以关闭窗口——安装会继续。"
 connect_wizard.install.running: "正在下载、检查并启动 Moonbot 内核…"
+connect_wizard.install.running_test: "正在下载、检查并启动 Moonbot 内核测试版…"
 
 # --- The exchange and its keys ---
 connect_wizard.keys.title: "交易所与密钥"
@@ -398,6 +407,12 @@ connect_wizard.by_key.inactive: "请在设置 - 连接中启用内核 %{core} �
 
 # --- A core on this computer ---
 connect_wizard.local.title: "在本机安装内核"
+connect_wizard.local.checking: "正在检查此电脑上的内核…"
+connect_wizard.local.found: "端口 %{port} 上有内核正在运行"
+connect_wizard.local.existing: "版本未知。另装一个内核后，此内核仍将继续运行。"
+connect_wizard.local.resume: "继续设置"
+connect_wizard.local.add_stable: "添加稳定版内核"
+connect_wizard.local.add_test: "添加测试版内核"
 connect_wizard.local.desc: "无需服务器。内核作为本机的服务运行，MoonTerminal 关闭后仍继续工作。安装时会询问一次管理员密码。"
 connect_wizard.local.first_sub: "终端通过 Moonbot 内核工作。最简单的方式是安装在本机。"
 connect_wizard.local.no_demo_desc: "内核将在没有交易所的情况下安装，不会交易：终端暂时无法向它提供密钥。如需使用自己的密钥，请选择其他方式。"
@@ -416,7 +431,7 @@ connect_wizard.local.unreachable: "内核已运行，但尚未登录交易所。
 connect_wizard.local.step.install: "安装内核"
 connect_wizard.local.step.installing: "正在下载并解压"
 connect_wizard.local.step.start: "启动内核"
-connect_wizard.local.step.starting_linux: "正在等待内核启动"
+connect_wizard.local.step.starting: "正在等待内核启动"
 connect_wizard.local.step.connect: "连接终端"
 connect_wizard.local.step.connecting: "内核正在登录交易所，等待首次响应"
 connect_wizard.local.here: "本机"

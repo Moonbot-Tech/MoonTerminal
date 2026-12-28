@@ -1431,9 +1431,10 @@ know the second field still reads the core and its confirmed key.
 
 `moon_core::local_core` installs a Moonbot console core on this computer as a service of the system,
 and starts, stops and removes it; `backend/local_core.rs` runs that for the connect wizard, the
-core's card in Settings and the tray. The wizard offers it only while the terminal knows a package:
-the `RELEASE` constant, or, for development on Windows, the local ZIP that `MOON_LOCAL_CORE_PACKAGE`
-names. There is no core for macOS.
+core's card in Settings and the tray. Each new install or move starts on stable. The wizard keeps
+the choice only for that attempt. Linux fetches the selected package on the destination machine.
+Windows resolves the test ZIP name from the publisher's manifest before the usual signed install.
+For development, `MOON_LOCAL_CORE_PACKAGE` can replace the stable Windows ZIP. There is no core for macOS.
 
 - **A core lives with the computer, not with the terminal.** It starts with the computer, and the
   terminal never stops it on its own: not at its close, not at the tray's "Quit", not at an update's
@@ -1459,9 +1460,9 @@ names. There is no core for macOS.
   `\\.\pipe\MoonBot-<PID>` here (`local_core/pipe.rs`), with the server wizard's screens. The pipe
   is opened only to the process the service manager names, and nothing is written into it before
   `GetNamedPipeServerProcessId` confirms that process serves it; one connection a command, every
-  wait bounded. The core opens it to the user who ran the installer alone, so a service
-  `MoonBotCore-<port>` that no row leads to and whose pipe answers is this user's: the next install
-  goes on with it instead of installing another.
+  wait bounded. The core opens it to the user who ran the installer alone. A service whose row was
+  deleted cannot prove through that pipe which build it runs. If its demo mode matches, the user
+  can resume setup explicitly or install the chosen package separately on a free port.
 - **Windows: one prompt per change.** The status is the service manager's, read without a prompt.
   Start, Stop and the end of the start with the computer run `sc.exe` through the system's prompt;
   Delete runs PowerShell the same way, which stops the service, waits for it, deletes it and removes

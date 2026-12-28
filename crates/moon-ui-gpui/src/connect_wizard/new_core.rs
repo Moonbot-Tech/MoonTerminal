@@ -3,7 +3,7 @@
 
 use gpui::*;
 use moon_remote::core_cmds::RunningCore;
-use moon_remote::core_move::ServerCheck;
+use moon_remote::core_move::{CoreVersion, ServerCheck};
 use moon_remote::core_new::{ApiKeys, CoreState, CoreStatus};
 use moon_ui::{
     MoonButton, MoonCheckbox, MoonPalette, MoonSelect, MoonSelectItem, MoonSpinner, MoonTextArea,
@@ -23,6 +23,7 @@ use crate::design;
 const CORE_MB: u64 = 230;
 
 impl ConnectWizardView {
+    /// Present the active install, including its selected package while the download runs.
     pub(super) fn new_core_screen(
         &mut self,
         window: &mut Window,
@@ -61,9 +62,26 @@ impl ConnectWizardView {
             )
             .with_log(),
             NewPhase::Checked { check } => self.checked_screen(&check, port, cx),
-            NewPhase::Installing | NewPhase::Starting => waiting(
+            #[cfg(windows)]
+            NewPhase::CheckingLocal => waiting(
+                t!("connect_wizard.local.title"),
+                t!("connect_wizard.local.checking"),
+                cx,
+            ),
+            #[cfg(windows)]
+            NewPhase::ExistingLocal { port } => self.existing_local(port, cx),
+            NewPhase::Starting => waiting(
+                t!("connect_wizard.local.step.start"),
+                t!("connect_wizard.local.step.starting"),
+                cx,
+            )
+            .with_log(),
+            NewPhase::Installing => waiting(
                 t!("connect_wizard.install.title"),
-                t!("connect_wizard.install.running"),
+                match self.install_version(cx) {
+                    CoreVersion::Stable => t!("connect_wizard.install.running"),
+                    CoreVersion::Test => t!("connect_wizard.install.running_test"),
+                },
                 cx,
             )
             .sub(t!("connect_wizard.install.sub"))
@@ -166,15 +184,22 @@ impl ConnectWizardView {
         Screen::new(t!("connect_wizard.server.title"))
             .sub(t!("connect_wizard.server.sub"))
             .child(note(t!("connect_wizard.server.needs"), cx))
-            .child(form)
-            .child(note(t!("connect_wizard.server.probe_note"), cx))
+            .child(form.child(self.version_choice(cx)))
+            .child(
+                note(t!("connect_wizard.server.probe_note"), cx)
+                    .debug_selector(|| "cw-probe-note".into()),
+            )
             .left(self.back_button(cx))
             .right(
                 MoonButton::new("cw-probe")
                     .primary()
                     .size(design::CONTROL_TIER)
                     .label(t!("connect_wizard.server.check").to_string())
-                    .on_click(cx.listener(|this, _, _, cx| this.probe(cx)))
+                    .on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.probe(crate::Backend::core_new_probe, cx)
+                        }),
+                    )
                     .render(),
             )
     }
@@ -227,8 +252,11 @@ impl ConnectWizardView {
                     .disabled(!ok)
                     .label(t!("connect_wizard.review.login").to_string())
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        if this.server.fingerprint_ok {
-                            this.check_server(t2.clone(), f2.clone(), window, cx);
+                        if this.server.fingerprint_ok
+                            && let Some(form) =
+                                this.check_server(t2.clone(), f2.clone(), window, cx)
+                        {
+                            this.backend.update(cx, |b, cx| b.core_new_start(form, cx));
                         }
                     }))
                     .render(),

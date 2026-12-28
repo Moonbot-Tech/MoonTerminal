@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use moon_remote::core_move::CoreVersion;
 use moon_ui::{MoonPalette, MoonSpinner, MoonSpinnerSize, h_flex, rgba_from, v_flex};
 use rust_i18n::t;
 
@@ -55,7 +56,12 @@ pub(super) fn detail(note: &StepNote) -> String {
         StepNote::ServerFits { port } => {
             t!("connect_wizard.move.note.server_fits", port = port).to_string()
         }
-        StepNote::Installing => t!("connect_wizard.move.note.installing").to_string(),
+        StepNote::Installing(CoreVersion::Stable) => {
+            t!("connect_wizard.move.note.installing").to_string()
+        }
+        StepNote::Installing(CoreVersion::Test) => {
+            t!("connect_wizard.move.note.installing_test").to_string()
+        }
         StepNote::Installed { dir } => {
             t!("connect_wizard.move.note.installed", dir = dir).to_string()
         }

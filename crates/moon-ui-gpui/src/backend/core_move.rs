@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Task};
 use moon_core::config::{CoreTarget, ServerConfig, parse_endpoint_override, target_from_key};
 use moon_core::diagnostics::CORE_MOVE_TARGET;
+use moon_remote::core_move::CoreVersion;
 use moon_remote::ssh::Target;
 use rust_i18n::t;
 
@@ -139,6 +140,8 @@ pub(crate) enum FailOutcome {
 
 /// One core's move.
 pub(crate) struct MoveJob {
+    /// Keep a pending review tied to the package selected for this core.
+    pub(crate) version: CoreVersion,
     pub(crate) phase: MovePhase,
     pub(crate) lines: Vec<String>,
     pub(crate) cleanup_warning: Option<String>,
@@ -282,7 +285,13 @@ impl Backend {
     }
 
     /// Read the host key of the server a move of core `uid` goes to. Sends no credential.
-    pub(crate) fn core_move_probe(&mut self, uid: u64, target: Target, cx: &mut Context<Self>) {
+    pub(crate) fn core_move_probe(
+        &mut self,
+        uid: u64,
+        target: Target,
+        version: CoreVersion,
+        cx: &mut Context<Self>,
+    ) {
         if self.core_moves.get(uid).is_some_and(|job| job.phase.busy()) {
             return;
         }
@@ -291,7 +300,7 @@ impl Backend {
             .name("core-move-probe".into())
             .spawn(move || worker::probe(target, &tx))
             .ok();
-        self.core_move_track(uid, MovePhase::Probing, None, rx, cx);
+        self.core_move_track(uid, version, MovePhase::Probing, None, rx, cx);
     }
 
     /// Start the move of core `uid` the user confirmed in its review.
@@ -305,13 +314,14 @@ impl Backend {
         let old = old_core_target(&self.config.servers, uid);
         let reports = self.reports.as_ref().map(|handle| handle.tx.clone());
         let initial = self.move_report_stamp(uid);
+        let version = form.version;
         let (tx, rx) = mpsc::channel();
         let (commands, answers) = mpsc::channel();
         std::thread::Builder::new()
             .name("core-move".into())
             .spawn(move || worker::run(uid, form, old, reports, initial, &tx, &answers))
             .ok();
-        self.core_move_track(uid, MovePhase::Running, Some(commands), rx, cx);
+        self.core_move_track(uid, version, MovePhase::Running, Some(commands), rx, cx);
     }
 
     /// Pass the user's answer to a move that waits on its old core.
@@ -373,6 +383,7 @@ impl Backend {
     fn core_move_track(
         &mut self,
         uid: u64,
+        version: CoreVersion,
         phase: MovePhase,
         commands: Option<mpsc::Sender<Command>>,
         rx: mpsc::Receiver<Event>,
@@ -438,6 +449,7 @@ impl Backend {
         self.core_moves.jobs.insert(
             uid,
             MoveJob {
+                version,
                 phase,
                 lines,
                 steps: Steps::default(),
