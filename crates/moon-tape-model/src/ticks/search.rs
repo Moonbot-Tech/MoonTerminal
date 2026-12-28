@@ -701,10 +701,7 @@ fn search<D: SampleItem>(
     // The strategies as they stand against the answer, on the slice both were fitted on: a best
     // below its own base is a search that could not reach the base — or one whose typed range
     // leaves the base's value out, which no restart stands on ([`pinned`]) — and the log says so.
-    let brief = |t: &Option<Tally>| {
-        t.as_ref()
-            .map(|t| (t.n, (t.profit * 100.0).round() / 100.0))
-    };
+    let rounded_profit = |t: &Tally| (t.profit * 100.0).round() / 100.0;
     // Which rule refused the base, when one did: how many deals' corridors it comes nearer
     // than, whether it inverts, whether it is guarded.
     let base_why = base_score.is_none().then(|| {
@@ -727,9 +724,11 @@ fn search<D: SampleItem>(
     });
     log::info!(
         target: crate::observe::TICKS_AXIS_TARGET,
-        "[x] ticks search: base (n, profit) {:?} against best {:?} over {} training deal(s), {} purged, {} left out; base refused by (inverts, deals nearer than their own corridor, guarded, unknown takes) {:?}; points refused by the corridor {}, by an unknown take {}, by an unjudged deal {}, by a deal left open {}, by the risk limits {}; points scored on entry fills read before {} of {}; stopped {}/{} ({})",
-        brief(&base_score),
-        brief(&score),
+        "[x] ticks search: base_n={:?} base_profit={:?} vs best_n={:?} best_profit={:?}, over {} training deal(s), {} purged, {} left out; base refused by (inverts, deals nearer than their own corridor, guarded, unknown takes) {:?}; points refused by the corridor {}, by an unknown take {}, by an unjudged deal {}, by a deal left open {}, by the risk limits {}; points scored on entry fills read before {} of {}; stopped {}/{} ({})",
+        base_score.as_ref().map(|t| t.n),
+        base_score.as_ref().map(rounded_profit),
+        score.as_ref().map(|t| t.n),
+        score.as_ref().map(rounded_profit),
         train.len(),
         purged,
         left_open.len(),
@@ -781,10 +780,12 @@ fn search<D: SampleItem>(
     if let Some(c) = candidate_out.as_ref() {
         log::info!(
             target: crate::observe::TICKS_AXIS_TARGET,
-            "[x] ticks search: candidate (closed n, profit) {:?}, {} left open, against the answer's {:?}: {:?}",
-            brief(&Some(c.train.clone())),
+            "[x] ticks search: candidate_closed_n={} candidate_profit={}, {} left open, vs answer_n={:?} answer_profit={:?}, parameters={:?}",
+            c.train.n,
+            rounded_profit(&c.train),
             c.open,
-            brief(&score),
+            score.as_ref().map(|t| t.n),
+            score.as_ref().map(rounded_profit),
             c.values
         );
     }

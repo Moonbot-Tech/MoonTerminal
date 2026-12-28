@@ -1,0 +1,178 @@
+//! Cross the value grammars with the writers and verify the surviving facts independently.
+
+use super::*;
+
+/// Independent input inventory, including inflections and abbreviated market diagnostics.
+const PRIVATE: &str = "key token secret password passwd pass pwd auth authorization bearer seed cookie пароль ключ токен секрет apikey apisecret passphrase mnemonic credential credentials privatekey signature sign jwt session пасс пассворд пароля паролем паролю пароли паролей ключа ключом ключу ключи ключей секрета секретом секреты секретов токена токеном токены токенов core server srv ядро сервер strat strategy стратегия group workspace группа preset пресет name login account acc email имя логин аккаунт host hostname ip addr address endpoint url адрес хост path dir folder file путь папка файл chat user username usr чат";
+const MONEY: &str = "size qty amount usd usdt balance equity pnl profit margin notional total value tp размер баланс сумма прибыль объём tp_b tp_l tp_s";
+const FACTS: &str = "BTC<Short> price=46.91 +3.7% 47ms order 48190 not found";
+const NAMES: &[&str] = &[
+    "VX QZ",
+    "VX<82 QZ",
+    "VX< 82 QZ",
+    "VX>82 QZ",
+    "VX>) QZ",
+    "VX, QZ",
+    "VX\" QZ",
+    "[VX] QZ",
+    "VX::QZ",
+    "VX% QZ",
+    "82 VX",
+    "82_63_75",
+    "VX ЖЩ",
+    "SOL",
+    "OPEN",
+    "8263",
+];
+
+/// Zero is the only mode in which a lower-case currency is evidence of money.
+fn export(cleaner: &mut Cleaner, text: &str, mode: usize) -> String {
+    match mode {
+        0 => cleaner.words(text),
+        1 => cleaner.quote(text),
+        _ => {
+            let source = if mode == 2 { Source::Own } else { Source::Core };
+            let mut log = cleaner.log(&format!("{text}\n"), source);
+            assert_eq!(log.dropped, 0, "{text:?}");
+            assert_eq!(log.text.pop(), Some('\n'));
+            log.text
+        }
+    }
+}
+
+/// Check fragments as short as two letters or digits without counting the public surroundings.
+fn verify(cleaner: &mut Cleaner, body: &str, private: &str, mode: usize, suffix: &str) {
+    let input = format!("{FACTS}\n{body}{suffix}");
+    let result = export(cleaner, &input, mode);
+    assert_eq!(export(cleaner, &result, mode), result, "{input:?}");
+    let rest = result
+        .strip_prefix(FACTS)
+        .unwrap_or_else(|| panic!("{input:?} -> {result:?}"));
+    for token in private.split(|c: char| !c.is_alphanumeric()) {
+        for pair in token.chars().collect::<Vec<_>>().windows(2) {
+            let fragment = pair.iter().collect::<String>();
+            assert!(!rest.contains(&fragment), "{input:?} -> {result:?}");
+        }
+    }
+    assert!(!rest.ends_with("=QZ"), "{input:?} -> {result:?}");
+    for fact in ["price=46.91", "3.7%", "failed", " > 9", "code=401"] {
+        if suffix.contains(fact) {
+            assert!(rest.contains(fact), "{input:?} -> {result:?}");
+        }
+    }
+}
+
+/// Rotate line wrapping and writers across the full name, heading and suffix product.
+fn identities() {
+    for configured in [true, false] {
+        let mut known = values();
+        known.coins.push("BTC".into());
+        if configured {
+            known.strategies = NAMES
+                .iter()
+                .enumerate()
+                .map(|(i, name)| (1, i as u64 + 1, (*name).into()))
+                .collect();
+        }
+        let mut cleaner = Cleaner::new(known).unwrap();
+        for (index, &name) in NAMES.iter().enumerate() {
+            for (place, heading) in PRIVATE
+                .split_whitespace()
+                .chain(["strategy <", "Kind: <", "strat 7 «", "other::", ""])
+                .enumerate()
+            {
+                let prose = matches!(heading, "" | "other::");
+                // Closed exceptions in free prose: no inventory for a deleted value,
+                // or an ambiguous bare coin / number. Numeric ids are also public in id slots.
+                let public = prose && (!configured || matches!(name, "SOL" | "8263"))
+                    || name == "8263"
+                        && matches!(
+                            heading,
+                            "core"
+                                | "server"
+                                | "srv"
+                                | "ядро"
+                                | "сервер"
+                                | "strat"
+                                | "strategy"
+                                | "стратегия"
+                        );
+                let private = if public { "" } else { name };
+                for (n, suffix) in [
+                    "",
+                    " code=401 failed",
+                    " price=46.91",
+                    " price=46.91 > 9",
+                    " rate=3.7%",
+                    " login=QZ",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let rotation = index + place + n;
+                    let value = name.replace(' ', ["\n  ", "\t", "  "][rotation % 3]);
+                    let body = match heading {
+                        "strategy <" | "Kind: <" => format!("({heading}{value}>)"),
+                        "strat 7 «" => format!("{heading}{value}»"),
+                        "" | "other::" => format!("{heading}{value}"),
+                        _ => format!("{heading}={value}"),
+                    };
+                    let mode = rotation % 4;
+                    verify(&mut cleaner, &body, private, mode, suffix);
+                }
+            }
+        }
+    }
+}
+
+/// A range is private under a heading, or when its last endpoint has a recognized unit.
+fn amounts() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    for (i, key) in MONEY.split_whitespace().chain([""]).enumerate() {
+        let heading = if key.is_empty() {
+            String::new()
+        } else {
+            format!("{key}=")
+        };
+        for (j, number) in ["82 635.75", "-826.75", "+826e-5", "826k"]
+            .iter()
+            .enumerate()
+        {
+            for (k, unit) in ["", " SOL", " USD", " sol"].iter().enumerate() {
+                for (r, range) in ["", "->753", "/753", "..753", "→753", "-753", "–753"]
+                    .iter()
+                    .enumerate()
+                {
+                    for before in [true, false] {
+                        let mode = (i + j + k + r + usize::from(before)) % 4;
+                        // Without a heading, a bare number or a non-unit in a quote is public.
+                        let public =
+                            key.is_empty() && (unit.is_empty() || *unit == " sol" && mode != 0);
+                        let percent = if before { "+3.7% " } else { "" };
+                        let after = if before {
+                            " code=401"
+                        } else {
+                            " 3.7% code=401"
+                        };
+                        let body = format!("{heading}{percent}{number}{range}{unit}");
+                        let private = if public { "" } else { "82 63 75 53 26" };
+                        verify(&mut cleaner, &body, private, mode, after);
+                        let result = export(&mut cleaner, &body, mode);
+                        assert_eq!(result.contains("3.7%"), before, "{body:?} -> {result:?}");
+                        assert_eq!(result.contains(number), public, "{body:?} -> {result:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A changed delimiter or writer must not expose fragments, consume evidence or change a repeat export.
+#[test]
+fn export_properties() {
+    let start = Instant::now();
+    identities();
+    amounts();
+    let elapsed = start.elapsed();
+    assert!(elapsed.as_secs_f64() < 2.0, "matrix took {elapsed:?}");
+}

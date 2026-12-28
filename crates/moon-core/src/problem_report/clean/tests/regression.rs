@@ -43,6 +43,8 @@ fn private_suffixes() {
         ("password=stem,other=tail next=1", "password=<ключ> next=1"),
         ("password=stem!extra=tail next=1", "password=<ключ> next=1"),
         ("password=(stem)tail", "password=<ключ>"),
+        ("password=(stem).tail", "password=<ключ>"),
+        ("account=\"Night\", Fox", "account=<имя>"),
         ("password=(stem)part=tail", "password=<ключ>"),
         ("account=\"Night\" Fox", "account=<имя>"),
         ("name=[Night] Fox code=5", "name=<имя> code=5"),
@@ -56,13 +58,16 @@ fn private_suffixes() {
 #[test]
 fn flattened_credentials() {
     let mut known = values();
-    known.secrets = ["", "Z", "Q7", "a8c", "Sample77Hidden"]
+    known.secrets = ["", "Z", "Q7", "a8c", "Sample77Hidden", "open", "my pass"]
         .map(String::from)
         .into();
     let mut cleaner = Cleaner::new(known).unwrap();
     for (input, expected) in [
         ("Z Q7 a8c", "<ключ> <ключ> <ключ>"),
         ("AZ Q77 xa8c", "AZ Q77 xa8c"),
+        ("stop entry", "stop entry"),
+        ("st op en", "st <ключ>"),
+        ("ok my pa  ss failed", "ok <ключ> failed"),
         ("ok Sample77 Hidden failed", "ok <ключ> failed"),
         ("Sample77\r\n  Hidden", "<ключ>"),
     ] {
@@ -111,6 +116,9 @@ fn private_identities() {
         ("strategy=CORE_B", "strategy=стратегия ?"),
         ("core=Night Fox", "core=Ядро 4"),
         ("CORE_A::timeout", "Ядро 1::timeout"),
+        ("CORE_A::CORE_B::CORE_C", "Ядро 1::Ядро 2::Ядро 3"),
+        ("CORE_A::CORE_B::", "Ядро 1::Ядро 2::"),
+        ("Ядро 1::2", "Ядро <адрес>"),
         ("other::CORE_B", "other::Ядро 2"),
         ("moon_core::feed::live", "moon_core::feed::live"),
         ("other::moon_core::feed", "other::moon_core::<имя>"),
@@ -129,6 +137,7 @@ fn task_brackets() {
         (1, 3, "SOL".into()),
         (1, 4, "42".into()),
         (1, 5, "Short".into()),
+        (1, 6, "RSI<30 Night Fox".into()),
     ];
     let mut cleaner = Cleaner::new(known).unwrap();
     for (input, expected) in [
@@ -137,6 +146,23 @@ fn task_brackets() {
             "strategy <Стратегия 2> price > 3",
         ),
         ("strategy <Old>20 Night Fox>", "strategy <стратегия ?>"),
+        ("strategy <EMA>30 Night Fox>", "strategy <стратегия ?>"),
+        (
+            "strategy <EMAfoo>) Night Fox> price=7",
+            "strategy <стратегия ?> price=7",
+        ),
+        ("strategy <RSI<30 Night Fox>", "strategy <Стратегия 6>"),
+        ("strategy <RSI< 30 Night Fox>", "strategy <стратегия ?>"),
+        ("strategy < RSI<30>", "strategy <стратегия ?>"),
+        (
+            "strategy <Old> DropsDetection: <Night Fox>",
+            "strategy <стратегия ?> DropsDetection: <стратегия ?>",
+        ),
+        (
+            "(strategy <Old>) AllowedDrop > TakeProfit",
+            "(strategy <стратегия ?>) AllowedDrop > TakeProfit",
+        ),
+        ("<SOL> price > 3", "<SOL> price > 3"),
         ("(strategy <Night Fox>)", "(strategy <стратегия ?>)"),
         (
             "DropsDetection: <SOL> <42>",
@@ -158,12 +184,18 @@ fn diagnostic_context() {
     let mut cleaner = Cleaner::new(known).unwrap();
     for (input, expected) in [
         ("SOL@my-box", "<id>"),
+        ("vasya@binance", "<id>"),
+        ("admin@trade", "<id>"),
         (r"DESK\SOL$@my-box", "<id>"),
         ("SOL@node-a", "<id>"),
         ("CORE_A@my-box:22", "<id>"),
         ("SOL@37.2", "SOL@37.2"),
         ("node.price:123", "<адрес>"),
         ("core=3: no session", "core=Ядро 3: no session"),
+        (
+            "core=3: no session, retry",
+            "core=Ядро 3: no session, retry",
+        ),
         (
             "tape catch-up core=3: listing stopped after 6 rows, replica page unavailable: failed",
             "tape catch-up core=Ядро 3: listing stopped after 6 rows, replica page unavailable: failed",
@@ -230,13 +262,19 @@ fn monetary_context() {
     let mut cleaner = Cleaner::new(known).unwrap();
     for (input, expected) in [
         ("Оплатил:250 USDT", "Оплатил:<сумма>"),
-        ("Оплатил:1.75 sol", "Оплатил:<сумма>"),
         ("1kBONK", "1kBONK"),
         ("1000BONK (48190)", "1000BONK (48190)"),
         ("1INCH", "1INCH"),
         ("2 1INCH", "<сумма>"),
-        ("2 1inch", "<сумма>"),
-        ("500 btc", "<сумма>"),
+        ("profit=250 3.5%", "profit=<сумма> 3.5%"),
+        ("amount=731 XALPHA: error", "amount=<сумма>: error"),
+        ("$250 3.5%", "<сумма> 3.5%"),
+        ("qty=1.5/3.0 5%", "qty=<сумма> 5%"),
+        ("pnl=+2.4% (+38.15)", "pnl=+2.4% (<сумма>)"),
+        ("pnl=+2.4% price=38.15", "pnl=+2.4% price=38.15"),
+        ("1.5/3.0 SOL", "<сумма>"),
+        ("100-120 USDT", "<сумма>"),
+        ("balance=100.5 → 120.7", "balance=<сумма>"),
         ("profit=1.25%", "profit=1.25%"),
         ("profit:10%", "profit:10%"),
         ("$1.25%", "$1.25%"),
@@ -246,7 +284,11 @@ fn monetary_context() {
         ("qty=1.5..3.0%", "qty=<сумма>..3.0%"),
         ("qty=1.5->3.0..5.5", "qty=<сумма>"),
         ("$1.5/3.0", "<сумма>"),
-        ("2 SOL -> 4 sol", "<сумма>"),
+        ("2 SOL -> 4 SOL", "<сумма>"),
+        (
+            "base_n=Some(8) base_profit=Some(5.5) vs best_n=Some(7) best_profit=Some(6.5), over 8 training deal(s)",
+            "base_n=Some(8) base_profit=<сумма> vs best_n=Some(7) best_profit=<сумма>, over 8 training deal(s)",
+        ),
         (
             "holdout_profit=None vs base_profit=None vs fact_profit=None, holdout_loses false",
             "holdout_profit=None vs base_profit=None vs fact_profit=None, holdout_loses false",
@@ -490,18 +532,54 @@ fn paths_addresses_and_sums() {
     ] {
         check(&mut cleaner, input, expected, &[private]);
     }
-    for sum in [
-        "$2k",
-        "$250K",
-        "500 usdt",
-        "500 руб",
-        "£20",
-        "¥300",
-        "100 BTC",
-        "500 btc",
-        "usdc 54",
-    ] {
+    for sum in ["$2k", "$250K", "£20", "¥300", "100 BTC"] {
         check(&mut cleaner, sum, "<сумма>", &[sum]);
+    }
+}
+
+/// A lowercase ticker in prose does not give a log permission to rewrite a diagnostic.
+#[test]
+fn lowercase_units_are_prose_only() {
+    let mut known = values();
+    known
+        .coins
+        .extend(["BTC", "1INCH", "ALL", "ANY", "FOR", "OPEN"].map(String::from));
+    let mut cleaner = Cleaner::new(known).unwrap();
+    for (input, prose, quote) in [
+        ("Оплатил:1.75 sol", "Оплатил:<сумма>", "Оплатил:1.75 sol"),
+        ("2 1inch", "<сумма>", "2 1inch"),
+        ("500 btc", "<сумма>", "500 btc"),
+        ("500 usdt", "<сумма>", "500 usdt"),
+        ("500 руб", "<сумма>", "500 руб"),
+        ("usdc 54", "<сумма>", "usdc 54"),
+        ("2 SOL -> 4 sol", "<сумма>", "<сумма> sol"),
+    ] {
+        assert_eq!(cleaner.words(input), prose);
+        assert_eq!(cleaner.quote(input), quote);
+        for source in [Source::Core, Source::Own] {
+            assert_eq!(
+                cleaner.log(&format!("{input}\n"), source).text,
+                format!("{quote}\n")
+            );
+        }
+    }
+    for fact in [
+        "order 48190 not found",
+        "HTTP 404 not found",
+        "30s",
+        "47ms",
+        "5m candle",
+        "4h",
+        "1.2s",
+        "in 3.4 s",
+        "59s",
+        "322m",
+        "1d",
+        "3 one",
+        "9 open",
+        "5 for all",
+    ] {
+        check(&mut cleaner, fact, fact, &[]);
     }
 }
 

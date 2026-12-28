@@ -274,12 +274,12 @@ fn money_word(token: &str) -> bool {
     })
 }
 
-/// Nested formatters have their own field names and are checked at their own call site.
-fn money_expression(mut expression: &[&str]) -> bool {
+/// Follow local projections of monetary fields, including closures passed to Option::map.
+fn money_expression(mut expression: &[&str], projections: &[(&str, bool)]) -> bool {
     while let Some((token, tail)) = expression.split_first() {
         if matches!(*token, "format" | "format_args") && tail.starts_with(&["!", "("]) {
             expression = &tail[2 + close(&tail[1..])..];
-        } else if money_word(token) {
+        } else if money_word(token) || bound(projections, token) {
             return true;
         } else {
             expression = tail;
@@ -289,9 +289,14 @@ fn money_expression(mut expression: &[&str]) -> bool {
 }
 
 /// Probe the public cleaner so field names cannot drift from the private classifier.
-fn unprotected_money(prefix: &str, expression: &[&str], key: &str) -> bool {
+fn unprotected_money(
+    prefix: &str,
+    expression: &[&str],
+    key: &str,
+    projections: &[(&str, bool)],
+) -> bool {
     use moon_core::problem_report::clean::{Cleaner, KnownValues, Source};
-    if !money_word(key) && !money_expression(expression) {
+    if !money_word(key) && !money_expression(expression, projections) {
         return false;
     }
     let Some(left) = prefix.trim_end().strip_suffix('=') else {
@@ -313,7 +318,12 @@ fn unprotected_money(prefix: &str, expression: &[&str], key: &str) -> bool {
 }
 
 /// Match a positional, numbered or named argument to its placeholder before checking the prefix.
-fn invalid(ts: &[&str], bindings: &[(&str, bool)], logged: bool) -> bool {
+fn invalid(
+    ts: &[&str],
+    bindings: &[(&str, bool)],
+    projections: &[(&str, bool)],
+    logged: bool,
+) -> bool {
     let args = arguments(ts);
     let Some(index) = args
         .iter()
@@ -355,7 +365,7 @@ fn invalid(ts: &[&str], bindings: &[(&str, bool)], logged: bool) -> bool {
         }
         let captured = [key];
         let expr = arg.map_or(&captured[..], |arg| value(arg));
-        if logged && unprotected_money(prefix, expr, key) {
+        if logged && unprotected_money(prefix, expr, key, projections) {
             return true;
         }
         if ["core ", "core=", "strat ", "group ", "preset "]
@@ -451,6 +461,7 @@ fn offenders(source: &str, stall: bool) -> Vec<String> {
     });
     let mut bad = Vec::new();
     let mut bindings = Vec::new();
+    let mut projections = Vec::new();
     let mut scopes = Vec::new();
     let mut writer_end = 0;
     let mut i = 0;
@@ -461,9 +472,11 @@ fn offenders(source: &str, stall: bool) -> Vec<String> {
             i += after_test_item(&ts[i..]);
             continue;
         } else if tail[0] == "{" {
-            scopes.push(bindings.len());
+            scopes.push((bindings.len(), projections.len()));
         } else if tail[0] == "}" {
-            bindings.truncate(scopes.pop().unwrap_or_default());
+            let (names, money) = scopes.pop().unwrap_or_default();
+            bindings.truncate(names);
+            projections.truncate(money);
         } else if tail[0] == "let" {
             let declaration = tail[1..].strip_prefix(&["mut"]).unwrap_or(&tail[1..]);
             let Some((name, rest)) = declaration.split_first() else {
@@ -477,9 +490,31 @@ fn offenders(source: &str, stall: bool) -> Vec<String> {
             if labelled || bound(&bindings, name) {
                 bindings.push((*name, labelled));
             }
+            let money = rest.strip_prefix(&["="]).is_some_and(|rhs| {
+                let rhs = rhs.strip_prefix(&["move"]).unwrap_or(rhs);
+                if !rhs.starts_with(&["|"]) {
+                    return false;
+                }
+                let Some(args_end) = rhs[1..].iter().position(|t| *t == "|") else {
+                    return false;
+                };
+                let body = &rhs[args_end + 2..];
+                let mut end = 0;
+                while end < body.len() && !matches!(body[end], ";" | "}") {
+                    if matches!(body[end], "(" | "[" | "{") {
+                        end += close(&body[end..]);
+                    }
+                    end += 1;
+                }
+                money_expression(&body[..end], &projections)
+            });
+            if money || bound(&projections, name) {
+                projections.push((*name, money));
+            }
         } else if tail[0] == "fn" {
             // Forwarded Display arguments in the sequence, archive and streamer log helpers.
             bindings.clear();
+            projections.clear();
             for (start, pair) in tail
                 .windows(2)
                 .take_while(|p| !matches!(p[0], "{" | ";"))
@@ -508,7 +543,7 @@ fn offenders(source: &str, stall: bool) -> Vec<String> {
                 writer_end = writer_end.max(i + end);
             }
             let log = matches!(&ts[..i], [.., "log", ":", ":", _, "!"] | [.., "log", "!"]);
-            if invalid(call, &bindings, i < writer_end)
+            if invalid(call, &bindings, &projections, i < writer_end)
                 || picks_files && log && dialog_path(call, ts.contains(&"download_moonbot"))
             {
                 bad.push(call.concat().replace(['\n', '\r'], ""));
@@ -546,6 +581,8 @@ fn log_labels_recognize_private_arguments_and_prefixes() {
         r#"anyhow::ensure!(ok, "bad {name}");"#,
         r#"log::warn!("limit {usd:.2}");"#,
         r#"log::info!("train {:+.2}", res.train.profit);"#,
+        r#"let brief = |t: &Tally| { (t.n, t.profit) }; log::info!("base {:?}", brief(t));"#,
+        r#"let brief = |t| t.profit; log::info!("answer {:?}", tally.map(brief));"#,
         r#"log::info!("held {holdout_profit}");"#,
         r#"log::info!("fitted {}", format!("vs {:?}", v.map(|b| b.profit)));"#,
         r#"log::info!("{}", if run { format!("profit={}", a.profit) } else { b.profit });"#,
@@ -575,6 +612,8 @@ fn log_labels_recognize_private_arguments_and_prefixes() {
         r#"format!("{}", core_label(id).identity());"#,
         r#"format!("{name} {title} {subject} {label} {usd} {size} {qty} {}", row.name);"#,
         r#"log::info!("usd={usd:.2}");"#,
+        r#"let brief = |t| t.profit; log::info!("answer_profit={:?}", tally.map(brief));"#,
+        r#"let brief = |t: &serde_json::Value| t.get("error"); log::info!("error {:?}", brief(t));"#,
         r#"log::info!("train_profit={:+.2} vs base_profit={:?}", train.profit, base.map(|b| b.profit));"#,
         r#"log::info!("fitted {}", format!("holdout_profit={}", h.profit));"#,
         r#"log::info!("qty_full={} tp_b={}", wallet.amount, balance);"#,

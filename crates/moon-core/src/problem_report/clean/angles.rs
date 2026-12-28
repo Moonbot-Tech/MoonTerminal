@@ -38,13 +38,53 @@ fn public(name: &str, known: &Known) -> bool {
         })
 }
 
+/// A wrapped explicit slot can contain comparisons. Only a new slot starts another name.
+fn explicit_name<'a>(tail: &'a str, known: &Known) -> &'a str {
+    if let Some(end) = known.strategy_end(tail) {
+        return &tail[..end];
+    }
+    let limit = tail
+        .match_indices(['<', '\r', '\n'])
+        .find_map(|(i, sign)| {
+            let stop = match sign {
+                "<" => strategy_prefix(&tail[..i]),
+                _ => {
+                    let after = &tail[i + 1..];
+                    !after
+                        .strip_prefix('\n')
+                        .unwrap_or(after)
+                        .starts_with([' ', '\t'])
+                }
+            };
+            stop.then_some(i)
+        })
+        .unwrap_or(tail.len());
+    let segment = &tail[..limit];
+    let end = segment
+        .rfind(">)")
+        .filter(|&i| {
+            let rest = &segment[i + 2..];
+            // The same punctuation inside a deleted name can precede its real closing sign.
+            !rest
+                .split('<')
+                .next()
+                .unwrap_or_default()
+                .match_indices('>')
+                .any(|(at, _)| rest[..at].ends_with(word))
+        })
+        .or_else(|| segment.rfind('>'))
+        .unwrap_or(limit);
+    &segment[..end]
+}
+
 /// Hide through the line ending if the core stopped writing before the closing bracket.
 pub(super) fn hide(record: &mut Record, source: Source, known: &Known) {
     static MARKER: LazyLock<Regex> = LazyLock::new(|| fixed(&format!("^{PLACEHOLDER}")));
     record.edit(|text, out| {
+        let mut embedded = known.embedded_angles(text).peekable();
         for (start, _) in text.match_indices('<') {
             let tail = &text[start..];
-            if start < out.at || tail.starts_with("< ") {
+            if start < out.at {
                 continue;
             }
             if tail.starts_with("<Short>") && text[..start].ends_with(word) {
@@ -52,19 +92,41 @@ pub(super) fn hide(record: &mut Record, source: Source, known: &Known) {
                 continue;
             }
             let explicit = strategy_prefix(&text[..start]);
-            if (!explicit && source == Source::Own) || MARKER.is_match(tail) {
+            if (!explicit && (source == Source::Own || tail.starts_with("< ")))
+                || MARKER.is_match(tail)
+            {
                 continue;
             }
             let from = start + 1;
+            if explicit {
+                let name = explicit_name(&text[from..], known);
+                out.hide(from..from + name.len(), &known.strategy(name));
+                continue;
+            }
+            while embedded.next_if(|span| span.end <= start).is_some() {}
+            if embedded.peek().is_some_and(|span| span.contains(&start)) {
+                continue;
+            }
             let segment = text[from..]
                 .split(['<', '\r', '\n'])
                 .next()
                 .unwrap_or_default();
-            let end = known.strategy_end(segment).or_else(|| segment.rfind('>'));
-            let name = &segment[..end.unwrap_or(segment.len())];
-            if end.is_some() && !explicit && public(name, known) {
+            // A bare comparison must not absorb a following assignment in the same record.
+            let segment = if let Some((before, _)) = segment.split_once('=') {
+                before
+                    .rsplit_once(char::is_whitespace)
+                    .map_or(segment, |(value, _)| value)
+            } else {
+                segment
+            };
+            if segment
+                .split_once('>')
+                .is_some_and(|(first, _)| public(first, known))
+            {
                 continue;
             }
+            let end = known.strategy_end(segment).or_else(|| segment.rfind('>'));
+            let name = &segment[..end.unwrap_or(segment.len())];
             out.hide(from..from + name.len(), &known.strategy(name));
         }
     });

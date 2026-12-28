@@ -5,6 +5,7 @@ use std::time::Instant;
 use super::*;
 use crate::feed::{core_snapshot_label, strat_label};
 
+mod matrix;
 mod regression;
 mod surroundings;
 
@@ -17,7 +18,9 @@ fn values() -> KnownValues {
             (3, "CORE_C".into()),
         ],
         shipped_presets: vec!["Скальпинг".into(), "Scalping".into()],
-        coins: vec!["SOL".into()],
+        coins: ["SOL", "NOT", "S", "M", "H", "D", "ONE", "ID", "MS"]
+            .map(String::from)
+            .into(),
         ..Default::default()
     }
 }
@@ -412,13 +415,17 @@ fn builds() {
 #[ignore = "timing on a full synthetic report"]
 fn three_mb() {
     let known = KnownValues {
-        cores: (1..=60).map(|id| (id, format!("CORE_{id}"))).collect(),
-        strategies: (1..=2000).map(|id| (1, id, format!("UNIT_{id}"))).collect(),
+        cores: (2..=60)
+            .map(|id| (id, format!("CORE_{id}")))
+            .chain([(1, "CORE_A".into())])
+            .collect(),
+        strategies: (1..=500).map(|id| (1, id, format!("UNIT_{id}"))).collect(),
+        coins: (1..=800).map(|id| format!("COIN_{id}")).collect(),
         secrets: sample_secrets(),
         ..Default::default()
     };
     let line = "11:22:16.418\tINFO\tmoon_core::feed\tCORE_60 UNIT_500 (48190) size=1.37, order sent\n\
-         11:22:16.418\tWARN\tсвязь прервана UNIT_2000 SamplePrivate0007\n";
+         11:22:16.418\tWARN\tсвязь прервана UNIT_499 SamplePrivate0007\n";
     let mut block = String::new();
     for (prefix, noise) in [
         ("", "XCORE_60 CORE_60X XUNIT_500 "),
@@ -453,7 +460,7 @@ fn three_mb() {
         assert_eq!(
             clean
                 .text
-                .matches("связь прервана Стратегия 2000 <ключ>\n")
+                .matches("связь прервана Стратегия 499 <ключ>\n")
                 .count(),
             count * copies
         );
@@ -461,7 +468,20 @@ fn three_mb() {
     };
     let small = measure(1);
     let large = measure(3);
-    assert!(large.as_secs_f64() <= 3.0, "3 MB took {large:?}");
+    let segments = 3 * 1024 * 1024 / 8;
+    let path = format!(
+        "11:22:16.418\tINFO\tmoon_core::feed\t{}\n",
+        "CORE_A::".repeat(segments)
+    );
+    let start = Instant::now();
+    let clean = cleaner.log(&path, Source::Own);
+    let repeated = start.elapsed();
+    eprintln!("{} path bytes in {repeated:?}", path.len());
+    assert_eq!(clean.dropped, 0);
+    assert_eq!(clean.text.matches("Ядро 1::").count(), segments);
+    assert!(!clean.text.contains("CORE_A"));
+    assert!(large.as_millis() < 200, "3 MB took {large:?}");
+    assert!(repeated.as_millis() < 200, "3 MB path took {repeated:?}");
     assert!(
         large < small * 5,
         "nonlinear growth: {small:?} -> {large:?}"

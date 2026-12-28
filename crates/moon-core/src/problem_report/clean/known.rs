@@ -61,6 +61,7 @@ pub(super) struct Known {
     names: HashMap<String, Name>,
     exact_words: HashSet<String>,
     pattern: Option<Regex>,
+    compound_paths: bool,
 }
 
 /// Bound the expanded Unicode and escape alternatives without rejecting large inventories.
@@ -214,6 +215,7 @@ impl Known {
             .filter(|s| !s.is_empty())
             .collect();
         keys.sort_unstable_by(|a, b| b.cmp(a));
+        known.compound_paths = keys.iter().any(|key| key.contains("::"));
         if !keys.is_empty() {
             let alternatives = alternatives(&keys, 0, 32);
             known.pattern = compile(format!(
@@ -241,14 +243,62 @@ impl Known {
 
     /// An internal '>' can belong to a strategy, while a later '>' can be a comparison.
     pub fn strategy_end(&self, segment: &str) -> Option<usize> {
-        let last = segment.rfind('>')?;
-        if !segment[..last].contains('>') {
-            return Some(last);
-        }
         self.strategy_prefix
             .as_ref()?
             .find(segment)
+            .filter(|m| {
+                let tail = &segment[m.end()..];
+                tail.is_empty()
+                    || tail.starts_with(|c: char| c.is_whitespace() || ")],.;:!?".contains(c))
+            })
             .map(|m| m.end() - 1)
+    }
+
+    /// Do not split a configured name at an embedded comparison in a core log.
+    pub fn embedded_angles<'a>(
+        &'a self,
+        text: &'a str,
+    ) -> impl Iterator<Item = std::ops::Range<usize>> + 'a {
+        self.pattern
+            .iter()
+            .flat_map(move |re| re.find_iter(text))
+            .filter(|m| m.as_str().contains('<'))
+            .map(|m| m.range())
+    }
+
+    /// A path made entirely of unambiguous private identifiers can share a single alias slot.
+    /// Fall back to the full grammar for mixed paths and names spanning multiple segments.
+    fn private_path(&self, text: &str) -> Option<String> {
+        if self.compound_paths {
+            return None;
+        }
+        let mut path = String::new();
+        let mut key = String::new();
+        for segment in text.split_terminator("::") {
+            if segment.is_empty()
+                || !segment
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                || path.is_empty() && CRATES.contains(&segment)
+            {
+                return None;
+            }
+            key.clear();
+            key.push_str(segment);
+            key.make_ascii_lowercase();
+            let name = self.names.get(&key)?;
+            if name.weak || diagnostic_word(&key) && !self.exact_words.contains(segment) {
+                return None;
+            }
+            if !path.is_empty() {
+                path.push_str("::");
+            }
+            path.push_str(&name.alias);
+        }
+        if text.ends_with("::") {
+            path.push_str("::");
+        }
+        Some(path)
     }
 
     /// Keep module paths and case-distinct log words while retaining private header classes.
@@ -258,9 +308,30 @@ impl Known {
             return slots;
         };
         record.edit(|text, out| {
+            let mut previous = None;
             for m in pattern.find_iter(text) {
-                if !code && workspace_segment(&text[..m.start()], m.as_str(), &text[m.end()..]) {
-                    continue;
+                if text[m.end()..].starts_with("::")
+                    && (m.start() == 0 || text[..m.start()].ends_with(char::is_whitespace))
+                {
+                    if let Some(path) = self.private_path(&text[m.start()..]) {
+                        out.hide(m.start()..text.len(), &path);
+                        break;
+                    }
+                }
+                if !code {
+                    let workspace = match previous {
+                        Some((end, root))
+                            if text.get(end..m.start()) == Some("::")
+                                && m.as_str().chars().all(super::word) =>
+                        {
+                            root
+                        }
+                        _ => workspace_segment(&text[..m.start()], m.as_str(), &text[m.end()..]),
+                    };
+                    previous = Some((m.end(), workspace));
+                    if workspace {
+                        continue;
+                    }
                 }
                 let key = normalized(m.as_str());
                 let name = self.names.get(&key);
@@ -301,20 +372,23 @@ impl Known {
     }
 }
 
-/// Walk back through adjacent Rust identifiers only, stopping at prose or a foreign root.
+/// Bound the lookbehind even for a record consisting entirely of repeated path segments.
 fn workspace_segment(mut before: &str, name: &str, after: &str) -> bool {
     if !(before.ends_with("::") || after.starts_with("::")) || !name.chars().all(super::word) {
         return false;
     }
     let mut root = name;
-    while let Some(head) = before.strip_suffix("::") {
+    for _ in 0..16 {
+        let Some(head) = before.strip_suffix("::") else {
+            return CRATES.contains(&root);
+        };
         before = head.trim_end_matches(super::word);
         root = &head[before.len()..];
         if root.is_empty() {
             return false;
         }
     }
-    CRATES.contains(&root)
+    false
 }
 
 /// Standalone names use the report's capitalized form, labels have their own grammar.

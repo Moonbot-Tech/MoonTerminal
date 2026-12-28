@@ -52,6 +52,13 @@ pub(super) const SUFFIXES: &[&str] = &[
 /// Abbreviated monetary fields in market diagnostics.
 pub(super) const TURNOVER: &[&str] = &["tp_b", "tp_l", "tp_s"];
 
+/// Common prose, durations and diagnostics which also occur in ticker inventories.
+pub(super) const ORDINARY_UNITS: &[&str] = &[
+    "ms", "s", "m", "h", "d", "not", "one", "in", "id", "me", "on", "for", "any", "all", "open",
+    "and", "the", "out", "now", "new", "off", "low", "high", "next", "over", "per", "day", "min",
+    "sec", "time", "from", "with", "left", "sent", "last", "first", "more", "near", "back", "up",
+];
+
 /// Report aliases and sink markers that angle brackets cannot turn into strategies.
 pub(super) const PLACEHOLDER: &str = r"<(?:ключ|имя|адрес|путь|id|сумма|скрыто|группа|свой пресет|addr|home|temp|data|стратегия \?|Стратегия [0-9]+)>";
 

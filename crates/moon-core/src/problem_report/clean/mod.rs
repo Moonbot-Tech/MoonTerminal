@@ -40,7 +40,7 @@ pub struct Cleaned {
 /// Holds sensitive literal patterns and stable numbers for cores missing from the snapshot.
 pub struct Cleaner {
     known: Known,
-    secrets: Option<Regex>,
+    secrets: secrets::Patterns,
     gone: HashMap<u64, usize>,
 }
 
@@ -72,18 +72,19 @@ impl Cleaner {
 
     /// Keep the trader's text readable, visibly marking suspicious fragments.
     pub fn words(&mut self, text: &str) -> String {
-        self.clean(text, None, false)
+        self.clean(text, None, false, true)
             .unwrap_or_else(|| "<скрыто>".into())
     }
 
-    /// Treat a foreign error embedded in a report section like the trader's words.
+    /// Quoted diagnostics use the same case-sensitive units as logs.
     pub fn quote(&mut self, text: &str) -> String {
-        self.words(text)
+        self.clean(text, None, false, false)
+            .unwrap_or_else(|| "<скрыто>".into())
     }
 
     /// Clean a code place or a stack frame that `crash_text` has already validated.
     pub fn code(&mut self, text: &str) -> String {
-        self.clean(text, None, true)
+        self.clean(text, None, true, false)
             .unwrap_or_else(|| "<скрыто>".into())
     }
 
@@ -111,7 +112,7 @@ impl Cleaner {
                 continue;
             };
             let body = line.strip_suffix('\r').unwrap_or(line);
-            if let Some(clean) = self.clean(body, Some(source), false) {
+            if let Some(clean) = self.clean(body, Some(source), false, false) {
                 result.text.push_str(&clean);
                 result.text.push_str(&record[body.len()..]);
             } else {
@@ -122,16 +123,22 @@ impl Cleaner {
     }
 
     /// Work on the whole record so a newline or nested label cannot expose half a key.
-    fn clean(&mut self, text: &str, source: Option<Source>, code: bool) -> Option<String> {
+    fn clean(
+        &mut self,
+        text: &str,
+        source: Option<Source>,
+        code: bool,
+        prose: bool,
+    ) -> Option<String> {
         let mut record = Record::new(text);
-        secrets::hide(&mut record, self.secrets.as_ref());
+        secrets::hide(&mut record, &self.secrets);
         self.labels(&mut record);
         if !code {
             angles::hide(&mut record, source.unwrap_or(Source::Own), &self.known);
         }
         let slots = self.known.hide(&mut record, code);
         self.fields(&mut record, &slots);
-        shapes::hide(&mut record, &self.known, code);
+        shapes::hide(&mut record, &self.known, code, prose);
         let suspect = !code && leftovers::hide(&mut record);
         (!suspect || source.is_none()).then(|| record.finish())
     }

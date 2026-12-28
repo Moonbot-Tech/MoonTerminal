@@ -181,11 +181,21 @@ fn spans<'a>(
             }
             let mut from = h.from;
             let mut end = from;
-            let quantity = known
-                .filter(|_| kind == Kind::Sum)
-                .and_then(|k| super::shapes::quantity_end(&text[from..], &k.coins));
-            let closed = if let Some(length) = quantity {
-                end += length;
+            let quantity = known.filter(|_| kind == Kind::Sum).and_then(|k| {
+                // An uppercase unit can itself precede a colon and look like a heading.
+                let limit = fields.peek().map_or(text.len(), |next| {
+                    if next.colon && next.kind.is_none() && !next.counter {
+                        next.from
+                    } else {
+                        next.start
+                    }
+                });
+                let value = text.get(from..limit)?.split(['\r', '\n']).next()?;
+                super::shapes::quantity(value, &k.coins)
+            });
+            let closed = if let Some(range) = quantity {
+                end += range.end;
+                from += range.start;
                 while fields.next_if(|next| next.start < end).is_some() {}
                 true
             } else if let Some((width, len)) = enclosure(&text[from..]) {
@@ -196,13 +206,17 @@ fn spans<'a>(
                 let after = text[end..].trim_start_matches([' ', '\t']);
                 let separated = after.is_empty()
                     || after.starts_with(['\r', '\n'])
-                    || kind == Kind::Sum && after.starts_with("vs ")
+                        && !after
+                            .trim_start_matches(['\r', '\n'])
+                            .starts_with([' ', '\t'])
+                    || kind == Kind::Sum
+                        && (after.starts_with("vs ")
+                            || after.starts_with(',') && text[from..].starts_with("Some("))
                     || after.len() < text.len() - end
                         && fields
                             .peek()
                             .is_some_and(|next| next.start == text.len() - after.len());
-                let closed =
-                    separated || after.starts_with([',', ';', ')', ']', '}', '.', ':', '"', '\'']);
+                let closed = separated || text[end..].starts_with([')', ']', '}', '»']);
                 if closed && !separated && width > 0 && len > width * 2 {
                     from += width;
                     end -= width;
@@ -215,7 +229,18 @@ fn spans<'a>(
                 loop {
                     let limit = fields.peek().map_or(text.len(), |next| next.start);
                     let part = &text[end..limit];
-                    let line = part.split(['\r', '\n']).next().unwrap_or_default();
+                    // An indented continuation still belongs to the private value.
+                    let line = part
+                        .match_indices(['\r', '\n'])
+                        .find_map(|(i, _)| {
+                            let after = &part[i + 1..];
+                            (!after
+                                .strip_prefix('\n')
+                                .unwrap_or(after)
+                                .starts_with([' ', '\t']))
+                            .then_some(&part[..i])
+                        })
+                        .unwrap_or(part);
                     let length = match kind {
                         Kind::Sum => line.find(LABEL).filter(|&i| i > 0).unwrap_or(line.len()),
                         _ => line.len(),
@@ -292,7 +317,7 @@ fn resolved(value: &str, kind: Kind) -> Option<&str> {
         // The session and tape writers put the numeric uid immediately before the reason.
         static LISTING: LazyLock<Regex> =
             LazyLock::new(|| fixed(r"^: (?:listing stopped after|listed) [0-9]+ rows\b"));
-        if tail == ": no session" || LISTING.is_match(tail) {
+        if matches!(tail, ": no session" | ": no session, retry") || LISTING.is_match(tail) {
             return Some(head);
         }
     }

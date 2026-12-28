@@ -39,9 +39,39 @@ fn spelling(value: &str) -> String {
     pattern
 }
 
+/// The flattened view removes both a writer's wraps and the passphrase's own spaces.
+pub(super) struct Patterns {
+    original: Option<Regex>,
+    compact: Option<Regex>,
+}
+
 /// Short credentials require whole tokens so a one-letter login cannot censor prose.
-pub(super) fn compile(mut values: Vec<String>) -> Result<Option<Regex>, &'static str> {
+pub(super) fn compile(mut values: Vec<String>) -> Result<Patterns, &'static str> {
     values.sort_unstable_by_key(|s| std::cmp::Reverse(s.len()));
+    let compact = if values
+        .iter()
+        .any(|v| v.contains(char::is_whitespace) || v.chars().count() < 4)
+    {
+        let mut joined: Vec<_> = values
+            .iter()
+            .map(|v| {
+                let mut value = v.clone();
+                value.retain(|c| !c.is_whitespace());
+                value
+            })
+            .collect();
+        joined.sort_unstable_by_key(|s| std::cmp::Reverse(s.len()));
+        known::compile(
+            joined
+                .iter()
+                .map(|s| spelling(s))
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("|"),
+        )?
+    } else {
+        None
+    };
     let patterns: Vec<_> = values
         .into_iter()
         .filter_map(|v| {
@@ -55,16 +85,20 @@ pub(super) fn compile(mut values: Vec<String>) -> Result<Option<Regex>, &'static
             }
         })
         .collect();
-    known::compile(patterns.join("|"))
+    Ok(Patterns {
+        original: known::compile(patterns.join("|"))?,
+        compact,
+    })
 }
 
 /// Search the original as well as a view joined across line wraps and intervening labels.
-pub(super) fn hide(record: &mut Record, pattern: Option<&Regex>) {
+pub(super) fn hide(record: &mut Record, patterns: &Patterns) {
+    let pattern = patterns.original.as_ref();
     // A field mask would otherwise destroy the first half of a wrapped literal.
     if let Some(pattern) = pattern {
         wrapped(record, pattern, false);
         // The disk, ring and panic writers replace every line break with a space.
-        wrapped(record, pattern, true);
+        wrapped(record, patterns.compact.as_ref().unwrap_or(pattern), true);
         // A field pass can split a configured secret at a wrap or an apparent assignment.
         record.edit(|text, out| {
             if text.contains(['\r', '\n', '=']) {
@@ -90,7 +124,7 @@ fn wrapped(record: &mut Record, pattern: &Regex, flattened: bool) {
     record.edit(|text, out| {
         let labels = text.contains('«') && LABELS.is_match(text);
         let reflowed = if flattened {
-            text.contains(' ')
+            text.contains([' ', '\t'])
         } else {
             text.contains(['\r', '\n']) || labels
         };
@@ -134,7 +168,11 @@ fn wrapped(record: &mut Record, pattern: &Regex, flattened: bool) {
             else {
                 continue;
             };
-            if last + 1 - start > m.as_str().len() {
+            if last + 1 - start > m.as_str().len()
+                && (!flattened
+                    || (!text[..start].ends_with(super::word)
+                        && !text[last + 1..].starts_with(super::word)))
+            {
                 out.hide(start..last + 1, "<ключ>");
             }
         }
