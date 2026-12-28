@@ -1,4 +1,4 @@
-//! Strip-local differences take priority over positional numbers.
+//! Strip-local differences take priority over positional numbers and use local labels.
 
 use super::*;
 use moon_core::config::presets::sections::blocks::{
@@ -19,6 +19,59 @@ fn suffix(kind: &str, settings: BlockSettings, label: Option<&str>) -> Option<St
         |name| (name == copy).then_some(&entry),
         |uid| Some(if uid == 2 { "CORE_B" } else { "CORE_C" }.into()),
     )
+}
+
+/// A special setting on the bare original must not turn its ordinary twin into a number.
+#[test]
+fn original_only_overrides_have_spoken_defaults() {
+    crate::test_locale::warm();
+    let _locale = crate::test_locale::force("en");
+    let table = |cores| BlockEntry {
+        settings: Some(BlockSettings::Table(TableBlock {
+            cores,
+            real: None,
+            filter_row: None,
+            columns: None,
+        })),
+        ..Default::default()
+    };
+    let original = table(TableCores::Uids(vec![2]));
+    let names = ["Orders", "Orders~copy"].map(String::from);
+    for (core, expected) in [
+        (TableCores::Active, "Active core"),
+        (TableCores::All, "All cores"),
+    ] {
+        let copy = table(core);
+        assert_eq!(
+            distinguish(
+                &names[1],
+                &names,
+                |n| Some(if n == names[0] { &original } else { &copy }),
+                |_| Some("CORE_B".into())
+            )
+            .as_deref(),
+            Some(expected)
+        );
+    }
+    let book = BlockEntry {
+        settings: Some(BlockSettings::Books(BooksBlock {
+            style: Some(BookKind::Ladder),
+            venues: None,
+            coin: CoinRef::Stack,
+        })),
+        ..Default::default()
+    };
+    let names = ["ExchangeBooks", "ExchangeBooks~copy"].map(String::from);
+    assert_eq!(
+        distinguish(
+            &names[1],
+            &names,
+            |n| (n == names[0]).then_some(&book),
+            |_| None
+        )
+        .as_deref(),
+        Some("Depth")
+    );
 }
 
 /// A lower-priority trade mode must not replace a more useful core or custom label.

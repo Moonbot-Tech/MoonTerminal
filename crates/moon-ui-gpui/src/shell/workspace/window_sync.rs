@@ -9,11 +9,20 @@ impl Shell {
     pub(in crate::shell) fn sync_chart_hosts(&mut self, cx: &mut Context<Shell>) {
         use moon_core::config::presets::ids::{BlockKind, kind_of};
         let dock = self.dock.read(cx).topology_by_name(cx);
-        crate::persistence::twin_label::sync(&self.group, &dock, &self.backend, cx);
+        crate::panels::instance::twin_label::sync(&self.group, &dock, &self.backend, cx);
         let ordered: Vec<_> = dock
             .panel_names()
             .into_iter()
             .filter(|name| kind_of(name) == Some(BlockKind::Chart))
+            .collect();
+        let parked = if let Some(classic) = &self.classic_dock_layout {
+            classic.panel_names()
+        } else {
+            self.editor.parked_charts.clone()
+        };
+        self.editor.parked_charts = parked
+            .into_iter()
+            .filter(|name| kind_of(name) == Some(BlockKind::Chart) && !ordered.contains(name))
             .collect();
         if self.chart_hosts.as_ref() == Some(&ordered) {
             return;

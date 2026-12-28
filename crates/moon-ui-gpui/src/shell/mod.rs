@@ -86,6 +86,8 @@ pub(crate) struct Shell {
     dock_extent: Rc<std::cell::Cell<Size<Pixels>>>,
     /// MoonUI emits the final layout again when the drag ends.
     dock_dragging: Rc<std::cell::Cell<bool>>,
+    /// Per-window editor projection and deferred changes during native drags.
+    editor: workspace::EditorState,
     /// Full local Classic layout retained while Auto applies the shared name-only topology.
     classic_dock_layout: Option<DockNamedLayout>,
     /// Exact docked Classic panel identities suspended because Auto intentionally excludes them.

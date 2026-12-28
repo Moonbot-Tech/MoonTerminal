@@ -2,6 +2,12 @@
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 
+dock.twin.active_core: "Etkin çekirdek"
+dock.twin.set: "Küme"
+dock.twin.default: "Varsayılan"
+dock.twin.shared_coin: "Ortak coin"
+dock.twin.stack_coin: "Grafik coini"
+
 # --- Bottom-dock tabs ---
 dock.tab.charts: "Grafikler"
 dock.tab.exchange_books: "Borsa emir defterleri"

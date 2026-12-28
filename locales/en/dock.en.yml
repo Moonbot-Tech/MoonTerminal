@@ -2,6 +2,12 @@
 # rust-i18n `_version: 1` format: one language per file, flat dotted keys. Interpolation: %{var}.
 _version: 1
 
+dock.twin.active_core: "Active core"
+dock.twin.set: "Set"
+dock.twin.default: "Default"
+dock.twin.shared_coin: "Shared coin"
+dock.twin.stack_coin: "Chart coin"
+
 # --- Bottom-dock tabs ---
 dock.tab.charts: "Charts"
 dock.tab.exchange_books: "Exchange books"

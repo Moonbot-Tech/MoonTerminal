@@ -287,16 +287,16 @@ impl Shell {
             |this, _, event: &super::presets::sections::auto_dock::AutoApplied, window, cx| {
                 if this.applied_workspace_mode == moon_core::config::WorkspaceMode::AutoTrading {
                     if this.backend.read(cx).presets.live_auto.engine.is_some() {
-                        this.sync_editor_auto(event.0.clone(), None, window, cx);
+                        this.sync_editor_auto(event.0.clone(), None, true, window, cx);
                         this.backend
                             .update(cx, |b, _| b.set_auto_dock_shares(Vec::new()));
-                    } else {
-                        this.sync_auto_dock_topology(None, window, cx);
-                        // The sync had only the initiating window's pixels. Refit to this window's shares.
-                        this.auto_fit.remember_preset(&event.0);
-                        this.refit_dock(window, cx);
-                        this.save_auto_shares(cx);
+                        return;
                     }
+                    this.sync_auto_dock_topology(None, window, cx);
+                    // Refit the initiating window's pixels to this window's shares.
+                    this.auto_fit.remember_preset(&event.0);
+                    this.refit_dock(window, cx);
+                    this.save_auto_shares(cx);
                     this.dock.update(cx, |dock, app| {
                         super::presets::sections::manual_dock::activate_layout(
                             &event.0, dock, window, app,
@@ -336,6 +336,9 @@ impl Shell {
                         return;
                     }
                     DockEvent::PanelActivated { panel_name } => {
+                        if auto {
+                            this.remember_editor_tab(panel_name, cx);
+                        }
                         if let Some(panel_name) = super::workspace::auto_workspace_tab_to_persist(
                             auto,
                             this.applying_auto_topology,
@@ -614,6 +617,7 @@ impl Shell {
             workspace_scroll: Default::default(),
             auto_fit: Default::default(),
             dock_dragging: Default::default(),
+            editor: Default::default(),
             applying_auto_topology: false,
             auto_topology_guard_generation: 0,
             rail_split: crate::controls::held_split::HeldSplit::new(cx),

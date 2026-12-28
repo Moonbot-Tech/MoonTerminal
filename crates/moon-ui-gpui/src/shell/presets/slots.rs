@@ -125,7 +125,11 @@ pub(super) fn manual_reference(state: &PresetState, group: &str) -> Option<Prese
 
 /// Remember the dock just before a panel leaves it for a window of its own. Every later capture
 /// reads the panel's slot from here, after a restart too.
-fn remember_dock(state: &mut PresetState, group: &str, dock: serde_json::Value) {
+pub(in crate::shell) fn remember_dock(
+    state: &mut PresetState,
+    group: &str,
+    dock: serde_json::Value,
+) {
     let id = state.active(group, PresetMode::Manual);
     state.remember(group, &id, Sections::from([("manual_dock".into(), dock)]));
 }
@@ -487,7 +491,7 @@ pub(super) fn fixed_px(node: &Node) -> Option<f32> {
 }
 
 /// A returning slot can take a split past its whole extent, which the format rejects.
-fn normalize(node: &mut Node) {
+pub(super) fn normalize(node: &mut Node) {
     let Node::Split { children, .. } = node else {
         return;
     };

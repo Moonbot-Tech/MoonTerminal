@@ -2,7 +2,7 @@
 
 use moon_core::config::presets::{
     Axis, PresetMode, PresetNode as Node, PresetState, PresetTopology,
-    allocate::{Slot, allocate},
+    allocate::{Slot, allocate, native_lengths, resize_split},
 };
 use moon_ui::{DockTopologyByName, DockTopologySide};
 
@@ -24,6 +24,11 @@ pub(in crate::shell) fn marked(state: &PresetState, group: &str, mode: PresetMod
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static DECODES:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};
+}
+
 /// Read the last portable choice, including edits made before restarting.
 pub(in crate::shell) fn wish(
     state: &PresetState,
@@ -33,6 +38,8 @@ pub(in crate::shell) fn wish(
     if !marked(state, group, mode) {
         return None;
     }
+    #[cfg(test)]
+    DECODES.with(|count| count.set(count.get() + 1));
     let tree = match mode {
         PresetMode::Manual => slots::manual_reference(state, group),
         PresetMode::Auto => {
@@ -68,11 +75,17 @@ fn resolve(node: &mut Node, slots: &mut impl Iterator<Item = Slot>) -> Extent {
                     && matches!(child, Node::Panel { name, .. }
                     if crate::persistence::panel_meta::strip_height(name).is_some()))
         };
-        let rest = children
-            .iter()
-            .position(|(child, fraction)| fraction.is_none() && flexible(child))
-            .or_else(|| children.iter().position(|(child, _)| flexible(child)))
-            .unwrap_or(0);
+        // The last divider writes the last slot. Every other divider writes the
+        // preceding slot. Only the penultimate slot is never overwritten.
+        let rest = children.len().saturating_sub(2);
+        let rest = if children.get(rest).is_some_and(|(node, _)| flexible(node)) {
+            rest
+        } else {
+            children
+                .iter()
+                .position(|(child, _)| flexible(child))
+                .unwrap_or(rest)
+        };
         for (i, (child, size)) in children.iter_mut().enumerate() {
             let child_extent = resolve(child, slots);
             *size = (i != rest).then_some(child_extent[d]);
@@ -175,27 +188,59 @@ fn same_size(live: Option<f32>, projected: Option<f32>) -> bool {
     }
 }
 
-/// A tab activation or reorder does not make the enclosing split a new slot.
-fn same_slot(a: &Node, b: &Node) -> bool {
-    let mut left = slots::names(a);
-    let mut right = slots::names(b);
-    left.sort_unstable();
-    right.sort_unstable();
-    left == right
+/// Pair successors by largest overlap first. Equal overlaps prefer the old position,
+/// and a moved tab cannot make two strips inherit the same slot.
+fn successors(live: &[(Node, Option<f32>)], saved: &[(Node, Option<f32>)]) -> Vec<Option<usize>> {
+    let names = |children: &[(Node, Option<f32>)]| {
+        children
+            .iter()
+            .map(|(n, _)| slots::names(n))
+            .collect::<Vec<_>>()
+    };
+    let (a, b) = (names(live), names(saved));
+    let mut candidates = Vec::new();
+    for (i, current) in a.iter().enumerate() {
+        for (j, old) in b.iter().enumerate() {
+            let shared = current.iter().filter(|n| old.contains(n)).count();
+            if shared > 0 {
+                candidates.push((std::cmp::Reverse(shared), i.abs_diff(j), i, j));
+            }
+        }
+    }
+    candidates.sort_unstable();
+    let mut result = vec![None; live.len()];
+    let mut used = vec![false; saved.len()];
+    for (_, _, i, j) in candidates {
+        if result[i].is_none() && !used[j] {
+            result[i] = Some(j);
+            used[j] = true;
+        }
+    }
+    result
 }
 
-/// Recover lost wrappers and sizes by panel identity. A native drag changes only the
-/// basis MoonUI wrote, even when it also moved the rendered edge of a flexible slot.
-fn recover(out: &mut Node, live: &Node, saved: &Node, projected: &Node) {
+/// A new strip keeps its own height. A native drag down to the floor is a touch,
+/// not an instruction to make a one-line strip four lines high.
+fn short_row(node: &Node) -> bool {
+    slots::fixed_px(node)
+        .or_else(|| match node {
+            Node::Panel { name, .. } => crate::persistence::panel_meta::strip_height(name),
+            _ => None,
+        })
+        .is_some_and(|h| h < topology::MIN_SLOT_PX)
+}
+
+/// Restore the sizing policy through tab moves and MoonUI's collapsed singletons.
+/// Recurse with the projected parent length: moving an outer edge is not an inner drag.
+fn recover(out: &mut Node, live: &Node, saved: &Node, projected: &Node, extent: Extent) {
     if let Node::Split {
         children,
         fixed_px,
         axis,
     } = saved
         && let [(only, fraction)] = children.as_slice()
-        && same_slot(live, only)
     {
-        recover(out, live, only, projected);
+        recover(out, live, only, projected, extent);
         *out = Node::Split {
             axis: *axis,
             fixed_px: *fixed_px,
@@ -203,10 +248,30 @@ fn recover(out: &mut Node, live: &Node, saved: &Node, projected: &Node) {
         };
         return;
     }
-    if let Node::Panel { .. } = live
-        && same_slot(live, saved)
-    {
-        *out = saved.clone();
+    if let Node::Tabs { panels, active } = out {
+        if let Node::Tabs { active: choice, .. } = saved {
+            *active = choice.clone().filter(|n| panels.contains(n));
+        }
+        if let Some(px) = slots::fixed_px(saved) {
+            *out = Node::Split {
+                axis: Axis::Vertical,
+                fixed_px: Some(px),
+                children: vec![(std::mem::take(out), None)],
+            };
+        }
+        return;
+    }
+    if let Node::Panel { name, .. } = live {
+        match saved {
+            Node::Panel { name: old, .. } if old == name => *out = saved.clone(),
+            Node::Tabs { panels, active } if panels.contains(name) => {
+                *out = Node::Tabs {
+                    panels: vec![name.clone()],
+                    active: active.clone().filter(|n| n == name),
+                };
+            }
+            _ => {}
+        }
         return;
     }
     let (
@@ -232,29 +297,70 @@ fn recover(out: &mut Node, live: &Node, saved: &Node, projected: &Node) {
         return;
     }
     *fixed_px = *fixed;
-    for ((child, fraction), (actual, px)) in children.iter_mut().zip(raw) {
-        let Some((source, wish)) = wishes.iter().find(|(node, _)| same_slot(actual, node)) else {
+    let d = usize::from(*axis == Axis::Vertical);
+    let bases: Vec<_> = expected.iter().map(|(_, size)| *size).collect();
+    let lengths = native_lengths(&bases, extent[d], dividers(2));
+    let matched = successors(raw, wishes);
+    let same_order =
+        raw.len() == wishes.len() && matched.iter().enumerate().all(|(i, j)| *j == Some(i));
+    let mut drag = None;
+    for (i, ((child, fraction), (actual, px))) in children.iter_mut().zip(raw).enumerate() {
+        let Some(j) = matched[i] else {
             continue;
         };
-        let Some((target, basis)) = expected.iter().find(|(node, _)| same_slot(actual, node))
-        else {
+        let Some((target, basis)) = expected.get(j) else {
             continue;
         };
-        recover(child, actual, source, target);
-        let fixed = slots::fixed_px(source);
-        let floor = *axis == Axis::Vertical
-            && fixed.is_some_and(|n| n < topology::MIN_SLOT_PX)
-            && same_size(*px, Some(topology::MIN_SLOT_PX));
-        if same_size(*px, *basis) || floor {
-            *fraction = *wish;
-        } else if fixed.is_some()
-            && let Node::Panel { fixed_px, .. } | Node::Split { fixed_px, .. } = child
+        let (source, wish) = &wishes[j];
+        let mut inner = extent;
+        inner[d] = lengths[j];
+        recover(child, actual, source, target, inner);
+        *fraction = *wish;
+        if same_order
+            && !same_size(*px, *basis)
+            && let Some(size) = px
+            && !(d == 1 && short_row(source) && same_size(*px, Some(topology::MIN_SLOT_PX)))
         {
-            *fixed_px = px.filter(|n| *n <= Node::MAX_FIXED_PX);
-            if fixed_px.is_some() {
-                *fraction = Some(0.);
-            }
+            drag = Some((i, *size));
         }
+    }
+    if let Some((i, basis)) = drag {
+        let live_bases: Vec<_> = raw.iter().map(|(_, size)| *size).collect();
+        let actual = native_lengths(&live_bases, extent[d], dividers(2));
+        // A fully specified native split ignores the first basis while painting.
+        // Its newly recorded position still expresses the requested edge.
+        if (i == 0 && live_bases.iter().all(Option::is_some))
+            || actual
+                .iter()
+                .zip(&lengths)
+                .any(|(a, b)| (a - b).abs() > 0.5)
+        {
+            resize_split(children, *axis, extent[d], dividers(2), i, basis);
+        }
+    }
+}
+
+/// Restore natural heights only for new strips. An untouched portable strip may
+/// intentionally omit its fixed height and must round-trip without an edit.
+fn new_strips(node: &mut Node, saved: &[String]) {
+    let Node::Split { axis, children, .. } = node else {
+        return;
+    };
+    for (child, size) in children {
+        if *axis == Axis::Vertical
+            && let Node::Panel {
+                name,
+                fixed_px,
+                bare,
+            } = child
+            && !saved.contains(name)
+            && let Some(own) = topology::settled_strip(name, None)
+        {
+            *fixed_px = Some(own);
+            *bare = true;
+            *size = Some(0.);
+        }
+        new_strips(child, saved);
     }
 }
 
@@ -268,37 +374,71 @@ pub(in crate::shell) fn capture(
     let mut out = live.clone();
     out.engine = saved.engine;
     topology::scale(&mut out, extent, true);
-    // The rail has its own live source and is added by the Auto glue.
     out.rail_width = None;
-    out.exchange_books = saved.exchange_books;
-    recover(
-        &mut out.center,
-        &live.center,
-        &saved.center,
-        &projected.center,
-    );
-    for (out, live, saved, expected) in [
-        (&mut out.left, &live.left, &saved.left, &projected.left),
-        (&mut out.right, &live.right, &saved.right, &projected.right),
+    out.exchange_books = live.exchange_books.or(saved.exchange_books);
+    let mut center = extent;
+    let names = saved.panel_names();
+    for (side, actual, source, expected, d, closed) in [
         (
             &mut out.bottom,
             &live.bottom,
             &saved.bottom,
             &projected.bottom,
+            1,
+            projected.bottom_closed,
+        ),
+        (
+            &mut out.left,
+            &live.left,
+            &saved.left,
+            &projected.left,
+            0,
+            projected.left_closed,
+        ),
+        (
+            &mut out.right,
+            &live.right,
+            &saved.right,
+            &projected.right,
+            0,
+            projected.right_closed,
         ),
     ] {
+        let mut area = [extent[0], center[1]];
+        if let Some((_, basis)) = expected {
+            area[d] = *basis;
+            if !closed {
+                center[d] = (center[d] - basis - dividers(2)).max(0.);
+            }
+        }
         if let (
             Some((child, size)),
             Some((actual, px)),
             Some((source, wish)),
             Some((target, basis)),
-        ) = (out, live, saved, expected)
+        ) = (side.as_mut(), actual, source, expected)
+            && slots::names(actual)
+                .iter()
+                .any(|n| slots::names(source).contains(n))
         {
-            if same_slot(actual, source) && same_size(Some(*px), Some(*basis)) {
+            if same_size(Some(*px), Some(*basis)) {
                 *size = *wish;
             }
-            recover(child, actual, source, target);
+            recover(child, actual, source, target, area);
+        }
+        if let Some((child, _)) = side {
+            new_strips(child, &names);
+            slots::normalize(child);
         }
     }
+    recover(
+        &mut out.center,
+        &live.center,
+        &saved.center,
+        &projected.center,
+        center,
+    );
+    new_strips(&mut out.center, &names);
+    slots::normalize(&mut out.center);
     out
 }

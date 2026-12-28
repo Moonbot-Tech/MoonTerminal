@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use crate::persistence::twin_label;
+pub(crate) mod twin_label;
 use gpui::{AnyElement, App, SharedString, WeakEntity, Window};
 use moon_core::config::presets::ids::{BlockKind, is_copy};
 use moon_ui::{DockArea, MoonBackgroundPolicy, PanelState, PanelView};

@@ -125,6 +125,34 @@ fn lengths(
         comfort.push(target.min(want));
         wants.push(want);
     }
+    // Full fractions describe the whole split. Its first slot pays for the dividers,
+    // matching the implicit flexible child in a native fully specified row.
+    if scalable.len() == children.len()
+        && flexible.is_empty()
+        && (children.iter().filter_map(|(_, f)| *f).sum::<f32>() - 1.).abs() < 1e-6
+        && !wants.is_empty()
+    {
+        let rest = room - wants[1..].iter().sum::<f32>();
+        if rest + 0.001 >= sizes[0] {
+            wants[0] = rest;
+            return (wants, gap);
+        }
+    }
+    // When every chart is below comfort, respect an explicit concession before
+    // redistributing the shortage. The remaining chart takes the free pixels.
+    if flexible.len() == 1
+        && wants
+            .iter()
+            .zip(&comfort)
+            .all(|(want, target)| want == target)
+    {
+        let rest = flexible[0];
+        let available = room - wants.iter().sum::<f32>() + wants[rest];
+        if available >= sizes[rest] {
+            wants[rest] = available;
+            return (wants, gap);
+        }
+    }
     let comfortable = comfort.iter().sum::<f32>();
     if room < comfortable {
         let scale = (extent - floor) / (comfortable + dividers - floor).max(f32::EPSILON);
@@ -152,6 +180,176 @@ fn lengths(
         }
     }
     (wants, gap)
+}
+
+/// Actual lengths in a native split. MoonUI ignores the first basis when every slot has one.
+pub fn native_lengths(bases: &[Option<f32>], extent: f32, gap: f32) -> Vec<f32> {
+    let room = (extent - gap * bases.len().saturating_sub(1) as f32).max(0.);
+    let all = bases.iter().all(Option::is_some);
+    let known = bases.iter().skip(usize::from(all)).flatten().sum::<f32>();
+    let count = bases.iter().filter(|v| v.is_none()).count().max(1);
+    let rest = (room - known).max(0.) / count as f32;
+    let scale = if known > room { room / known } else { 1. };
+    bases
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            if i == 0 && all {
+                rest
+            } else {
+                b.map_or(rest, |n| n * scale)
+            }
+        })
+        .collect()
+}
+
+/// Translate MoonUI's one written basis into a boundary move. Interior handles write
+/// the pointer's position in the whole split, so remove all preceding slots and gaps.
+pub fn resize_split(
+    children: &mut [(PresetNode, Option<f32>)],
+    axis: Axis,
+    extent: f32,
+    gap: f32,
+    index: usize,
+    basis: f32,
+) {
+    if children.len() < 2 || index >= children.len() || extent <= 0. {
+        return;
+    }
+    let d = usize::from(axis == Axis::Vertical);
+    let (before, spacing) = lengths(children, d, extent, gap);
+    let last = index + 1 == children.len();
+    let prefix = if last {
+        0.
+    } else {
+        before[..index].iter().sum::<f32>() + spacing * index as f32
+    };
+    let delta = basis - prefix - before[index];
+    if delta.abs() <= 0.5 {
+        return;
+    }
+    let boundary = if last { index } else { index + 1 };
+    let towards_end = (delta > 0.) != last;
+    let grow = if towards_end { boundary - 1 } else { boundary };
+    let mut after = before.clone();
+    let mut debt = delta.abs();
+    for offset in 0..children.len() {
+        let donor = if towards_end {
+            boundary + offset
+        } else {
+            let Some(i) = boundary.checked_sub(offset + 1) else {
+                break;
+            };
+            i
+        };
+        let Some((child, _)) = children.get(donor) else {
+            break;
+        };
+        let spare = (before[donor] - measure(child, gap, false)[d]).max(0.);
+        let paid = debt.min(spare);
+        after[donor] -= paid;
+        after[grow] += paid;
+        debt -= paid;
+        if debt <= 0. {
+            break;
+        }
+    }
+    if before == after {
+        return;
+    }
+    save_lengths(children, d, extent, gap, &before, &after, index);
+}
+
+/// Keep existing preferences outside the drag. A single remaining flexible slot can
+/// absorb rounding and divider widths, but a chart below comfort needs an explicit size.
+fn save_lengths(
+    children: &mut [(PresetNode, Option<f32>)],
+    d: usize,
+    extent: f32,
+    gap: f32,
+    before: &[f32],
+    after: &[f32],
+    dragged: usize,
+) {
+    let flexible = children.iter().any(|(_, f)| f.is_none());
+    let changed = |i: usize| (before[i] - after[i]).abs() > 0.001;
+    let mut rest = None;
+    for (i, (node, fraction)) in children.iter_mut().enumerate() {
+        if !changed(i) {
+            continue;
+        }
+        let natural = wish(node, None, d, extent).is_some();
+        if natural {
+            if let PresetNode::Panel { fixed_px, .. } | PresetNode::Split { fixed_px, .. } = node {
+                *fixed_px = (after[i] <= PresetNode::MAX_FIXED_PX).then_some(after[i]);
+                if fixed_px.is_some() {
+                    *fraction = fraction.map(|_| 0.);
+                    continue;
+                }
+            }
+        }
+        if i != dragged && after[i] >= required(node, gap)[d] {
+            rest = Some(i);
+        }
+        *fraction = Some(after[i] / extent);
+    }
+    let fits = |slots: &[(PresetNode, Option<f32>)]| {
+        slots.iter().filter_map(|(_, s)| *s).sum::<f32>() <= 1.000001
+            && lengths(slots, d, extent, gap)
+                .0
+                .iter()
+                .zip(after)
+                .all(|(a, b)| (a - b).abs() < 0.5)
+    };
+    if flexible {
+        if children.iter().any(|(_, f)| f.is_none()) && fits(children) {
+            return;
+        }
+        for i in rest
+            .into_iter()
+            .chain((0..children.len()).filter(|&i| changed(i)))
+        {
+            let old = children[i].1.take();
+            if fits(children) {
+                return;
+            }
+            children[i].1 = old;
+        }
+    } else {
+        balance(children);
+        if fits(children) {
+            return;
+        }
+    }
+
+    // Clamping or sharing spare room can make old wishes incompatible with the new
+    // edge. Encode the constrained lengths, leaving one non-chart to take the rest.
+    let mut remainder = None;
+    for (i, (node, fraction)) in children.iter_mut().enumerate() {
+        if wish(node, None, d, extent).is_none() {
+            *fraction = Some(after[i] / extent);
+            if remainder.is_none() || after[i] >= required(node, gap)[d] {
+                remainder = Some(i);
+            }
+        }
+    }
+    if flexible {
+        if let Some(i) = remainder {
+            children[i].1 = None;
+        }
+    } else {
+        balance(children);
+    }
+}
+
+/// A fully specified split charges the gaps to its first child, as MoonUI does.
+fn balance(children: &mut [(PresetNode, Option<f32>)]) {
+    if (children.iter().filter_map(|(_, s)| *s).sum::<f32>() - 1.).abs() < 1e-6 {
+        return;
+    }
+    if let Some(((_, first), others)) = children.split_first_mut() {
+        *first = Some((1. - others.iter().filter_map(|(_, s)| *s).sum::<f32>()).max(0.));
+    }
 }
 
 /// Project the last edge directly onto the parent to avoid accumulated rounding drift.

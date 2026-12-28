@@ -4,7 +4,7 @@ pub(super) mod bridge;
 mod fit;
 mod migration;
 pub(crate) mod sections;
-mod slots;
+pub(super) mod slots;
 pub(super) mod topology;
 
 #[cfg(test)]
@@ -136,7 +136,7 @@ fn included(key: &str, mode: PresetMode, with_dock: bool) -> bool {
 
 impl PresetCx<'_, '_> {
     /// Before first layout the viewport is the only measured extent.
-    fn extent(&self) -> topology::Extent {
+    pub(super) fn extent(&self) -> topology::Extent {
         let mut size = self.shell.dock_extent.get();
         if size.width <= gpui::px(0.) || size.height <= gpui::px(0.) {
             size = self.window.viewport_size();
@@ -484,7 +484,7 @@ impl Shell {
     }
 
     /// Open the adapters over this window once its personal layout has the dock's coordinates.
-    fn lease<'a, 'app>(
+    pub(super) fn lease<'a, 'app>(
         &'a mut self,
         mode: PresetMode,
         window: &'a mut Window,

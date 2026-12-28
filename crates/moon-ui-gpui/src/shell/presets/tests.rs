@@ -21,7 +21,9 @@ use crate::persistence::{dock_persist::DOCK_VERSION, table_persist};
 
 mod bench;
 mod detached;
+mod drags;
 mod editor;
+mod editor_sync;
 mod golden;
 mod keep_choice;
 mod profile_golden;

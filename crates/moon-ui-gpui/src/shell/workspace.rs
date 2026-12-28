@@ -141,7 +141,7 @@ mod rail_model;
 mod status;
 pub(super) mod topology;
 mod window_sync;
-use editor::window_extent;
+pub(super) use editor::EditorState;
 
 use {rail_item::*, rail_model::*, status::*, topology::*};
 
@@ -174,10 +174,13 @@ impl Shell {
         match mode {
             WorkspaceMode::AutoTrading => {
                 self.start_exchange_logo_prewarm(cx);
+                if let Some(tree) = self.auto_wish(cx) {
+                    self.enter_editor_auto(tree, window, cx);
+                    cx.notify();
+                    return;
+                }
                 let classic = self.dock.read(cx).named_layout(cx);
                 let classic_panel_names = classic.panel_names();
-                let wish = self.auto_wish(cx);
-                let marked = wish.is_some();
                 let detached_names = auto_only_detached_panel_names(
                     &self.group,
                     &classic_panel_names,
@@ -185,7 +188,6 @@ impl Shell {
                 );
                 let mut auto_only_panels = detached_names
                     .iter()
-                    .filter(|_| !marked)
                     .filter_map(|name| {
                         crate::window::detached::build_panel(
                             name,
@@ -202,10 +204,6 @@ impl Shell {
                     .auto_dock_topology()
                     .cloned()
                     .unwrap_or_else(default_auto_workspace_topology);
-                if let Some(tree) = &wish {
-                    bridge::register(&self.backend, tree, cx);
-                    topology = bridge::project(tree, window_extent(window));
-                }
                 self.push_missing_auto_topology_panels(
                     &topology,
                     &mut auto_only_panels,
@@ -221,31 +219,18 @@ impl Shell {
                 // fit_shared discards local clamps but keeps the original fractions
                 // of unchanged bases while this window was in Classic. The saved shares come
                 // first: they restore a restart and any change another window made meanwhile.
-                if !marked {
-                    let shares = self.backend.read(cx).auto_dock_shares().to_vec();
-                    self.auto_fit.adopt(&shares);
-                    self.fit_auto_topology(&mut topology, window);
-                }
+                let shares = self.backend.read(cx).auto_dock_shares().to_vec();
+                self.auto_fit.adopt(&shares);
+                self.fit_auto_topology(&mut topology, window);
                 let guard_generation = self.begin_auto_topology_application();
                 let classic_only_panels = self.dock.update(cx, |dock, dock_cx| {
                     let mut classic_only_panels = auto_classic_only_panel_names()
                         .iter()
-                        .filter(|_| !marked)
                         .filter_map(|panel_name| {
                             dock.take_panel_by_name(panel_name, window, dock_cx)
                         })
                         .collect::<Vec<_>>();
-                    park_for_layout(
-                        dock,
-                        &topology,
-                        &mut classic_only_panels,
-                        marked,
-                        window,
-                        dock_cx,
-                    );
-                    if marked {
-                        dock.set_pinned_leading_panels(Vec::new(), dock_cx);
-                    }
+                    park_omitted(dock, &topology, &mut classic_only_panels, window, dock_cx);
                     dock.set_layout_editable(true, dock_cx);
                     dock.set_detach_allowed(false, dock_cx);
                     dock.set_close_allowed(true, dock_cx);
@@ -255,12 +240,6 @@ impl Shell {
                         window,
                         dock_cx,
                     );
-                    if let Some(tree) = &wish {
-                        super::presets::sections::manual_dock::activate_layout(
-                            tree, dock, window, dock_cx,
-                        );
-                        return classic_only_panels;
-                    }
                     dock.set_pinned_leading_panels(vec!["ChartTabs".into()], dock_cx);
                     // Activating a tab also opens its side dock. Restore only visible roots.
                     let mut visible = topology.clone();
@@ -279,22 +258,16 @@ impl Shell {
                     }
                     classic_only_panels
                 });
-                if !marked {
-                    let actual = self
-                        .auto_fit
-                        .preferred_topology(self.dock.read(cx).topology_by_name(cx));
-                    let changed = self.backend.update(cx, |backend, backend_cx| {
-                        backend.reconcile_auto_dock_topology(actual, backend_cx)
-                    });
-                    if changed {
-                        self.save_auto_shares(cx);
-                    }
-                }
-                let group = self.group.clone();
-                let suspended = self.backend.update(cx, |backend, _| {
-                    crate::window::detached::take_windows(backend, |owner| owner == group.as_str())
+                let actual = self
+                    .auto_fit
+                    .preferred_topology(self.dock.read(cx).topology_by_name(cx));
+                let changed = self.backend.update(cx, |backend, backend_cx| {
+                    backend.reconcile_auto_dock_topology(actual, backend_cx)
                 });
-                crate::window::windowing::close_all(suspended, cx);
+                if changed {
+                    self.save_auto_shares(cx);
+                }
+                self.suspend_detached(cx);
                 self.classic_dock_layout = Some(classic);
                 self.classic_only_panels = classic_only_panels;
                 self.auto_only_panels = auto_only_panels;
@@ -305,6 +278,10 @@ impl Shell {
             WorkspaceMode::Classic => {
                 let guard_generation = self.begin_auto_topology_application();
                 let classic = self.classic_dock_layout.take();
+                self.editor.parked_charts = self.chart_hosts.clone().unwrap_or_default();
+                if let Some(layout) = &classic {
+                    self.park_auto_copies(layout, window, cx);
+                }
                 self.dock.update(cx, |dock, dock_cx| {
                     dock.set_pinned_leading_panels(Vec::new(), dock_cx);
                     dock.set_detach_allowed(true, dock_cx);
@@ -392,7 +369,7 @@ impl Shell {
         }
         if self.backend.read(cx).presets.live_auto.engine.is_some() {
             if let Some(tree) = self.auto_wish(cx) {
-                self.sync_editor_auto(tree, reveal, window, cx);
+                self.sync_editor_auto(tree, reveal, false, window, cx);
             }
             return;
         }

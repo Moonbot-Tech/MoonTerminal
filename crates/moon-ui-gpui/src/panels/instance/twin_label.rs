@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use gpui::{App, Entity, Global, SharedString, WeakEntity};
 use moon_core::config::presets::{
-    ids::{is_copy, kind_of},
+    ids::{BlockKind, is_copy, kind_of},
     sections::{
         blocks::{BlockEntry, BlockSettings, CoinRef, CoreRef, ReportBlock, TableCores, TableKind},
         chart_tabs::TabKind,
@@ -14,8 +14,8 @@ use moon_core::config::{BookKind, layout::MiniCoin};
 use moon_ui::{DockTopologyByName, DockTopologyNode};
 use rust_i18n::t;
 
-use super::panel_meta;
 use crate::Backend;
+use crate::persistence::panel_meta;
 
 /// A panel can be asked for its title while its DockArea is leased. Keep just the strip
 /// membership alongside a weak handle to the settings, without retaining any panel views.
@@ -107,6 +107,7 @@ impl Choices {
         };
         let coin = |value: &CoinRef| match value {
             CoinRef::Fixed(symbol) => Some(symbol.clone()),
+            CoinRef::Shared => Some(t!("dock.twin.shared_coin").to_string()),
             _ => None,
         };
         match &entry.settings {
@@ -138,7 +139,7 @@ impl Choices {
                     out.tab = match tab.kind {
                         TabKind::Main => None,
                         TabKind::Add => Some(t!("chart.defaults.kind.addto").to_string()),
-                        TabKind::Custom => Some(t!("backtest_download.set").to_string()),
+                        TabKind::Custom => Some(t!("dock.twin.set").to_string()),
                     };
                 }
             }
@@ -195,32 +196,46 @@ fn distinguish<'a>(
         .iter()
         .map(|n| Choices::read(entry(n), &resolve))
         .collect();
-    let mut bare = twins.iter().any(|n| !is_copy(n));
-    let mut used = Vec::new();
-    let mut number = 1;
-    for (n, choice) in twins.iter().zip(&choices) {
-        if !is_copy(n) {
+    let index = twins.iter().position(|n| n.as_str() == name)?;
+    let choice = &choices[index];
+    let earlier = twins
+        .iter()
+        .zip(&choices)
+        .enumerate()
+        .filter(|(i, (n, _))| *i < index || !is_copy(n))
+        .map(|(_, (_, c))| c)
+        .collect::<Vec<_>>();
+    let equal = earlier.iter().filter(|c| **c == choice).count();
+    if equal > 0 {
+        return Some((equal + 1).to_string());
+    }
+    // Prefer a difference from the bare panel, then disambiguate further twins
+    // sharing that value by the first lower-priority setting that separates them.
+    let mut peers = if earlier.is_empty() {
+        choices.iter().collect()
+    } else {
+        earlier
+    };
+    for (i, value) in choice.fields().into_iter().enumerate() {
+        if peers.iter().all(|c| c.fields()[i] == value) {
             continue;
         }
-        let fields = choice.fields();
-        let suffix = fields.iter().enumerate().find_map(|(i, value)| {
-            let text = (*value)?;
-            (choices.iter().any(|c| c.fields()[i] != Some(text)) && !used.contains(&text))
-                .then_some(text)
-        });
-        let result = if let Some(text) = suffix {
-            used.push(text);
-            Some(text.to_owned())
-        } else if bare {
-            number += 1;
-            Some(number.to_string())
-        } else {
-            bare = true;
-            None
-        };
-        if n.as_str() == name {
-            return result;
+        peers.retain(|c| c.fields()[i] == value);
+        if !peers.is_empty() {
+            continue;
         }
+        return Some(match value {
+            Some(text) => text.into(),
+            None => match i {
+                0 => t!("dock.twin.default").to_string(),
+                1 => t!("dock.twin.active_core").to_string(),
+                2 => t!("orders.kind.all").to_string(),
+                3 if kind == BlockKind::BtcMini => MiniCoin::default().symbol().into(),
+                3 => t!("dock.twin.stack_coin").to_string(),
+                4 => t!("exchange_books.depth").to_string(),
+                _ => t!("chart.defaults.kind.main").to_string(),
+            },
+        });
     }
     None
 }
