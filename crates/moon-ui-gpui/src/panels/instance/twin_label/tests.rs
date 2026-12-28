@@ -7,6 +7,16 @@ use moon_core::config::presets::sections::blocks::{
 
 /// Use a known locale and neutral local names for every displayed field.
 fn suffix(kind: &str, settings: BlockSettings, label: Option<&str>) -> Option<String> {
+    // Compare trade modes on the same core scope, since a missing table means all cores.
+    let original = matches!(settings, BlockSettings::Table(_)).then(|| BlockEntry {
+        settings: Some(BlockSettings::Table(TableBlock {
+            cores: TableCores::Active,
+            real: None,
+            filter_row: None,
+            columns: None,
+        })),
+        ..Default::default()
+    });
     let entry = BlockEntry {
         settings: Some(settings),
         label: label.map(str::to_string),
@@ -16,7 +26,13 @@ fn suffix(kind: &str, settings: BlockSettings, label: Option<&str>) -> Option<St
     distinguish(
         &copy,
         &[kind.into(), copy.clone()],
-        |name| (name == copy).then_some(&entry),
+        |name| {
+            if name == copy {
+                Some(&entry)
+            } else {
+                original.as_ref()
+            }
+        },
         |uid| Some(if uid == 2 { "CORE_B" } else { "CORE_C" }.into()),
     )
 }
@@ -158,11 +174,77 @@ fn market_style_and_selected_tab() {
 /// Number equal settings within a single kind even with another tab interleaved.
 #[test]
 fn identical_copies_and_other_panels() {
+    crate::test_locale::warm();
     let strip = ["Orders", "Report", "Orders~copy", "Orders~more"].map(String::from);
     for (name, expected) in strip.iter().zip([None, None, Some("2"), Some("3")]) {
         assert_eq!(
             distinguish(name, &strip, |_| None, |_| None).as_deref(),
             expected
+        );
+    }
+}
+
+/// An absent table preference covers all cores, while a deleted pick has no data.
+#[test]
+fn table_scope_defaults_and_missing_picks() {
+    crate::test_locale::warm();
+    let _locale = crate::test_locale::force("en");
+    let names = ["Orders", "Orders~copy"].map(String::from);
+    let pick = |uid| BlockEntry {
+        settings: Some(BlockSettings::Table(TableBlock {
+            cores: TableCores::Uids(vec![uid]),
+            real: None,
+            filter_row: None,
+            columns: None,
+        })),
+        ..Default::default()
+    };
+    let original = pick(1);
+    let missing = pick(2);
+    for (entry, expected) in [(None, "All cores"), (Some(&missing), "No core")] {
+        assert_eq!(
+            distinguish(
+                &names[1],
+                &names,
+                |n| if n == names[0] {
+                    Some(&original)
+                } else {
+                    entry
+                },
+                |uid| (uid == 1).then(|| "CORE_A".into())
+            )
+            .as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+/// Including a copy among its own peers hides the first distinct title.
+#[test]
+fn first_copy_without_original() {
+    crate::test_locale::warm();
+    let _locale = crate::test_locale::force("en");
+    let names = ["Orders~copy", "Orders~more"].map(String::from);
+    let mut entry = BlockEntry {
+        settings: Some(BlockSettings::Table(TableBlock {
+            cores: TableCores::Uids(vec![1]),
+            real: None,
+            filter_row: None,
+            columns: None,
+        })),
+        ..Default::default()
+    };
+    for (label, expected) in [(Some("Local"), "Local"), (None, "CORE_A")] {
+        entry.label = label.map(str::to_string);
+        assert_eq!(
+            distinguish(
+                &names[0],
+                &names,
+                |n| (n == names[0]).then_some(&entry),
+                |_| Some("CORE_A".into())
+            )
+            .as_deref(),
+            Some(expected)
         );
     }
 }

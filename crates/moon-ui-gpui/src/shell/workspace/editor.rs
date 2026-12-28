@@ -1,7 +1,7 @@
 //! Per-window projection of the editor's portable dock.
 
 use super::*;
-use crate::shell::presets::{PresetCx, sections::manual_dock, slots, topology as portable};
+use crate::shell::presets::{sections::manual_dock, slots, topology as portable};
 use moon_core::config::presets::{PresetTopology, Sections, ids::is_copy};
 
 /// Only one pending replay per window, even during a continuous resize.
@@ -10,7 +10,9 @@ pub(in crate::shell) struct EditorState {
     /// Chart hosts suspended by the mode switch, excluded from removal handover.
     pub(in crate::shell) parked_charts: Vec<String>,
     cached: Option<(u64, PresetMode, PresetTopology)>,
-    pending: bool,
+    projection: Option<(PresetMode, bridge::Projection)>,
+    last_extent: Option<[f32; 2]>,
+    pending: Option<u64>,
     reveal: Option<String>,
     activate: bool,
 }
@@ -21,6 +23,8 @@ impl Shell {
         let state = &self.backend.read(cx).presets;
         if !bridge::marked(state, &self.group, mode) {
             self.editor.cached = None;
+            self.editor.projection = None;
+            self.editor.last_extent = None;
             return None;
         }
         if let Some((revision, m, tree)) = &self.editor.cached
@@ -32,6 +36,49 @@ impl Shell {
         let tree = bridge::wish(state, &self.group, mode)?;
         self.editor.cached = Some((state.revision, mode, tree.clone()));
         Some(tree)
+    }
+
+    /// Keep a release until the dock's geometry or the portable choice changes.
+    fn editor_layout(
+        &mut self,
+        mode: PresetMode,
+        tree: &PresetTopology,
+        extent: [f32; 2],
+    ) -> DockTopologyByName {
+        self.editor.last_extent = Some(extent);
+        if let Some((old, projection)) = &self.editor.projection
+            && *old == mode
+            && projection.extent == extent
+            && projection.tree == *tree
+        {
+            return projection.layout.clone();
+        }
+        let projection = bridge::Projection::new(tree.clone(), extent);
+        let layout = projection.layout.clone();
+        self.editor.projection = Some((mode, projection));
+        layout
+    }
+
+    /// A snapshot uses the same bases as a gesture so Save As and a preset
+    /// switch cannot reinterpret a previous local release as a new shared edit.
+    pub(in crate::shell) fn editor_snapshot(
+        &self,
+        mode: PresetMode,
+        extent: [f32; 2],
+        cx: &App,
+    ) -> Option<(PresetTopology, bridge::Projection)> {
+        let reference = bridge::wish(&self.backend.read(cx).presets, &self.group, mode)?;
+        let detached = self.preset_detached(cx);
+        let mut tree = reference.clone();
+        manual_dock::available(&mut tree, &detached, mode == PresetMode::Auto);
+        let mut projection = match &self.editor.projection {
+            Some((previous, projection)) if *previous == mode && projection.tree == tree => {
+                projection.clone()
+            }
+            _ => bridge::Projection::new(tree, self.editor.last_extent.unwrap_or(extent)),
+        };
+        let tree = projection.snapshot(&self.dock.read(cx).dump(cx), &detached, reference);
+        Some((tree, projection))
     }
 
     /// Resolve the shared Auto tree without consulting a particular window's measured bases.
@@ -71,7 +118,10 @@ impl Shell {
 
     /// A tab click is private even for panels outside the legacy list of Auto surfaces.
     pub(in crate::shell) fn remember_editor_tab(&self, name: &str, cx: &mut Context<Self>) {
-        if self.applying_auto_topology || self.backend.read(cx).presets.live_auto.engine.is_none() {
+        let mode = self.applied_workspace_mode.into();
+        if self.applying_auto_topology
+            || !bridge::marked(&self.backend.read(cx).presets, &self.group, mode)
+        {
             return;
         }
         let layout = self.dock.read(cx).topology_by_name(cx);
@@ -101,7 +151,11 @@ impl Shell {
             return;
         }
         self.backend.update(cx, |b, _| {
-            let shown = &mut b.presets.group_mut(&self.group).live_auto.blocks.shown;
+            let group = b.presets.group_mut(&self.group);
+            let shown = match mode {
+                PresetMode::Manual => &mut group.live_manual.blocks.shown,
+                PresetMode::Auto => &mut group.live_auto.blocks.shown,
+            };
             let present = layout.panel_names();
             shown.retain(|n| !strip.contains(n) && present.contains(n));
             shown.push(name.into());
@@ -109,22 +163,45 @@ impl Shell {
         });
     }
 
-    /// Enter Auto with the group's own tab choices over the preset's initial selection.
-    pub(super) fn enter_editor_auto(
+    /// Manual application can change the layout without ever resizing the host.
+    pub(in crate::shell) fn manual_editor_applied(
         &mut self,
-        mut tree: PresetTopology,
+        extent: [f32; 2],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let backend = self.backend.read(cx);
-        if let Some(name) = backend.auto_workspace_tab(&self.group) {
-            tree.select_tab(name);
+        self.editor.projection = None;
+        self.editor.last_extent = Some(extent);
+        self.restore_manual_tabs(window, cx);
+    }
+
+    /// Manual installation runs before the adapter that restores local tab choices.
+    fn restore_manual_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(group) = self.backend.read(cx).presets.groups.get(&self.group) else {
+            return;
+        };
+        if group.live_manual.engine.is_none() || group.live_manual.blocks.shown.is_empty() {
+            return;
         }
-        if let Some(group) = backend.presets.groups.get(&self.group) {
-            for name in &group.live_auto.blocks.shown {
-                tree.select_tab(name);
-            }
+        let shown = group.live_manual.blocks.shown.clone();
+        let mut layout = portable::named_pixels(&self.dock.read(cx).topology_by_name(cx));
+        for name in shown {
+            layout.select_tab(&name);
         }
+        let generation = self.begin_auto_topology_application();
+        self.dock.update(cx, |dock, app| {
+            manual_dock::activate_layout(&layout, dock, window, app)
+        });
+        self.finish_auto_topology_application(generation, cx);
+    }
+
+    /// Enter Auto with the group's own tab choices over the preset's initial selection.
+    pub(super) fn enter_editor_auto(
+        &mut self,
+        tree: PresetTopology,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.classic_dock_layout = Some(self.dock.read(cx).named_layout(cx));
         self.dock_extent.set(Size::default());
         self.applied_workspace_mode = WorkspaceMode::AutoTrading;
@@ -189,8 +266,8 @@ impl Shell {
             self.editor.reveal = Some(name.into());
         }
         self.editor.activate |= activate;
-        if !self.editor.pending {
-            self.editor.pending = true;
+        if self.editor.pending.is_none() {
+            self.editor.pending = Some(self.backend.read(cx).presets.revision);
             let shell = cx.weak_entity();
             window.on_next_frame(move |window, app| {
                 let _ = shell.update(app, |this, cx| {
@@ -201,16 +278,22 @@ impl Shell {
         true
     }
 
-    /// Always resolve the newest revision before a stale dock can publish over it.
+    /// Only a resize of the same layout can safely capture before replaying.
+    /// A new wish or pending reveal supersedes the stale local layout.
     fn replay_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !std::mem::take(&mut self.editor.pending) {
+        let Some(revision) = self.editor.pending.take() else {
             return false;
-        }
+        };
         if self.defer_editor(None, false, window, cx) {
+            self.editor.pending = Some(revision);
             return true;
         }
         let reveal = self.editor.reveal.take();
         let activate = std::mem::take(&mut self.editor.activate);
+        if reveal.is_none() && !activate && revision == self.backend.read(cx).presets.revision {
+            self.capture_editor_change(window, cx);
+            return true;
+        }
         if self.applied_workspace_mode == WorkspaceMode::AutoTrading
             && let Some(tree) = self.auto_wish(cx)
         {
@@ -239,7 +322,10 @@ impl Shell {
             return;
         }
         let extent = self.lease(PresetMode::Auto, window, cx).extent();
-        let mut layout = bridge::project(&tree, extent);
+        if activate {
+            self.editor.projection = None;
+        }
+        let mut layout = self.editor_layout(PresetMode::Auto, &tree, extent);
         if let Some(name) = reveal
             && !layout.panel_names().iter().any(|n| n == name)
         {
@@ -248,7 +334,18 @@ impl Shell {
             changed.rail_width = tree.rail_width;
             tree = changed;
             self.publish_editor_auto(tree.clone(), cx);
-            layout = bridge::project(&tree, extent);
+            layout = self.editor_layout(PresetMode::Auto, &tree, extent);
+        }
+        if activate {
+            let backend = self.backend.read(cx);
+            if let Some(name) = backend.auto_workspace_tab(&self.group) {
+                tree.select_tab(name);
+            }
+            if let Some(group) = backend.presets.groups.get(&self.group) {
+                for name in &group.live_auto.blocks.shown {
+                    tree.select_tab(name);
+                }
+            }
         }
         bridge::register(&self.backend, &tree, cx);
         let mut extra = self.auto_only_panels.clone();
@@ -292,9 +389,14 @@ impl Shell {
             &self.preset_detached(cx),
             mode == PresetMode::Auto,
         );
-        let layout = bridge::project(&tree, extent);
+        let initial = self.editor.projection.is_none();
+        let layout = self.editor_layout(mode, &tree, extent);
         let current = self.dock.read(cx).topology_by_name(cx);
+        let restore = mode == PresetMode::Manual && initial;
         if layout == current {
+            if restore {
+                self.restore_manual_tabs(window, cx);
+            }
             return true;
         }
         let rebuild = layout.panel_names() != current.panel_names();
@@ -303,6 +405,11 @@ impl Shell {
             return true;
         }
         if rebuild {
+            if let Some(group) = self.backend.read(cx).presets.groups.get(&self.group) {
+                for name in &group.live_manual.blocks.shown {
+                    tree.select_tab(name);
+                }
+            }
             bridge::register(&self.backend, &tree, cx);
         }
         let generation = self.begin_auto_topology_application();
@@ -339,6 +446,9 @@ impl Shell {
             }
         });
         self.finish_auto_topology_application(generation, cx);
+        if restore && !rebuild {
+            self.restore_manual_tabs(window, cx);
+        }
         true
     }
 
@@ -355,30 +465,25 @@ impl Shell {
         if self.replay_editor(window, cx) {
             return true;
         }
+        self.capture_editor_change(window, cx);
+        true
+    }
+
+    /// Commit only portable choices and retain the released bases in this Shell.
+    fn capture_editor_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mode = self.applied_workspace_mode.into();
         let extent = self.lease(mode, window, cx).extent();
-        let b = self.backend.read(cx);
-        let dump = self.dock.read(cx).dump(cx);
-        let Some(value) = PresetCx::capture_dock(
-            dump,
-            None,
-            extent,
-            &b.presets,
-            &self.group,
-            mode,
-            &self.preset_detached(cx),
-        ) else {
-            return true;
+        let Some((tree, projection)) = self.editor_snapshot(mode, extent, cx) else {
+            self.refit_dock(window, cx);
+            return;
         };
+        self.editor.projection = Some((mode, projection));
         if mode == PresetMode::Auto {
-            if let Ok(mut tree) = serde_json::from_value::<PresetTopology>(value) {
-                tree.rail_width = self.auto_wish(cx).and_then(|tree| tree.rail_width);
-                self.publish_editor_auto(tree, cx);
-            }
+            self.publish_editor_auto(tree, cx);
         } else {
             self.backend.update(cx, |b, _| {
                 b.presets.group_mut(&self.group).skip_manual_capture = false;
-                slots::remember_dock(&mut b.presets, &self.group, value);
-                b.presets.invalidate_rows();
+                slots::remember_dock(&mut b.presets, &self.group, serde_json::json!(tree));
                 b.presets_dirty |= b.presets_writable;
             });
         }
@@ -388,6 +493,5 @@ impl Shell {
             self.backend
                 .update(cx, |b, _| b.store_manual_edit(self.group.clone(), dump));
         }
-        true
     }
 }

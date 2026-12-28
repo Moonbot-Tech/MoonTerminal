@@ -152,6 +152,10 @@ impl PresetCx<'_, '_> {
     /// Both workspace modes save the live dock with its active tabs and preset-only options.
     fn capture_live_dock(&self, mode: PresetMode) -> Option<serde_json::Value> {
         let backend = self.shell.backend.read(self.app);
+        if let Some((mut tree, _)) = self.shell.editor_snapshot(mode, self.extent(), self.app) {
+            tree.rail_width = None;
+            return serde_json::to_value(tree).ok();
+        }
         let fit = match mode {
             PresetMode::Manual => backend.manual_fits.get(&self.group),
             PresetMode::Auto => Some(&self.shell.auto_fit),
@@ -222,6 +226,12 @@ impl PresetCx<'_, '_> {
                 let report = glue.apply(value, self);
                 self.skipped.extend(report.skipped);
             }
+        }
+        // Blocks follow the dock in the adapter order. The new group choices
+        // are available only after both sections have been installed.
+        if self.manual_applied && mode == PresetMode::Manual {
+            self.shell
+                .manual_editor_applied(self.extent(), self.window, self.app);
         }
     }
 

@@ -132,6 +132,7 @@ pub(in crate::shell) fn remember_dock(
 ) {
     let id = state.active(group, PresetMode::Manual);
     state.remember(group, &id, Sections::from([("manual_dock".into(), dock)]));
+    state.invalidate_rows();
 }
 
 /// Record the book style picked in the panel's own window as an edit of the active preset, as
@@ -211,7 +212,8 @@ pub(super) fn keep(
             add_row(&mut live, node, Some(size));
         }
     }
-    roots(&mut live).for_each(normalize);
+    let marked = live.engine.is_some();
+    roots(&mut live).for_each(|root| normalize(root, marked));
     live
 }
 
@@ -491,15 +493,15 @@ pub(super) fn fixed_px(node: &Node) -> Option<f32> {
 }
 
 /// A returning slot can take a split past its whole extent, which the format rejects.
-pub(super) fn normalize(node: &mut Node) {
+pub(super) fn normalize(node: &mut Node, marked: bool) {
     let Node::Split { children, .. } = node else {
         return;
     };
     let total = children.iter().filter_map(|(_, size)| *size).sum::<f32>();
     for (child, size) in children {
-        if total > 1. {
+        if total > 1. + if marked { 1e-6 } else { 0. } {
             size.iter_mut().for_each(|size| *size /= total);
         }
-        normalize(child);
+        normalize(child, marked);
     }
 }

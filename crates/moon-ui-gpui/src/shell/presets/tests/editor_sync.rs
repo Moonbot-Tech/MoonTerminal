@@ -162,6 +162,183 @@ fn recover_missing_and_stale_manual_panels() {
     );
 }
 
+/// Read the installed tab from the dock itself, independently of the journal.
+fn first_tab(shell: &crate::shell::Shell, app: &gpui::App) -> String {
+    let Node::Split { children, .. } = topology::raw_pixels(&shell.dock.read(app).dump(app)).center
+    else {
+        panic!("split");
+    };
+    let Node::Tabs { active, .. } = &children[0].0 else {
+        panic!("tabs")
+    };
+    active.clone().expect("active")
+}
+
+/// A manual tab click survives a switch, a new copy and a journal-only restart without an edit.
+#[test]
+fn manual_navigation_survives_switch_copy_and_restart() {
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::manual_navigation_survives_switch_copy_and_restart"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                use moon_core::config::{paths, presets::user};
+                let mut t = open(1600.);
+                let mode = PresetMode::Manual;
+                choose(&mut t, mode, &layout());
+                t.act(|s, window, cx| {
+                    s.dock.update(cx, |dock, app| {
+                        assert!(dock.activate_panel_by_name("Log", window, app));
+                    })
+                });
+                let id = t
+                    .backend
+                    .read_with(&t.cx, |b, _| b.presets.active(GROUP, mode));
+                let other = PresetId::builtin("scalping");
+                t.choose(&other);
+                t.backend.read_with(&t.cx, |b, _| {
+                    assert!(!b.presets.is_edited(GROUP, &id, |_| Sections::new()));
+                });
+                t.choose(&id);
+                let copy = t.act(|s, window, cx| {
+                    assert_eq!(first_tab(s, cx), "Log");
+                    let sections = s.preset_snapshot(window, cx).expect("snapshot");
+                    let copy = user::snapshot("Copy", mode, sections).expect("copy");
+                    let id = s.backend.update(cx, |b, _| {
+                        b.presets
+                            .add_user(&paths::user_presets_dir(), copy, &[], false)
+                            .expect("saved")
+                    });
+                    s.adopt_copy(mode, &id, window, cx).expect("adopt");
+                    id
+                });
+                t.choose(&other);
+                t.choose(&copy);
+                t.with_shell(|s, _, cx| assert_eq!(first_tab(s, cx), "Log"));
+                let (journal, users) = t.backend.read_with(&t.cx, |b, _| {
+                    (
+                        serde_json::to_vec(&b.presets).expect("journal"),
+                        b.presets.users.clone(),
+                    )
+                });
+                drop(t);
+                let mut cx = Terminal::app();
+                let backend = cx.update(|app| fixtures::backend_with_cores(2, app));
+                backend.update(&mut cx, |b, _| {
+                    b.layout
+                        .workspace_mode_by_group
+                        .insert(GROUP.into(), WorkspaceMode::Classic);
+                    b.presets = serde_json::from_slice(&journal).expect("restore");
+                    b.presets.users = users;
+                    b.presets_writable = true;
+                });
+                let mut t = Terminal::open(cx, backend, GROUP, [1600., 900.], None);
+                t.with_shell(|s, _, cx| assert_eq!(first_tab(s, cx), "Log"));
+            })
+        },
+    );
+}
+
+/// Shared Auto application must overlay each receiving group's local navigation.
+#[test]
+fn auto_switch_restores_each_window() {
+    fixtures::in_own_data_dir(
+        concat!(module_path!(), "::auto_switch_restores_each_window"),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut t = pair(&layout(), 1600.);
+                let (peer, handle) = t.peer.clone().expect("peer");
+                t.act(|s, window, cx| {
+                    s.dock.update(cx, |d, app| {
+                        assert!(d.activate_panel_by_name("Log", window, app))
+                    });
+                });
+                handle
+                    .update(&mut t.cx, |_, window, app| {
+                        peer.update(app, |s, cx| {
+                            s.dock.update(cx, |d, app| {
+                                assert!(d.activate_panel_by_name("News", window, app))
+                            })
+                        });
+                    })
+                    .expect("peer");
+                t.settle();
+                let id = t
+                    .backend
+                    .read_with(&t.cx, |b, _| b.presets.active_auto.clone());
+                t.choose(&PresetId::builtin("full_auto"));
+                t.choose(&id);
+                assert_eq!(t.shell.read_with(&t.cx, first_tab), "Log");
+                assert_eq!(peer.read_with(&t.cx, first_tab), "News");
+            })
+        },
+    );
+}
+
+/// Refitting a new host before reading the native basis loses the whole gesture.
+#[test]
+fn resize_while_held_keeps_drag() {
+    fixtures::in_own_data_dir(
+        concat!(module_path!(), "::resize_while_held_keeps_drag"),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut t = open(1600.);
+                let mode = PresetMode::Manual;
+                choose(&mut t, mode, &layout());
+                t.with_shell(|s, window, cx| {
+                    let original = s.dock_extent.get();
+                    s.refit_dock(window, cx);
+                    s.dock_dragging.set(true);
+                    s.dock.update(cx, |d, app| {
+                        let mut live = d.topology_by_name(app);
+                        let Live::Split { sizes, .. } = &mut live.center else {
+                            panic!("split")
+                        };
+                        sizes[2] = Some(600.);
+                        assert!(d.apply_topology_by_name(&live, Vec::new(), window, app));
+                    });
+                    s.dock_extent
+                        .set(gpui::size(original.width + gpui::px(320.), original.height));
+                    s.refit_dock(window, cx);
+                    s.dock_dragging.set(false);
+                    assert!(s.remember_editor_change(window, cx));
+                    let tree =
+                        bridge::wish(&s.backend.read(cx).presets, GROUP, mode).expect("journal");
+                    let Node::Split { children, .. } = tree.center else {
+                        panic!("split")
+                    };
+                    assert!(
+                        (children[2].1.expect("dragged") * f32::from(original.width) - 600.).abs()
+                            < 1.
+                    );
+                });
+            })
+        },
+    );
+}
+
+/// Book edits and pre-detach capture use the same writer as divider edits.
+#[test]
+fn manual_writers_invalidate_projection() {
+    use super::super::slots;
+    use moon_core::config::{BookKind, presets::PresetState};
+    let mut state = PresetState::default();
+    let mut tree = layout();
+    tree.right = Some((panel("ExchangeBooks"), 0.2));
+    let before = state.revision;
+    slots::remember_dock(&mut state, GROUP, serde_json::json!(tree));
+    assert_ne!(before, state.revision);
+    let revision = state.revision;
+    assert!(slots::remember_book(
+        &mut state,
+        GROUP,
+        Some(BookKind::Ladder)
+    ));
+    assert_ne!(revision, state.revision);
+}
+
 /// A resize changes the host on every frame, but decodes the journal once per revision.
 #[test]
 fn resize_decodes_once() {

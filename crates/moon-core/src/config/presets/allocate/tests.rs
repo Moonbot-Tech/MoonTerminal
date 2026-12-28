@@ -22,21 +22,21 @@ fn split(axis: Axis, children: Vec<(PresetNode, Option<f32>)>) -> PresetNode {
 
 /// Reproducible mixed axes and fractions with no runtime RNG dependency.
 fn tree(next: &mut impl FnMut() -> u32, depth: usize) -> PresetNode {
-    if depth == 0 || next() % 3 == 0 {
-        return panel(if next() % 2 == 0 {
+    if depth == 0 || next().is_multiple_of(3) {
+        return panel(if next().is_multiple_of(2) {
             "ChartTabs"
         } else {
             "Orders"
         });
     }
-    let axis = if next() % 2 == 0 {
+    let axis = if next().is_multiple_of(2) {
         Axis::Horizontal
     } else {
         Axis::Vertical
     };
     let children = (0..2 + next() % 3)
         .map(|_| {
-            let f = (next() % 2 == 0).then(|| (next() % 100) as f32 / 100.);
+            let f = (next().is_multiple_of(2)).then(|| (next() % 100) as f32 / 100.);
             (tree(next, depth - 1), f)
         })
         .collect();
@@ -162,5 +162,28 @@ fn tiny_rows_and_chart_priority() {
     assert_eq!(required(&row, 4.), [864., 180.]);
     for (w, chart) in [(1004., 640.), (864., 640.), (724., 500.), (544., 320.)] {
         assert_eq!(allocate(&row, [w, 200.], 4.)[1].rect[2], chart);
+    }
+}
+
+/// Charging the gaps and strip to ordinary rows would distort the requested ratio.
+#[test]
+fn full_rows_share_only_remaining_height() {
+    for fixed in [None, Some(26.)] {
+        let mut strip = panel("DetectsStrip");
+        if let PresetNode::Panel { fixed_px, .. } = &mut strip {
+            *fixed_px = fixed;
+        }
+        let column = split(
+            Axis::Vertical,
+            vec![
+                (strip, Some(0.)),
+                (panel("Orders"), Some(0.4)),
+                (panel("Log"), Some(0.6)),
+            ],
+        );
+        let slots = allocate(&column, [1200., 1038.], 6.);
+        assert_eq!(slots[1].rect[3], 26.);
+        assert!((slots[2].rect[3] - 400.).abs() < 0.01);
+        assert!((slots[3].rect[3] - 600.).abs() < 0.01);
     }
 }

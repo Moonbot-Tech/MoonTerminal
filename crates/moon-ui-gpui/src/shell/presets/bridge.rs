@@ -2,7 +2,7 @@
 
 use moon_core::config::presets::{
     Axis, PresetMode, PresetNode as Node, PresetState, PresetTopology,
-    allocate::{Slot, allocate, native_lengths, resize_split},
+    allocate::{Slot, allocate, allocate_dock, minimum, native_lengths, resize_split},
 };
 use moon_ui::{DockTopologyByName, DockTopologySide};
 
@@ -130,7 +130,7 @@ pub(in crate::shell) fn project(tree: &PresetTopology, extent: Extent) -> DockTo
         roots.push((node.clone(), Some(*size)));
     }
     let root = split(Axis::Vertical, roots);
-    let mut slots = allocate(&root, extent, dividers(2)).into_iter();
+    let mut slots = allocate_dock(&root, extent, dividers(2)).into_iter();
     let _ = slots.next();
     let row_extent = slots
         .next()
@@ -232,7 +232,7 @@ fn short_row(node: &Node) -> bool {
 
 /// Restore the sizing policy through tab moves and MoonUI's collapsed singletons.
 /// Recurse with the projected parent length: moving an outer edge is not an inner drag.
-fn recover(out: &mut Node, live: &Node, saved: &Node, projected: &Node, extent: Extent) {
+fn recover(out: &mut Node, live: &Node, saved: &Node, projected: &mut Node, extent: Extent) {
     if let Node::Split {
         children,
         fixed_px,
@@ -299,7 +299,7 @@ fn recover(out: &mut Node, live: &Node, saved: &Node, projected: &Node, extent: 
     *fixed_px = *fixed;
     let d = usize::from(*axis == Axis::Vertical);
     let bases: Vec<_> = expected.iter().map(|(_, size)| *size).collect();
-    let lengths = native_lengths(&bases, extent[d], dividers(2));
+    let mut lengths = native_lengths(&bases, extent[d], dividers(2));
     let matched = successors(raw, wishes);
     let same_order =
         raw.len() == wishes.len() && matched.iter().enumerate().all(|(i, j)| *j == Some(i));
@@ -308,7 +308,7 @@ fn recover(out: &mut Node, live: &Node, saved: &Node, projected: &Node, extent: 
         let Some(j) = matched[i] else {
             continue;
         };
-        let Some((target, basis)) = expected.get(j) else {
+        let Some((target, basis)) = expected.get_mut(j) else {
             continue;
         };
         let (source, wish) = &wishes[j];
@@ -335,7 +335,30 @@ fn recover(out: &mut Node, live: &Node, saved: &Node, projected: &Node, extent: 
                 .zip(&lengths)
                 .any(|(a, b)| (a - b).abs() > 0.5)
         {
-            resize_split(children, *axis, extent[d], dividers(2), i, basis);
+            let before = lengths.clone();
+            resize_split(
+                children,
+                *axis,
+                extent[d],
+                dividers(2),
+                i,
+                basis,
+                &mut lengths,
+            );
+            for (j, ((target, size), length)) in expected.iter_mut().zip(lengths).enumerate() {
+                if length == before[j] {
+                    continue;
+                }
+                *size = size.map(|_| length);
+                if matches!(target, Node::Split { .. }) {
+                    let mut area = extent;
+                    area[d] = length;
+                    let mut child = children[j].0.clone();
+                    let mut slots = allocate(&child, area, dividers(2)).into_iter();
+                    resolve(&mut child, &mut slots);
+                    *target = child;
+                }
+            }
         }
     }
 }
@@ -370,20 +393,115 @@ pub(in crate::shell) fn capture(
     saved: &PresetTopology,
     extent: Extent,
 ) -> PresetTopology {
-    let projected = topology::named_pixels(&project(saved, extent));
+    let mut pixels = topology::named_pixels(&project(saved, extent));
+    let mut out = capture_against(live, saved, extent, &mut pixels);
+    out.rail_width = None;
+    out
+}
+
+/// A window owns its last released bases. Only the portable tree may cross
+/// a window or persistence boundary.
+#[derive(Clone)]
+pub(in crate::shell) struct Projection {
+    pub(in crate::shell) tree: PresetTopology,
+    pub(in crate::shell) extent: Extent,
+    pub(in crate::shell) layout: DockTopologyByName,
+}
+
+impl Projection {
+    /// Start with the shared wishes when either the host or the layout changes.
+    pub(in crate::shell) fn new(tree: PresetTopology, extent: Extent) -> Self {
+        Self {
+            layout: project(&tree, extent),
+            tree,
+            extent,
+        }
+    }
+
+    /// Include detached slots only in the permanent record. The local projection
+    /// always describes the visible part of the window.
+    pub(in crate::shell) fn snapshot(
+        &mut self,
+        dump: &moon_ui::DockAreaState,
+        detached: &[String],
+        reference: PresetTopology,
+    ) -> PresetTopology {
+        let captured = self.capture(topology::raw_pixels(dump));
+        if detached.is_empty() {
+            captured
+        } else {
+            slots::keep(captured, reference, detached, self.extent)
+        }
+    }
+
+    /// Compare a gesture with the actual previous projection, including any
+    /// earlier drag in a split whose wishes cannot encode all of its pixels.
+    pub(in crate::shell) fn capture(&mut self, live: PresetTopology) -> PresetTopology {
+        let mut pixels = topology::named_pixels(&self.layout);
+        let out = capture_against(live, &self.tree, self.extent, &mut pixels);
+        let released = native_layout(pixels);
+        if released != self.layout {
+            self.layout = released;
+        } else if out != self.tree {
+            self.layout = project(&out, self.extent);
+        }
+        self.tree.clone_from(&out);
+        out
+    }
+}
+
+/// Convert the already measured slots without treating them as fractions again.
+fn native_layout(pixels: PresetTopology) -> DockTopologyByName {
+    let side = |(item, size), closed: bool| DockTopologySide {
+        item: topology::node(item),
+        size,
+        open: !closed,
+    };
+    DockTopologyByName {
+        center: topology::node(pixels.center),
+        left: pixels.left.map(|s| side(s, pixels.left_closed)),
+        right: pixels.right.map(|s| side(s, pixels.right_closed)),
+        bottom: pixels.bottom.map(|s| side(s, pixels.bottom_closed)),
+    }
+    .normalized()
+}
+
+/// Compare sides and inner splits at the extent used for the last installation.
+fn capture_against(
+    live: PresetTopology,
+    saved: &PresetTopology,
+    extent: Extent,
+    projected: &mut PresetTopology,
+) -> PresetTopology {
     let mut out = live.clone();
     out.engine = saved.engine;
     topology::scale(&mut out, extent, true);
-    out.rail_width = None;
+    out.rail_width = saved.rail_width;
     out.exchange_books = live.exchange_books.or(saved.exchange_books);
     let mut center = extent;
     let names = saved.panel_names();
-    for (side, actual, source, expected, d, closed) in [
+    let center_min = minimum(&saved.center, dividers(2));
+    let mut remaining = extent;
+    for (side, closed, d) in [
+        (&projected.left, projected.left_closed, 0),
+        (&projected.right, projected.right_closed, 0),
+        (&projected.bottom, projected.bottom_closed, 1),
+    ] {
+        if let Some((_, size)) = side
+            && !closed
+        {
+            remaining[d] -= size + dividers(2);
+        }
+    }
+    let mut outer_drag = false;
+    let mut released = saved.clone();
+    for (side, actual, source, expected, local, d, closed) in [
         (
             &mut out.bottom,
             &live.bottom,
             &saved.bottom,
-            &projected.bottom,
+            &mut projected.bottom,
+            &mut released.bottom,
             1,
             projected.bottom_closed,
         ),
@@ -391,7 +509,8 @@ pub(in crate::shell) fn capture(
             &mut out.left,
             &live.left,
             &saved.left,
-            &projected.left,
+            &mut projected.left,
+            &mut released.left,
             0,
             projected.left_closed,
         ),
@@ -399,13 +518,14 @@ pub(in crate::shell) fn capture(
             &mut out.right,
             &live.right,
             &saved.right,
-            &projected.right,
+            &mut projected.right,
+            &mut released.right,
             0,
             projected.right_closed,
         ),
     ] {
         let mut area = [extent[0], center[1]];
-        if let Some((_, basis)) = expected {
+        if let Some((_, basis)) = expected.as_ref() {
             area[d] = *basis;
             if !closed {
                 center[d] = (center[d] - basis - dividers(2)).max(0.);
@@ -421,24 +541,43 @@ pub(in crate::shell) fn capture(
                 .iter()
                 .any(|n| slots::names(source).contains(n))
         {
-            if same_size(Some(*px), Some(*basis)) {
-                *size = *wish;
+            *size = *wish;
+            if !closed && !same_size(Some(*px), Some(*basis)) && extent[d] > 0. {
+                // A side borrows from the centre only, never from the opposite side.
+                let max = remaining[d] + *basis - center_min[d];
+                let min = minimum(source, dividers(2))[d];
+                if max >= min {
+                    *size = px.clamp(min, max) / extent[d];
+                    outer_drag = true;
+                }
+            }
+            if let Some((_, local_size)) = local
+                && extent[d] > 0.
+            {
+                *local_size = if same_size(Some(*px), Some(*basis)) {
+                    *basis / extent[d]
+                } else {
+                    *size
+                };
             }
             recover(child, actual, source, target, area);
         }
         if let Some((child, _)) = side {
             new_strips(child, &names);
-            slots::normalize(child);
+            slots::normalize(child, true);
         }
     }
     recover(
         &mut out.center,
         &live.center,
         &saved.center,
-        &projected.center,
+        &mut projected.center,
         center,
     );
     new_strips(&mut out.center, &names);
-    slots::normalize(&mut out.center);
+    slots::normalize(&mut out.center, true);
+    if outer_drag {
+        *projected = topology::named_pixels(&project(&released, extent));
+    }
     out
 }

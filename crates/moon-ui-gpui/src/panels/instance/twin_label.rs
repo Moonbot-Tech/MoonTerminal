@@ -96,14 +96,34 @@ struct Choices {
 
 impl Choices {
     /// Resolve symbolic choices only when the corresponding setting exists.
-    fn read(entry: Option<&BlockEntry>, resolve: &impl Fn(u64) -> Option<String>) -> Self {
+    fn read(
+        kind: BlockKind,
+        entry: Option<&BlockEntry>,
+        resolve: &impl Fn(u64) -> Option<String>,
+    ) -> Self {
         let mut out = Self::default();
+        if entry.is_none_or(|e| e.settings.is_none())
+            && matches!(
+                kind,
+                BlockKind::Orders
+                    | BlockKind::Assets
+                    | BlockKind::Figures
+                    | BlockKind::Report
+                    | BlockKind::CoreStatus
+                    | BlockKind::Log
+                    | BlockKind::Coins
+                    | BlockKind::News
+            )
+        {
+            out.core = Some(t!("orders.all_cores").to_string());
+        }
         let Some(entry) = entry else { return out };
         out.label = entry.label.clone().filter(|s| !s.trim().is_empty());
+        let resolved = |uid| resolve(uid).unwrap_or_else(|| t!("tables.no_core").to_string());
         let core = |value: &CoreRef| match value {
             CoreRef::Active => None,
             CoreRef::All => Some(t!("orders.all_cores").to_string()),
-            CoreRef::Uid(uid) => resolve(*uid),
+            CoreRef::Uid(uid) => Some(resolved(*uid)),
         };
         let coin = |value: &CoinRef| match value {
             CoinRef::Fixed(symbol) => Some(symbol.clone()),
@@ -117,7 +137,7 @@ impl Choices {
                     TableCores::Active => None,
                     TableCores::All => Some(t!("orders.all_cores").to_string()),
                     TableCores::Uids(ids) => {
-                        let names: Vec<_> = ids.iter().filter_map(|id| resolve(*id)).collect();
+                        let names: Vec<_> = ids.iter().map(|id| resolved(*id)).collect();
                         (!names.is_empty()).then(|| names.join(", "))
                     }
                 };
@@ -194,7 +214,7 @@ fn distinguish<'a>(
     }
     let choices: Vec<_> = twins
         .iter()
-        .map(|n| Choices::read(entry(n), &resolve))
+        .map(|n| Choices::read(kind, entry(n), &resolve))
         .collect();
     let index = twins.iter().position(|n| n.as_str() == name)?;
     let choice = &choices[index];
@@ -212,7 +232,7 @@ fn distinguish<'a>(
     // Prefer a difference from the bare panel, then disambiguate further twins
     // sharing that value by the first lower-priority setting that separates them.
     let mut peers = if earlier.is_empty() {
-        choices.iter().collect()
+        choices.iter().skip(1).collect()
     } else {
         earlier
     };

@@ -67,6 +67,11 @@ fn measure(node: &PresetNode, gap: f32, comfortable: bool) -> [f32; 2] {
     }
 }
 
+/// Space below which even a deliberate drag must stop.
+pub fn minimum(node: &PresetNode, gap: f32) -> [f32; 2] {
+    measure(node, gap.max(0.), false)
+}
+
 /// Minimum host that accommodates every chart at comfort and all other panels at minimum.
 pub fn required(node: &PresetNode, gap: f32) -> [f32; 2] {
     measure(node, gap.max(0.), true)
@@ -92,6 +97,7 @@ fn lengths(
     d: usize,
     extent: f32,
     gap: f32,
+    outer: bool,
 ) -> (Vec<f32>, f32) {
     let dividers = gap * children.len().saturating_sub(1) as f32;
     let mut sizes: Vec<_> = children
@@ -125,13 +131,35 @@ fn lengths(
         comfort.push(target.min(want));
         wants.push(want);
     }
+    // Side docks have explicit sizes. The centre alone takes the remainder,
+    // including the concession down to its hard minimum.
+    if let [rest] = flexible.as_slice() {
+        let chart_pair = comfort[*rest] > sizes[*rest]
+            && children.iter().enumerate().any(|(i, (node, fraction))| {
+                fraction.is_some() && required(node, gap)[d] > sizes[i]
+            });
+        if outer || chart_pair {
+            comfort[*rest] = sizes[*rest];
+            wants[*rest] = sizes[*rest];
+        }
+    }
+    let full = flexible.is_empty()
+        && (children.iter().filter_map(|(_, f)| *f).sum::<f32>() - 1.).abs() < 1e-6;
+    if full && scalable.len() < children.len() {
+        let available = room
+            - children
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (node, _))| wish(node, None, d, extent).map(|_| wants[i]))
+                .sum::<f32>();
+        for &i in &scalable {
+            wants[i] = (children[i].1.unwrap_or_default() * available).max(sizes[i]);
+            comfort[i] = comfort[i].min(wants[i]);
+        }
+    }
     // Full fractions describe the whole split. Its first slot pays for the dividers,
     // matching the implicit flexible child in a native fully specified row.
-    if scalable.len() == children.len()
-        && flexible.is_empty()
-        && (children.iter().filter_map(|(_, f)| *f).sum::<f32>() - 1.).abs() < 1e-6
-        && !wants.is_empty()
-    {
+    if scalable.len() == children.len() && full && !wants.is_empty() {
         let rest = room - wants[1..].iter().sum::<f32>();
         if rest + 0.001 >= sizes[0] {
             wants[0] = rest;
@@ -212,17 +240,22 @@ pub fn resize_split(
     gap: f32,
     index: usize,
     basis: f32,
+    lengths: &mut [f32],
 ) {
-    if children.len() < 2 || index >= children.len() || extent <= 0. {
+    if lengths.len() != children.len()
+        || children.len() < 2
+        || index >= children.len()
+        || extent <= 0.
+    {
         return;
     }
     let d = usize::from(axis == Axis::Vertical);
-    let (before, spacing) = lengths(children, d, extent, gap);
+    let before = lengths.to_vec();
     let last = index + 1 == children.len();
     let prefix = if last {
         0.
     } else {
-        before[..index].iter().sum::<f32>() + spacing * index as f32
+        before[..index].iter().sum::<f32>() + gap * index as f32
     };
     let delta = basis - prefix - before[index];
     if delta.abs() <= 0.5 {
@@ -231,7 +264,7 @@ pub fn resize_split(
     let boundary = if last { index } else { index + 1 };
     let towards_end = (delta > 0.) != last;
     let grow = if towards_end { boundary - 1 } else { boundary };
-    let mut after = before.clone();
+    let after = lengths;
     let mut debt = delta.abs();
     for offset in 0..children.len() {
         let donor = if towards_end {
@@ -254,14 +287,14 @@ pub fn resize_split(
             break;
         }
     }
-    if before == after {
+    if before.as_slice() == after {
         return;
     }
-    save_lengths(children, d, extent, gap, &before, &after, index);
+    save_lengths(children, d, extent, gap, &before, after, index);
 }
 
-/// Keep existing preferences outside the drag. A single remaining flexible slot can
-/// absorb rounding and divider widths, but a chart below comfort needs an explicit size.
+/// Only changed slots may pay for the gesture. In a squeezed window their
+/// portable budget can be smaller than the space they occupy on this screen.
 fn save_lengths(
     children: &mut [(PresetNode, Option<f32>)],
     d: usize,
@@ -271,89 +304,79 @@ fn save_lengths(
     after: &[f32],
     dragged: usize,
 ) {
-    let flexible = children.iter().any(|(_, f)| f.is_none());
-    let changed = |i: usize| (before[i] - after[i]).abs() > 0.001;
-    let mut rest = None;
+    let changed = |i: usize| before[i] != after[i];
+    let mut sized = Vec::new();
+    let mut has_rest = false;
+    let mut keep_rest = false;
+    let mut fixed = 0.;
+    let mut budget = 1.;
     for (i, (node, fraction)) in children.iter_mut().enumerate() {
-        if !changed(i) {
-            continue;
-        }
-        let natural = wish(node, None, d, extent).is_some();
-        if natural {
-            if let PresetNode::Panel { fixed_px, .. } | PresetNode::Split { fixed_px, .. } = node {
+        if wish(node, None, d, extent).is_some() {
+            if let (true, PresetNode::Panel { fixed_px, .. } | PresetNode::Split { fixed_px, .. }) =
+                (changed(i), &mut *node)
+            {
                 *fixed_px = (after[i] <= PresetNode::MAX_FIXED_PX).then_some(after[i]);
-                if fixed_px.is_some() {
-                    *fraction = fraction.map(|_| 0.);
-                    continue;
-                }
+                *fraction = fraction.map(|_| 0.);
+            }
+            if wish(node, None, d, extent).is_some() {
+                fixed += after[i];
+                budget -= fraction.unwrap_or_default();
+                continue;
             }
         }
-        if i != dragged && after[i] >= required(node, gap)[d] {
-            rest = Some(i);
+        if changed(i) {
+            keep_rest |= fraction.is_none();
+            sized.push(i);
+        } else {
+            has_rest |= fraction.is_none();
+            budget -= fraction.unwrap_or_default();
         }
-        *fraction = Some(after[i] / extent);
     }
-    let fits = |slots: &[(PresetNode, Option<f32>)]| {
-        slots.iter().filter_map(|(_, s)| *s).sum::<f32>() <= 1.000001
-            && lengths(slots, d, extent, gap)
-                .0
-                .iter()
-                .zip(after)
-                .all(|(a, b)| (a - b).abs() < 0.5)
-    };
-    if flexible {
-        if children.iter().any(|(_, f)| f.is_none()) && fits(children) {
-            return;
-        }
-        for i in rest
-            .into_iter()
-            .chain((0..children.len()).filter(|&i| changed(i)))
+    // A changed chart below comfort must state its concession. Prefer a
+    // different changed slot for the remainder when one is available.
+    if !has_rest && keep_rest {
+        if let Some(rest) = sized
+            .iter()
+            .copied()
+            .max_by_key(|&i| (after[i] >= required(&children[i].0, gap)[d], i != dragged))
         {
-            let old = children[i].1.take();
-            if fits(children) {
-                return;
+            children[rest].1 = None;
+            sized.retain(|&i| i != rest);
+            has_rest = true;
+        }
+    }
+    let gaps = gap * children.len().saturating_sub(1) as f32;
+    let weight = |i: usize| {
+        after[i]
+            + if !has_rest && fixed == 0. && i == 0 {
+                gaps
+            } else {
+                0.
             }
-            children[i].1 = old;
-        }
-    } else {
-        balance(children);
-        if fits(children) {
-            return;
-        }
-    }
-
-    // Clamping or sharing spare room can make old wishes incompatible with the new
-    // edge. Encode the constrained lengths, leaving one non-chart to take the rest.
-    let mut remainder = None;
-    for (i, (node, fraction)) in children.iter_mut().enumerate() {
-        if wish(node, None, d, extent).is_none() {
-            *fraction = Some(after[i] / extent);
-            if remainder.is_none() || after[i] >= required(node, gap)[d] {
-                remainder = Some(i);
-            }
-        }
-    }
-    if flexible {
-        if let Some(i) = remainder {
-            children[i].1 = None;
-        }
-    } else {
-        balance(children);
-    }
-}
-
-/// A fully specified split charges the gaps to its first child, as MoonUI does.
-fn balance(children: &mut [(PresetNode, Option<f32>)]) {
-    if (children.iter().filter_map(|(_, s)| *s).sum::<f32>() - 1.).abs() < 1e-6 {
+    };
+    let total = sized.iter().map(|&i| weight(i)).sum::<f32>();
+    if total <= 0. {
         return;
     }
-    if let Some(((_, first), others)) = children.split_first_mut() {
-        *first = Some((1. - others.iter().filter_map(|(_, s)| *s).sum::<f32>()).max(0.));
+    let scale = if has_rest {
+        (1. / extent).min(budget.max(0.) / total)
+    } else {
+        budget.max(0.) / total
+    };
+    for i in sized {
+        children[i].1 = Some((weight(i) * scale).clamp(0., 1.));
     }
 }
 
 /// Project the last edge directly onto the parent to avoid accumulated rounding drift.
-fn place(node: &PresetNode, rect: [f32; 4], gap: f32, path: &mut Vec<u16>, out: &mut Vec<Slot>) {
+fn place(
+    node: &PresetNode,
+    rect: [f32; 4],
+    gap: f32,
+    path: &mut Vec<u16>,
+    out: &mut Vec<Slot>,
+    outer: usize,
+) {
     out.push(Slot {
         path: path.clone(),
         rect,
@@ -365,7 +388,7 @@ fn place(node: &PresetNode, rect: [f32; 4], gap: f32, path: &mut Vec<u16>, out: 
         return;
     }
     let d = usize::from(*axis == Axis::Vertical);
-    let (sizes, spacing) = lengths(children, d, rect[d + 2], gap);
+    let (sizes, spacing) = lengths(children, d, rect[d + 2], gap, outer > 0);
     let end = rect[d] + rect[d + 2];
     let mut cursor = rect[d];
     for (i, ((child, _), size)) in children.iter().zip(sizes).enumerate() {
@@ -378,7 +401,14 @@ fn place(node: &PresetNode, rect: [f32; 4], gap: f32, path: &mut Vec<u16>, out: 
         };
         inner[d + 2] = (edge - cursor).max(0.);
         path.push(i as u16);
-        place(child, inner, gap, path, out);
+        place(
+            child,
+            inner,
+            gap,
+            path,
+            out,
+            if i == 0 { outer.saturating_sub(1) } else { 0 },
+        );
         path.pop();
         cursor = (edge + spacing).min(end);
     }
@@ -386,6 +416,16 @@ fn place(node: &PresetNode, rect: [f32; 4], gap: f32, path: &mut Vec<u16>, out: 
 
 /// Produce preorder slots, including the root and every intermediate split.
 pub fn allocate(node: &PresetNode, area: [f32; 2], gap: f32) -> Vec<Slot> {
+    project(node, area, gap, 0)
+}
+
+/// The native dock has two synthetic splits: the bottom edge and the row above it.
+pub fn allocate_dock(node: &PresetNode, area: [f32; 2], gap: f32) -> Vec<Slot> {
+    project(node, area, gap, 2)
+}
+
+/// Use the same tiling rules inside the dock and in an isolated subtree.
+fn project(node: &PresetNode, area: [f32; 2], gap: f32, outer: usize) -> Vec<Slot> {
     let mut slots = Vec::new();
     place(
         node,
@@ -393,6 +433,7 @@ pub fn allocate(node: &PresetNode, area: [f32; 2], gap: f32) -> Vec<Slot> {
         gap.max(0.),
         &mut Vec::new(),
         &mut slots,
+        outer,
     );
     slots
 }

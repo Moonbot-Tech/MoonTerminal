@@ -336,9 +336,7 @@ impl Shell {
                         return;
                     }
                     DockEvent::PanelActivated { panel_name } => {
-                        if auto {
-                            this.remember_editor_tab(panel_name, cx);
-                        }
+                        this.remember_editor_tab(panel_name, cx);
                         if let Some(panel_name) = super::workspace::auto_workspace_tab_to_persist(
                             auto,
                             this.applying_auto_topology,

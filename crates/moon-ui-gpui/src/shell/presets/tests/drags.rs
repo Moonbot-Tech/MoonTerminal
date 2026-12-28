@@ -24,6 +24,222 @@ fn row(names: &[&str], fractions: &[Option<f32>]) -> PresetTopology {
     }
 }
 
+/// Exercise repeated edits against the previous release, including a compressed chart pair,
+/// fixed strips and side docks. The large peer has space for each untouched explicit wish.
+#[test]
+fn mixed_drag_sequences_keep_window_local_lengths() {
+    let mut seed = 7463_u32;
+    let mut next = |limit: u32| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) % limit
+    };
+    for trial in 0..180 {
+        let vertical = trial % 3 == 0;
+        let both = trial % 3 == 1;
+        let mut tree = if vertical {
+            row(
+                &["Orders", "Log", "DetectsStrip"],
+                &[Some(0.35), Some(0.65), Some(0.)],
+            )
+        } else {
+            row(
+                &["ChartTabs", "ChartTabs~copy", "Orders"],
+                &[None, (next(2) == 0).then_some(0.25), Some(0.3)],
+            )
+        };
+        if let Node::Split { axis, .. } = &mut tree.center
+            && vertical
+        {
+            *axis = Axis::Vertical;
+        }
+        let length = if vertical { 720. } else { 1100. } + next(300) as f32;
+        let side = if both {
+            Some((panel("Assets"), 0.1))
+        } else {
+            None
+        };
+        tree.left = side;
+        tree.right = Some((panel("News"), 0.1));
+        let host = [
+            if vertical {
+                1600.
+            } else {
+                length + if both { 452. } else { 226. }
+            },
+            length,
+        ];
+        let peer_host = [6400., 3000.];
+        let mut local = bridge::Projection::new(tree.clone(), host);
+        for step in 0..6 {
+            let mut live = local.layout.clone();
+            let peer_before = bridge::project(&tree, peer_host);
+            if step == 5 {
+                let left = both && next(2) == 0;
+                let side = if left {
+                    &mut live.left
+                } else {
+                    &mut live.right
+                };
+                let end = 240. + next(120) as f32;
+                side.as_mut().expect("side").size = end;
+                let saved = round_trip(&local.capture(named_pixels(&live)));
+                assert_eq!(saved.center, tree.center);
+                let actual = if left {
+                    &local.layout.left
+                } else {
+                    &local.layout.right
+                };
+                assert!((actual.as_ref().expect("side").size - end).abs() <= 1.);
+                let peer = bridge::project(&saved, peer_host);
+                assert_eq!(
+                    if left { peer.right } else { peer.left },
+                    if left {
+                        peer_before.right
+                    } else {
+                        peer_before.left
+                    }
+                );
+                break;
+            }
+            let mut expected = drawn(&live.center, length);
+            let floor = if vertical { 112. } else { 320. };
+            let pool = expected[0] + expected[1];
+            let end = floor + (pool - 2. * floor) * next(101) as f32 / 100.;
+            if (end - expected[0]).abs() <= 0.5 {
+                continue;
+            }
+            expected[0] = end;
+            expected[1] = pool - end;
+            let Live::Split { sizes, .. } = &mut live.center else {
+                panic!("split")
+            };
+            sizes[0] = Some(end);
+            let saved = round_trip(&local.capture(named_pixels(&live)));
+            let Node::Split { children: old, .. } = &tree.center else {
+                panic!("split")
+            };
+            let Node::Split { children, .. } = &saved.center else {
+                panic!("split")
+            };
+            assert_eq!(children[2], old[2]);
+            assert_eq!((&saved.left, &saved.right), (&tree.left, &tree.right));
+            let actual = drawn(&local.layout.center, length);
+            assert!(
+                actual
+                    .iter()
+                    .zip(&expected)
+                    .all(|(a, b)| (a - b).abs() <= 1.),
+                "{actual:?} vs {expected:?}"
+            );
+            let peer = bridge::project(&saved, peer_host);
+            let peer_length = if vertical {
+                peer_host[1]
+            } else if both {
+                5108.
+            } else {
+                5754.
+            };
+            let far = |layout: &moon_ui::DockTopologyByName| drawn(&layout.center, peer_length)[2];
+            assert!((far(&peer) - far(&peer_before)).abs() <= 1., "{saved:?}");
+            assert_eq!(local.capture(named_pixels(&local.layout)), saved);
+            tree = saved;
+        }
+    }
+}
+
+/// Roundoff alone must never make an opened layout look edited.
+#[test]
+fn harmless_fraction_roundoff() {
+    let tree = row(&THREE, &[Some(0.27), Some(0.66), Some(0.07)]);
+    let area = [1600., 900.];
+    assert_eq!(
+        bridge::capture(named_pixels(&bridge::project(&tree, area)), &tree, area),
+        tree
+    );
+}
+
+/// A side is a user-sized neighbour of the centre, even below chart comfort.
+#[test]
+fn both_sides_survive_release_and_restart() {
+    for left in [true, false] {
+        for width in [1094., 1600.] {
+            let host = [width, 900.];
+            let mut tree = PresetTopology {
+                engine: Some(DockEngine::Editor),
+                center: panel("ChartTabs"),
+                ..Default::default()
+            };
+            let side = if left {
+                &mut tree.left
+            } else {
+                &mut tree.right
+            };
+            *side = Some((panel("Orders"), 0.25));
+            let mut live = bridge::project(&tree, host);
+            let side = if left {
+                &mut live.left
+            } else {
+                &mut live.right
+            };
+            let released = width - 494.;
+            side.as_mut().expect("side").size = released;
+            let saved = round_trip(&bridge::capture(named_pixels(&live), &tree, host));
+            let restored = bridge::project(&saved, host);
+            let actual = if left { restored.left } else { restored.right }
+                .expect("side")
+                .size;
+            assert!((actual - released).abs() <= 1., "{actual} vs {released}");
+        }
+    }
+}
+
+/// A squeezed third wish still owns its full fraction outside the dragging window.
+#[test]
+fn narrow_drag_keeps_orders_on_wide_peer() {
+    let tree = row(
+        &["ChartTabs", "ChartTabs~copy", "Orders"],
+        &[None, None, Some(0.3)],
+    );
+    let host = [1300., 900.];
+    let mut live = bridge::project(&tree, host);
+    let Live::Split { sizes, .. } = &mut live.center else {
+        panic!("split")
+    };
+    sizes[0] = Some(620.);
+    let saved = round_trip(&bridge::capture(named_pixels(&live), &tree, host));
+    let Node::Split { children, .. } = &saved.center else {
+        panic!("split")
+    };
+    assert_eq!(children[2].1, Some(0.3));
+    let peer = bridge::project(&saved, [2560., 1200.]);
+    assert!((drawn(&peer.center, 2560.)[2] - 768.).abs() < 1.);
+}
+
+/// A fixed strip leaves only the remaining height for fully sized neighbours.
+#[test]
+fn fixed_strip_release_survives_restart() {
+    let mut tree = row(
+        &["DetectsStrip", "Orders", "Log"],
+        &[Some(0.), Some(0.5), Some(0.5)],
+    );
+    let Node::Split { axis, .. } = &mut tree.center else {
+        panic!("column")
+    };
+    *axis = Axis::Vertical;
+    let host = [1600., 900.];
+    let mut live = bridge::project(&tree, host);
+    let Live::Split { sizes, .. } = &mut live.center else {
+        panic!("column")
+    };
+    sizes[2] = Some(350.);
+    let saved = round_trip(&bridge::capture(named_pixels(&live), &tree, host));
+    let after = drawn(&bridge::project(&saved, host).center, 900.);
+    assert!(
+        (after[2] - 350.).abs() < 1. && (after[0] - 26.).abs() < 1.,
+        "{after:?}"
+    );
+}
+
 /// Joining, leaving or moving a tab must not turn a slot or its ancestors into local pixels.
 #[test]
 fn surviving_strips_keep_preferences() {
