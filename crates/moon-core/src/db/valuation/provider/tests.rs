@@ -397,3 +397,101 @@ fn bybit_limits_inside_an_answer_are_outages() {
         );
     }
 }
+
+/// One candle in each provider's own shape, answered by that provider's parser.
+///
+/// Args:
+///     open_ms: Candle open time in Unix milliseconds.
+///     open: Open price as the provider sent it.
+///     close: Close price as the provider sent it.
+///     first: First requested UTC minute in Unix seconds.
+///     last: Last requested UTC minute in Unix seconds.
+///
+/// Returns:
+///     Provider name, its names of the open and the close field, and its parser's answer.
+fn parse_with_every_provider(
+    open_ms: i64,
+    open: &Value,
+    close: &Value,
+    first: i64,
+    last: i64,
+) -> [(
+    &'static str,
+    [&'static str; 2],
+    Result<Vec<SpotCandle>, FetchFailure>,
+); 3] {
+    let close_ms = open_ms + 59_999;
+    let binance = serde_json::json!([[open_ms, open, "12", "9", close, "123", close_ms]]);
+    let bybit = serde_json::json!({
+        "retCode": 0,
+        "result": {"list": [[open_ms.to_string(), open, "12", "9", close, "123"]]}
+    });
+    let hyperliquid = serde_json::json!([{"t": open_ms, "T": close_ms, "o": open, "c": close}]);
+    [
+        (
+            "binance",
+            ["open", "close"],
+            parse_binance(&binance, first, last),
+        ),
+        ("bybit", ["open", "close"], parse_bybit(&bybit, first, last)),
+        (
+            "hyperliquid",
+            ["o", "c"],
+            parse_hyperliquid(&hyperliquid, first, last),
+        ),
+    ]
+}
+
+/// A price the provider did not send as numeric text is a broken answer that names the provider and
+/// the field; the open is read first. Skipping the row instead would record the minute as having no
+/// rate at all.
+#[test]
+fn a_price_that_is_not_numeric_text_names_its_provider_and_field() {
+    let minute = 1_700_000_040;
+    let good = Value::from("10.5");
+    for bad in [Value::from("n/a"), Value::from(10.5), Value::Null] {
+        for (open, close, field) in [(&bad, &good, 0), (&good, &bad, 1), (&bad, &bad, 0)] {
+            for (provider, fields, answer) in
+                parse_with_every_provider(minute * 1_000, open, close, minute, minute)
+            {
+                assert_eq!(
+                    answer,
+                    Err(FetchFailure::Transient(format!(
+                        "{provider} candle has no numeric {}",
+                        fields[field]
+                    )))
+                );
+            }
+        }
+    }
+}
+
+/// Only the candle that opens exactly on a requested minute prices it: a neighbour or an unaligned
+/// one is left out before its prices are read, and an answer left empty means the minute has none.
+#[test]
+fn only_a_candle_on_a_requested_minute_is_kept() {
+    let minute = 1_700_000_040;
+    let on_time = minute * 1_000;
+    let (open, close) = (Value::from("10.5"), Value::from("11.25"));
+    for (provider, _, answer) in parse_with_every_provider(on_time, &open, &close, minute, minute) {
+        assert_eq!(
+            answer,
+            Ok(vec![SpotCandle {
+                open_ms: on_time,
+                close_ms: on_time + 59_999,
+                open: 10.5,
+                close: 11.25,
+            }]),
+            "{provider}"
+        );
+    }
+    let broken = Value::from("n/a");
+    let last = minute + 120;
+    for open_ms in [on_time - 60_000, on_time + 180_000, on_time + 60_001] {
+        for (provider, _, answer) in
+            parse_with_every_provider(open_ms, &broken, &broken, minute, last)
+        {
+            assert_eq!(answer, Err(FetchFailure::Missing), "{provider} {open_ms}");
+        }
+    }
+}
