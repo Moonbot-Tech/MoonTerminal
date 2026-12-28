@@ -22,17 +22,14 @@ const TICK_SLICE_MS: i64 = 10 * MINUTE_MS;
 /// Crossing it now thins the margins first (the host tick fitting step).
 pub const TICK_BUDGET: usize = 98_000;
 
-/// Hard page allowance for trade-only tiles; context never receives this extension.
+/// Hard page allowance for protected tiles, including the chart's pre-entry run-up.
 pub const TRADE_PAGE_BUDGET: usize = 240;
 
-/// Who is asking for the prints, which decides three things the requester cannot express in
-/// the window alone: which margin the walk spends its page budget on first, whether a short
-/// answer waits for the core's archive, and whether the remembered-answer ring is consulted.
+/// The requester determines protected padding, priority, archive waits and answer reuse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ReplayIntent {
-    /// A live trade window. The exit's trail is walked before the entry's lead — the part of the
-    /// picture the eye lands on. With no REST trade route, a daily archive can fill uncovered
-    /// focus days. A short answer keeps polling the core's archive for a while, since a
+    /// A live trade window. Public archives can fill gaps beyond REST retention.
+    /// A short answer keeps polling the core's archive for a while, since a
     /// just-opened window asked for it and it may still arrive.
     Chart,
     /// A model replaying the trade off the tiles (the tuner's Entry/Exit axis). The lead before
@@ -47,11 +44,6 @@ pub enum ReplayIntent {
 }
 
 impl ReplayIntent {
-    /// Whether the plan walks the entry's lead before the exit's trail on a forward route.
-    pub fn lead_first(self) -> bool {
-        matches!(self, Self::Model)
-    }
-
     /// How far outside the position the trade tiles reach — see [`MODEL_PAD_MS`]. A chart's
     /// trade tiles are the position alone.
     pub fn trade_pad_ms(self) -> i64 {
@@ -75,24 +67,13 @@ impl ReplayIntent {
         matches!(self, Self::Chart)
     }
 
-    /// Whether what the core's ring holds of the window is FILED into the tiles rather than
-    /// answered from. A model's requester reads the tiles, not the answer: an answer straight
-    /// from the ring — the candle stage's core-first, the tick stage's own read, the mid-walk
-    /// upgrade — reached nobody, since none of them files a tile and the close-time capture that
-    /// would have filed it never ran for a trade that closed while the terminal was down (the
-    /// autoload's rows). Filed, the ring's stretch is what the walk no longer asks the venue
-    /// for, and the held query finds it. A chart keeps the ring as an answer: its window shows
-    /// the series it is sent.
+    /// A model always reads raw tiles and waits for the first archive answer. Charts
+    /// take a complete ring directly and combine a short one with the other sources.
     pub fn files_core(self) -> bool {
         matches!(self, Self::Model)
     }
 
-    /// Whether the remembered-answer ring is read and written for this request. A model's
-    /// request does neither: the ring is keyed by the window alone, so a chart's answer that
-    /// stopped on the page budget before its lead would be served to the model with no run-up,
-    /// and the model's own lead-first answer, stopped before its trail, would be served to the
-    /// next chart with no trail. The tiles already keep either stage from paying twice for what
-    /// the other did bring back.
+    /// Only charts use remembered answers. Models need their own protected padding.
     pub fn reuses_answers(self) -> bool {
         matches!(self, Self::Chart)
     }
@@ -167,7 +148,7 @@ pub fn time_slices(window: ReplayWindow, max_span_ms: Option<i64>) -> Vec<(i64, 
 pub struct TickPlan {
     /// Trade tiles first, then adjoining margins; distant candle context is excluded.
     pub slices: Vec<(i64, i64)>,
-    /// Leading tiles containing only the retained entry..exit interval, given extended budgets.
+    /// Leading tiles protected by the hard deadline and page ceiling.
     pub trade_len: usize,
     /// How many leading entries of [`Self::slices`] cover [`ReplayWindow::focus_spans`].
     pub focus_len: usize,
@@ -186,7 +167,7 @@ pub struct TickPlan {
 ///     window: The trade and its candle context.
 ///     route: Determines the query cap and paging direction.
 ///     earliest_ms: Optional retention boundary, applied before splitting the trade and margins.
-///     intent: Which margin goes first on a forward route — see [`ReplayIntent`].
+///     intent: Determines the protected padding outside the position.
 ///
 /// Returns:
 ///     Non-overlapping tiles in fetch order, with the protected trade prefix counted separately.
@@ -253,30 +234,21 @@ pub fn tick_plan(
         ));
     }
     let trade_len = slices.len();
-    // The margins keep the single-focus order — a backward route walks the lead before the
-    // trail, a forward one the trail before the lead — across both spans of a long position. A
-    // model's request walks the lead first on either: the lead tiles are reversed, so the
-    // coverage still grows away from the trade in one stretch.
-    let mut lead = Vec::new();
-    let mut trail = Vec::new();
+    // Spend remaining pages on the run-up before the tail, even on forward routes.
+    // Lead tiles grow away from entry so every completed prefix stays contiguous.
     for &(focus_from, focus_to) in &focus {
-        lead.extend(tiles(
+        slices.extend(tiles(
             focus_from,
             trade_from.saturating_sub(1).min(focus_to),
             true,
         ));
-        trail.extend(tiles(
+    }
+    for &(focus_from, focus_to) in &focus {
+        slices.extend(tiles(
             trade_to.saturating_add(1).max(focus_from),
             focus_to,
             false,
         ));
-    }
-    if backward || intent.lead_first() {
-        slices.extend(lead);
-        slices.extend(trail);
-    } else {
-        slices.extend(trail);
-        slices.extend(lead);
     }
     let focus_len = slices.len();
     TickPlan {
@@ -451,6 +423,10 @@ pub enum TickVerdict {
 /// requests blind to a refusal recorded for this host by any other request — the exact
 /// escalation-to-ban path the shared replay gate exists to prevent.
 pub trait TickObserver {
+    /// A chart may reserve the last part of the hard allowance for its first tail tile.
+    fn yield_lead(&self, _to_ms: i64, _pages: usize) -> Option<TickAbandon> {
+        None
+    }
     fn claim(&mut self, host: &str) -> Result<(), u32>;
     fn pace(&mut self, host: &str);
     /// Whether a page that already came back closed this host for further sends.
@@ -603,6 +579,16 @@ pub(crate) fn paginate_ticks_with_limit(
                 // The window is gone; nothing collected so far is worth keeping.
                 return TickVerdict::Abandoned(TickAbandon::Cancelled);
             }
+            if let Some(reason) = observer.yield_lead(slice_to, pages_fetched) {
+                complete = false;
+                stop_reason = Some(reason);
+                if let Some(span) = walked_span((slice_from, slice_to), &ticks[start_len..], cursor)
+                {
+                    covered.add(span);
+                }
+                // Do not discard the exit side when it was the lead that hit its share.
+                continue 'walk;
+            }
             if expired(is_trade) {
                 complete = false;
                 stop_reason = Some(TickAbandon::Deadline);
@@ -730,12 +716,9 @@ pub(crate) fn paginate_ticks_with_limit(
             // The focus can require many pages. Show its already-walked span before the tile
             // completes, but do not publish non-focus tiles that a budget may later discard.
             if is_focus && page.next.is_some() {
-                if let Some(span) = walked_span(
-                    &covered,
-                    (slice_from, slice_to),
-                    &ticks[start_len..],
-                    page.next,
-                ) {
+                if let Some(span) =
+                    walked_span((slice_from, slice_to), &ticks[start_len..], page.next)
+                {
                     let mut so_far = covered.clone();
                     so_far.add(span);
                     observer.progress(&ticks, &so_far);
@@ -765,7 +748,7 @@ pub(crate) fn paginate_ticks_with_limit(
     // proves walked, see `walked_span` — so those rows are served rather than reclaimed by the
     // clip in `serve_ticks`. It coalesces with the completed stretch it abuts, or stands alone.
     if let Some((slice_from, slice_to, start, cursor)) = interrupted {
-        if let Some(span) = walked_span(&covered, (slice_from, slice_to), &ticks[start..], cursor) {
+        if let Some(span) = walked_span((slice_from, slice_to), &ticks[start..], cursor) {
             covered.add(span);
         }
     }
@@ -818,19 +801,11 @@ fn limit_page(
 /// The stretch of a partly walked tile its rows prove exhaustive, or `None` when nothing can be
 /// said.
 ///
-/// Within one slice a paginated run is contiguous, but its direction is per-venue: Binance's
-/// `FromId` cursor walks FORWARD from the tile's own `slice_from`, so the rows so far are every
-/// print from that edge to the last one seen. Bitget/OKX and Gate futures walk backward.
-/// Gate futures can split a millisecond across pages and drain a dense second in either
-/// order. Keep the unfinished millisecond or second open for the next walk.
-/// Gate spot's `Page` cursor carries an UNDOCUMENTED order (`venue_caps.rs`), so its
-/// rows prove nothing while a completed stretch exists to keep honest — and only when NO slice
-/// completed at all does the observed extent of the rows stand in, which can only UNDER-state
-/// true coverage, never claim more than was walked (D2-2). `AfterMs` is treated as undocumented:
-/// no current route emits it, so there is no evidence for which edge it walks from.
+/// Cursors can split a millisecond across pages. Keep the frontier open, including
+/// the whole unfinished second with Gate's offset cursor. An undocumented order
+/// (Gate spot) proves no interval at all.
 ///
 /// Args:
-///     covered: The stretches completed so far.
 ///     slice: The interrupted tile's own bounds.
 ///     rows: The rows fetched for it so far.
 ///     cursor: The cursor most recently used for it.
@@ -839,7 +814,6 @@ fn limit_page(
 ///     The proven stretch, to be added to `covered` — it coalesces with the stretch it abuts
 ///     or stands alone, so no unwalked ground is ever claimed either way.
 fn walked_span(
-    covered: &Coverage,
     slice: (i64, i64),
     rows: &[Tick],
     cursor: Option<TradeCursor>,
@@ -858,9 +832,8 @@ fn walked_span(
         |(lo, hi), t| (lo.min(t.time_ms as i64), hi.max(t.time_ms as i64)),
     );
     match cursor {
-        Some(TradeCursor::FromId(_)) => Some((slice.0, hi)),
-        Some(TradeCursor::LessThanId(_)) => Some((lo, slice.1)),
-        _ if covered.is_empty() => Some((lo, hi)),
+        Some(TradeCursor::FromId(_)) if hi > slice.0 => Some((slice.0, hi - 1)),
+        Some(TradeCursor::LessThanId(_)) if lo < slice.1 => Some((lo + 1, slice.1)),
         _ => None,
     }
 }
@@ -869,10 +842,9 @@ fn walked_span(
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn walked_part(
-    covered: &Coverage,
     slice: (i64, i64),
     rows: &[Tick],
     cursor: Option<TradeCursor>,
 ) -> Option<(i64, i64)> {
-    walked_span(covered, slice, rows, cursor)
+    walked_span(slice, rows, cursor)
 }

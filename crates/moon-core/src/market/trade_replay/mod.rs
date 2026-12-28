@@ -6,8 +6,9 @@
 //! trade's interval and fetch nothing, so the entry and exit arrows regularly landed over empty
 //! space. Core archives can answer while the trade remains in their bounded retained rings;
 //! older positions still need the exchange's public REST. The replay worker first checks matching
-//! core history, requests an archive through the shared demand gate, and uses REST where the
-//! retained span cannot bracket the position. Candle context remains outside a partial tick span.
+//! core history and requests an archive through the shared demand gate. The recorded tape,
+//! station and public history can supply a missing lead even when the ring holds the trade.
+//! Candle context remains outside a partial tick span.
 //!
 //! # What a replay is, and what it is NOT
 //!

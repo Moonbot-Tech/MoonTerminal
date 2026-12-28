@@ -80,6 +80,8 @@ trade_window.source.candles_ticks_pending: "nến %{min} phút, vẫn đang tả
 
 trade_window.source.candles_no_route: "nến %{min} phút - %{brand} không có tick công khai"
 
+trade_window.source.no_public_lead: "Không có nguồn công khai cho các giao dịch trước đó trên %{brand}"
+
 trade_window.source.candles_retention: "nến %{min} phút - sàn chỉ giữ tick %{hours} giờ"
 
 trade_window.source.candles_no_trades: "nến %{min} phút - sàn không có giao dịch ở đây"

@@ -1,5 +1,7 @@
 //! A plan read from end to end.
 
+use crate::fetch::archive::{day_cache, fits_reserve};
+use std::io::{Read, Seek};
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
@@ -23,6 +25,12 @@ const HOLE_MS: i64 = 1_000;
 /// counts something else than was thought.
 const ASTRAY_MS: i64 = 3_600_000;
 
+/// Output through this point survived checksum validation. The next file may still fail.
+pub(super) struct Chart {
+    pub available: u64,
+    pub validated: Option<i64>,
+}
+
 /// See [`super::Bulk::read`].
 pub(super) fn read(
     line: &Line,
@@ -31,6 +39,7 @@ pub(super) fn read(
     received: &Arc<AtomicU64>,
     stop: &AtomicBool,
     sink: &mut dyn FnMut(Event<'_>) -> ControlFlow<()>,
+    mut chart: Option<&mut Chart>,
 ) -> Result<(), BulkError> {
     let Some(first) = plan.pieces.first() else {
         return Ok(());
@@ -57,7 +66,7 @@ pub(super) fn read(
             (Source::File(file), Some(route)) => read_file(
                 line,
                 route,
-                (piece, file),
+                (piece, file, chart.as_deref()),
                 temp,
                 received,
                 stop,
@@ -95,6 +104,9 @@ pub(super) fn read(
             }
             Err(halt) => return Err(end(halt)),
         };
+        if let Some(state) = chart.as_deref_mut() {
+            state.validated = Some(out.through_ms);
+        }
     }
     out.prints(&[], out.to_ms).map_err(end)
 }
@@ -125,7 +137,7 @@ fn gap(from_ms: i64, to_ms: i64, cause: Cause) -> Gap {
 fn read_file(
     line: &Line,
     route: BulkRoute,
-    (piece, file): (&Piece, &File),
+    (piece, file, chart): (&Piece, &File, Option<&Chart>),
     temp: &Path,
     received: &Arc<AtomicU64>,
     stop: &AtomicBool,
@@ -134,7 +146,33 @@ fn read_file(
 ) -> Result<Option<(u64, i64)>, Halt> {
     let mut reader = Reader::new(route);
     let mut order = Order::new(temp, WINDOW);
-    let feed = line.open(route.host(), file.url.clone(), received, stop);
+    let mut staged = None;
+    let feed: Box<dyn Read + '_> = if let Some(chart) = chart {
+        if let Some(saved) = day_cache::cached(temp, &file.url) {
+            Box::new(saved)
+        } else {
+            let disk = |error: std::io::Error| Halt::End(BulkError::Disk(error.to_string()));
+            let (pending, mut body) =
+                day_cache::Download::create(temp, file.url.clone()).map_err(disk)?;
+            let mut network = line.open(route.host(), file.url.clone(), received, stop);
+            let mut buffer = vec![0; 64 * 1024];
+            loop {
+                let read = network.read(&mut buffer)?;
+                if read == 0 {
+                    break;
+                }
+                if !fits_reserve(received.load(Ordering::Relaxed), Some(chart.available)) {
+                    return Err(Halt::End(BulkError::Disk("archive reserve".into())));
+                }
+                std::io::Write::write_all(&mut body, &buffer[..read]).map_err(disk)?;
+            }
+            body.rewind().map_err(disk)?;
+            staged = Some(pending);
+            Box::new(body)
+        }
+    } else {
+        Box::new(line.open(route.host(), file.url.clone(), received, stop))
+    };
     // The trade before, by time, among those that are numbered.
     let mut last = before;
     let mut ticks = Vec::new();
@@ -183,6 +221,9 @@ fn read_file(
     }
     let through = numbers(route) == Numbers::Through;
     order.finish(if through { i64::MIN } else { file.to_ms }, &mut take)?;
+    if let Some(pending) = staged {
+        pending.keep(temp);
+    }
     // What lies past the piece is another piece's.
     out.ahead.clear();
     Ok(last.filter(|_| through))

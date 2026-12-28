@@ -1,6 +1,6 @@
 //! The background threads that fetch trade replays, and the request protocol reaching them.
 //!
-//! # One thread per HOST and INTENT, and why not one per request
+//! # Independent candle and tick threads per host and intent
 //!
 //! Not for throughput — for RESTRAINT. A user walking down a report opens rows faster than any of
 //! these endpoints wants to be asked, and a thread per request would turn that into a burst that
@@ -9,10 +9,10 @@
 //! host across them, so the budget stays one budget however many lanes share it. The hosts are
 //! independent budgets — Binance, Gate, OKX and BitGet each meter their own address — so their
 //! lanes walk at the same time: a batch of the tuner's rows spread over four venues finishes in
-//! the time of its slowest venue, not of their sum. A host has one lane per
+//! the time of its slowest venue, not of their sum. A host has a pair of lanes per
 //! [`ReplayIntent`]: a chart window ([`ReplayIntent::Chart`]) never queues behind the tuner's
 //! batch ([`ReplayIntent::Model`]) — a walk of the batch takes a minute or three, and a window
-//! opened meanwhile would show "loading" for exactly that long; the two lanes pace each other
+//! opened meanwhile would show "loading" for exactly that long; all lanes pace each other
 //! through the gate instead, and the batch slows down while the window loads. One COORDINATOR
 //! thread owns captures and native follow-ups. A small held-read pool shares the tile store,
 //! so held queries answer while the coordinator and every venue lane are busy.
@@ -88,7 +88,7 @@ pub(crate) use moon_market_record::fetch::paging::TickObserver;
 pub(crate) use moon_market_record::fetch::paging::paginate_ticks;
 pub(crate) use outcome::rows_for_cache;
 pub use serve::inside_retention;
-pub use ticks::settled_window;
+pub use ticks::{StationPiece, set_chart_station, settled_window};
 pub use types::{CaptureRequest, TickAnswer, TickQuery, TradeReplayRequest};
 pub(crate) use types::{
     Job, NativeWait, TICK_BUDGET, TickAbandon, TickHarvest, TickStage, TickVerdict,
@@ -107,10 +107,11 @@ use types::*;
 /// stores were built for one thread and are already behind their own locks; nothing here is
 /// thread-affine.
 struct Shared {
+    io: ReplayIo,
     agent: ureq::Agent,
     gate: &'static ReplayGate,
     cache: Mutex<VecDeque<(OutcomeKey, Remembered)>>,
-    tiles: Mutex<TickTileStore>,
+    tiles: Arc<Mutex<TickTileStore>>,
     /// Back to the coordinator, for the native follow-ups a lane arms.
     back: Sender<Inbound>,
 }

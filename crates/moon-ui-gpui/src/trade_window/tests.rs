@@ -59,6 +59,27 @@ fn progressive_trade_ticks_preserve_view_and_accept_core_completion() {
     series.tick_status = TickStatus::Served;
     let final_core = fold_outcome(&state, true, &TradeReplayOutcome::Ready(series.clone()));
     assert!(final_core.accept);
+    // Only a missing lead on a venue without a public source needs the extra caption.
+    let mut held = series.clone();
+    held.venue = Some(moon_core::venue::Venue {
+        brand: moon_core::venue::Brand::Hyperliquid,
+        kind: moon_core::venue::MarketKind::Spot,
+    });
+    held.covered = moon_core::market::trade_replay::Coverage::one((99_700_000, 99_999_999));
+    assert_eq!(
+        super::chart_tick_status(&held, "SYNUSDT"),
+        TickStatus::Served
+    );
+    held.covered = moon_core::market::trade_replay::Coverage::one((100_000_000, 100_060_000));
+    assert_eq!(
+        super::chart_tick_status(&held, "SYNUSDT"),
+        TickStatus::NoRoute
+    );
+    held.venue.as_mut().unwrap().brand = moon_core::venue::Brand::Bybit;
+    assert_eq!(
+        super::chart_tick_status(&held, "SYNUSDT"),
+        TickStatus::Served
+    );
     let awaiting = TradeWindowState::Ready {
         source: TradeReplaySource::Klines1m,
         tf_min: 1,

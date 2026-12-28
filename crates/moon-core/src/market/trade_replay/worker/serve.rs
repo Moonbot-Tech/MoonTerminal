@@ -67,7 +67,7 @@ pub(super) fn arm_native_wait(
 pub(super) fn prepare_native_wait(served: &mut Served, now: Instant) -> Option<NativeWait> {
     if served.tick_stage.is_some()
         || matches!(&served.outcome, TradeReplayOutcome::Ready(series)
-            if series.source == TradeReplaySource::CoreTicks || (series.source.is_ticks()
+            if (series.source == TradeReplaySource::CoreTicks && covers_lead(series)) || (series.source.is_ticks()
                 && preserves_coverage(&series.covered, &series.window.focus_spans())))
     {
         return None;
@@ -76,6 +76,7 @@ pub(super) fn prepare_native_wait(served: &mut Served, now: Instant) -> Option<N
     if let TradeReplayOutcome::Ready(series) = &mut served.outcome {
         series.tick_status = match series.tick_status {
             pending @ TickStatus::ArchivePending { .. } => pending,
+            status if series.source.is_ticks() && lead_status(status) => status,
             _ if series.source.is_ticks() => TickStatus::Streaming,
             _ => TickStatus::AwaitingCore,
         };
@@ -102,6 +103,7 @@ pub(super) fn serve_with_core(
     agent: &ureq::Agent,
     gate: &ReplayGate,
     cache: &Mutex<VecDeque<(OutcomeKey, Remembered)>>,
+    tiles: &Mutex<TickTileStore>,
     request: &TradeReplayRequest,
 ) -> Served {
     if !request.ticks {
@@ -112,7 +114,21 @@ pub(super) fn serve_with_core(
         // (`file_core_into_tiles`), never handed back in place of it.
         return serve(agent, gate, cache, request);
     }
-    core_first(|| read_core(request), || serve(agent, gate, cache, request))
+    core_first(
+        || read_core(request, Some(tiles)),
+        || {
+            let served = serve(agent, gate, cache, request);
+            if served.tick_stage.is_some()
+                || matches!(served.outcome, TradeReplayOutcome::Ready(_))
+                || request.cancel.load(Ordering::Relaxed)
+            {
+                return served;
+            }
+            // Even a failed candle read must not hide a recorded lead.
+            let key = outcome_key(request, request.address.venue, lane_key(request).0);
+            held_tape_stage(request.intent, &key, served.outcome)
+        },
+    )
 }
 
 /// What a request with the tick stage switched off is answered with: what `serve` has, and no
@@ -137,7 +153,7 @@ pub(super) fn bars_only(mut served: Served) -> Served {
     served
 }
 
-/// Keep wide candle context and replace only the narrow tick stage with core data.
+/// Show native prints immediately, keeping the upgrade until the pre-entry margin is covered.
 ///
 /// The callback seam verifies request avoidance without making a live exchange request. A
 /// second read observes an archive that completed while the candle fallback was running.
@@ -155,19 +171,38 @@ pub(super) fn core_first(
     let Some(series) = initial.or_else(&mut read_core) else {
         return served;
     };
-    let series = attach_context(series, &served.outcome);
+    let mut series = attach_context(series, &served.outcome);
+    if covers_lead(&series) {
+        served.tick_stage = None;
+    } else if let Some(stage) = &mut served.tick_stage {
+        stage.baseline = Some(series.clone());
+        series.tick_status = TickStatus::Streaming;
+    }
     served.outcome = TradeReplayOutcome::Ready(series);
-    served.tick_stage = None;
     served
 }
 
-/// Freeze core-owned points into the same bounded representation the REST tick stage produces.
-pub(super) fn read_core(request: &TradeReplayRequest) -> Option<TradeReplaySeries> {
-    probe_core(request).0
+/// A partial candle window is normal. Require only the tick margin through entry here.
+pub(super) fn covers_lead(series: &TradeReplaySeries) -> bool {
+    series
+        .covered
+        .contains((series.window.focus().0, series.window.open_ms))
 }
 
-/// Return the best current span and whether every matching donor has finished.
-pub(super) fn probe_core(request: &TradeReplayRequest) -> (Option<TradeReplaySeries>, bool) {
+/// Keep a short first answer in raw tiles too. The ring may move during the candle read,
+/// and a thinned snapshot cannot be joined to the lead without losing volume.
+pub(super) fn read_core(
+    request: &TradeReplayRequest,
+    tiles: Option<&Mutex<TickTileStore>>,
+) -> Option<TradeReplaySeries> {
+    probe_core(request, tiles).0
+}
+
+/// Return whether every donor finished as well as its best span.
+pub(super) fn probe_core(
+    request: &TradeReplayRequest,
+    tiles: Option<&Mutex<TickTileStore>>,
+) -> (Option<TradeReplaySeries>, bool) {
     if request.cancel.load(Ordering::Relaxed) {
         return (None, false);
     }
@@ -176,15 +211,36 @@ pub(super) fn probe_core(request: &TradeReplayRequest) -> (Option<TradeReplaySer
         &request.market,
         request.window.tick_window(),
     );
-    let Some(native) = native else {
-        return (None, settled);
-    };
+    (
+        native.and_then(|native| freeze_core(request, tiles, native)),
+        settled,
+    )
+}
+
+/// Save raw points before fitting the first frame, so the next stage can supply only gaps.
+pub(super) fn freeze_core(
+    request: &TradeReplayRequest,
+    tiles: Option<&Mutex<TickTileStore>>,
+    native: CoreReplayTicks,
+) -> Option<TradeReplaySeries> {
+    if let Some(tiles) = tiles {
+        let (from, to) = native.covered;
+        if from > request.window.focus().0 {
+            lock_tiles(tiles).insert(
+                (request.address.exchange_key.clone(), request.market.clone()),
+                from,
+                to,
+                native.ticks.clone(),
+                TileSource::Core,
+            );
+        }
+    }
     // A core counts its prints in coins on every market, contract ones included.
     let side_slots = crate::market::source::side_slots_of_ticks(&native.ticks);
     let (ticks, thinning) =
         fit_ticks_around(native.ticks, TICK_BUDGET, &request.window.raw_spans());
     if ticks.is_empty() {
-        return (None, settled);
+        return None;
     }
     let mut series = compose_ticks(
         request,
@@ -197,7 +253,7 @@ pub(super) fn probe_core(request: &TradeReplayRequest) -> (Option<TradeReplaySer
         Vec::new(),
     );
     series.source = TradeReplaySource::CoreTicks;
-    (Some(series), settled)
+    Some(series)
 }
 
 /// Cooperatively replace a REST walk when a requested core archive arrives between pages.
@@ -230,8 +286,8 @@ impl CoreUpgradeProbe {
             return false;
         }
         self.next.set(now + Duration::from_millis(500));
-        *self.ready.borrow_mut() =
-            read().filter(|series| preserves_coverage(&series.covered, published));
+        *self.ready.borrow_mut() = read()
+            .filter(|series| covers_lead(series) && preserves_coverage(&series.covered, published));
         self.ready.borrow().is_some()
     }
 }
@@ -289,7 +345,7 @@ fn outcome_key(
     }
 }
 
-/// Reuse settled answers unchanged and queue unfinished ticks for either venue path.
+/// Recheck an incomplete lead even if an earlier walk stopped at its page budget.
 ///
 /// A model's request takes no remembered answer, the authoritative empty included: one candle
 /// page per row on a delisted market is the price of never inheriting a chart's budget-stopped
@@ -332,8 +388,8 @@ fn remembered_answer(
 
 /// A bar-less candle answer — the venue answered the window empty or refused it as out of its
 /// retention — with a tick stage that serves the tape the terminal holds for
-/// the focus (tiles, the persisted trade cache, the core's ring). A venue offering its
-/// tape exclusively as a daily archive can still supply prints independently of its bars.
+/// the focus (tiles, the persisted trade cache, the core's ring). Public prints can also be
+/// available independently of candles, subject to the same host gate as usual.
 ///
 /// The bars of an old window can be gone from the venue (Hyperliquid serves only its last
 /// 5 000 one-minute bars) while its prints are still on disk: the close-time capture keeps them
@@ -361,19 +417,18 @@ pub(super) fn held_tape_stage(
             tick_stage: None,
         };
     }
+    let mut stage = tick_stage_for(key.venue, key, &[]);
+    if matches!(
+        outcome,
+        TradeReplayOutcome::Failed(TradeReplayFailure::UnknownSymbol)
+    ) {
+        // A delisted symbol still has local and station tape, but no live REST route.
+        stage.route = None;
+    }
+    stage.fallback = Some(outcome.clone());
     Served {
-        outcome: outcome.clone(),
-        tick_stage: Some(TickStage {
-            baseline: None,
-            route: None,
-            archive: key
-                .venue
-                .filter(|&venue| trade_route(venue).is_none())
-                .and_then(|venue| venue_caps::archive_route(venue, &key.market)),
-            key: key.clone(),
-            candles: Vec::new(),
-            fallback: Some(outcome),
-        }),
+        outcome,
+        tick_stage: Some(stage),
     }
 }
 
@@ -539,7 +594,7 @@ pub(super) fn serve(
         WalkEnd::UnknownSymbol => {
             let outcome = TradeReplayOutcome::Failed(TradeReplayFailure::UnknownSymbol);
             // A delisted market: the cache's bars, kept for the trades on it, are all there is.
-            // With none the answer stays the venue's, with no held-tape stage, as before.
+            // With none, serve_with_core still lets a chart look for recorded tape.
             if cached.is_empty() {
                 return Served {
                     outcome,
@@ -704,7 +759,9 @@ pub(super) fn tick_stage_for(
     candles: &[ChartCandle],
 ) -> TickStage {
     TickStage {
+        desktop: false,
         baseline: None,
+        progress: RefCell::default(),
         route: venue.and_then(trade_route),
         archive: venue.and_then(|venue| venue_caps::archive_route(venue, &key.market)),
         key: key.clone(),

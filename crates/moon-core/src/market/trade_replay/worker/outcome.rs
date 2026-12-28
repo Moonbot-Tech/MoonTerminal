@@ -141,10 +141,8 @@ pub(super) fn remember_lookup(
 /// the entry this call just inserted, so a single series alone can outrun the tick ceiling
 /// without being immediately discarded.
 ///
-/// A model's request is never remembered: the key names the window alone, so its answer —
-/// walked lead-first and stopped on the page budget before the trail — would be served to the
-/// next chart window on the same trade as settled, with no trail at all. Its prints are in the
-/// tiles either way, which is where the next stage takes them from.
+/// A model's request is never remembered. Its protected padding differs from the chart's,
+/// but the next stage can still reuse the raw prints in the tiles.
 ///
 /// Args:
 ///     cache: The ring.

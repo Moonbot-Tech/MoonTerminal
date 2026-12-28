@@ -80,6 +80,8 @@ trade_window.source.candles_ticks_pending: "velas de %{min} min, cargando ticks 
 
 trade_window.source.candles_no_route: "velas de %{min} min - %{brand} no ofrece ticks"
 
+trade_window.source.no_public_lead: "Sin fuente pública de ticks anteriores para %{brand}"
+
 trade_window.source.candles_retention: "velas de %{min} min - el exchange guarda ticks solo %{hours} h"
 
 trade_window.source.candles_no_trades: "velas de %{min} min - el exchange no tuvo operaciones aquí"

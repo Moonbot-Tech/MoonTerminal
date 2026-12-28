@@ -292,6 +292,27 @@ impl TickTileStore {
             .collect()
     }
 
+    /// Whether every contributing print is native, including newly captured tail tiles.
+    /// Empty venue answers do not change the source of the visible prints.
+    pub fn only_core_prints(&self, key: &TileKey, spans: &Coverage) -> bool {
+        let mut found = false;
+        for &(from, to) in spans.spans() {
+            for tile in self.overlapping(key, from, to) {
+                if tile
+                    .ticks
+                    .iter()
+                    .any(|tick| (from..=to).contains(&(tick.time_ms as i64)))
+                {
+                    if tile.source != TileSource::Core {
+                        return false;
+                    }
+                    found = true;
+                }
+            }
+        }
+        found
+    }
+
     /// Every print held inside `[from_ms, to_ms]` in coins, one run per tile in ascending tile order,
     /// each with whether its quantities could be read as coins ([`units::part_in_coins`]). A run per
     /// tile so the band's slots are summed whole per tile.

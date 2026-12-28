@@ -80,6 +80,8 @@ trade_window.source.candles_ticks_pending: "candles de %{min} min, ainda buscand
 
 trade_window.source.candles_no_route: "candles de %{min} min — %{brand} não tem ticks públicos"
 
+trade_window.source.no_public_lead: "Sem fonte pública de ticks anteriores para %{brand}"
+
 trade_window.source.candles_retention: "candles de %{min} min — a corretora guarda ticks só por %{hours} h"
 
 trade_window.source.candles_no_trades: "candles de %{min} min — não houve negócios na corretora neste período"

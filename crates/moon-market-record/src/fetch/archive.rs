@@ -1,7 +1,8 @@
 //! Public daily trade archives and their offline CSV decoders.
 
 pub(super) mod csv;
-mod day_cache;
+pub(super) mod day_cache;
+pub use day_cache::ChartFiles;
 #[doc(hidden)]
 pub mod transport;
 
@@ -460,6 +461,26 @@ fn cancelled(cancel: Option<&AtomicBool>) -> bool {
     cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
 }
 
+/// Keep background downloads serialized while letting an expired chart leave the queue.
+fn lock_until_cancelled<'a>(
+    lock: &'a Mutex<()>,
+    cancel: Option<&AtomicBool>,
+) -> Option<std::sync::MutexGuard<'a, ()>> {
+    let Some(stop) = cancel else {
+        return Some(lock.lock().unwrap_or_else(|error| error.into_inner()));
+    };
+    while !stop.load(Ordering::Relaxed) {
+        match lock.try_lock() {
+            Ok(guard) => return Some(guard),
+            Err(std::sync::TryLockError::Poisoned(error)) => return Some(error.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+        }
+    }
+    None
+}
+
 /// Inject the pass clock so failure expiry can be checked without sleeping.
 fn fill_at(
     route: ArchiveRoute,
@@ -494,10 +515,19 @@ fn fill_at(
         let paths = day_cache::paths(root, route, market, day)?;
         let day_path = paths.file.clone();
         let key = day_cache::in_flight(&day_path);
-        let _key = key.lock();
+        let Some(_key) = key.lock(cancel) else { break };
         let result = (|| {
             if cancelled(cancel) {
                 return Ok(None);
+            }
+            let start = utc_midnight_ms(day);
+            let inside = spans.clip(&Coverage::one((start, start + 86_400_000 - 1)));
+            let url = route.day_url(market, day);
+            if cancel.is_some() {
+                if let Some(file) = day_cache::cached(root, &url) {
+                    extract(route, file, &inside, &mut ticks)?;
+                    return Ok(Some(inside));
+                }
             }
             if let Some(error) = day_refusal(&paths.file, &guard, now()) {
                 latched = true;
@@ -511,7 +541,9 @@ fn fill_at(
             pace();
             {
                 let download = download_lock(route.host());
-                let _download = download.lock().unwrap_or_else(|error| error.into_inner());
+                let Some(_download) = lock_until_cancelled(&download, cancel) else {
+                    return Ok(None);
+                };
                 if cancelled(cancel) {
                     return Ok(None);
                 }
@@ -523,7 +555,7 @@ fn fill_at(
                     .map_err(|seconds| ArchiveError::Throttled {
                         retry_after_s: Some(seconds),
                     })?;
-                let response = fetch(&route.day_url(market, day)).inspect_err(|_| {
+                let response = fetch(&url).inspect_err(|_| {
                     gate.refuse(route.host(), Instant::now());
                 })?;
                 match response.status {
@@ -588,14 +620,15 @@ fn fill_at(
                 cleanup.check_destination()?;
                 std::fs::rename(cleanup.part(), cleanup.file()).map_err(transient)?;
             }
-            let start = utc_midnight_ms(day);
-            let inside = spans.clip(&Coverage::one((start, start + 86_400_000 - 1)));
             extract(
                 route,
                 std::fs::File::open(cleanup.file()).map_err(transient)?,
                 &inside,
                 &mut ticks,
             )?;
+            if cancel.is_some() {
+                day_cache::keep_day(root, url, cleanup.file());
+            }
             Ok(Some(inside))
         })();
         let result = match result {

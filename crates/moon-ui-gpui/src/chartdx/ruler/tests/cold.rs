@@ -37,6 +37,7 @@ const COLD_LOOKUPS: &[&str] = &[
     "connect_wizard::tests::core_version_reaches_the_install_requests",
     #[cfg(windows)]
     "connect_wizard::tests::core_version_recovery_waits_for_an_explicit_choice",
+    "trade_window::render::tests::missing_lead_names_the_venue_in_every_locale",
     "chart_tabs::tests::pointer_target::keys_on_a_tab_of_several_coins_follow_the_pointer_only",
     "chart_tabs::tests::pointer_target::keys_off_the_charts_act_on_the_only_chart_the_anchor_or_main",
     "chart_tabs::tests::pointer_target::keys_in_a_detached_window_follow_the_same_rule",

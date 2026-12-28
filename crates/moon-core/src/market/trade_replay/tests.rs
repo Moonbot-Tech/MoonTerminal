@@ -21,7 +21,10 @@ fn replay_accepts_only_subsecond_exact_inversions_and_same_second_truncation() {
     for delta in [1_000, 1_001] {
         assert_eq!(replay(Millis(entry), Millis(entry - delta)), None);
     }
-    assert_eq!(replay(Millis(entry), Seconds(100_000)), Some((entry, entry)));
+    assert_eq!(
+        replay(Millis(entry), Seconds(100_000)),
+        Some((entry, entry))
+    );
     assert_eq!(replay(Seconds(100_000), Millis(99_999_999)), None);
     assert_eq!(
         replay(Millis(entry), Millis(entry + 1)),
@@ -101,6 +104,27 @@ fn chart_fit_preserves_raw_small_runs_and_trade_edges() {
                 .len()
                 <= budget
         );
+    }
+}
+
+/// Spending the last available page on the tail leaves the chart blank before entry.
+#[test]
+fn chart_lead_precedes_the_tail_on_every_public_route() {
+    use venue_caps::TradeRoute::*;
+    let window = replay_window_ms(100_000_000, 100_001_000, 600_000).expect("window");
+    for route in [
+        BinanceSpotAggTrades,
+        BinanceUsdMAggTrades,
+        BinanceCoinMAggTrades,
+        GateSpotTrades,
+        GateFuturesTrades,
+        OkxHistoryTrades,
+        BitgetSpotFills,
+        BitgetMixFills,
+    ] {
+        let plan = tick_plan(window, route, None, ReplayIntent::Chart);
+        assert_eq!(plan.slices[0], (100_000_000, 100_001_000));
+        assert_eq!(plan.slices[1], (99_400_000, 99_999_999), "{route:?}");
     }
 }
 
@@ -1220,7 +1244,7 @@ fn tick_plan_of_a_long_position_tiles_the_entry_and_the_exit_only() {
         let expected = if backward {
             vec![exit_trade, entry_trade, lead, trail]
         } else {
-            vec![entry_trade, exit_trade, trail, lead]
+            vec![entry_trade, exit_trade, lead, trail]
         };
         assert_eq!(plan.slices, expected, "{route:?}");
         assert_eq!(plan.trade_len, 2);
@@ -1257,8 +1281,8 @@ fn tick_plan_of_a_model_request_walks_the_lead_before_the_trail() {
     let chart = tick_plan(window, BinanceUsdMAggTrades, None, ReplayIntent::Chart);
     assert_eq!(
         chart.slices,
-        vec![trade, (close_ms + 1, focus_to), (focus_from, open_ms - 1)],
-        "the chart keeps its order and its bare trade tile"
+        vec![trade, (focus_from, open_ms - 1), (close_ms + 1, focus_to)],
+        "the chart walks the lead after its bare trade tile"
     );
     let backward = tick_plan(window, OkxHistoryTrades, None, ReplayIntent::Model);
     assert_eq!(

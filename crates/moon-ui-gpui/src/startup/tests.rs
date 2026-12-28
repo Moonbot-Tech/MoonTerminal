@@ -164,6 +164,16 @@ fn valuation_revision_is_coalesced_and_published_at_the_boundary() {
         }
     );
 }
+/// A desktop chart must have its transport before boot restores any windows.
+#[test]
+fn boot_installs_the_chart_station_before_restoring_windows() {
+    let source = include_str!("boot.rs")
+        .split_whitespace()
+        .collect::<String>();
+    let installed = source.find("worker::set_chart_station(crate::backend::station::known_cached,crate::trade_window::station_tape,")
+        .expect("desktop chart station transport");
+    assert!(installed < source.find("letBootInput{").expect("boot inputs"));
+}
 
 /// `startup.rs:ReportRevisionGate::observe` must prioritize a report edge over pending valuation
 /// work; removing this branch delays live trades, omits `valuation.wake()`, or emits a duplicate

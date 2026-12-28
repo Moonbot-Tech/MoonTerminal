@@ -53,6 +53,21 @@ impl Render for HeaderHarness {
     }
 }
 
+/// A missing key or placeholder would lose either the source of the held prints or the venue.
+#[test]
+fn missing_lead_names_the_venue_in_every_locale() {
+    let mut captions = std::collections::HashSet::new();
+    for locale in ["ru", "en", "es", "uk", "tr", "pt", "vi", "zh"] {
+        let _locale = crate::test_locale::force(locale);
+        let text = super::lead_caption("CORE_A", "EX-XX");
+        assert!(text.starts_with("CORE_A") && text.contains("EX-XX"));
+        assert!(
+            captions.insert(text),
+            "{locale} fell back to another locale"
+        );
+    }
+}
+
 /// Removing title truncation or fixed control sizing clips/overlaps buttons at minimum width.
 /// Exercise all locales and themes, including the 360-content-pixel width at 200% UI zoom.
 #[gpui::test]

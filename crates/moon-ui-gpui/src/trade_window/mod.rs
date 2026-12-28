@@ -250,6 +250,52 @@ fn display_axis(backend: &Backend) -> Arc<moon_core::db::ReportAxis> {
     backend.report_axis_arc(&crate::chartdx::axes::display_zone())
 }
 
+/// Read missing focus stretches on the station thread. False activates the outage backoff.
+pub(crate) fn station_tape(
+    want: moon_core::station_api::TapeWant,
+    cancel: &AtomicBool,
+    file: &mut worker::StationPiece<'_>,
+) -> bool {
+    let Some(target) = crate::backend::station::usable_target() else {
+        return true;
+    };
+    let result = moon_remote::station::pull::Pull::open(&target).and_then(|pull| {
+        pull.tape(
+            vec![want],
+            || cancel.load(Ordering::Relaxed),
+            |_, from, to, ticks, source| file(from, to, ticks, source),
+        )
+    });
+    if let Err(error) = result {
+        log::warn!("[x] trade replay station tape unavailable: {error:#}");
+        return false;
+    }
+    true
+}
+
+/// Name a missing public source only after a partial tape settles. A streamed lead or
+/// a day pending publication can still arrive, and a complete lead needs no warning.
+fn chart_tick_status(series: &TradeReplaySeries, market: &str) -> TickStatus {
+    use moon_core::market::trade_replay::venue_caps::{bulk_route, trade_route};
+
+    if series.source.is_ticks()
+        && matches!(
+            series.tick_status,
+            TickStatus::Served | TickStatus::ContextUnavailable
+        )
+        && series.window.focus().0 < series.window.open_ms
+        && !series
+            .covered
+            .contains((series.window.focus().0, series.window.open_ms - 1))
+        && !series.venue.is_some_and(|venue| {
+            trade_route(venue).is_some() || bulk_route(venue, market).is_some()
+        })
+    {
+        return TickStatus::NoRoute;
+    }
+    series.tick_status
+}
+
 /// Lift a record's core-local entry/exit stamps onto the true-UTC axis, in milliseconds.
 ///
 /// A free function, and a pure one, so the rule can be exercised without a window. This window is
@@ -321,7 +367,11 @@ pub(super) fn fold_outcome(
     let accept = match state {
         // Venue publication is deferred, but the core may still deliver its archive.
         TradeWindowState::Ready {
-            tick_status: TickStatus::ArchivePending { .. },
+            tick_status:
+                TickStatus::ArchivePending { .. }
+                | TickStatus::RateLimited { .. }
+                | TickStatus::NoRoute
+                | TickStatus::Failed,
             ..
         } => matches!(outcome, TradeReplayOutcome::Ready(series)
             if series.source == TradeReplaySource::CoreTicks && !series.is_empty()),
@@ -1109,7 +1159,7 @@ impl TradeWindowView {
                 let tf_min = (series.tf_ms / 60_000).clamp(1, i64::from(u16::MAX)) as u16;
                 // Same reasoning, same moment: the caption's four remaining facts are the series'
                 // alone to give.
-                let tick_status = series.tick_status;
+                let tick_status = chart_tick_status(&series, &self.market);
                 let thinning = series.thinning;
                 let partial = series.partial;
                 let focus = series.window.focus_spans();

@@ -256,6 +256,71 @@ fn a_damaged_file_leaves_the_end_before_it_open() {
     assert_eq!(told, want);
 }
 
+/// A stopped second file has emitted rows, but only the first file passed its checksum.
+#[test]
+fn chart_reuses_validated_files_and_keeps_a_prefix_on_stop() {
+    let root = tempfile::tempdir().unwrap();
+    let _lifetime = crate::fetch::archive::ChartFiles::start(root.path().to_owned()).unwrap();
+    let mut fake = Fake::default();
+    let mut pieces = Vec::new();
+    for n in 0..2 {
+        let url = format!("https://archive.test/{n}");
+        let from_ms = start() + n * DAY;
+        let to_ms = from_ms + DAY - 1;
+        fake.files
+            .insert(url.clone(), zip(&agg(&[(n as u64 + 1, n * DAY + 5)])));
+        pieces.push(Piece {
+            from_ms,
+            to_ms,
+            source: Source::File(File {
+                url,
+                from_ms,
+                to_ms,
+                bytes: None,
+            }),
+        });
+    }
+    let plan = Plan {
+        venue: venue(Brand::Binance, MarketKind::Futures),
+        market: "XALPHAUSDT".into(),
+        pieces,
+    };
+    let (line, fake) = line(fake);
+    let reader = Bulk { line };
+    let stop = AtomicBool::new(false);
+    let result = reader.read_chart(&plan, root.path(), u64::MAX, &stop, &mut |event| {
+        if matches!(event, Event::Prints{ ticks, .. } if ticks.iter().any(|t| t.time_ms as i64 >= start() + DAY)) {
+            return ControlFlow::Break(());
+        }
+        ControlFlow::Continue(())
+    });
+    let Err((BulkError::Stopped, Some(through))) = result else {
+        panic!("no validated prefix: {result:?}")
+    };
+    assert!((start() + 5..start() + DAY).contains(&through));
+    for _ in 0..2 {
+        let mut rows = 0;
+        reader
+            .read_chart(&plan, root.path(), u64::MAX, &stop, &mut |event| {
+                if let Event::Prints { ticks, .. } = event {
+                    rows += ticks.len();
+                }
+                ControlFlow::Continue(())
+            })
+            .unwrap();
+        assert_eq!(rows, 2);
+    }
+    let asked = fake.asked.lock().unwrap();
+    assert_eq!(
+        asked.iter().filter(|(url, _)| url.ends_with("/0")).count(),
+        1
+    );
+    assert_eq!(
+        asked.iter().filter(|(url, _)| url.ends_with("/1")).count(),
+        2
+    );
+}
+
 /// Trades of another day in the middle of a file, as one of Gate's has them: put back at their
 /// place, and no hole where they stood or where they were missed.
 #[test]
