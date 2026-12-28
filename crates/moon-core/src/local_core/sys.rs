@@ -101,17 +101,10 @@ pub(super) fn installed(root: &Path) -> Vec<LocalCore> {
         .collect()
 }
 
-/// A mirror can return headers and then stall, or serve an error page with HTTP 200.
-/// Finish choosing the archive before touching the disk or asking Windows to run anything.
-fn download_release() -> Result<(Vec<u8>, Vec<u8>), Error> {
-    let [first, mirrors @ ..] = [
-        "https://api.moonbot.pro/files/win-core/MoonBot.zip",
-        "https://api.moonbot.eu/files/win-core/MoonBot.zip",
-        "https://api.moonbot.tech/files/win-core/MoonBot.zip",
-        "https://api.moon-bot.com/files/win-core/MoonBot.zip",
-    ];
+/// Download the named ZIP with a deadline on each silent read, including after the headers.
+fn download_release(name: &str) -> Result<(Vec<u8>, Vec<u8>), Error> {
     let agent = crate::update::download_agent(true);
-    let fetch = |url: &str| {
+    download_release_with(name, |url| {
         log::info!("local core install: downloading {url}");
         let mut response = agent
             .get(url)
@@ -123,15 +116,15 @@ fn download_release() -> Result<(Vec<u8>, Vec<u8>), Error> {
         }
         moonbot_windows::read_zip(url, response.body_mut())
             .map_err(|e| Error::Download(format!("{e:#}")))
-            .and_then(with_setup)
-    };
-    let mut package = fetch(first);
-    for url in mirrors {
-        let Err(e) = package else { break };
-        log::warn!("local core install: {e}");
-        package = fetch(url);
-    }
-    package
+    })
+}
+
+/// A mirror can serve an error page with HTTP 200. Require the installer before accepting a ZIP.
+pub(super) fn download_release_with(
+    name: &str,
+    mut fetch: impl FnMut(&str) -> Result<Vec<u8>, Error>,
+) -> Result<(Vec<u8>, Vec<u8>), Error> {
+    super::from_windows_mirrors(name, |url| with_setup(fetch(url)?))
 }
 
 fn with_setup(bytes: Vec<u8>) -> Result<(Vec<u8>, Vec<u8>), Error> {
@@ -147,7 +140,7 @@ pub(super) fn install(
     reserved: &[u16],
 ) -> Result<(LocalCore, Option<Zeroizing<String>>), Error> {
     let (bytes, installer) = match package {
-        Package::WindowsRelease => download_release()?,
+        Package::WindowsRelease(name) => download_release(name)?,
         Package::File(path) => {
             log::info!(
                 "local core install: the package is the file {}",
@@ -160,11 +153,10 @@ pub(super) fn install(
             }
             with_setup(step(what, path, std::fs::read(path))?)?
         }
-        Package::Url(url) => {
-            log::info!("local core install: downloading {url}");
-            moonbot_windows::download(url)
-                .map_err(|e| Error::Download(format!("{e:#}")))
-                .and_then(with_setup)?
+        Package::Url(_) => {
+            return Err(Error::BadPackage(
+                "a Windows core requires a mirrored ZIP or a local file".into(),
+            ));
         }
     };
     let digest: String = Sha256::digest(&bytes)

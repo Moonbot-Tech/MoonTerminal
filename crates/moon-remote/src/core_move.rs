@@ -22,7 +22,8 @@ use crate::ssh::Conn;
 pub const SCRIPT: &str = include_str!("../remote/moonbot-move.sh");
 /// The full stable Linux distribution, also the default for both command-line installers.
 pub const RELEASE_PACKAGE: &str = "https://api.moonbot.pro/files/linux/MoonBot.zip";
-const WINDOWS_PACKAGES: &str = "https://api.moonbot.pro/files/win-core/";
+/// The stable Windows archive is never a substitute for a requested test build.
+const WINDOWS_RELEASE: &str = "MoonBot.zip";
 
 /// Which full core package to install for this attempt, independent of the terminal build.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,7 +42,7 @@ impl CoreVersion {
         }
     }
 
-    /// Resolve the Windows ZIP on the install thread. Only test builds need a metadata request.
+    /// Resolve the Windows ZIP file name on the install thread. Only test builds need metadata.
     pub fn windows_package(self) -> anyhow::Result<String> {
         self.windows_package_with(|url| {
             let agent = ureq::Agent::config_builder()
@@ -60,29 +61,36 @@ impl CoreVersion {
         })
     }
 
-    /// Never let a manifest supply a path, query, escape sequence or a different download host.
+    /// A bad manifest disqualifies only its own host. Fail if no mirror names a test ZIP.
     fn windows_package_with(
         self,
-        fetch: impl FnOnce(&str) -> anyhow::Result<Vec<u8>>,
+        mut fetch: impl FnMut(&str) -> anyhow::Result<Vec<u8>>,
     ) -> anyhow::Result<String> {
         if self == Self::Stable {
-            return Ok(format!("{WINDOWS_PACKAGES}MoonBot.zip"));
+            return Ok(WINDOWS_RELEASE.to_owned());
         }
-        let body = fetch(&format!("{WINDOWS_PACKAGES}latest-test.php"))?;
-        let manifest: serde_json::Value = serde_json::from_slice(&body)?;
+        moon_core::local_core::from_windows_mirrors("latest-test.php", |url| {
+            Self::test_package_name(&fetch(url)?)
+        })
+    }
+
+    /// Reject paths, queries, escape sequences and the stable archive in a test manifest.
+    fn test_package_name(body: &[u8]) -> anyhow::Result<String> {
+        let manifest: serde_json::Value = serde_json::from_slice(body)?;
         let name = manifest
             .get("name")
             .and_then(serde_json::Value::as_str)
             .context("missing Windows test package name")?;
         anyhow::ensure!(
             name.ends_with(".zip")
+                && !name.eq_ignore_ascii_case(WINDOWS_RELEASE)
                 && !name.starts_with('.')
                 && name
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
             "invalid Windows test package name"
         );
-        Ok(format!("{WINDOWS_PACKAGES}{name}"))
+        Ok(name.to_owned())
     }
 }
 

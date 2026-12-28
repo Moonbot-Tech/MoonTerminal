@@ -31,6 +31,7 @@ fn localized_tests_initialize_on_default_stacks() {
 /// Localized targets whose dictionary must initialize on the dedicated large stack.
 /// Keep these independent of source scanning so moving or removing a guard cannot hide a target.
 const COLD_LOOKUPS: &[&str] = &[
+    "backend::local_core::tests::failed_test_lookup_never_calls_the_installer",
     "connect_wizard::tests::core_version_rows_fit_every_install_at_minimum_width",
     "connect_wizard::tests::core_version_follows_only_the_current_attempt",
     "connect_wizard::tests::core_version_reaches_the_install_requests",

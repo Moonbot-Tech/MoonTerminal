@@ -20,19 +20,50 @@ fn windows_test_package_uses_only_the_published_filename() {
         CoreVersion::default()
             .windows_package_with(|_| panic!("unexpected lookup"))
             .unwrap(),
-        "https://api.moonbot.pro/files/win-core/MoonBot.zip"
+        "MoonBot.zip"
     );
-    let url = CoreVersion::Test.windows_package_with(|url| {
+    let name = CoreVersion::Test.windows_package_with(|url| {
         assert_eq!(
             url,
             "https://api.moonbot.pro/files/win-core/latest-test.php"
         );
         Ok(br#"{"version":777,"name":"MoonBot-A5.zip","mtime":1798323214}"#.to_vec())
     });
-    assert_eq!(
-        url.unwrap(),
-        "https://api.moonbot.pro/files/win-core/MoonBot-A5.zip"
-    );
+    assert_eq!(name.unwrap(), "MoonBot-A5.zip");
+}
+
+/// A refused first host must not hide a test build published on the next mirror.
+#[test]
+fn windows_test_package_survives_a_refused_manifest() {
+    let mut requests = Vec::new();
+    let name = CoreVersion::Test.windows_package_with(|url| {
+        requests.push(url.to_owned());
+        match url {
+            "https://api.moonbot.pro/files/win-core/latest-test.php" => anyhow::bail!("refused"),
+            "https://api.moonbot.eu/files/win-core/latest-test.php" => {
+                Ok(br#"{"name":"MoonBot-A6.zip"}"#.to_vec())
+            }
+            _ => panic!("unexpected lookup: {url}"),
+        }
+    });
+    assert_eq!(name.unwrap(), "MoonBot-A6.zip");
+    assert_eq!(requests.len(), 2);
+}
+
+/// Stopping after a parseable but unsafe answer would hide the last mirror's valid ZIP.
+#[test]
+fn windows_test_package_skips_invalid_names_through_the_last_mirror() {
+    let name = CoreVersion::Test.windows_package_with(|url| {
+        let body = match url {
+            "https://api.moonbot.pro/files/win-core/latest-test.php" => r#"{"name":"sub/a.zip"}"#,
+            "https://api.moonbot.eu/files/win-core/latest-test.php" => r#"{"name":"a?b.zip"}"#,
+            "https://api.moonbot.tech/files/win-core/latest-test.php" => r#"{"name":"a.exe"}"#,
+            "https://api.moon-bot.com/files/win-core/latest-test.php" => r#"{"name":"A7.zip"}"#,
+            _ => panic!("unexpected lookup: {url}"),
+        };
+        Ok(body.as_bytes().to_vec())
+    });
+    assert_eq!(name.unwrap(), "A7.zip");
 }
 
 /// A broken lookup must fail the install instead of fetching stable or following an untrusted path.
@@ -46,6 +77,8 @@ fn windows_test_package_rejects_bad_metadata_and_request_failures() {
         r#"{"name":"sub/file.zip"}"#,
         r#"{"name":"sub\\file.zip"}"#,
         r#"{"name":"file.exe"}"#,
+        r#"{"name":"MoonBot.zip"}"#,
+        r#"{"name":"moonbot.zip"}"#,
         r#"{"name":".zip"}"#,
         r#"{"name":"..%2ffile.zip"}"#,
         r#"{"name":"other?file.zip"}"#,

@@ -136,22 +136,59 @@ mod windows {
         assert!(said.contains(&missing.display().to_string()), "{said}");
     }
 
-    /// The package must carry the installer; nothing else is taken out of it.
-    #[test]
-    fn the_installer_is_taken_out_of_the_package() {
+    /// A small in-memory core ZIP, optionally missing the installer like an incomplete release.
+    fn core_zip(with_setup: bool) -> Vec<u8> {
         use std::io::Write;
         let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         let options = zip::write::SimpleFileOptions::default();
         writer.start_file("MoonBot.exe", options).unwrap();
         writer.write_all(b"core").unwrap();
-        writer.start_file("CoreSetup.exe", options).unwrap();
-        writer.write_all(b"setup").unwrap();
-        let zip = writer.finish().unwrap().into_inner();
+        if with_setup {
+            writer.start_file("CoreSetup.exe", options).unwrap();
+            writer.write_all(b"setup").unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    /// The package must carry the installer; nothing else is taken out of it.
+    #[test]
+    fn the_installer_is_taken_out_of_the_package() {
+        let zip = core_zip(true);
         assert_eq!(sys::setup_of(&zip).unwrap(), b"setup");
-        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        writer.start_file("MoonBot.exe", options).unwrap();
-        let without = writer.finish().unwrap().into_inner();
+        let without = core_zip(false);
         assert!(matches!(sys::setup_of(&without), Err(Error::BadPackage(_))));
+    }
+
+    /// Retrying only HTTP errors would accept a page or a ZIP without the installer.
+    #[test]
+    fn the_test_zip_and_installer_come_from_the_first_usable_mirror() {
+        let zip = core_zip(true);
+        for failed in [
+            Err(Error::Download("timed out".into())),
+            Ok(b"<html>unavailable</html>".to_vec()),
+            Ok(core_zip(false)),
+        ] {
+            let mut first = Some(failed);
+            let result = sys::download_release_with("MoonBot-A6.zip", |url| match url {
+                "https://api.moonbot.pro/files/win-core/MoonBot-A6.zip" => first.take().unwrap(),
+                "https://api.moonbot.eu/files/win-core/MoonBot-A6.zip" => Ok(zip.clone()),
+                _ => panic!("unexpected download: {url}"),
+            });
+            assert!(first.is_none());
+            assert_eq!(result.unwrap(), (zip.clone(), b"setup".to_vec()));
+        }
+    }
+
+    /// Exhaustion must return the download error without trying the stable archive.
+    #[test]
+    fn a_failed_test_download_never_substitutes_stable() {
+        let mut attempts = 0;
+        let result = sys::download_release_with("A7.zip", |url| {
+            assert!(url.ends_with("/files/win-core/A7.zip"));
+            attempts += 1;
+            Err(Error::Download(format!("failure {attempts}")))
+        });
+        assert!(matches!(result, Err(Error::Download(reason)) if reason == "failure 4"));
     }
 }
 
