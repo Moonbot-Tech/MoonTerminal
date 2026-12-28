@@ -737,10 +737,9 @@ pub(super) fn with_size_probe<S: Render + 'static>(
                     if columns_for(bounds.size) == columns_now {
                         return;
                     }
-                    // DEFERRED, not notified here: this runs inside a draw phase, and the fork
-                    // DROPS a notify raised there — `WindowInvalidator::invalidate_view` returns
-                    // early while `draw_phase != None`, leaving the window clean and scheduling no
-                    // frame. The repaint has to be asked for once the frame is over.
+                    // DEFERRED, not notified here: this runs inside a draw phase, where a notify only
+                    // marks the next frame while the entities of this one may still be leased. The
+                    // repaint has to be asked for once the frame is over.
                     let entity = entity.clone();
                     cx.defer(move |app| entity.update(app, |_, cx| cx.notify()));
                 },
