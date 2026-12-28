@@ -4,6 +4,44 @@ use moonproto::state::BalanceEvent;
 use moonproto::{ImportedIpVersion, ImportedNetworkConfig};
 use std::net::{IpAddr, Ipv4Addr};
 
+/// Applying the disk mask to the ring would silently change MCP captures and the Log window.
+#[test]
+fn server_log_preserves_configured_names_only_in_the_ring() {
+    use crate::{applog, config::paths};
+    // Both the data directory and configured hosts live for the lifetime of the process.
+    const ROOT: &str = "MOON_SERVER_LOG_TEST_ROOT";
+    if let Some(root) = std::env::var_os(ROOT) {
+        assert!(paths::set_data_dir_override(root.into()));
+        applog::redact::remember_endpoints(["feed.example:3210"]);
+        let mut writer = applog::DatedWriter::new("CORE_A");
+        let text = "retry feed.example:3210";
+        assert_eq!(server_log_line(&mut writer, 1000, text).msg, text);
+        assert_eq!(
+            server_log_line(&mut writer, 2000, "peer 192.0.2.1").msg,
+            "peer <addr>"
+        );
+        writer.flush();
+        let path = paths::logs_dir().join(applog::file_name("1970-01-01", "CORE_A"));
+        let file = std::fs::read_to_string(path).unwrap();
+        assert!(file.contains("retry <addr>"));
+        assert!(file.contains("peer <addr>"));
+        assert!(!file.contains("feed.example"));
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("--exact")
+        .arg("feed::live::tests::server_log_preserves_configured_names_only_in_the_ring")
+        .env(ROOT, root.path())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}"
+    );
+}
+
 /// `feed/mod.rs:CoreCmdTx::send` publishing market roles only through the bounded FIFO would let a
 /// stale provider marker resubscribe a replacement client before a queued account-only assignment.
 #[test]

@@ -4,54 +4,49 @@ use std::cell::{Cell, RefCell};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 const PANIC_BYTES: usize = 8192;
 const FIRST: usize = 8;
 const ABORT_SLOT: usize = FIRST + 2;
 const SLOTS: usize = ABORT_SLOT + 1;
 const ABORT: &[u8] = b"\naborted=1\n";
-static CATCHES_PENDING: AtomicU64 = AtomicU64::new(0);
-static CAUGHT: AtomicU64 = AtomicU64::new(0);
+const RETURN_BYTES: usize = b"\nreturned=00000000000000000000\n".len();
+const DETAIL_END: usize = PANIC_BYTES - ABORT.len() - RETURN_BYTES;
+
+/// Keep the writer alive until this particular recovery boundary returns.
+struct Pending {
+    writer: Arc<Mutex<PanicWriter>>,
+    sequence: u64,
+}
 
 thread_local! {
-    static CATCHING: Cell<Option<u64>> = const { Cell::new(None) };
+    static CATCHING: Cell<bool> = const { Cell::new(false) };
+    static PENDING: Cell<Option<Pending>> = const { Cell::new(None) };
     // Retain the already allocated header if another thread reuses the trailing slot.
     static LAST: RefCell<Option<(u64, Vec<u8>)>> = const { RefCell::new(None) };
 }
 
-/// Mark only the first panic inside a scope as a candidate for recovery.
+/// Only an error returned across this boundary proves that its guarded panic was survived.
 pub fn catch_unwind<T>(
     work: impl FnOnce() -> T + std::panic::UnwindSafe,
 ) -> std::thread::Result<T> {
-    let outer = CATCHING.replace(Some(0));
+    let outer = CATCHING.replace(true);
+    let previous = PENDING.try_with(Cell::take).ok().flatten();
     let result = std::panic::catch_unwind(work);
-    if let Some(sequence) = CATCHING.replace(outer).filter(|&n| n != 0) {
-        if result.is_err() {
-            CAUGHT.fetch_max(sequence, Ordering::Release);
-        }
-        CATCHES_PENDING.fetch_sub(1, Ordering::Release);
+    CATCHING.set(outer);
+    let pending = PENDING.try_with(|slot| slot.replace(previous));
+    if let (Ok(Some(pending)), Err(_)) = (pending, &result) {
+        // The private writer lock is never held across the guarded work or unwinding.
+        let mut writer = pending.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = writer.returned(pending.sequence);
     }
     result
 }
 
-/// Only a returned catch can retire its sample.
-pub fn caught_through() -> u64 {
-    let through = CAUGHT.load(Ordering::Acquire);
-    // A faster second thread cannot acknowledge the first thread's unfinished catch.
-    if CATCHES_PENDING.load(Ordering::Acquire) == 0 {
-        through
-    } else {
-        0
-    }
-}
-
 /// A second panic during unwinding is outside the recovery boundary.
 pub fn catching() -> bool {
-    CATCHING
-        .try_with(|scope| scope.get() == Some(0))
-        .unwrap_or(false)
+    CATCHING.get()
 }
 
 /// Only fields reached before termination are present.
@@ -59,6 +54,7 @@ pub fn catching() -> bool {
 pub struct Incident {
     pub at: i64,
     pub caught: bool,
+    pub returned: bool,
     pub aborted: bool,
     pub sequence: u64,
     pub thread: Option<String>,
@@ -84,10 +80,10 @@ pub struct CrashRecord {
 pub struct CrashLog {
     id: String,
     native: File,
-    panics: Mutex<PanicWriter>,
+    panics: Arc<Mutex<PanicWriter>>,
 }
 
-/// Only panic hooks use this lock. Separate trailing slots keep the last uncaught panic through a flood.
+/// Hooks and returned catches serialize slot reuse independently of the native descriptor.
 struct PanicWriter {
     file: File,
     count: u64,
@@ -111,12 +107,12 @@ impl CrashLog {
         Ok(Self {
             id: id.to_owned(),
             native,
-            panics: Mutex::new(PanicWriter {
+            panics: Arc::new(Mutex::new(PanicWriter {
                 file,
                 count: 0,
                 slots: [(0, 0); SLOTS],
                 aborted: false,
-            }),
+            })),
         })
     }
 
@@ -195,8 +191,13 @@ impl CrashLog {
         let count = writer.count;
         let caught = !aborted && catching();
         if caught {
-            CATCHES_PENDING.fetch_add(1, Ordering::Release);
-            CATCHING.set(Some(count));
+            CATCHING.set(false);
+            let _ = PENDING.try_with(|slot| {
+                slot.set(Some(Pending {
+                    writer: self.panics.clone(),
+                    sequence: count,
+                }))
+            });
         }
         let index = if aborted {
             ABORT_SLOT
@@ -220,6 +221,7 @@ impl CrashLog {
             &crate::applog::redact::addresses(text),
             2048,
         ));
+        line.truncate(line.floor_char_boundary(DETAIL_END));
         writer.slots[index] = (count, line.len());
         let mut bytes = line.into_bytes();
         bytes.resize(PANIC_BYTES, b'\n');
@@ -247,15 +249,18 @@ impl CrashLog {
             return;
         };
         let used = writer.slots[index].1;
-        if used == PANIC_BYTES {
+        if used >= DETAIL_END {
             return;
         }
         let mut details = process
             .map(|s| field("process", s, 512))
             .unwrap_or_default();
+        if used + details.len() > DETAIL_END {
+            return;
+        }
         for frame in frames {
             let line = field("frame", frame, 512);
-            if used + details.len() + line.len() > PANIC_BYTES - ABORT.len() {
+            if used + details.len() + line.len() > DETAIL_END {
                 break;
             }
             details.push_str(&line);
@@ -271,6 +276,18 @@ impl CrashLog {
 }
 
 impl PanicWriter {
+    /// A delayed catch cannot retire a reused slot, even if its next header write tears.
+    fn returned(&mut self, sequence: u64) -> io::Result<()> {
+        let Some(slot) = self.slots.iter().position(|&(id, _)| id == sequence) else {
+            return Ok(());
+        };
+        let mut mark = [0; RETURN_BYTES];
+        write!(&mut mark[..], "\nreturned={sequence:020}\n")?;
+        self.file
+            .seek(SeekFrom::Start((slot * PANIC_BYTES + DETAIL_END) as u64))?;
+        self.file.write_all(&mark)
+    }
+
     /// Mark this thread's cause in place, or recover its displaced header into a permanent slot.
     fn abort(&mut self, sequence: u64, bytes: &[u8]) -> io::Result<()> {
         let index = self.slots.iter().position(|&(id, _)| id == sequence);
@@ -355,6 +372,7 @@ pub(super) fn read(file: File, id: &str) -> Option<CrashRecord> {
         } else if let Some(event) = current.as_deref_mut() {
             match key {
                 "aborted" => event.aborted = value == "1",
+                "returned" => event.returned = event.caught && value.parse() == Ok(event.sequence),
                 "code" => event.code = Some(value.into()),
                 "address" => event.address = Some(value.into()),
                 "thread" => event.thread = Some(value.into()),

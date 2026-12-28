@@ -246,7 +246,6 @@ fn watch(mut owner: RunOwner, rx: Receiver<Shutdown>, ui: u32, start: i64) {
         let changes = state::Changes {
             logs: runs::log_revision(),
             recovery: pending != 0,
-            caught: runs::caught_through(),
         };
         let update = monitor.advance(time, progress, writing, changes, stall::operation, || {
             hung(ui)

@@ -21,28 +21,30 @@ pub enum Verdict {
 pub struct Assessment {
     pub verdict: Verdict,
     pub survived: Vec<Incident>,
+    /// Unresolved panics in sequence order, including causes preceding a secondary abort.
+    pub unresolved: Vec<Incident>,
     pub opening_report: bool,
 }
 
-/// An abort outranks both recovery counters and a clean mark.
+/// An abort outranks recovery evidence and invalidates a clean shutdown mark.
 pub fn verdict(run: Option<&RunRecord>, crash: Option<&CrashRecord>) -> Assessment {
     let panics = crash.map_or(&[][..], |c| c.panics.as_slice());
     let aborted = panics.iter().find(|p| p.aborted);
-    let fatal = aborted.or_else(|| {
-        panics.iter().rev().find(|p| {
-            !run.is_some_and(|r| {
-                let through = if p.caught {
-                    r.caught_through
+    let clean = aborted.is_none() && run.is_some_and(|r| r.state == State::Clean);
+    let (survived, mut unresolved): (Vec<_>, Vec<_>) = panics.iter().cloned().partition(|p| {
+        !p.aborted
+            && (clean
+                || if p.caught {
+                    p.returned
                 } else {
-                    r.recovered.unwrap_or_default()
-                };
-                r.state == State::Clean || through >= p.sequence
-            })
-        })
+                    run.and_then(|r| r.recovered)
+                        .is_some_and(|n| n >= p.sequence)
+                })
     });
+    unresolved.sort_by_key(|p| p.sequence);
     let outcome = if let Some(event) = aborted
         .or_else(|| crash.and_then(|c| c.native.as_ref()))
-        .or(fatal)
+        .or_else(|| unresolved.last())
     {
         Verdict::Crash { at: event.at }
     } else if let Some((r, open)) = run
@@ -59,11 +61,8 @@ pub fn verdict(run: Option<&RunRecord>, crash: Option<&CrashRecord>) -> Assessme
     };
     Assessment {
         verdict: outcome,
-        survived: panics
-            .iter()
-            .filter(|p| !fatal.is_some_and(|f| std::ptr::eq(*p, f)))
-            .cloned()
-            .collect(),
+        survived,
+        unresolved,
         opening_report: run.is_some_and(|r| r.opening_report),
     }
 }

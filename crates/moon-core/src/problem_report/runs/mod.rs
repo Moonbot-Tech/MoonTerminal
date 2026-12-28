@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-pub use crash::{CrashLog, CrashRecord, Incident, catch_unwind, catching, caught_through};
+pub use crash::{CrashLog, CrashRecord, Incident, catch_unwind, catching};
 pub use record::{Fact, Facts, OpenFreeze, RunRecord, State};
 
 use crate::config::paths;
@@ -150,7 +150,6 @@ impl RunOwner {
             run.ui = ui;
         }
         run.recovered = Some(run.recovered.unwrap_or_default().max(recovered));
-        run.caught_through = run.caught_through.max(caught_through());
         run.last_alive = now;
         run.freeze = freeze;
         run.disk_logging = crate::applog::file_logging_enabled();
@@ -183,7 +182,6 @@ impl RunOwner {
         let previous = run.clone();
         run.state = state;
         run.recovered = Some(run.recovered.unwrap_or_default().max(recovered));
-        run.caught_through = run.caught_through.max(caught_through());
         run.disk_logging = crate::applog::file_logging_enabled();
         run.last_alive = now;
         run.quitting_at.get_or_insert(now);

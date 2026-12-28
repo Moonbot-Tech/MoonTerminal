@@ -25,6 +25,14 @@ use super::{Shared, auth, tools};
 /// OAuth vocabulary, deliberately identical to the private owner permission selectors.
 const SCOPES: [&str; 4] = ["read", "strategies", "trading", "settings"];
 const COOKIE: &str = "__Host-moonstation-consent";
+const MCP: &str = "/mcp";
+const MCP_RESOURCE: &str = "/.well-known/oauth-protected-resource/mcp";
+const RESOURCE: &str = "/.well-known/oauth-protected-resource";
+const AUTH_SERVER: &str = "/.well-known/oauth-authorization-server";
+const REGISTER: &str = "/oauth/register";
+const AUTHORIZE: &str = "/oauth/authorize";
+const CONTINUE: &str = "/oauth/continue";
+const TOKEN: &str = "/oauth/token";
 
 /// The Host an in-process MCP request carries. Not a resolvable name: those requests never reach
 /// the HTTPS listener, whose own service accepts only its public host.
@@ -91,25 +99,16 @@ pub(super) fn router(shared: Arc<Shared>, stop: CancellationToken) -> Router {
         config,
     );
     let mcp = Router::new()
-        .route_service("/mcp", service)
+        .route_service(MCP, service)
         .route_layer(middleware::from_fn_with_state(shared.clone(), bearer));
     Router::new()
-        .route(
-            "/.well-known/oauth-protected-resource/mcp",
-            get(resource_metadata),
-        )
-        .route(
-            "/.well-known/oauth-protected-resource",
-            get(resource_metadata),
-        )
-        .route(
-            "/.well-known/oauth-authorization-server",
-            get(authorization_metadata),
-        )
-        .route("/oauth/register", post(register))
-        .route("/oauth/authorize", get(authorize))
-        .route("/oauth/continue", get(continue_authorization))
-        .route("/oauth/token", post(token))
+        .route(MCP_RESOURCE, get(resource_metadata))
+        .route(RESOURCE, get(resource_metadata))
+        .route(AUTH_SERVER, get(authorization_metadata))
+        .route(REGISTER, post(register))
+        .route(AUTHORIZE, get(authorize))
+        .route(CONTINUE, get(continue_authorization))
+        .route(TOKEN, post(token))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .merge(mcp)
         .layer(middleware::from_fn_with_state(shared.clone(), boundary))
@@ -119,13 +118,26 @@ pub(super) fn router(shared: Arc<Shared>, stop: CancellationToken) -> Router {
 /// Longest User-Agent kept in the request log line; enough to name the client and its version.
 const LOG_AGENT_CHARS: usize = 120;
 
-/// Log one line per HTTP request around `guard`, refusals included. An AI client that fails to
-/// add the station reports only "could not connect", so the station log is the one place that
-/// shows whether the client reached it at all and which step it stopped on (#1433). Only the
-/// method, the status, the Origin
-/// and the User-Agent are written — no credential, cookie or body.
+/// Unknown paths may contain credentials, so only registered paths get a specific label.
+fn route_label(path: &str) -> &'static str {
+    match path {
+        MCP_RESOURCE => "mcp_resource",
+        RESOURCE => "resource",
+        AUTH_SERVER => "authorization_server",
+        REGISTER => "register",
+        AUTHORIZE => "authorize",
+        CONTINUE => "continue",
+        TOKEN => "token",
+        MCP => "mcp",
+        _ => "other",
+    }
+}
+
+/// Trace the client's last step even on refusal (#1433). Log the method, fixed route label,
+/// status, Origin and bounded User-Agent without copying the URI, cookies or body.
 async fn boundary(state: State<Arc<Shared>>, request: Request, next: Next) -> Response {
     let method = request.method().clone();
+    let route = route_label(request.uri().path());
     let origin = header_text(request.headers(), header::ORIGIN);
     let agent: String = header_text(request.headers(), header::USER_AGENT)
         .chars()
@@ -133,7 +145,7 @@ async fn boundary(state: State<Arc<Shared>>, request: Request, next: Next) -> Re
         .collect();
     let response = guard(state, request, next).await;
     log::info!(
-        "MCP HTTP {method} -> {} origin={origin} agent={agent}",
+        "MCP HTTP {method} route={route} -> {} origin={origin} agent={agent}",
         response.status().as_u16()
     );
     response

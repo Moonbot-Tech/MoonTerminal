@@ -512,19 +512,20 @@ impl SessionManager {
         // Refresh the rank table first: a reorder or a newly added server must be visible to
         // every insertion made below.
         self.config_order = config.servers.iter().map(|s| s.id).collect();
-        crate::problem_report::feed_record::forget_missing(&config.servers);
         // An existing session may now rank differently — a server was added, removed, or the
         // import rewrote the list — and reordering touches no feed thread. This is CONFIG
         // order, which decides where a reactivated session is inserted; the order the user
         // sees is applied separately by `session::core_order`.
         let order = self.config_order.clone();
         self.sessions.sort_by_key(|s| rank_of(&order, s.id));
-        let desired: Vec<ServerConfig> = config
+        let mut desired: Vec<ServerConfig> = config
             .servers
             .iter()
-            .filter(|s| s.active && config.group_active(&s.group))
             .map(|s| key_dial::dialed(s, &self.dial_confirmed))
             .collect();
+        // Even a disabled core keeps its history until the actual dial target changes.
+        crate::problem_report::feed_record::forget_missing(&desired);
+        desired.retain(|s| s.active && config.group_active(&s.group));
         let desired_ids: HashSet<CoreId> = desired.iter().map(|s| s.id).collect();
 
         // Stop cores removed from the active server and group set.

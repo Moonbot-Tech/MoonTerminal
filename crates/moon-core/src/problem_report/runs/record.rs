@@ -197,9 +197,6 @@ pub struct RunRecord {
     /// Last panic sequence observed by a later UI tick, independent of UTC corrections.
     #[serde(default)]
     pub recovered: Option<u64>,
-    /// Highest guarded sequence whose catch returned an error.
-    #[serde(default)]
-    pub caught_through: u64,
     pub last_alive: i64,
     pub quitting_at: Option<i64>,
     pub freeze: Option<OpenFreeze>,
@@ -224,7 +221,6 @@ impl RunRecord {
             state: State::Starting,
             ui: None,
             recovered: Some(0),
-            caught_through: 0,
             last_alive: start,
             quitting_at: None,
             freeze: None,

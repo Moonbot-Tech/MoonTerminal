@@ -67,7 +67,6 @@ pub(super) struct Progress {
 pub(super) struct Changes {
     pub logs: u64,
     pub recovery: bool,
-    pub caught: u64,
 }
 
 /// Timers use the monotonic clock. The wall delta only detects sleep on platforms pausing it.
@@ -77,7 +76,6 @@ pub(super) struct Monitor {
     sampled: i64,
     logs: u64,
     dirty: Option<i64>,
-    caught: u64,
     stamp: Option<i64>,
     baseline: i64,
     ignore_before: i64,
@@ -103,7 +101,6 @@ impl Monitor {
             sampled: 0,
             logs: 0,
             dirty: None,
-            caught: 0,
             stamp: None,
             baseline: 0,
             ignore_before: 0,
@@ -186,13 +183,9 @@ impl Monitor {
         if update.sample {
             self.sampled = now;
         }
-        update.save |= update.facts
-            || changes.recovery
-            || now - self.saved >= 10_000
-            || (changes.caught > self.caught && now - self.saved >= 2000);
+        update.save |= update.facts || changes.recovery || now - self.saved >= 10_000;
         if update.save {
             self.saved = now;
-            self.caught = changes.caught;
         }
         update
     }

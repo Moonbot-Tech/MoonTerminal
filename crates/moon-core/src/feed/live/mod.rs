@@ -180,6 +180,23 @@ fn publish_automation_proofs(
     }
 }
 
+/// The Log window and MCP share a literal-address mask. The file writer also hides configured
+/// hosts and paths, so it must see the original text before any partial replacement.
+fn server_log_line(
+    writer: &mut crate::applog::DatedWriter,
+    time_ms: i64,
+    text: &str,
+) -> CoreLogLine {
+    let recv_ms = now_ms_i64();
+    let (date, hms) = crate::applog::split_unix_ms(time_ms);
+    writer.write(&date, &hms, "INFO", "", text);
+    CoreLogLine {
+        time_ms,
+        recv_ms,
+        msg: crate::applog::redact::literal_addresses(text).into_owned(),
+    }
+}
+
 /// Run one core's live MoonProto event loop until shutdown or a terminal connection error.
 ///
 /// Each published balance uses the venue and currency from the same snapshot.
@@ -2816,20 +2833,7 @@ pub(super) fn run(
             for ev in &events {
                 match ev {
                     Event::ServerLog(l) if want_log => {
-                        let ms = l.unix_millis();
-                        let recv_ms = now_ms_i64();
-                        // Core text is foreign input and can name the machine it runs on. The file
-                        // writer redacts on its own; this call covers the UI copy below, which does
-                        // not pass through it.
-                        let msg = crate::applog::redact::addresses(&l.msg);
-                        // Write to disk immediately through the buffer; split time into date and clock.
-                        let (date, hms) = crate::applog::split_unix_ms(ms);
-                        log_writer.write(&date, &hms, "INFO", "", &msg);
-                        logs.push(CoreLogLine {
-                            time_ms: ms,
-                            recv_ms,
-                            msg: msg.into_owned(),
-                        });
+                        logs.push(server_log_line(&mut log_writer, l.unix_millis(), &l.msg));
                     }
                     Event::Detect(d)
                         if server.feed.detects || (server.feed.alerts && d.is_alert_fire()) =>

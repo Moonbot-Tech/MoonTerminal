@@ -121,6 +121,7 @@ fn only_the_last_panic_can_end_the_run() {
     let result = verdict(Some(&run), Some(&crash));
     assert_eq!(result.verdict, Verdict::Crash { at: 20 });
     assert_eq!(result.survived, [event(10)]);
+    assert_eq!(result.unresolved, [event(20)]);
     run.state = State::Quitting;
     run.quitting_at = Some(18);
     run.ui = Some(21);
@@ -135,6 +136,31 @@ fn only_the_last_panic_can_end_the_run() {
     assert_eq!(verdict(Some(&run), None).verdict, Verdict::None);
     run.state = State::Starting;
     assert_eq!(verdict(Some(&run), None).verdict, Verdict::None);
+}
+
+/// Re-raising a worker panic across a callback must preserve its cause despite a clean mark.
+#[test]
+fn callback_abort_keeps_the_worker_panic() {
+    let mut run = RunRecord::new(1, "test");
+    run.state = State::Clean;
+    run.recovered = Some(10);
+    let worker = Incident {
+        thread: Some("worker".into()),
+        ..event(20)
+    };
+    let abort = Incident {
+        thread: Some("ui".into()),
+        aborted: true,
+        ..event(30)
+    };
+    let crash = CrashRecord {
+        panics: vec![event(10), abort.clone(), worker.clone()],
+        ..Default::default()
+    };
+    let result = verdict(Some(&run), Some(&crash));
+    assert_eq!(result.verdict, Verdict::Crash { at: 30 });
+    assert_eq!(result.survived, [event(10)]);
+    assert_eq!(result.unresolved, [worker, abort]);
 }
 
 /// Crashing inside the report cannot cause an automatic restart loop.

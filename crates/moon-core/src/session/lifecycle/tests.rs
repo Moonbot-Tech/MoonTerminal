@@ -4,6 +4,53 @@ use super::*;
 use crate::db::{ReportAxis, ReportStamp};
 use crate::feed::{ConnStatus, FeedMsg, MarketDirty, MarketDirtyFlags};
 
+/// Reconciliation must keep the replacement feed's history even after disabling the row.
+#[test]
+fn history_follows_the_dialed_key() {
+    use crate::config::Secret;
+    use crate::problem_report::{feed_record, link_drops};
+
+    // The recorder is process-wide and another test can reconcile an empty configuration.
+    const CHILD: &str = "RUN_DIAL_HISTORY_FIXTURE";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("session::lifecycle::tests::history_follows_the_dialed_key")
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
+        );
+        return;
+    }
+    let (mut manager, _tx) = super::trade_sound_tests::fixture();
+    let mut config = AppConfig::headless(vec![ServerConfig {
+        uid: 1,
+        active: true,
+        key: Secret::new("old"),
+        replacement_key: Some(Secret::new("new")),
+        ..toml::from_str("id = 1").unwrap()
+    }]);
+    let dialed = key_dial::dialed(&config.servers[0], &manager.dial_confirmed);
+    manager.sessions[0].conn_sig = conn_sig(&dialed);
+    feed_record::enable();
+    let feed = feed_record::attach(1, ("", "new")).unwrap();
+    for at in [10, 20] {
+        feed.prices_updated(at);
+        manager.reconcile(&config, None);
+        assert_eq!(link_drops::last_prices_ms(1), Some(at));
+    }
+    config.servers[0].active = false;
+    manager.reconcile(&config, None);
+    assert_eq!(link_drops::last_prices_ms(1), Some(20));
+    manager.dial_confirmed_key(1, true);
+    manager.reconcile(&config, None);
+    assert_eq!(link_drops::last_prices_ms(1), None);
+}
+
 /// Feed three inert sessions through the real drain, preserving their configured election order.
 fn currency_sessions(bases: [Option<&str>; 3]) -> (SessionManager, Vec<crate::feed::FeedTx>) {
     let (mut session, first_tx) = super::trade_sound_tests::fixture();

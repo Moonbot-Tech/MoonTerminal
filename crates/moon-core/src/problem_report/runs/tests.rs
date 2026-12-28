@@ -330,11 +330,7 @@ fn caught_flood_cannot_fabricate_or_hide_a_crash() -> io::Result<()> {
     let caught = read();
     assert!(caught.panics.iter().all(|p| p.caught));
     let mut run = RunRecord::new(1, "test");
-    assert_eq!(
-        verdict(Some(&run), Some(&caught)).verdict,
-        Verdict::Crash { at: 109 }
-    );
-    run.caught_through = caught_through();
+    assert_eq!(verdict(None, Some(&caught)).verdict, Verdict::None);
     assert_eq!(verdict(Some(&run), Some(&caught)).verdict, Verdict::None);
     let count = log.panic(110, "worker", "work", "fatal")?;
     let expected = Verdict::Crash { at: 110 };
@@ -342,7 +338,6 @@ fn caught_flood_cannot_fabricate_or_hide_a_crash() -> io::Result<()> {
     flood(111);
     log.panic_details(count, Some("rss=8"), &[]);
     let mixed = read();
-    run.caught_through = caught_through();
     let result = verdict(Some(&run), Some(&mixed));
     assert_eq!(result.verdict, expected);
     assert_eq!(result.survived.len(), 9);
@@ -353,6 +348,75 @@ fn caught_flood_cannot_fabricate_or_hide_a_crash() -> io::Result<()> {
     run.ui = Some(50);
     run.recovered = Some(count);
     assert_eq!(verdict(Some(&run), Some(&mixed)).verdict, Verdict::None);
+    Ok(())
+}
+
+/// A process killed mid-draw leaves no recovery proof, even after a later UI tick.
+#[test]
+fn interrupted_guarded_draw_is_fatal() -> io::Result<()> {
+    if let Some(path) = std::env::var_os("RUN_DRAW_FIXTURE") {
+        let log = CrashLog::create(Path::new(&path), "10-3")?;
+        std::panic::set_hook(Box::new(move |_| {
+            let _ = log.panic(10, "ui", "render", "draw failed");
+            std::process::exit(42);
+        }));
+        let _ = catch_unwind(|| panic!("draw failed"));
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("10-3.crash");
+    let child = std::process::Command::new(std::env::current_exe()?)
+        .arg("--exact")
+        .arg("problem_report::runs::tests::interrupted_guarded_draw_is_fatal")
+        .env("RUN_DRAW_FIXTURE", &path)
+        .current_dir(dir.path())
+        .output()?;
+    assert_eq!(child.status.code(), Some(42));
+    let record = crash::read(File::open(path)?, "10-3").unwrap();
+    assert!(record.panics[0].caught);
+    let mut run = RunRecord::new(1, "test");
+    run.recovered = Some(2);
+    let result = verdict(Some(&run), Some(&record));
+    assert_eq!(result.verdict, Verdict::Crash { at: 10 });
+    assert!(result.survived.is_empty());
+    assert_eq!(result.unresolved, record.panics);
+    Ok(())
+}
+
+/// Late frames must leave the return mark intact, and a delayed return must spare a newer draw.
+#[test]
+fn returned_mark_is_bound_to_one_slot_generation() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("10-3.crash");
+    let log = CrashLog::create(&path, "10-3")?;
+    let frames = vec!["x".repeat(512); 20];
+    let long = "x".repeat(2048);
+    for at in 1..=8 {
+        assert!(
+            catch_unwind(|| {
+                let count = log.panic(at, &long, &long, &long).unwrap();
+                log.panic_details(count, Some(&long), &frames);
+                std::panic::resume_unwind(Box::new(()));
+            })
+            .is_err()
+        );
+        log.panic_details(at as u64, Some(&long), &frames);
+    }
+    assert!(
+        catch_unwind(|| {
+            log.panic(9, "ui", "outer", "skipped").unwrap();
+            catch_unwind(|| log.panic(10, "ui", "inner", "unfinished"))
+                .unwrap()
+                .unwrap();
+            std::panic::resume_unwind(Box::new(()));
+        })
+        .is_err()
+    );
+    let record = crash::read(File::open(path)?, "10-3").unwrap();
+    let result = verdict(None, Some(&record));
+    assert_eq!(result.survived.len(), 8);
+    assert!(result.survived.iter().all(|p| !p.frames.is_empty()));
+    assert_eq!(result.verdict, Verdict::Crash { at: 10 });
     Ok(())
 }
 
@@ -468,6 +532,9 @@ fn abort_notices_keep_the_callee_and_drop_causes() -> io::Result<()> {
         if draw {
             assert!(record.panics[0].caught);
             assert_eq!(record.panics[0].text.as_deref(), Some("draw failed"));
+            let result = verdict(None, Some(&record));
+            assert!(result.survived.is_empty());
+            assert_eq!(result.unresolved, record.panics);
         }
         assert_eq!(cause.text.as_deref(), Some(expected));
         assert!(!cause.caught);

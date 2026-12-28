@@ -912,7 +912,8 @@ fn run(
             // A request that fails is only logged: the station's automatic look catches it later.
             if request_update && let Err(e) = station::update_from_release(&target, say) {
                 log::warn!(
-                    "station: the update after the terminal's own to {version} failed: {e:#}"
+                    "station: the update after the terminal's own to {version} failed: {}",
+                    super::super::core_new::failure_kind(&e)
                 );
             }
             Ok(Done::Ok {
