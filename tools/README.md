@@ -22,7 +22,9 @@ The pages run with a mouse, whose targets are 34 px. `--touch` emulates a finger
 everywhere; the swipe and drag checks always use one. An interaction suite runs with any screen
 whose name starts like it; `--no-suites` shoots the named screens alone, so the stand splits into
 parts that run side by side. `row_checks.mjs` holds the checks of row
-density, group heads and loading placeholders.
+density, group heads and loading placeholders; `state_checks.mjs` holds the `state-*` screens, where
+the page's state changes under it (a refused confirmation, a double tap, a position filled elsewhere,
+another time zone or a wrong clock, a list repainted under a finger).
 The tick-chart screens carry their own sizes, from the seeded payloads in
 `miniapp_preview/tick_fixtures.mjs`: closed trades, open positions, coin sheets and long core names
 at 390x844 only; the Chart tab (trade buttons, presets, minute history, top bar, rows) at phone,
