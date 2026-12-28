@@ -249,6 +249,18 @@ impl Shell {
         })
         .detach();
 
+        cx.subscribe(
+            &backend,
+            |this, _, event: &super::presets::AutoDockCopied, _| {
+                this.copy_editor_projection(
+                    moon_core::config::presets::PresetMode::Auto,
+                    &event.source,
+                    &event.copy,
+                );
+            },
+        )
+        .detach();
+
         // Shared Auto topology, rail width and rail folds have a separate channel: edits in one
         // group must update every other open Auto Shell without waking all scoped panel queries.
         let auto_layout_revision = backend.read(cx).auto_workspace_layout_revision();

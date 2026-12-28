@@ -135,7 +135,7 @@ fn spare_room_spares_natural_and_fixed_heights() {
         );
         let slots = allocate(&row, [600., 1000.], 0.);
         assert_eq!(slots[1].rect[3], 26.);
-        assert_eq!(slots[2].rect[3], 537.);
+        assert!((slots[2].rect[3] - 535.7).abs() < 0.001);
     }
 }
 

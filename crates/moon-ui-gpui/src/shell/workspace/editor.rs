@@ -92,6 +92,22 @@ impl Shell {
         layout
     }
 
+    /// Save As leaves both selections usable with this window's last release.
+    pub(in crate::shell) fn copy_editor_projection(
+        &mut self,
+        mode: PresetMode,
+        source: &PresetId,
+        copy: &PresetId,
+    ) {
+        let projections = &mut self.editor.projections;
+        let key = (mode, copy.clone());
+        if !projections.contains_key(&key)
+            && let Some(local) = projections.get(&(mode, source.clone())).cloned()
+        {
+            projections.insert(key, local);
+        }
+    }
+
     /// A snapshot uses the same bases as a gesture so Save As and a preset
     /// switch cannot reinterpret a previous local release as a new shared edit.
     pub(in crate::shell) fn editor_snapshot(

@@ -313,6 +313,162 @@ fn installed(t: &Terminal) -> Live {
         .read_with(&t.cx, |s, cx| s.dock.read(cx).topology_by_name(cx).center)
 }
 
+/// Save from either Auto window and make a second edit in the one with a squeezed row.
+#[test]
+fn saved_copy_inherits_each_windows_release() {
+    fixtures::in_own_data_dir(
+        concat!(module_path!(), "::saved_copy_inherits_each_windows_release"),
+        || {
+            fixtures::on_visual_stack(|| {
+                use moon_core::config::{paths, presets::user};
+                let mode = PresetMode::Auto;
+                for from_peer in [false, true] {
+                    let mut tree = layout();
+                    let Node::Split { children, .. } = &mut tree.center else {
+                        panic!("split")
+                    };
+                    for ((_, f), share) in children.iter_mut().zip([0.1, 0.5, 0.4]) {
+                        *f = Some(share);
+                    }
+                    let mut t = pair(&tree, 1600.);
+                    t.act(|s, window, cx| {
+                        s.dock.update(cx, |dock, app| {
+                            let mut live = dock.topology_by_name(app);
+                            let Live::Split { sizes, .. } = &mut live.center else {
+                                panic!("split")
+                            };
+                            sizes[0] = Some(405.);
+                            assert!(dock.apply_topology_by_name(&live, Vec::new(), window, app));
+                        });
+                    });
+                    let released = installed(&t);
+                    let wish = t.backend.read_with(&t.cx, |b, _| {
+                        bridge::wish(&b.presets, GROUP, mode).expect("wish")
+                    });
+                    let (owner, handle) = if from_peer {
+                        t.peer.clone().expect("peer")
+                    } else {
+                        (t.shell.clone(), t.window)
+                    };
+                    let id = handle
+                        .update(&mut t.cx, |_, window, app| {
+                            owner.update(app, |s, cx| {
+                                let sections = s.preset_snapshot(window, cx).expect("snapshot");
+                                let copy = user::snapshot("Release", mode, sections).expect("copy");
+                                let id = s.backend.update(cx, |b, _| {
+                                    b.presets
+                                        .add_user(&paths::user_presets_dir(), copy, &[], false)
+                                        .expect("save")
+                                });
+                                s.adopt_copy(mode, &id, window, cx).expect("adopt");
+                                id
+                            })
+                        })
+                        .expect("owner");
+                    t.settle();
+                    assert_eq!(installed(&t), released);
+                    // The picker compares all live sections of the saving group.
+                    // Another Auto group can have its own non-dock preferences.
+                    handle
+                        .update(&mut t.cx, |_, window, app| {
+                            owner.update(app, |s, cx| {
+                                let snapshot = s.preset_snapshot(window, cx).expect("picker");
+                                let mut state = s.backend.read(cx).presets.clone();
+                                state.remember(&s.group, &id, snapshot);
+                                assert!(!state.is_edited(&s.group, &id, |_| Sections::new()));
+                            });
+                        })
+                        .expect("owner");
+                    t.with_shell(|s, window, cx| {
+                        let sections = s.preset_snapshot(window, cx).expect("copy");
+                        assert_eq!(
+                            sections["auto_dock"],
+                            serde_json::json!(wish),
+                            "peer: {from_peer}"
+                        );
+                    });
+                    t.act(|s, window, cx| {
+                        s.dock.update(cx, |dock, app| {
+                            let mut live = dock.topology_by_name(app);
+                            let Live::Split { sizes, .. } = &mut live.center else {
+                                panic!("split")
+                            };
+                            sizes[2] = Some(sizes[2].expect("chart") + 30.);
+                            assert!(dock.apply_topology_by_name(&live, Vec::new(), window, app));
+                        });
+                    });
+                    let next = t.backend.read_with(&t.cx, |b, _| {
+                        bridge::wish(&b.presets, GROUP, mode).expect("next")
+                    });
+                    let Node::Split { children: old, .. } = wish.center else {
+                        panic!("split")
+                    };
+                    let Node::Split { children, .. } = next.center else {
+                        panic!("split")
+                    };
+                    assert_eq!(children[0].1, old[0].1);
+                    assert!(children[2].1 > old[2].1);
+                }
+            })
+        },
+    );
+}
+
+/// A solitary bottom strip has no inner split to save its released pixel height.
+#[test]
+fn bottom_strip_saves_and_resets_its_height() {
+    fixtures::in_own_data_dir(
+        concat!(module_path!(), "::bottom_strip_saves_and_resets_its_height"),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mode = PresetMode::Manual;
+                let mut t = open(1600.);
+                let mut tree = layout();
+                tree.bottom = Some((panel("DetectsStrip"), 0.2));
+                choose(&mut t, mode, &tree);
+                let height = |t: &Terminal| {
+                    t.shell.read_with(&t.cx, |s, cx| {
+                        s.dock
+                            .read(cx)
+                            .topology_by_name(cx)
+                            .bottom
+                            .expect("bottom")
+                            .size
+                    })
+                };
+                let before = height(&t);
+                t.act(|s, window, cx| {
+                    s.dock.update(cx, |dock, app| {
+                        let mut live = dock.topology_by_name(app);
+                        live.bottom.as_mut().expect("bottom").size = 246.;
+                        assert!(dock.apply_topology_by_name(&live, Vec::new(), window, app));
+                    });
+                });
+                let id = t.backend.read_with(&t.cx, |b, _| {
+                    let saved = bridge::wish(&b.presets, GROUP, mode).expect("saved");
+                    let mut visible = saved.clone();
+                    visible.retain_panels(|n| n != "Orders");
+                    let kept = super::super::slots::keep(
+                        visible,
+                        tree.clone(),
+                        &["Orders".into()],
+                        [1600., 900.],
+                    );
+                    assert_eq!(kept.bottom, saved.bottom);
+                    for h in [900., 1260., 1800.] {
+                        let restored = bridge::project(&saved, [1600., h]);
+                        assert!((restored.bottom.expect("bottom").size - 246.).abs() < 0.01);
+                    }
+                    b.presets.active(GROUP, mode)
+                });
+                assert!((height(&t) - 246.).abs() < 0.01);
+                assert!(t.act(|s, window, cx| s.reset_preset(mode, &id, window, cx)));
+                assert!((height(&t) - before).abs() < 0.01);
+            })
+        },
+    );
+}
+
 /// A temporary switch must not discard this window's release or spread it to the peer.
 #[test]
 fn held_lengths_follow_mode_and_preset() {

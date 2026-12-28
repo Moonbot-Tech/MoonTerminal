@@ -27,6 +27,13 @@ pub(crate) use topology::{auto_fingerprint, fingerprint};
 use super::Shell;
 use crate::presets::GLUES;
 
+/// Each Auto host copies its own released bases without sharing pixel sizes.
+pub(super) struct AutoDockCopied {
+    pub(super) source: PresetId,
+    pub(super) copy: PresetId,
+}
+impl gpui::EventEmitter<AutoDockCopied> for crate::Backend {}
+
 /// Guards expire with their owners, including on cancellation and window teardown.
 #[derive(Default)]
 pub(crate) struct OrderGuards(Vec<(Option<String>, Weak<()>)>);
@@ -598,6 +605,17 @@ impl Shell {
         state.switch_plan(&group, mode, id, ctx.capture(mode, true), |_| {
             Sections::new()
         });
+        if bridge::marked(&state, &group, mode) {
+            ctx.shell.copy_editor_projection(mode, &leaving, id);
+            if mode == PresetMode::Auto {
+                ctx.shell.backend.update(ctx.app, |_, app| {
+                    app.emit(AutoDockCopied {
+                        source: leaving,
+                        copy: id.clone(),
+                    });
+                });
+            }
+        }
         ctx.publish(state);
         Ok(())
     }

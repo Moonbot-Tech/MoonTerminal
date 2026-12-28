@@ -54,7 +54,77 @@ fn shares(tree: &PresetTopology) -> Vec<Option<f32>> {
     children.iter().map(|(_, f)| *f).collect()
 }
 
-/// Filling the unused fraction on release moves distant columns in every larger window.
+/// A long drag after closing a column must survive a fresh fit at every scale.
+#[test]
+fn random_closed_columns_restore_released_lengths() {
+    let mut seed = 7521_u32;
+    for trial in 0..80 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let width = 1500. + (seed % 4000) as f32 / 5.;
+        let mut tree = row(
+            &["Orders", "Assets", "Log"],
+            &[Some(0.25), Some(0.25), Some(0.5)],
+        );
+        tree.retain_panels(|n| n != "Log");
+        let mut local = bridge::Projection::new(tree, [width, 900.]);
+        let index = trial % 2;
+        let end = 240. + (seed >> 16) as f32 / 1000.;
+        let before = drawn(&local.layout.center, width);
+        let saved = release(&mut local, index, end - before[index], width);
+        for scale in [1., 1.4, 2., 1.] {
+            let w = width * scale;
+            let lengths = drawn(&bridge::project(&saved, [w, 900.]).center, w);
+            let gap = if index == 0 { 6. } else { 0. };
+            let target = (end + gap) * scale - gap;
+            assert!(
+                (lengths[index] - target).abs() < 0.01,
+                "{lengths:?} vs {target}"
+            );
+            assert!((lengths[1 - index] - (w - 6. - target)).abs() < 0.01);
+        }
+    }
+}
+
+/// A strip borrows from its neighbour, leaving the flexible chart alone after reload.
+#[test]
+fn random_strip_releases_save_the_paying_table() {
+    let mut seed = 7947_u32;
+    for _ in 0..60 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let height = 1000. + (seed % 5000) as f32 / 5.;
+        let mut tree = row(
+            &["ChartTabs", "Orders", "DetectsStrip"],
+            &[None, Some(0.4), Some(0.)],
+        );
+        let Node::Split { axis, .. } = &mut tree.center else {
+            panic!("column")
+        };
+        *axis = Axis::Vertical;
+        let mut local = bridge::Projection::new(tree, [1200., height]);
+        let increase = 110. + (seed >> 16) as f32 / 1000.;
+        for delta in [increase, -25., 45.] {
+            let before = drawn(&local.layout.center, height);
+            let saved = release(&mut local, 2, delta, height);
+            assert_eq!(shares(&saved)[0], None);
+            let strip = before[2] + delta;
+            let table = before[1] - delta;
+            for scale in [1., 1.4, 2., 1.] {
+                let h = height * scale;
+                let actual = drawn(&bridge::project(&saved, [1200., h]).center, h);
+                let expected = [h - 12. - strip - table * scale, table * scale, strip];
+                assert!(
+                    actual
+                        .iter()
+                        .zip(expected)
+                        .all(|(a, b)| (a - b).abs() < 0.01),
+                    "{actual:?} vs {expected:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Assign spare space once without moving distant columns on subsequent releases.
 /// Check each boundary repeatedly, including a detached fifth slot and a fixed strip.
 #[test]
 fn random_fractional_releases_preserve_budgets() {
@@ -99,7 +169,15 @@ fn random_fractional_releases_preserve_budgets() {
         let mut local = bridge::Projection::new(tree.clone(), host);
         for i in [0, 1, 3, 1, 0, 3] {
             let j = if i == 3 { 2 } else { i + 1 };
-            let old = shares(&tree);
+            let mut old = shares(&tree);
+            if matches!(variant, 1 | 2) {
+                let unused = (1. - old.iter().flatten().sum::<f32>()) / 4.;
+                if unused > 1e-6 {
+                    for f in old.iter_mut().flatten() {
+                        *f += unused;
+                    }
+                }
+            }
             let mut expected = drawn(&local.layout.center, extent);
             let fixed_drag = strip && i == 3;
             let room = if strip {
@@ -142,7 +220,11 @@ fn random_fractional_releases_preserve_budgets() {
                     host,
                 ));
                 assert_eq!(shares(&reference)[4], Some(0.2));
-                assert_eq!(shares(&reference)[..4], values);
+                for (stored, visible) in shares(&reference).iter().zip(&values) {
+                    assert!(
+                        (stored.expect("stored") + 0.05 - visible.expect("visible")).abs() < 1e-6
+                    );
+                }
             }
             for length in [3100.4, 4730.8] {
                 let area = if strip {
@@ -309,12 +391,22 @@ fn detached_and_closed_budgets_survive_repeated_drags() {
         ));
         assert_eq!(shares(&kept)[1], Some(0.25));
         assert_eq!(shares(&kept)[3], Some(0.25));
-        assert!((shares(&changed).iter().flatten().sum::<f32>() - 0.75).abs() < 1e-6);
+        assert!((shares(&changed).iter().flatten().sum::<f32>() - 1.).abs() < 1e-6);
+        let mut restored = kept.clone();
+        restored.retain_panels(|n| n != "Assets");
+        let after = drawn(&bridge::project(&restored, host).center, host[0]);
+        let released = drawn(&local.layout.center, host[0]);
+        assert!(
+            after
+                .iter()
+                .zip(released)
+                .all(|(a, b)| (a - b).abs() < 0.01)
+        );
         full = kept;
     }
 }
 
-/// A closed column leaves unused space. A release must spend only the moved pair's sum.
+/// A closed column's space belongs equally to all survivors before the first drag.
 #[test]
 fn closed_column_leaves_unchanged_peer_width() {
     let mut tree = row(&["Orders", "Assets", "Log", "News"], &[Some(0.25); 4]);
@@ -327,8 +419,10 @@ fn closed_column_leaves_unchanged_peer_width() {
     }
     let f = shares(&saved);
     assert!(
-        (f[0].expect("first") - 0.30).abs() < 1e-6 && (f[1].expect("second") - 0.20).abs() < 1e-6
+        (f[0].expect("first") - (1. / 3. + 0.05)).abs() < 1e-6
+            && (f[1].expect("second") - (1. / 3. - 0.05)).abs() < 1e-6
     );
+    assert!((f[2].expect("last") - 1. / 3.).abs() < 1e-6);
 }
 
 /// A hidden reservation yields once, never paying for a narrower drag or below its floor.
@@ -382,6 +476,35 @@ fn detached_chart_limits_a_moving_remainder() {
     assert_eq!(f[0], None);
     assert!((f[1].expect("visible") * 1200. - 880.).abs() < 0.01);
     assert!((f[2].expect("hidden") * 1200. - 320.).abs() < 0.01);
+}
+
+/// A cap on the journal entry must not make a local release look like a second drag.
+#[test]
+fn capped_hidden_slot_keeps_the_release() {
+    use moon_ui::{DockAreaState, PanelInfo, PanelState};
+    let host = [1200., 900.];
+    let full = row(
+        &["Orders", "Assets", "ChartTabs"],
+        &[None, Some(0.5), Some(0.5)],
+    );
+    let mut visible = full.clone();
+    visible.retain_panels(|n| n != "ChartTabs");
+    let mut projection = bridge::Projection::new(visible, host);
+    let dump = DockAreaState {
+        center: PanelState::new("")
+            .child(PanelState::new("Orders"))
+            .child(PanelState::new("Assets"))
+            .info(PanelInfo::stack(vec![0., 950.], true)),
+        ..Default::default()
+    };
+    let detached = ["ChartTabs".into()];
+    let kept = round_trip(&projection.snapshot(&dump, &detached, full));
+    let mut stored = kept.clone();
+    stored.retain_panels(|n| n != "ChartTabs");
+    assert!((shares(&stored)[1].expect("capped") * 1200. - 880.).abs() < 0.01);
+    assert_eq!(projection.tree, stored);
+    assert!((drawn(&projection.layout.center, 1200.)[1] - 950.).abs() < 0.01);
+    assert_eq!(projection.snapshot(&dump, &detached, kept.clone()), kept);
 }
 
 /// A compressed peer can squeeze the third slot but must recover it at a wider size.

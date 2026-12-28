@@ -91,6 +91,71 @@ fn wish(node: &PresetNode, fraction: Option<f32>, d: usize, room: f32) -> Option
         })
 }
 
+/// A full visible split borrows the detached slots' space equally. Return as much
+/// of that loan as the smallest visible fraction can afford without going negative.
+pub fn reservation_share(children: &[(PresetNode, Option<f32>)], axis: Axis, reserved: f32) -> f32 {
+    let d = usize::from(axis == Axis::Vertical);
+    let mut count = 0;
+    let mut smallest = 1_f32;
+    let mut total = 0_f32;
+    for (node, fraction) in children {
+        if wish(node, None, d, 0.).is_some() {
+            continue;
+        }
+        let Some(f) = fraction else { return 0. };
+        count += 1;
+        smallest = smallest.min(*f);
+        total += f;
+    }
+    if count == 0 || (total - 1.).abs() > 1e-6 {
+        return 0.;
+    }
+    smallest.min(reserved / count as f32)
+}
+
+/// Equal share of unclaimed space in an entirely sized split. Use full-split gap
+/// accounting even before a drag so claiming the space never moves a peer's edges.
+fn unused_share(children: &[(PresetNode, Option<f32>)], d: usize, extent: f32, gap: f32) -> f32 {
+    let mut claimed = 0_f32;
+    let mut count = 0;
+    let mut fixed = 0.;
+    for (node, fraction) in children {
+        if let Some(px) = wish(node, None, d, extent) {
+            if fraction.is_some_and(|f| f > 0.) {
+                return 0.;
+            }
+            fixed += px.max(minimum(node, gap)[d]);
+        } else if let Some(f) = fraction {
+            claimed += f;
+            count += 1;
+        } else {
+            return 0.;
+        }
+    }
+    let free = 1. - claimed;
+    if free <= 1e-6 || count == 0 {
+        return 0.;
+    }
+    let share = free / count as f32;
+    let gaps = gap * children.len().saturating_sub(1) as f32;
+    let room = if fixed > 0. {
+        extent - fixed - gaps
+    } else {
+        extent
+    };
+    for (i, (node, fraction)) in children.iter().enumerate() {
+        if wish(node, None, d, extent).is_some() {
+            continue;
+        }
+        let charge = if fixed == 0. && i == 0 { gaps } else { 0. };
+        if (fraction.unwrap_or_default() + share) * room - charge + 0.001 < minimum(node, gap)[d] {
+            // A squeezed split still needs its original wishes when it grows.
+            return 0.;
+        }
+    }
+    share
+}
+
 /// Fit one split. The last resort scales dividers and all minimums together.
 fn lengths(
     children: &[(PresetNode, Option<f32>)],
@@ -111,6 +176,7 @@ fn lengths(
         return (sizes, gap * scale);
     }
     let room = extent - dividers;
+    let extra = unused_share(children, d, extent, gap);
     let mut flexible = Vec::new();
     let mut scalable = Vec::new();
     let mut comfort = Vec::with_capacity(children.len());
@@ -118,10 +184,12 @@ fn lengths(
     for (i, (node, fraction)) in children.iter().enumerate() {
         let target = required(node, gap)[d];
         let natural = wish(node, None, d, extent);
+        let mut fraction = *fraction;
         if natural.is_none() {
             scalable.push(i);
+            fraction = fraction.map(|f| f + extra);
         }
-        let want = wish(node, *fraction, d, extent)
+        let want = wish(node, fraction, d, extent)
             .unwrap_or_else(|| {
                 flexible.push(i);
                 target
@@ -143,8 +211,9 @@ fn lengths(
             wants[*rest] = sizes[*rest];
         }
     }
-    let full = flexible.is_empty()
-        && (children.iter().filter_map(|(_, f)| *f).sum::<f32>() - 1.).abs() < 1e-6;
+    let full = extra > 0.
+        || (flexible.is_empty()
+            && (children.iter().filter_map(|(_, f)| *f).sum::<f32>() - 1.).abs() < 1e-6);
     if full && scalable.len() < children.len() {
         let available = room
             - children
@@ -153,7 +222,7 @@ fn lengths(
                 .filter_map(|(i, (node, _))| wish(node, None, d, extent).map(|_| wants[i]))
                 .sum::<f32>();
         for &i in &scalable {
-            wants[i] = (children[i].1.unwrap_or_default() * available).max(sizes[i]);
+            wants[i] = ((children[i].1.unwrap_or_default() + extra) * available).max(sizes[i]);
             comfort[i] = comfort[i].min(wants[i]);
         }
     }
@@ -293,8 +362,8 @@ pub fn resize_split(
     save_lengths(children, d, extent, gap, &before, after, index);
 }
 
-/// Preserve the changed slots' own sum. Only a moving remainder can turn
-/// unused space into a new fraction. Fixed strips own pixels, never that sum.
+/// Claim spare space once, then preserve the changed slots' own sum.
+/// A fixed strip stores pixels and its sized donor pays before a flexible sibling.
 fn save_lengths(
     children: &mut [(PresetNode, Option<f32>)],
     d: usize,
@@ -305,8 +374,13 @@ fn save_lengths(
     dragged: usize,
 ) {
     let changed = |i: usize| (after[i] - before[i]).abs() > 0.5;
+    if !(0..children.len()).any(changed) {
+        return;
+    }
+    let extra = unused_share(children, d, extent, gap);
     let mut moving = Vec::new();
     let mut other_rest = false;
+    let mut fixed_changed = false;
     let mut fixed = 0.;
     let mut free = 1.;
     for (i, (node, fraction)) in children.iter_mut().enumerate() {
@@ -315,12 +389,16 @@ fn save_lengths(
                 (changed(i), &mut *node)
             {
                 *fixed_px = (after[i] <= PresetNode::MAX_FIXED_PX).then_some(after[i]);
+                fixed_changed = true;
             }
             if wish(node, None, d, extent).is_some() {
                 fixed += before[i];
                 free -= fraction.unwrap_or_default();
                 continue;
             }
+        }
+        if extra > 0. {
+            *fraction = fraction.map(|f| f + extra);
         }
         if changed(i) {
             moving.push(i);
@@ -333,12 +411,12 @@ fn save_lengths(
         return;
     }
     let rest = moving.iter().copied().filter(|&i| children[i].1.is_none());
-    if let Some(rest) =
-        rest.max_by_key(|&i| (after[i] >= required(&children[i].0, gap)[d], i != dragged))
-    {
+    let remainder =
+        rest.max_by_key(|&i| (after[i] >= required(&children[i].0, gap)[d], i != dragged));
+    if remainder.is_some() || (fixed_changed && other_rest) {
         // Keep a moving remainder implicit. With an untouched remainder the
         // changed flexible slots must both state their new lengths.
-        if !other_rest {
+        if let Some(rest) = remainder.filter(|_| !other_rest) {
             moving.retain(|&i| i != rest);
         }
         let total = moving.iter().map(|&i| after[i]).sum::<f32>();

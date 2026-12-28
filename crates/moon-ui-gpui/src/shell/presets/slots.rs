@@ -196,6 +196,9 @@ pub(super) fn keep(
                     (original, next, bases)
                 {
                     *size = *f;
+                    if let Node::Panel { fixed_px, .. } = node {
+                        *fixed_px = self::fixed_px(child);
+                    }
                     merge_sizes(node, child, px, &missing, areas[i]);
                 }
             }
@@ -249,10 +252,10 @@ pub(super) fn keep(
     live
 }
 
-/// Copy a release into the original slots, including through a temporarily
-/// collapsed parent. Only a moving remainder can consume a hidden reservation.
+/// Copy a release through temporarily collapsed parents. Return the equal
+/// share of hidden space before charging any remaining excess to reservations.
 fn merge_sizes(original: &mut Node, live: &Node, pixels: &Node, missing: &[String], area: Extent) {
-    use moon_core::config::presets::allocate::{minimum, native_lengths};
+    use moon_core::config::presets::allocate::{minimum, native_lengths, reservation_share};
     let Node::Split { axis, children, .. } = original else {
         return;
     };
@@ -281,16 +284,33 @@ fn merge_sizes(original: &mut Node, live: &Node, pixels: &Node, missing: &[Strin
         area[d],
         gap,
     );
+    let reserved = children
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !visible.contains(i))
+        .filter_map(|(_, (_, f))| *f)
+        .sum::<f32>();
+    let offset = reservation_share(next, *axis, reserved);
     let mut increases = Vec::new();
     for ((&i, (child, f)), ((px, _), length)) in
         visible.iter().zip(next).zip(bases.iter().zip(lengths))
     {
         let (node, size) = &mut children[i];
-        let increase = f.unwrap_or_default() - size.unwrap_or_default();
+        let mut adjusted = *f;
+        if offset > 0.
+            && let Some(value) = &mut adjusted
+            && *value > 0.
+        {
+            *value -= offset;
+            if size.is_some_and(|old| (old - *value).abs() <= 1e-6) {
+                adjusted = *size;
+            }
+        }
+        let increase = adjusted.unwrap_or_default() - size.unwrap_or_default();
         if increase > 0. {
             increases.push((i, increase));
         }
-        *size = *f;
+        *size = adjusted;
         if let Node::Panel { fixed_px, .. } | Node::Split { fixed_px, .. } = node {
             *fixed_px = self::fixed_px(child);
         }

@@ -470,7 +470,12 @@ impl Projection {
         if detached.is_empty() {
             captured
         } else {
-            slots::keep(captured, reference, detached, self.extent)
+            let stored = slots::keep(captured, reference, detached, self.extent);
+            // A hidden slot's minimum can cap the portable fraction. Keep the
+            // release under that exact visible key until the host changes.
+            self.tree.clone_from(&stored);
+            super::sections::manual_dock::available(&mut self.tree, detached, false);
+            stored
         }
     }
 
@@ -611,7 +616,10 @@ fn capture_against(
                 } else {
                     Axis::Vertical
                 };
-                let mut pair = [(saved.center.clone(), None), (source.clone(), Some(*wish))];
+                let mut pair = [
+                    (saved.center.clone(), None),
+                    (std::mem::take(child), Some(*wish)),
+                ];
                 let mut lengths = [centre[d], *basis];
                 resize_split(
                     &mut pair,
@@ -623,7 +631,9 @@ fn capture_against(
                     &mut lengths,
                 );
                 [centre[d], *basis] = lengths;
-                *size = pair[1].1.unwrap_or(*wish);
+                let [_, (resized, fraction)] = pair;
+                *child = resized;
+                *size = fraction.unwrap_or(*wish);
             }
         }
         if let Some((child, _)) = side {
