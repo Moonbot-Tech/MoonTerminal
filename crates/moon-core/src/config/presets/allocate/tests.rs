@@ -165,6 +165,63 @@ fn tiny_rows_and_chart_priority() {
     }
 }
 
+/// A subpixel residue at a donor's floor must not rewrite its fraction.
+#[test]
+fn fractional_spare_is_not_a_donor() {
+    let mut children = vec![
+        (panel("Orders"), Some(0.35)),
+        (panel("Log"), Some(0.1)),
+        (panel("News"), Some(0.55)),
+    ];
+    let mut lengths = [350., 220.00006, 430.];
+    resize_split(
+        &mut children,
+        Axis::Horizontal,
+        1012.,
+        6.,
+        0,
+        400.,
+        &mut lengths,
+    );
+    assert_eq!(lengths, [400., 220.00006, 380.]);
+    assert_eq!(children[1].1, Some(0.1));
+    let before = children.clone();
+    resize_split(
+        &mut children,
+        Axis::Horizontal,
+        1012.,
+        6.,
+        0,
+        420.,
+        &mut [400., 220.2, 220.1],
+    );
+    assert_eq!(children, before);
+}
+
+/// In a squeezed row the displaced pair share their former sum by released pixels.
+#[test]
+fn squeezed_pair_divides_only_its_own_budget() {
+    let mut children = vec![
+        (panel("ChartTabs"), Some(0.1)),
+        (panel("ChartTabs~copy"), Some(0.5)),
+        (panel("Orders"), Some(0.3)),
+    ];
+    let mut sizes = [320., 600., 368.];
+    resize_split(
+        &mut children,
+        Axis::Horizontal,
+        1300.,
+        6.,
+        0,
+        420.,
+        &mut sizes,
+    );
+    for (i, pixels) in [(0, 420.), (1, 500.)] {
+        assert!((children[i].1.expect("sized") - pixels * 0.6 / 920.).abs() < 1e-6);
+    }
+    assert_eq!(children[2].1, Some(0.3));
+}
+
 /// Charging the gaps and strip to ordinary rows would distort the requested ratio.
 #[test]
 fn full_rows_share_only_remaining_height() {

@@ -2,7 +2,7 @@
 
 use moon_core::config::presets::{
     Axis, PresetMode, PresetNode as Node, PresetState, PresetTopology,
-    allocate::{Slot, allocate, allocate_dock, minimum, native_lengths, resize_split},
+    allocate::{Slot, allocate, allocate_dock, native_lengths, resize_split},
 };
 use moon_ui::{DockTopologyByName, DockTopologySide};
 
@@ -346,19 +346,59 @@ fn recover(out: &mut Node, live: &Node, saved: &Node, projected: &mut Node, exte
                 &mut lengths,
             );
             for (j, ((target, size), length)) in expected.iter_mut().zip(lengths).enumerate() {
-                if length == before[j] {
+                if (length - before[j]).abs() <= 0.5 {
                     continue;
                 }
                 *size = size.map(|_| length);
-                if matches!(target, Node::Split { .. }) {
-                    let mut area = extent;
-                    area[d] = length;
-                    let mut child = children[j].0.clone();
-                    let mut slots = allocate(&child, area, dividers(2)).into_iter();
-                    resolve(&mut child, &mut slots);
-                    *target = child;
-                }
+                let mut area = extent;
+                area[d] = before[j];
+                let mut next = area;
+                next[d] = length;
+                refit_branch(target, &children[j].0, area, next);
             }
+        }
+    }
+}
+
+/// Only recompute bases along a resized axis. Descendants along the other
+/// axis can still have changed extents, even when their parent keeps its bases.
+fn refit_branch(pixels: &mut Node, tree: &Node, before: Extent, after: Extent) {
+    let (
+        Node::Split { axis, children, .. },
+        Node::Split {
+            children: wishes, ..
+        },
+    ) = (pixels, tree)
+    else {
+        return;
+    };
+    let d = usize::from(*axis == Axis::Vertical);
+    let bases =
+        |nodes: &[(Node, Option<f32>)]| nodes.iter().map(|(_, size)| *size).collect::<Vec<_>>();
+    let old = native_lengths(&bases(children), before[d], dividers(2));
+    if (before[d] - after[d]).abs() > 0.5 {
+        let mut fresh = tree.clone();
+        resolve(
+            &mut fresh,
+            &mut allocate(tree, after, dividers(2)).into_iter(),
+        );
+        if let Node::Split {
+            children: fitted, ..
+        } = fresh
+        {
+            for ((_, size), (_, next)) in children.iter_mut().zip(fitted) {
+                *size = next;
+            }
+        }
+    }
+    let new = native_lengths(&bases(children), after[d], dividers(2));
+    for (i, ((target, _), (wish, _))) in children.iter_mut().zip(wishes).enumerate() {
+        let mut start = before;
+        let mut end = after;
+        start[d] = old[i];
+        end[d] = new[i];
+        if start != end {
+            refit_branch(target, wish, start, end);
         }
     }
 }
@@ -440,7 +480,9 @@ impl Projection {
         let mut pixels = topology::named_pixels(&self.layout);
         let out = capture_against(live, &self.tree, self.extent, &mut pixels);
         let released = native_layout(pixels);
-        if released != self.layout {
+        if !same_structure(&self.tree, &out) {
+            self.layout = project(&out, self.extent);
+        } else if released != self.layout {
             self.layout = released;
         } else if out != self.tree {
             self.layout = project(&out, self.extent);
@@ -448,6 +490,45 @@ impl Projection {
         self.tree.clone_from(&out);
         out
     }
+}
+
+/// A simultaneous tab move or collapse invalidates the old native tree even
+/// when a divider on it also moved.
+pub(super) fn same_structure(before: &PresetTopology, after: &PresetTopology) -> bool {
+    /// Ignore only the bases that a drag can change.
+    fn same(a: &Node, b: &Node) -> bool {
+        match (a, b) {
+            (
+                Node::Split { axis, children, .. },
+                Node::Split {
+                    axis: other,
+                    children: next,
+                    ..
+                },
+            ) => {
+                axis == other
+                    && children.len() == next.len()
+                    && children.iter().zip(next).all(|((x, _), (y, _))| same(x, y))
+            }
+            (Node::Panel { name, .. }, Node::Panel { name: other, .. }) => name == other,
+            _ => a == b,
+        }
+    }
+    same(&before.center, &after.center)
+        && before.left_closed == after.left_closed
+        && before.right_closed == after.right_closed
+        && before.bottom_closed == after.bottom_closed
+        && [
+            (&before.left, &after.left),
+            (&before.right, &after.right),
+            (&before.bottom, &after.bottom),
+        ]
+        .into_iter()
+        .all(|(a, b)| match (a, b) {
+            (Some((x, _)), Some((y, _))) => same(x, y),
+            (None, None) => true,
+            _ => false,
+        })
 }
 
 /// Convert the already measured slots without treating them as fractions again.
@@ -478,59 +559,38 @@ fn capture_against(
     topology::scale(&mut out, extent, true);
     out.rail_width = saved.rail_width;
     out.exchange_books = live.exchange_books.or(saved.exchange_books);
-    let mut center = extent;
     let names = saved.panel_names();
-    let center_min = minimum(&saved.center, dividers(2));
-    let mut remaining = extent;
-    for (side, closed, d) in [
-        (&projected.left, projected.left_closed, 0),
-        (&projected.right, projected.right_closed, 0),
-        (&projected.bottom, projected.bottom_closed, 1),
-    ] {
-        if let Some((_, size)) = side
-            && !closed
-        {
-            remaining[d] -= size + dividers(2);
-        }
-    }
-    let mut outer_drag = false;
-    let mut released = saved.clone();
-    for (side, actual, source, expected, local, d, closed) in [
+    let before = areas(projected, extent);
+    let mut centre = before[0];
+    for (side, actual, source, expected, d, closed, area) in [
         (
             &mut out.bottom,
             &live.bottom,
             &saved.bottom,
             &mut projected.bottom,
-            &mut released.bottom,
             1,
             projected.bottom_closed,
+            before[3],
         ),
         (
             &mut out.left,
             &live.left,
             &saved.left,
             &mut projected.left,
-            &mut released.left,
             0,
             projected.left_closed,
+            before[1],
         ),
         (
             &mut out.right,
             &live.right,
             &saved.right,
             &mut projected.right,
-            &mut released.right,
             0,
             projected.right_closed,
+            before[2],
         ),
     ] {
-        let mut area = [extent[0], center[1]];
-        if let Some((_, basis)) = expected.as_ref() {
-            area[d] = *basis;
-            if !closed {
-                center[d] = (center[d] - basis - dividers(2)).max(0.);
-            }
-        }
         if let (
             Some((child, size)),
             Some((actual, px)),
@@ -542,25 +602,29 @@ fn capture_against(
                 .any(|n| slots::names(source).contains(n))
         {
             *size = *wish;
-            if !closed && !same_size(Some(*px), Some(*basis)) && extent[d] > 0. {
-                // A side borrows from the centre only, never from the opposite side.
-                let max = remaining[d] + *basis - center_min[d];
-                let min = minimum(source, dividers(2))[d];
-                if max >= min {
-                    *size = px.clamp(min, max) / extent[d];
-                    outer_drag = true;
-                }
-            }
-            if let Some((_, local_size)) = local
-                && extent[d] > 0.
-            {
-                *local_size = if same_size(Some(*px), Some(*basis)) {
-                    *basis / extent[d]
-                } else {
-                    *size
-                };
-            }
             recover(child, actual, source, target, area);
+            if !closed && !same_size(Some(*px), Some(*basis)) {
+                // Both side handles write the length of the side. Only the
+                // centre is available to pay, even with both sides open.
+                let axis = if d == 0 {
+                    Axis::Horizontal
+                } else {
+                    Axis::Vertical
+                };
+                let mut pair = [(saved.center.clone(), None), (source.clone(), Some(*wish))];
+                let mut lengths = [centre[d], *basis];
+                resize_split(
+                    &mut pair,
+                    axis,
+                    extent[d],
+                    dividers(2),
+                    1,
+                    *px,
+                    &mut lengths,
+                );
+                [centre[d], *basis] = lengths;
+                *size = pair[1].1.unwrap_or(*wish);
+            }
         }
         if let Some((child, _)) = side {
             new_strips(child, &names);
@@ -572,12 +636,46 @@ fn capture_against(
         &live.center,
         &saved.center,
         &mut projected.center,
-        center,
+        before[0],
     );
     new_strips(&mut out.center, &names);
     slots::normalize(&mut out.center, true);
-    if outer_drag {
-        *projected = topology::named_pixels(&project(&released, extent));
+    let after = areas(projected, extent);
+    if before != after {
+        if before[0] != after[0] {
+            refit_branch(&mut projected.center, &out.center, before[0], after[0]);
+        }
+        for (i, pixels, tree) in [
+            (1, &mut projected.left, &out.left),
+            (2, &mut projected.right, &out.right),
+            (3, &mut projected.bottom, &out.bottom),
+        ] {
+            if before[i] != after[i]
+                && let (Some((node, _)), Some((wish, _))) = (pixels, tree)
+            {
+                refit_branch(node, wish, before[i], after[i]);
+            }
+        }
     }
     out
+}
+
+/// The centre and both sides stand above the full-width bottom dock.
+pub(super) fn areas(pixels: &PresetTopology, extent: Extent) -> [Extent; 4] {
+    let mut areas = [extent; 4];
+    for (i, side, closed, d) in [
+        (3, &pixels.bottom, pixels.bottom_closed, 1),
+        (1, &pixels.left, pixels.left_closed, 0),
+        (2, &pixels.right, pixels.right_closed, 0),
+    ] {
+        if let Some((_, size)) = side {
+            areas[i][d] = *size;
+            if !closed {
+                areas[0][d] = (areas[0][d] - size - dividers(2)).max(0.);
+            }
+        }
+    }
+    areas[1][1] = areas[0][1];
+    areas[2][1] = areas[0][1];
+    areas
 }

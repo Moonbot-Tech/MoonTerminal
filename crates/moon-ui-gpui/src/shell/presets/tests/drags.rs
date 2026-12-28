@@ -24,6 +24,150 @@ fn row(names: &[&str], fractions: &[Option<f32>]) -> PresetTopology {
     }
 }
 
+/// Targets in the native dock omit one basis and use a prefix for interior handles.
+fn release(
+    local: &mut bridge::Projection,
+    index: usize,
+    delta: f32,
+    extent: f32,
+) -> PresetTopology {
+    let mut live = local.layout.clone();
+    let before = drawn(&live.center, extent);
+    let Live::Split { sizes, .. } = &mut live.center else {
+        panic!("split")
+    };
+    let last = index + 1 == sizes.len();
+    let prefix = if last {
+        0.
+    } else {
+        before[..index].iter().sum::<f32>() + 6. * index as f32
+    };
+    sizes[index] = Some(prefix + before[index] + delta);
+    round_trip(&local.capture(named_pixels(&live)))
+}
+
+/// Read each portable choice in position order, including any flexible remainder.
+fn shares(tree: &PresetTopology) -> Vec<Option<f32>> {
+    let Node::Split { children, .. } = &tree.center else {
+        panic!("split")
+    };
+    children.iter().map(|(_, f)| *f).collect()
+}
+
+/// Filling the unused fraction on release moves distant columns in every larger window.
+/// Check each boundary repeatedly, including a detached fifth slot and a fixed strip.
+#[test]
+fn random_fractional_releases_preserve_budgets() {
+    let mut seed = 1559_u32;
+    let mut next = |limit: u32| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) % limit
+    };
+    for trial in 0..100 {
+        let variant = trial % 5;
+        let strip = variant == 4;
+        let detached = variant == 2;
+        let extent = 1850.2 + next(600) as f32;
+        let host = if strip {
+            [1400., extent]
+        } else {
+            [extent, 900.]
+        };
+        let first = 0.18 + next(5) as f32 / 100.;
+        let mut tree = row(
+            &["Orders", "Assets", "Log", "News"],
+            &[
+                Some(first),
+                Some(0.45 - first),
+                Some(0.2),
+                match variant {
+                    0 => Some(0.35),
+                    3 => None,
+                    _ => Some(0.15),
+                },
+            ],
+        );
+        if strip && let Node::Split { axis, children, .. } = &mut tree.center {
+            *axis = Axis::Vertical;
+            children[3] = (panel("DetectsStrip"), Some(0.));
+            children[2].1 = Some(0.55);
+        }
+        let mut reference = tree.clone();
+        if detached && let Node::Split { children, .. } = &mut reference.center {
+            children.push((panel("Report"), Some(0.2)));
+        }
+        let mut local = bridge::Projection::new(tree.clone(), host);
+        for i in [0, 1, 3, 1, 0, 3] {
+            let j = if i == 3 { 2 } else { i + 1 };
+            let old = shares(&tree);
+            let mut expected = drawn(&local.layout.center, extent);
+            let fixed_drag = strip && i == 3;
+            let room = if strip {
+                extent - 18. - expected[3]
+            } else {
+                extent
+            };
+            let delta = if fixed_drag {
+                120. + next(25) as f32
+            } else {
+                23.8 - next(16) as f32
+            };
+            expected[i] += delta;
+            expected[j] -= delta;
+            let saved = release(&mut local, i, delta, extent);
+            let values = shares(&saved);
+            let actual = drawn(&local.layout.center, extent);
+            for k in 0..4 {
+                assert!(
+                    (actual[k] - expected[k]).abs() < 0.01,
+                    "{actual:?} vs {expected:?}"
+                );
+                if fixed_drag || (k != i && k != j) {
+                    assert_eq!(values[k], old[k]);
+                } else if let Some(f) = old[k] {
+                    let change = if k == i { delta } else { -delta };
+                    assert!(
+                        (values[k].expect("fraction") - f - change / room).abs() < 1e-6,
+                        "{old:?} -> {values:?} at {i}, {delta}/{room}"
+                    );
+                } else {
+                    assert_eq!(values[k], None);
+                }
+            }
+            if detached {
+                reference = round_trip(&super::super::slots::keep(
+                    saved.clone(),
+                    reference,
+                    &["Report".into()],
+                    host,
+                ));
+                assert_eq!(shares(&reference)[4], Some(0.2));
+                assert_eq!(shares(&reference)[..4], values);
+            }
+            for length in [3100.4, 4730.8] {
+                let area = if strip {
+                    [1400., length]
+                } else {
+                    [length, 900.]
+                };
+                let before = drawn(&bridge::project(&tree, area).center, length);
+                let after = drawn(&bridge::project(&saved, area).center, length);
+                for k in 0..4 {
+                    if k != i && k != j {
+                        let target = if fixed_drag {
+                            before[k] - delta * old[k].expect("sized")
+                        } else {
+                            before[k]
+                        };
+                        assert!((target - after[k]).abs() < 0.01, "{before:?} -> {after:?}");
+                    }
+                }
+            }
+            tree = saved;
+        }
+    }
+}
+
 /// Exercise repeated edits against the previous release, including a compressed chart pair,
 /// fixed strips and side docks. The large peer has space for each untouched explicit wish.
 #[test]
@@ -145,6 +289,238 @@ fn mixed_drag_sequences_keep_window_local_lengths() {
             tree = saved;
         }
     }
+}
+
+/// A detached column must keep its share through every drag of its sized neighbours.
+#[test]
+fn detached_and_closed_budgets_survive_repeated_drags() {
+    let host = [1600., 900.];
+    let mut full = row(&["Orders", "Assets", "Log", "News"], &[Some(0.25); 4]);
+    let mut visible = full.clone();
+    visible.retain_panels(|n| n != "Assets");
+    let mut local = bridge::Projection::new(visible, host);
+    for delta in [48., -48., 48., -48., 48., -48.] {
+        let changed = release(&mut local, 0, delta, host[0]);
+        let kept = round_trip(&super::super::slots::keep(
+            changed.clone(),
+            full,
+            &["Assets".into()],
+            host,
+        ));
+        assert_eq!(shares(&kept)[1], Some(0.25));
+        assert_eq!(shares(&kept)[3], Some(0.25));
+        assert!((shares(&changed).iter().flatten().sum::<f32>() - 0.75).abs() < 1e-6);
+        full = kept;
+    }
+}
+
+/// A closed column leaves unused space. A release must spend only the moved pair's sum.
+#[test]
+fn closed_column_leaves_unchanged_peer_width() {
+    let mut tree = row(&["Orders", "Assets", "Log", "News"], &[Some(0.25); 4]);
+    tree.retain_panels(|n| n != "Log");
+    let mut local = bridge::Projection::new(tree.clone(), [1600., 900.]);
+    let saved = release(&mut local, 0, 80., 1600.);
+    for width in [1600., 2400., 3500.] {
+        let far = |t| drawn(&bridge::project(t, [width, 900.]).center, width)[2];
+        assert!((far(&saved) - far(&tree)).abs() < 0.01);
+    }
+    let f = shares(&saved);
+    assert!(
+        (f[0].expect("first") - 0.30).abs() < 1e-6 && (f[1].expect("second") - 0.20).abs() < 1e-6
+    );
+}
+
+/// A hidden reservation yields once, never paying for a narrower drag or below its floor.
+#[test]
+fn detached_reservation_yields_only_the_excess() {
+    let host = [1200., 900.];
+    let mut full = row(&["Orders", "Assets", "Log"], &[None, Some(0.5), Some(0.5)]);
+    for (width, reserved) in [
+        (894., 0.255),
+        (600., 0.255),
+        (894., 0.255),
+        (974., 226. / 1200.),
+    ] {
+        let mut visible = full.clone();
+        visible.retain_panels(|n| n != "Log");
+        let mut local = bridge::Projection::new(visible, host);
+        let delta = width - drawn(&local.layout.center, 1200.)[1];
+        let changed = release(&mut local, 1, delta, 1200.);
+        full = round_trip(&super::super::slots::keep(
+            changed,
+            full,
+            &["Log".into()],
+            host,
+        ));
+        let f = shares(&full);
+        assert_eq!(f[0], None);
+        assert!((f[1].expect("visible") - width / 1200.).abs() < 1e-6);
+        assert!((f[2].expect("hidden") - reserved).abs() < 1e-6);
+    }
+}
+
+/// A hidden chart's minimum caps the new visible fraction without billing the other column.
+#[test]
+fn detached_chart_limits_a_moving_remainder() {
+    let host = [1200., 900.];
+    let full = row(
+        &["Orders", "Assets", "ChartTabs"],
+        &[None, Some(0.5), Some(0.5)],
+    );
+    let mut visible = full.clone();
+    visible.retain_panels(|n| n != "ChartTabs");
+    let mut local = bridge::Projection::new(visible, host);
+    let changed = release(&mut local, 1, 350., 1200.);
+    let kept = round_trip(&super::super::slots::keep(
+        changed,
+        full,
+        &["ChartTabs".into()],
+        host,
+    ));
+    let f = shares(&kept);
+    assert_eq!(f[0], None);
+    assert!((f[1].expect("visible") * 1200. - 880.).abs() < 0.01);
+    assert!((f[2].expect("hidden") * 1200. - 320.).abs() < 0.01);
+}
+
+/// A compressed peer can squeeze the third slot but must recover it at a wider size.
+#[test]
+fn peer_recovers_its_wish_and_flexible_pairs_create_sizes() {
+    let mut local = bridge::Projection::new(
+        row(&["Orders", "Assets", "Log"], &[Some(1. / 3.); 3]),
+        [1500., 900.],
+    );
+    let saved = release(&mut local, 0, -240., 1500.);
+    let f = shares(&saved);
+    assert!((f[0].expect("first") - 0.17333333).abs() < 1e-6);
+    assert!((f[1].expect("second") - 0.49333333).abs() < 1e-6);
+    assert_eq!(f[2], Some(1. / 3.));
+    let peer = |w| drawn(&bridge::project(&saved, [w, 900.]).center, w);
+    assert!(peer(900.)[2] < 300.);
+    assert!((peer(2400.)[2] - 800.).abs() < 0.01);
+    let mut local =
+        bridge::Projection::new(row(&["Orders", "Assets", "Log"], &[None; 3]), [1500., 900.]);
+    let saved = release(&mut local, 0, 54., 1500.);
+    let f = shares(&saved);
+    assert!((f[0].expect("first") * 1500. - 550.).abs() < 0.01);
+    assert!((f[1].expect("second") * 1500. - 442.).abs() < 0.01);
+    assert_eq!(f[2], None);
+}
+
+/// A side already pinned by the centre must not lose its larger portable wish.
+#[test]
+fn clamped_side_keeps_wish() {
+    let mut tree = PresetTopology {
+        engine: Some(DockEngine::Editor),
+        center: panel("ChartTabs"),
+        right: Some((panel("Log"), 0.8)),
+        ..Default::default()
+    };
+    for d in 0..2 {
+        let mut local = bridge::Projection::new(tree.clone(), [1000., 500.]);
+        let mut live = local.layout.clone();
+        let edge = if d == 0 {
+            &mut live.right
+        } else {
+            &mut live.bottom
+        };
+        edge.as_mut().expect("edge").size = 950.;
+        assert_eq!(local.capture(named_pixels(&live)), tree);
+        tree.bottom = tree.right.take();
+    }
+}
+
+/// A simultaneous tab move must win over the old strip in the saved pixel projection.
+#[test]
+fn moved_tab_survives_simultaneous_drag() {
+    let mut tree = row(&["Orders", "Log"], &[Some(0.5); 2]);
+    let Node::Split { children, .. } = &mut tree.center else {
+        panic!("split")
+    };
+    children[0].0 = Node::Tabs {
+        panels: vec!["Orders".into(), "News".into()],
+        active: None,
+    };
+    let host = [1500., 900.];
+    let mut local = bridge::Projection::new(tree, host);
+    let mut live = local.layout.clone();
+    let Live::Split { items, sizes, .. } = &mut live.center else {
+        panic!("split")
+    };
+    items[0] = Live::Panel {
+        name: "Orders".into(),
+    };
+    items[1] = Live::Tabs {
+        names: vec!["Log".into(), "News".into()],
+    };
+    sizes[1] = Some(650.);
+    let out = round_trip(&local.capture(named_pixels(&live)));
+    assert_eq!(out.panel_names(), ["Orders", "Log", "News"]);
+    assert_eq!(local.layout, bridge::project(&out, host));
+}
+
+/// A bottom dock must not refit a squeezed horizontal row.
+#[test]
+fn perpendicular_drags_keep_held_lengths_outer() {
+    perpendicular_release(false);
+}
+
+/// Resizing the parent must not refit a nested row whose width stayed the same.
+#[test]
+fn perpendicular_drags_keep_held_lengths_inner() {
+    perpendicular_release(true);
+}
+
+/// Compare native bases before and after the perpendicular gesture.
+fn perpendicular_release(nested: bool) {
+    let host = [1320., 1000.];
+    let mut tree = row(
+        &["ChartTabs", "ChartTabs~copy", "Orders"],
+        &[Some(0.1), Some(0.5), Some(0.4)],
+    );
+    if nested {
+        tree.center = Node::Split {
+            axis: Axis::Vertical,
+            fixed_px: None,
+            children: vec![(tree.center, None), (panel("Log"), Some(0.25))],
+        };
+    } else {
+        tree.bottom = Some((panel("Log"), 0.25));
+    }
+    let mut local = bridge::Projection::new(tree, host);
+    let mut live = local.layout.clone();
+    let Live::Split { items, sizes, .. } = &mut live.center else {
+        panic!("split")
+    };
+    let row = if nested {
+        let Live::Split { sizes, .. } = &mut items[0] else {
+            panic!("row")
+        };
+        sizes
+    } else {
+        sizes
+    };
+    row[0] = Some(420.);
+    local.capture(named_pixels(&live));
+    let mut live = local.layout.clone();
+    let installed = live.center.clone();
+    if nested {
+        let Live::Split { sizes, .. } = &mut live.center else {
+            panic!("split")
+        };
+        sizes[1] = Some(310.);
+    } else {
+        live.bottom.as_mut().expect("bottom").size = 310.;
+    }
+    local.capture(named_pixels(&live));
+    let inner = |node: Live| match node {
+        Live::Split { mut items, .. } if nested => items.remove(0),
+        other => other,
+    };
+    let expected = inner(installed);
+    assert!((drawn(&expected, 1320.)[0] - 420.).abs() < 0.01);
+    assert_eq!(inner(local.layout.center), expected, "nested {nested}");
 }
 
 /// Roundoff alone must never make an opened layout look edited.

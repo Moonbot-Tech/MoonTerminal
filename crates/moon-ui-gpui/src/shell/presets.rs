@@ -231,7 +231,7 @@ impl PresetCx<'_, '_> {
         // are available only after both sections have been installed.
         if self.manual_applied && mode == PresetMode::Manual {
             self.shell
-                .manual_editor_applied(self.extent(), self.window, self.app);
+                .manual_editor_applied(id, sections, self.extent(), self.window, self.app);
         }
     }
 

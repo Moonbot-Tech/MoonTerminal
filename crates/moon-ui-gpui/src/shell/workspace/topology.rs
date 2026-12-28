@@ -118,7 +118,7 @@ pub(in crate::shell) fn auto_workspace_topology_is_persistable(
 ///
 /// Names absent from the first-run order stay where they are; the requested panel is placed
 /// before the first present successor, or at the end when none remains.
-fn auto_panel_insert_index(names: &[String], panel_name: &str) -> usize {
+pub(super) fn auto_panel_insert_index(names: &[String], panel_name: &str) -> usize {
     let Some(desired) = AUTO_PANEL_ORDER
         .iter()
         .position(|name| *name == base(panel_name))

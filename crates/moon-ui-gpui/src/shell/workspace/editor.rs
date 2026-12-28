@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::shell::presets::{sections::manual_dock, slots, topology as portable};
-use moon_core::config::presets::{PresetTopology, Sections, ids::is_copy};
+use moon_core::config::presets::{PresetId, PresetNode, PresetTopology, Sections, ids::is_copy};
 
 /// Only one pending replay per window, even during a continuous resize.
 #[derive(Default)]
@@ -10,11 +10,39 @@ pub(in crate::shell) struct EditorState {
     /// Chart hosts suspended by the mode switch, excluded from removal handover.
     pub(in crate::shell) parked_charts: Vec<String>,
     cached: Option<(u64, PresetMode, PresetTopology)>,
-    projection: Option<(PresetMode, bridge::Projection)>,
+    projections: HashMap<(PresetMode, PresetId), bridge::Projection>,
+    pub(in crate::shell) press: Option<u64>,
     last_extent: Option<[f32; 2]>,
     pending: Option<u64>,
     reveal: Option<String>,
     activate: bool,
+}
+
+/// Insert into the first centre strip in Auto order without ever measuring the dock.
+fn reveal_tab(tree: &mut PresetTopology, name: &str) {
+    /// Locate the operational strip without including names from its neighbours.
+    fn first(node: &PresetNode) -> Option<&[String]> {
+        match node {
+            PresetNode::Panel { name, .. } => Some(std::slice::from_ref(name)),
+            PresetNode::Tabs { panels, .. } if !panels.is_empty() => Some(panels),
+            PresetNode::Split { children, .. } => {
+                children.iter().find_map(|(child, _)| first(child))
+            }
+            _ => None,
+        }
+    }
+    if let Some(names) = first(&tree.center) {
+        let at = auto_panel_insert_index(names, name);
+        let neighbour = names[at.min(names.len() - 1)].clone();
+        let before = at < names.len();
+        slots::join_strip(tree, &[(&neighbour, before)], name, false);
+    } else {
+        tree.center = PresetNode::Panel {
+            name: name.into(),
+            fixed_px: None,
+            bare: false,
+        };
+    }
 }
 
 impl Shell {
@@ -23,7 +51,6 @@ impl Shell {
         let state = &self.backend.read(cx).presets;
         if !bridge::marked(state, &self.group, mode) {
             self.editor.cached = None;
-            self.editor.projection = None;
             self.editor.last_extent = None;
             return None;
         }
@@ -44,18 +71,24 @@ impl Shell {
         mode: PresetMode,
         tree: &PresetTopology,
         extent: [f32; 2],
+        cx: &App,
     ) -> DockTopologyByName {
         self.editor.last_extent = Some(extent);
-        if let Some((old, projection)) = &self.editor.projection
-            && *old == mode
-            && projection.extent == extent
+        let id = self.backend.read(cx).presets.active(&self.group, mode);
+        let key = (mode, id);
+        // On mode entry the fallback viewport still includes the rail and chrome.
+        let measured = self.dock_extent.get() != Size::default();
+        if let Some(projection) = self.editor.projections.get(&key)
+            && (!measured || projection.extent == extent)
             && projection.tree == *tree
         {
             return projection.layout.clone();
         }
         let projection = bridge::Projection::new(tree.clone(), extent);
         let layout = projection.layout.clone();
-        self.editor.projection = Some((mode, projection));
+        if measured {
+            self.editor.projections.insert(key, projection);
+        }
         layout
     }
 
@@ -71,10 +104,9 @@ impl Shell {
         let detached = self.preset_detached(cx);
         let mut tree = reference.clone();
         manual_dock::available(&mut tree, &detached, mode == PresetMode::Auto);
-        let mut projection = match &self.editor.projection {
-            Some((previous, projection)) if *previous == mode && projection.tree == tree => {
-                projection.clone()
-            }
+        let id = self.backend.read(cx).presets.active(&self.group, mode);
+        let mut projection = match self.editor.projections.get(&(mode, id)) {
+            Some(projection) if projection.tree == tree => projection.clone(),
             _ => bridge::Projection::new(tree, self.editor.last_extent.unwrap_or(extent)),
         };
         let tree = projection.snapshot(&self.dock.read(cx).dump(cx), &detached, reference);
@@ -166,12 +198,30 @@ impl Shell {
     /// Manual application can change the layout without ever resizing the host.
     pub(in crate::shell) fn manual_editor_applied(
         &mut self,
+        id: &PresetId,
+        sections: &Sections,
         extent: [f32; 2],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.editor.projection = None;
         self.editor.last_extent = Some(extent);
+        let key = (PresetMode::Manual, id.clone());
+        if let Some(previous) = self.editor.projections.get(&key)
+            && let Some(value) = sections.get("manual_dock")
+            && let Ok(mut tree) = serde_json::from_value::<PresetTopology>(value.clone())
+        {
+            manual_dock::available(&mut tree, &self.preset_detached(cx), false);
+            if previous.tree == tree && previous.extent == extent {
+                let layout = previous.layout.clone();
+                let generation = self.begin_auto_topology_application();
+                self.dock.update(cx, |dock, app| {
+                    dock.apply_topology_by_name(&layout, Vec::new(), window, app)
+                });
+                self.finish_auto_topology_application(generation, cx);
+            } else {
+                self.editor.projections.remove(&key);
+            }
+        }
         self.restore_manual_tabs(window, cx);
     }
 
@@ -250,6 +300,11 @@ impl Shell {
         });
     }
 
+    /// A peer can publish before the first move requests a deferred fit.
+    pub(in crate::shell) fn editor_press(&mut self, cx: &App) {
+        self.editor.press = Some(self.backend.read(cx).presets.revision);
+    }
+
     /// GPUI drags and releases outside the dock need not emit a final LayoutChanged.
     /// Keep a single frame callback armed until the pointer is free.
     fn defer_editor(
@@ -267,7 +322,12 @@ impl Shell {
         }
         self.editor.activate |= activate;
         if self.editor.pending.is_none() {
-            self.editor.pending = Some(self.backend.read(cx).presets.revision);
+            self.editor.pending = Some(
+                self.editor
+                    .press
+                    .take()
+                    .unwrap_or_else(|| self.backend.read(cx).presets.revision),
+            );
             let shell = cx.weak_entity();
             window.on_next_frame(move |window, app| {
                 let _ = shell.update(app, |this, cx| {
@@ -322,20 +382,13 @@ impl Shell {
             return;
         }
         let extent = self.lease(PresetMode::Auto, window, cx).extent();
-        if activate {
-            self.editor.projection = None;
-        }
-        let mut layout = self.editor_layout(PresetMode::Auto, &tree, extent);
         if let Some(name) = reveal
-            && !layout.panel_names().iter().any(|n| n == name)
+            && !tree.panel_names().iter().any(|n| n == name)
         {
-            ensure_auto_topology_contains_panel(&mut layout, name);
-            let mut changed = bridge::capture(portable::named_pixels(&layout), &tree, extent);
-            changed.rail_width = tree.rail_width;
-            tree = changed;
+            reveal_tab(&mut tree, name);
             self.publish_editor_auto(tree.clone(), cx);
-            layout = self.editor_layout(PresetMode::Auto, &tree, extent);
         }
+        let layout = self.editor_layout(PresetMode::Auto, &tree, extent, cx);
         if activate {
             let backend = self.backend.read(cx);
             if let Some(name) = backend.auto_workspace_tab(&self.group) {
@@ -389,8 +442,8 @@ impl Shell {
             &self.preset_detached(cx),
             mode == PresetMode::Auto,
         );
-        let initial = self.editor.projection.is_none();
-        let layout = self.editor_layout(mode, &tree, extent);
+        let initial = self.editor.last_extent.is_none();
+        let layout = self.editor_layout(mode, &tree, extent, cx);
         let current = self.dock.read(cx).topology_by_name(cx);
         let restore = mode == PresetMode::Manual && initial;
         if layout == current {
@@ -477,7 +530,8 @@ impl Shell {
             self.refit_dock(window, cx);
             return;
         };
-        self.editor.projection = Some((mode, projection));
+        let id = self.backend.read(cx).presets.active(&self.group, mode);
+        self.editor.projections.insert((mode, id), projection);
         if mode == PresetMode::Auto {
             self.publish_editor_auto(tree, cx);
         } else {

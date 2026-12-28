@@ -278,23 +278,23 @@ pub fn resize_split(
         let Some((child, _)) = children.get(donor) else {
             break;
         };
-        let spare = (before[donor] - measure(child, gap, false)[d]).max(0.);
+        let spare = before[donor] - minimum(child, gap)[d];
+        if spare <= 0.5 {
+            continue;
+        }
         let paid = debt.min(spare);
         after[donor] -= paid;
         after[grow] += paid;
         debt -= paid;
-        if debt <= 0. {
+        if debt <= 0.5 {
             break;
         }
-    }
-    if before.as_slice() == after {
-        return;
     }
     save_lengths(children, d, extent, gap, &before, after, index);
 }
 
-/// Only changed slots may pay for the gesture. In a squeezed window their
-/// portable budget can be smaller than the space they occupy on this screen.
+/// Preserve the changed slots' own sum. Only a moving remainder can turn
+/// unused space into a new fraction. Fixed strips own pixels, never that sum.
 fn save_lengths(
     children: &mut [(PresetNode, Option<f32>)],
     d: usize,
@@ -304,67 +304,89 @@ fn save_lengths(
     after: &[f32],
     dragged: usize,
 ) {
-    let changed = |i: usize| before[i] != after[i];
-    let mut sized = Vec::new();
-    let mut has_rest = false;
-    let mut keep_rest = false;
+    let changed = |i: usize| (after[i] - before[i]).abs() > 0.5;
+    let mut moving = Vec::new();
+    let mut other_rest = false;
     let mut fixed = 0.;
-    let mut budget = 1.;
+    let mut free = 1.;
     for (i, (node, fraction)) in children.iter_mut().enumerate() {
         if wish(node, None, d, extent).is_some() {
             if let (true, PresetNode::Panel { fixed_px, .. } | PresetNode::Split { fixed_px, .. }) =
                 (changed(i), &mut *node)
             {
                 *fixed_px = (after[i] <= PresetNode::MAX_FIXED_PX).then_some(after[i]);
-                *fraction = fraction.map(|_| 0.);
             }
             if wish(node, None, d, extent).is_some() {
-                fixed += after[i];
-                budget -= fraction.unwrap_or_default();
+                fixed += before[i];
+                free -= fraction.unwrap_or_default();
                 continue;
             }
         }
         if changed(i) {
-            keep_rest |= fraction.is_none();
-            sized.push(i);
+            moving.push(i);
         } else {
-            has_rest |= fraction.is_none();
-            budget -= fraction.unwrap_or_default();
+            other_rest |= fraction.is_none();
+            free -= fraction.unwrap_or_default();
         }
     }
-    // A changed chart below comfort must state its concession. Prefer a
-    // different changed slot for the remainder when one is available.
-    if !has_rest && keep_rest {
-        if let Some(rest) = sized
-            .iter()
-            .copied()
-            .max_by_key(|&i| (after[i] >= required(&children[i].0, gap)[d], i != dragged))
-        {
-            children[rest].1 = None;
-            sized.retain(|&i| i != rest);
-            has_rest = true;
-        }
-    }
-    let gaps = gap * children.len().saturating_sub(1) as f32;
-    let weight = |i: usize| {
-        after[i]
-            + if !has_rest && fixed == 0. && i == 0 {
-                gaps
-            } else {
-                0.
-            }
-    };
-    let total = sized.iter().map(|&i| weight(i)).sum::<f32>();
-    if total <= 0. {
+    if moving.is_empty() {
         return;
     }
-    let scale = if has_rest {
-        (1. / extent).min(budget.max(0.) / total)
+    let rest = moving.iter().copied().filter(|&i| children[i].1.is_none());
+    if let Some(rest) =
+        rest.max_by_key(|&i| (after[i] >= required(&children[i].0, gap)[d], i != dragged))
+    {
+        // Keep a moving remainder implicit. With an untouched remainder the
+        // changed flexible slots must both state their new lengths.
+        if !other_rest {
+            moving.retain(|&i| i != rest);
+        }
+        let total = moving.iter().map(|&i| after[i]).sum::<f32>();
+        let scale = (1. / extent).min(free.max(0.) / total.max(1.));
+        for i in moving {
+            children[i].1 = Some((after[i] * scale).clamp(0., 1.));
+        }
+        return;
+    }
+    if moving.len() == 1 {
+        return;
+    }
+    let sum = moving.iter().filter_map(|&i| children[i].1).sum::<f32>();
+    let full = !other_rest && (free - sum).abs() < 1e-6;
+    let gaps = gap * children.len().saturating_sub(1) as f32;
+    let room = if full && fixed > 0. {
+        extent - fixed - gaps
     } else {
-        budget.max(0.) / total
+        extent
     };
-    for i in sized {
-        children[i].1 = Some((weight(i) * scale).clamp(0., 1.));
+    let squeezed = room <= 0.
+        || children.iter().enumerate().any(|(i, (child, fraction))| {
+            if wish(child, None, d, extent).is_some() {
+                return false;
+            }
+            let target = fraction.map_or_else(|| required(child, gap)[d], |f| f * room)
+                - if full && fixed == 0. && i == 0 {
+                    gaps
+                } else {
+                    0.
+                };
+            target + 0.5 < minimum(child, gap)[d]
+                || (other_rest && before[i] + 0.5 < target)
+                || (changed(i) && target + after[i] - before[i] < 0.)
+        });
+    let total = moving.iter().map(|&i| after[i]).sum::<f32>();
+    let mut left = sum;
+    for (at, &i) in moving.iter().enumerate() {
+        let size = if at + 1 == moving.len() {
+            left
+        } else if squeezed {
+            sum * (after[i] / total)
+        } else {
+            children[i].1.unwrap_or_default() + (after[i] - before[i]) / room
+        };
+        let size = size.clamp(0., left.min(1.));
+        children[i].1 = Some(size);
+        left -= size;
     }
 }
 

@@ -241,6 +241,157 @@ fn manual_navigation_survives_switch_copy_and_restart() {
     );
 }
 
+/// Redocking one panel must not replay the preset selection over a different strip.
+#[test]
+fn redock_keeps_manual_navigation() {
+    fixtures::in_own_data_dir(
+        concat!(module_path!(), "::redock_keeps_manual_navigation"),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut t = open(1600.);
+                choose(&mut t, PresetMode::Manual, &layout());
+                t.act(|s, _, cx| s.defer_detach_panel("Orders".into(), false, cx));
+                t.act(|s, window, cx| {
+                    s.dock.update(cx, |dock, app| {
+                        assert!(dock.activate_panel_by_name("Log", window, app))
+                    })
+                });
+                assert_eq!(t.shell.read_with(&t.cx, first_tab), "Log");
+                let handle = t.backend.read_with(&t.cx, |b, _| {
+                    b.detached_panel_windows[&(GROUP.into(), "Orders".into())]
+                });
+                assert!(
+                    gpui::VisualTestContext::from_window(handle.into(), &t.cx).simulate_close()
+                );
+                handle
+                    .update(&mut t.cx, |_, window, _| window.remove_window())
+                    .expect("orders");
+                t.settle();
+                assert_eq!(t.shell.read_with(&t.cx, first_tab), "Log");
+                assert!(t.shell.read_with(&t.cx, |s, cx| {
+                    s.dock
+                        .read(cx)
+                        .topology_by_name(cx)
+                        .panel_names()
+                        .contains(&"Orders".into())
+                }));
+            })
+        },
+    );
+}
+
+/// Force an underfilled row with clamped wishes so a fresh allocation differs from its release.
+fn held_row() -> Terminal {
+    let mut tree = layout();
+    let Node::Split { children, .. } = &mut tree.center else {
+        panic!("split")
+    };
+    children[0].1 = Some(0.12);
+    children[1].1 = Some(0.18);
+    children[2].1 = Some(0.25);
+    let mut t = pair(&tree, 1600.);
+    t.act(|s, window, cx| {
+        s.dock.update(cx, |dock, app| {
+            let mut live = dock.topology_by_name(app);
+            let Live::Split { sizes, .. } = &mut live.center else {
+                panic!("split")
+            };
+            sizes[0] = Some(405.);
+            assert!(dock.apply_topology_by_name(&live, Vec::new(), window, app));
+        })
+    });
+    let Live::Split { sizes, .. } = installed(&t) else {
+        panic!("split")
+    };
+    assert!((sizes[0].expect("released") - 405.).abs() < 0.5);
+    t
+}
+
+/// Read the installed bases from the native dock, independently of the projection cache.
+fn installed(t: &Terminal) -> Live {
+    t.shell
+        .read_with(&t.cx, |s, cx| s.dock.read(cx).topology_by_name(cx).center)
+}
+
+/// A temporary switch must not discard this window's release or spread it to the peer.
+#[test]
+fn held_lengths_follow_mode_and_preset() {
+    fixtures::in_own_data_dir(
+        concat!(module_path!(), "::held_lengths_follow_mode_and_preset"),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut t = held_row();
+                let before = installed(&t);
+                let id = t
+                    .backend
+                    .read_with(&t.cx, |b, _| b.presets.active_auto.clone());
+                flip(&mut t, WorkspaceMode::Classic);
+                flip(&mut t, WorkspaceMode::AutoTrading);
+                assert_eq!(installed(&t), before);
+                t.choose(&PresetId::builtin("full_auto"));
+                t.choose(&id);
+                assert_eq!(installed(&t), before);
+            })
+        },
+    );
+}
+
+/// Revealing a tab in a squeezed dock must publish only the insertion.
+#[test]
+fn reveal_leaves_shared_wishes_alone() {
+    fixtures::in_own_data_dir(
+        concat!(module_path!(), "::reveal_leaves_shared_wishes_alone"),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut t = held_row();
+                let shared = |t: &Terminal| {
+                    t.backend.read_with(&t.cx, |b, _| {
+                        bridge::wish(&b.presets, GROUP, PresetMode::Auto).expect("wish")
+                    })
+                };
+                let before = shared(&t);
+                t.act(|s, window, cx| s.sync_auto_dock_topology(Some("CoreStatus"), window, cx));
+                let mut after = shared(&t);
+                assert!(after.panel_names().contains(&"CoreStatus".into()));
+                after.retain_panels(|n| n != "CoreStatus");
+                assert_eq!(after, before);
+            })
+        },
+    );
+}
+
+/// Reading the revision at the first deferred sync is too late when a peer writes first.
+#[test]
+fn peer_update_between_press_and_defer_wins() {
+    fixtures::in_own_data_dir(
+        concat!(module_path!(), "::peer_update_between_press_and_defer_wins"),
+        || {
+            fixtures::on_visual_stack(|| {
+                let mut t = pair(&layout(), 1600.);
+                let mut visual = gpui::VisualTestContext::from_window(t.window.into(), &t.cx);
+                visual.simulate_mouse_down(
+                    gpui::point(gpui::px(5.), gpui::px(5.)),
+                    gpui::MouseButton::Left,
+                    gpui::Modifiers::none(),
+                );
+                t.with_shell(|s, window, cx| {
+                    s.dock_dragging.set(true);
+                    let mut changed = layout();
+                    changed.retain_panels(|n| n != "News");
+                    s.publish_editor_auto(changed.clone(), cx);
+                    s.refit_dock(window, cx);
+                    s.dock_dragging.set(false);
+                    assert!(s.remember_editor_change(window, cx));
+                    assert_eq!(
+                        bridge::wish(&s.backend.read(cx).presets, GROUP, PresetMode::Auto),
+                        Some(changed)
+                    );
+                });
+            })
+        },
+    );
+}
+
 /// Shared Auto application must overlay each receiving group's local navigation.
 #[test]
 fn auto_switch_restores_each_window() {

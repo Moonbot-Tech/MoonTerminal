@@ -400,9 +400,14 @@ impl Render for Shell {
         let modifier_hook = {
             let view = cx.entity();
             window_mouse_hook(
-                move |_e: &MouseDownEvent, phase, _window: &mut Window, cx| {
+                move |event: &MouseDownEvent, phase, _window: &mut Window, cx| {
                     if phase == DispatchPhase::Capture {
-                        view.update(cx, |this, _| this.modifier_watch.interrupt());
+                        view.update(cx, |this, cx| {
+                            this.modifier_watch.interrupt();
+                            if event.button == MouseButton::Left {
+                                this.editor_press(cx);
+                            }
+                        });
                     }
                 },
             )

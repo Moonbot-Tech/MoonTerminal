@@ -441,6 +441,7 @@ impl Shell {
                 // the window comes back, which is the safe side of this trade.
                 this.modifier_watch.forget();
                 this.dock_dragging.set(false);
+                this.editor.press = None;
                 // The cancel hold dies with focus for the same reason the modifier snapshot does.
                 this.backend.update(cx, |b, _| b.cancel_hold.clear());
             }

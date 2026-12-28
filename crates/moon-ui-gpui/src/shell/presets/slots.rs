@@ -10,9 +10,9 @@ use moon_core::config::presets::{
     Axis, PresetMode, PresetNode as Node, PresetState, PresetTopology, Sections, codec,
 };
 
-use super::factory;
 use super::sections::manual_dock::{self, available};
 use super::topology::{Extent, settle};
+use super::{bridge, factory, fit::dividers, topology};
 use crate::panels::registry::home_ordered_names;
 use crate::shell::Shell;
 use crate::shell::docks::CLASSIC_PANEL_EXTENT;
@@ -56,7 +56,7 @@ impl Shell {
         let detached = self.preset_detached(cx);
         let ctx = self.lease(mode, window, cx);
         let extent = ctx.extent();
-        let Some(tree) = ctx
+        let Some(mut tree) = ctx
             .capture_live_dock(mode)
             .and_then(|dock| serde_json::from_value::<PresetTopology>(dock).ok())
             .filter(|tree| tree.panel_names().iter().any(|own| own == name))
@@ -73,6 +73,11 @@ impl Shell {
         let book = tree.clone();
         let marked = tree.engine.is_some();
         if marked {
+            if let Some(group) = self.backend.read(cx).presets.groups.get(&group) {
+                for shown in &group.live_manual.blocks.shown {
+                    tree.select_tab(shown);
+                }
+            }
             super::bridge::register(&self.backend, &tree, cx);
         }
         let guard = marked.then(|| self.begin_auto_topology_application());
@@ -171,6 +176,33 @@ pub(super) fn keep(
     }
     let mut rest = reference.clone();
     available(&mut rest, &missing, false);
+    if live.engine.is_some() && bridge::same_structure(&rest, &live) {
+        if rest != live {
+            let pixels = topology::named_pixels(&bridge::project(&rest, extent));
+            let areas = bridge::areas(&pixels, extent);
+            merge_sizes(
+                &mut reference.center,
+                &live.center,
+                &pixels.center,
+                &missing,
+                areas[0],
+            );
+            for (i, original, next, bases) in [
+                (1, &mut reference.left, &live.left, &pixels.left),
+                (2, &mut reference.right, &live.right, &pixels.right),
+                (3, &mut reference.bottom, &live.bottom, &pixels.bottom),
+            ] {
+                if let (Some((node, size)), Some((child, f)), Some((px, _))) =
+                    (original, next, bases)
+                {
+                    *size = *f;
+                    merge_sizes(node, child, px, &missing, areas[i]);
+                }
+            }
+            reference.exchange_books = live.exchange_books.or(reference.exchange_books);
+        }
+        return reference;
+    }
     if same(rest, live.clone(), extent) {
         reference.exchange_books = live.exchange_books.or(reference.exchange_books);
         return reference;
@@ -215,6 +247,80 @@ pub(super) fn keep(
     let marked = live.engine.is_some();
     roots(&mut live).for_each(|root| normalize(root, marked));
     live
+}
+
+/// Copy a release into the original slots, including through a temporarily
+/// collapsed parent. Only a moving remainder can consume a hidden reservation.
+fn merge_sizes(original: &mut Node, live: &Node, pixels: &Node, missing: &[String], area: Extent) {
+    use moon_core::config::presets::allocate::{minimum, native_lengths};
+    let Node::Split { axis, children, .. } = original else {
+        return;
+    };
+    let visible: Vec<_> = children
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (node, _))| (!all_in(node, missing)).then_some(i))
+        .collect();
+    if let [only] = visible.as_slice() {
+        merge_sizes(&mut children[*only].0, live, pixels, missing, area);
+        return;
+    }
+    let (
+        Node::Split { children: next, .. },
+        Node::Split {
+            children: bases, ..
+        },
+    ) = (live, pixels)
+    else {
+        return;
+    };
+    let d = usize::from(*axis == Axis::Vertical);
+    let gap = dividers(2);
+    let lengths = native_lengths(
+        &bases.iter().map(|(_, size)| *size).collect::<Vec<_>>(),
+        area[d],
+        gap,
+    );
+    let mut increases = Vec::new();
+    for ((&i, (child, f)), ((px, _), length)) in
+        visible.iter().zip(next).zip(bases.iter().zip(lengths))
+    {
+        let (node, size) = &mut children[i];
+        let increase = f.unwrap_or_default() - size.unwrap_or_default();
+        if increase > 0. {
+            increases.push((i, increase));
+        }
+        *size = *f;
+        if let Node::Panel { fixed_px, .. } | Node::Split { fixed_px, .. } = node {
+            *fixed_px = self::fixed_px(child);
+        }
+        let mut inner = area;
+        inner[d] = length;
+        merge_sizes(node, child, px, missing, inner);
+    }
+    let mut excess = children.iter().filter_map(|(_, size)| *size).sum::<f32>() - 1.;
+    if excess <= 1e-6 || area[d] <= 0. {
+        return;
+    }
+    for (i, (child, size)) in children.iter_mut().enumerate() {
+        if !visible.contains(&i)
+            && let Some(size) = size
+        {
+            let paid = excess.min((*size - minimum(child, gap)[d] / area[d]).max(0.));
+            *size -= paid;
+            excess -= paid;
+        }
+    }
+    for (i, increase) in increases {
+        if excess <= 1e-6 {
+            break;
+        }
+        if let Some(size) = &mut children[i].1 {
+            let cap = excess.min(increase);
+            *size -= cap;
+            excess -= cap;
+        }
+    }
 }
 
 /// Put `name` back into a snapshot that was taken while the panel stood in its own window, at the
@@ -354,7 +460,7 @@ fn restore(node: &Node, missing: &[String], live: &mut PresetTopology) {
 
 /// Add the tab `name` next to the first neighbour that is still in `tree`. Each neighbour says
 /// whether the tab stands before it.
-fn join_strip(
+pub(in crate::shell) fn join_strip(
     tree: &mut PresetTopology,
     neighbours: &[(&str, bool)],
     name: &str,
