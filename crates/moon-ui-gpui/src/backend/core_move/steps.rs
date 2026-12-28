@@ -76,7 +76,7 @@ pub(crate) enum StepNote {
     /// The server runs MoonBot and `port` is free.
     ServerFits { port: u16 },
     /// The new core is being uploaded and installed.
-    Installing,
+    Installing(moon_remote::core_move::CoreVersion),
     /// The new core is installed in `dir`, not started.
     Installed { dir: String },
     /// The old core is being asked to stop.

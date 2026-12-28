@@ -68,7 +68,6 @@ local_core.error.setup_code: "Yükleyici %{code} koduyla durdu. Yeniden deneyin.
 
 # --- Lines of the Windows install ---
 local_core.line.uac: "Windows çekirdeği kurmak için yönetici iznini ister."
-local_core.line.continued: "Daha önce %{port} bağlantı noktasına kurulmuş bir çekirdek bulundu: kurulumu sürüyor."
 
 # --- The tray icon, while a core on this computer runs ---
 local_core.tray.open: "MoonTerminal'i aç"

@@ -363,6 +363,8 @@ impl ConnectWizardView {
                     | NewPhase::Failed { .. },
                 ) => 1,
                 Some(NewPhase::Installing | NewPhase::Starting) => 2,
+                #[cfg(windows)]
+                Some(NewPhase::CheckingLocal | NewPhase::ExistingLocal { .. }) => 2,
                 Some(NewPhase::Keys | NewPhase::LoggingIn | NewPhase::Stuck { .. }) if demo => 2,
                 Some(NewPhase::Keys | NewPhase::LoggingIn | NewPhase::Stuck { .. }) => 3,
                 Some(

@@ -32,7 +32,7 @@ use gpui::{Context, Task};
 use moon_core::diagnostics::CORE_MOVE_TARGET;
 use moon_core::feed::ConnStatus;
 use moon_remote::core_cmds::RunningCore;
-use moon_remote::core_move::ServerCheck;
+use moon_remote::core_move::{CoreVersion, ServerCheck};
 use moon_remote::core_new::{CoreState, CoreStatus, Exchange};
 use moon_remote::ssh::Target;
 use moon_ui::MoonPalette;
@@ -41,7 +41,7 @@ use zeroize::Zeroizing;
 
 pub(crate) use worker::{NewCommand, NewForm, close_password, keep_ip_line, swap_line};
 #[cfg(windows)]
-pub(super) use worker::{connect_on_settings_on, retry_on, set_keys_on};
+pub(super) use worker::{connect_on_settings_on, download_line, retry_on, set_keys_on};
 
 use crate::Backend;
 use crate::design;
@@ -65,6 +65,12 @@ pub(crate) enum NewPhase {
     Checking,
     /// The server can run the core; waits for "Install".
     Checked { check: ServerCheck },
+    /// Looking for a resumable Windows service.
+    #[cfg(windows)]
+    CheckingLocal,
+    /// The user decides whether to resume the existing service or install a separate core.
+    #[cfg(windows)]
+    ExistingLocal { port: u16 },
     /// Downloading, installing and starting the core.
     Installing,
     /// The core on this computer is installed and being started.
@@ -97,6 +103,10 @@ pub(crate) enum NewPhase {
 impl NewPhase {
     /// Whether the worker is busy with a step: no other command is offered meanwhile.
     pub(crate) fn busy(&self) -> bool {
+        #[cfg(windows)]
+        if matches!(self, Self::CheckingLocal) {
+            return true;
+        }
         matches!(
             self,
             Self::Probing
@@ -108,8 +118,13 @@ impl NewPhase {
         )
     }
 
-    /// Whether the job is over and may be dropped for a fresh start.
+    /// Whether a new attempt can replace this job without interrupting an install.
     pub(crate) fn ended(&self) -> bool {
+        // The worker is waiting for consent. Dropping its channel leaves the service untouched.
+        #[cfg(windows)]
+        if matches!(self, Self::ExistingLocal { .. }) {
+            return true;
+        }
         matches!(
             self,
             Self::Done | Self::Removed | Self::Failed { .. } | Self::Review(_)
@@ -119,6 +134,8 @@ impl NewPhase {
 
 /// The install the wizard runs.
 pub(crate) struct NewJob {
+    /// A reopened wizard must show and retry the package of this install.
+    pub(crate) version: CoreVersion,
     pub(crate) phase: NewPhase,
     /// The core goes onto this computer (`backend::local_core`): there is no server, no SSH worker
     /// and no command for one.
@@ -161,8 +178,9 @@ impl NewJob {
     /// An install onto this computer, carried out by `task`: the Linux one, which needs no worker
     /// thread.
     #[cfg(not(windows))]
-    pub(super) fn local(demo: bool, task: Task<()>) -> Self {
+    pub(super) fn local(demo: bool, version: CoreVersion, task: Task<()>) -> Self {
         Self {
+            version,
             phase: NewPhase::Installing,
             local: true,
             lines: Vec::new(),
@@ -206,6 +224,7 @@ impl NewJob {
         public_ip: String,
     ) -> Self {
         Self {
+            version: CoreVersion::default(),
             phase,
             local: false,
             lines,
@@ -265,7 +284,7 @@ pub(super) enum Event {
     Removed,
     /// The install ended before anything was left on the server.
     Failed(String),
-    /// The core on this computer the install made, or the one it goes on with: the backend knows
+    /// The core installed or explicitly resumed on this computer. The backend knows
     /// it from now on, by its folder and port.
     #[cfg_attr(
         not(windows),
@@ -301,6 +320,7 @@ impl Backend {
         }
         let (public_ip, proto_port) = (form.public_ip.to_string(), form.proto_port);
         let demo = form.demo;
+        let version = form.version;
         let archive = form.archive.is_some();
         let (tx, rx) = mpsc::channel();
         let (commands, answers) = mpsc::channel();
@@ -318,6 +338,7 @@ impl Backend {
             cx,
         );
         if let Some(job) = self.core_new.as_mut() {
+            job.version = version;
             job.archive = archive;
         }
     }
@@ -331,6 +352,17 @@ impl Backend {
             return;
         }
         let busy = match &command {
+            #[cfg(windows)]
+            NewCommand::LocalChoice { resume } => {
+                if !matches!(job.phase, NewPhase::ExistingLocal { .. }) {
+                    return;
+                }
+                if *resume {
+                    NewPhase::Starting
+                } else {
+                    NewPhase::Installing
+                }
+            }
             NewCommand::Install { .. } => NewPhase::Installing,
             NewCommand::SetKeys { .. } | NewCommand::Retry => NewPhase::LoggingIn,
             NewCommand::Remove => NewPhase::Removing,
@@ -438,6 +470,7 @@ impl Backend {
             }
         });
         self.core_new = Some(NewJob {
+            version: CoreVersion::default(),
             phase,
             local: false,
             lines,

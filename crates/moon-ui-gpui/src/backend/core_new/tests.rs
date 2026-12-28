@@ -1,4 +1,5 @@
-use super::unique_name;
+use super::{NewJob, NewPhase, unique_name};
+use gpui::Task;
 
 /// Re-entering the same host must report a retry without saving or overwriting an edited draft.
 #[test]
@@ -147,6 +148,49 @@ fn a_taken_name_gets_the_first_free_number() {
     let taken = ["mbcore", "mbcore 2", "BB1"];
     assert_eq!(unique_name("mbcore", taken.iter().copied()), "mbcore 3");
     assert_eq!(unique_name("mbnew", taken.iter().copied()), "mbnew");
+}
+
+impl NewJob {
+    /// A Windows recovery prompt whose worker channel is read by the test.
+    #[cfg(windows)]
+    pub(crate) fn local_review(
+        version: super::CoreVersion,
+    ) -> (Self, std::sync::mpsc::Receiver<super::NewCommand>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut job = Self::fixture(NewPhase::ExistingLocal { port: 5160 });
+        job.local = true;
+        job.version = version;
+        job.commands = Some(tx);
+        (job, rx)
+    }
+
+    /// Stage a wizard phase without a worker or filesystem effects.
+    pub(crate) fn fixture(phase: NewPhase) -> Self {
+        job(phase).expect("fixture")
+    }
+}
+
+/// Build a backend job with no worker or filesystem effects for reset-path tests.
+fn job(phase: NewPhase) -> Option<NewJob> {
+    Some(NewJob {
+        version: Default::default(),
+        phase,
+        local: false,
+        lines: Vec::new(),
+        status: None,
+        exchanges: Vec::new(),
+        running: Vec::new(),
+        public_ip: String::new(),
+        proto_port: 0,
+        dir: None,
+        uid: None,
+        demo: false,
+        archive: false,
+        row_kept: false,
+        row_error: None,
+        commands: None,
+        _task: Task::ready(()),
+    })
 }
 
 /// A core hands its key out in a fresh packet every time; comparing the texts would add a second

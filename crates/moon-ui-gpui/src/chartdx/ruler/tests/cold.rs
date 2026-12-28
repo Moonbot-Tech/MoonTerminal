@@ -31,6 +31,11 @@ fn localized_tests_initialize_on_default_stacks() {
 /// Localized targets whose dictionary must initialize on the dedicated large stack.
 /// Keep these independent of source scanning so moving or removing a guard cannot hide a target.
 const COLD_LOOKUPS: &[&str] = &[
+    "connect_wizard::tests::core_version_rows_fit_every_install_at_minimum_width",
+    "connect_wizard::tests::core_version_follows_only_the_current_attempt",
+    "connect_wizard::tests::core_version_reaches_the_install_requests",
+    #[cfg(windows)]
+    "connect_wizard::tests::core_version_recovery_waits_for_an_explicit_choice",
     "chart_tabs::tests::pointer_target::keys_on_a_tab_of_several_coins_follow_the_pointer_only",
     "chart_tabs::tests::pointer_target::keys_off_the_charts_act_on_the_only_chart_the_anchor_or_main",
     "chart_tabs::tests::pointer_target::keys_in_a_detached_window_follow_the_same_rule",

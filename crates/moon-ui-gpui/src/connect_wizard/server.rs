@@ -5,10 +5,12 @@ use std::net::Ipv4Addr;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use moon_remote::core_move::CoreVersion;
 use moon_remote::setup::FirstAccess;
 use moon_remote::ssh::Target;
 use moon_ui::{
-    MoonButton, MoonCheckbox, MoonInput, MoonInputState, MoonPalette, h_flex, rgba_from, v_flex,
+    MoonButton, MoonCheckbox, MoonInput, MoonInputState, MoonPalette, MoonRadio, h_flex, rgba_from,
+    v_flex,
 };
 use rust_i18n::t;
 use zeroize::Zeroizing;
@@ -24,6 +26,38 @@ const LABEL_W: f32 = 170.0;
 const FIELD_W: f32 = 260.0;
 /// The core's UDP port offered first.
 pub(super) const DEFAULT_PROTO_PORT: &str = "5160";
+
+impl super::ConnectWizardView {
+    /// The same two keyboard-accessible choices on every install form, including moves.
+    pub(super) fn version_choice(&self, cx: &mut Context<Self>) -> Div {
+        let choices = [
+            (
+                "cw-stable",
+                CoreVersion::Stable,
+                t!("connect_wizard.version.stable"),
+            ),
+            (
+                "cw-test",
+                CoreVersion::Test,
+                t!("connect_wizard.version.test"),
+            ),
+        ];
+        v_flex()
+            .flex_none()
+            .gap(design::ui_px(cx, 4.0))
+            .children(choices.map(|(id, version, label)| {
+                h_flex().child(
+                    MoonRadio::new(id)
+                        .label(label.to_string())
+                        .checked(self.version == version)
+                        .on_change(cx.listener(move |this, _, _, cx| {
+                            this.version = version;
+                            cx.notify();
+                        })),
+                )
+            }))
+    }
+}
 
 /// What the server step yields once it is filled in and confirmed.
 pub(crate) struct ServerAccess {
@@ -347,6 +381,7 @@ pub(super) fn field(
     let input = MoonInput::new(id).state(state).size(design::INPUT_SIZE);
     let input = if masked { input.mask_toggle() } else { input };
     h_flex()
+        .debug_selector(move || id.into())
         .flex_wrap()
         .gap(design::ui_px(cx, 10.0))
         .items_center()

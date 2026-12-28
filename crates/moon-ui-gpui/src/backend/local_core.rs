@@ -5,8 +5,8 @@
 //! Each runs as a service of the system that starts with the computer and lives on without the
 //! terminal: the terminal never stops one by itself, not at its close, not when the session ends,
 //! not when a row stops leading to it. A core whose row is deleted runs on unseen, as a server's
-//! core does; on Windows the wizard takes such a core up again instead of installing another
-//! ([`adopt_or_install`]). A core moved to a server no longer starts with the computer
+//! core does. On Windows the user can explicitly resume it instead of installing another: its pipe
+//! cannot confirm its build. A core moved to a server no longer starts with the computer
 //! ([`LocalCore::keep_down`]): its copy there trades on the same account.
 //!
 //! A core in the settings stands on this computer when it is reached at this computer's own address
@@ -37,6 +37,7 @@ use moon_core::diagnostics::CORE_MOVE_TARGET;
 use moon_core::feed::{ConnStatus, order_math::position_qty};
 use moon_core::local_core::{self, Error, LocalCore, Package, State, Unfit};
 use moon_core::session::store::CoreData;
+use moon_remote::core_move::CoreVersion;
 #[cfg(not(windows))]
 use moon_remote::core_new::DEMO_SETTINGS;
 use moon_ui::{MoonNotification, MoonWindowExt as _};
@@ -49,30 +50,9 @@ use super::core_new::NewJob;
 use super::core_new::{NewPhase, POLL};
 use crate::Backend;
 
-/// The core for Windows: Moonbot's full package with its signed installer. No SHA-256 is pinned:
-/// the terminal computes it, and the installer checks the archive by it as the administrator.
+/// A local development ZIP can replace the default Windows release.
 #[cfg(windows)]
-const RELEASE: Option<Package<'static>> = Some(Package::WindowsRelease);
-/// The core for Linux: the package a Linux server installs, which the server's own install script
-/// fetches and checks.
-#[cfg(target_os = "linux")]
-const RELEASE: Option<Package<'static>> =
-    Some(Package::Url(moon_remote::core_move::RELEASE_PACKAGE));
-/// There is no core for macOS.
-#[cfg(not(any(windows, target_os = "linux")))]
-const RELEASE: Option<Package<'static>> = None;
-/// Names a local package, for development on Windows: the install then takes it instead of the
-/// published one. A Linux core installs only as a server's does, from its published package.
 const PACKAGE_ENV: &str = "MOON_LOCAL_CORE_PACKAGE";
-
-/// The development package, when one is named.
-fn development_package() -> Option<PathBuf> {
-    // A Linux core installs only from its published package, as a server's does.
-    if !cfg!(windows) {
-        return None;
-    }
-    std::env::var_os(PACKAGE_ENV).map(PathBuf::from)
-}
 
 /// The name a new core's row gets: the demo's, or Moonbot's.
 pub(crate) fn row_name(demo: bool) -> String {
@@ -83,22 +63,49 @@ pub(crate) fn row_name(demo: bool) -> String {
     }
 }
 
+/// The local Linux script uses the same service package as a remote server.
+#[cfg(any(not(windows), test))]
+fn linux_package(version: CoreVersion) -> Package<'static> {
+    Package::Url(version.linux_package())
+}
+
+/// Pass the chosen ZIP to the signed installer. An explicit test pick always uses the publisher.
+#[cfg(any(windows, test))]
+fn with_windows_package<T>(
+    version: CoreVersion,
+    development: Option<&std::path::Path>,
+    resolve: impl FnOnce(CoreVersion) -> anyhow::Result<String>,
+    install: impl FnOnce(Package<'_>) -> Result<T, Error>,
+) -> Result<T, Error> {
+    if let (CoreVersion::Stable, Some(path)) = (version, development) {
+        return install(Package::File(path));
+    }
+    // The release is read from whichever official mirror answers.
+    #[cfg(windows)]
+    if version == CoreVersion::Stable {
+        return install(Package::WindowsRelease);
+    }
+    let url = resolve(version).map_err(|error| {
+        log::warn!(target: CORE_MOVE_TARGET, "Windows test package lookup: {error:#}");
+        Error::Download(t!("connect_wizard.version.unavailable").to_string())
+    })?;
+    install(Package::Url(&url))
+}
+
 /// Put a new core on this computer, on Moonbot's demo settings or on its own defaults, at none of the
 /// `reserved` ports. Blocks. The Windows install goes through [`piped`] instead.
 #[cfg(not(windows))]
 fn install(
     demo: bool,
+    version: CoreVersion,
     reserved: &[u16],
 ) -> Result<(LocalCore, Option<zeroize::Zeroizing<String>>), Error> {
-    let development = development_package();
-    let package = match (&development, RELEASE) {
-        (Some(path), _) => Package::File(path),
-        (None, Some(release)) => release,
-        (None, None) => return Err(Error::Unsupported),
-    };
+    if !cfg!(target_os = "linux") {
+        return Err(Error::Unsupported);
+    }
     local_core::install(
         &local_core::root(),
-        package,
+        linux_package(version),
         demo.then_some(DEMO_SETTINGS),
         reserved,
     )
@@ -369,7 +376,7 @@ impl Backend {
     /// Whether the wizard offers a core on this computer, which [`Self::local_core_unfit`] may still
     /// keep it from installing.
     pub(crate) fn local_core_offered(&self) -> bool {
-        self.local_cores.open && (RELEASE.is_some() || development_package().is_some())
+        self.local_cores.open && cfg!(any(windows, target_os = "linux"))
     }
 
     /// Why this computer cannot run the core the wizard offers, in the user's language: said on
@@ -528,46 +535,59 @@ impl Backend {
 
     /// Install a core on this computer for the connect wizard, save its row and connect. `demo`: on
     /// Moonbot's demo settings.
-    pub(crate) fn local_install(&mut self, demo: bool, cx: &mut Context<Self>) {
+    pub(crate) fn local_install(
+        &mut self,
+        demo: bool,
+        version: CoreVersion,
+        cx: &mut Context<Self>,
+    ) {
         if self.core_new.as_ref().is_some_and(|job| !job.phase.ended()) {
             return;
         }
         #[cfg(windows)]
-        self.local_install_piped(demo, cx);
+        self.local_install_piped(demo, version, cx);
         #[cfg(not(windows))]
-        self.local_install_keyed(demo, cx);
+        self.local_install_keyed(demo, version, cx);
     }
 
     /// The Windows install: Moonbot's installer, then the server wizard's steps over the core's
     /// pipe, run by a worker thread the wizard's commands go to, as a server install's are.
     #[cfg(windows)]
-    fn local_install_piped(&mut self, demo: bool, cx: &mut Context<Self>) {
+    fn local_install_piped(&mut self, demo: bool, version: CoreVersion, cx: &mut Context<Self>) {
         let reserved = self.local_ports();
-        let package = development_package();
         let (tx, rx) = std::sync::mpsc::channel();
         let (commands, answers) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("local-core-install".into())
-            .spawn(move || piped::run(demo, &reserved, package, &tx, &answers));
+            .spawn(move || piped::run(demo, version, &reserved, &tx, &answers));
         if let Err(e) = spawned {
             log::warn!(target: CORE_MOVE_TARGET, "local core: the install did not start: {e}");
             return;
         }
         let here = std::net::Ipv4Addr::LOCALHOST.to_string();
-        self.core_new_track(NewPhase::Installing, Some(commands), rx, here, 0, demo, cx);
+        self.core_new_track(
+            NewPhase::CheckingLocal,
+            Some(commands),
+            rx,
+            here,
+            0,
+            demo,
+            cx,
+        );
         if let Some(job) = self.core_new.as_mut() {
             job.local = true;
+            job.version = version;
         }
     }
 
     /// The Linux install: the server's script hands back the core's key, its row is saved, then
     /// the core is started and connected to.
     #[cfg(not(windows))]
-    fn local_install_keyed(&mut self, demo: bool, cx: &mut Context<Self>) {
+    fn local_install_keyed(&mut self, demo: bool, version: CoreVersion, cx: &mut Context<Self>) {
         let reserved = self.local_ports();
         let task = cx.spawn(async move |this, cx| {
             let made = cx
-                .background_spawn(async move { install(demo, &reserved) })
+                .background_spawn(async move { install(demo, version, &reserved) })
                 .await;
             let (core, key) = match made {
                 Ok((core, Some(key))) => (core, key),
@@ -605,7 +625,7 @@ impl Backend {
             };
             bring_up(&this, uid, core, cx).await;
         });
-        self.core_new = Some(NewJob::local(demo, task));
+        self.core_new = Some(NewJob::local(demo, version, task));
         cx.notify();
     }
 
@@ -900,23 +920,33 @@ fn tell(window: AnyWindowHandle, note: MoonNotification, cx: &mut AsyncApp) {
 #[cfg(windows)]
 mod piped {
     use std::net::Ipv4Addr;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::mpsc;
     use std::time::Duration;
 
     use moon_core::diagnostics::CORE_MOVE_TARGET;
-    use moon_core::local_core::{self, Error, LocalCore, Package};
+    use moon_core::local_core::{self, Error, LocalCore};
     use moon_remote::core_new::{self, Ask, Channel, CoreStatus, DEMO_SETTINGS};
     use rust_i18n::t;
 
     use super::super::core_new::{
-        Event, NewCommand, connect_on_settings_on, retry_on, set_keys_on,
+        Event, NewCommand, connect_on_settings_on, download_line, retry_on, set_keys_on,
     };
-    use super::{RELEASE, error_text, worded};
+    use super::{CoreVersion, NewPhase, PACKAGE_ENV, error_text, with_windows_package, worded};
 
-    /// How long a core already installed is given to answer on its pipe before a new one is
-    /// installed: a running core answers at once, one starting with the computer within seconds.
-    const ADOPT_WAIT: Duration = Duration::from_secs(15);
+    /// Only the installing user's pipe answers. Never offer a real core for a demo or vice versa.
+    fn resumable(demo: bool, reserved: &[u16]) -> Option<LocalCore> {
+        local_core::installed(&local_core::root())
+            .into_iter()
+            .filter(|core| !reserved.contains(&core.port()))
+            .find(|core| {
+                core.ask(br#"{"command":"status"}"#, Duration::from_secs(15))
+                    .ok()
+                    .and_then(|reply| core_new::channel_reply(&reply).ok())
+                    .and_then(|reply| serde_json::from_value::<CoreStatus>(reply).ok())
+                    .is_some_and(|status| status.emulator == Some(demo))
+            })
+    }
 
     /// The pipe of a core on this computer as a command channel of the wizard's steps.
     struct Pipe {
@@ -948,23 +978,39 @@ mod piped {
         }
     }
 
-    /// Install a core, or go on with one already installed for this user, then carry out the
+    /// Install the selected package or resume an explicitly chosen service, then carry out the
     /// wizard's commands until the install is removed or the backend lets go of it.
     pub(super) fn run(
         demo: bool,
+        version: CoreVersion,
         reserved: &[u16],
-        package: Option<PathBuf>,
         tx: &mpsc::Sender<Event>,
         commands: &mpsc::Receiver<NewCommand>,
     ) {
         let send = |event: Event| {
             let _ = tx.send(event);
         };
-        let core = match adopt_or_install(demo, reserved, package.as_deref(), &send) {
-            Ok(core) => core,
-            Err(e) => {
-                send(Event::Failed(worded(e)));
+        let resume = if let Some(core) = resumable(demo, reserved) {
+            send(Event::Busy(NewPhase::ExistingLocal { port: core.port() }));
+            let Ok(NewCommand::LocalChoice { resume }) = commands.recv() else {
+                // Back or a dropped job must never start another install.
                 return;
+            };
+            resume.then_some(core)
+        } else {
+            None
+        };
+        let core = match resume {
+            Some(core) => core,
+            None => {
+                send(Event::Busy(NewPhase::Installing));
+                match install(demo, version, reserved, &send) {
+                    Ok(core) => core,
+                    Err(e) => {
+                        send(Event::Failed(worded(e)));
+                        return;
+                    }
+                }
             }
         };
         send(Event::Local(core.clone()));
@@ -1012,7 +1058,7 @@ mod piped {
                     Err(e) => Err(anyhow::anyhow!(worded(e))),
                 },
                 // The install ran first: the backend never sends this one.
-                NewCommand::Install { .. } => Ok(()),
+                NewCommand::Install { .. } | NewCommand::LocalChoice { .. } => Ok(()),
             };
             if let Err(e) = result {
                 send(Event::StepFailed(format!("{e:#}")));
@@ -1021,55 +1067,25 @@ mod piped {
         log::info!(target: CORE_MOVE_TARGET, "local core install: the wizard let go of it");
     }
 
-    /// The core to set up: one installed for this user whose port no row leads to — an install that
-    /// stopped before its row was saved, or a core whose row was deleted — or else a new one at
-    /// none of the `reserved` ports. Only the user who ran the installer may use a core's pipe, so
-    /// one that answers is this user's.
-    fn adopt_or_install(
+    /// A leftover service might run another channel. Its folder and port stay reserved.
+    fn install(
         demo: bool,
+        version: CoreVersion,
         reserved: &[u16],
-        package: Option<&Path>,
         send: &dyn Fn(Event),
     ) -> Result<LocalCore, Error> {
-        let root = local_core::root();
-        let unled = local_core::installed(&root)
-            .into_iter()
-            .filter(|core| !reserved.contains(&core.port()));
-        for core in unled {
-            // Only a core on the settings this install asks for: a demo install must not save a
-            // core that trades for real as a demo row, nor the other way round. A core that does
-            // not report its mode is not taken.
-            let fits = core
-                .ask(br#"{"command":"status"}"#, ADOPT_WAIT)
-                .ok()
-                .and_then(|reply| core_new::channel_reply(&reply).ok())
-                .and_then(|reply| serde_json::from_value::<CoreStatus>(reply).ok())
-                .is_some_and(|status| status.emulator == Some(demo));
-            if fits {
-                let port = core.port();
-                log::info!(target: CORE_MOVE_TARGET, "local core at {port}: going on with its setup");
-                send(Event::Line(
-                    t!("local_core.line.continued", port = port).to_string(),
-                ));
-                return Ok(core);
-            }
-        }
-        let package = match (package, RELEASE) {
-            (Some(path), _) => Package::File(path),
-            (None, Some(release)) => release,
-            (None, None) => return Err(Error::Unsupported),
-        };
-        send(Event::Line(
-            if demo {
-                t!("connect_wizard.line.downloading_demo")
-            } else {
-                t!("connect_wizard.line.downloading")
-            }
-            .to_string(),
-        ));
-        send(Event::Line(t!("local_core.line.uac").to_string()));
-        let settings = demo.then_some(DEMO_SETTINGS);
-        let (core, _) = local_core::install(&root, package, settings, reserved)?;
+        send(Event::Line(download_line(version, demo, false)));
+        let development = std::env::var_os(PACKAGE_ENV).map(PathBuf::from);
+        let (core, _) = with_windows_package(
+            version,
+            development.as_deref(),
+            CoreVersion::windows_package,
+            |package| {
+                send(Event::Line(t!("local_core.line.uac").to_string()));
+                let settings = demo.then_some(DEMO_SETTINGS);
+                local_core::install(&local_core::root(), package, settings, reserved)
+            },
+        )?;
         send(Event::Line(
             t!(
                 "connect_wizard.line.installed",

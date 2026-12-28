@@ -17,9 +17,17 @@ connect_wizard.install_failed: "Ядро не встановлено, на се�
 
 # --- Progress lines ---
 connect_wizard.line.logged_in: "Вхід на сервер: %{user}"
+connect_wizard.version.stable: "Стабільна версія (рекомендовано)"
+connect_wizard.version.test: "Тестова версія (остання)"
+connect_wizard.version.unavailable: "Не вдалося знайти останню тестову версію"
 connect_wizard.line.downloading: "Завантажуємо ядро Moonbot і ставимо службу…"
 connect_wizard.line.downloading_demo: "Завантажуємо ядро Moonbot, кладемо демо-налаштування і ставимо службу…"
 connect_wizard.line.downloading_archive: "Завантажуємо ядро Moonbot, кладемо налаштування з архіву й ставимо службу…"
+connect_wizard.line.downloading_test: "Завантажуємо останню тестову версію ядра Moonbot і ставимо службу…"
+connect_wizard.line.downloading_test_demo: "Завантажуємо останню тестову версію ядра Moonbot, кладемо демо-налаштування і ставимо службу…"
+connect_wizard.line.downloading_test_archive: "Завантажуємо останню тестову версію ядра Moonbot, кладемо налаштування з архіву й ставимо службу…"
+connect_wizard.move.note.installing_test: "Завантажуємо налаштування й ставимо тестову версію ядра…"
+connect_wizard.local.step.installing_test: "Завантажуємо й розпаковуємо тестову версію"
 connect_wizard.line.installed: "Ядро встановлено в %{dir} і запущено"
 connect_wizard.line.swap_made: "На сервері не більше 1 ГБ пам'яті й не було свопу: створено файл підкачки %{mb} МБ, він увімкнеться й після перезавантаження"
 connect_wizard.line.swap_no_room: "Своп не створено: на диску вільно %{free} МБ, поруч із файлом підкачки місця б не лишилося. Встановлення триває"
@@ -159,6 +167,7 @@ connect_wizard.eula.save_failed: "Згоду не збережено: %{reason}"
 connect_wizard.install.title: "Ставимо ядро"
 connect_wizard.install.sub: "Зазвичай 1–2 хвилини. Вікно можна закрити — встановлення продовжиться."
 connect_wizard.install.running: "Завантажуємо ядро Moonbot, перевіряємо й запускаємо його…"
+connect_wizard.install.running_test: "Завантажуємо тестову версію ядра Moonbot, перевіряємо й запускаємо її…"
 
 # --- The exchange and its keys ---
 connect_wizard.keys.title: "Біржа і ключі"
@@ -398,6 +407,12 @@ connect_wizard.by_key.inactive: "У Налаштуваннях - Підключ�
 
 # --- A core on this computer ---
 connect_wizard.local.title: "Ядро на цей комп’ютер"
+connect_wizard.local.checking: "Шукаємо ядро на цьому комп’ютері…"
+connect_wizard.local.found: "На порту %{port} працює ядро"
+connect_wizard.local.existing: "Версія невідома. Якщо встановити ще одне ядро, це й далі працюватиме."
+connect_wizard.local.resume: "Продовжити налаштування"
+connect_wizard.local.add_stable: "Додати стабільне ядро"
+connect_wizard.local.add_test: "Додати тестове ядро"
 connect_wizard.local.desc: "Сервер не потрібен. Ядро працює службою цього комп’ютера й працює далі, коли MoonTerminal закрито. Установлення один раз запитає пароль адміністратора."
 connect_wizard.local.first_sub: "Термінал працює через ядро Moonbot. Найпростіше поставити його на цей комп’ютер."
 connect_wizard.local.no_demo_desc: "Ядро встане без біржі й не торгуватиме: передати йому ключі з термінала поки не можна. Зі своїми ключами виберіть інший спосіб."
@@ -416,7 +431,7 @@ connect_wizard.local.unreachable: "Ядро запущено, але ще не �
 connect_wizard.local.step.install: "Встановлення ядра"
 connect_wizard.local.step.installing: "Завантажуємо й розпаковуємо"
 connect_wizard.local.step.start: "Запуск ядра"
-connect_wizard.local.step.starting_linux: "Чекаємо, доки ядро запуститься"
+connect_wizard.local.step.starting: "Чекаємо, доки ядро запуститься"
 connect_wizard.local.step.connect: "Зв’язок із терміналом"
 connect_wizard.local.step.connecting: "Ядро входить на біржу. Чекаємо на першу відповідь"
 connect_wizard.local.here: "цей комп’ютер"

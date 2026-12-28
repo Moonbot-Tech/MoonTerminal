@@ -68,7 +68,6 @@ local_core.error.setup_code: "Trình cài đặt dừng với mã %{code}. Hãy 
 
 # --- Lines of the Windows install ---
 local_core.line.uac: "Windows sẽ hỏi quyền quản trị để cài core."
-local_core.line.continued: "Đã tìm thấy core được cài trước đó ở cổng %{port}: việc thiết lập tiếp tục."
 
 # --- The tray icon, while a core on this computer runs ---
 local_core.tray.open: "Mở MoonTerminal"

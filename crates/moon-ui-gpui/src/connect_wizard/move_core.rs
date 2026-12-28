@@ -5,6 +5,8 @@
 //! station. These screens show its phases and pass the user's answers to it.
 
 use gpui::*;
+use moon_remote::core_move::CoreVersion;
+use moon_remote::ssh::Target;
 use moon_ui::{
     MoonAlert, MoonButton, MoonCheckbox, MoonPalette, MoonSelectableCard, MoonSpinner, h_flex,
     rgba_from, v_flex,
@@ -129,6 +131,17 @@ impl ConnectWizardView {
             )
     }
 
+    /// Prefer the pending move after a detour to another form. Only the same draft keeps its pick.
+    pub(super) fn move_version(&self, uid: u64, cx: &App) -> CoreVersion {
+        self.backend
+            .read(cx)
+            .core_moves
+            .get(uid)
+            .map(|job| job.version)
+            .or_else(|| (self.move_uid == Some(uid)).then_some(self.version))
+            .unwrap_or_default()
+    }
+
     /// Pick the core to move; the server step offers a folder named after it.
     fn pick_move_core(&mut self, uid: u64, window: &mut Window, cx: &mut Context<Self>) {
         let name = self
@@ -141,6 +154,7 @@ impl ConnectWizardView {
             .map(|s| s.name.clone())
             .unwrap_or_default();
         if self.move_uid != Some(uid) {
+            self.version = self.move_version(uid, cx);
             self.server.fingerprint_ok = false;
         }
         self.move_uid = Some(uid);
@@ -155,6 +169,7 @@ impl ConnectWizardView {
             |this: &mut Self, window, cx| this.browse_key(window, cx),
             cx,
         );
+        let form = form.child(self.version_choice(cx));
         let egress = super::server::field(
             "cw-move-egress",
             t!("connect_wizard.move.egress"),
@@ -182,45 +197,53 @@ impl ConnectWizardView {
                     .primary()
                     .size(design::CONTROL_TIER)
                     .label(t!("connect_wizard.server.check").to_string())
-                    .on_click(cx.listener(move |this, _, _, cx| this.move_probe(uid, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some((target, version)) = this.move_probe(cx) {
+                            this.backend
+                                .update(cx, |b, cx| b.core_move_probe(uid, target, version, cx));
+                        }
+                    }))
                     .render(),
             )
     }
 
-    /// Read the server's host key for the move of `uid`: sends no credential.
-    fn move_probe(&mut self, uid: u64, cx: &mut Context<Self>) {
-        match self.server.target(cx) {
+    /// Pair the destination with its version before the host-key review.
+    pub(super) fn move_probe(&mut self, cx: &mut Context<Self>) -> Option<(Target, CoreVersion)> {
+        let probe = match self.server.target(cx) {
             Ok(target) => {
                 self.error = None;
                 self.server.fingerprint_ok = false;
-                self.backend
-                    .update(cx, |b, bcx| b.core_move_probe(uid, target, bcx));
+                Some((target, self.version))
             }
-            Err(error) => self.error = Some(error),
-        }
+            Err(error) => {
+                self.error = Some(error);
+                None
+            }
+        };
         cx.notify();
+        probe
     }
 
-    /// Start the move of `uid` against the host key the user confirmed.
-    fn move_start(
+    /// Build the move request against the host key the user confirmed.
+    pub(super) fn move_start(
         &mut self,
         uid: u64,
-        target: moon_remote::ssh::Target,
+        target: Target,
         pin: String,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<MoveForm> {
         if !cfg!(target_os = "macos") && self.backend.read(cx).updater.read(cx).state().busy() {
             self.error = Some(t!("core_move.updating").to_string());
             cx.notify();
-            return;
+            return None;
         }
         let access = match self.server.access(target, cx) {
             Ok(access) => access,
             Err(error) => {
                 self.error = Some(error);
                 cx.notify();
-                return;
+                return None;
             }
         };
         let egress = match parse_egress(&self.move_egress.read(cx).value()) {
@@ -228,13 +251,14 @@ impl ConnectWizardView {
             Err(()) => {
                 self.error = Some(t!("connect_wizard.move.need_egress").to_string());
                 cx.notify();
-                return;
+                return None;
             }
         };
         self.error = None;
         // The login is in the move's hands now; the fields forget it.
         self.server.forget_secrets(window, cx);
-        let form = MoveForm {
+        Some(MoveForm {
+            version: self.move_version(uid, cx),
             local: self.backend.read(cx).local_core(uid).cloned(),
             target: access.target,
             pin,
@@ -244,9 +268,7 @@ impl ConnectWizardView {
             proto_port: access.proto_port,
             close_password: access.close_password,
             egress,
-        };
-        self.backend
-            .update(cx, |b, bcx| b.core_move_start(uid, form, bcx));
+        })
     }
 
     /// Pass an answer to the move that waits on its old core.
@@ -255,11 +277,28 @@ impl ConnectWizardView {
             .update(cx, |b, bcx| b.core_move_command(uid, command, bcx));
     }
 
-    /// Drop a finished move and go back to picking a core.
-    fn move_start_over(&mut self, uid: u64, cx: &mut Context<Self>) {
+    /// Back and Retry both keep the failed or cancelled move's pick for the same core.
+    pub(super) fn leave_move(&mut self, uid: u64, retry: bool, cx: &mut Context<Self>) {
+        let unfinished = self
+            .backend
+            .read(cx)
+            .core_moves
+            .get(uid)
+            .is_some_and(|job| {
+                matches!(
+                    job.phase,
+                    MovePhase::Failed { .. } | MovePhase::Cancelled(_)
+                )
+            });
+        self.version = if retry || unfinished {
+            self.move_version(uid, cx)
+        } else {
+            self.move_uid = None;
+            Default::default()
+        };
         self.backend
             .update(cx, |b, bcx| b.core_move_forget(uid, bcx));
-        self.move_at_server = false;
+        self.move_at_server = retry;
         self.move_log_open = false;
         cx.notify();
     }
@@ -340,8 +379,7 @@ impl ConnectWizardView {
                             .size(design::CONTROL_TIER)
                             .label(t!("connect_wizard.back").to_string())
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.move_start_over(uid, cx);
-                                this.move_at_server = true;
+                                this.leave_move(uid, true, cx);
                             }))
                             .render(),
                     )
@@ -352,8 +390,12 @@ impl ConnectWizardView {
                             .disabled(!ok)
                             .label(t!("connect_wizard.move.start").to_string())
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                if this.server.fingerprint_ok {
-                                    this.move_start(uid, t2.clone(), f2.clone(), window, cx);
+                                if this.server.fingerprint_ok
+                                    && let Some(form) =
+                                        this.move_start(uid, t2.clone(), f2.clone(), window, cx)
+                                {
+                                    this.backend
+                                        .update(cx, |b, cx| b.core_move_start(uid, form, cx));
                                 }
                             }))
                             .render(),
@@ -426,7 +468,7 @@ impl ConnectWizardView {
                             .size(design::CONTROL_TIER)
                             .label(t!("connect_wizard.again").to_string())
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.move_start_over(uid, cx);
+                                this.leave_move(uid, false, cx);
                                 this.back_to_start(cx);
                             }))
                             .render(),
@@ -437,7 +479,7 @@ impl ConnectWizardView {
                             .size(design::CONTROL_TIER)
                             .label(t!("connect_wizard.finish").to_string())
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.move_start_over(uid, cx);
+                                this.leave_move(uid, false, cx);
                                 this.close(window, cx);
                             }))
                             .render(),
@@ -474,8 +516,7 @@ impl ConnectWizardView {
                                     this.backend
                                         .update(cx, |b, bcx| b.retry_move_switch(uid, bcx));
                                 } else {
-                                    this.move_start_over(uid, cx);
-                                    this.move_at_server = true;
+                                    this.leave_move(uid, true, cx);
                                 }
                             }))
                             .render(),
@@ -504,7 +545,7 @@ impl ConnectWizardView {
         MoonButton::new("cw-move-over")
             .size(design::CONTROL_TIER)
             .label(t!("connect_wizard.back").to_string())
-            .on_click(cx.listener(move |this, _, _, cx| this.move_start_over(uid, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.leave_move(uid, false, cx)))
             .render()
             .into_any_element()
     }

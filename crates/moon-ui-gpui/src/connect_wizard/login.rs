@@ -122,7 +122,11 @@ impl ConnectWizardView {
                     .primary()
                     .size(design::CONTROL_TIER)
                     .label(t!("connect_wizard.server.check").to_string())
-                    .on_click(cx.listener(|this, _, _, cx| this.probe(cx)))
+                    .on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.probe(crate::Backend::core_new_probe, cx)
+                        }),
+                    )
                     .render(),
             )
     }

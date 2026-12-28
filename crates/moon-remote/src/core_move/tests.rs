@@ -1,5 +1,70 @@
 use super::*;
 
+/// Accidentally using the release for both channels would lose test-only exchanges on a move.
+#[test]
+fn linux_package_defaults_to_stable_and_follows_test_on_request() {
+    assert_eq!(
+        CoreVersion::default().linux_package(),
+        "https://api.moonbot.pro/files/linux/MoonBot.zip"
+    );
+    assert_eq!(
+        CoreVersion::Test.linux_package(),
+        "https://api.moonbot.pro/files/latest-linux-test.php"
+    );
+}
+
+/// Stable installs must not depend on test metadata, and the test name must come from that reply.
+#[test]
+fn windows_test_package_uses_only_the_published_filename() {
+    assert_eq!(
+        CoreVersion::default()
+            .windows_package_with(|_| panic!("unexpected lookup"))
+            .unwrap(),
+        "https://api.moonbot.pro/files/win-core/MoonBot.zip"
+    );
+    let url = CoreVersion::Test.windows_package_with(|url| {
+        assert_eq!(
+            url,
+            "https://api.moonbot.pro/files/win-core/latest-test.php"
+        );
+        Ok(br#"{"version":777,"name":"MoonBot-A5.zip","mtime":1798323214}"#.to_vec())
+    });
+    assert_eq!(
+        url.unwrap(),
+        "https://api.moonbot.pro/files/win-core/MoonBot-A5.zip"
+    );
+}
+
+/// A broken lookup must fail the install instead of fetching stable or following an untrusted path.
+#[test]
+fn windows_test_package_rejects_bad_metadata_and_request_failures() {
+    for reply in [
+        "unreadable",
+        "{}",
+        r#"{"name":null}"#,
+        r#"{"name":1}"#,
+        r#"{"name":"sub/file.zip"}"#,
+        r#"{"name":"sub\\file.zip"}"#,
+        r#"{"name":"file.exe"}"#,
+        r#"{"name":".zip"}"#,
+        r#"{"name":"..%2ffile.zip"}"#,
+        r#"{"name":"other?file.zip"}"#,
+        r#"{"name":"other#file.zip"}"#,
+    ] {
+        assert!(
+            CoreVersion::Test
+                .windows_package_with(|_| Ok(reply.as_bytes().to_vec()))
+                .is_err(),
+            "{reply}"
+        );
+    }
+    assert!(
+        CoreVersion::Test
+            .windows_package_with(|_| anyhow::bail!("offline"))
+            .is_err()
+    );
+}
+
 #[test]
 fn the_check_reports_what_the_server_has() {
     let out = "Installing: unzip\nCHECK_OS=Debian GNU/Linux 13 (trixie)\nCHECK_GLIBC=2.41\n\

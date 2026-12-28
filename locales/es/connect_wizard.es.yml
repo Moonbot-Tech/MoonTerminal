@@ -17,9 +17,17 @@ connect_wizard.install_failed: "El núcleo no se instaló y no quedó nada en el
 
 # --- Progress lines ---
 connect_wizard.line.logged_in: "Sesión iniciada en el servidor como %{user}"
+connect_wizard.version.stable: "Versión estable (recomendada)"
+connect_wizard.version.test: "Versión de prueba (última)"
+connect_wizard.version.unavailable: "No se pudo encontrar la última versión de prueba"
 connect_wizard.line.downloading: "Descargando el núcleo de Moonbot e instalando su servicio…"
 connect_wizard.line.downloading_demo: "Descargando el núcleo de Moonbot, añadiendo los ajustes de demo e instalando su servicio…"
 connect_wizard.line.downloading_archive: "Descargando el núcleo de Moonbot, añadiendo los ajustes del archivo e instalando su servicio…"
+connect_wizard.line.downloading_test: "Descargando la última versión de prueba del núcleo de Moonbot e instalando su servicio…"
+connect_wizard.line.downloading_test_demo: "Descargando la última versión de prueba del núcleo de Moonbot, añadiendo los ajustes de demo e instalando su servicio…"
+connect_wizard.line.downloading_test_archive: "Descargando la última versión de prueba del núcleo de Moonbot, añadiendo los ajustes del archivo e instalando su servicio…"
+connect_wizard.move.note.installing_test: "Subiendo la configuración e instalando la versión de prueba del núcleo…"
+connect_wizard.local.step.installing_test: "Descargando y descomprimiendo la versión de prueba"
 connect_wizard.line.installed: "El núcleo está instalado en %{dir} y en marcha"
 connect_wizard.line.swap_made: "El servidor tiene 1 GB de memoria o menos y no tenía swap: se creó un archivo de swap de %{mb} MB, que sigue activo tras reiniciar"
 connect_wizard.line.swap_no_room: "No se creó swap: con %{free} MB libres en el disco, un archivo de swap dejaría muy poco espacio. La instalación continúa"
@@ -159,6 +167,7 @@ connect_wizard.eula.save_failed: "La aceptación no se guardó: %{reason}"
 connect_wizard.install.title: "Instalando el núcleo"
 connect_wizard.install.sub: "Suele tardar 1–2 minutos. Puedes cerrar la ventana: la instalación continúa."
 connect_wizard.install.running: "Descargando el núcleo de Moonbot, comprobándolo e iniciándolo…"
+connect_wizard.install.running_test: "Descargando, comprobando e iniciando la versión de prueba del núcleo de Moonbot…"
 
 # --- The exchange and its keys ---
 connect_wizard.keys.title: "Exchange y claves"
@@ -398,6 +407,12 @@ connect_wizard.by_key.inactive: "En Ajustes - Conexiones activa %{core} y su gru
 
 # --- A core on this computer ---
 connect_wizard.local.title: "Núcleo en este equipo"
+connect_wizard.local.checking: "Buscando un núcleo en este equipo…"
+connect_wizard.local.found: "Hay un núcleo activo en el puerto %{port}"
+connect_wizard.local.existing: "Se desconoce su versión. Si instalas otro núcleo, este seguirá funcionando."
+connect_wizard.local.resume: "Continuar configuración"
+connect_wizard.local.add_stable: "Añadir núcleo estable"
+connect_wizard.local.add_test: "Añadir núcleo de prueba"
 connect_wizard.local.desc: "No hace falta un servidor. El núcleo funciona como servicio de este equipo y sigue en marcha con MoonTerminal cerrado. La instalación pide una vez la contraseña de administrador."
 connect_wizard.local.first_sub: "El terminal funciona a través de un núcleo de Moonbot. Lo más sencillo es instalarlo en este equipo."
 connect_wizard.local.no_demo_desc: "El núcleo se instala sin exchange y no operará: el terminal aún no puede darle claves. Con tus propias claves, elige otra forma."
@@ -416,7 +431,7 @@ connect_wizard.local.unreachable: "El núcleo está en marcha, pero aún no ha e
 connect_wizard.local.step.install: "Instalación del núcleo"
 connect_wizard.local.step.installing: "Descargando y descomprimiendo"
 connect_wizard.local.step.start: "Inicio del núcleo"
-connect_wizard.local.step.starting_linux: "Esperando a que arranque el núcleo"
+connect_wizard.local.step.starting: "Esperando a que arranque el núcleo"
 connect_wizard.local.step.connect: "Conexión con el terminal"
 connect_wizard.local.step.connecting: "El núcleo está entrando en el exchange. Esperando su primera respuesta"
 connect_wizard.local.here: "este equipo"

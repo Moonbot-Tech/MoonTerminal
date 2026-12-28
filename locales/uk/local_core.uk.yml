@@ -68,7 +68,6 @@ local_core.error.setup_code: "Інсталятор зупинився з код�
 
 # --- Lines of the Windows install ---
 local_core.line.uac: "Windows попросить дозвіл адміністратора на встановлення ядра."
-local_core.line.continued: "Знайдено ядро, встановлене раніше на порт %{port}: його налаштування триває."
 
 # --- The tray icon, while a core on this computer runs ---
 local_core.tray.open: "Відкрити МТ"
