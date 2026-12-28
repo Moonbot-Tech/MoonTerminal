@@ -2,8 +2,32 @@
 
 use super::*;
 
+/// Only saved drops reach the notes. A terminal log alone says nothing about a core.
+fn evidence(previous: Option<&runs::RunRecord>, blocks: &[LogBlock]) -> &'static str {
+    if previous.is_some_and(|run| {
+        run.facts
+            .entries
+            .iter()
+            .any(|f| matches!(f, runs::Fact::LinkDrop { .. }))
+    }) {
+        "обрывы связи выше; ордера неизвестны"
+    } else if blocks
+        .iter()
+        .any(|b| matches!(b.source, logs::Source::Core(_)) && !b.records.is_empty())
+    {
+        "обрывов не записано, смотри лог ниже; ордера неизвестны"
+    } else {
+        "связь и ордера неизвестны"
+    }
+}
+
 /// A link's age is measured at the click, not at the last market tick.
-pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner, previous_links: bool) -> String {
+pub(super) fn render(
+    input: &ReportInput,
+    cleaner: &mut Cleaner,
+    previous: Option<&runs::RunRecord>,
+    blocks: &[LogBlock],
+) -> String {
     if input.cores.is_empty() {
         return "ЯДРА\n  не настроены".into();
     }
@@ -52,11 +76,7 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner, previous_links:
     }
     let table = grid([2, 9, 12, 6, 6, 14, 10, 6], &[3, 4, 5], rows);
     if failure(input).is_some() {
-        let evidence = if previous_links {
-            "связь выше, из лога; ордера неизвестны"
-        } else {
-            "связь и ордера неизвестны"
-        };
+        let evidence = evidence(previous, blocks);
         format!("ЯДРА, новый запуск, сейчас\n{table}\n  Перед концом прошлого запуска: {evidence}")
     } else {
         format!("ЯДРА\n{table}")

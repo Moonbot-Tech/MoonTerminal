@@ -129,7 +129,7 @@ fn caught_after_fatal() {
     assert!(!file("panic", &i).text.contains("ЗАПИСЬ О ПАДЕНИИ"));
 }
 
-/// Preserve the offset without turning a private module name into a literal.
+/// The faulting image and stack images must both lose private names but keep their offsets.
 #[test]
 fn native_module_is_still_cleaned() {
     let mut i = case("windows");
@@ -142,6 +142,7 @@ fn native_module_is_still_cleaned() {
         .as_mut()
         .unwrap();
     event.frames = vec!["private/HiddenModule +0x01234".into()];
+    event.location = Some(r"private\HiddenModule+0xABCD".into());
     let mut cleaner = Cleaner::new(clean::KnownValues {
         servers: vec!["HiddenModule".into()],
         ..Default::default()
@@ -149,8 +150,101 @@ fn native_module_is_still_cleaned() {
     .unwrap();
     let text = compose(&i, &mut cleaner, &[]).text;
     assert!(text.contains("<адрес>+0x01234"));
+    assert!(text.contains("место        <адрес>+0xABCD, поток"));
+    assert!(text.contains("at instruction 0x00007FF6A1BA4F2C (<адрес>+0xABCD)"));
     assert!(!text.contains("HiddenModule"));
-    assert!(!text.contains("private/"));
+    assert!(!text.contains("private"));
+}
+
+/// A jump outside every image has an instruction address even when the handler has a module.
+#[test]
+fn windows_instruction_without_location() {
+    let mut i = case("windows");
+    let event = i
+        .last_crash
+        .as_mut()
+        .unwrap()
+        .crash
+        .native
+        .as_mut()
+        .unwrap();
+    event.location = None;
+    event.address = Some("0".into());
+    let text = file("windows", &i).text;
+    assert!(text.contains("место        0x0000000000000000, поток"));
+    assert!(text.contains("at instruction 0x0000000000000000\n"));
+    assert!(text.contains("0: moonterminal+0xC1180"));
+}
+
+/// A partial fill must keep the live bid visible without disclosing either quantity.
+#[test]
+fn partly_filled_order() {
+    let mut i = case("order");
+    let Origin::OrderRow { state, .. } = &mut i.origin else {
+        unreachable!()
+    };
+    *state = Some(OrderState::PartlyFilled);
+    assert_eq!(
+        file("order", &i).text,
+        include_str!("order.txt").trim_end().replace(
+            "открыт, не исполнен",
+            "исполнен частично, остаток ещё стоит"
+        )
+    );
+}
+
+/// A later core's outage must precede every disabled stream and less severe observation.
+#[test]
+fn notes_rank_observations_across_cores() {
+    let mut i = case("order");
+    let c = &mut i.cores[0];
+    c.feed_on = Some(false);
+    c.drops.count = 1;
+    c.ping_ms = Some(500);
+    c.loss_percent = Some(3);
+    for (uid, link) in [
+        (4, Link::Connecting),
+        (5, Link::Offline),
+        (6, Link::Disabled),
+    ] {
+        i.cores.push(CoreFacts {
+            uid,
+            link: Some(link),
+            ..Default::default()
+        });
+    }
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let notes = notes::render(&i, None, None, &mut cleaner);
+    let mut lines = notes.lines().skip(1);
+    for expected in [
+        "Ядро 4       идёт подключение",
+        "Ядро 5       нет связи",
+        "Ядро 6       подключение выключено",
+        "поток ордеров выключен",
+        "связь рвалась 1 раз",
+        "про остальные 4 неизвестно",
+        "потери 3 %",
+        "пинг 500 мс",
+    ] {
+        assert!(lines.next().unwrap().contains(expected), "{expected}");
+    }
+    assert_eq!(lines.next(), None);
+}
+
+/// Unknown or balanced table counts and measurements below threshold cannot justify warnings.
+#[test]
+fn notes_need_known_discrepancies() {
+    let mut i = case("order");
+    i.cores[0].loss_percent = Some(2);
+    i.cores[0].ping_ms = Some(499);
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    for shown in [None, Some(7), Some(usize::MAX)] {
+        i.table.as_mut().unwrap().rows[0].shown = shown;
+        assert!(
+            notes::render(&i, None, None, &mut cleaner)
+                .ends_with("явных отклонений не видно, таблицы ниже")
+        );
+    }
 }
 
 /// Keep only the writer's relative crate path. Traversals and absolute folders never survive.
@@ -490,7 +584,7 @@ fn fixed_words_survive_vocabulary_collisions() {
     assert!(!report.text.contains("BTC"));
 }
 
-/// The native handler can run after a secondary panic. The original cause still belongs in the file.
+/// An unresolved panic precedes the abort without proving what caused it.
 #[test]
 fn aborted_panic_owns_the_origin() {
     let mut i = case("panic");
@@ -511,11 +605,11 @@ fn aborted_panic_owns_the_origin() {
     let text = file("panic", &i).text;
     assert!(text.contains("27.12 11:19:40, паника"));
     assert!(text.contains("место        moon-ui-gpui/src/panels/report/rows.rs:218:31"));
-    assert!(text.contains("cause: PANIC at client/src/root.rs:1:2: first cause"));
+    assert!(text.contains("earlier unresolved panic at client/src/root.rs:1:2: first cause"));
     assert!(!text.contains("за сутки одно"));
 }
 
-/// Never borrow release metadata across builds or treat another module as our own.
+/// Neither a handler frame nor the signal address proves the fault site on macOS.
 #[test]
 fn different_revision_and_foreign_frame() {
     let mut i = case("linux");
@@ -530,9 +624,41 @@ fn different_revision_and_foreign_frame() {
         .frames
         .insert(0, "other +0x40".into());
     let text = file("linux", &i).text;
-    assert!(text.contains("место        0x00007FF6A1BA4F2C"));
+    assert!(text.contains("место        неизвестно, стек ниже, главный поток"));
+    assert!(text.contains("0: other+0x40"));
     assert!(text.contains("отчёт мог сделать сам macOS"));
     assert!(text.contains("release_base=неизвестно moonui=неизвестно"));
+}
+
+/// Only retained core records warrant a pointer to a previous run's log.
+#[test]
+fn previous_run_with_core_log() {
+    let i = case("frozen");
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let mut block = LogBlock {
+        source: logs::Source::Core(1),
+        state: logs::CoverageState::NoLines,
+        notes: Default::default(),
+        records: Vec::new(),
+    };
+    assert!(
+        compose(&i, &mut cleaner, std::slice::from_ref(&block))
+            .text
+            .contains("связь и ордера неизвестны")
+    );
+    block.state = logs::CoverageState::Whole;
+    block.records.push(logs::CleanRecord {
+        at_ms: at(11, 17, 58),
+        text: "started".into(),
+        dropped_bytes: 0,
+    });
+    let report = compose(&i, &mut cleaner, &[block]);
+    assert!(
+        report
+            .text
+            .contains("обрывов не записано, смотри лог ниже; ордера неизвестны")
+    );
+    assert!(report.text.contains("==== ЛОГ ядро 1"));
 }
 
 /// Stopping observation does not establish recovery or a continuing outage.
@@ -649,8 +775,58 @@ fn repeated_receipts_leave_room_for_other_observations() {
         assert!(notes.contains(expected));
     }
     assert!(text.contains("история за 17 мин 23 с"));
-    assert!(text.contains("отпущены      1   SOLUSDT (31)"));
+    assert!(text.contains("больше не ждёт рынок  1   SOLUSDT (31)"));
     assert!(text.contains("16 потоков, 32 ГБ"));
+}
+
+/// Losing an order from the local set does not establish a cancellation on the exchange.
+#[test]
+fn removed_order_is_only_a_local_observation() {
+    let mut i = case("waiting");
+    i.cores[0].history.events.push(HistoryEvent {
+        at_ms: CLICK,
+        kind: EventKind::Removed { uid: 48201 },
+    });
+    assert!(
+        file("waiting", &i)
+            .text
+            .contains("ордер (48201) пропал из набора терминала")
+    );
+}
+
+/// Log headings, disk switches and the last response can all predate the click.
+#[test]
+fn log_times_cross_midnight() {
+    let mut i = case("silent");
+    i.pressed_at = at(0, 10, 0);
+    i.logs.until_utc_ms = i.pressed_at;
+    let last = at(23, 55, 0) - 86_400_000;
+    let block = LogBlock {
+        source: logs::Source::Core(4),
+        state: logs::CoverageState::DiskOff,
+        notes: logs::Notes {
+            disk_on_from: Some(last - 60_000),
+            disk_off_from: Some(last),
+            last_ms: Some(last),
+            offset_secs: Some(0),
+            ..Default::default()
+        },
+        records: vec![logs::CleanRecord {
+            at_ms: last,
+            text: "ok".into(),
+            dropped_bytes: 0,
+        }],
+    };
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let text = compose(&i, &mut cleaner, &[block]).text;
+    for expected in [
+        "26.12 23:40:00 .. 00:10:00 UTC",
+        "включена с 26.12 23:54:00",
+        "выключена с 26.12 23:55:00",
+        "последняя строка в 26.12 23:55:00",
+    ] {
+        assert!(text.contains(expected), "{expected}");
+    }
 }
 
 /// Ring-only rows need no disk clock warning. Each independent loss must still be named.

@@ -89,10 +89,12 @@ pub enum Side {
     Short,
 }
 
-/// States shown by the order menu.
+/// Use [crate::feed::order_entry_filled] to detect an entry fill while the bid is
+/// still live. A short's fill_pct does not measure execution of its entry leg.
 #[derive(Clone, Copy)]
 pub enum OrderState {
     Unfilled,
+    PartlyFilled,
     PositionOpen,
 }
 

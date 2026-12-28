@@ -68,6 +68,24 @@ pub(super) fn location(event: &Incident) -> Field {
     })
 }
 
+/// Only the recorded instruction identifies a fault. Keep its module separate for cleaning.
+pub(super) fn native_location(event: &Incident) -> Option<[Field; 2]> {
+    let (path, hex) = event.location.as_deref()?.rsplit_once("+0x")?;
+    let module = path.trim_end().rsplit(['/', '\\']).next()?;
+    if matches!(module, "" | "?" | "." | "..") || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let offset = u64::from_str_radix(hex, 16).ok()?;
+    let image = if module.eq_ignore_ascii_case("moonterminal")
+        || module.eq_ignore_ascii_case("moonterminal.exe")
+    {
+        lit("moonterminal")
+    } else {
+        external(Some(module))
+    };
+    Some([image, lit(format!("+0x{offset:X}"))])
+}
+
 /// Match the implementing crate, including qualified trait and borrowed receiver frames.
 fn own(module: &str) -> bool {
     matches!(
@@ -251,7 +269,7 @@ fn build(run: Option<&RunRecord>, event: &Incident, system: &SystemFacts) -> Vec
     ]
 }
 
-/// Render only fatal evidence and any earlier unresolved cause from the same launch.
+/// An earlier unresolved panic in the same launch need not have caused the fatal incident.
 pub fn section(facts: &CrashFacts, system: &SystemFacts) -> Option<Section> {
     let crash = &facts.crash;
     let platform = facts.platform;
@@ -271,7 +289,7 @@ pub fn section(facts: &CrashFacts, system: &SystemFacts) -> Option<Section> {
         .filter(|first| *first != event)
     {
         lines.push(vec![
-            lit("  cause: PANIC at "),
+            lit("  earlier unresolved panic at "),
             location(first),
             lit(": "),
             external(first.text.as_deref()),
@@ -296,7 +314,15 @@ pub fn section(facts: &CrashFacts, system: &SystemFacts) -> Option<Section> {
         let headline = match platform {
             Platform::Windows => {
                 let code = number(&event.code, |n| format!("0x{n:08X}"));
-                format!("NATIVE CRASH: code={code} at instruction {address}")
+                let mut line = vec![lit(format!(
+                    "NATIVE CRASH: code={code} at instruction {address}"
+                ))];
+                if let Some(place) = native_location(event) {
+                    line.push(lit(" ("));
+                    line.extend(place);
+                    line.push(lit(")"));
+                }
+                line
             }
             Platform::Posix => {
                 let signal = number(&event.code, |n| match n {
@@ -306,10 +332,12 @@ pub fn section(facts: &CrashFacts, system: &SystemFacts) -> Option<Section> {
                     5 => "SIGTRAP (5)".into(),
                     _ => format!("signal ({n})"),
                 });
-                format!("NATIVE CRASH: {signal} code={UNKNOWN} at address {address}")
+                vec![lit(format!(
+                    "NATIVE CRASH: {signal} code={UNKNOWN} at address {address} (si_addr)"
+                ))]
             }
         };
-        lines.push(vec![lit(headline)]);
+        lines.push(headline);
         version.push(lit(format!(
             ", thread={}",
             number(&event.thread, |n| format!("0x{n:X}"))
@@ -331,13 +359,11 @@ pub fn section(facts: &CrashFacts, system: &SystemFacts) -> Option<Section> {
             ]);
         }
     }
-    if panic {
-        lines.push(vec![lit("--- frames of our own code ---")]);
-    } else if platform == Platform::Windows {
-        lines.push(vec![lit(
-            "--- stack (module+rva, handler frames first) ---",
-        )]);
-    }
+    lines.push(vec![lit(match (panic, platform) {
+        (true, _) => "--- frames of our own code ---",
+        (false, Platform::Windows) => "--- stack (module+rva, handler frames first) ---",
+        (false, Platform::Posix) => "--- stack (image+offset, handler frames first) ---",
+    })]);
     let before = lines.len();
     for (index, raw) in event.frames.iter().enumerate() {
         if let Some(name) = frame(raw, panic) {
@@ -360,9 +386,7 @@ pub fn section(facts: &CrashFacts, system: &SystemFacts) -> Option<Section> {
     if before == lines.len() {
         lines.push(vec![lit(format!("  {UNKNOWN}"))]);
     }
-    if panic || platform == Platform::Windows {
-        lines.push(vec![lit("--- end ---")]);
-    }
+    lines.push(vec![lit("--- end ---")]);
     Some(lines)
 }
 

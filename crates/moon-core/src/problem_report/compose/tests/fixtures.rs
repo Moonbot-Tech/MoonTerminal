@@ -89,7 +89,7 @@ fn deal(bad_time: bool) -> Origin {
     Origin::Deal { trade, display }
 }
 
-/// The record and the current build share a revision but not a start time.
+/// The first frames belong to the unwinder and handler. Only Windows records the instruction.
 pub(super) fn crash(case: &str) -> CrashFacts {
     let linux = case == "linux";
     let at = at(11, 19, 40);
@@ -117,8 +117,13 @@ pub(super) fn crash(case: &str) -> CrashFacts {
             at,
             thread: Some(0x2B1Cu32.to_string()),
             code: Some(if linux { 11u32 } else { 0xC0000005 }.to_string()),
-            address: Some(0x7FF6A1BA4F2Cu64.to_string()),
-            frames: vec!["moonterminal +0x1A4F2C".into()],
+            address: Some(if linux { 0xA8C40 } else { 0x7FF6A1BA4F2Cu64 }.to_string()),
+            location: (!linux).then(|| "moonterminal+0x1A4F2C".into()),
+            frames: vec![
+                "moonterminal +0xC1180".into(),
+                "moonterminal +0xC1534".into(),
+                "moonterminal +0x1A4F2C".into(),
+            ],
             process: Some(process.into()),
             dump: Some("written".into()),
             ..Default::default()
@@ -210,6 +215,22 @@ pub(super) fn case(name: &str) -> ReportInput {
                 state: Some(OrderState::Unfilled),
             };
             c.loss_percent = Some(7);
+            i.table = Some(TableFacts {
+                detached: Some(false),
+                rows: vec![TableRow {
+                    uid: 3,
+                    shown: Some(3),
+                    hidden: Some(0),
+                    ..Default::default()
+                }],
+                all_cores: Some(true),
+                own_group: Some(false),
+                kind: Some(OrderKind::All),
+                coin_mask: Some(false),
+                strategy_mask: Some(false),
+                source: Some(OrderSource::All),
+                current_market: Some(false),
+            });
         }
         "trade" => {
             let Origin::Deal { mut trade, .. } = deal(false) else {

@@ -23,7 +23,7 @@ MoonTerminal, отчёт о проблеме
 ЯДРА, новый запуск, сейчас
   №   биржа      связь           пинг      потери   возраст рынка  рынки       сборка
   1   Binance F  на связи       24 мс  неизвестно           0,1 с  полный      7.73 N8
-  Перед концом прошлого запуска: связь выше, из лога; ордера неизвестны
+  Перед концом прошлого запуска: обрывы связи выше; ордера неизвестны
 
 ОРДЕРА
   №   поток    обновлены               открыто  ждут рынок  в таблице  скрыли фильтры
@@ -45,13 +45,15 @@ MoonTerminal, отчёт о проблеме
 
 
 ==== ЗАПИСЬ О ПАДЕНИИ, 27.12 11:19:40 UTC ====
-NATIVE CRASH: code=0xC0000005 at instruction 0x00007FF6A1BA4F2C
+NATIVE CRASH: code=0xC0000005 at instruction 0x00007FF6A1BA4F2C (moonterminal+0x1A4F2C)
   build: moonterminal=1a41606af release_base=v0.74.1 moonui=1f19995, uptime 5h09m12s, thread=0x2B1C
   process: working_set=6812MiB (peak 6812MiB) commit=7204MiB handles=2140 user_objects=412 gdi_objects=388
   modules: неизвестно
   dump: written
 --- stack (module+rva, handler frames first) ---
-   0: moonterminal+0x1A4F2C
+   0: moonterminal+0xC1180
+   1: moonterminal+0xC1534
+   2: moonterminal+0x1A4F2C
 --- end ---
 
 

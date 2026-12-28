@@ -153,12 +153,6 @@ fn assemble(
         Origin::Crash { .. } => attached.and_then(|c| c.facts.own_run()),
         _ => None,
     };
-    let previous_links = previous.is_some_and(|run| {
-        run.facts
-            .entries
-            .iter()
-            .any(|f| matches!(f, runs::Fact::LinkDrop { .. }))
-    }) || blocks.iter().any(|b| !b.records.is_empty());
     let mut parts = vec![
         header::render(input, words),
         notes::render(input, attached, previous, cleaner),
@@ -167,7 +161,7 @@ fn assemble(
     if object {
         parts.push(origin::render(input, attached, cleaner));
     }
-    parts.push(cores::render(input, cleaner, previous_links));
+    parts.push(cores::render(input, cleaner, previous, blocks));
     if !input.cores.is_empty() {
         parts.push(orders::render(input, cleaner));
         if failure(input).is_none() {

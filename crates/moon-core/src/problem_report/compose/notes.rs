@@ -7,6 +7,8 @@ use std::collections::HashMap;
 const HISTORY_PER_CORE: usize = 5;
 const GROWTH_MB: u32 = 512;
 const GROWTH_PERCENT: u64 = 25;
+const LOSS_PERCENT: u32 = 3;
+const PING_MS: u64 = 500;
 
 /// Only repeated history observations compete for space, independently for each core.
 #[derive(Default)]
@@ -49,6 +51,75 @@ fn cause(at: i64, click: i64, attached: Option<&Crash<'_>>) -> String {
         "{}, {reason}, {thread}, через {elapsed} после запуска",
         moment(at, click)
     )
+}
+
+/// A core may never have connected, so a drop record is not a prerequisite.
+fn connections(out: &mut Notes, input: &ReportInput) {
+    for c in &input.cores {
+        let message = match c.link {
+            Some(Link::Silent) => c.since_ms.map_or_else(
+                || "нет ответа".into(),
+                |at| {
+                    format!(
+                        "нет ответа {}",
+                        duration(input.pressed_at.saturating_sub(at))
+                    )
+                },
+            ),
+            Some(Link::Connecting) => "идёт подключение".into(),
+            Some(Link::Offline) => "нет связи".into(),
+            Some(Link::Disabled) => "подключение выключено".into(),
+            Some(Link::Ready) | None => continue,
+        };
+        out.push("!!", &format!("Ядро {}", c.uid), || message);
+    }
+    for c in &input.cores {
+        if c.feed_on == Some(false) {
+            out.push("!!", &format!("Ядро {}", c.uid), || {
+                "поток ордеров выключен".into()
+            });
+        }
+    }
+    drops(out, input);
+}
+
+/// A closed table or an unknown count cannot establish how many rows are missing.
+fn missing_rows(out: &mut Notes, input: &ReportInput) {
+    for c in &input.cores {
+        let Some(row) = orders::row(input, c.uid) else {
+            continue;
+        };
+        let (Some(open), Some(shown), Some(hidden)) = (c.open, row.shown, row.hidden) else {
+            continue;
+        };
+        let missing = open.saturating_sub(shown).saturating_sub(hidden);
+        if missing > 0 {
+            out.push("!!", &format!("Ядро {}", c.uid), || {
+                let rest = if missing == 1 {
+                    "про оставшийся ордер".into()
+                } else {
+                    format!("про остальные {missing}")
+                };
+                format!("открыто {open}, в таблице {shown}, скрыто {hidden}, {rest} неизвестно")
+            });
+        }
+    }
+}
+
+/// Report measured network conditions independently of the order counts.
+fn network(out: &mut Notes, input: &ReportInput) {
+    for c in &input.cores {
+        if let Some(loss) = c.loss_percent.filter(|&n| n >= LOSS_PERCENT) {
+            out.push("!", &format!("Ядро {}", c.uid), || {
+                format!("потери {loss} %")
+            });
+        }
+        if let Some(ping) = c.ping_ms.filter(|&n| n >= PING_MS) {
+            out.push("!", &format!("Ядро {}", c.uid), || {
+                format!("пинг {ping} мс")
+            });
+        }
+    }
 }
 
 /// Queue membership and filter decisions are independent observations.
@@ -107,21 +178,6 @@ fn orders(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
             });
         }
     }
-    for c in &input.cores {
-        if matches!(c.link, Some(Link::Silent)) {
-            out.push("!!", &format!("Ядро {}", c.uid), || {
-                c.since_ms.map_or_else(
-                    || "нет ответа".into(),
-                    |at| {
-                        format!(
-                            "нет ответа {}",
-                            duration(input.pressed_at.saturating_sub(at))
-                        )
-                    },
-                )
-            });
-        }
-    }
 }
 
 /// A later release remains useful even when there is no queue at the click.
@@ -154,7 +210,7 @@ fn history_notes(out: &mut Notes, core: &CoreFacts, click: i64, cleaner: &mut Cl
     for (e, released) in recent {
         out.push("!", &subject, || match released {
             Some((start, coin, uid)) => format!(
-                "ордер ждал рынок {} .. {}, вернулся: {} ({uid})",
+                "ордер ждал рынок {} .. {}, больше не ждёт рынок: {} ({uid})",
                 moment(start, click),
                 moment(e.at_ms, click),
                 quote(cleaner, Some(coin))
@@ -268,6 +324,11 @@ pub(super) fn render(
         "ЧТО ЗАМЕТИЛ ТЕРМИНАЛ, важное сверху"
     };
     let click = input.pressed_at;
+    if failure(input).is_none() {
+        connections(&mut out, input);
+        missing_rows(&mut out, input);
+        network(&mut out, input);
+    }
     match &input.origin {
         Origin::Deal { display, .. } if display.failure.is_some() => {
             out.push("!!", "Сделка", || {
@@ -291,7 +352,6 @@ pub(super) fn render(
         for c in &input.cores {
             history_notes(&mut out, c, click, cleaner);
         }
-        drops(&mut out, input);
     } else if let Some(run) = previous {
         previous_links(&mut out, run, click);
     }
@@ -348,7 +408,7 @@ pub(super) fn render(
         });
     }
     if out.lines.is_empty() {
-        return "ЧТО ЗАМЕТИЛ ТЕРМИНАЛ\n  ничего".into();
+        return "ЧТО ЗАМЕТИЛ ТЕРМИНАЛ\n  явных отклонений не видно, таблицы ниже".into();
     }
     format!("{heading}\n{}", out.lines.join("\n"))
 }

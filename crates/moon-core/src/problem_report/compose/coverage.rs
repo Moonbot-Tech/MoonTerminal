@@ -20,14 +20,14 @@ fn reason(value: Reason) -> &'static str {
 }
 
 /// Keep the same interval and count in the summary and the inline marker.
-fn gap(o: &Omission, protected: bool, inline: bool) -> String {
+fn gap(o: &Omission, protected: bool, inline: bool, click: i64) -> String {
     let prefix = if protected {
         "защищённые строки со старого края, "
     } else {
         ""
     };
     let n = group_thousands(&o.lines.to_string());
-    let at = format!("{} .. {}", time(o.from_ms), time(o.to_ms));
+    let at = format!("{} .. {}", moment(o.from_ms, click), moment(o.to_ms, click));
     if inline {
         let noun = plural(o.lines as u64, ["строка", "строки", "строк"]);
         format!("        ... {prefix}выброшено {n} {noun}, {at} ...")
@@ -49,6 +49,7 @@ fn memory(n: usize) -> String {
 
 /// A single leading status with the observed causes of incomplete coverage.
 fn status(input: &ReportInput, block: &LogBlock) -> String {
+    let click = input.pressed_at;
     let Notes {
         offset_secs,
         memory_lines,
@@ -77,7 +78,7 @@ fn status(input: &ReportInput, block: &LogBlock) -> String {
         CoverageState::StreamOff => "поток выключен".into(),
         CoverageState::DiskOff => disk_off_from.map_or_else(
             || "запись на диск выключена".into(),
-            |at| format!("запись на диск выключена с {}", time(at)),
+            |at| format!("запись на диск выключена с {}", moment(at, click)),
         ),
         CoverageState::Busy => "занят другой программой".into(),
         CoverageState::NoLines => "строк нет, причина неизвестна".into(),
@@ -87,7 +88,7 @@ fn status(input: &ReportInput, block: &LogBlock) -> String {
         parts.push(memory(memory_lines));
     }
     if let Some(o) = middle {
-        parts.push(gap(o, false, false));
+        parts.push(gap(o, false, false, click));
         if let Some(a) = input
             .logs
             .attached
@@ -100,7 +101,7 @@ fn status(input: &ReportInput, block: &LogBlock) -> String {
         }
     }
     if let Some(o) = protected {
-        parts.push(gap(o, true, false));
+        parts.push(gap(o, true, false, click));
     }
     if shortened != 0 {
         parts.push(format!(
@@ -110,10 +111,10 @@ fn status(input: &ReportInput, block: &LogBlock) -> String {
     }
     if unlabelled != 0 {
         if let Some(start) = labelled_from {
-            let t = time(start);
+            let t = moment(start, click);
             parts.push(format!(
                 "с {t}, лог до обновления {} не взят",
-                t.get(..5).unwrap_or(UNKNOWN)
+                t.rsplit_once(':').map_or(UNKNOWN, |(minute, _)| minute)
             ));
         } else {
             parts.push(format!(
@@ -164,21 +165,21 @@ fn status(input: &ReportInput, block: &LogBlock) -> String {
                 if failure(input).is_none() {
                     parts.push(format!(
                         "без потока {} .. {}",
-                        time(gap.from_ms),
-                        time(gap.to_ms)
+                        moment(gap.from_ms, click),
+                        moment(gap.to_ms, click)
                     ));
                 }
             }
             if let Some(last) = last_ms.filter(|_| matches!(core.link, Some(Link::Silent))) {
-                parts.push(format!("последняя строка в {}", time(last)));
+                parts.push(format!("последняя строка в {}", moment(last, click)));
             }
         }
     }
     if let Some(at) = disk_on_from {
-        parts.push(format!("запись на диск включена с {}", time(at)));
+        parts.push(format!("запись на диск включена с {}", moment(at, click)));
     }
     if let Some(at) = disk_off_from.filter(|_| block.state != CoverageState::DiskOff) {
-        parts.push(format!("запись на диск выключена с {}", time(at)));
+        parts.push(format!("запись на диск выключена с {}", moment(at, click)));
     }
     if clock_ran_back {
         parts.push("часы переведены назад".into());
@@ -208,11 +209,16 @@ fn status(input: &ReportInput, block: &LogBlock) -> String {
 }
 
 /// The period is the requested window even when a particular file covers less.
-fn span(req: &logs::LogRequest) -> String {
+fn span(input: &ReportInput) -> String {
+    let req = &input.logs;
     let start = req
         .until_utc_ms
         .saturating_sub(req.window_ms.clamp(0, logs::WINDOW_MS));
-    format!("{} .. {} UTC", time(start), time(req.until_utc_ms))
+    format!(
+        "{} .. {} UTC",
+        moment(start, input.pressed_at),
+        moment(req.until_utc_ms, input.pressed_at)
+    )
 }
 
 /// The empty draft makes no claim about logs not yet collected.
@@ -227,7 +233,7 @@ pub(super) fn summary(input: &ReportInput, blocks: &[LogBlock]) -> String {
     let period = if disk_off {
         String::new()
     } else {
-        format!("{}, ", span(&input.logs))
+        format!("{}, ", span(input))
     };
     let mut lines = vec![if blocks
         .iter()
@@ -235,7 +241,7 @@ pub(super) fn summary(input: &ReportInput, blocks: &[LogBlock]) -> String {
     {
         format!("ЛОГИ {period}ниже в этом же файле")
     } else {
-        format!("ЛОГИ {}", span(&input.logs))
+        format!("ЛОГИ {}", span(input))
     }];
     for b in blocks {
         let label = match b.source {
@@ -255,7 +261,7 @@ fn body(
     expand: bool,
 ) -> (String, String) {
     let n = &block.notes;
-    let mut period = span(&input.logs);
+    let mut period = span(input);
     if n.memory_lines > 0 && n.memory_lines == block.records.len() {
         period = memory(n.memory_lines).replace(" из памяти", ", из памяти");
     } else if let Source::Core(_) = block.source {
@@ -288,7 +294,7 @@ fn body(
     let mut gaps = gaps.into_iter().peekable();
     for row in &block.records {
         while let Some((o, p)) = gaps.next_if(|(o, _)| o.from_ms <= row.at_ms) {
-            text.push_str(&format!("\n\n{}\n", gap(o, p, true)));
+            text.push_str(&format!("\n\n{}\n", gap(o, p, true, input.pressed_at)));
         }
         text.push('\n');
         if expand {
@@ -298,7 +304,7 @@ fn body(
         }
     }
     for (o, p) in gaps {
-        text.push_str(&format!("\n\n{}", gap(o, p, true)));
+        text.push_str(&format!("\n\n{}", gap(o, p, true, input.pressed_at)));
     }
     (title, text)
 }

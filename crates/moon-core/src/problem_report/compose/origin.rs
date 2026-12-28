@@ -52,20 +52,7 @@ fn strategy(order: &Order) -> String {
     )
 }
 
-/// Only a verified executable name and a numeric offset can replace the raw address.
-fn own_offset(frame: &str) -> Option<String> {
-    let (module, offset) = frame.rsplit_once("+0x")?;
-    let module = module.trim_end().rsplit(['/', '\\']).next()?;
-    if !module.eq_ignore_ascii_case("moonterminal")
-        && !module.eq_ignore_ascii_case("moonterminal.exe")
-    {
-        return None;
-    }
-    let offset = u64::from_str_radix(offset, 16).ok()?;
-    Some(format!("moonterminal+0x{offset:X}"))
-}
-
-/// Report only native fields the writer reached.
+/// Handler frames and POSIX si_addr cannot identify the faulting instruction.
 fn crash(lines: &mut Vec<String>, selected: &Crash<'_>, cleaner: &mut Cleaner) {
     let Crash { facts, event, kind } = selected;
     let thread = flag(facts.main_thread, "главный", "не главный");
@@ -81,18 +68,18 @@ fn crash(lines: &mut Vec<String>, selected: &Crash<'_>, cleaner: &mut Cleaner) {
         ));
         return;
     }
-    let place = event
-        .location
-        .as_deref()
-        .or_else(|| event.frames.first().map(String::as_str))
-        .and_then(own_offset)
-        .unwrap_or_else(|| {
-            event
-                .address
-                .as_ref()
-                .and_then(|v| v.parse::<u64>().ok())
-                .map_or_else(|| UNKNOWN.into(), |v| format!("0x{v:016X}"))
-        });
+    let place = match crash_text::native_location(event) {
+        Some(parts) => parts
+            .into_iter()
+            .map(|f| field(cleaner, f))
+            .collect::<String>(),
+        None if facts.platform == Platform::Posix => format!("{UNKNOWN}, стек ниже"),
+        None => event
+            .address
+            .as_ref()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map_or_else(|| UNKNOWN.into(), |v| format!("0x{v:016X}")),
+    };
     let tid = event
         .thread
         .as_ref()
@@ -184,6 +171,7 @@ pub(super) fn render(
                 "состояние",
                 match state {
                     Some(OrderState::Unfilled) => "открыт, не исполнен",
+                    Some(OrderState::PartlyFilled) => "исполнен частично, остаток ещё стоит",
                     Some(OrderState::PositionOpen) => "позиция открыта",
                     None => UNKNOWN,
                 },

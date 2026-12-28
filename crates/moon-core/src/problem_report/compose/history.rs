@@ -72,14 +72,18 @@ fn queue_line<'a>(
                 names.push(format!("{} ({uid})", quote(cleaner, Some(coin))));
             }
             EventKind::Released { uid } => {
-                action = "отпущены";
+                action = if events.len() == 1 {
+                    "больше не ждёт рынок"
+                } else {
+                    "больше не ждут рынок"
+                };
                 let coin = quote(cleaner, waiting.remove(uid));
                 names.push(format!("{coin} ({uid})"));
             }
             _ => {}
         }
     }
-    format!("{action:<14}{}   {}", names.len(), names.join(", "))
+    format!("{action:<12}  {}   {}", names.len(), names.join(", "))
 }
 
 /// Keep the latest events, naming any earlier detail left out of the report.
@@ -134,7 +138,7 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
                 EventKind::FirstSeen { .. } => {
                     receipt(event, input.pressed_at, cleaner).unwrap_or_else(|| UNKNOWN.into())
                 }
-                EventKind::Removed { uid } => format!("ордер ({uid}) удалён"),
+                EventKind::Removed { uid } => format!("ордер ({uid}) пропал из набора терминала"),
                 EventKind::OrderSetReset { count } => {
                     format!("набор ордеров сброшен, было {count}")
                 }
