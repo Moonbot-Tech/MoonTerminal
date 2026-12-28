@@ -693,6 +693,7 @@ fn log_evidence_survives_retry_and_link_pressure() -> io::Result<()> {
                                 .map(|i| LinkDrop {
                                     lost_ms: t + i * 10,
                                     back_ms: Some(t + i * 10 + 1),
+                                    ended_ms: None,
                                 })
                                 .collect(),
                             ..Default::default()
@@ -726,6 +727,7 @@ fn oversized_open_intervals_do_not_stop_heartbeats() -> io::Result<()> {
             uid,
             from: 2,
             to: None,
+            observation_ended: None,
         });
     }
     writer.save(Some(facts.clone()), false)?;

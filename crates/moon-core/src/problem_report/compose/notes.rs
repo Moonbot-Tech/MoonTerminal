@@ -193,7 +193,7 @@ fn drops(out: &mut Notes, input: &ReportInput) {
 /// The saved page records individual outages, without continuous coverage or a total.
 fn previous_links(out: &mut Notes, run: &runs::RunRecord) {
     for fact in &run.facts.entries {
-        if let runs::Fact::LinkDrop { uid, from, to } = fact {
+        if let runs::Fact::LinkDrop { uid, from, to, .. } = fact {
             let subject = format!("Ядро {uid}");
             match to {
                 None => out.push("!!", &subject, || {

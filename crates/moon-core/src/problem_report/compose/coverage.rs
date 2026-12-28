@@ -4,7 +4,6 @@ use super::*;
 use logs::{CoverageState, Notes, Omission, Reason, Source};
 
 /// Collector evidence for writer and clock changes within the window.
-#[derive(Default)]
 struct Changes {
     outside_writer: usize,
     clock_ran_back: bool,
@@ -12,9 +11,14 @@ struct Changes {
     disk_on_from: Option<i64>,
 }
 
-/// Mixed exclusions cannot establish a writer gap or a disk setting change.
-fn changes(_: &Notes) -> Changes {
-    Changes::default()
+/// Only evidence the collector kept apart names a writer gap or a changed setting.
+fn changes(n: &Notes) -> Changes {
+    Changes {
+        outside_writer: n.outside_writer,
+        clock_ran_back: n.clock_ran_back,
+        disk_off_from: n.disk_off_from,
+        disk_on_from: n.disk_on_from,
+    }
 }
 
 /// Name each refusal without disclosing a file name or an operating-system error.

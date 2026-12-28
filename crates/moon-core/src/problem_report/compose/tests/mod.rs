@@ -46,6 +46,7 @@ fn file(name: &str, input: &ReportInput) -> Report {
         &memory,
         budget(input, &mut cleaner),
         |s, l| clean_record(&mut cleaner, s, l),
+        |_, _| {},
     );
     compose(input, &mut cleaner, blocks)
 }
@@ -114,6 +115,7 @@ fn caught_after_fatal() {
     crash.panics.push(runs::Incident {
         at: at(11, 19, 40),
         caught: true,
+        returned: true,
         text: Some("caught later".into()),
         ..Default::default()
     });
@@ -200,6 +202,7 @@ fn partial_history_and_unchecked_clocks() {
     c.drops.drops.push(LinkDrop {
         lost_ms: at(11, 19, 40),
         back_ms: Some(at(11, 19, 51)),
+        ended_ms: None,
     });
     let text = file("compact", &i).text;
     assert_eq!(

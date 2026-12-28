@@ -280,6 +280,7 @@ fn survivors(vocabulary: KnownValues) -> Vec<&'static str> {
             &[],
             budget(&i, &mut cleaner),
             |s, l| clean_record(&mut cleaner, s, l),
+            |_, _| {},
         );
         let report = compose(&i, &mut cleaner, blocks);
         assert_eq!(report.sections.len(), 4);
@@ -336,6 +337,7 @@ fn three_mb_from_disk() {
         &[],
         budget(&i, &mut cleaner),
         |s, l| clean_record(&mut cleaner, s, l),
+        |_, _| {},
     );
     let report = compose(&i, &mut cleaner, blocks);
     let elapsed = start.elapsed();

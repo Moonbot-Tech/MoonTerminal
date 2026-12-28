@@ -31,6 +31,7 @@ pub(super) fn run() -> runs::RunRecord {
         opening_report: false,
         seen: false,
         disk_logging: true,
+        disk_changes: None,
         facts: Default::default(),
     }
 }
@@ -67,6 +68,7 @@ fn source(uid: u64, label: &str, run: &mut runs::RunRecord) -> logs::CoreSource 
         label: label.into(),
         stream_on: true,
         memory: vec![],
+        offsets: vec![],
         clock: CoreTimeOffsetStatus {
             offset_secs: Some(0),
             observed_at_utc: DAY,
