@@ -188,14 +188,11 @@ report the new size as applied and drawn. The package
 lists below are the ones those containers install — a contract test
 (`the_build_guide_and_the_linux_probe_install_the_same_packages`) fails when the two differ.
 
-Both builds add 16 GB of swap first (`.github/scripts/add-build-swap.sh`), which is why their
-containers start with `--cap-add=SYS_ADMIN --security-opt seccomp=unconfined`: the release
-profile's fat-LTO link needs more than a hosted runner's 16 GB of RAM, and some of those machines
-have no swap. The need grows with the code: about 17.3 GB on 2026-11-16, and by 2026-12-14 the OOM
-killer was ending links that had about 24 GB of RAM plus swap. The containers are also capped at
-13 GB of RAM (`--memory=13g --memory-swap=-1`), so the link pages inside the container: uncapped,
-the whole VM ran short and the runner agent lost its connection in 2 runs of 10. A local build
-needs more than those 24 GB of RAM plus swap, or it hits the same wall.
+Both builds add 24 GiB of swap before the fat-LTO link (`.github/scripts/add-build-swap.sh`).
+The containers use `--cap-add=SYS_ADMIN --security-opt seccomp=unconfined` for `swapon` and
+`--memory=13g --memory-swap=-1` to leave RAM for the runner agent. On 2026-12-27 the probe on
+`main` used 18.77 GiB of swap, and a pull request build exhausted all 19 GiB and was OOM-killed.
+For a local release build, allow more than 32 GiB of RAM and swap combined.
 
 What neither of them covers: any distribution outside the Debian/Ubuntu family, a Wayland
 session (the virtual display is X11), a real GPU (the container renders through Mesa's
