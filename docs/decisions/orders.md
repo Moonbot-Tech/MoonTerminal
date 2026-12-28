@@ -2,107 +2,194 @@
 
 [Decision map](../DECISIONS.md) · [Workspace](workspace.md) → **Entry** → [Position and exit](exits.md) → [Report](reports.md)
 
-[Target](#target) · [Units](#price-and-size) · [Splitting](#when-one-click-exceeds-the-preset) · [Manual](#who-sets-the-exit) · [Dispatch](#dispatch) · [Pending](#a-trigger-is-already-a-worker) · [UID](#which-order-appeared) · [Emulation](#which-account-was-live)
+A trader presses Long, then immediately Cancel Buy. The cancel can run first, even on the same connection with both commands delivered in order. The buy may still be waiting for a settings echo. Follow what each step has **already committed** and what the next consumer still has to decide.
 
-A trader wants ten coins. Three fill, seven are still on the book and the trader presses Cancel. If two more fill during cancellation, the exit must cover five. Follow the request, each worker it created, the orders that worker placed or replaced, and the account balance separately. Even the first click can produce more than one worker.
+| Question | Follow |
+|---|---|
+| Which account and limit did the trader choose? | [Entry surface](#target) → [book row](#which-price-did-the-pointer-choose) or [immediate entry](#price-and-size) |
+| Why did a USD button send coins or create several buys? | [Unit and minimum](#which-number-sets-the-minimum) → [splitting](#when-one-click-exceeds-the-preset) → [how many stop edits](exits.md#when-one-click-produces-two-candidates) |
+| Will the displayed take and stop survive a better fill? | [Manual choice](#who-sets-the-exit) → [price at click or fill](#when-is-the-take-priced) → [stop owner](exits.md#stop-ownership) |
+| The price was refused. Could the click still matter? | [Dispatch](#dispatch) → [cancellation order](#why-a-later-cancel-can-run-first) · [side effects without a worker](#what-can-change-without-a-buy) |
+| Why did dragging, recreating or simulating the order give another result? | [Trigger](#a-trigger-is-already-a-worker) · [engine](#which-account-was-live) · [identity](#which-order-appeared) · [display](#why-the-displays-disagree) |
 
 ## Target
 
-| Action | Where the decision is made | What changes the outcome |
+Start from the surface that consumed the action. The core in the header, the core supplying the best ask, the one supplying quantity rules and the one sending the buy can differ. Track the canonical market on the trading core. A caption can hide an indexed market such as `@206`.
+
+| Entry | What the host supplies | Where to follow it |
 |---|---|---|
-| Edit B2, TP, S or SL | The toolbar's active core and preset owner select the group or a personal set. First enabling a personal set copies the group. Re-enabling it can restore an earlier personal value. | Edit shared B2 on A to 100 USD while B keeps 250. A click in B's book still uses 250. A second core on the shared scale sees 100. An edit must reach the open Settings preview too, or saving it can undo the change. |
-| Click the chart book | The live pane supplies core, market and row price. `send_book_order` resolves terms for that core. Historical inspection excludes this gesture. | A friendly symbol can stand for a raw market such as `@206`. The request needs that market on the trading core even if a [different core supplies prices](market.md#provider). |
-| Press Long or Short | `new_long` tries the separate books panel first. That panel must still resolve a tradable column and price band. A view-only column has no account. When the chart owns the cursor price, even its refusal consumes the attempt. | Falling through after a refusal can turn a bid below market into a buy at the ask. Outside the book the chart can supply a market and workspace for immediate entry. With several charts and no unique target the shortcut must stop. Switching groups while a market loads can invalidate the old target. |
-| Tap the [phone chart](channels.md#phone-chart) | `chart_order` takes the owner's USD, side, price and optional percentages. Short requires a known futures market. It starts from the core's exits, sends no desktop Manual ID and requests exit synchronisation. | Turning off the phone override omits SL and leaves the core's setting in play. A zero percentage is rejected. A requested take is calculated from expected entry. The desktop bot and station maintain separate [stop waits](exits.md#stop-ownership). |
-| Place through an [agent](channels.md#agent-requests) | `OrderPlace` takes size in account currency and can specify a strategy and exits. `action_preview`, `action_apply` and `operation_get` bypass the panel's preset and exit queue. | Copying a number off B2 can change units. Even with identical terms the agent has its own dispatch and [order identification](#which-order-appeared). |
+| Desktop chart | Live pane, row or immediate price, side and destination workspace. `send_book_order` checks that workspace and resolves terms for the pane's core. Historical inspection excludes trading. | [Key routing](workspace.md#one-pointer-three-decisions) · [Auto contract choice](workspace.md#when-the-same-coin-changes-contract) |
+| Separate Exchange Books | The column's own tradable account and market. A view-only column gives no trading target. The chart can set the grid even when another account supplies size. | [Row validation](#which-price-did-the-pointer-choose) · [depth and freshness](market.md#which-book) |
+| [Phone chart](channels.md#phone-chart) | `chart_order` checks the chat and trading core, takes explicit USD, side and price, and requires a known futures market for Short. It starts with the core's exit settings, sends no desktop Manual ID and requests exit sync. | Omitting the stop keeps the core setting. Supplying zero fails. A positive stop replaces the percentage and enables SL. A positive take sends a price from expected entry without replacing the core's main TP field. Check [which host owns the wait](exits.md#matching-a-later-stop-to-one-order). |
+| [Agent](channels.md#agent-requests) | `OrderPlace` takes account currency and can name a strategy and exits. Its preview, apply and operation tracking bypass the panel's USD preset and exit sequence. | A copied B2 amount can have different units. The preview's catalogue constraints and emulator warning are estimates. Check [actual worker identity](#which-order-appeared). |
 
-[Workspace permission](workspace.md#scope), catalogue membership and pricing have separate owners. `manual_order_refusal` can reject a market missing from the Compact core's own catalogue. A known spot quote mismatch blocks an order here when fresh settings explicitly rule out automatic borrowing. Unknown settings do not establish that refusal. The feed can still reject the market later.
+`manual_order_refusal` is common to desktop and phone. A Compact core's own catalogue can exclude the market even with an excellent [external quote](market.md#provider). On spot, a known mismatch between account currency and quote blocks this route when fresh configuration explicitly disables automatic margin borrowing. Unknown borrowing or incomplete identity does not establish that refusal. A later [trading check](#what-can-change-without-a-buy) still applies.
 
-The toolbar can choose a size on A before the next key press targets B. A coin menu can capture a target that a later confirmation must validate again. An editor opened for shared settings can remain valid when the active core changes within the group. A personal set, strategy or hook can change the destination. Bind the edit to the control the trader saw, including at Enter and loss of focus. Otherwise an automatic chart change between drawing and clicking can clear another core's S selection. Rewriting a rounded 1% label on blur can destroy a stored 0.56%. The profile reader tries the stored TP mode first. If the name is unknown or incompatible with a valid percentage, a compatible mode such as Scalp for 1.5% preserves the fraction without resetting S1–S6 and SL. A genuinely invalid exit value is a separate [profile recovery](workspace.md#restore) case.
+### Which preset pays for the order?
+
+Editing B2 on A changes the group scale unless A keeps personal settings. Opening an order on B reads **B's** effective set. If B kept 250 USD, setting shared B2 to 100 leaves B at 250. First enabling personal settings copies the group. Re-enabling can restore a dormant set whose selection may already have been [changed by Lite](workspace.md#when-hiding-a-button-changes-the-next-order).
+
+The toolbar can render a hovered core while writes go to the active one. `manual_display_matches_write` compares the actual owners. Two shared cores can agree, two personal cores cannot. For a wheel step, seed from the scale about to be overwritten. For Enter or blur, also check which Manual and hook the field was editing. Writing a rounded 1% label back can erase a saved 0.56%.
+
+Hotkeys can already use a [Settings preview](workspace.md#where-a-draft-stops-being-private) while the order still reads live trading settings.
+
+On a fresh profile `write_newcomer_exit` checks the first connection's group when the first save with a connection consumes the flag. A neutral exit can become S1 at 1% with SL −2% enabled. A different existing exit survives. Later groups and a reset to defaults can have no selected S and disabled SL.
+
+On load, a compatible TP mode preserves valid amounts. An unknown mode with 1.5% can resolve to Scalp. A valid stored Normal mode rounds 1.5% to 2%. Check S selection too. [Import](workspace.md#follow-an-imported-value-into-the-order) can change the mode and slot independently.
+
+### Which price did the pointer choose?
+
+New Long first offers the key to Exchange Books, then to the chart's price zone. A claimed attempt ends there even if refused. Outside both, a unique market can permit an immediate entry. A configured mouse gesture for Market follows the aggressive-price calculation even in a separate column. A mouse binding to the New Long action over that column chooses a row limit.
+
+In Exchange Books, `RowBinding` carries a grid row and its target. At submission the panel resolves the column again, checks Ready and a fresh midpoint, then compares account, market, process, provider generation, USD size and grid geometry. A changed amount alone can produce a price-moved refusal. A volume update at the same target need not. TP and SL are resolved later by the entry path. Equal target values do not freeze those settings.
+
+A [row price](market.md#which-price-can-i-click) can be valid for one venue and unavailable for the next. A market gesture also needs an eligible target, although the row price will not set its limit.
 
 ## Price and size
 
-The last trade, touch and visible range answer different questions. A scrolled chart can end in the past. The last full book can be stale after its layer was turned off. Neither replaces the current opposite quote.
+`market_entry_price` constructs an aggressive **limit**. It requires the venue kind and a valid opposite touch. A long uses the higher of ask and usable last and multiplies by 1.02 on spot or 1.003 on futures and quarterly contracts. A short uses the lower of bid and usable last and divides by that factor. A scrolled chart edge or the last full book copied before hiding depth cannot substitute for the touch.
 
-* A book limit takes the row price. A pending order takes a trigger. Its eventual limit depends on a spread applied by the core.
-* `market_entry_price` needs a known venue kind and a positive ask for a long or bid for a short. It takes the higher of ask and usable last, or lower of bid and usable last. A long multiplies by 1.02 on spot or 1.003 on futures and quarterly contracts. A short divides by the same factor.
-* Spot ask 100, last 101 gives a buy limit of 103.02 before rounding. Losing the last gives 102. Losing the ask leaves no order to send. A market that moves past the limit can leave a remainder.
+At spot ask 100 and last 101 a long can reach 103.02 before rounding. With no last it can reach 102. With no ask the shortcut refuses, although a chosen chart limit can still have its own price. A move through the limit can leave a remainder. `latest_price` can read the last appended trade before falling back to last-price history and the market row. An [older trade arriving last](market.md#which-price-is-last) can change the price limit without moving the rightmost chart point.
 
-The crosshair can show the USD amount without looking up the market's quantity unit on every frame. Submission needs that unit. Missing data can therefore prevent a visible order size from going out. A valid explicit size in account units bypasses preset conversion. Otherwise the known minimum is compared in USD, equality passes and a smaller request is refused without rounding it up. An unknown floor leaves the venue check open. The phone uses the refusal from the sizing calculation. Conversion can fail for lack of a rate before checking the minimum. A second lookup could wrongly blame that minimum even with unchanged prices.
+### Which number sets the minimum?
 
-| 200 USD at 50,000 | Size sent | Before lot rounding and limits |
-|---|---|---|
-| Linear account with a USD rate of 1 | 200 divided by the rate, or 200 quote units | 0.004 coins |
-| Inverse market with a 100 USD contract | 200 divided by the order price, or 0.004 coins of collateral | Two contracts at that price |
+The order-rule lookup uses the catalogue provider, even when a different route supplies prints. `market_quantity_unit` treats a populated quote as coin quantities. With no quote, a positive contract size other than one selects contracts, one selects coins and an unusable size leaves the unit unknown. Resolve this from the market record. The brand or the word Futures alone cannot answer it.
 
-Row conversion can turn contracts back into coins and use the entry price for the remaining exit. Leverage of 5× does not turn the instruction into 1,000 USD. It can affect admission. A displayed ceiling can combine a per-order cap with a position limit. Available funds, existing exposure, reserved funds, price and lot size can still constrain the order.
+| 200 USD with order price 50,000 | Balance amount sent | Local minimum in USD | Quantity before further limits |
+|---|---|---|---|
+| Linear, account rate 1 | 200 divided by account USD rate = 200 quote units | Positive lot value times **quote** USD rate | 0.004 coins |
+| Inverse, 100 USD per contract | 200 divided by the order price = 0.004 collateral coins | At least one contract, or the higher market minimum, times 100 | Two contracts at that price |
+
+`manual_order_collateral_size` converts first. A missing conversion rate can be the refusal even below a known minimum. An unknown unit blocks conversion. A missing minimum leaves the later core and venue checks open. Equality passes the local minimum and a smaller amount is refused without rounding up. Preserve the reason from that calculation for the phone. Recomputing it later can report a different cause. A positive explicit **account-unit** override bypasses this preset conversion. The ordinary book path requires a USD result.
+
+`prospective_order_usd` skips the market-unit lookup on every chart frame but checks that the account base can be priced. The label can be visible before a unit arrives. Conversely an inverse order can use its own price as divisor even when the label lacks an account rate.
+
+**A button at exactly one contract.** On a live Binance quarterly market with a one-contract minimum of 100 USD, send 100 USD at a limit of 51,000. The terminal can pass the floor and send 100 / 51,000 coins. With last ask 50,000, the core's `OnMarketStart` values that collateral at about 98.04 USD for its one-contract check and can refuse it. With ask 52,000 the same check exceeds 100.
+
+Leverage can affect available margin and position capacity. It does not multiply the button's dollars. An emulator can raise a small amount to 1.5 minimum lots before later balance and step checks. A displayed maximum can combine a per-order cap with a position cap.
 
 ### When one click exceeds the preset
 
-Consider a Binance spot buy at an ask of 100 with a ten-coin per-order maximum. The terminal sends 100 USDT. Assume stable prices, sufficient balance and order capacity, a Manual strategy with one order per signal, `AutoSplitBuy` available and enabled, `OneOrderPerMarket` off, no hook or size modifiers. Let the core compute its own size from a balance percentage.
+Consider a Binance spot buy at 100 with an ask of 100 and a ten-coin per-order maximum. The terminal sends **100 USDT**. Assume stable prices, funds and order capacity, a Manual with one order per signal, splitting available, `AutoSplitBuy` on, `OneOrderPerMarket` off and no hook or modifiers. The core has its own order budget, for example from a balance percentage.
 
-| Core size | Possible submitted quantities | Why |
+| Core budget | Possible quantities submitted | Deciding condition |
 |---|---|---|
-| 1,000 | 1 coin | Equality with the maximum does not trigger splitting. The terminal size applies. |
-| 2,000 | 10 + 10 coins | Full pieces are counted from the core size at the ask. Their fixed quantity overrides the terminal size. With splitting off the same click would buy at most one coin here. |
-| 2,500 | 10 + 10 + 1 coins | More than 3% remains. The extra worker uses the terminal's 100 again, even though the unused core budget is 500. |
+| 1,000 | 1 coin | Equality with the maximum skips the split. The remote amount applies. |
+| 2,000 | 10 + 10 coins | `OnPumpSignalChoose` counts full pieces from the core budget at the ask. Each fixed quantity overrides the remote amount. With splitting off this example buys at most one coin. |
+| 2,500 | 10 + 10 + 1 coins | More than 3% remains. The extra worker has no fixed quantity. It uses the terminal's 100 again although 500 of the core budget remains. |
 
-Pausing strategy grids does not disable this split. These pieces can share a request tag and have **different UIDs**. One local [stop override](exits.md#stop-ownership) can bind to one of them. With separate exits at an entry of 100 a −2% override can leave one stop at 98 and another at the strategy's 95. Neither the button nor finding one protected row bounds the total exposure.
+The last piece can even **exceed** the leftover budget. With 2,080 the two full pieces leave 80, more than 3% of 2,080. The same final 100 can bring the total to 2,100 if all three placements succeed.
+
+Pausing strategy grids does not disable this split. Distinct workers can share the request tag. One local override can reach at most one of them, and [seeing both together can prevent either match](exits.md#when-one-click-produces-two-candidates).
 
 ## Who sets the exit
 
-The initial Manual choice can come from the core once enough information arrives. Seeding waits while a settings draft is open. Two terminals can then keep different choices on the same core. Resolution prefers a saved ID still belonging to a Manual strategy, then the saved name. Rename ID 1 from A to B and give ID 2 the name A. The pin keeps ID 1 until it ceases to resolve. The name can then find ID 2. A quick slot stores a name. Its menu merges duplicates after trimming. If two Manual strategies are called A, selecting the second by ID and pressing A can choose different strategies. The full picker must remain available unless a visible button resolves to the selected ID. Building the assignment menu only for the open slot on this core saves work without changing that decision.
+`tick_manual_strat_seed` waits for fresh client settings and enough strategy data before seeding an unconfigured terminal. An open Settings preview postpones it. Until there is a saved choice, the core's own Manual switch cannot by itself give the desktop order an ID. Two terminals on one core can settle on different choices.
 
-With a named choice enabled and the strategy subscription on, an empty list cannot confirm the choice and blocks entry. A populated list with no Manual strategies treats the mode as off. A list containing other Manual strategies but missing the selection refuses the chart entry. Disabling that subscription bypasses this missing-selection refusal. Only an enabled, resolved, nonzero ID lets the order name the strategy. The switch alone cannot decide whether to lock TP and S.
+| Current evidence | Result at entry |
+|---|---|
+| Saved Manual ID 1 renamed A → B, ID 2 now named A | `resolve_manual_selection` keeps ID 1 while it still denotes a Manual. Once it stops resolving, the saved name can find ID 2. A [key change](cores.md#identity) can discard the numeric pin. |
+| Two Manual strategies named A | A named slot takes the first matching trimmed name. The picker can still select the second by ID. Keep the picker reachable when no visible slot resolves to that ID. Build the assignment menu only for the open slot. [No slot table](workspace.md#follow-an-imported-value-into-the-order) has another meaning. |
+| An enabled choice without a matching ID or name | An empty list can block entry while a list containing only non-Manual strategies allows a bare buy. Check [what was received](strategies.md#when-the-pinned-manual-disappears). |
 
-For a buy limit at 102 crossing an ask of 100, the expected entry is 100. A fixed 1% target calculated now is 101. After a fill at 100.50 that target stays 101, whereas 1% from the fill gives 101.505 before rounding. `resolve_manual_order_terms` decides which instruction to send.
+### When is the take priced?
 
-* An active Manual normally owns its sell price. Ignoring that price allows a terminal target. The [strategy, hook and local edits](strategies.md#manual) determine which percentage is visible and which stop can follow the order. A hook can take over before the general planned-price rule runs.
-* Without Manual, a crossing limit can leave the calculation to the core if the expected price differs from the limit and fresh settings support the visible take. With a positive TP, stale settings, Scalp, leverage adjustment or random pricing keep the planned target of 101 in this example. A resting limit also gets a planned target, guarding against a later change of the core's TP while it waits. For a short use `entry / (1 + p/100)`. Later automatic moves of a working exit are separate decisions.
-* With futures ask and last both at 100, the shortcut computes a limit near 100.30. `manual_expected_fill` reads the touch **again**. If ask is still 100 the core may price the exit from the fill. If ask is now 101 the expected entry becomes the limit itself. The same bare order with positive TP can now carry a fixed sell.
-* Both order constructors pass the market-stop flag. Neither supplies a complete initial SL/TS/TP block. Only the ordinary constructor takes the positive planned sell. The pending path also skips the local stop follow-up. A trigger can wait hours and open at a price this client never observed. An edited Manual SL or a local pin at fill cannot be assumed to follow it. See [stop ownership](exits.md#stop-ownership).
+For a long limit at 102 crossing an ask of 100, expected entry is 100. A 1% target set now is 101. A mean fill of 100.50 would put a fill-based target at 101.505. For a short the terminal uses entry divided by (1 + percentage / 100). Compare the **first price calculation** before rounding, further corrections, joins and [exchange stops](exits.md#when-the-stop-can-sell).
+
+| Terms at `resolve_manual_order_terms` | What the terminal sends | Which later change matters? |
+|---|---|---|
+| Bare, expected entry strictly better than limit, fresh matching rules, main mode Normal or Extended, no TP leverage adjustment or random pricing | No planned price. Synchronise the effective exits. | The core can price from the actual fill. Another settings write before that calculation can change the percentage even after a successful echo. |
+| Bare, resting or exactly at touch | A positive take gives a fixed planned price. Synchronise exits too. | The limit can wait while another order changes shared TP. Its original plan survives. Exact equality at the ask and a limit one tick above it can therefore behave differently. |
+| Bare crossing with stale or unknown rules, Scalp, leverage adjustment or random pricing | A positive take gives an estimate fixed from expected entry. | Even when S is selected, the main **mode** participates in this choice. A better or worse fill changes the realised distance to that fixed price. |
+| Active Manual | Send its ID, skip group exit sync. Normally omit planned sell. Ignoring the strategy price permits a positive terminal plan. | `CheckBuyOrder` can use the explicit plan before ordinary strategy pricing. A [hook](strategies.md#manual) has an earlier branch. An ordinary Manual with zero effective sell can fall back to core pricing. Disabling automatic sale on the strategy can leave the acquired position without a take. |
+| Remote pending order | Send trigger, amount, side, optional strategy and market-stop flag. Bare pending still requests exit sync. | The pending constructor omits the planned sell even when the common resolver calculated it. It also skips the desktop stop follow-up. Check [the worker at trigger time](#a-trigger-is-already-a-worker). |
+
+Zero take produces no positive planned price. It is insufficient evidence that the core will leave the position without an exit. Both ordinary and pending requests carry the market-stop flag. Neither desktop constructor supplies a complete initial SL, trailing and TP section. A sell target, an activation threshold and an accepted conditional order are [different decisions](exits.md#fixed-prices-and-trailing-percentages).
+
+### When did the desktop last read the ask?
+
+At futures ask and last 100, an immediate long gets a limit near 100.30. `manual_expected_fill` reads again. If the ask is now 101, expected entry becomes the limit and a bare 1% target can become fixed at 101.303. If still 100, the core may price from the fill.
+
+`queue_visible_stop` can read the touch yet again. When the ask rises above the limit between those two reads, the stop matcher can record the buy as resting even though the take calculation saw a crossing. If the first line later shows only a better mean, the [matching rule](exits.md#matching-a-later-stop-to-one-order) may reject it. The phone passes one expected entry to both operations.
+
+**Ignore Sell Price uses another writer.** A plain Manual sets 5%, the core's own take is 2%, Ignore is on. Clear it locally. The terminal can now send the strategy ID without a planned sell. For a fill at 100 the first calculation can give 102 before the [configuration change](strategies.md#manual) reaches the core and 105 afterwards. Assume no hook, fixed override, stop or other adjustments.
 
 ## Dispatch
 
-1. `send_manual_limit` can register a stop intent before submitting to the session. A direct send error can undo that registration. Acceptance here means a local channel took the command. An open channel can outlive a connection.
-2. Live admission rejects a one-shot action outside readiness, queued before the current ready interval, or older than 15 seconds. That clock ends at admission. A later refusal cannot reach the synchronous rollback. A readiness check before queuing a sale or transfer can report a known outage immediately. The feed still needs its own check for a later disconnect. A discarded command never left. A missing reply after submission calls for reconciliation before retrying.
-3. `enqueue_order` and `next_action` put the required settings ahead of the order in this client's queue for this core. With `sync_exit` the order brings a copy of the effective exits and, without a strategy ID, `NoManualStrategy`. Editing a local preset and transmitting those terms happen at different times. Even an order with an explicit strategy and no exit sync needs a settings snapshot for the queue to advance.
-4. Buy at 100 with 1% TP, then at 99 with 2%. The queue combines adjacent settings edits up to each order. Combining across it could give the first order the second exit. Already satisfied changes can leave immediately. A sent edit waits up to five seconds for an echo. Matching temporary bans also requires the expected additions and removals. Three sends without confirmation can exhaust the front edit's budget. A local settings-send failure spends no attempt. Dropping the edit can release the order under different settings. The next edit gets its own attempts. Losing readiness clears this queue, orders included. A second client has its own queue and can overwrite even confirmed settings. See [other writers](strategies.md#writes) and [feed scheduling](runtime.md#feed).
-5. Immediately before the SDK call, `untradable_reason` can reject an ordinary or pending order against the client's own market snapshot and trading flag. `NewOrderTicket` confirms SDK enqueue. Market validation can still fail within the SDK. The receiving core also needs the right process, market and any named strategy. A stopped core can perform a [general Start](cores.md#readiness) in handling a trade. A refusal later in the operation need not restore the pause.
+| Last completed step | What is known | What can still intervene |
+|---|---|---|
+| `send_manual_limit` → session | The host may have registered a stop intent. A successful return means a local channel accepted the command. | Invalid terms or a closed channel can refuse immediately. An open channel can outlive readiness. A stop receiver whose sender disappears before SDK submission drops its wait. |
+| `recv_fresh` | A live action was dequeued during the same Ready interval and at most 15 seconds after enqueue. | A reconnect invalidates even a recent old click. The age check ends here. Desired settings and one-shot trades have [different admission rules](runtime.md#feed). |
+| `ClientSettingsSequence` | This client copied the order's terms and queued any required mutations ahead of it. Even an explicit-ID order with no exit sync needs a settings snapshot to advance. | The sequencer can wait beyond the original 15 seconds. Losing readiness drops these orders. Other clients have their own queues. |
+| SDK call | The client's own market snapshot can still reject the symbol or trading flag. `NewOrderTicket` confirms SDK admission. Validation within the SDK can still fail. | The core needs a matching process, market and any named strategy. A worker still has to obtain funds, clear filters and place an exchange order. [Which worker appeared?](#which-order-appeared) |
 
-**The next consumer of `NoManualStrategy`.** Once accepted, the mutation clears the core's shared `use_manual_strategy` switch. On a core that accepts remote zero-ID entries as bare, leaving the switch on still gives a bare remote limit and a bare pending order. A queue warning predicting substitution cannot establish what the core did. The same zero-ID order can already have a different [SL indication before the first fill](exits.md#before-the-first-fill). Then compare the next **local** manual entry, a [manual Join without a key](exits.md#joining-exits) and a [sale from Assets](exits.md#the-account-view). With the switch on and a valid core selection, each can pick up that Manual. With the switch off they lose that source. Two identical bare buys can thus lead to different management of the combined exit. The effect outlives the original worker until the shared setting changes again. A keyed Join resolves its own strategy. Another terminal's locally pinned ID can still be sent explicitly.
+Buy at 100 with 1% TP, then at 99 with 2%. `enqueue_order` inserts the group or personal exits for a synchronised order and `NoManualStrategy` if it has no ID. `next_action` combines adjacent settings changes only up to the next order. Combining across it could give the first order the second exit.
+
+An already satisfied edit can pass immediately. A successful settings send waits up to five seconds for an echo. Temporary bans also require the intended additions and removals. An unrelated update can release the wait without confirming the requested change.
+
+Three unconfirmed sends can exhaust the front mutation's attempts. A local settings-send failure spends no attempt on this queue. Dropping that mutation can let the order proceed with different settings. The next mutation gets its own budget. Even confirmation cannot prevent [another writer](strategies.md#writes) changing the setting later. Despite its name, the desktop's `sync_manual_settings` cleans up local state for departed sessions. A toolbar edit alone does not broadcast that generation to all group members.
+
+### Why a later cancel can run first
+
+1. Place a BTC bid at 99. The feed receives `PlaceOrder` and appends it to the client settings sequence. There is no worker UID yet.
+2. Press Cancel Buy for BTC. `drain_commands` handles `CancelMarketBuys` directly against the SDK snapshot. If both commands are in this drain, the sequence can still be waiting for its first drive. An outstanding settings echo can extend the gap across drains.
+3. An existing BTC bid at 98 can be targeted. The planned 99 cannot. Once settings permit, 99 can go out and fill on the next dip. If cancellation instead reaches the snapshot **after** the new `BuySet` appears, it can target both. A [fleet cancel](exits.md#cancel-which-orders) can also miss the market entirely before the first table row.
+
+The order sequence protects the relative order of settings and entries. It has no withdrawal operation for a queued entry. A successful cancellation of the old bid proves nothing about the new one. Distinguish this from [a cancellation dropped at admission](runtime.md#can-a-history-change-leave-a-live-entry-on-the-exchange).
+
+### What can change without a buy?
+
+* **Before entry dispatch.** A chart's Compact refusal happens before enqueue. In contrast `untradable_reason` runs after the settings sequence. A market the SDK now regards as untradable can yield no order **after** the core accepted new TP, SL, Stop Market and the Manual-switch change. Check an unrelated position still using [the shared stop](exits.md#before-the-first-fill) and a [spot sale dialog](exits.md#which-price-opens-the-spot-dialog).
+* **At the core.** `OP_Start` and `OP_StartPending` reject a missing market or missing nonzero strategy before a general Start. A valid request to a stopped core can start it and only then fail the occupied-market or size check. The pause can remain lifted. Check [other markets](cores.md#what-did-start-start).
+* **At the next decision.** With or without `NoManualStrategy`, the remote zero-ID request can be bare. `OnPumpSignalChoose` excludes a remote order from local Manual substitution. The remote pending path sets its candidate separately. A log predicting substitution cannot establish it.
+
+  Clearing the shared switch can already change the [unfilled SL indication](exits.md#before-the-first-fill). Until re-enabled it can remove the core's Manual choice from a local entry, a [manual Join](exits.md#joining-exits) and a [sale from Assets](exits.md#the-account-view). A keyed Join and another terminal's explicit ID have their own selection.
 
 ### A trigger is already a worker
 
-The core classifies a remote trigger against the ask on receipt. Above market for a long means a breakout, below means a pullback. A short reverses the direction. In phase `None` cancellation stops observation. No order is on the exchange yet. The core has already chosen an execution mode and counted a worker. It keeps the requested strategy as a candidate and the eventual limit separate from the trigger, using the general pending spread with an hourly-delta adjustment. Until the trigger, the published strategy ID can be zero and the candidate's filters and auto-cancel are inactive. A strategy's own pending path can already apply its checks and spread. On restoration a saved pending strategy can be looked up by **name**. A rename with the same ID need not preserve that link.
+`AddRemotePendingOrder` classifies the trigger against **ask on receipt**. Above ask for a long or below ask for a short selects a breakout. The other branch includes equality. The core stores the condition separately from the eventual limit, using general pending spread plus the hourly-delta adjustment. It starts a worker with the strategy held aside. Phase `None` can count against capacity and show strategy ID zero. Cancelling now stops observation. There is no exchange order yet.
 
-* **Direction.** A long breakout at 101 with ask 102 needs the average above 101 too. Equality fails, 101.1 passes this price test. At market 100 drag a breakout from 103 to 97. It still waits for prices **above** 97 and can fire immediately. A fresh long at 97 waits for both bid and average **below** 97.
-* **Amount.** Moving the pending target sends the old collateral size through the SDK. Keep both levels below the market for an inverse short, with no Manual, sufficient funds and a 0.5% spread. Move a 200 USD trigger from 50,000 to 60,000. At the resulting limit near 59,701.49, the original 0.004 coins represent 2.388 contracts of 100 USD each. A fresh click uses 200 / 60,000 coins and yields 1.990 contracts. Truncation to whole contracts leaves **two versus one**.
-* **Admission.** After the price test the core attaches the candidate and checks the market. Place both a long breakout at 103 and a pullback at 97 with the same Manual, no hook and `OneOrderPerMarket`. Both waiting workers already count. The upper one can find two when it triggers and finish without placing anything. The lower one can then enter alone. Cancel the lower one and let its slot clear before the breakout and the upper one can enter instead. The exchange book can be empty in both cases. An ordinary limit with the same Manual faces the occupied-market check before a second worker starts.
-* **Lifetime.** Waiting for the trigger does not age the eventual limit. Once live, cancellation must withdraw an actual order. An unmoved triggered entry with Manual can be cancelled after three seconds even with strategy auto-cancel disabled. A bare pending entry counts as automatically started and can use the general timer. A direct bare manual limit lacks that automatic-start condition.
-
-### Which order appeared
-
-A request number can follow the submission as a diagnostic tag. The published worker has a server UID, and replacing its exchange order can change the exchange ID again. A private fill can precede the placement reply. Reconcile cumulative fills and the live remainder before repeating an uncertain request. A public trade at the same price and quantity cannot identify the buyer. Retrying the buy can create a second position.
-
-| Observer | What the evidence allows |
+| Change one fact | Consequence |
 |---|---|
-| Exchange Books | The column shows “queued” for two seconds on local acceptance. It stays open to clicks and does not claim a UID. Even a single matching row could belong to an automatic strategy after the click was refused. A second click can submit another order. A [stop write](exits.md#stop-ownership) still needs a worker. |
-| Agent trace | `bind` compares the market, side and optional strategy with the baseline and accounts for old candidates, including completed orders. One apparently new row with an old candidate missing can be unproven after renumbering. |
-| Cancellation probe | **This can send a real cancellation.** Choosing the highest new `BuySet` UID within 3% of 98 would also admit another buy at 99 and could leave the test order working. Isolate trading probes from real accounts. Chart smoke sends no trade and the separate cancellation probe creates no order. For an addressed cancellation, use a previously identified test buy, verify Main, core, market, UID and phase together at dispatch, and stop if they changed. A later matching log line cannot repair a wrong target. |
+| Ask 102, long breakout 101, average 101 → 101.1 | `CheckPendingOrder` needs both ask and average strictly above the level. The lower test needs bid and average strictly below it. A short uses the opposite test for each kind. |
+| Move a long breakout from 103 to 97 while the market is 100, or create one at 97 | Moving changes price and amount fields but preserves the kind. The old breakout can fire immediately above 97. The fresh order waits below 97. [In transit](exits.md#a-command-in-flight) a targeted move can even meet an already working buy. |
+| Move an inverse short from 50,000 to 60,000, or create it at 60,000 | Keep both triggers below market, no Manual, USD 200, spread 0.5%, enough funds. At the limit near 59,701.49, moving the original 0.004 coins gives 2.388 contracts of 100 USD. A fresh 200 / 60,000 gives 1.990. Truncating to whole contracts leaves **two versus one**. |
+| Two waiting triggers on the same market, or one | Place a long breakout at 103 and a pullback at 97 with the same Manual and `OneOrderPerMarket`. On trigger the worker attaches its candidate, checks the market and can see two workers, including itself. It can finish without placing a bid. The other can later enter alone. Cancel the lower one and let its slot clear first, and the upper one can enter instead. Both books can start empty. |
+| Strategy pending vs remote pending | A strategy can already apply its own filters, spread and auto-cancel while waiting. The remote candidate only takes over after the trigger. Ordinary direct entry with the same Manual can check for occupancy before creating another worker. |
+| Trigger after hours of waiting vs a resting direct bid | The live entry clock starts again at placement. An unmoved triggered entry with Manual can auto-cancel at three seconds even with strategy auto-cancel off. A bare pending worker is automatically started and can use the general timer. A direct bare manual order lacks that condition. |
 
-### Which account was live
+### Which pending entries survive a restart?
 
-On a live core, an ordinary Manual limit with strategy emulation enabled and no hook can use an emulated engine. A remote pending entry with the same ID can select the core's **live** engine before attaching that Manual. The later emulation check used for sizing does not recreate the engine. This can reach live placement on Binance spot and futures. Conversely a live Manual can hand off to an emulated hook before the first published row. The row can reflect the current strategy while the [report](reports.md#identity) reflects the engine. The E label alone cannot rule out a live request.
+The saved remote pending record carries its side and spread. Strategy lookup can be by name, so retaining its ID through a rename need not preserve the candidate. A restored worker sets `WaitFirstPrice`. At a zero ask or average it can wait through ten minutes, or up to an hour while the market reports trading. Once a good price clears that flag, losing the same price can cancel the pending worker. A new order and a restored one can thus disappear at different times with the same empty chart.
 
-A permitted MoonFriend relay can precede the sender's own placement. Even an emulated Manual without a hook on A can pass trade terms and a size percentage to B. B decides with its own receiving strategy, auto-buy and filters. On A itself, a completed simulated exit can also cancel live entries on the same market under the [broad cancellation rule](exits.md#joining-exits). Excluding emulation from a [loss calculation](strategies.md#session-limits) does not isolate either path or [stop inheritance](exits.md#the-account-view). To distinguish them, capture outgoing requests in an isolated environment without live accounts. Only exchange replies or private events establish actual acceptance.
+### Which account was live?
+
+A worker chooses its engine on creation. On a live core a direct Manual with emulation enabled and no hook can get an emulated engine. A **remote pending** worker with the same requested ID can get a live engine **before** the Manual attaches. The later sizing decision does not recreate the engine. This path can reach live placement on Binance spot and futures.
+
+A live Manual can hand off to an emulated hook before first publication. The row can reflect the hook while the [report](reports.md#identity) and [manual Join](exits.md#joining-exits) follow the worker's live engine.
+
+An allowed MoonFriend relay can precede the sender's own placement. An emulated Manual without a hook on A can pass terms and a size percentage to B. B decides with its own receiver, automatic buy and filters.
+
+On A a simulated sale can [cancel real bids](exits.md#when-a-sale-removes-another-entry) and a hidden simulated stop can [move to a real position](exits.md#two-sides-of-one-close). [Cancel All in core settings](exits.md#which-symbol-reaches-cancel-all) has its own exchange engine. Excluding such a row from a [loss calculation](strategies.md#session-limits) cannot isolate those paths. Verify requests on isolated fixtures. Only exchange replies or private events establish actual acceptance.
+
+### Which order appeared?
+
+A request tag can follow submission. The server worker has its own UID. Replacing an exchange order can change the exchange ID while that worker persists. A private fill can precede the placement answer. Reconcile cumulative executions and the live remainder before repeating an uncertain request. A public trade at the same price and size cannot identify the buyer.
+
+| Observer | What it actually establishes |
+|---|---|
+| Exchange Books | “Queued” for two seconds means local acceptance. The column remains clickable. A second press can submit another order. Even one matching row could belong to an automatic strategy after a failed click. [Stop assignment](exits.md#matching-a-later-stop-to-one-order) needs its own evidence. |
+| Agent trace | `bind` matches market, side and optional strategy against the baseline, accounting for old candidates including completed ones. With one apparently new order but an old candidate missing, renumbering can leave the result unproven. |
+| Cancellation timing probe | **This sends a real cancellation.** Use an isolated known test bid. `test_buy` requires the supplied UID to identify a unique untouched long BuySet on that market. The probe checks Main, process, authority, active line and a presented frame before dispatch. It creates no order. A nearest price or largest UID could instead select somebody else's bid. |
+
+For that probe, a close inferred from missing rows is insufficient. The line must end as Cancel. Compare elapsed time from submission to presentation with time from the [line's close](exits.md#when-a-line-outlives-a-row) to the [matching presented revision](runtime.md#which-changes-deserve-a-frame).
 
 ### Why the displays disagree
 
-The core can send a complete image or changed sections. The SDK merges revisions by section. Stop revision 12 can arrive before execution 11 and still leave room for that execution section. An unknown worker needs a full description. Catalogue reconciliation and a state request repair the mirror without repeating the trade. A valid mirror can wait for its market to load before appearing. A replacement core process invalidates the old mirror.
+An SDK mirror merges revisions by section. Stop revision 12 can arrive before execution 11 without excluding that execution section. An unknown worker needs a full description. Catalogue reconciliation and a state request repair the mirror without repeating the trade. Publication can also await market data. A replacement process invalidates the SDK mirror. The retained [line history](exits.md#when-a-line-outlives-a-row) has its own retirement rules.
 
-Line and table publication have separate 50 and 250 ms limits. A short patch can still require walking the snapshot. [Desktop trace points](runtime.md#rows) can update lines alone. On the station they trigger a table update. Neither interval promises a visible frame. A [missing line](exits.md#when-a-line-outlives-a-row) can reflect an explicit end, process replacement, expiry of a local drag preview or cleanup after complete updates. A partial batch omitting the UID cannot establish closure. Compare the requested target, working price and mean fill. For a trade completed entirely during disconnection, look for the [report and separate trace](reports.md#picture).
+A trace point can update only lines on desktop but trigger a table on Station. [Separate publication clocks](runtime.md#rows) can leave the line and the row out of step. For a trade completed entirely while disconnected, check the [report and trace](reports.md#picture).
 
-The strategy caption takes the largest UID with a nonempty name among unfinished market rows. UIDs can be random. An unfilled simulated A can supply that name even when B just bought and only real orders contribute to profit. The latest detect has its own selection. A first fill can also change the age caption without changing line geometry. A redraw tied only to geometry misses the new table evidence.
+`collect_open_stats` takes the largest UID with a nonempty strategy name among unfinished market rows **before** applying Real or Emulator filters to positions. UIDs need not be chronological. An unfilled simulated A can supply the caption while B just bought and only real rows contribute to P&L. The latest detect has its own selection. Position age needs a usable fill time. It can change without a change in line geometry.
 
-At a current price of 120, a long of one at 100 and a short of one at 110 net to zero coins but give +10 before fees. The percentage uses unsigned entry costs. Another long of one without an entry price brings gross exposure to 360. Counting all known quantities gives net +1 while only priced legs support that +10. A calculation that adds signed quantity only after `order_pnl` succeeds drops that third leg. Scrolling into history must leave the current mark intact. See the [partial-entry estimate](exits.md#phase) for a different cause of excess P&L.
+At mark 120, a long of one at 100 and a short of one at 110 net to zero and give +10 before fees. The percentage uses unsigned entry costs. Add one long without a usable entry price. Gross exposure becomes 360 and net quantity +1. Only priced legs support the +10. The [chart and Orders](market.md#which-price-values-the-position) can mark these legs at different prices. For a different cause of excess P&L, follow [three fills out of ten](exits.md#phase).

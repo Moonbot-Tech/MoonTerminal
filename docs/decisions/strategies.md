@@ -2,72 +2,128 @@
 
 [Decision map](../DECISIONS.md) · [Research](research.md#apply) → **Edit and run** → [Entry](orders.md) → [Version evidence](#history)
 
-[Live bids](#the-order-already-on-the-book) · [Start](#checked-running-and-allowed-to-trade) · [Copy](#copy-or-move) · [Restore](#an-old-exit-and-a-restored-id) · [Triggers](#what-remains-after-clearing-a-key) · [Loss limits](#session-limits) · [Manual](#manual) · [Two writers](#writes) · [History](#history)
+You double a MoonShot entry. Saving the new size can preserve the existing bid’s place in the queue. Refreshing working buys can cost that place. Both actions can end with the same number in the editor.
 
-A trader doubles a MoonShot entry. Saving the size for the next order can preserve the existing bid's place in the queue. Refreshing the bids already out can cost that place. Both actions can leave exactly the same number in the editor.
+| What the trader wants | Decisions to follow |
+|---|---|
+| Change the next entry or replace bids now | [Draft and submission](#apply) → [what was confirmed](#which-edit-came-back) → [working order](#the-order-already-on-the-book) |
+| Start only this folder | [Which checks travel](#checked-running-and-allowed-to-trade) → [Compact markets and hooks](#two-effects-of-a-stopped-strategy) → [filters](#a-signal-without-an-order) |
+| Move a setup without losing it | [Which copy](#copy-or-move) → [source retirement](#when-can-the-source-be-removed) → [old worker with a reused ID](#an-old-exit-and-a-restored-id) |
+| Explain an unexpected sale or a blocked next order | [Trigger key lifetime](#what-remains-after-clearing-a-key) → [delayed sale](#when-an-unfilled-bid-can-sell-another-position) → [session limits](#session-limits) |
+| Change protection for one click | [Manual and hook](#manual) → [who writes the setting](#writes) → [per-order stop](exits.md#stop-ownership) |
+| Undo a list edit or recover an old setup | [Which ban survives](#what-undo-can-remove) · [version history](#history) · [Station sync](#when-two-observers-disagree) |
 
-The terminal identifies a strategy by core and `StrategyID`. Names also serve as references, paths group rows and order can decide [which strategy manages a joined exit](exits.md#joining-exits). The selected row, next launch selection, currently active IDs and live workers can all differ.
+A core and `StrategyID` identify a row. Names can link rows. Path and order affect grouping and [who gets a joined exit](exits.md#joining-exits). The worker already managing the trade can outlive all of these choices.
 
 ## Apply
 
-1. `edited_field_value` prefers the local draft, then a change in an outstanding edit, then the published row and finally a schema default. A missing value need not mean Off. A mixed selection offers the fields shared by the relevant schemas and kinds. A rule that hides an editor cannot turn off the core's own check.
-2. `apply_field_edits` compares the captured plan with the current workspace, values and targets. Drafts in scope can include rows no longer selected. Invalid free text can stay in the editor. Sendable edits go out by core. A local error on B can return before clearing the drafts even though A already accepted its packet. Repeating Apply can send A another edit.
-3. `handle_edit_fields` delegates to `edit_fields`. A changed signal type determines which fields can be stored. A missing strategy, an unsupported field for the new kind and a value outside its type or range have different failure paths. Other fields can still go out. Compare numbers at field precision. Formatting both values to six decimals can hide a change from 0.000123 to 0.00012345. A fractional threshold accepted by search may be invalid in an integer field. [Tuner writes](research.md#apply) need at least one applicable change before adding a comment.
-4. The basis for the next edit includes confirmed rows, outstanding desired snapshots, local creations and pending changes to row order. A subsequent SL edit here can already carry a new TP before the first reply. With unchanged ID sequence and folder tree, only changed rows need transmission. **A list delta still contains whole strategies.** In a compact record, omitted fields in the sender's dictionary can take defaults. An existing field outside that dictionary is untouched by this step. New strategies start with their own defaults.
-5. Applying the row can change another strategy. Resolving a subordinate MoonHook by name can enable its AutoBuy, zero its separate size and uncheck it for independent Start. A renamed copy need not receive the link. A returned row shows what the core currently reports. Persistence across a core restart requires successful storage as well.
+**What number did the trader edit?** `edited_field_value` prefers the local draft, then the change in an outstanding edit, then the published value and finally the schema default. A missing field can have a nonzero default. A mixed selection offers fields shared by the relevant strategies. Hiding a field does not disable the core condition using it.
 
-**Two terminals.** Start with TP 1%, SL −2%. A sends TP 3%. B changes SL to −4%. At equal format and a later edit date, B can win with **TP 1%** if it built the row before seeing A's change. If B saw the new row first, it sends TP 3%. Neither button log identifies the basis.
+**What leaves the editor?** Drafts belong to a core, ID and field. Select A, change its SL, select B and change its TP. Apply can still include A. `FieldEditPlan` captures drafts inside workspace scope, including the values. The click compares the current plan, workspace generation and existence of all targets. A disappeared row can stop the action. An invalid text draft can instead stay behind while the sendable fields go.
 
-**Two edits of the same ID.** The edit date advances to at least the previous date plus one. `strategy_ver` describes the format. At equal date and format the SDK compares content, including check, kind, path and schema defaults. A match is `Confirmed`. A different value is `Adjusted`, for example MoonShot reducing three orders to one. A revision ahead in one coordinate and no older in the other can yield `Superseded`. A later date with an older format does not meet that test. At 45 seconds `TimedOut` can leave an open edit that a later snapshot still resolves.
+Once submission starts, a local error on B can return before clearing the drafts even though A already accepted a packet. Repeating Apply can send A again.
 
-The SDK replaces its set of outstanding snapshots on staging, with one current wait per ID. Two quick edits can thus share one eventual echo. An acknowledgement cursor separates older observations on this core, without proving which click authored the next one. If the first reply and a still-open second edit arrive together, a consumer clearing the wait on the first reply can copy a stale row. On a quiet core a delayed acknowledgement needs the changed rows from the same snapshot published first. No fresh event may arrive to correct them. A strategy publication can also request an Orders table refresh. Conversely the strategy tree tracks unfinished orders even if no strategy changed. Reusing the tree solely by strategy revision would miss the first working order.
+**What does the receiver get?** `edit_fields` checks the intended kind after a SignalType change. A missing ID, a field absent on that kind and an invalid typed value are separate refusals. Other fields can still go. Six-decimal formatting can hide a change from 0.000123 to 0.00012345. A fractional search result may not fit an integer. [Tuner writes](research.md#which-change-reaches-each-target) need at least one applicable change before adding a comment.
 
-The editor banner can show one result. First take the newest note for each (core, strategy ID) after that core's cursor. A later confirmation cancels the relevance of an earlier adjustment for that pair. Only then rank supersession above adjustment among the remaining pairs. This needs just the winning note for display. Ranking all unread notes first can revive a resolved conflict. A menu or tuner still needs to retain an independent wait for A after sending to B.
+### Why editing SL can put an old TP back
+
+Start with TP 1%, SL −2%. A requests TP 3%, then SL −4% before the first reply. `rebuild_sync` overlays open edits on confirmed rows, replays pending creations and preserves pending order. The second write can already carry **3%**. If another terminal B still sees 1% when preparing the SL edit, B’s later row at equal format can restore **1%**. Compare the two submitted rows, even when the actions in the log mention identical SL.
+
+* With unchanged ID sequence and folder tree the sender can transmit only changed rows. **A row delta still contains whole strategies.** Inside a compact row an omitted dictionary field can take its default. An existing field outside the dictionary is untouched by that step. A keep marker counts as read and prevents defaulting a value the client cannot express.
+* The core handles individual parameter dates separately from full-list order and folder dates. An accepted field need not imply that the same writer’s row order won. Resolving a subordinate MoonHook by name can also enable its AutoBuy, zero its own size and uncheck it for independent Start. A renamed copy can miss that link.
+
+### Which edit came back?
+
+The new date advances to at least the previous date plus one. `strategy_ver` denotes format. At equal date and format the SDK compares content including check, kind, path and schema defaults. Equal content confirms. A difference can return `Adjusted`, for example MoonShot reducing three orders to one. A revision ahead on one coordinate and no older on the other can supersede the request. A later date with an older format fails that test.
+
+A timeout at 45 seconds leaves an open edit. A later snapshot can still settle it.
+
+| Reader | What it may conclude |
+|---|---|
+| Menu or tuner awaiting one edit | `resolve_strategy_edit` checks the core incarnation, then an open edit for this ID, then the newest note past its cursor. An old timeout already visible at submission cannot time out the next click. Two quick changes can share one eventual echo. |
+| Editor banner | Take the newest note per core and ID before ranking supersession above adjustment. A later confirmation cancels an earlier adjustment for that pair. Cursors belong to each core separately. |
+| Orders and the tree | Publish changed rows before the resolutions from their snapshot. The core may go quiet. A strategy publication can request an Orders refresh. Conversely the tree tracks unfinished workers even without a strategy edit. |
+| Version archive | A returned row is usable before [the archive transaction](#history) commits. A core restart still needs successful storage on the core. |
 
 ### The order already on the book
 
-`can_refresh_buys` requires no open edits on the affected cores and a MoonShot edit to `OrderSize`, `Short`, `EmulatorMode` or `AutoCancelBuy`. The refresh instruction goes with the **batch**. The core checks actual changes and also recognises `OrderSizePercent`. That field alone does not unlock the button. Include it in a batch with a qualifying change and it can affect refresh.
+Suppose A rests at 98 for ten coins. You request twenty. The next price move could trade through 98 before the core acts.
 
-The core marks working `BuySet` entries for affected strategies. A timer pass skips workers that changed phase and requests cancellation of one still-working entry. Normal selection then decides whether a replacement qualifies. If three coins fill meanwhile, they still need an [exit](exits.md#phase). If the market falls out of selection, there may be no new bid. A settings confirmation is compatible with either outcome.
+* **Ordinary Apply** leaves the existing quantity alone on this path. Copied protection and the outstanding exchange order have their own lifetimes. The worker can still reread other strategy fields. At 12:25 change an all-day schedule to minutes 15–20 and save the size. The next filter pass can cancel this very bid because the window is closed. The end of the window alone does not sell a position. Compare [time selection](research.md#the-last-permitted-minute).
+* **Refresh working buys** first needs no open edits on the affected cores and a MoonShot edit to `OrderSize`, `Short`, `EmulatorMode` or `AutoCancelBuy`. `can_refresh_buys` evaluates the proposed kind. This option applies to the batch. The core checks for actual value changes and includes `OrderSizePercent`. That field alone cannot unlock the button. Include it on a second shot alongside a qualifying change and both can trigger refresh.
+* The core flags active `BuySet` workers for changed strategies. `RefreshMoonShotOrder` skips those that already changed phase and requests cancellation of **one** remaining entry per pass. A confirmed edit can precede the first cancel. If three fill while the cancellation travels, those three still need an [exit](exits.md#phase). The rest can remain executable until cancelled. Normal selection determines whether another bid qualifies. There may never be a twenty-coin order.
 
-An existing worker can reread the edited strategy even though copied protection and the exchange order have their own lifetimes. At 12:25 change an all-day shot to minutes 15 through 20 of each hour and edit the size **without** a refresh. The old quantity can remain, but the next filter pass can cancel the bid because the schedule is now closed. The end of this window alone does not sell an existing position. Compare the [time boundary in replay](research.md#apply).
+**What does a size of 20 mean?** For an automatic spot short selling the trader's own coins with percentage sizing, the holding includes 60 free, 30 reserved and ten already sold that workers still have to buy back. Using all 100 keeps the next 20% at 20 coins before restrictions, ten per step on an equal two-step grid. The holding can be refreshed periodically. Actual availability still constrains each order.
 
-**What does a size of 20 mean?** For an automatic spot short selling the trader's own coins with percentage sizing, the holding includes 60 free, 30 reserved and ten already sold that workers still have to buy back. Using all 100 keeps the next 20% at 20 coins before restrictions, ten per step on an equal two-step grid. The holding can be refreshed periodically. Actual availability still constrains each order. For a remote entry a positive non-Manual strategy size can replace the amount sent. Even Manual can [split one request into multiple full orders](orders.md#when-one-click-exceeds-the-preset).
+For a remote entry a positive non-Manual strategy size can replace the amount sent. Even Manual can [split one request into multiple full orders](orders.md#when-one-click-exceeds-the-preset).
 
 ## Checked, running and allowed to trade
 
-A folder contains a hundred strategies. A trader checks 65, filters the list to five and presses Start. **All 65 can start.** The outcome changes when the filter hides the entire core.
+A folder contains 100 strategies. You check 65, filter down to five and press Start. **All 65 can start.** Hide every row of that core with a narrowing filter and it can drop out of the plan instead.
 
-* A folder checkbox acts on matching descendants. The five can all be checked with other children left unchecked. The active-only filter reads confirmed activity. A checked row, a stopped core and a row with an unfinished order answer different questions.
-* Start checked narrows **cores** through navigation. On each included core `core_start_stop_targets` overlays staged checks on **all** rows. A staged uncheck is a target too because it needs sending. Only check changes accompany Start. Unapplied field edits stay out. The toolbar captures a plan and the click rebuilds it. A changed plan or workspace generation can invalidate the whole action even after A → B → A. An already running core with no targets can still be stopped.
-* A phone toggle can send checks alone. A stale combined action can also lose its Start or Stop and keep the checks. A failed check edit can still be followed by a Start attempt. On the combined path the core applies selection before starting permitted algorithms. Stop leaves selection available for later.
-* `SelectionGuard` tracks queued checks, SDK selection, confirmed selection and acknowledgements by request UID. The active set arrives separately, sometimes before the descriptions. Another terminal can change it immediately. A check mark after reconnect cannot establish a launch. Disabling one of two active strategies requires the expected active set, settled checks and no conflicting edits before asking to run the remaining selection. Otherwise a newly checked neighbour could start. A wait for removal ends on Stop or disappearance of the requested active ID. For the last ID this path returns `LastActive` without sending Stop.
-* **Profit Monitor** selects cores differently. A row button gets the row's cores. The fleet header, when enabled, gets active connections in active groups before the display preset. An entire hidden core can receive Start. Dispatch skips offline cores and those confirmed in the requested state. It sends no checks or edits from Strategies.
+| Action | What changes | What stays independent |
+|---|---|---|
+| Check the filtered folder | Matching descendants acquire staged checks. The five can all be checked with others still clear. | Confirmed activity, orders already in progress and [Enabled only in Report](reports.md#which-strategies-count-today) need their own updates. |
+| Start checked in Strategies | Navigation selects cores. `core_start_stop_targets` overlays staged checks on **all rows** there. A staged uncheck counts because it needs sending. | Only changed checks accompany Start. Unapplied size, SL and list drafts stay behind. A running core with no targets can still receive Stop. |
+| Phone toggle | Can send just the checks. A combined action that aged out can also lose Start or Stop while keeping checks. | A checked strategy can stay stopped. |
+| Profit Monitor | A row button takes that row’s cores. The [fleet button](cores.md#what-did-start-start) can reach an entire hidden core before the display preset. Dispatch skips offline cores and those confirmed in the requested state. | Neither button picks up the Strategies panel’s edits or checks. |
 
-The tree can share one visible traversal for keyboard navigation, Shift ranges and Select All. A moving keyboard or paste cursor and the start of a Shift range have different jobs. Extending A → B → C then back to B should still select from A. Text typed into search must stay with that field. A formula suggestion belongs to the visible editable field for the same selection. Reusing a widget by field name alone can insert it into another strategy or a historical view. Conversely, deleting B's draft need not discard A's cursor. A late reveal of a new row must yield to an explicit selection, including a version.
+The Strategies click rebuilds the plan. A changed target or workspace generation can invalidate it even after A → B → A. Once queued, `strategies_action` attempts the checks individually and can still attempt Start after a check failure. On the combined path the core applies selection before starting permitted algorithms. Stop leaves selection available for later. Active IDs arrive separately, sometimes before descriptions. Another terminal can change them immediately.
+
+**Why disabling A checks C.** A and B are active. C has just been checked. To disable A, `disable_running_strategy` would uncheck it and issue Start again. That would also launch C, so the command refuses. It needs a settled list, matching active IDs and checks on the other rows, and no open edits.
+
+`SelectionGuard` tracks queued checks and the request UID. Stop or A's disappearance from active IDs ends the removal wait. With A alone active, `LastActive` returns without sending Stop.
+
+### What a selection can change
+
+The tree can share one visible traversal for keyboard navigation, Shift ranges and Select All. A keyboard or paste cursor can move without moving the start of a Shift range. Extending A → B → C then back to B should still select from A.
+
+Text typed into search must stay with that field. A formula suggestion belongs to the visible editable field for the same selection. Reusing a widget by field name alone can insert it into another strategy or a historical view. Conversely, deleting B's draft need not discard A's cursor. A late reveal of a new row must yield to an explicit selection, including a version.
 
 ### Two effects of a stopped strategy
 
-**Compact catalogue.** A stopped but checked strategy still contributes its whitelist. With the strategy feed enabled, `WhitelistWatch` takes the first nonempty union as a baseline. Seeing BTC first and then BTC plus SOL can request expansion on a supported Compact core. Seeing both for the first time does not. The core rereads the whole current selection. At the 400-market expansion ceiling, success with zero added can leave SOL unavailable. Unchecking does not unload markets. Disappearance from a nonempty complete set can suggest a restart, while an empty set has a separate early return. [A shared quote](market.md#provider) still cannot make SOL tradable on that core.
+**Compact catalogue.** A stopped but checked strategy still contributes its whitelist. With the strategy feed enabled, `WhitelistWatch` takes the first nonempty union as a baseline. Seeing BTC first and then BTC plus SOL can request expansion on a supported Compact core. Seeing both for the first time does not. A failed expansion restores the earlier observation for a later attempt. A successful reply with zero additions can settle it silently.
 
-**An empty hook.** When filters fail and an unfilled bid is confirmed cancelled, a hook worker can retain the instruction for up to ten minutes under the same `BuySet` UID with no exchange order. Repeated refusal during the wait does not restart the deadline. An ordinary hook needs an active strategy to resume. A manually placed hook can retain its manual origin through Stop. After two seconds of suitable conditions and another hook check it can post again. A fill, cancellation of the instruction itself or expiry ends this opportunity. After core restart, restoring a saved manual hook can involve new price, balance and filter checks against its saved distance. The return of a hook cannot establish that the old limit survived.
+The core rereads the whole current selection. At the 400-market expansion ceiling, success with zero added can leave SOL unavailable. Unchecking does not unload markets. Disappearance from a nonempty complete set can suggest a restart, while an empty set has a separate early return.
+
+[A shared quote](market.md#when-sharing-a-feed-loses-a-market) still cannot make SOL tradable on that core. Conversely, checking a folder copy can change another account’s quote provider without starting a strategy.
+
+**An empty hook.** When filters fail and an unfilled bid is confirmed cancelled, a hook worker can retain the instruction for up to ten minutes under the same `BuySet` UID with no exchange order. Repeated refusal during the wait does not restart the deadline.
+
+An ordinary hook needs an active strategy to resume. A manually placed hook can retain its manual origin through Stop. After two seconds of suitable conditions and another hook check it can post again. A fill, cancellation of the instruction itself or expiry ends this opportunity.
+
+After core restart, restoring a saved manual hook can involve new price, balance and filter checks against its saved distance. The return of a hook cannot establish that the old limit survived.
 
 ## Copy or move
 
-| Operation | What survives | Where the two paths diverge |
+First choose what to carry. A draft, a confirmed row and the currently checked folder can all differ on the same screen.
+
+| Action | What travels | What the destination does |
 |---|---|---|
-| Copy a section | Visible draft or selected version, excluding identity. Differences become target drafts. Values already matching the destination can clear stale drafts. | Edit SL without Apply, then copy the whole row. The row clipboard instead takes published data. External text must pass the target's parser and schema. Equal names do not imply equal defaults. |
-| Move or reorder within one core | ID survives. Path and order can change independently and have their own dates. | Returning to the same path needs no new date. An empty local folder can still have descendants to move. Expiry of a local reorder preview cannot retract a submitted sequence or prevent it appearing in a later full write. |
-| Create on another core | A free name and new ID. Creation starts unchecked. References by name resolve again on the destination. | If `OrderSizePercent` was omitted, 20 can become a currency amount. A checked selection for a future run requires a separate instruction. [Moving a core](cores.md#updates-and-moves) can preserve IDs and transfer selection separately. |
-| Cut from A to B | Destination creation precedes source retirement. `reconcile_cut_followups` waits up to 45 seconds for names, then rechecks scope and builds a source plan using ID, name, path and eligibility. | A matching name can belong to someone else. It cannot establish the assigned ID, accepted revision, fields or units. A row can exist on both cores. |
+| Copy a section | Displayed values including drafts or a selected version, excluding identity | Stage differences on the target. Matching values can clear stale drafts. |
+| Copy rows | Published settings even if an unapplied SL is visible | Create new unchecked IDs. The destination picks unused names. Hook references by name resolve again. |
+| Copy a folder internally | Published rows plus effective checks, including staged checks. Copying a whole core root omits checks. Selected descendants already inside a selected parent need only one copy. | Create unchecked, then `confirmed_checks` sends checks alone for verified new IDs. No Start accompanies them. |
+| Paste the same text back from another editor | Without the matching clipboard metadata, external text goes through the recipient’s parser and schema. | Identical text alone cannot recover placement or the checked-folder intent. |
+| Move or reorder on the same core | ID survives. Path and order have separate dates. | Returning to the same path needs no new date. A local empty folder can still have descendants. Expiry of a preview cannot recall a submitted order. |
 
-**When can the source be removed?** For a cut to preserve the strategy, compare each newly assigned destination ID and its returned revision with the intended fields and units. A newer revision, significant adjustment, pending edit or omitted size unit leaves that source unsafe to remove. Back on A, the original connection, authority, current list, row date, name and path still matter. Local unchecking cannot prove the strategy stopped. A new draft or outstanding write on that ID matters even before the SDK exposes it. An unrelated edit on a neighbour need not block it. Closing the owning window can end its wait and name reservation while already sent creations survive. Reservations can prevent collisions within one terminal while waiting, never across clients.
+`insert_specs` reserves nonzero IDs against the live list, pending creations and known history, including deleted and individually forgotten IDs available to the feed. This keeps a copy separate from an [explicit restoration](#history). Moving an entire [core](cores.md#updates-and-moves) can preserve IDs and carry checks separately.
 
-To preserve checks on a folder copy without issuing Start, apply them separately to confirmed new IDs. That requires evidence of the folder copy. Identical text pasted from an external editor, a single strategy, a cut and Paste to All after cutting cannot establish that intent. Pasting to all remains a copy even with one visible recipient.
+An oversized folder path can prevent one row from going while others go. The wire limit is 255 **UTF-8 bytes**. On ordinary edits the core can preserve a longer existing path when the terminal sends it back as root.
 
-**Deletion.** The delete path needs the strategy unchecked and inactive. The core checks activity again. An omitted row in a full list alone is no deletion command. Deleting a strategy does not withdraw an accepted exchange order. For a folder compare the original ID set and individual eligibility again. A new row changes membership. Starting one of the original two changes eligibility with unchanged membership. Each removal needs the original folder context if cleanup is requested. A late third row can keep the folder alive when the core tests emptiness.
+### When can the source be removed?
 
-Analytics can delete report rows alone or continue through Stop, strategy deletion, report removal and empty-folder cleanup. An already confirmed sequence on A must keep that address when the user switches to B, subject to connection, scope and unchanged target. Losing authority, failure or cancellation ends the continuation. Report-only removal has its own current scope. An unsent tree dialog has no such continuation. See [history returning after deletion](reports.md#why-deleted-history-can-return).
+A cut across cores is a copy followed by a conditional deletion. `paste_cut` rebuilds the source from current rows at paste. Moving a folder can therefore include a child added since Cut. Paste to All clears the move intent even with only one visible destination. A cut folder does not carry checks to the new IDs.
+
+1. **Wait on B.** The terminal reserves names while the owning window waits, but another client can still use one. `PendingCreate::poll` follows the assigned IDs on the original Ready connection for up to 45 seconds. Losing that connection, closing the owner or timing out can end follow-up while submitted rows survive. An outstanding echo for one queued row can hold the batch.
+2. **Separate results per row.** `created_strategies` compares the creation date, returned row and resolution. A supersession, recorded field change, non-service omission or still-open edit prevents verification. If `OrderSizePercent` was lost, 20 could be a currency amount. A visible row with the right name is insufficient to check the copy or delete its source.
+3. **Revisit A.** `reconcile_creates` rechecks both scopes, source connection and current list. Staged checks, drafts or open edits on the source ID keep that row. The original name, path and edit date must still match. Checked or active rows stay too. A changed neighbour need not block moving the others. `DeleteTarget::submit` also checks for a later queued edit before the SDK exposes it.
+4. **Retire only what is still safe.** Each eligible row gets an explicit deletion with the relevant folder context. A late child can keep the folder alive. A failed removal can leave both copies. Omitting a row in a full list is insufficient to delete it. Deletion itself leaves accepted exchange orders to their workers.
+
+A direct folder deletion must reconsider both membership and individual eligibility. Adding a third child changes membership. Starting one of the original two changes eligibility with unchanged membership.
+
+**Deletion from Analytics.** Analytics can remove report rows alone or continue through strategy disablement and deletion. An inactive checked row needs a check change and acknowledgement. An active row takes the [guarded restart path](#checked-running-and-allowed-to-trade). `DisableWait` needs the row clear of both checks and activity. Only after it disappears from the strategy list can the report deletion proceed. A failed later step can leave report rows without a live strategy.
+
+A confirmed sequence on A retains that address after selecting B, subject to authority, connection and unchanged target. Failure or cancellation ends the continuation. An unsent tree dialog has no such continuation. See [why history can return](reports.md#why-deleted-history-can-return).
 
 ### An old exit and a restored ID
 
@@ -101,11 +157,18 @@ With only key 7 fresh five seconds ago, any-key mode and a 60-second default, co
 | `7,8` | Invalid whitespace-delimited list | Commas can separate keys. 7 suffices. Bulk removal of token 7 leaves the combined token intact, unlike `7 8`. |
 | `7 203` | Marks 203 out of range | The invalid list can block entry despite the valid 7. |
 
-**The same mark can force a sale.** B holds ten coins bought at 100 with a take at 110. It lists 7 in both `TriggerKeysBL` and `SellByTriggerBL`. An unfilled shot in strategy A on the same core and market can supply the mark. Listing 7 for sale alone without a live matching ban is insufficient. A normal resting shot also rechecks filters and can cancel even with `CancelByTriggerBL` off. An ordinary entry with ongoing filter checks disabled can depend on that separate cancellation switch after the initial check.
+### When an unfilled bid can sell another position
 
-1. Clear 7 before B checks it and prevent refresh. The take can remain at 110. Once B sees the ban the exit decision survives clearing the key. Keys and the sell formula run before the `SellByFilters` switch.
-2. With `SellByFiltersDelay` five seconds and price limits permitting, the worker immediately moves the take towards the last buy price, say 101. If four fill and the key is cleared, the other six can still go to [Panic](exits.md#panic) once elapsed time exceeds the delay. The worker remembers when it decided but rereads the strategy's delay. A fill during replacement further reduces the remainder.
-3. If all ten sell at 101 first, the move below 95% of the original 110 can change the reported reason to `Manual Sell`. A trader dragging 110 to 109 can instead leave `Sell Price`. On this ordinary shot both replacements can stop automatic `PriceDown`. The [reason](research.md#who-decided-to-sell) can exclude the automatic sale from the [tuner sample](research.md#evidence) and admit the manual one. An excluded row may cease to retain its own tape, though overlapping trades can keep the data. Use the timing of the actual move and fill to identify the cause.
+B holds ten coins bought at 100 with a take at 110. It lists 7 in both `TriggerKeysBL` and `SellByTriggerBL`. An unfilled shot in strategy A on the same core and market can supply the mark. Listing 7 for sale alone without a live matching ban is insufficient. A normal resting shot also rechecks filters and can cancel even with `CancelByTriggerBL` off. An ordinary entry with ongoing filter checks disabled can depend on that separate cancellation switch after the initial check.
+
+1. Clear 7 before B checks it and prevent refresh. The take can remain at 110. Once B sees the ban the exit decision survives clearing the key. Keys and the sell formula run before the `SellByFilters` switch. A delay below 0.1 seconds can go straight to Panic.
+2. With `SellByFiltersDelay` five seconds and price limits permitting, the worker requests a move towards the last buy price, say 101 on the long. A short starts from the last sell. A missing side can fall back to the last trade, then the ask. The allowed drop and isolated liquidation guard can constrain the target.
+
+   If four fill and the key is cleared, the other six can still go to [Panic](exits.md#panic) once elapsed time exceeds the delay. The worker remembers when it decided but rereads the strategy's delay. A fill during replacement further reduces the remainder.
+
+3. If all ten sell at 101 first, the move below 95% of the original 110 can change the reported reason to `Manual Sell`. A trader dragging 110 to 109 can instead leave `Sell Price`. On this ordinary shot both replacements can stop automatic `PriceDown`.
+
+   The [reason](research.md#who-decided-to-sell) can exclude the automatic sale from the [tuner sample](research.md#evidence) and admit the manual one. The row can lose its claim on [desktop tape](research.md#which-tapes-survive-cleanup) while Station keeps the interval. Use the timing of the actual move and fill to identify the cause.
 
 ### Session limits
 
@@ -119,38 +182,73 @@ A [joined exit](exits.md#joining-exits) can remove neighbouring entries and paus
 
 ## Manual
 
-The [choice for manual entry](orders.md#who-sets-the-exit) is local to the connection. Changing `UseHookStrategy` edits the strategy itself on the core. The displayed hook can already reflect an outstanding edit while stop selection still uses the returned strategy. `exit_source` keeps the Manual ID for an empty hook and searches by name for a named one. A rename can preserve the pinned Manual and break its hook reference.
+A trader can choose a different Manual strategy on each terminal connected to the same core. The next entry carries the explicit ID. The core’s shared Manual switch can still affect [a later exit or Join](orders.md#dispatch). Changing `UseHookStrategy` edits the actual strategy for everyone.
 
-**Which price applies?** When the strategy owns the sale, zero `SellPrice` on a plain Manual can use the core's main take. A working hook can derive its own sale from movement. An unknown hook target cannot be inferred from a saved group percentage. Ignoring the strategy price gives the terminal responsibility for the target. At expected entry 100, S3 of 1.5% means 101.50. If a seeded overlay still supplies 0.5%, the [planned sell](orders.md#who-sets-the-exit) can instead be 100.50. To preserve the visible target, read the group or personal set, including its active S slot. Changing the strategy's own field to fix one click would affect other trades.
+### When the pinned Manual disappears
 
-The Ignore Sell Price switch writes shared configuration. A local preference can bridge up to 35 seconds before an echo. The confirmed setting regains control when that echo arrives. Keeping it for the full period after confirmation can mask another terminal's reversal. Compare off → on → off on the core between two UI passes. A change to an unrelated field cannot distinguish that sequence from an unanswered click. A local off echo already on screen cannot confirm a newly requested off after an intervening on.
+A Manual choice belongs to one terminal and connection. The [entry resolver](orders.md#who-sets-the-exit) uses the saved ID while it still denotes a Manual. Renaming it can leave the pin intact. Reusing that ID for a different Manual can therefore beat a matching name elsewhere. A key change can discard the pin without discarding the name.
 
-**Which stop applies?** Seeding the overlay only once per core, Manual ID and resolved source would hide later changes to that same source. The core can keep Manual when `HookPriceDistance` is zero even with a named hook. A missing hook or schema leaves the strategy's protection unresolved. Substituting the saved group's stop could send a [per-order override](exits.md#stop-ownership) to the wrong trade.
+With a named choice on and strategy delivery enabled, compare these outcomes before submitting the [entry](orders.md#who-sets-the-exit).
 
-The overlay reads the current source and keeps only the trader’s explicit edits for that source. Editing a percentage must leave later changes to the enable switch effective. Changing hooks must not transfer the old override. Applying the manual input limit to a −25% strategy stop would move it to −20% without a trader edit. With core-managed `mb_logic` a local adjustment is locked. The [shared Manual switch](orders.md#dispatch) used for a later sale or Join remains a separate decision.
+| Returned list | Outcome at order preparation |
+|---|---|
+| Empty, or other Manuals present without the chosen ID or name | `manual_strat_unresolved` can refuse the click. |
+| Nonempty but contains no Manual | The effective switch is off. Ordinary order terms can apply. |
+| Chosen Manual present, named hook missing | A strategy ID is available for entry. The terminal cannot establish the hook’s protection. A dash does not mean a zero stop. |
+
+Disabling the strategies feed bypasses that missing-name refusal. Verify the resolved ID on the actual command. A hook label can already show an outstanding edit while stop selection still uses the returned strategy.
+
+### Who owns the next take and stop?
+
+* **Take.** With strategy pricing, zero `SellPrice` on a plain Manual can use the core’s main take. A working hook can derive its own sale from movement. Ignoring the strategy price gives the terminal responsibility for the target. At expected entry 100 and S3 of 1.5%, the planned price is 101.50. A stale overlay of 0.5% would give 100.50. The order therefore reads the effective personal or group exit set including its active S slot. Editing the strategy to fix this one click would affect other trades.
+* **Ignore Sell Price** writes shared configuration. `IgnoreSellLocal::pending` bridges up to 35 seconds using a revision for this field. An unrelated setting cannot confirm a click. One matching change releases the local choice. Two changes can return off → on → off between frames, in which case the current core value wins. Conversely an old off still on screen cannot confirm a new off requested after a pending on.
+* **Stop.** `exit_source_strategy` uses Manual when the hook name is empty or the resolved hook has zero `HookPriceDistance`. Otherwise it follows the named MoonHook. The overlay reads the current source and keeps only explicit local changes for that source. Editing percentage alone leaves a later change to the enable switch effective. Switching to a different hook ignores that override. Clamping a strategy’s −25% stop to the −20% input limit would silently change protection.
+* **Second packet.** With `mb_logic` on, local editing is locked and no extra stop goes out. Even unlocked, `queue_visible_stop` needs an explicit edit, the same readable source and an effective difference. Two disabled stops agree regardless of percentage. A fixed enabled level needs a valid expected price. Follow the [later UID match](exits.md#stop-ownership) before treating the visible stop as protection on the exchange.
 
 ## Writes
 
-Three addresses can differ. The draft has a source, Apply has a recipient set, and each recipient has its own current basis. A compact dialog can issue immediate actions such as toggling emulation even if the trader later cancels the remaining fields. A chart switch need not change the draft owner. Losing access or replacing the [original process](cores.md#identity) invalidates that address. A delta applied to the owner's fresh state can preserve unrelated TP and leverage edits where a stale whole page would undo them.
+Before applying a settings page separate three addresses. Who supplied the draft? Which cores will receive it? Which current settings will each overlay? A chart switch can leave the owner unchanged. Losing access or replacing [the original process](cores.md#identity) invalidates it. Some actions, including a compact emulation toggle, can go immediately and survive cancellation of the rest of the dialog.
 
-* A permanent exclusion has an enable switch. Adding a coin already present can still enable the list. A strategy exclusion edits `CoinsBlackList` on one ID. A temporary ban expires. Undo can restore only the remaining time of the old ban. A second click before confirmation must account for the pending change, while a new external edit can change the basis again. Removing a ban cannot recall an order already submitted.
-* The compact queue composes additions and removals up to the next order and must match the resulting ban for each affected coin. An unrelated echo cannot settle it. Even starring one market can use a full configuration write. Sending a page taken before a compact SL echo can put the old SL back. The usual wait for that queue to drain has an [automation exception](runtime.md#feed). A second terminal can still write between reading and sending.
-* Selecting A then B directly can discard the old draft. A → A+B → B retains an overlapping recipient at every step. The resulting fields selected for Apply can differ.
+### Changing recipients while editing
 
-Lift one coin from the anchor core's blacklist while editing A and B. The immediate action targets A. If the list was untouched, advance the baseline as well as the draft. Otherwise a later Apply of an unrelated setting could copy A's blacklist to B. If the trader **already staged a common list**, the lift changes that draft and the field must stay selected. Each recipient gets its own page with earlier pending changes and the selected fields overlaid.
+Selecting A then B directly can discard the original draft. A → A+B → B retains an overlapping recipient at every step. When lifting a coin from A’s blacklist while editing both, the immediate action goes to A. If the list was untouched, advance the baseline as well as the draft. Otherwise applying an unrelated field can copy A’s blacklist to B. With a common list **already staged**, lifting the coin changes that draft and the list must remain selected. Each recipient needs its own fresh page with pending changes and selected fields overlaid.
+
+The compact settings queue composes additions and removals up to the next order. The echo must match the resulting ban per affected coin. An unrelated reply cannot settle it. Even starring a market can use a whole configuration write. Sending a page captured before a compact SL echo can put the old SL back. The usual wait for that queue to drain has an [automation exception](runtime.md#feed). A second terminal can still write between reading and sending.
+
+### What Undo can remove
+
+The permanent core blacklist has both text and an enable switch. A strategy exclusion edits `CoinsBlackList` on one ID. A temporary ban expires. Undo can restore only the remaining duration. None of these actions recalls an accepted order.
+
+1. Add BTC, then ETH before the BTC echo. `SentBlacklist` recognises earlier states during the 15-second wait and composes ETH with the pending list. A different published edit can replace the basis. [Tuner list writes](research.md#which-change-reaches-each-target) need to see this pending state too.
+2. Undo the first addition. `BlacklistAdd::revert` can remove BTC while preserving ETH. If BTC was removed and added again by a later action, the first Undo no longer owns it. A later explicit enable choice also prevents restoring a stale disabled flag. After the wait expires the old action cannot undo newer work.
+3. Start instead with BTC already present in a disabled list. Adding it can still enable the list. The batch path can remember an enable-only change for Undo. A single-token insertion with nothing newly inserted provides no such undo operation.
 
 ## History
 
-Routine strategy reconciliation can merge with the SDK's local list and recreate a row missing from the core. Missing a deletion message therefore differs from receiving it. An explicit authoritative reload can replace that local basis, including outstanding edits started since the request. This exchange does not read the archive. After a [reconnect](cores.md#readiness), old rows useful for inspection do not establish a current list and schema for writing. A replacement process may republish identical content. An unchanged signature alone cannot prove fresh receipt.
+### Which copy survives a restart?
 
-`apply_full_set` keeps head metadata and versions of significant content. Under a policy ignoring size, changing 100 to 200 can advance the head without creating a new version. A later significant SL edit records the full row with 200. The core's own journal can record both edits. In that journal Active can reflect selection. A missing ID in a **nonempty** full observation closes its version and marks the head deleted. An empty set skips that cleanup. Restoring unchanged content can reopen the last interval.
+Routine SDK reconciliation can merge with a local list and recreate a row absent on the core if a deletion message was missed. An authoritative reload can instead replace that basis, including outstanding edits started since the request. Neither operation reads the strategy archive. After a [reconnect](cores.md#readiness), a retained row can be useful for inspection while list and schema are still stale for writing. A new process can send identical content. An unchanged signature cannot establish fresh receipt.
 
-| Action | Which fields return |
+The archive takes a full observation with schema defaults. `apply_strategy_delivery_ack` advances its delivered generation only on commit. A refused or failed delivery needs retry even on a quiet core. First observation after connection leaves authorship unknown. Later `LocalStratEdits` marks **specific IDs** for 30 seconds, including the IDs assigned to new copies. Another client editing the same ID inside that interval can still look local. The core’s own saved-edit journal can include changes made while both terminal and Station were offline.
+
+### Restore the settings or the identity?
+
+Suppose history ignores size. Changing 100 to 200 can update head metadata without creating a version. A later significant SL edit records the full row with 200. `apply_full_set` marks an absent ID deleted only on a **nonempty** full observation. Restoring unchanged significant content can reopen the latest interval. Deleting the last row and observing an empty list is a different case.
+
+| Action | What returns |
 |---|---|
-| Restore fields on a live strategy | Compare against today's schema and exclusions. Replace that ID's drafts with differences and wait for Apply. |
-| Restore a deleted strategy | Combine head kind and path with the latest version's fields and send the old ID unchecked. Before the SL edit above this can restore 100. An [old worker](#an-old-exit-and-a-restored-id) can still hold the previous strategy. |
-| Forget a deleted strategy | Clear its local history. This does not issue an exchange cancellation. |
+| Restore fields on a live strategy | `stage_version_into_current` compares against today’s kind, defaults and exclusions. It replaces that ID’s drafts with differences, possibly clearing all of them. Apply is still required. |
+| Restore a deleted strategy | Combine head kind and path with the latest version’s fields. Submit the old ID unchecked if absent. Before the significant SL edit this can restore 100. An [old worker](#an-old-exit-and-a-restored-id) can still refer to the earlier object. |
+| Forget a deleted strategy | Remove local versions and mark the cutoff on this machine. No order is cancelled. The Station copy has its own lifetime. |
 
-A version starts at observation time, at least one millisecond after the previous start. A local authorship hint can cover the whole core for 30 seconds after creation. Another client's change can receive it. Assigned IDs allow narrower marking. Station sync can skip matching version counts and first and last start times. That shortcut does not compare every field. Combining observations can move the recorded boundary earlier and reassign trades without changing any live setting.
+### When two observers disagree
 
-`version_at` takes the latest start at or before an instant for the core and ID. In a gap after deletion it can identify the last preceding version. `load_raw_json_at` seeks a covering interval and can fall back to the **earliest** record. Version statistics count entries in the report's time interval, including open rows, but sum profit only for closed ones. They do not inherit the visible report filters. A liquidation lacking an ID can introduce a name lookup. Compare [attribution within one second](reports.md#time), the actual captured inputs and the [replay basis](research.md#evidence) before reading any version as the settings that governed a particular order.
+A version starts at observation time, at least one millisecond after the previous start. A terminal can first see B at 12:05 while an Account station saw it at 12:03. A 12:04 entry can move from A to B after sync with **no live edit**. The lighter Reports station has no such archive.
+
+* A unique [Station mapping](cores.md#station) identifies the chain. Equal count and equal first and last starts can skip comparison, even with different contents in the middle. The terminal takes a safety snapshot before the first incoming merge. A failed snapshot blocks that pass.
+* `merge_chain` aligns significant contents in sequence, with the station first on both sides. It can take the earlier start for a shared row, preserve each observer’s own dump and return missing versions to the station. A local purge excludes incoming observations before its cutoff. Newer ones can still arrive. Each chain keeps up to 4,096 versions.
+* Two observers ignoring size can therefore agree on version boundaries while retaining different raw sizes. A match on formatted version, author or time alone cannot establish the terms of a particular entry.
+
+`version_at` takes the latest start at or before an instant for the core and ID. In a gap after deletion it can identify the last preceding version. `load_raw_json_at` seeks a covering interval and can fall back to the **earliest** record.
+
+Version statistics count entries inside each stored interval, including open rows and hidden trades, but sum profit only for closed ones in one known currency. They do not inherit the visible report filters. A liquidation with no stored ID can acquire a name in Report while remaining absent from those statistics. Compare [attribution within one second](reports.md#time), the actual captured inputs and the [replay basis](research.md#evidence) before reading any version as the settings that governed a particular order.

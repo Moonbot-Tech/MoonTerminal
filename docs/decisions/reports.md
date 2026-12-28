@@ -2,15 +2,21 @@
 
 [Decision map](../DECISIONS.md) · [Live exit](exits.md) → **Report replica** → [Analytics](#money) · [Trade picture](#picture) · [Replay](research.md)
 
-[IDs](#identity) · [Recovery](#recovery) · [Deletion](#why-deleted-history-can-return) · [Period](#time) · [Version](#same-last-record-three-results) · [Returns](#money) · [Drawdown](#five-closes-and-three-drawdowns) · [Fills](#what-filled) · [Shared history](#how-opening-one-trade-changes-another-replay)
+A position opened yesterday. You changed its stop, lost the connection and came back after it closed. Today's profit and an older strategy version can both acquire the loss. Neither records the path of the stop. Check [where the order rested](#where-was-the-order) separately from [how much sold](#what-filled) and [which prices the recording contains](market.md#what-price-did-the-stop-see).
 
-A strategy opened a position yesterday. The trader changed its stop and disconnected. Today the position closed. Today's realised profit changed, yesterday's entry count stayed put and an older strategy version acquired a loss. None of those numbers identifies the stop that actually governed the exit.
+| What the trader needs | Follow these decisions |
+|---|---|
+| Recover a missing trade | [Which ID](#identity) → [what the replica checked](#recovery) → [deletion and resync](#why-deleted-history-can-return) · [damaged or busy store](#which-store-failed) |
+| Reproduce a selection in a file or on Main | [Period and positions](#which-trades-count) → [current checks](#which-strategies-count-today) → [which filter travels](#from-a-report-row-to-main) |
+| Explain a changing total | [Clock](#time) · [same last record](#same-last-record-three-results) · [settlement](#when-another-trade-changes-a-liquidation) · [exchange rate](#money) |
+| Reconcile volume, profit and risk | [Size and leverage](#one-trade-four-amounts) · [funding](#funding-and-liquidations) · [drawdown inside a bucket](#five-closes-and-three-drawdowns) |
+| Recreate the exit | [Order path](#where-was-the-order) → [observed portions](#what-filled) → [available prints](#how-far-did-recording-get) → [effect on another simulation](#how-opening-one-trade-changes-another-replay) |
 
 ## Identity
 
 An exit placed on the market can already give the report an entry with no close date. Cancelling that exit can remove the provisional row. Completion can update it or create a closed row directly. A disappearing row, a replacement take and a closed position therefore need separate evidence. Check the [worker and remaining quantity](exits.md#phase) before interpreting a change in the report.
 
-Follow entry placement, entry completion, exit placement and final close even for a short. `BoughtQ` describes the entry and `Quantity` the exit. A [joined exit](exits.md#joining-exits) can sell more than one worker bought. Each leg has its own average. Neither average gives the order of fills.
+Follow entry placement, entry completion, exit placement and final close even for a short. `BoughtQ` describes the entry and `Quantity` the exit. A [joined exit](exits.md#joining-exits) can sell more than one worker bought. Each leg has its own average. Neither average gives the order of fills. A [phone chart](channels.md#when-the-order-disappears) can even select a nearby trade by the time a cancelled bid ended.
 
 | Question | Key and lifetime | Distinguishing case |
 |---|---|---|
@@ -22,49 +28,102 @@ Follow entry placement, entry completion, exit placement and final close even fo
 
 ## Recovery
 
-Suppose live traffic has delivered 105, the last contiguous page ended at 95 and 90 has no close date. Compare three independent ways yesterday's figures can change.
+Suppose the terminal has received record 105 live, committed catch-up through 95 and still shows record 90 open. A check of **the last trade** misses three different changes.
 
-1. **Coverage.** Startup starts fresh without local rows. Otherwise a checkpoint takes precedence. Without it a frontier of 95 resumes at 96. Only with neither does the local maximum imply 106. Committing a page and its frontier together prevents a newer live row from concealing the missing middle.
-2. **Membership.** Removing 92 leaves the maximum unchanged. `SyncComplete` can mark the core synchronised and retire its legacy rows while the checkpoint still awaits the alive map. The map transaction hides or restores rows on the covered portion and commits its checkpoint. Do not infer absence outside that portion.
-3. **Contents.** Closing 90 leaves even membership unchanged. Rechecking open rows at connection revisits earlier open IDs in batches of up to 100. Comparing the last ID or counting rows misses this result.
+| What happened offline | What discovers it | What can still be wrong |
+|---|---|---|
+| The terminal missed 96–104 | `startup_start` uses a saved epoch and next ID first whenever local rows exist. With no checkpoint, a frontier of 95 means ask from 96. | Taking the larger of the cursor and 106 loses nine trades. Only a replica with rows but neither cursor nor frontier falls back to the maximum plus one. |
+| The core hid 92 | `scan_alive_map` compares local rows within the covered range. A cleared bit hides the row, a set bit can restore it. | The map cannot distinguish retention from user action. A later **live** upsert lacking `deleted` clears that flag. A catch-up page missing the field leaves it alone. |
+| The core closed 90 | `OpenRowsWalk` revisits visible open IDs on connection, newest first in groups of 100. Each completion must name the outstanding set before the walk can continue below its smallest ID. | Membership and maximum can both be unchanged. Try 101 open rows with the oldest closing offline. Submitting both requests together replaces the SDK’s outstanding set. |
+
+**What survives another interruption?** A page and its frontier commit together. A first live row on a fresh replica pins zero even if its ID is 105. A page can advance a provisional resume point while a checkpoint still wins. `SyncComplete` can retire legacy rows and trigger [a fresh check of settlement units](#when-another-trade-changes-a-liquidation). Only the transaction applying visibility stores the new checkpoint and retires the frontier. Without a column to store visibility that last step cannot run.
+
+**What if the core started a new database?** It can already have grown past 105 and reused 90. A saved epoch distinguishes these histories. Without it a numeric resume can leave the old contents for a reused, still-visible closed ID. The map cannot correct those values. A detected recreation clears rows and checkpoint together and records frontier zero. Without local rows the next start asks for everything even if an old checkpoint remains.
+
+### When the history writer delays trading
 
 The writer batches up to 512 **messages**, each potentially a page. Failed attempts must keep the candidate state, frontier, pending acknowledgements and post-commit actions together. Compare retrying before commit with losing an acknowledgement after it. A queued page cannot authorise the next page. Check commit and write health before acknowledgement. [Publication](runtime.md#publication), valuation and a visible refresh can all follow at different times.
 
-**A stalled report can matter to a live order.** Waiting for space in the 16,384-message queue would hold the feed while an entry cancellation waits. After the [15-second deadline](orders.md#dispatch) the entry can remain executable. The nonblocking sender stops admission across all its copies at the first rejected message. Silently dropping it and acknowledging later pages would leave a hole. Accepted pages may still commit. Check both a transient busy database and a stopped writer. In the latter case old numbers can remain readable, but a [move](cores.md#updates-and-moves) cannot treat an unaccepted flush as proof of storage.
+The feed cannot wait for disk without risking a [late Cancel](runtime.md#can-a-history-change-leave-a-live-entry-on-the-exchange). If the shared queue fills, accepted pages can still commit but later pages stop entering. Old reports on another core can remain readable and fall behind. A [move](cores.md#move-with-history) also needs its own flush to succeed.
 
 ### Which store failed?
 
 **Which database did the picture read?** With a known ReportUID, [Telegram pictures](channels.md#pictures) call `trade_lines` before checking for drawable prints. Even an unsent picture can expose damage to the trace archive. `read_many` attributes a failed query to that file. Treating it as report corruption could stop a healthy report writer between commit and acknowledgement. A busy file does not establish corruption.
 
+Eight report readers can hold slots while another request waits up to three seconds. `FailKind::Exhausted` also covers failure to open the database. Cancelling a superseded wait has a different result. A Main history read can omit the valuation database because its markers use native amounts. It still needs strategy metadata for [selection and colours](#from-a-report-row-to-main).
+
 A failed query can involve reports, strategies, order lines and valuation. Recovery needs evidence about the file itself under exclusive access. A confirmed bad attachment with healthy reports should leave reports writable. An unresolved diagnosis can still prevent updates. Retrying in native currency makes sense for unavailable valuation. It cannot recover missing strategy membership or lines.
 
-A fresh replica after confirmed damage can start with zero rows and grow on download. A read-only old table stays still under the same connection status. With same-disk retirement of originals, compare interruption just after publishing the file list with interruption after moving the main database. In the first case the live file can be checked again. In the second, account for its WAL and shared memory before creating a replacement. A conflicting set needs preservation. Moving originals saves a second full copy, but the returning pages still need space. A rebuildable rate cache costs recalculation instead. Check its join key even with a recognised schema version. Two rates for one key can multiply a single profit.
+A fresh replica after confirmed damage can start with zero rows and grow on download. A read-only old table stays still under the same connection status.
 
-Before replacing a station replica consider [retired core numbers](cores.md#station). With 8 and 9 configured and 10 surviving only in damaged history, the largest visible UID cannot safely assign the next one. Preserving the highest known number lets existing cores continue while assignment waits. Likewise, retaining access to legacy history can be the only way to read an offline archive. During live migration a close present in both sources can count twice until the legacy rows retire. Version statistics read only the replica.
+With same-disk retirement of originals, compare interruption just after publishing the file list with interruption after moving the main database. In the first case the live file can be checked again. In the second, account for its WAL and shared memory before creating a replacement. A conflicting set needs preservation. Moving originals saves a second full copy, but the returning pages still need space.
+
+A rebuildable rate cache costs recalculation instead. Check its join key even with a recognised schema version. Two rates for one key can multiply a single profit.
+
+Before replacing a station replica consider [retired core numbers](cores.md#station). With 8 and 9 configured and 10 surviving only in damaged history, the largest visible UID cannot safely assign the next one. Preserving the highest known number lets existing cores continue while assignment waits.
+
+Retaining access to legacy history can be the only way to read an offline archive. During live migration a close present in both sources can count twice until the legacy rows retire. Version statistics read only the replica.
 
 ### Why deleted history can return
 
 Hiding selected rows goes to each owning core with record numbers and the epoch read at selection. One core can accept while another refuses. Submission, answer, local flag and visible disappearance are separate transitions. Hiding a row can leave it in [version statistics](#time).
 
-Local storage deletion captures UIDs and stores at confirmation. If one core starts synchronising, rechecking eligibility can remove it without adding a newly selected core. For a connected core with reports enabled, `ForgetCore` can request fresh history after deletion commits and earlier pages are acknowledged. An earlier request can be overtaken by a restart of catch-up. Rows still on the core can refill the disk. An offline configured core has no immediate download. An archived UID without a connection can lose even its offset history and sync metadata.
+Local storage deletion captures UIDs and stores at confirmation. If one core starts synchronising, rechecking eligibility can remove it without adding a newly selected core. For a connected core with reports enabled, `ForgetCore` can request fresh history after deletion commits and earlier pages are acknowledged.
+
+Until the first page of the expected replacement sync arrives, `apply_page` can skip an old page while allowing its acknowledgement. Alive maps wait too. Restarting the feed clears that wait. This protects the reset from a page already in flight.
+
+Rows still on the core can refill the disk. An offline configured core has no immediate download. An archived UID without a connection can lose even its offset history and sync metadata.
 
 The Traces choice can remove **both** line archives and observed exit portions. A retained recent order path can come back from the core or station. Reading the same report page cannot replay missed private fills. Deleting rows also need not shrink a database file immediately. Compare reusable pages with space returned to the filesystem. Where daily compaction requires at least 10% free pages, a smaller purge can be fully committed without a rewrite.
 
 ## Which trades count
 
-A strategy or coin report starts with its own all-time scope. The host forces closed trades and a close-date axis. Opening it from the table must preserve the ordinary report's period and open-position choices. An open position from yesterday can qualify for Yesterday by entry, but has no close in that past day.
+**Positions or realised results?** A strategy or coin report starts with its own all-time scope and forces closed trades by close time. Returning to the ordinary report should recover its period, date basis and open-position choice.
 
-A mixed read reserves places for open positions first. With ten open and 600 closed, the 500-row table fits only 490 closed rows. Totals can cover all 600. If more positions qualify than fit, distinguish selecting the latest entries on a common clock from sorting the selected block by a displayed column. Open rows have no close time to sort. A positive floating profit cannot stand in for the numeric close date.
+A position opened yesterday can qualify for Yesterday by entry. With a close-date filter it has no close yesterday. A range reaching the present can include it in a separate open block. A positive numeric `CloseDate` distinguishes the two blocks. Floating profit cannot stand in for that field.
 
-Export rereads up to 200,000 rows. Summing its entire column can include positions. To preserve a requested export across a file picker, capture filters, columns, order and zone at the click. A later matching close can still enter when the file is chosen. A workspace change can invalidate the request even if Auto changed the core. A log dialog already bound to a trade can finish its own read across that change, with display time following the header. Compare this with a [tuner snapshot](research.md#sample) captured before leaving the page.
+A mixed read reserves places for open positions first. Ten open and 600 closed leave room for 490 closed rows under the 500-row cap. Totals can cover all 600. If open positions alone exceed the cap, distinguish choosing the latest entries on a common clock from sorting the admitted rows by the visible column.
 
-Totals, the strategy picker and the page have different costs. An empty all-core filter and explicitly listing every core can yield identical money. Only the former may also need distinct contributors per period. Union the contributing core IDs across physical sources. Two sources mentioning A do not make two cores. Removing an unused count must preserve the eligible-entry predicate used by sums. In the picker, a direct ID query and a recovered-name arm need the same parameters in the same order. Check periods shorter and longer than a day with and without recovery.
+### Which strategies count today?
 
-Distinguish a changed question from an update to the same one. When a panel returns, compare a quiet midnight with a new close in the same period. The former can change the query without changing a row. The latter can allow an already running result to display while a refresh follows. A busy background read can leave marked previous figures for the same question. Carrying those figures across a changed period would answer the wrong question. The monitor's current table can roll over while its day view still belongs to the chosen month.
+You stopped a strategy but left it checked. Yesterday’s loss still appears under **Enabled only**. Uncheck it and let the [strategy replica](strategies.md#history) catch up. The loss can disappear while [an existing take still works](strategies.md#an-old-exit-and-a-restored-id). This filter asks which strategies are checked and undeleted **now**.
+
+Exact keys, name and enabled state intersect. All use the effective core and ID, including [recovered liquidation names](#funding-and-liquidations). The picker clears all three predicates when discovering choices. Otherwise an unchecked strategy could vanish from the menu needed to investigate it.
+
+In the coin field, `IO` is a substring. A trailing space switches to the exact ticker and its underscore suffixes, so `IO_0626` can stay but `IOTA` drops out. Preserve that distinction in the picker’s cache key.
+
+| Evidence at read time | Enabled only | Name mask |
+|---|---|---|
+| The replica knows A but has no row for A’s strategy 7 | Drops 7. An effective zero ID stays. | With readable names, `shot` drops an unnamed row while `!shot` keeps it. Even a deleted head can supply a name. |
+| No strategy heads for B yet | Keeps B’s trades. `enabled_filter_bypassed` can warn about unclassified rows. | Same rule for an unknown name. |
+| No usable attachment or missing identity columns | Keeps rows it cannot judge. | Even an exclusion-only mask matches nothing. There is no usable lookup for this source. |
+| A required head scan fails after attachment | The read fails. | The read fails. |
+
+A [folder copy](strategies.md#copy-or-move) can create a new unchecked ID, then check it without starting it. Reusing an ID can bring old losses under today’s name and check. [Version statistics](#same-last-record-three-results) answer a different question.
+
+### From a Report row to Main
+
+A row still shows A’s short while a new query for longs is running. `report_chart_history` takes the **published** filter, the row’s coin spelling and its stable focus key. The click still needs a resolvable market on A and current workspace authority. A second press can land on another row after the comment pane opens, so only the first ordinary click navigates.
+
+* `query_chart_trade_history_for_cores` keeps date, side, emulator, hidden-row and strategy predicates but replaces the core list and coin search. Only **closed** trades on exact market aliases qualify. Clicking an open position can open its market yet produce no historical arrow for it.
+* By default the chart queries A. In Auto Overview with all-core history enabled, `admitted_history_cores` can add B from the same workspace and identified venue section, even if Report was narrowed to A. An exact strategy key for A can still exclude B. The chart collects aliases from admitted catalogues and the clicked spelling. An empty chart core set must match nothing because an empty Report list means All.
+* The chart’s real and emulator switches filter **after** the history cap. A Report emulator predicate acts **before** it. A hidden simulated trade can occupy a place in one read and release it in the other. Compare [the live target, archived line and mark](market.md#layers) separately.
+
+**Export takes a third reading.** The request carries filters, columns, order and time zone from the click through the file picker. Its own read of up to 200,000 rows can include a matching close that arrived meanwhile. A workspace change can invalidate the request. A log dialog tied to a trade can finish its own read across that change, with time following the header. A [tuner snapshot](research.md#sample) can instead preserve the starting rows.
+
+### Same filters, different result
+
+`run_report_query` pins a database snapshot and the current rates for rows, totals and the bypass warning. Changing a filter away and back during the read can still supersede that request. A subsequent close under the same filter can allow a running result to appear while the next read follows.
+
+At a quiet midnight a calendar preset can change the question without a new row. The monitor’s table can roll over while its day view still belongs to the selected month. Old figures marked stale can help during a busy read of the same period but mislead after a change of period.
+
+Implicit All and explicitly naming every core can produce the same profit but [different footer details](#one-trade-four-amounts). A count of contributors needs the union of eligible core IDs across sources. Two sources mentioning A count once. Keep the same eligibility rule as the sums. In the picker, a direct ID query and the recovered-name branch need the same time parameters in the same order. Compare periods shorter and longer than a day with both kinds of row.
 
 ## Time
 
-The report axis maps the source clock using the historical offset segment for that instant. Without an offset a value can pass through unchanged. Use the close's segment for a daily result and valuation minute, the entry's segment for version assignment. Applying today's offset to both can move one side across midnight. The display zone then defines civil days. A calendar shortcut such as Today should follow that zone. A manual interval already selected by instant should keep both endpoints. Warsaw's 02:30 on 25 October 2026 occurs twice. Select the second, edit the other endpoint and check which instant survived.
+The report axis maps the source clock using the historical offset segment for that instant. Without an offset a value can pass through unchanged. Use the close's segment for a daily result and valuation minute, the entry's segment for version assignment. Applying today's offset to both can move one side across midnight.
+
+The display zone then defines civil days. A calendar shortcut such as Today should follow that zone. A manual interval already selected by instant should keep both endpoints. Warsaw's 02:30 on 25 October 2026 occurs twice. Select the second, edit the other endpoint and check which instant survived.
 
 The hour grid gives the repeated hour one cell starting at its first occurrence. A skipped hour can have no start at all. If just the start is missing, a database bucket can begin at the first valid minute instead. Hourly averages count active cells matched at the exact hour boundary. Daily money covers everything between consecutive day boundaries. An empty hour in the grid cannot settle the day's total.
 
@@ -80,7 +139,7 @@ Let version B start at 200. Record 100 entered at 190 under A. Record 105 entere
 | 100 closes at 230 for −15 | One entry, none open, −15 | +7 | −8 |
 | 100 hidden | −15 | +7 | +7 |
 
-Version statistics use entry from the version start inclusive to the next start exclusive. They count open rows and include hidden closes. Hiding 100 also removes it from the tuner's fresh query, but the tape owner query still sees it. With an eligible strategy, [exit reason](research.md#who-decided-to-sell) and known market, that hidden trade can continue to protect the interval against cleanup.
+Version statistics use entry from the version start inclusive to the next start exclusive. They count open rows and include hidden closes. Hiding 100 also removes it from the tuner's fresh query, but the desktop tape owner query still sees it. With an eligible strategy, [exit reason](research.md#who-decided-to-sell) and known market, that hidden trade can still [protect local tape](research.md#which-tapes-survive-cleanup).
 
 A refresh key needs to see report changes as well as [version history](strategies.md#history). The maximum record remains 105 throughout. With unreliable report or offset data the version list can still be meaningful without figures. Counts can span currencies even when profit cannot.
 
@@ -88,7 +147,24 @@ On a shared clock enter at 12:00:00.200 and change to B at 12:00:00.800. Compari
 
 ## Money
 
-Start with settlement and denomination. A column called `profitbtc` alone cannot identify the currency. Analytics distinguishes empty, native, convertible, split and percentage views. In historical mode the worker first needs a closed UTC minute. The resolver uses that minute's close or the first usable later closed minute's open. With an intermediate currency both legs need the same minute. A native result can exist before its USDT equivalent. Compare a new close with an old close whose rate just arrived. Current-rate mode can change the answer again. A missing conversion cannot stand for zero.
+A column called `profitbtc` alone cannot identify the currency. Establish settlement first. A native subtotal can exist before its USDT equivalent. Unknown denomination still contributes a count. Profit Monitor can keep separate currency sections while a combined monetary comparison has to wait.
+
+### When another trade changes a liquidation
+
+Record 90 is a `LIQUIDATION` on `BTC_RP`, with an empty `fname`, stored as USDT. Its close is after the 2024 boundary and entry was 50,000. The terminal first sees 90 and 105. Then a page brings 96 on **the same core**, outside the displayed day.
+
+* If 96 carries a contract spelling and `USD-` market evidence without the `USDT-` veto, the reader can now recognise a COIN-M core. For 90, `settled_amount_expr` multiplies stored spend and profit by 50,000 and `effective_ordinal_expr` changes USDT to BTC. A stored loss of 0.00000002 becomes 0.001 BTC before conversion. The percentage over equally corrected spend can stay identical. Compare the amount and currency on the chart as well as in Report.
+* Give that proof to another core instead. The nameless liquidation keeps its raw reading. A dated contract alone is ambiguous because USD-M can also use the suffix. Before `LIQUIDATION_ERA_SWITCH` or without a positive entry price the amount also passes through.
+
+The **volume** guard withholds a contract-shaped liquidation even without proof about the core. Multiplying a count of contracts by a quoted price can invent enormous turnover.
+
+A scan above 105 or below 90 misses this case. At catch-up completion `coin_m::reexamine_core` invalidates the examined range while keeping positive evidence. Replacing the replica discards the proof too. A reader holding an old database snapshot can use its own evidence but must not publish it over a replacement. This allows ordinary reads to skip rescanning every filename.
+
+### Which rate reaches the result?
+
+* **At trade time** needs the trade’s closed UTC minute. Try its close, then the open of the first usable later closed minute. With an intermediate currency both legs need the same minute. A service failure leaves the failed minute retryable. A successful search finding no candle so far can continue beyond its proven horizon. Check the actual minute and provider in the rate details.
+* **Current rate** uses an in-memory spot snapshot shared by the application. The same closed trade can change [the tuner’s choice](research.md#training-and-holdout) without a new fill. A rate aged ten minutes no longer qualifies. Refreshing an equally fresh price from the same source can renew its lifetime without rebuilding every panel. Restoring the same price **after expiry** changes coverage and needs a publication. `CurrentRateState::renders_differently` compares freshness as well as price, source and unavailable currencies.
+* After restart expect current rates to be rebuilt. A change of mode must reach readers even when no report row moves. Preserve the mode and rate snapshot when investigating [a changed ranking](#five-closes-and-three-drawdowns).
 
 ### One trade, four amounts
 
@@ -101,9 +177,15 @@ Buy ten at 100, sell at 101. Leverage is ten, recorded spend 100 and net profit 
 | Telegram volume rule | Entry alone, 10 × 100 | 1,000 fails a 1,500 minimum |
 | Monetary calendar and ProfitAbs with recognised margin | 100 × 10 and 9 / 1,000 | 1,000 and 0.9% |
 
+The Report formula in `traded_volume_sql` uses `BoughtQ` on **both** legs, even when a [joined exit](exits.md#joining-exits) reports a larger `Quantity`. It cannot recover actual sold turnover in that case. Open positions and Funding do not enter this total. A linear liquidation with one price for both legs can count. An absent reason or untrustworthy price units can leave a partial native subtotal and excluded count. A unified USDT volume requires complete coverage independently of profit.
+
 Some sources record margin and others notional. The probe compares spend times leverage with bought quantity times entry price on eligible leveraged closes beyond the visible day. An error **below** 2% must win a strict majority. A tie on a single source leaves 100 and 9% in the last row. The classification can be cached for 15 minutes. Changing history elsewhere can thus alter a number here without changing price or leverage.
 
-Earn 10 on 100 and lose 18 on 900. Money totals −8. The return on average entry used in a per-core report and corresponding chat field is −8 / 500 = −1.6%. A combined desktop view can omit that field. The percentage series for time selection sums +10% and −2% to **+8 percentage points**. Decide whether the [schedule](research.md#sample) is comparing actual money or equal-size results before trusting the sign.
+Earn 10 on 100 and lose 18 on 900. Money totals −8. The return on average entry used in a per-core report and corresponding chat field is −8 / 500 = −1.6%. The denominator and its profit use rows with positive numeric settled spend and numeric profit, excluding Funding.
+
+`omits_average_order_fact` hides the ratio on a full summary. Compare Classic All with explicitly selecting every core. The latter can show it even with identical money. Auto Overview narrowed to the whole universe still counts as full.
+
+The percentage series for time selection sums +10% and −2% to **+8 percentage points**. Decide whether the [schedule](research.md#sample) is comparing actual money or equal-size results before trusting the sign.
 
 ### Funding and liquidations
 
@@ -111,7 +193,9 @@ A Bybit funding record can identify its market. A Binance Futures balance event 
 
 One +2 close and −0.5 funding yield +1.5. Counting both monetary rows would give a 50% win rate. Profit Monitor excludes funding from the trade count and reports one winner out of one. A funding-only day still has money and **zero trades**. Check Profit Monitor, chat and phone separately, including their last-close and highlighting rules. Filter funding before limiting a trade list or a full page of payments can displace the last trade.
 
-For highlighting combine currencies of one core by summing counts and taking the latest close. The first snapshot sets the baseline. A growing count can trigger highlighting with an unchanged whole-second close. Compare a new core with only funding before and after requiring a trade. A group caption needs configured quiet members as well as displayed traders since removed from configuration. Sorting the rows cannot define that target list. The [fleet button](cores.md#what-did-start-start) has its own scope. If only running A is visible while enabled B is stopped and hidden, the header can offer Start and send it to B alone.
+For highlighting combine currencies of one core by summing counts and taking the latest close. The first snapshot sets the baseline. A growing count can trigger highlighting with an unchanged whole-second close. Compare a new core with only funding before and after requiring a trade.
+
+A group caption needs configured quiet members as well as displayed traders since removed from configuration. Sorting the rows cannot define that target list. The [fleet button](cores.md#what-did-start-start) has its own scope. If only running A is visible while enabled B is stopped and hidden, the header can offer Start and send it to B alone.
 
 The monetary calendar applies funding separately, once per core, coin, minute, rounded amount and rounded quantity. Add an identical −0.5 in that minute. It can keep +1.5 while a sum over all rows becomes +1. A percentage view need not include this monetary adjustment.
 
@@ -135,7 +219,13 @@ A live close can start recording market data before a report page is reread. Rec
 
 ### Where was the order?
 
-Trace requests address the selected trade and optionally neighbours. A straight line drawn from the row can show an average without revealing where an entry rested before a spike. [Replay](research.md#evidence) needs the first **own** line of each role, separate from joined lines. A local archive may already be usable offline. A successful empty core answer is remembered for seven days. A transport failure gives no such evidence.
+A trade window can request the selected trade and neighbours. On Main in lines mode, `rank_wanted` ranks visible kinds on a pane’s own core by distance of the close from its right edge. Up to 30 UIDs can enter one request to the resolver. Panning can change which lines arrive without changing the report query. All-core arrows alone do not give another core its own pane.
+
+A straight line drawn from the row can show an average without revealing where an entry rested before a spike. [Replay](research.md#evidence) needs the first **own** line of each role, separate from joined lines.
+
+A local archive may already be usable offline. A successful empty core answer is remembered for seven days. A transport failure gives no such evidence.
+
+Window requests move ahead of backfill in the same `TracePacer` for that connection. With eight unanswered, even the selected row waits. A new send also needs 200 ms since the last. Three consecutive failures can discard the remaining queue. A successful empty answer resets that streak.
 
 Track a pending request by row and asking feed. Keep explicit replies independent of detect, alert, log and background report subscriptions. Eviction, queue refusal or replacing the receiver should release that row for retry. Another request on the same core cannot resolve it. Replacing a receiver alone does not identify a new process. If initial and neighbour requests share one rebuild, keep a rebuild for an isolated retry too.
 
@@ -143,7 +233,7 @@ Station backfill seeks recent closes lacking actual lines even after a recent em
 
 ### What filled?
 
-The observer links core, worker UID and start time to a known row or a unique matching candidate. Two plausible workers prevent inference. Subtract the previous cumulative quantity and proceeds on that same leg. Restart the calculation for a replacement. The timestamp is the observer's. A missing end, gap or broken sequence can invalidate stored portions.
+A line can identify a resting limit and still say nothing about the number of fills at each price. The observer links core, worker UID and start time to a known row or a unique matching candidate. Two plausible workers prevent inference. Subtract the previous cumulative quantity and proceeds on that same leg. Restart the calculation for a replacement. The timestamp is the observer's. A missing end, gap or broken sequence can invalidate stored portions.
 
 After a confirmed process change the old worker may still deliver a final removal. It must not compete with the new worker indefinitely. Compare a ReportUID already bound to an empty series with one containing a sale or a recorded gap. Only the empty binding can safely move. The new cumulative value may already include the old sales. If orders overtake the restart notice in a separate queue, their numbers alone cannot recover the split. The average can be all that survives.
 
@@ -153,17 +243,22 @@ Completing the picture for ten at an average of 101 with four observed at 98 imp
 
 Coverage classification checks the position itself, or the required edges for a long holding. Missing only the post-close margin is insufficient. With ticks enabled, a standalone trade window can request a file by ReportUID from the **trade's core** with a valid replay address and supported non-Compact build. The core needs a closed, visible record with a surviving file. An embedded tuner preview does not initiate the same request.
 
-Usable prints sorted by time can enter shared history from first to last, benefiting another core on the same venue, DEX and instrument. Last and Mark are separate series returned to the window. The agent's chart read can show file data without this write. A general disk reserve shortfall alone does not discard those price lines. Station age limits and explicit deletion still apply. Removing Last or Mark cannot be repaired by reloading a report page.
+Usable prints sorted by time can enter shared history from first to last, benefiting another core on the same venue, DEX and instrument. Requested Last and Mark are separate series returned to the window. They do not become the [recorded bid and ask](market.md#what-price-did-the-stop-see) used by the tuner. The agent's chart read can show file data without this write.
 
-Separating the saved choice from a temporary candle view while ticks arrive leaves the saved preference intact even when a neighbouring setting changes. With equal entry and exit times, let the chart frame a point at its minimum scale. Preserve an earlier placement time if the bid was already waiting. A strategy rename can refresh the label without changing any fill. Check a 0.0004 BTC result at quote precision before calling it zero.
+A general disk reserve shortfall alone does not discard those price lines. Station age limits and explicit deletion still apply. Removing Last or Mark cannot be repaired by reloading a report page.
 
-Suppose prices go from 100 to 104 in ten seconds. A late print at 102, stamped five seconds into that interval, arrives before the capture copies the ring. A simulated take at 102 can now touch at five. If only the endpoints were filed first, adding coverage fills gaps between stored intervals. It can skip that entire interval even after 102 appears in a fresh ring. Station backfill can skip it too. A [competing download](runtime.md#when-a-deal-window-competes-with-a-download) can affect when these readings become available. The next simulated touch may be 104. Compare interior points, then check whether an [already scored row](research.md#coverage) was reused.
+**Picture vs data.** A temporary switch to candles while prints load should leave the saved choice intact through unrelated edits. Equal entry and exit times still need a visible frame. A resting bid can have an earlier placement. Strategy renames and currency rounding can change the label without changing a fill. Check a 0.0004 BTC result at quote precision before calling it zero.
+
+Suppose prices go from 100 to 104 in ten seconds. A late print at 102, stamped five seconds into that interval, arrives before the capture copies the ring. A simulated take at 102 can now touch at five. If only the endpoints were filed first, adding coverage fills gaps between stored intervals. It can skip that entire interval even after 102 appears in a fresh ring. Station backfill can skip it too.
+A [competing download](runtime.md#when-a-deal-window-competes-with-a-download) can affect when these readings become available. The next simulated touch may be 104. Compare interior points, then check whether an [already scored row](research.md#coverage) was reused.
 
 ### How far did recording get?
 
 * With a five-second allowance for unsettled ticks, a venue read at 12:01 for a noon close can reach 12:00:55. A ten-minute margin leaves 9:05 still recordable. A desktop reopening an incomplete answer can extend it. A phone with five-minute margins can stop once the position is covered. Do not file the future as empty or mistake pre-entry context for the position.
 * Waiting for core archives can end before 30 seconds if all eligible sources reach the close and every requested archive answered. No eligible source, a dropped request, an accepted job awaiting data and a busy server still retrying give different evidence. When walking Gate Futures backwards, two different trade IDs can share the boundary millisecond. An interruption needs that millisecond again, or the entire dense second while paging inside it.
-* The station recorder can flush ten seconds behind source activity. A print stamped 12:00:05 arriving at 12:00:12 can still join when filed through 12:00:02. At a frontier of 12:00:05 it is late. Normally 30 seconds of progress or reaching the required end allows a batch. Compare known empty coverage with a store still unanswered. Other markets can proceed independently. If a station waits for the first reader of a listed market, use that arrival to revisit pending work. An extra tail shorter than the existing recording margin creates no additional interval beyond it. A live close and a listing for the same ID can contribute newer timing and a previously missing route respectively.
+* [Late prints on Station](runtime.md#when-a-deal-window-competes-with-a-download) can fit until its recording frontier advances. Normally 30 seconds of progress or reaching the required end allows a batch. A live close can supply timing and a listing for the same ID a missing route. A [tail shorter than the recording margin](cores.md#when-a-tuner-edit-changes-recording-on-station) adds no interval.
 * Venue request limits cross job queues at a shared host. An older successful reply cannot clear a later refusal or active wait. Check the next request from another window and an already stored read separately. Closing a viewer need not stop recording for an open trade or a watched market.
 
-Finally, a volume strip showing 620 bought and 380 sold can reflect measured trades or a candle split assigning 62% of 1,000 to buys when close is at least open and 38% otherwise. The replay ruler can give only approximate total turnover for that candle. With 900 measured in the first half-minute, adding half of the candle's 1,000 for the missing half yields an estimate of 1,400. Do not train a volume condition on the colours alone. For a message with no picture, continue to the [sender's own deadlines](channels.md#pictures).
+**Measured or inferred?** A volume strip showing 620 bought and 380 sold can reflect measured trades or a candle split assigning 62% of 1,000 to buys when close is at least open and 38% otherwise. The replay ruler can give only approximate total turnover for that candle. With 900 measured in the first half-minute, adding half of the candle's 1,000 for the missing half yields an estimate of 1,400. Do not train a volume condition on the colours alone.
+
+For a message with no picture, continue to the [sender's own deadlines](channels.md#pictures).
