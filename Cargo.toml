@@ -31,9 +31,27 @@ codegen-units = 16
 # with optimizations so runtime performance is close to release while incremental builds of our code remain fast.
 [profile.dev]
 debug-assertions = false
+# Keep source lines in dev and test backtraces without emitting full debug information.
+# On a Windows moonterminal test rebuild, peak linker memory fell from 14.8 GiB to 3.1 GiB.
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
+
+# Keep lines in MoonUI rendering and input paths and MoonProto, even though Cargo sees Git dependencies.
+[profile.dev.package]
+moon-gpui = { debug = "line-tables-only" }
+moon-gpui-linux = { debug = "line-tables-only" }
+moon-gpui-macos = { debug = "line-tables-only" }
+moon-gpui-platform = { debug = "line-tables-only" }
+moon-gpui-web = { debug = "line-tables-only" }
+moon-gpui-wgpu = { debug = "line-tables-only" }
+moon-gpui-windows = { debug = "line-tables-only" }
+moon-ui = { debug = "line-tables-only" }
+moon-ui-components = { debug = "line-tables-only" }
+moon-ui-components-assets = { debug = "line-tables-only" }
+moonproto = { debug = "line-tables-only" }
 
 # The tuner's threshold search is a tight numeric loop over every trade in the report, run
 # thousands of times per click. Unoptimized it is several times slower than it needs to be, and
