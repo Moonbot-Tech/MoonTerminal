@@ -622,7 +622,8 @@ impl SettingsView {
             crate::window::detached::prune_requests(b, |g| gone.contains(g));
             // Same reasoning for the chart tabs of those windows: no `ChartTabs` exists for a
             // departed group, so the request would wait for a future window of that name.
-            b.chart_repin_request.retain(|(g, _, _)| !gone.contains(g));
+            b.chart_repin_request
+                .retain(|(g, _, _, _)| !gone.contains(g));
             // Spawn groups requested by the config that do not already have a window.
             let spawn_groups: Vec<String> = want
                 .iter()

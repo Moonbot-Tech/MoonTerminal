@@ -222,6 +222,26 @@ fn order_inputs_ok(market: &str, price: f64, size: f64) -> bool {
     !market.is_empty() && price.is_finite() && price > 0.0 && size.is_finite() && size > 0.0
 }
 
+/// One typed command accepted by the feed channel on this test thread.
+#[cfg(feature = "test-support")]
+#[derive(Debug)]
+pub struct SentCoreCommand {
+    pub core: CoreId,
+    pub action: String,
+    pub command: String,
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static SENT: std::cell::RefCell<Vec<SentCoreCommand>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Drain the current thread's accepted commands between simulated input events.
+#[cfg(feature = "test-support")]
+pub fn take_sent_core_commands() -> Vec<SentCoreCommand> {
+    SENT.take()
+}
+
 impl SessionManager {
     /// Reject an offline core before a trading dialog can mistake a local queue for delivery.
     fn ready_core(&self, core: CoreId) -> Result<&super::store::CoreData> {
@@ -240,10 +260,21 @@ impl SessionManager {
         let Some(s) = self.sessions.iter().find(|s| s.id == core) else {
             return Err(anyhow!("ядро {core} недоступно для команды: {action}"));
         };
+        #[cfg(feature = "test-support")]
+        let command = format!("{cmd:?}");
         s.handle
             .cmd_tx
             .send(cmd)
-            .map_err(|_| anyhow!("канал команд ядра {core} закрыт: {action}"))
+            .map_err(|_| anyhow!("канал команд ядра {core} закрыт: {action}"))?;
+        #[cfg(feature = "test-support")]
+        SENT.with_borrow_mut(|sent| {
+            sent.push(SentCoreCommand {
+                core,
+                action: action.to_owned(),
+                command,
+            })
+        });
+        Ok(())
     }
 
     pub(crate) fn core_command_wake(&self, core: CoreId) -> Option<std::sync::mpsc::Sender<()>> {

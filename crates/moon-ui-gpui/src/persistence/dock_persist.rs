@@ -280,8 +280,25 @@ pub(crate) fn register_instances(
         {
             continue;
         }
+        let backend = _backend.clone();
         register_panel(cx, &name, move |state, info, window, cx| {
             let mut block = BlockCx::first(kind, &group_of(info));
+            if kind == moon_core::config::presets::ids::BlockKind::Chart {
+                block.name.clone_from(&state.panel_name);
+                let theme = backend.read(cx).config.chart_theme().clone();
+                let inner = cx.new(|cx| {
+                    ChartTabs::for_block(
+                        backend.clone(),
+                        block.clone(),
+                        None,
+                        _epoch,
+                        theme,
+                        window,
+                        cx,
+                    )
+                });
+                return InstancePanel::wrap(block, Rc::new(inner));
+            }
             let mut bare = panel_state_with_group(&block.name, &block.group);
             if let PanelInfo::Panel(_) = info {
                 bare.info = info.clone();

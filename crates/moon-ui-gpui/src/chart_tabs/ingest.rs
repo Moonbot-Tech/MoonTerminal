@@ -53,7 +53,9 @@ impl ChartTabs {
     ///     Nothing; new detects and stack observers are incorporated in place.
     pub(super) fn ingest(&mut self, cx: &mut Context<Self>) {
         // Read before the backend borrow below: Main is a sibling entity, not part of it.
-        let main_on = self.main.read(cx).main_detects_on();
+        let main_on = self.owns_main(cx)
+            && self.main_accepts_external()
+            && self.main.read(cx).main_detects_on();
         #[allow(clippy::type_complexity)]
         let (split, fresh, main_fresh, cursors): (
             bool,
@@ -106,6 +108,9 @@ impl ChartTabs {
                         last,
                     );
                     for det in newest.into_iter().rev() {
+                        if det.add_to_chart > 0 && self.multiple_hosts(cx) {
+                            continue;
+                        }
                         if let Some(card_ttl) = crate::panels::detect_feed_admits(
                             det,
                             show_add_to_chart,
@@ -125,10 +130,19 @@ impl ChartTabs {
                         continue;
                     }
                     mx = mx.max(det.seq);
-                    if det.add_to_chart > 0 {
+                    if det.add_to_chart > 0 && self.owns_detect(det.add_to_chart, id, cx) {
                         // `KeepInChart = 0` means Moonbot holds the chart INDEFINITELY, so the
                         // TTL is infinite: `prune_ttl` never takes that pane and no close timer
                         // is armed for it.
+                        let bucket = self
+                            .add
+                            .iter()
+                            .chain(&self.detached)
+                            .find(|(num, _, _)| {
+                                *num == det.add_to_chart
+                                    && super::blocks::has_number(b, &self.group, &self.host, *num)
+                            })
+                            .map_or(&bucket, |(_, bucket, _)| bucket);
                         let ttl = det.keep_in_chart_ttl_ms();
                         fresh.push((
                             det.add_to_chart,
@@ -248,7 +262,9 @@ impl ChartTabs {
             saved_chart_labels,
         ) = {
             let specs = &self.backend.read(cx).chart_specs;
-            let spec = specs.iter().find(|s| s.matches(&self.group, n, &bucket));
+            let spec = specs
+                .iter()
+                .find(|s| s.matches(&self.group, &self.host, n, &bucket));
             (
                 spec.and_then(|s| s.scale),
                 spec.map_or((None, None, None), |s| {

@@ -34,6 +34,7 @@ pub(crate) struct DetachedChartHost {
     apply_press: super::apply_row::ApplyPress,
     panel: Entity<AddChartStack>,
     backend: Entity<Backend>,
+    host: String,
     group: String,
     num: u32,
     bucket: ChartBucket,
@@ -128,6 +129,7 @@ impl DetachedChartHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let host = panel.read(cx).origin_host.clone();
         let window_id = window.window_handle().window_id();
         // Persist geometry from causal bounds events to charts.json for restoration in the same place.
         cx.observe_window_bounds(window, |this, window, cx| {
@@ -145,6 +147,7 @@ impl DetachedChartHost {
             super::custom::save_custom_charts(
                 &this.backend,
                 &this.group,
+                &this.host,
                 this.num,
                 &this.bucket,
                 &panel,
@@ -167,7 +170,8 @@ impl DetachedChartHost {
                 }
                 b.detached_chart_windows
                     .retain(|(_, h)| h.window_id() != this.window_id);
-                b.chart_repin_request.push((g.clone(), n, c.clone()));
+                b.chart_repin_request
+                    .push((g.clone(), this.host.clone(), n, c.clone()));
                 cx.notify();
             });
         })
@@ -224,7 +228,7 @@ impl DetachedChartHost {
         // Restore this detached panel's saved per-tab display settings from charts.json.
         let (group2, num2, bucket2) = (group.clone(), num, bucket.clone());
         let saved = backend.read(cx).chart_specs.iter().find_map(|s| {
-            s.matches(&group2, num2, &bucket2).then_some({
+            s.matches(&group2, &host, num2, &bucket2).then_some({
                 (
                     s.layout_mode,
                     s.layout_height_fit,
@@ -373,6 +377,7 @@ impl DetachedChartHost {
         Self {
             panel,
             backend,
+            host,
             group,
             num,
             bucket,
@@ -620,7 +625,7 @@ impl DetachedChartHost {
             .read(cx)
             .chart_specs
             .iter()
-            .any(|s| s.matches(group, num, bucket) && s.custom_coins.is_some())
+            .any(|s| s.matches(group, &self.host, num, bucket) && s.custom_coins.is_some())
     }
 
     pub(crate) fn pick_scale(&mut self, pct: Option<f32>, cx: &mut Context<Self>) {
@@ -641,7 +646,7 @@ impl DetachedChartHost {
             if let Some(s) = b
                 .chart_specs
                 .iter_mut()
-                .find(|s| s.matches(&group, num, &bucket))
+                .find(|s| s.matches(&group, &self.host, num, &bucket))
             {
                 s.custom_label = Some(name);
                 b.chart_specs_dirty = true;
@@ -668,7 +673,7 @@ impl DetachedChartHost {
             if let Some(s) = bk
                 .chart_specs
                 .iter_mut()
-                .find(|s| s.matches(&group, num, &bucket))
+                .find(|s| s.matches(&group, &self.host, num, &bucket))
             {
                 geom = geom.keeping_display_of(s.detached);
                 if s.detached != Some(geom) {
@@ -756,6 +761,10 @@ impl LayoutPopupHost for DetachedChartHost {
     fn backend(&self) -> &Entity<Backend> {
         &self.backend
     }
+    /// Keep the address of the strip that detached this window.
+    fn spec_host(&self) -> &str {
+        &self.host
+    }
     fn spec_group(&self) -> &str {
         &self.group
     }
@@ -809,7 +818,14 @@ impl LayoutPopupHost for DetachedChartHost {
     /// Return the Custom tab name for renaming when this window holds a Custom tab.
     fn seed_rename_input(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_custom(cx) {
-            let name = chart_pane_label(&self.backend, &self.group, self.num, &self.bucket, cx);
+            let name = chart_pane_label(
+                &self.backend,
+                &self.group,
+                &self.host,
+                self.num,
+                &self.bucket,
+                cx,
+            );
             self.custom_name_input
                 .update(cx, |input, c| input.set_value(name, window, c));
         }

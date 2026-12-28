@@ -23,6 +23,7 @@ use moon_core::session::CoreId;
 pub(super) fn save_custom_charts(
     backend: &Entity<Backend>,
     group: &str,
+    host: &str,
     num: u32,
     bucket: &ChartBucket,
     stack: &Entity<AddChartStack>,
@@ -32,7 +33,7 @@ pub(super) fn save_custom_charts(
         .read(cx)
         .chart_specs
         .iter()
-        .find(|s| s.matches(group, num, bucket) && s.custom_coins.is_some())
+        .find(|s| s.matches(group, host, num, bucket) && s.custom_coins.is_some())
     else {
         return;
     };
@@ -46,7 +47,7 @@ pub(super) fn save_custom_charts(
         || spec.compare_anchor != anchor
         || spec.compare_orderbook_only != broom
     {
-        super::common::upsert_spec(backend, group, num, bucket, cx, |s| {
+        super::common::upsert_spec(backend, group, host, num, bucket, cx, |s| {
             s.custom_coins = Some(coins);
             s.compare_anchor = anchor;
             s.compare_orderbook_only = broom;
@@ -168,6 +169,7 @@ impl ChartTabs {
         market: String,
         cx: &mut Context<Self>,
     ) {
+        self.choose_coin(core, &market, cx);
         match self.active.clone() {
             Tab::Main => self.main.update(cx, |m, c| {
                 m.open_or_focus(core, market, crate::backend::ChartHistoryScope::Default, c)
@@ -221,8 +223,10 @@ impl ChartTabs {
             return;
         }
         let coins = std::mem::take(&mut self.coin_selected);
-        let num = self.next_custom_num;
-        self.next_custom_num += 1;
+        let Some(num) = self.issue_custom(cx) else {
+            return;
+        };
+        self.add_set(num, &ChartBucket::Shared, cx);
         let label = t!("chart.tab.custom", n = num - CUSTOM_NUM_BASE + 1).to_string();
         let bucket = ChartBucket::Shared;
         let stack = cx.new(|_| {
@@ -578,8 +582,10 @@ impl ChartTabs {
         broom: bool,
         cx: &mut Context<Self>,
     ) {
-        let num = self.next_custom_num;
-        self.next_custom_num += 1;
+        let Some(num) = self.issue_custom(cx) else {
+            return;
+        };
+        self.add_set(num, &ChartBucket::Shared, cx);
         let bucket = ChartBucket::Shared;
         let stack = cx.new(|_| {
             AddChartStack::new(
@@ -645,8 +651,9 @@ impl ChartTabs {
         let group = self.group.clone();
         self.backend.update(cx, |b, _| {
             let before = b.chart_specs.len();
-            b.chart_specs
-                .retain(|s| !(s.group == group && s.num == n && s.custom_coins.is_some()));
+            b.chart_specs.retain(|s| {
+                !(s.group == group && s.host == self.host && s.num == n && s.custom_coins.is_some())
+            });
             if b.chart_specs.len() != before {
                 b.chart_specs_dirty = true;
             }
@@ -667,7 +674,7 @@ impl ChartTabs {
         let bk = bucket.clone();
         cx.observe(stack, move |this, stack, cx| {
             if this.add_stack(num, &bk).as_ref() == Some(&stack) {
-                save_custom_charts(&this.backend, &this.group, num, &bk, &stack, cx);
+                save_custom_charts(&this.backend, &this.group, &this.host, num, &bk, &stack, cx);
             }
             this.sync_active_stack(stack, cx);
         })
@@ -715,6 +722,7 @@ impl ChartTabs {
             all.iter()
                 .filter(|s| {
                     s.group == self.group
+                        && s.host == self.host
                         && s.detached.is_none()
                         && only
                             .as_ref()
@@ -840,7 +848,6 @@ impl ChartTabs {
             }
             self.watch_custom_stack(num, &bucket, &stack, cx);
             self.custom.push((num, bucket, stack));
-            self.next_custom_num = self.next_custom_num.max(num.saturating_add(1));
         }
         if !self.custom.is_empty() {
             self.refresh_orderbook_gates(cx);

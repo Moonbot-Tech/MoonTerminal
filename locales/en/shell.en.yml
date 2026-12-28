@@ -619,6 +619,7 @@ chart.strip.lock_anchor_tip: "Price leader of the comparison. Click to end it"
 chart.strip.broom_tip: "Show only the order books of the other charts"
 chart.strip.broom_on_tip: "Bring the other charts' plots back"
 chart.tab.custom: "Set %{n}"
+chart.tab.missing_set: "Set %{n} not found"
 chart.tab.rename: "Name"
 
 # --- Result toasts for Engine actions (leverage/hedge/cancel-all/transfer/…) ---

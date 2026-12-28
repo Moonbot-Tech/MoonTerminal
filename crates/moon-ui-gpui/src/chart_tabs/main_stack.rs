@@ -33,6 +33,7 @@ use moon_core::session::CoreId;
 pub(crate) struct MainChartStack {
     backend: Entity<Backend>,
     group: String,
+    host: String,
     epoch: f64,
     theme: ChartTheme,
     charts: Vec<ChartStackEntry>,

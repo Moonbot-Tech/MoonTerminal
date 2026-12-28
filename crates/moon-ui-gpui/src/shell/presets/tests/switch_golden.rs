@@ -100,6 +100,7 @@ fn start(size: [u32; 2]) -> Terminal {
     let window = t.window.into();
     t.backend.update(&mut t.cx, |_, cx| {
         cx.emit(TabStep {
+            host: "ChartTabs".into(),
             window,
             forward: true,
         });

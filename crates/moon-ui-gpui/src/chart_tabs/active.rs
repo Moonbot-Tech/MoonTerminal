@@ -1,13 +1,13 @@
-//! Resolve a window's designated Main chart while the registry still has one host.
+//! Which visible chart the pointer last chose, independent of trading-key routing.
 
-use gpui::{App, WeakEntity, WindowId};
-use moon_core::config::presets::ids::BlockKind;
+use gpui::{App, Context, EntityId, WeakEntity, WindowId};
 use moon_core::session::CoreId;
 
+use super::ChartTabs;
 use crate::Backend;
 use crate::panels::ChartPanel;
 
-/// The live pane and its market must come from the same host.
+/// The pane and the market seen at the same instant.
 #[derive(Clone)]
 pub(crate) struct ActiveChart {
     pub host: String,
@@ -15,21 +15,133 @@ pub(crate) struct ActiveChart {
     pub market: (CoreId, String),
 }
 
-/// Closed windows, expired hosts and covered or stale markets have no active Main pane.
+impl ActiveChart {
+    /// A recycled pane or another tab displaying the same coin must not match.
+    pub(super) fn same(&self, other: &Self) -> bool {
+        self.host == other.host
+            && self.pane.entity_id() == other.pane.entity_id()
+            && self.market == other.market
+    }
+}
+
+impl ChartTabs {
+    /// Only the open strip tab contributes, including every shown pane of a tiled Main.
+    pub(super) fn visible_panes(&self, cx: &App) -> Vec<ActiveChart> {
+        if !self.host_visible || !self.includes_tab(&self.active) {
+            return Vec::new();
+        }
+        let chart = |panel: &gpui::Entity<ChartPanel>| {
+            Some(ActiveChart {
+                host: self.host.clone(),
+                pane: panel.downgrade(),
+                market: panel.read(cx).active_target()?,
+            })
+        };
+        if let Some(stack) = self.active_stack() {
+            stack.read(cx).chart_panels().filter_map(chart).collect()
+        } else {
+            self.main
+                .read(cx)
+                .shown_panels()
+                .filter_map(chart)
+                .collect()
+        }
+    }
+
+    /// The backend event is broadcast, but only the owner of the actual pane records it.
+    pub(super) fn remember_rest(&self, id: EntityId, cx: &mut Context<Self>) {
+        if !self.host_visible || !self.docked(cx) {
+            return;
+        }
+        let Some(pane) = self
+            .visible_panes(cx)
+            .into_iter()
+            .find(|p| p.pane.entity_id() == id)
+        else {
+            return;
+        };
+        if !pane
+            .pane
+            .upgrade()
+            .is_some_and(|p| p.read(cx).accepts_pointer_rest())
+        {
+            return;
+        }
+        let changed = self.backend.update(cx, |b, bcx| {
+            let Some(hosts) = b.preset_charts.get_mut(&self.group) else {
+                return false;
+            };
+            if hosts.rested.as_ref().is_some_and(|last| last.same(&pane)) {
+                return false;
+            }
+            hosts.rested = Some(pane);
+            // Only a symbolic follower has chart data to update. A Backend notification
+            // would also wake every pane's axis and orders observers on a mere rest.
+            if hosts.live().any(|(_, state)| state.shared) {
+                bcx.notify();
+            }
+            true
+        });
+        if changed {
+            let handle = self.window_handle;
+            let backend = self.backend.clone();
+            cx.defer(move |app| {
+                let b = backend.read(app);
+                let window = handle.window_id();
+                if marked(b, window, id)
+                    && active_chart(b, window, app).is_some_and(|p| p.pane.entity_id() == id)
+                {
+                    let _ = handle.update(app, |_, window, _| window.refresh());
+                }
+            });
+        }
+    }
+}
+
+/// Call deferred or from a Backend observer only. Reading the host, stack or pane from its own
+/// update or render would re-enter a GPUI entity lease.
 pub(crate) fn active_chart(b: &Backend, window: WindowId, cx: &App) -> Option<ActiveChart> {
     let (group, _) = b
         .group_windows
         .iter()
         .find(|(_, h)| h.window_id() == window)?;
-    let host = b.preset_charts.get(group)?.upgrade()?;
-    let main = host.read(cx).main.read(cx);
-    let market = b.main_chart_target(group)?;
-    if main.active_target(cx).as_ref() != Some(&market) {
-        return None;
-    }
-    Some(ActiveChart {
-        host: BlockKind::Chart.panel_name().into(),
-        pane: main.active_panel()?.downgrade(),
-        market,
-    })
+    let hosts = b.preset_charts.get(group)?;
+    let mut visible = hosts
+        .live()
+        .filter_map(|(_, s)| s.view.as_ref()?.upgrade())
+        .flat_map(|host| host.read(cx).visible_panes(cx))
+        .filter(|chart| {
+            chart
+                .pane
+                .upgrade()
+                .is_some_and(|p| p.read(cx).accepts_pointer_rest())
+        });
+    let active = if let Some(last) = &hosts.rested {
+        visible.find(|pane| pane.same(last))?
+    } else {
+        let single = visible.next()?;
+        if visible.next().is_some() {
+            return None;
+        }
+        single
+    };
+    b.core_belongs_to_group(group, active.market.0)
+        .then_some(active)
+}
+
+/// Paint from the published snapshot. A render must never read its own entity.
+pub(crate) fn marked(b: &Backend, window: WindowId, id: EntityId) -> bool {
+    b.group_windows
+        .iter()
+        .find(|(_, h)| h.window_id() == window)
+        .and_then(|(group, _)| b.preset_charts.get(group))
+        .is_some_and(|hosts| {
+            hosts
+                .live()
+                .filter(|(_, s)| s.visible)
+                .flat_map(|(_, s)| &s.panes)
+                .nth(1)
+                .is_some()
+                && hosts.active().is_some_and(|p| p.pane.entity_id() == id)
+        })
 }

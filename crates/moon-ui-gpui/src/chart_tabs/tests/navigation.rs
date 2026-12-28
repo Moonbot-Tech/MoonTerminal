@@ -45,6 +45,7 @@ impl Render for Probe {
                     return;
                 };
                 let step = TabStep {
+                    host: "ChartTabs".into(),
                     window: window.window_handle(),
                     forward,
                 };
@@ -113,6 +114,7 @@ fn chart_tab_keys_reach_the_next_frame_and_respect_other_focus() {
         let mut visual = VisualTestContext::from_window(window.into(), &app);
         draw(&mut visual);
         let step = TabStep {
+            host: "ChartTabs".into(),
             window: window.into(),
             forward: true,
         };

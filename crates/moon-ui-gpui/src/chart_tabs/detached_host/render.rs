@@ -58,7 +58,8 @@ impl Render for DetachedChartHost {
                     let (num, bucket) = (self.num, self.bucket.clone());
                     common::upsert_spec(
                         &backend,
-                        &self.group.clone(),
+                        &self.group,
+                        &self.host,
                         num,
                         &bucket,
                         cx,
@@ -76,7 +77,14 @@ impl Render for DetachedChartHost {
         let scale = self.panel.read(cx).scale();
 
         let close_all_panel = self.panel.clone();
-        let title = chart_pane_label(&self.backend, &self.group, self.num, &self.bucket, cx);
+        let title = chart_pane_label(
+            &self.backend,
+            &self.group,
+            &self.host,
+            self.num,
+            &self.bucket,
+            cx,
+        );
         let frame = MoonWindowFrame::detached_chart("detached-chart-window-frame", 0.0)
             .header_height(34.0)
             .controls(MoonWindowFrameControls::Close)

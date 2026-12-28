@@ -357,6 +357,114 @@ impl Stand {
     }
 }
 
+impl Stand {
+    /// Register the fixture's real root just as the group window opener does.
+    fn register_group(&mut self) {
+        self.visual.update(|window, cx| {
+            self.backend.update(cx, |b, _| {
+                b.group_windows.insert(
+                    GROUP.into(),
+                    window.window_handle().downcast::<moon_ui::Root>().unwrap(),
+                );
+            });
+        });
+    }
+
+    /// Read outside every panel update so the resolver may inspect the entire visible stack.
+    fn active_chart(&mut self) -> Option<crate::chart_tabs::active::ActiveChart> {
+        self.visual.update(|window, cx| {
+            crate::chart_tabs::active::active_chart(
+                self.backend.read(cx),
+                window.window_handle().window_id(),
+                cx,
+            )
+        })
+    }
+}
+
+/// Resolving by coin alone would return the covered Main pane for a matching Custom coin.
+#[test]
+fn active_pane_tracks_visibility_even_with_the_same_coin() {
+    with_cores(
+        concat!(
+            module_path!(),
+            "::active_pane_tracks_visibility_even_with_the_same_coin"
+        ),
+        |app, backend| {
+            let mut stand = Stand::group(app, backend);
+            stand.register_group();
+            let chart = stand.active_chart().expect("only Main");
+            assert_eq!(chart.host, "ChartTabs");
+            assert_eq!(chart.market, key(MAIN));
+            stand.point_at(MAIN);
+            stand.rest();
+            stand.tabs(|tabs, cx| tabs.open_compare_tab(MAIN.0, MAIN.1.into(), cx));
+            stand.draw();
+            assert!(stand.active_chart().is_none(), "covered Main is not active");
+            stand.close();
+        },
+    );
+}
+
+/// A dock tab covering the whole host must also hide the remembered pane.
+#[test]
+fn active_pane_disappears_under_another_dock_tab() {
+    with_cores(
+        concat!(
+            module_path!(),
+            "::active_pane_disappears_under_another_dock_tab"
+        ),
+        |app, backend| {
+            let mut stand = Stand::group(app, backend);
+            stand.register_group();
+            assert!(stand.active_chart().is_some());
+            stand.visual.update(|window, cx| {
+                let tabs = stand.backend.read(cx).preset_charts[GROUP]
+                    .upgrade()
+                    .unwrap();
+                tabs.update(cx, |t, cx| moon_ui::Panel::set_active(t, false, window, cx));
+            });
+            assert!(stand.active_chart().is_none());
+            stand.close();
+        },
+    );
+}
+
+/// Delaying every rest until a second wake would miss the last 160 ms stop.
+#[test]
+fn active_pane_counts_from_the_last_pointer_move() {
+    with_cores(
+        concat!(
+            module_path!(),
+            "::active_pane_counts_from_the_last_pointer_move"
+        ),
+        |app, backend| {
+            let mut stand = Stand::group(app, backend);
+            stand.register_group();
+            stand.add_tab(1, &[FIRST, SECOND]);
+            stand.point_at(FIRST);
+            stand.rest();
+            assert_eq!(stand.active_chart().unwrap().market, key(FIRST));
+            stand.point_at(SECOND);
+            stand.visual.run_until_parked();
+            stand
+                .visual
+                .executor()
+                .advance_clock(Duration::from_millis(100));
+            stand.visual.run_until_parked();
+            assert_eq!(stand.active_chart().unwrap().market, key(FIRST));
+            stand
+                .visual
+                .executor()
+                .advance_clock(Duration::from_millis(60));
+            stand.visual.run_until_parked();
+            assert_eq!(stand.active_chart().unwrap().market, key(SECOND));
+            assert_eq!(stand.books(), Some(key(SECOND)));
+            stand.close();
+        },
+    );
+}
+
 /// Falling back to the covered Main chart must fail here: Panic Sell and New Long would act on a
 /// coin nobody sees.
 #[test]
@@ -384,6 +492,8 @@ fn keys_on_a_tab_of_several_coins_follow_the_pointer_only() {
         },
     );
 }
+
+mod multiple;
 
 /// With one chart to mean, the pointer is not needed: a tab of one coin, a comparison and Main.
 #[test]

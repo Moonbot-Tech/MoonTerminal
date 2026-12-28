@@ -18,6 +18,7 @@ impl MainChartStack {
     pub(in crate::chart_tabs) fn new(
         backend: Entity<Backend>,
         group: String,
+        host: String,
         focus_open: Option<(CoreId, String)>,
         epoch: f64,
         theme: ChartTheme,
@@ -26,6 +27,7 @@ impl MainChartStack {
         let mut this = Self {
             backend,
             group,
+            host,
             epoch,
             theme,
             charts: Vec::new(),

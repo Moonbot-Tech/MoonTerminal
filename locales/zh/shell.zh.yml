@@ -619,6 +619,7 @@ chart.strip.lock_anchor_tip: "对比的价格基准图表。点击结束对比"
 chart.strip.broom_tip: "其他图表只保留订单簿"
 chart.strip.broom_on_tip: "恢复其他图表的走势"
 chart.tab.custom: "集合 %{n}"
+chart.tab.missing_set: "未找到集合 %{n}"
 chart.tab.rename: "名称"
 
 # --- Result toasts for Engine actions (leverage/hedge/cancel-all/transfer/…) ---

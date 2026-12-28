@@ -38,6 +38,8 @@ use moon_core::session::CoreId;
 /// model, where moving the mouse over one chart repainted every overlay.
 pub(crate) struct AddChartStack {
     backend: Entity<Backend>,
+    /// Persist against the originating strip for the lifetime of a detached window.
+    pub(super) origin_host: String,
     /// Group whose Auto rail authorizes actions in every chart owned by this stack.
     workspace_group: String,
     num: u32,
@@ -178,6 +180,7 @@ impl AddChartStack {
     ) -> Self {
         Self {
             backend,
+            origin_host: crate::persistence::chart_persist::FIRST_HOST.to_owned(),
             workspace_group,
             num,
             epoch,

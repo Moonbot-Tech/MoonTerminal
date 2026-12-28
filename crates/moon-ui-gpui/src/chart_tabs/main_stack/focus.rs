@@ -281,6 +281,24 @@ impl MainChartStack {
         }
     }
 
+    /// Take open markets out of a parked host without invoking a user's close operation.
+    pub(in crate::chart_tabs) fn take_markets(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Vec<(CoreId, String)> {
+        let markets = self
+            .charts
+            .drain(..)
+            .filter(|e| !e.vacated)
+            .map(|e| (e.core, e.market))
+            .collect();
+        self.active = None;
+        self.show_stack = false;
+        self.sync_compare(cx);
+        self.publish(cx);
+        markets
+    }
+
     /// Publish the non-vacant markets currently open in this Main stack.
     ///
     /// `ChartTabs` separately owns the anchor-aware trading target, so this child stack must not
@@ -299,8 +317,9 @@ impl MainChartStack {
             .filter(|e| !e.vacated)
             .map(|e| (e.core, e.market.clone()))
             .collect();
-        self.backend
-            .update(cx, |b, _| b.set_main_open_markets(&self.group, open));
+        self.backend.update(cx, |b, _| {
+            b.publish_open_markets(&self.group, &self.host, open)
+        });
     }
 
     /// Republish everything derived from which charts exist and which one is selected.

@@ -20,6 +20,95 @@ pub(crate) struct TabCharts {
 }
 
 impl Backend {
+    /// Called by the dock after construction, reorder, parking or removal.
+    pub(crate) fn sync_chart_hosts(
+        &mut self,
+        group: &str,
+        ordered: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        let hosts = self.preset_charts.entry(group.to_owned()).or_default();
+        if hosts.ordered && hosts.order == ordered {
+            return;
+        }
+        let removed = hosts.reorder(ordered);
+        self.refresh_chart_window(group, true);
+        let backend = cx.entity();
+        let group = group.to_owned();
+        cx.defer(move |app| {
+            crate::chart_tabs::hosts::handover(&backend, &group, removed, app);
+        });
+        cx.notify();
+    }
+
+    /// Main belongs to the first block declaring it, independent of pointer activity.
+    pub(crate) fn main_host<'a>(&'a self, group: &str) -> Option<&'a str> {
+        let hosts = self.preset_charts.get(group)?;
+        hosts
+            .live()
+            .find(|(name, _)| crate::chart_tabs::blocks::has_main(self, group, name))
+            .or_else(|| hosts.live().next())
+            .map(|(name, _)| name)
+    }
+
+    /// Navigation may choose Main when ambiguous. A close never makes that guess.
+    pub(crate) fn chart_key_host(&self, group: &str, close: bool) -> Option<String> {
+        let hosts = self.preset_charts.get(group)?;
+        if let Some(active) = hosts.active() {
+            return Some(active.host.clone());
+        }
+        let mut visible = hosts.live().filter(|(_, s)| s.visible);
+        let first = visible.next()?.0;
+        if visible.next().is_none() {
+            return Some(first.to_owned());
+        }
+        (!close)
+            .then(|| self.main_host(group).map(str::to_owned))
+            .flatten()
+    }
+
+    /// Project the leading strip onto the original header, books and scope APIs.
+    pub(crate) fn refresh_chart_window(&mut self, group: &str, initial: bool) {
+        let Some(hosts) = self.preset_charts.get(group) else {
+            return;
+        };
+        let state = self
+            .main_host(group)
+            .and_then(|name| hosts.by_name.get(name));
+        let target = state.and_then(|s| s.target.clone());
+        let tab = state.and_then(|s| s.tab.clone());
+        if initial {
+            let open = hosts.merged(false);
+            let books = hosts.merged(true);
+            self.set_main_open_markets(group, open);
+            self.set_chart_books(group, books);
+            self.initialize_main_chart_target(group, target);
+        } else if tab.is_none() {
+            self.set_main_chart_target(group, target);
+        }
+        if let Some(tab) = tab {
+            self.set_tab_charts(group, tab);
+        }
+    }
+
+    /// Rebuild Orders' list only when a stack publishes its own membership.
+    pub(crate) fn publish_open_markets(
+        &mut self,
+        group: &str,
+        host: &str,
+        markets: Vec<(CoreId, String)>,
+    ) {
+        let Some(hosts) = self.preset_charts.get_mut(group) else {
+            return;
+        };
+        let Some(state) = hosts.by_name.get_mut(host) else {
+            return;
+        };
+        state.open = markets;
+        let open = hosts.merged(false);
+        self.set_main_open_markets(group, open);
+    }
+
     /// Return whether a live core currently belongs to a Main window group.
     ///
     /// Args:
@@ -273,14 +362,30 @@ impl Backend {
     /// Borrow the coin the Exchange books panel shows: the window's own target, or on a tab of
     /// several charts the one the pointer last rested on.
     pub(crate) fn books_target_ref(&self, group: &str) -> Option<(CoreId, &str)> {
-        match self.tab_charts.get(group) {
-            Some(tab) => self.live_target(group, tab.books.as_ref()),
-            None => self.main_chart_target_ref(group),
+        let followed = self
+            .preset_charts
+            .get(group)
+            .filter(|hosts| hosts.live().nth(1).is_some())
+            .and_then(|hosts| hosts.active())
+            .map(|chart| &chart.market);
+        let books = followed.or_else(|| self.tab_charts.get(group)?.books.as_ref());
+        if books.is_some() || self.tab_charts.contains_key(group) {
+            self.live_target(group, books)
+        } else {
+            self.main_chart_target_ref(group)
         }
     }
 
     /// What a trading key pressed in the group's window acts on with the pointer on no chart.
     pub(crate) fn window_target(&self, group: &str) -> WindowTarget {
+        if let Some(hosts) = self.preset_charts.get(group) {
+            return match hosts.window_target() {
+                WindowTarget::Market((core, _)) if !self.core_belongs_to_group(group, core) => {
+                    WindowTarget::NoChart
+                }
+                target => target,
+            };
+        }
         match self.tab_charts.get(group).map(|tab| &tab.keys) {
             Some(WindowTarget::SeveralCharts) => WindowTarget::SeveralCharts,
             _ => self.main_chart_target(group).into(),

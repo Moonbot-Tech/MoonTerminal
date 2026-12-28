@@ -386,6 +386,10 @@ impl LayoutPopupHost for ChartTabs {
     fn backend(&self) -> &Entity<Backend> {
         &self.backend
     }
+    /// Persist popup changes in this host.
+    fn spec_host(&self) -> &str {
+        &self.host
+    }
     fn spec_group(&self) -> &str {
         &self.group
     }

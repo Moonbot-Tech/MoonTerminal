@@ -549,6 +549,24 @@ impl Render for ChartPanel {
                         .absolute(),
                 )
             })
+            .when(
+                crate::chart_tabs::active::marked(
+                    self.backend.read(cx),
+                    window.window_handle().window_id(),
+                    cx.entity_id(),
+                ),
+                |slot| {
+                    slot.child(
+                        div()
+                            .absolute()
+                            .top(px(0.))
+                            .left(px(0.))
+                            .w_full()
+                            .h(px(1.))
+                            .bg(rgb(palette.accent)),
+                    )
+                },
+            )
             // FireTest targets the engine's plot, excluding the axes and order-book control zone.
             // Hovering a trading button legitimately renders its GPUI owner and is a different test.
             .children(probe_chart.then(|| {

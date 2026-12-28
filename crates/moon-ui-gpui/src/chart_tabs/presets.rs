@@ -96,7 +96,11 @@ pub(crate) fn additions(
     let mut result = Vec::new();
     let local = || {
         specs.iter().filter(|s| {
-            s.group == group && s.num != 0 && s.detached.is_none() && s.compare_anchor.is_none()
+            s.host == chart_persist::FIRST_HOST
+                && s.group == group
+                && s.num != 0
+                && s.detached.is_none()
+                && s.compare_anchor.is_none()
         })
     };
     if wanted.contains(&TabKind::Add) && !present.contains(&TabKind::Add) {
@@ -105,7 +109,7 @@ pub(crate) fn additions(
         } else {
             let used: std::collections::HashSet<_> = specs
                 .iter()
-                .filter(|s| s.group == group)
+                .filter(|s| s.host == chart_persist::FIRST_HOST && s.group == group)
                 .map(|s| s.num)
                 .collect();
             if let Some(n) = (1..=u32::MAX).find(|n| !used.contains(n)) {
@@ -154,15 +158,24 @@ fn settings(view: &ChartViews, main: bool, kind: ChartTabKind) -> Option<Vec<Sta
 
 /// Closed Auto groups have no live strip to update. Preserve every other spec field.
 pub(crate) fn update_closed(specs: &mut Vec<ChartTabSpec>, group: &str, view: &ChartViews) -> bool {
-    if !specs.iter().any(|s| s.group == group && s.num == 0)
+    if !specs
+        .iter()
+        .any(|s| s.host == chart_persist::FIRST_HOST && s.group == group && s.num == 0)
         && (view.main.is_some() || view.main_detects.is_some())
     {
-        chart_persist::upsert(specs, group, 0, &ChartBucket::Shared, |_| {});
+        chart_persist::upsert(
+            specs,
+            group,
+            chart_persist::FIRST_HOST,
+            0,
+            &ChartBucket::Shared,
+            |_| {},
+        );
     }
     let mut changed = false;
     for spec in specs
         .iter_mut()
-        .filter(|s| s.group == group && s.detached.is_none())
+        .filter(|s| s.host == chart_persist::FIRST_HOST && s.group == group && s.detached.is_none())
     {
         if let Some(values) = settings(view, spec.num == 0, super::apply_all::spec_kind(spec)) {
             for setting in values {
@@ -192,12 +205,33 @@ impl ChartTabs {
     pub(super) fn restore_pending_preset_tabs(&mut self, cx: &mut Context<Self>) {
         let pending = self.backend.update(cx, |b, _| {
             let mode = b.workspace_mode(&self.group);
-            let pending = b.presets_writable && take_pending_add(&mut b.presets, &self.group, mode);
+            let pending = b.presets_writable
+                && if self.host == chart_persist::FIRST_HOST {
+                    take_pending_add(&mut b.presets, &self.group, mode)
+                } else {
+                    b.presets.groups.get_mut(&self.group).is_some_and(|g| {
+                        let live = match mode {
+                            moon_core::config::WorkspaceMode::Classic => &mut g.live_manual,
+                            moon_core::config::WorkspaceMode::AutoTrading => &mut g.live_auto,
+                        };
+                        live.pending_add.remove(&self.host)
+                    })
+                };
             b.presets_dirty |= pending;
             pending
         });
-        if pending {
+        if !pending {
+            return;
+        }
+        if self.host == chart_persist::FIRST_HOST {
             self.add_preset_tabs(&[TabKind::Add], cx);
+        } else if self.add.is_empty() {
+            let bucket = ChartBucket::Shared;
+            let panel = self.restored_add_stack(1, bucket.clone(), cx);
+            self.watch_regular_stack_target(&panel, cx);
+            self.add.push((1, bucket, panel));
+            self.sync_inactive_chart_visibility(cx);
+            cx.notify();
         }
     }
 
@@ -215,7 +249,7 @@ impl ChartTabs {
         if self.custom.iter().any(|(n, b, s)| {
             s.read(cx).default_kind() != ChartTabKind::Compare
                 && specs.iter().any(|spec| {
-                    spec.matches(&self.group, *n, b)
+                    spec.matches(&self.group, &self.host, *n, b)
                         && spec.custom_coins.as_ref().is_some_and(|c| !c.is_empty())
                 })
         }) {

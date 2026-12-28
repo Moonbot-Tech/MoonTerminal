@@ -512,9 +512,12 @@ impl Shell {
         use crate::hotkeys::HotkeyAction;
         let group = self.group.clone();
 
+        let host = |close| self.backend.read(cx).chart_key_host(&group, close);
         match action {
             HotkeyAction::SuperZoomIn | HotkeyAction::SuperZoomOut => {
+                let Some(host) = host(false) else { return true };
                 self.backend.update(cx, |b, bcx| {
+                    b.super_zoom_host = host;
                     b.super_zoom_group = Some(group.clone());
                     b.super_zoom_in = matches!(action, HotkeyAction::SuperZoomIn);
                     b.super_zoom_rev = b.super_zoom_rev.wrapping_add(1);
@@ -523,8 +526,10 @@ impl Shell {
                 true
             }
             HotkeyAction::ScalePlus | HotkeyAction::ScaleMinus => {
+                let Some(host) = host(false) else { return true };
                 self.backend.update(cx, |_, bcx| {
                     bcx.emit(crate::chart_tabs::ScaleStep {
+                        host,
                         window: window.window_handle(),
                         up: matches!(action, HotkeyAction::ScalePlus),
                     });
@@ -550,8 +555,10 @@ impl Shell {
                 true
             }
             HotkeyAction::StepChartTab { forward } => {
+                let Some(host) = host(false) else { return true };
                 self.backend.update(cx, |_, bcx| {
                     bcx.emit(crate::chart_tabs::TabStep {
+                        host,
                         window: window.window_handle(),
                         forward,
                     });
@@ -560,7 +567,9 @@ impl Shell {
             }
             // Advance this group's active fullscreen Main chart through a dedicated group revision.
             HotkeyAction::SwitchCharts => {
+                let Some(host) = host(false) else { return true };
                 self.backend.update(cx, |b, bcx| {
+                    b.switch_charts_host = host;
                     b.switch_charts_group = Some(group.clone());
                     b.switch_charts_rev = b.switch_charts_rev.wrapping_add(1);
                     bcx.notify();
@@ -615,7 +624,9 @@ impl Shell {
             // Built-in Escape closes this group's active Main chart in either presentation. As in
             // Moonbot, it leaves drawing mode enabled and does not close the group or detached window.
             HotkeyAction::CloseActiveChart => {
+                let Some(host) = host(true) else { return true };
                 self.backend.update(cx, |b, bcx| {
+                    b.close_active_chart_host = host;
                     b.close_active_chart_group = Some(group.clone());
                     b.close_active_chart_rev = b.close_active_chart_rev.wrapping_add(1);
                     // ChartTabs consumes this revision through its Backend observer. Without an

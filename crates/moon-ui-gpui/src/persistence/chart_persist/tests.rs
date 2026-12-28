@@ -185,3 +185,71 @@ fn detached_chart_native_state_survives_json_with_legacy_defaults() {
         assert_eq!(restored.size, size(px(900.0), px(620.0)));
     }
 }
+
+/// A legacy save may replace the bare file without ever learning about the second host.
+#[test]
+fn copies_survive_a_legacy_save_and_join_the_uid_remap() {
+    use crate::test_support::fixtures;
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::copies_survive_a_legacy_save_and_join_the_uid_remap"
+        ),
+        || {
+            let mut specs = vec![ChartTabSpec::new("UNIT_01".into(), 1, ChartBucket::Core(1))];
+            let legacy = serde_json::to_string_pretty(&specs).unwrap();
+            assert!(!legacy.contains("\"host\"") && !legacy.contains("\"tab\""));
+            assert!(save_all(&specs));
+            assert_eq!(
+                std::fs::read_to_string(paths::charts_path()).unwrap(),
+                legacy
+            );
+            assert!(!paths::chart_hosts_path().exists());
+            upsert(
+                &mut specs,
+                "UNIT_01",
+                "ChartTabs~copy",
+                1,
+                &ChartBucket::Core(1),
+                |s| {
+                    s.tab = "add".into();
+                    s.scale = Some(8.);
+                },
+            );
+            assert!(save_all(&specs));
+            assert_eq!(
+                std::fs::read_to_string(paths::charts_path()).unwrap(),
+                legacy
+            );
+            std::fs::write(paths::charts_path(), "[]").unwrap();
+            let mut copies = load_all();
+            assert_eq!(copies.len(), 1);
+            assert_eq!(copies[0].host, "ChartTabs~copy");
+            assert_eq!(copies[0].tab, "add");
+            assert_eq!(copies[0].scale, Some(8.));
+            let mut config = fixtures::app_config(1);
+            config.servers[0].uid = 42;
+            remap_core_ids(&mut copies, &config.servers);
+            assert_eq!(max_core_uid(&copies), Some(42));
+        },
+    );
+}
+
+/// A newer companion stays byte-identical across a delayed save of the fallback.
+#[test]
+fn a_newer_host_format_is_sealed() {
+    crate::test_support::fixtures::in_own_data_dir(
+        concat!(module_path!(), "::a_newer_host_format_is_sealed"),
+        || {
+            assert!(save_all(&[]));
+            let path = paths::chart_hosts_path();
+            std::fs::write(&path, "").unwrap();
+            assert!(load_all().is_empty());
+            assert!(!moon_core::config::is_sealed(&path));
+            let future = r#"{"version":2,"charts":[]}"#;
+            std::fs::write(&path, future).unwrap();
+            assert!(!save_all(&load_all()));
+            assert_eq!(std::fs::read_to_string(path).unwrap(), future);
+        },
+    );
+}

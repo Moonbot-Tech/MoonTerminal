@@ -30,7 +30,8 @@ impl ChartTabs {
     /// Publish the books after a chart, a tab or a book setting may have changed.
     pub(super) fn sync_chart_books(&self, cx: &mut Context<Self>) {
         let books = self.drawn_books(cx);
-        self.backend
-            .update(cx, |b, _| b.set_chart_books(&self.group, books));
+        self.backend.update(cx, |b, _| {
+            b.publish_host_books(&self.group, &self.host, books)
+        });
     }
 }

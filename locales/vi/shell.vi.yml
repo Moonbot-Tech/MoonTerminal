@@ -619,6 +619,7 @@ chart.strip.lock_anchor_tip: "Biểu đồ chuẩn của phép so sánh. Nhấp 
 chart.strip.broom_tip: "Chỉ hiện sổ lệnh của các biểu đồ khác"
 chart.strip.broom_on_tip: "Hiện lại đồ thị của các biểu đồ khác"
 chart.tab.custom: "Bộ %{n}"
+chart.tab.missing_set: "Không tìm thấy bộ %{n}"
 chart.tab.rename: "Tên"
 
 # --- Result toasts for Engine actions (leverage/hedge/cancel-all/transfer/…) ---

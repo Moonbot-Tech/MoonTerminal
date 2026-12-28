@@ -30,6 +30,9 @@ impl ChartTabs {
     /// Returns:
     ///     Main's active chart while Main is on screen, else [`stack_target`] of the active tab.
     pub(super) fn screen_target(&self, cx: &App) -> WindowTarget {
+        if !self.includes_tab(&self.active) {
+            return WindowTarget::NoChart;
+        }
         match self.active_stack() {
             Some(stack) => stack_target(stack.read(cx), cx),
             None => self.main.read(cx).active_target(cx).into(),
@@ -51,6 +54,7 @@ impl ChartTabs {
 
     /// The pointer came to rest on a chart. Only a chart of the tab on screen moves the books.
     pub(super) fn on_chart_rested(&mut self, rested: &ChartRested, cx: &mut Context<Self>) {
+        self.remember_rest(rested.0, cx);
         let Some(stack) = self.active_stack() else {
             return;
         };

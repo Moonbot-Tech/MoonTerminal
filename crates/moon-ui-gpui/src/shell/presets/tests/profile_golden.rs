@@ -375,15 +375,6 @@ fn live_settings_and_engine_survive_restart() {
                         });
                         let b = profile.backend.read(cx);
                         assert!(b.presets.groups[GROUP].live_manual.engine.is_none());
-                        if let Some(chart) = crate::chart_tabs::active::active_chart(
-                            b,
-                            window.window_handle().window_id(),
-                            cx,
-                        ) {
-                            assert_eq!(chart.host, "ChartTabs");
-                            assert_eq!(Some(chart.market), b.main_chart_target(GROUP));
-                            assert!(chart.pane.upgrade().is_some());
-                        }
                     })
                     .expect("group window");
                 assert_eq!(current(&mut profile), None);
