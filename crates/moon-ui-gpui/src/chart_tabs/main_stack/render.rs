@@ -129,6 +129,10 @@ impl MainChartStack {
             .layout_orientation
             .unwrap_or(StackOrientation::Vertical)
             .is_horizontal();
+        if !(scroll && !compress && !horizontal) {
+            // Mounted layouts get no range callback after leaving a virtual stack.
+            self.sync_stack_visible_range(0..count, cx);
+        }
         let entity = cx.entity();
         let p = palette;
         let title_size = crate::design::t_body(cx);

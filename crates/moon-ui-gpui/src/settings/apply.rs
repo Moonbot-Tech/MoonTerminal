@@ -517,7 +517,24 @@ impl SettingsView {
         bucket_keys_changed: bool,
         cx: &mut Context<Self>,
     ) {
-        let (close, groups, gone_groups) = self.backend.update(cx, |b, _| {
+        Self::rebuild_with(
+            &self.backend,
+            delta,
+            bucket_keys_changed,
+            cx,
+            crate::window::group_window::spawn_group_window,
+        );
+    }
+
+    /// Keep registry retirement and publication independent of native window decoration.
+    fn rebuild_with(
+        backend: &Entity<crate::Backend>,
+        delta: &CoreDelta,
+        bucket_keys_changed: bool,
+        cx: &mut App,
+        open: impl Fn(&mut App, &Entity<crate::Backend>, String, f32, bool),
+    ) {
+        let (close, groups, gone_groups) = backend.update(cx, |b, _| {
             let groups = crate::window::group_window::groups(&b.config);
             let intended: HashSet<&str> = groups.iter().map(String::as_str).collect();
             let mut gone_groups: Vec<String> = b
@@ -529,6 +546,9 @@ impl SettingsView {
             gone_groups.sort();
             let mut close: Vec<WindowHandle<Root>> = b.group_windows.values().copied().collect();
             b.group_windows.clear();
+            // Replacement windows restore the pruned specs without inheriting the
+            // old strips' weak stack registrations or pending transfers.
+            b.preset_charts.clear();
             // Pre-register the complete intended registry before the first Shell is built.
             // Singleton resolution therefore keeps an owner reopened later in this batch.
             b.opening_group_windows = groups.iter().cloned().collect();
@@ -561,18 +581,11 @@ impl SettingsView {
         // this rebuild is about to recompose anyway. The hosts dying right now add nothing to the
         // queue: draining the registry above took them off it, and that is what their release
         // checks before queueing anything.
-        self.backend
-            .update(cx, |b, _| b.chart_repin_request.clear());
+        backend.update(cx, |b, _| b.chart_repin_request.clear());
         for (i, g) in groups.into_iter().enumerate() {
-            crate::window::group_window::spawn_group_window(
-                cx,
-                &self.backend,
-                g,
-                i as f32 * 40.0,
-                false,
-            );
+            open(cx, backend, g, i as f32 * 40.0, false);
         }
-        self.backend.update(cx, |b, bcx| {
+        backend.update(cx, |b, bcx| {
             b.publish_workspace_window_change(&gone_groups, bcx)
         });
     }

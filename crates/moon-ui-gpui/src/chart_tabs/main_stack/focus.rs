@@ -272,12 +272,20 @@ impl MainChartStack {
         if !self.show_stack {
             return;
         }
+        let mut changed = false;
         for (ix, entry) in self.charts.iter().enumerate() {
             let visible = self.host_visible && range.contains(&ix);
+            if entry.panel.read(cx).accepts_pointer_rest() == visible {
+                continue;
+            }
+            changed = true;
             entry.panel.update(cx, |panel, pcx| {
                 panel.set_main_stack_scroll(true);
                 panel.set_scene_visible(visible, pcx);
             });
+        }
+        if changed {
+            cx.notify();
         }
     }
 

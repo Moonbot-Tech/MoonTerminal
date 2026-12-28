@@ -445,13 +445,20 @@ fn covered_legacy_book_accepts_navigation_only() {
     );
 }
 
-/// A legacy book exposes the retained Main only until its tab is covered or removed.
+/// A legacy book reclaims its hidden Main after AUTO and exposes it only while visible.
 #[test]
 fn legacy_book_follows_main_while_visible() {
     run(
         concat!(module_path!(), "::legacy_book_follows_main_while_visible"),
         |t| {
-            let book = legacy_book(t);
+            legacy_book(t);
+            for mode in [WorkspaceMode::AutoTrading, WorkspaceMode::Classic] {
+                t.backend.update(&mut t.cx, |b, c| {
+                    assert!(b.set_workspace_mode(GROUP, mode, c));
+                });
+                t.settle();
+            }
+            let book = books(t).remove(0);
             assert_eq!(
                 book.update(&mut t.cx, |p, c| p.probe_book(c)).0,
                 Some((1, A.into()))

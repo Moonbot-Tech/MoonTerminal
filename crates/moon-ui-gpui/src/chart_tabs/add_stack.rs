@@ -1214,15 +1214,23 @@ impl AddChartStack {
     ///     cx: Stack context used to update child panels.
     ///
     /// Returns:
-    ///     Nothing. The remembered set is not changed.
+    ///     Nothing. Notify the parent only when the visible set changes.
     fn apply_viewport_visibility(&self, cx: &mut Context<Self>) {
+        let mut changed = false;
         for entry in &self.charts {
             let visible = self.host_visible
                 && !entry.vacated
                 && self.viewport_visible.contains(&entry.panel.entity_id());
-            entry
-                .panel
-                .update(cx, |panel, pcx| panel.set_scene_visible(visible, pcx));
+            if entry.panel.read(cx).accepts_pointer_rest() != visible {
+                entry
+                    .panel
+                    .update(cx, |panel, pcx| panel.set_scene_visible(visible, pcx));
+                changed = true;
+            }
+        }
+        if changed {
+            // A virtual scroll changes the command target without changing membership.
+            cx.notify();
         }
     }
 
@@ -1335,6 +1343,7 @@ impl Render for AddChartStack {
         // report a range, so those routes are the geometry the next reveal is allowed to restore.
         if !(scroll && !compress && !horizontal) {
             self.remember_mounted_children();
+            self.apply_viewport_visibility(cx);
         }
         let entity = cx.entity();
         let p = palette;

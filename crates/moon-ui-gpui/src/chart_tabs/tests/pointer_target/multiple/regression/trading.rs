@@ -132,6 +132,75 @@ fn exits(s: &mut Stand, market: (CoreId, &str), allowed: bool) {
     }
 }
 
+/// A comparison leads the header and its exits must obey the same rail as Main.
+#[test]
+fn comparison_anchor_obeys_the_rail() {
+    run("comparison_anchor_obeys_the_rail", |s| {
+        s.tabs(|t, c| t.open_compare_tab(THIRD.0, THIRD.1.into(), c));
+        s.draw();
+        s.point_off_charts();
+        cover(s, COPY, true);
+        rail(s, FIRST.0);
+        exits(s, THIRD, false);
+        rail(s, THIRD.0);
+        exits(s, THIRD, true);
+    });
+}
+
+/// A rail retarget of a Shared Main would compete with its preset and displace coins repeatedly.
+#[test]
+fn shared_main_has_one_writer() {
+    run("shared_main_has_one_writer", |s| {
+        define(
+            s,
+            BARE,
+            TabKind::Main,
+            None,
+            CoinRef::Shared,
+            CoreRef::Uid(MAIN.0),
+        );
+        rail(s, SECOND.0);
+        let before = s.visual.read(|c| s.backend.read(c).chart_specs.len());
+        let notices = Rc::new(Cell::new(0));
+        let count = notices.clone();
+        let _watch = s
+            .visual
+            .update(|_, c| c.observe(&s.backend, move |_, _| count.set(count.get() + 1)));
+        for _ in 0..3 {
+            s.tabs(|t, c| {
+                t.sync_auto_workspace_chart(c);
+                t.follow_coins(c);
+                assert_eq!(t.main.read(c).active_target(c).unwrap().0, MAIN.0);
+                // Even with a cold catalog this must not enqueue a rail retry.
+                assert!(t.auto_workspace_chart_state.last_attempt.is_none());
+                assert_eq!(t.backend.read(c).chart_specs.len(), before);
+            });
+        }
+        assert_eq!(notices.get(), 0);
+    });
+}
+
+/// A covered editor strip cannot provide a fallback entry or exit, even when it is the only one.
+#[test]
+fn covered_single_editor_strip_refuses_market_keys() {
+    run("covered_single_editor_strip_refuses_market_keys", |s| {
+        rail(s, SECOND.0);
+        s.point_off_charts();
+        order(s, &[COPY]);
+        cover(s, COPY, true);
+        for action in [HotkeyAction::CancelBuy, HotkeyAction::NewLong] {
+            take_sent_core_commands();
+            let (aimed, warnings) = s.press(action, HotkeyPress::POINTER);
+            assert!(take_sent_core_commands().is_empty(), "{action:?}");
+            assert!(aimed.is_empty());
+            assert_eq!(
+                warnings,
+                [rust_i18n::t!("hotkeys.market_entry.no_market").to_string()]
+            );
+        }
+    });
+}
+
 /// The first strip's unanchored Add must not grant an exit on the second strip's stale Main.
 #[test]
 fn fallback_scope_belongs_to_the_visible_pane() {
@@ -490,6 +559,58 @@ fn marked_leverage_click() {
             assert!(!target.is_live(lev, b, GROUP));
             assert_eq!(lev.current(b, GROUP), Some(3.));
         });
+    });
+}
+
+/// A virtual list retains scrolled-out entities. Its old leverage popup must lose write access.
+#[test]
+fn scrolled_mark_releases_header() {
+    header("scrolled_mark_releases_header", |s| {
+        let copy = view(s, COPY);
+        let stack = s.visual.update(|_, c| {
+            copy.update(c, |t, c| {
+                let stack = t.restored_add_stack(7, ChartBucket::Shared, c);
+                stack.update(c, |p, c| {
+                    fill(p, &[SECOND, THIRD], c);
+                    p.show_both_tiles(c);
+                });
+                t.watch_regular_stack_target(&stack, c);
+                t.add.push((7, ChartBucket::Shared, stack.clone()));
+                t.active = Tab::Add(7, ChartBucket::Shared);
+                t.sync_main_chart_target(c);
+                let pane = stack.read(c).chart_panels().next().unwrap().entity_id();
+                t.remember_rest(pane, c);
+                stack
+            })
+        });
+        let old = s.visual.read(|c| {
+            let b = s.backend.read(c);
+            assert_eq!(b.size_core(GROUP), Some(SECOND.0));
+            TradeMetric::Lev.target(b, GROUP).unwrap()
+        });
+        s.visual
+            .update(|_, c| stack.update(c, AddChartStack::show_second_tile));
+        s.visual.run_until_parked();
+        assert!(s.active_chart().is_none());
+        s.visual.read(|c| {
+            let b = s.backend.read(c);
+            assert!(b.preset_charts[GROUP].active().is_none());
+            assert_eq!(b.preset_charts[GROUP].by_name[COPY].panes.len(), 1);
+            assert!(!old.is_live(TradeMetric::Lev, b, GROUP));
+            assert_eq!(b.size_core(GROUP), Some(MAIN.0));
+            assert_eq!(TradeMetric::Lev.current(b, GROUP), Some(3.));
+        });
+        s.point_off_charts();
+        cover(s, BARE, true);
+        take_sent_core_commands();
+        s.press(HotkeyAction::CancelBuy, HotkeyPress::POINTER);
+        let sent = take_sent_core_commands();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].core, THIRD.0);
+        assert_eq!(
+            sent[0].command,
+            format!("CancelMarketBuys {{ market: {:?} }}", THIRD.1)
+        );
     });
 }
 

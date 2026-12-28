@@ -31,6 +31,9 @@ impl ChartTabs {
             return Vec::new();
         }
         let chart = |panel: &gpui::Entity<ChartPanel>| {
+            if !panel.read(cx).accepts_pointer_rest() {
+                return None;
+            }
             Some(ActiveChart {
                 host: self.host.clone(),
                 pane: panel.downgrade(),
@@ -60,13 +63,6 @@ impl ChartTabs {
         else {
             return;
         };
-        if !pane
-            .pane
-            .upgrade()
-            .is_some_and(|p| p.read(cx).accepts_pointer_rest())
-        {
-            return;
-        }
         let changed = self.backend.update(cx, |b, bcx| {
             let Some(hosts) = b.preset_charts.get_mut(&self.group) else {
                 return false;
@@ -109,13 +105,7 @@ pub(crate) fn active_chart(b: &Backend, window: WindowId, cx: &App) -> Option<Ac
     let mut visible = hosts
         .live()
         .filter_map(|(_, s)| s.view.as_ref()?.upgrade())
-        .flat_map(|host| host.read(cx).visible_panes(cx))
-        .filter(|chart| {
-            chart
-                .pane
-                .upgrade()
-                .is_some_and(|p| p.read(cx).accepts_pointer_rest())
-        });
+        .flat_map(|host| host.read(cx).visible_panes(cx));
     let active = if let Some(last) = &hosts.rested {
         visible.find(|pane| pane.same(last))?
     } else {
@@ -129,19 +119,15 @@ pub(crate) fn active_chart(b: &Backend, window: WindowId, cx: &App) -> Option<Ac
         .then_some(active)
 }
 
-/// Paint from the published snapshot. A render must never read its own entity.
+/// Only editor or multi-strip windows use the accent. Paint from the published snapshot.
 pub(crate) fn marked(b: &Backend, window: WindowId, id: EntityId) -> bool {
     b.group_windows
         .iter()
         .find(|(_, h)| h.window_id() == window)
-        .and_then(|(group, _)| b.preset_charts.get(group))
-        .is_some_and(|hosts| {
-            hosts
-                .live()
-                .filter(|(_, s)| s.visible)
-                .flat_map(|(_, s)| &s.panes)
-                .nth(1)
-                .is_some()
+        .and_then(|(group, _)| Some((group, b.preset_charts.get(group)?)))
+        .is_some_and(|(group, hosts)| {
+            (hosts.live().nth(1).is_some() || b.single_editor_strip(group).is_some())
+                && hosts.visible_panes().nth(1).is_some()
                 && hosts.active().is_some_and(|p| p.pane.entity_id() == id)
         })
 }

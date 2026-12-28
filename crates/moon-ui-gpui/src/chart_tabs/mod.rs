@@ -284,6 +284,7 @@ enum Tab {
 /// `(number, bucket)` identities cannot collide.
 const CUSTOM_NUM_BASE: u32 = 100_000;
 
+/// One chart strip with preset bindings and any extra live charts opened by the user.
 pub struct ChartTabs {
     backend: Entity<Backend>,
     group: String,
@@ -300,6 +301,8 @@ pub struct ChartTabs {
     host: String,
     block: Option<moon_core::config::presets::sections::blocks::ChartBlock>,
     bindings: Vec<(String, Tab)>,
+    /// An external open can need Main when the preset cannot store another tab.
+    runtime_main: bool,
     parked: bool,
     followed: Vec<(Tab, (CoreId, String))>,
     /// Markets checked in the search dropdown for Open in New Tab, each once, in the order they
@@ -673,6 +676,9 @@ impl ChartTabs {
             if std::mem::take(&mut this.parked) {
                 this.resume(backend.read(cx));
                 this.restore_custom_tabs(cx);
+                let display =
+                    crate::window::windowing::owner_display_id(Some(this.window_handle), cx);
+                this.restore_detached(display, cx);
                 let group = this.group.clone();
                 let state = backend.clone();
                 cx.defer(move |app| hosts::handover(&state, &group, Vec::new(), app));
@@ -765,6 +771,7 @@ impl ChartTabs {
             host,
             block: None,
             bindings: Vec::new(),
+            runtime_main: false,
             parked: false,
             followed: Vec::new(),
             coin_selected: Vec::new(),
@@ -850,7 +857,15 @@ impl ChartTabs {
         if prune_coin_selection_to_scope(&mut self.coin_selected, next) {
             self.close_chart_popup(ChartPopup::Coin, cx);
         }
-        if !self.owns_main(cx) || !self.main_accepts_external() {
+        // A symbolic Main follows its definition, even when its core differs from the rail.
+        if !self.owns_main(cx)
+            || self.definition(&Tab::Main).is_some_and(|tab| {
+                !matches!(
+                    tab.coin,
+                    moon_core::config::presets::sections::blocks::CoinRef::Stack
+                )
+            })
+        {
             return;
         }
         let current_target = self.main.read(cx).active_target(cx);

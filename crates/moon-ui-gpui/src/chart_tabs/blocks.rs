@@ -27,38 +27,50 @@ pub(crate) fn has_main(b: &Backend, group: &str, host: &str) -> bool {
     chart(b, group, host).is_none_or(|block| block.tabs.iter().any(|t| t.kind == TabKind::Main))
 }
 
-/// The default number of an unnamed Add follows its ordinal among Add tabs.
-fn number(tab: &ChartTab, ordinal: u32) -> u32 {
+/// The membership limit enforced by the preset blocks codec.
+const MAX_TABS: usize = 16;
+
+/// Only numbered tabs name local storage. Small Custom values are one-based indexes.
+fn requested_number(tab: &ChartTab) -> Option<u32> {
+    let n = tab.set?;
     match tab.kind {
-        TabKind::Main => 0,
-        TabKind::Add => tab.set.filter(|n| *n > 0).unwrap_or(ordinal),
-        TabKind::Custom => {
-            let n = tab.set.unwrap_or(ordinal);
-            if n >= CUSTOM_NUM_BASE {
-                n
-            } else {
-                CUSTOM_NUM_BASE + n.saturating_sub(1)
-            }
-        }
+        TabKind::Main => None,
+        TabKind::Add => (1..CUSTOM_NUM_BASE).contains(&n).then_some(n),
+        TabKind::Custom if n < CUSTOM_NUM_BASE => Some(CUSTOM_NUM_BASE + n.saturating_sub(1)),
+        TabKind::Custom => Some(n),
     }
 }
 
-/// Assign stable addresses without interpreting the opaque preset id.
+/// Reserve explicit addresses before allocating ordinals. Only the first claimant
+/// keeps a duplicated number, so later tabs cannot write through its saved record.
 fn numbered(block: &ChartBlock) -> impl Iterator<Item = (&ChartTab, u32)> {
     let (mut adds, mut sets) = (0, 0);
+    let mut assigned = Vec::new();
     block.tabs.iter().map(move |tab| {
         let ordinal = match tab.kind {
-            TabKind::Main => 0,
+            TabKind::Main => return (tab, 0),
             TabKind::Add => {
                 adds += 1;
                 adds
             }
             TabKind::Custom => {
                 sets += 1;
-                sets
+                CUSTOM_NUM_BASE + sets - 1
             }
         };
-        (tab, number(tab, ordinal))
+        let num = requested_number(tab)
+            .filter(|n| !assigned.contains(n))
+            .unwrap_or_else(|| {
+                let mut n = ordinal;
+                while assigned.contains(&n)
+                    || block.tabs.iter().any(|t| requested_number(t) == Some(n))
+                {
+                    n += 1;
+                }
+                n
+            });
+        assigned.push(num);
+        (tab, num)
     })
 }
 
@@ -292,7 +304,10 @@ impl ChartTabs {
 
     /// Keep incoming open coins accessible in addition to the declared tabs.
     pub(super) fn includes_tab(&self, tab: &Tab) -> bool {
-        *tab != Tab::Main || self.block.is_none() || self.definition(tab).is_some()
+        *tab != Tab::Main
+            || self.block.is_none()
+            || self.runtime_main
+            || self.definition(tab).is_some()
     }
 
     /// Look up the exact preset tab rather than the first tab of its kind.
@@ -344,6 +359,11 @@ impl ChartTabs {
             return;
         }
         let Some(block) = &mut self.block else { return };
+        if block.tabs.len() >= MAX_TABS {
+            // Keep the opened coin accessible without invalidating the saved block.
+            self.runtime_main = true;
+            return;
+        }
         let mut id = "main".to_owned();
         while block.tabs.iter().any(|t| t.id == id) {
             id.push('1');
@@ -417,7 +437,7 @@ impl ChartTabs {
     /// Register a new local set in the entry only when the user explicitly creates it.
     pub(super) fn add_set(&mut self, num: u32, bucket: &ChartBucket, cx: &mut Context<Self>) {
         let Some(block) = &mut self.block else { return };
-        if block.tabs.len() >= 16 {
+        if block.tabs.len() >= MAX_TABS {
             return;
         }
         let mut id = format!("set{num}");
@@ -475,6 +495,8 @@ impl ChartTabs {
         }
         let previous = self.block.take();
         self.block = current.cloned();
+        self.runtime_main &=
+            self.block.is_some() && self.main.read(cx).chart_panels().next().is_some();
         self.resume_sets(cx);
         if self.block.is_none() {
             self.followed.clear();
@@ -532,10 +554,7 @@ impl ChartTabs {
                     .preset_charts
                     .get(&self.group)
                     .is_some_and(|h| h.has_set(&self.host, num, &bucket)))
-            && !self
-                .detached
-                .iter()
-                .any(|(n, b, _)| *n == num && *b == bucket)
+            && self.detached_slot(&self.host, num, &bucket, cx).is_none()
             && !self
                 .backend
                 .read(cx)

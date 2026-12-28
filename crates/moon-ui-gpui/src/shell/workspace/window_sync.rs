@@ -15,8 +15,14 @@ impl Shell {
             .into_iter()
             .filter(|name| kind_of(name) == Some(BlockKind::Chart))
             .collect();
+        let backend = self.backend.read(cx);
         let parked = if let Some(classic) = &self.classic_dock_layout {
             classic.panel_names()
+        } else if backend.presets.live_auto.engine.is_some()
+            && let Some(auto) = backend.auto_dock_topology()
+        {
+            // Before the first AUTO visit no entities exist for its private strips.
+            auto.panel_names()
         } else {
             self.editor.parked_charts.clone()
         };
@@ -24,20 +30,20 @@ impl Shell {
             .into_iter()
             .filter(|name| kind_of(name) == Some(BlockKind::Chart) && !ordered.contains(name))
             .collect();
-        let backend = self.backend.read(cx);
         let mode = backend.workspace_mode(&self.group);
         let legacy_hidden = ordered.is_empty()
             && mode == WorkspaceMode::Classic
             && !bridge::marked(&backend.presets, &self.group, PresetMode::Manual)
-            && !self
-                .editor
-                .parked_charts
-                .iter()
-                .any(|name| name == BlockKind::Chart.panel_name())
             && backend
                 .preset_charts
                 .get(&self.group)
                 .is_some_and(|h| h.by_name.contains_key(BlockKind::Chart.panel_name()));
+        if legacy_hidden {
+            // The retained Main belongs to the manual book even if AUTO just used it.
+            self.editor
+                .parked_charts
+                .retain(|name| name != BlockKind::Chart.panel_name());
+        }
         if self.chart_hosts.as_ref() == Some(&ordered)
             && self
                 .backend

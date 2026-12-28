@@ -188,21 +188,24 @@ impl ChartTabs {
             self.add.len()
         ));
         for (n, core, bucket, market, ttl) in fresh {
-            let in_detached = self
-                .detached
-                .iter()
-                .any(|(num, c, _)| *num == n && *c == bucket);
+            // Detects carry no host. Prefer our own slot, then the only window
+            // still displaying this address on behalf of an absent strip.
+            let detached = self.detached_slot(&self.host, n, &bucket, cx).or_else(|| {
+                let mut held = self
+                    .detached
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (num, key, _))| *num == n && *key == bucket);
+                let (index, _) = held.next()?;
+                held.next().is_none().then_some(index)
+            });
             if let Some((_, _, tab)) = self
                 .add
                 .iter()
                 .find(|(num, c, _)| *num == n && *c == bucket)
-                .or_else(|| {
-                    self.detached
-                        .iter()
-                        .find(|(num, c, _)| *num == n && *c == bucket)
-                })
+                .or_else(|| detached.and_then(|i| self.detached.get(i)))
             {
-                if in_detached {
+                if detached.is_some() {
                     moon_core::detect_diag::line(&format!(
                         "[ingest] +coin n={n} bucket={bucket:?} market={market} → DETACHED-окно"
                     ));

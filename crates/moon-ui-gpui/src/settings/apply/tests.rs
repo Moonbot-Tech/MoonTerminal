@@ -12,6 +12,129 @@ use super::{core_delta, prune_orphaned_chart_specs};
 use crate::persistence::chart_persist::ChartTabSpec;
 use moon_core::config::{ChartBucket, ServerConfig};
 
+/// Keep the old strip alive until Settings has registered the replacement window.
+/// A late handover would give the replacement orphaned charts or windowless stacks.
+#[test]
+fn rebuild_restores_only_surviving_chart_windows() {
+    use crate::{persistence::chart_persist::WinGeom, test_support::fixtures};
+    use gpui::AppContext as _;
+    use moon_core::config::presets::sections::chart_tabs::TabKind;
+    const GROUP: &str = "UNIT_01";
+    /// Skip the native Win32 frame and keep actual strip and detached window lifetimes.
+    fn open(
+        cx: &mut gpui::App,
+        backend: &gpui::Entity<crate::Backend>,
+        group: String,
+        _: f32,
+        initial: bool,
+    ) {
+        let focus = initial.then(|| (2, "XBETAUSDT".to_owned()));
+        let window = cx
+            .open_window(Default::default(), |w, c| {
+                let strip = c.new(|c| {
+                    crate::chart_tabs::ChartTabs::new(
+                        backend.clone(),
+                        group.clone(),
+                        focus,
+                        0.,
+                        Default::default(),
+                        w,
+                        c,
+                    )
+                });
+                c.new(|c| moon_ui::Root::new(strip, w, c))
+            })
+            .unwrap();
+        backend.update(cx, |b, _| {
+            b.opening_group_windows.remove(&group);
+            b.group_windows.insert(group, window);
+        });
+    }
+    fixtures::in_own_data_dir(
+        concat!(
+            module_path!(),
+            "::rebuild_restores_only_surviving_chart_windows"
+        ),
+        || {
+            fixtures::on_visual_stack(|| {
+                for change in ["delete", "move", "split"] {
+                    let mut app = fixtures::visual_app();
+                    app.update(moon_ui::init);
+                    let backend = app.update(|cx| fixtures::backend_with_cores(2, cx));
+                    let geom = WinGeom {
+                        x: 10,
+                        y: 20,
+                        w: 720,
+                        h: 540,
+                        maximized: false,
+                        fullscreen: false,
+                        display_uuid: None,
+                    };
+                    let mut add = ChartTabSpec::new(GROUP.into(), 7, ChartBucket::Shared);
+                    add.detached = Some(geom);
+                    let mut set = ChartTabSpec::new(GROUP.into(), 100_001, ChartBucket::Shared);
+                    set.detached = Some(geom);
+                    let mut coins = vec![(1, "XALPHAUSDT".to_owned()), (2, "XBETAUSDT".to_owned())];
+                    set.custom_coins = Some(coins.clone());
+                    backend.update(&mut app, |b, _| {
+                        b.config.charts_split_by_core = false;
+                        b.chart_specs = vec![add, set];
+                    });
+                    app.update(|cx| open(cx, &backend, GROUP.into(), 0., true));
+                    app.run_until_parked();
+                    let old = backend.read_with(&app, |b, _| {
+                        assert_eq!(b.detached_chart_windows.len(), 2);
+                        b.preset_charts[GROUP].upgrade().unwrap()
+                    });
+                    let delta = backend.update(&mut app, |b, _| {
+                        let before = b.config.servers.clone();
+                        match change {
+                            "delete" => {
+                                b.config.servers.pop();
+                            }
+                            "move" => b.config.servers[1].group = "UNIT_02".into(),
+                            _ => b.config.charts_split_by_core = true,
+                        }
+                        core_delta(&before, &b.config.servers)
+                    });
+                    let split = change == "split";
+                    app.update(|c| {
+                        super::SettingsView::rebuild_with(&backend, &delta, split, c, open)
+                    });
+                    app.update(|_| drop(old));
+                    app.run_until_parked();
+                    if !split {
+                        coins.pop();
+                    }
+                    backend.read_with(&app, |b, c| {
+                        assert_eq!(
+                            b.detached_chart_windows.len(),
+                            if split { 0 } else { 2 },
+                            "{change}"
+                        );
+                        let strip = b.preset_charts[GROUP].upgrade().unwrap();
+                        assert!(b.main_open_markets(GROUP).is_empty(), "{change}");
+                        let kinds = strip.read(c).preset_kinds(c);
+                        assert_eq!(kinds.contains(&TabKind::Custom), split, "{change}");
+                        let set = b.chart_specs.iter().find(|s| s.num == 100_001).unwrap();
+                        assert_eq!(set.custom_coins.as_ref(), Some(&coins), "{change}");
+                        assert!(
+                            b.chart_specs
+                                .iter()
+                                .filter(|s| matches!(s.num, 7 | 100_001))
+                                .all(|s| s.detached.is_some() != split)
+                        );
+                    });
+                    app.executor()
+                        .advance_clock(std::time::Duration::from_secs(6));
+                    app.run_until_parked();
+                    app.quit();
+                }
+            });
+        },
+    );
+}
+
 /// Regression tripwire: restoring the Save-triggered dispatch would change a shared station without an explicit action.
 #[test]
 fn saving_connections_never_dispatches_station_work() {

@@ -137,7 +137,11 @@ impl ChartHosts {
             }
             (None, _) => (WindowTarget::NoChart, ExitScope::Workspace),
             (Some(pane), None) => {
-                let scope = if self.by_name.get(&pane.host).is_some_and(|s| s.numbered) {
+                let scope = if self
+                    .by_name
+                    .get(&pane.host)
+                    .is_some_and(|s| s.tab.is_some())
+                {
                     ExitScope::Independent
                 } else {
                     ExitScope::Workspace
@@ -323,7 +327,9 @@ impl ChartTabs {
                     hosts.by_name.remove(&this.host);
                 }
                 if !b.quitting
-                    && b.group_windows.contains_key(&this.group)
+                    && b.group_windows
+                        .get(&this.group)
+                        .is_some_and(|window| window.window_id() == this.window_handle.window_id())
                     && (!main.is_empty()
                         || !this.add.is_empty()
                         || !this.custom.is_empty()
@@ -435,7 +441,16 @@ impl ChartTabs {
         let books = (!leads).then(|| self.books_coin(cx)).flatten();
         let panes = self.visible_panes(cx);
         let id = cx.entity_id();
-        let numbers = self.add.iter().chain(&self.detached).map(|s| s.0).collect();
+        let numbers = self
+            .add
+            .iter()
+            .chain(
+                self.detached
+                    .iter()
+                    .filter(|s| s.2.read(cx).origin_host == self.host),
+            )
+            .map(|s| s.0)
+            .collect();
         self.backend.update(cx, |b, bcx| {
             let Some(hosts) = b.preset_charts.get_mut(&self.group) else {
                 return;

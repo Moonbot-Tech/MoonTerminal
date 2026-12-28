@@ -712,11 +712,11 @@ impl ChartTabs {
         });
     }
 
-    /// Settings, labels and window geometry follow the set even on a temporary strip.
+    /// Only a lent set changes the address of a docked tab. A held window has
+    /// its own origin and cannot claim this strip's Add of the same number.
     pub(super) fn stack_origin<'a>(&'a self, n: u32, bucket: &ChartBucket, cx: &'a App) -> &'a str {
         self.custom
             .iter()
-            .chain(&self.detached)
             .find(|(num, b, _)| *num == n && b == bucket)
             .map_or(&self.host, |(_, _, stack)| &stack.read(cx).origin_host)
     }

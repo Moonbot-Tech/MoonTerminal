@@ -315,6 +315,35 @@ fn one_hidden_host_keeps_the_legacy_target() {
     });
 }
 
+/// Tiling a single legacy strip must not introduce the editor's active-chart accent.
+#[test]
+fn legacy_tiled_strip_has_no_accent() {
+    run("legacy_tiled_strip_has_no_accent", |s| {
+        order(s, &[BARE]);
+        s.add_tab(7, &[FIRST, THIRD]);
+        for editor in [false, true] {
+            event(s, |b, _| {
+                b.presets.group_mut(GROUP).live_manual.engine =
+                    editor.then_some(moon_core::config::presets::DockEngine::Editor);
+                let hosts = b.preset_charts.get_mut(GROUP).unwrap();
+                hosts.rested = Some(hosts.by_name[BARE].panes[0].clone());
+            });
+            s.visual.read(|c| {
+                let b = s.backend.read(c);
+                let pane = &b.preset_charts[GROUP].by_name[BARE].panes[0];
+                assert_eq!(
+                    crate::chart_tabs::active::marked(
+                        b,
+                        b.group_windows[GROUP].window_id(),
+                        pane.pane.entity_id()
+                    ),
+                    editor
+                );
+            });
+        }
+    });
+}
+
 /// After closing the third pane, Main is tiled. The pointer must not override its selection.
 #[test]
 fn escape_on_one_strip_uses_selection() {

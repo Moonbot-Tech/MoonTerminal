@@ -264,6 +264,169 @@ fn returning_copy_takes_its_detached_add() {
     });
 }
 
+/// Equal Add numbers in a retained window and the live strip must save separate scales.
+#[test]
+fn held_add_keeps_its_own_settings() {
+    run("held_add_keeps_its_own_settings", |s| {
+        define(s, COPY, TabKind::Add, Some(7), CoinRef::Stack, CoreRef::All);
+        let copy = view(s, COPY);
+        s.visual.update(|_, c| {
+            copy.update(c, |t, c| {
+                t.active = Tab::Add(7, ChartBucket::Shared);
+                t.pick_active_scale(Some(0.2), c);
+                t.detach(t.active.clone(), None, c);
+            })
+        });
+        order(s, &[BARE]);
+        s.add_tab(7, &[FIRST]);
+        s.tabs(|t, c| {
+            t.pick_active_scale(Some(0.4), c);
+            assert!(chart_persist::save_all(&t.backend.read(c).chart_specs));
+        });
+        let rows = chart_persist::load_all();
+        for (host, scale, detached) in [(BARE, 0.4, false), (COPY, 0.2, true)] {
+            let row = rows
+                .iter()
+                .find(|r| r.matches(GROUP, host, 7, &ChartBucket::Shared))
+                .unwrap();
+            assert_eq!(row.scale, Some(scale), "{host}");
+            assert_eq!(row.detached.is_some(), detached);
+        }
+        order(s, &[BARE, COPY]);
+        s.visual.update(|_, c| {
+            let w = s.backend.read(c).detached_chart_windows[0].1;
+            w.update(c, |_, w, _| w.remove_window()).unwrap();
+        });
+    });
+}
+
+/// A fixed Add with an imported set number must not reuse a real set or a reserved Add.
+#[test]
+fn add_address_cannot_alias_a_saved_set() {
+    run("add_address_cannot_alias_a_saved_set", |s| {
+        let n = s.tabs(|t, c| t.ordinary_tab(vec![key(THIRD)], c).unwrap().0);
+        let BlockSettings::Chart(mut block) =
+            entry(TabKind::Add, Some(n), CoinRef::Fixed(MAIN.1.into()))
+        else {
+            unreachable!()
+        };
+        block.tabs[0].core = CoreRef::All;
+        block.tabs.push(ChartTab {
+            id: "reserved".into(),
+            set: Some(1),
+            coin: CoinRef::Stack,
+            ..block.tabs[0].clone()
+        });
+        event(s, |b, c| {
+            b.edit_block(
+                GROUP,
+                BARE,
+                |e| e.settings = Some(BlockSettings::Chart(block)),
+                c,
+            )
+        });
+        s.tabs(|t, c| {
+            assert_eq!(
+                t.add_stack(n, &ChartBucket::Shared)
+                    .unwrap()
+                    .read(c)
+                    .coins(c),
+                [key(THIRD)]
+            );
+            assert_eq!(t.active, Tab::Add(2, ChartBucket::Shared));
+            assert!(
+                t.add_stack(1, &ChartBucket::Shared)
+                    .unwrap()
+                    .read(c)
+                    .coins(c)
+                    .is_empty()
+            );
+            assert_eq!(t.active_stack().unwrap().read(c).coins(c)[0].1, MAIN.1);
+        });
+    });
+}
+
+/// An ordinal colliding with an explicit set must not show a fixed coin on the saved stack.
+#[test]
+fn custom_ordinal_cannot_alias_explicit_set() {
+    run("custom_ordinal_cannot_alias_explicit_set", |s| {
+        let BlockSettings::Chart(mut block) = entry(
+            TabKind::Custom,
+            Some(100_001),
+            CoinRef::Fixed(FIRST.1.into()),
+        ) else {
+            unreachable!()
+        };
+        block.tabs.push(ChartTab {
+            id: "next".into(),
+            set: None,
+            coin: CoinRef::Fixed(THIRD.1.into()),
+            ..block.tabs[0].clone()
+        });
+        event(s, |b, c| {
+            b.edit_block(
+                GROUP,
+                BARE,
+                |e| e.settings = Some(BlockSettings::Chart(block)),
+                c,
+            )
+        });
+        s.tabs(|t, c| {
+            let tabs: Vec<_> = t
+                .custom
+                .iter()
+                .map(|(n, _, stack)| (*n, stack.read(c).coins(c)))
+                .collect();
+            assert_eq!(tabs.len(), 2);
+            assert_eq!(tabs[0].0, 100_001);
+            assert_ne!(tabs[0].0, tabs[1].0);
+            assert_eq!(tabs[0].1, [(SECOND.0, FIRST.1.to_owned())]);
+            assert_eq!(tabs[1].1, [(SECOND.0, THIRD.1.to_owned())]);
+        });
+    });
+}
+
+/// Opening a coin on a full strip must leave every declared tab readable on restart.
+#[test]
+fn full_block_opens_without_persisting_extra_main() {
+    run("full_block_opens_without_persisting_extra_main", |s| {
+        use moon_core::config::presets::{PresetMode, codec};
+        order(s, &[BARE]);
+        let BlockSettings::Chart(mut block) = entry(TabKind::Add, Some(1), CoinRef::Stack) else {
+            unreachable!()
+        };
+        for n in 2..=16 {
+            block.tabs.push(ChartTab {
+                id: format!("add{n}"),
+                set: Some(n),
+                ..block.tabs[0].clone()
+            });
+        }
+        event(s, |b, c| {
+            b.edit_block(
+                GROUP,
+                BARE,
+                |e| e.settings = Some(BlockSettings::Chart(block.clone())),
+                c,
+            )
+        });
+        event(s, |b, _| b.open_on_main(key(THIRD), false));
+        s.tabs(|t, c| {
+            assert_eq!(t.screen_target(c), WindowTarget::Market(key(THIRD)));
+            let b = t.backend.read(c);
+            let stored = &b.presets.groups[GROUP].live_manual.blocks;
+            codec("blocks")
+                .unwrap()
+                .validate(&serde_json::json!(stored), PresetMode::Manual)
+                .unwrap();
+            assert_eq!(
+                crate::chart_tabs::blocks::chart(b, GROUP, BARE),
+                Some(&block)
+            );
+        });
+    });
+}
+
 /// Neither a saved Custom nor a core-bound Add can become an overflow bin.
 #[test]
 fn displacement_respects_set_and_add_ownership() {

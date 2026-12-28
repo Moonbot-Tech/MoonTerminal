@@ -7,6 +7,112 @@ use std::fs;
 
 const ORDERS: &str = "Orders~copy";
 
+/// Save a second strip in just one mode, then restart in the other mode.
+fn parked_profile(t: &mut Terminal, owner: PresetMode, detached: bool) {
+    use moon_core::config::ChartBucket;
+    let manual = WorkspaceMode::Classic;
+    let auto = WorkspaceMode::AutoTrading;
+    let switch = |t: &mut Terminal, mode| {
+        t.backend.update(&mut t.cx, |b, c| {
+            assert!(b.set_workspace_mode(GROUP, mode, c));
+        });
+        t.settle();
+    };
+    for mode in [PresetMode::Manual, PresetMode::Auto] {
+        if mode == PresetMode::Auto {
+            switch(t, auto);
+        }
+        let names: &[&str] = if owner == mode {
+            &[FIRST, OTHER]
+        } else {
+            &[FIRST]
+        };
+        choose(t, mode, &row(names), BlocksSection::default());
+    }
+    if owner == PresetMode::Auto {
+        switch(t, manual);
+    }
+    t.backend.update(&mut t.cx, |b, _| {
+        let mut set = chart_persist::ChartTabSpec::new(GROUP.into(), 100_003, ChartBucket::Shared);
+        set.host = OTHER.into();
+        set.custom_coins = Some(vec![(1, A.into())]);
+        if detached {
+            set.detached = Some(chart_persist::WinGeom {
+                x: 10,
+                y: 20,
+                w: 720,
+                h: 540,
+                maximized: false,
+                fullscreen: false,
+                display_uuid: None,
+            });
+        }
+        b.chart_specs.push(set);
+    });
+    save(t);
+    let mut next = restart([1600., 900.]);
+    next.backend.read_with(&next.cx, |b, c| {
+        let first = b.preset_charts[GROUP].named(FIRST).unwrap();
+        assert!(!first.read(c).preset_kinds(c).contains(&TabKind::Custom));
+        assert!(b.detached_chart_windows.is_empty());
+    });
+    switch(
+        &mut next,
+        if owner == PresetMode::Auto {
+            auto
+        } else {
+            manual
+        },
+    );
+    next.backend.read_with(&next.cx, |b, c| {
+        let copy = b.preset_charts[GROUP].named(OTHER).unwrap();
+        assert_eq!(b.detached_chart_windows.len(), usize::from(detached));
+        assert_eq!(
+            copy.read(c).preset_kinds(c).contains(&TabKind::Custom),
+            !detached
+        );
+        let sets: Vec<_> = b.chart_specs.iter().filter(|s| s.num == 100_003).collect();
+        assert_eq!(sets.len(), 1);
+        assert_eq!(sets[0].host, OTHER);
+        assert_eq!(sets[0].custom_coins, Some(vec![(1, A.into())]));
+    });
+    // Let the inactive set's order-book gate drop its retained stack.
+    next.cx
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(6));
+    next.cx.run_until_parked();
+    t.cx.executor()
+        .advance_clock(std::time::Duration::from_secs(6));
+    t.cx.run_until_parked();
+}
+
+/// A manual restart must not offer an AUTO-only set for deletion.
+#[test]
+fn restart_with_auto_set_parked() {
+    run(
+        concat!(module_path!(), "::restart_with_auto_set_parked"),
+        |t| parked_profile(t, PresetMode::Auto, false),
+    );
+}
+
+/// The saved manual dock still owns its sets while AUTO is on screen.
+#[test]
+fn restart_with_manual_set_parked() {
+    run(
+        concat!(module_path!(), "::restart_with_manual_set_parked"),
+        |t| parked_profile(t, PresetMode::Manual, false),
+    );
+}
+
+/// A detached set skipped by startup must open when its manual strip resumes.
+#[test]
+fn restart_with_detached_manual_set_parked() {
+    run(
+        concat!(module_path!(), "::restart_with_detached_manual_set_parked"),
+        |t| parked_profile(t, PresetMode::Manual, true),
+    );
+}
+
 /// A second user choice in every section makes accidental sharing observable.
 fn profile(mode: PresetMode) -> (PresetTopology, BlocksSection) {
     let mut blocks = charts(mode);

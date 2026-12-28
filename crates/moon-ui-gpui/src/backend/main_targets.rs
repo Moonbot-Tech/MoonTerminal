@@ -408,7 +408,11 @@ impl Backend {
             hosts
                 .live()
                 .filter(|(_, s)| s.visible && !s.numbered)
-                .find_map(|(_, s)| s.target.as_ref())
+                .find_map(|(_, s)| {
+                    s.target
+                        .as_ref()
+                        .filter(|market| s.panes.iter().any(|p| &p.market == *market))
+                })
         });
         self.live_target(group, market)
     }
@@ -486,6 +490,9 @@ impl Backend {
         {
             hosts.window_target()
         } else if let Some(strip) = self.single_editor_strip(group) {
+            if !strip.visible {
+                return (WindowTarget::NoChart, ExitScope::Covered);
+            }
             match &strip.tab {
                 Some(tab) => (tab.keys.clone(), ExitScope::Independent),
                 None => (strip.target.clone().into(), ExitScope::Workspace),

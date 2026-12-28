@@ -140,6 +140,7 @@ impl ChartTabs {
         // The panel now follows the WINDOW default rather than the strip's, and only this
         // bookkeeping knows it moved.
         panel.update(cx, |s, c| s.set_detached(true, c));
+        let origin = panel.read(cx).origin_host.clone();
         self.detached.push((n, bucket.clone(), panel));
         if self.active == tab {
             self.active = Tab::Main;
@@ -149,7 +150,9 @@ impl ChartTabs {
             self.sync_main_chart_target(cx);
         }
         // Mark the tab detached in `charts.json` so it restores as a window next launch.
-        self.upsert_spec(cx, n, &bucket, |s| s.detached = Some(geom));
+        super::common::upsert_spec(&self.backend, &self.group, &origin, n, &bucket, cx, |s| {
+            s.detached = Some(geom)
+        });
         moon_core::detect_diag::line(&format!(
             "[detach] n={n} bucket={bucket:?} → detached=Some({},{},{},{})",
             geom.x, geom.y, geom.w, geom.h
@@ -340,7 +343,7 @@ impl ChartTabs {
     }
 
     /// Identify an independent window even if Main holds two equal tab numbers for other hosts.
-    fn detached_slot(
+    pub(super) fn detached_slot(
         &self,
         owner: &str,
         num: u32,
@@ -478,6 +481,7 @@ impl ChartTabs {
         cx.defer(move |app| {
             this.update(app, |this, cx| {
                 if !this.docked(cx) {
+                    this.parked = true;
                     return;
                 }
                 this.restore_absent_sets(cx);

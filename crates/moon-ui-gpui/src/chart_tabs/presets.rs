@@ -330,10 +330,7 @@ impl ChartTabs {
             match addition {
                 Addition::Add(n, bucket) => {
                     if self.add_stack(n, &bucket).is_some()
-                        || self
-                            .detached
-                            .iter()
-                            .any(|(id, b, _)| *id == n && b == &bucket)
+                        || self.detached_slot(&self.host, n, &bucket, cx).is_some()
                     {
                         continue;
                     }
