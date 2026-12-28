@@ -222,16 +222,34 @@ fn mixed_clock_evidence_describes_each_source() {
     let raw = text(&i, std::slice::from_ref(&unmeasured));
     assert!(raw.contains("часы ядра не сверены, время в начале строк ядра, а не UTC"));
     assert!(!raw.contains("в начале строки UTC"));
-    let mut fast = core_block(4);
-    fast.notes.ahead_ms = Some(40_000);
-    let mixed = text(&i, &[unmeasured, fast]);
+    let mut late = core_block(4);
+    late.notes.ahead_ms = Some(40_000);
+    let mixed = text(&i, &[unmeasured, late]);
     assert!(mixed.contains("В остальных логах время в начале строки UTC"));
     assert_eq!(
         mixed
-            .matches("часы ядра спешили не меньше чем на 40 с, время строк не поправлено")
+            .matches("последние строки на 40,0 с позже последней отметки терминала")
             .count(),
         2
     );
+}
+
+/// A feed can outlive a watchdog mark without either clock being wrong.
+#[test]
+fn rows_after_checkpoint_describe_only_the_gap() {
+    let i = case("frozen");
+    let mut block = core_block(3);
+    for (ms, gap) in [
+        (150, "меньше чем на секунду"),
+        (7400, "на 7,4 с"),
+        (61_980, "на 62,0 с"),
+    ] {
+        block.notes.ahead_ms = Some(ms);
+        let report = text(&i, std::slice::from_ref(&block));
+        let note = format!("последние строки {gap} позже последней отметки терминала");
+        assert_eq!(report.matches(&note).count(), 2);
+        assert!(!report.contains("спешили"));
+    }
 }
 
 /// The current run's gap must not contaminate an older log, even for the same core.

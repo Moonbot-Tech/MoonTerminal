@@ -111,23 +111,31 @@ pub(super) fn hide(record: &mut Record, source: Source, known: &Known) {
                 .split(['<', '\r', '\n'])
                 .next()
                 .unwrap_or_default();
-            // A bare comparison must not absorb a following assignment in the same record.
-            let segment = if let Some((before, _)) = segment.split_once('=') {
-                before
-                    .rsplit_once(char::is_whitespace)
-                    .map_or(segment, |(value, _)| value)
-            } else {
-                segment
-            };
             if segment
                 .split_once('>')
                 .is_some_and(|(first, _)| public(first, known))
             {
                 continue;
             }
-            let end = known.strategy_end(segment).or_else(|| segment.rfind('>'));
+            let end = known.strategy_end(segment).or_else(|| bare_end(segment));
             let name = &segment[..end.unwrap_or(segment.len())];
             out.hide(from..from + name.len(), &known.strategy(name));
         }
     });
+}
+
+/// A spaced comparison after an assignment is not a closing bracket. Without
+/// a closing bracket, stop before the field following a bare comparison.
+fn bare_end(segment: &str) -> Option<usize> {
+    let Some((before, _)) = segment.split_once('=') else {
+        return segment.rfind('>');
+    };
+    segment
+        .rmatch_indices('>')
+        .find_map(|(i, _)| {
+            let comparison = segment[..i].ends_with(char::is_whitespace)
+                && segment[i + 1..].starts_with(char::is_whitespace);
+            (!comparison).then_some(i)
+        })
+        .or_else(|| before.rfind(char::is_whitespace))
 }

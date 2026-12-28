@@ -308,18 +308,24 @@ fn keys(record: &mut Record) {
 /// Share the grouping and decimal grammar between labelled and free amounts.
 const NUMBER: &str = r"[+−-]?[0-9]+(?:(?:[.,]|[ \x{a0}]+)[0-9]+)*(?:[eE][+-]?[0-9]+)?";
 
-/// Only trader prose admits lower-case units. Timings and ordinary words are public.
-fn unit_case(unit: &str, prose: bool) -> bool {
-    !unit.contains(char::is_lowercase)
-        || prose
-            && unit.chars().count() >= 3
-            && !unit.contains(char::is_uppercase)
-            && !super::vocabulary::ORDINARY_UNITS.contains(&unit)
-            && !super::vocabulary::diagnostic_word(unit)
+/// Logs admit mixed case only as listed. Fold trader prose without hiding ordinary words.
+fn unit_case(unit: &str, coins: &HashSet<String>, prose: bool) -> bool {
+    if !unit.contains(char::is_lowercase) {
+        return true;
+    }
+    if !prose {
+        return unit.contains(char::is_uppercase) && coins.contains(unit);
+    }
+    if unit.chars().filter(|c| c.is_alphabetic()).nth(2).is_none() {
+        return false;
+    }
+    let folded = unit.to_lowercase();
+    !super::vocabulary::ORDINARY_UNITS.contains(&folded.as_str())
+        && !super::vocabulary::diagnostic_word(&folded)
 }
 
 /// Include optional scale and currency. A labelled sum can have a delisted ticker.
-fn unit_end(after: &str, coin: impl Fn(&str) -> bool, prose: bool) -> Option<usize> {
+fn unit_end(after: &str, coins: &HashSet<String>, labelled: bool, prose: bool) -> Option<usize> {
     static UNIT: LazyLock<Regex> = LazyLock::new(|| fixed(r"^(?:[$€₽£¥]|[\p{L}0-9]+)"));
     let suffix = after.trim_start_matches([' ', '\u{a0}', '\t']);
     let scaled = suffix
@@ -330,10 +336,13 @@ fn unit_end(after: &str, coin: impl Fn(&str) -> bool, prose: bool) -> Option<usi
             continue;
         };
         let tail = &candidate[unit.end()..];
+        let unit = unit.as_str();
         if !tail.starts_with(word)
-            && !tail.starts_with('=')
-            && unit_case(unit.as_str(), prose)
-            && (currency(unit.as_str()) || coin(unit.as_str()))
+            && (!labelled || !tail.starts_with('='))
+            && unit_case(unit, coins, prose)
+            && (currency(unit)
+                || coins.contains(&unit.to_uppercase())
+                || labelled && unit.chars().all(char::is_uppercase))
         {
             return Some(after.len() - tail.len());
         }
@@ -349,19 +358,17 @@ fn suffix_len(
     labelled: bool,
     prose: bool,
 ) -> Option<usize> {
-    let coin = |s: &str| coins.contains(&s.to_ascii_uppercase());
     if let Some((_, digits)) = number.rsplit_once([' ', '\u{a0}']) {
         let letters = tail.split(|c: char| !c.is_alphanumeric()).next()?;
         let ticker = format!("{digits}{letters}");
-        if !letters.is_empty() && unit_case(&ticker, prose) && coin(&ticker) {
+        if !letters.is_empty()
+            && unit_case(&ticker, coins, prose)
+            && coins.contains(&ticker.to_uppercase())
+        {
             return Some(letters.len());
         }
     }
-    unit_end(
-        tail,
-        |s| coin(s) || labelled && s.chars().all(char::is_uppercase),
-        prose,
-    )
+    unit_end(tail, coins, labelled, prose)
 }
 
 /// The last group before a percent sign is a separate reading, even after a grouped sum.
@@ -445,6 +452,19 @@ pub(super) fn quantity(value: &str, coins: &HashSet<String>) -> Option<std::ops:
     Some(0..0)
 }
 
+/// Stop at punctuation so adjacent scaled amounts never rescan the rest of the line.
+fn minute_interval(after: &str) -> bool {
+    let word = after
+        .trim_start()
+        .split(|c: char| !c.is_alphabetic())
+        .next()
+        .unwrap_or_default();
+    matches!(
+        word.to_ascii_lowercase().as_str(),
+        "candle" | "candles" | "bar" | "bars" | "interval" | "timeframe"
+    )
+}
+
 /// Hide monetary quantities while retaining market pairs and minute candle intervals.
 fn sums(record: &mut Record, coins: &HashSet<String>, prose: bool) {
     // Consume a clock as a whole so its seconds cannot absorb an adjacent amount.
@@ -474,15 +494,9 @@ fn sums(record: &mut Record, coins: &HashSet<String>, prose: bool) {
             let scaled_end = after
                 .strip_prefix(['k', 'K', 'к', 'К', 'm', 'M', 'м', 'М'])
                 .unwrap_or(after);
-            if unit_case(prefix, prose)
+            if unit_case(prefix, coins, prose)
                 && currency(prefix)
-                && !(after.starts_with('m')
-                    && scaled_end.split_whitespace().next().is_some_and(|s| {
-                        matches!(
-                            s.to_ascii_lowercase().as_str(),
-                            "candle" | "candles" | "bar" | "bars" | "interval" | "timeframe"
-                        )
-                    }))
+                && !(after.starts_with('m') && minute_interval(scaled_end))
                 && !left[..start]
                     .chars()
                     .next_back()

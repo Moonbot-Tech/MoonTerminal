@@ -1,5 +1,7 @@
 //! Credentials have priority over every other interpretation of a span.
 
+use std::collections::HashSet;
+
 use regex::Regex;
 
 use super::{fields, known, labels::LABELS, record::Record};
@@ -43,11 +45,14 @@ fn spelling(value: &str) -> String {
 pub(super) struct Patterns {
     original: Option<Regex>,
     compact: Option<Regex>,
+    /// Removing a passphrase's own spaces can make it look like a single word.
+    joined_phrases: HashSet<String>,
 }
 
 /// Short credentials require whole tokens so a one-letter login cannot censor prose.
 pub(super) fn compile(mut values: Vec<String>) -> Result<Patterns, &'static str> {
     values.sort_unstable_by_key(|s| std::cmp::Reverse(s.len()));
+    let mut joined_phrases = HashSet::new();
     let compact = if values
         .iter()
         .any(|v| v.contains(char::is_whitespace) || v.chars().count() < 4)
@@ -57,6 +62,9 @@ pub(super) fn compile(mut values: Vec<String>) -> Result<Patterns, &'static str>
             .map(|v| {
                 let mut value = v.clone();
                 value.retain(|c| !c.is_whitespace());
+                if value.len() != v.len() && value.chars().all(char::is_alphabetic) {
+                    joined_phrases.insert(value.clone());
+                }
                 value
             })
             .collect();
@@ -88,6 +96,7 @@ pub(super) fn compile(mut values: Vec<String>) -> Result<Patterns, &'static str>
     Ok(Patterns {
         original: known::compile(patterns.join("|"))?,
         compact,
+        joined_phrases,
     })
 }
 
@@ -96,9 +105,13 @@ pub(super) fn hide(record: &mut Record, patterns: &Patterns) {
     let pattern = patterns.original.as_ref();
     // A field mask would otherwise destroy the first half of a wrapped literal.
     if let Some(pattern) = pattern {
-        wrapped(record, pattern, false);
+        wrapped(record, pattern, None);
         // The disk, ring and panic writers replace every line break with a space.
-        wrapped(record, patterns.compact.as_ref().unwrap_or(pattern), true);
+        wrapped(
+            record,
+            patterns.compact.as_ref().unwrap_or(pattern),
+            Some(&patterns.joined_phrases),
+        );
         // A field pass can split a configured secret at a wrap or an apparent assignment.
         record.edit(|text, out| {
             if text.contains(['\r', '\n', '=']) {
@@ -119,8 +132,9 @@ pub(super) fn hide(record: &mut Record, patterns: &Patterns) {
     });
 }
 
-/// Join raw or flattened continuations while retaining byte offsets in the original record.
-fn wrapped(record: &mut Record, pattern: &Regex, flattened: bool) {
+/// Only single words need boundaries when joining flattened continuations.
+fn wrapped(record: &mut Record, pattern: &Regex, phrases: Option<&HashSet<String>>) {
+    let flattened = phrases.is_some();
     record.edit(|text, out| {
         let labels = text.contains('«') && LABELS.is_match(text);
         let reflowed = if flattened {
@@ -169,9 +183,10 @@ fn wrapped(record: &mut Record, pattern: &Regex, flattened: bool) {
                 continue;
             };
             if last + 1 - start > m.as_str().len()
-                && (!flattened
-                    || (!text[..start].ends_with(super::word)
-                        && !text[last + 1..].starts_with(super::word)))
+                && (phrases.is_none_or(|set| {
+                    !m.as_str().chars().all(char::is_alphabetic) || set.contains(m.as_str())
+                }) || (!text[..start].ends_with(super::word)
+                    && !text[last + 1..].starts_with(super::word)))
             {
                 out.hide(start..last + 1, "<ключ>");
             }

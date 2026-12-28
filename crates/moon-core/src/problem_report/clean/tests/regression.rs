@@ -93,6 +93,27 @@ fn flattened_credentials() {
     }
 }
 
+/// Requiring word boundaries for a reflowed bot token leaks its suffix outside the URL.
+#[test]
+fn glued_wrapped_tokens() {
+    let mut known = values();
+    known.secrets = vec!["77001:SampleABCD90".into(), "open".into(), "my pass".into()];
+    let mut cleaner = Cleaner::new(known).unwrap();
+    check(
+        &mut cleaner,
+        "https://api.telegram.org/bot77001:SampleAB CD90/getMe",
+        "<адрес>",
+        &["77001", "SampleAB", "CD90"],
+    );
+    check(
+        &mut cleaner,
+        "x77001:SampleAB CD90y stop entry",
+        "x<ключ>y stop entry",
+        &["CD90"],
+    );
+    check(&mut cleaner, "xmy pa ssy", "x<ключ>y", &["my pa"]);
+}
+
 /// Reflow, separators and collisions between inventory classes must not change identity.
 #[test]
 fn private_identities() {
@@ -173,6 +194,35 @@ fn task_brackets() {
         ("strategy <Short>", "strategy <Стратегия 5>"),
     ] {
         check(&mut cleaner, input, expected, &[]);
+    }
+}
+
+/// Cutting at an assignment inside a closed name exposes its tail in core logs.
+#[test]
+fn bare_angle_assignments() {
+    let mut known = values();
+    known.strategies.push((1, 7, "Night v=2 Fox".into()));
+    let mut cleaner = Cleaner::new(known).unwrap();
+    for (input, expected) in [
+        (
+            "SOLUSDT <Night v=2 Fox> opened",
+            "SOLUSDT <Стратегия 7> opened",
+        ),
+        ("lost <Night RSI=30 Fox>", "lost <стратегия ?>"),
+        (
+            "lost <Night v=2 Fox> price=7 > 3",
+            "lost <Стратегия 7> price=7 > 3",
+        ),
+        (
+            "lost <Other v=2 Fox> price=7 > 3",
+            "lost <стратегия ?> price=7 > 3",
+        ),
+        ("price <3 code=401", "price <стратегия ? code=401"),
+    ] {
+        assert_eq!(
+            cleaner.log(&format!("{input}\n"), Source::Core).text,
+            format!("{expected}\n")
+        );
     }
 }
 
@@ -581,6 +631,73 @@ fn lowercase_units_are_prose_only() {
     ] {
         check(&mut cleaner, fact, fact, &[]);
     }
+}
+
+/// Only listed spellings may override the diagnostic case rule outside trader prose.
+#[test]
+fn mixed_case_units() {
+    let mut known = values();
+    known.coins.extend(["kPEPE", "1kBONK"].map(String::from));
+    let mut cleaner = Cleaner::new(known).unwrap();
+    for input in ["250 Usdt", "2 Sol", "500 Руб", "Usdt 250", "2 kPepe"] {
+        assert_eq!(cleaner.words(input), "<сумма>", "{input}");
+        assert_eq!(cleaner.quote(input), input);
+    }
+    for input in ["sold 5000 kPEPE", "sold 5000 1kBONK"] {
+        check(&mut cleaner, input, "sold <сумма>", &["5000"]);
+    }
+    for fact in [
+        "order 48190 Not found",
+        "3 One",
+        "47ms",
+        "1.2s",
+        "in 3.4 s",
+        "59s",
+        "322m",
+        "4h",
+    ] {
+        check(&mut cleaner, fact, fact, &[]);
+    }
+}
+
+/// A conversion sign between free amounts must not leave the first one visible.
+#[test]
+fn both_sides_of_conversion() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    check(
+        &mut cleaner,
+        "обменял 1.5 SOL=350 USDT",
+        "обменял <сумма>=<сумма>",
+        &["1.5", "350"],
+    );
+    check(
+        &mut cleaner,
+        "250$=22000₽",
+        "<сумма>=<сумма>",
+        &["250", "22000"],
+    );
+    check(
+        &mut cleaner,
+        "qty=2 SOL=350 USDT",
+        "qty=<сумма> SOL=<сумма>",
+        &["350"],
+    );
+}
+
+/// A scale marker before punctuation must not swallow a neighboring amount or candle label.
+#[test]
+fn dense_scaled_amounts() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    let count = 200 * 1024 / 4;
+    let input = "$5m,".repeat(count);
+    let result = cleaner.words(&input);
+    assert_eq!(result.matches("<сумма>,").count(), count);
+    check(
+        &mut cleaner,
+        "USDT 5m candles, price=7",
+        "USDT 5m candles, price=7",
+        &[],
+    );
 }
 
 /// Narrow the generic filters if a new shape starts swallowing a diagnostic.

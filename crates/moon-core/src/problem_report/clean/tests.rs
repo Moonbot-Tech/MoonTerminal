@@ -410,6 +410,21 @@ fn builds() {
     assert_eq!(Cleaner::new(values()).unwrap().words(line), line);
 }
 
+/// Scanning to whitespace for every scale marker makes comma-separated amounts quadratic.
+#[test]
+#[ignore = "timing on a dense 200 KiB amount line"]
+fn dense_amount_timing() {
+    let mut cleaner = Cleaner::new(values()).unwrap();
+    let count = 200 * 1024 / 4;
+    let input = "$5m,".repeat(count);
+    let start = Instant::now();
+    let result = cleaner.words(&input);
+    let elapsed = start.elapsed();
+    eprintln!("{} bytes in {elapsed:?}", input.len());
+    assert_eq!(result.matches("<сумма>,").count(), count);
+    assert!(elapsed.as_millis() < 500, "dense amounts took {elapsed:?}");
+}
+
 /// Long escape runs, nested brackets and empty fields must scale like ordinary log records.
 #[test]
 #[ignore = "timing on a full synthetic report"]

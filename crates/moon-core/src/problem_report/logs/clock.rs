@@ -152,10 +152,23 @@ pub(super) fn align(
             .map(|&(_, d)| d)
             .max()
             .expect("nonempty clock segment");
-        // A short burst may be queued delivery. Only a sustained return towards zero
-        // on both clocks can overturn a previously fast baseline at the end of the ring.
         let previous = periods.last_mut().expect("measured period");
         let prior = previous.shift - zone;
+        // Delay can only make rows look older. A later positive group proves a
+        // clock lead, but a queue draining in steps below baseline proves none.
+        if i > 0
+            && i + 1 < groups.len()
+            && delta < prior
+            && delta <= 0
+            && groups[i + 1..]
+                .iter()
+                .flat_map(|group| group.iter())
+                .all(|&(_, d)| d < prior && d <= 0)
+        {
+            return groups[i..].iter().map(|group| group.len()).sum();
+        }
+        // Only a sustained return towards zero on both clocks can overturn a
+        // previously fast baseline in the final group.
         if delta < prior && i > 0 && i + 1 == groups.len() {
             let drop = prior - delta;
             let (first, first_delta) = part[0];

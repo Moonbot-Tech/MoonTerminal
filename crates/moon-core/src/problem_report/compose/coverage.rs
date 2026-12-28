@@ -83,13 +83,13 @@ fn clock(block: &LogBlock) -> Vec<String> {
         None => parts.push("часы ядра не сверены".into()),
     }
     if let Some(ms) = n.ahead_ms {
-        let ahead = if ms % 1000 == 0 {
-            format!("{} с", ms / 1000)
+        let gap = if ms < 1000 {
+            "меньше чем на секунду".into()
         } else {
-            format!("{ms} мс")
+            format!("на {:.1} с", ms as f64 / 1000.0).replace('.', ",")
         };
         parts.push(format!(
-            "часы ядра спешили не меньше чем на {ahead}, время строк не поправлено"
+            "последние строки {gap} позже последней отметки терминала"
         ));
     }
     if n.receipt_rows > 0 {

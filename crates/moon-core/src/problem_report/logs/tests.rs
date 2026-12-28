@@ -2160,6 +2160,38 @@ fn delayed_groups_use_the_accepted_baseline() -> io::Result<()> {
     Ok(())
 }
 
+/// Treating a partially drained queue as two clock corrections shifts its last rows.
+#[test]
+fn stepped_backlog_at_ring_end() -> io::Result<()> {
+    let mut c = core(1, "CORE_A");
+    let first = MIDNIGHT + MINUTE;
+    let receipt = MIDNIGHT + 25 * MINUTE;
+    c.memory = vec![
+        raw(first, first, "first"),
+        raw(first + 1000, first + 1000, "confirmed"),
+        raw(receipt - 20_000, receipt, "a"),
+        raw(receipt - 19_900, receipt, "b"),
+        raw(receipt - 10_000, receipt, "c"),
+        raw(receipt - 9900, receipt, "d"),
+    ];
+    let b = live_log(MIDNIGHT, c, "00:01:00.000\tINFO\t\tfirst\n")?;
+    assert_eq!(b.notes.unresolved_near_window, 4);
+    assert_eq!(b.state, CoverageState::Cut);
+    assert!(!b.notes.clock_shifted);
+    assert_eq!(
+        b.records.iter().map(|row| row.at_ms).collect::<Vec<_>>(),
+        [
+            first,
+            first + 1000,
+            receipt - 20_000,
+            receipt - 19_900,
+            receipt - 10_000,
+            receipt - 9900
+        ]
+    );
+    Ok(())
+}
+
 /// Appending across a block boundary cannot change the measured offsets or rows.
 #[test]
 fn repeated_pass_uses_the_same_byte_range() -> io::Result<()> {

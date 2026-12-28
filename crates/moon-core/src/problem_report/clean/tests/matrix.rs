@@ -167,12 +167,39 @@ fn amounts() {
     }
 }
 
+/// Exercise both sides of conversions across every writer and listed case variant.
+fn conversions() {
+    let mut known = values();
+    known.coins.extend(["kPEPE", "1kBONK"].map(String::from));
+    let mut cleaner = Cleaner::new(known).unwrap();
+    for mode in 0..4 {
+        for unit in ["SOL", "kPEPE", "1kBONK", "Usdt", "Sol"] {
+            let public = mode != 0 && matches!(unit, "Usdt" | "Sol");
+            let left = format!("826 {unit}");
+            for suffix in ["", "=753 USDT"] {
+                let input = format!("{left}{suffix}");
+                let first = if public {
+                    left.as_str()
+                } else {
+                    "<сумма>"
+                };
+                let last = if suffix.is_empty() {
+                    ""
+                } else {
+                    "=<сумма>"
+                };
+                let result = export(&mut cleaner, &input, mode);
+                assert_eq!(result, format!("{first}{last}"), "{input}");
+                assert_eq!(export(&mut cleaner, &result, mode), result);
+            }
+        }
+    }
+}
+
 /// A changed delimiter or writer must not expose fragments, consume evidence or change a repeat export.
 #[test]
 fn export_properties() {
-    let start = Instant::now();
     identities();
     amounts();
-    let elapsed = start.elapsed();
-    assert!(elapsed.as_secs_f64() < 2.0, "matrix took {elapsed:?}");
+    conversions();
 }

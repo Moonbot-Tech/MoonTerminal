@@ -53,6 +53,7 @@ pub(super) struct Slots {
 pub(super) struct Known {
     pub cores: HashSet<u64>,
     pub shipped: HashSet<String>,
+    /// Listed spellings for amounts and uppercase keys for market lookup.
     pub coins: HashSet<String>,
     pub exchanges: HashSet<String>,
     core_names: HashMap<String, u64>,
@@ -151,6 +152,7 @@ impl Known {
         known
             .coins
             .extend(input.coins.iter().map(|s| s.to_uppercase()));
+        known.coins.extend(input.coins);
         known
             .exchanges
             .extend(input.exchanges.iter().map(|s| normalized(s)));
