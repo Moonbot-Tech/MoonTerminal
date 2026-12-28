@@ -9,6 +9,7 @@ use crate::config::{paths, write_file_atomic};
 use crate::util::utc_stamp_compact;
 
 const KEEP: usize = 5;
+const UNFINISHED: &str = ".moonterminal-unfinished";
 const MAX_REPORT_BYTES: usize = 3_000_000;
 static SAVING: Mutex<()> = Mutex::new(());
 
@@ -43,17 +44,45 @@ pub struct Saved {
     pub prune_error: Option<SaveError>,
 }
 
-/// Never follow a link, use a lossy name, or reconstruct a different path from a number.
-fn folders(dir: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
+/// Only a regular report with the generated DD-MM-HHMM basename establishes ownership.
+fn report_name(name: &str) -> bool {
+    let Some(stamp) = name
+        .strip_prefix("MoonTerminal-")
+        .and_then(|n| n.strip_suffix(".txt"))
+    else {
+        return false;
+    };
+    let [a, b, b'-', c, d, b'-', e, f, g, h] = stamp.as_bytes() else {
+        return false;
+    };
+    [a, b, c, d, e, f, g, h].iter().all(|v| v.is_ascii_digit())
+}
+
+/// Never follow a link or treat a foreign numbered directory as a report.
+fn folders(dir: &Path) -> io::Result<Vec<(u64, PathBuf, bool)>> {
     let mut list = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if name.bytes().all(|b| b.is_ascii_digit()) && entry.file_type()?.is_dir() {
-            if let Ok(number) = name.parse::<u64>() {
-                list.push((number, entry.path()));
+        let Ok(number) = name.parse::<u64>() else {
+            continue;
+        };
+        if number == 0 || name != number.to_string() || !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let mut finished = false;
+        let mut unfinished = false;
+        for item in fs::read_dir(entry.path())? {
+            let item = item?;
+            if item.file_type()?.is_file() {
+                let name = item.file_name();
+                unfinished |= name == UNFINISHED;
+                finished |= name.to_str().is_some_and(report_name);
             }
+        }
+        if unfinished || finished {
+            list.push((number, entry.path(), unfinished));
         }
     }
     list.sort_unstable_by(|a, b| b.cmp(a));
@@ -75,14 +104,19 @@ fn reserve(dir: &Path) -> io::Result<(u64, PathBuf)> {
     }
 }
 
-/// A pinned folder counts as one of the five. Try the remaining victims after an error.
+/// Called under the save lock. Abandoned writes never displace a finished report.
 fn prune_in(dir: &Path, pinned: Option<u64>) -> io::Result<()> {
     let mut list = folders(dir)?;
     if let Some(number) = pinned {
-        list.sort_by_key(|(n, _)| *n != number);
+        list.sort_by_key(|(n, _, _)| *n != number);
     }
     let mut failure = None;
-    for (_, folder) in list.into_iter().skip(KEEP) {
+    let mut retained = 0;
+    for (_, folder, unfinished) in list {
+        if !unfinished && retained < KEEP {
+            retained += 1;
+            continue;
+        }
         if let Err(e) = fs::remove_dir_all(folder) {
             if e.kind() != io::ErrorKind::NotFound {
                 failure.get_or_insert(e);
@@ -94,7 +128,9 @@ fn prune_in(dir: &Path, pinned: Option<u64>) -> io::Result<()> {
 
 /// Run retention separately when ownership of the clipboard changes.
 pub fn prune(pinned: Option<u64>) -> Result<(), SaveError> {
-    let _guard = SAVING.lock().map_err(|_| SaveError::Other)?;
+    let _guard = SAVING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match prune_in(&paths::reports_dir(), pinned) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result.map_err(Into::into),
@@ -102,8 +138,8 @@ pub fn prune(pinned: Option<u64>) -> Result<(), SaveError> {
 }
 
 /// Unwrap the config writer's context without losing the operating system error.
-fn atomic(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
-    write_file_atomic(path, bytes, "problem report").map_err(|e| {
+fn atomic(result: anyhow::Result<()>) -> Result<(), SaveError> {
+    result.map_err(|e| {
         e.downcast::<io::Error>()
             .map_or(SaveError::Other, SaveError::from)
     })
@@ -116,8 +152,11 @@ fn save_in(
     report: &str,
     pictures: &[&[u8]],
     pinned: Option<u64>,
-    mut write: impl FnMut(&Path, &[u8]) -> Result<(), SaveError>,
+    mut write: impl FnMut(&Path, &[u8], &str) -> anyhow::Result<()>,
 ) -> Result<Saved, SaveError> {
+    let _guard = SAVING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if report.len() > MAX_REPORT_BYTES {
         return Err(SaveError::Other);
     }
@@ -132,12 +171,15 @@ fn save_in(
     let text = folder.join(format!("{name}.txt"));
     let mut files = Vec::new();
     let result = (|| {
-        write(&text, report.as_bytes())?;
+        let mark = folder.join(UNFINISHED);
+        fs::File::create_new(&mark)?;
+        atomic(write(&text, report.as_bytes(), "problem report"))?;
         for (index, bytes) in pictures.iter().enumerate() {
             let path = folder.join(format!("{name}-{}.png", index + 1));
-            write(&path, bytes)?;
+            atomic(write(&path, bytes, "problem report"))?;
             files.push(path);
         }
+        fs::remove_file(mark)?;
         Ok(())
     })();
     if let Err(e) = result {
@@ -159,14 +201,13 @@ pub fn save(
     pictures: &[&[u8]],
     pinned: Option<u64>,
 ) -> Result<Saved, SaveError> {
-    let _guard = SAVING.lock().map_err(|_| SaveError::Other)?;
     save_in(
         &paths::reports_dir(),
         utc_ms,
         report,
         pictures,
         pinned,
-        atomic,
+        write_file_atomic,
     )
 }
 

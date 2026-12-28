@@ -496,9 +496,7 @@ impl LogPanel {
                         LogSource::Core(id) => b.session.store().core(*id).map(|c| c.time_offset),
                         _ => None,
                     };
-                    moon_core::problem_report::logs::correct_disk_lines(
-                        axis, *uid, clock, &mut lines,
-                    );
+                    applog::clock::correct_disk_lines(axis, *uid, clock, &mut lines);
                 }
                 lines
             }

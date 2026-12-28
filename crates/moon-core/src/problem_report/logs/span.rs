@@ -1,8 +1,8 @@
 //! Intersect the requested interval with independent run and writer evidence.
 
-use super::{LogRequest, Reason, Source, WINDOW_MS};
+use super::{LogRequest, Notes, Reason, Source, WINDOW_MS};
 use crate::applog::sanitize_label;
-use crate::problem_report::runs::{self, Fact, PreviousRun, RunRecord, Verdict};
+use crate::problem_report::runs::{self, Fact, PreviousRun, RunRecord, Verdict, WriterHistory};
 
 pub(super) const DAY: i64 = 86_400_000;
 
@@ -70,6 +70,7 @@ impl<'a> Evidence<'a> {
                 spans.push((span, run));
             }
         }
+        spans.sort_by_key(|(span, _)| span.from);
         Self {
             window,
             live,
@@ -77,11 +78,82 @@ impl<'a> Evidence<'a> {
         }
     }
 
-    /// An absent record proves neither a disabled setting nor a labelled build.
-    pub fn disk_off(&self) -> bool {
-        self.runs
-            .iter()
-            .any(|(s, r)| s.contains(self.window.to) && !r.disk_logging)
+    /// Record the newest start of each logging state, including the state at the left edge.
+    /// A legacy header without transitions still describes the whole launch.
+    pub fn logging(&self, notes: &mut Notes) -> bool {
+        let mut off = false;
+        let mut on = false;
+        for (span, run) in &self.runs {
+            let changes = run.disk_changes.as_deref().unwrap_or_default();
+            let mut enabled = changes
+                .first()
+                .map_or(run.disk_logging, |(_, value)| !value);
+            let mut since = run.start;
+            for &(at, value) in changes {
+                if at > span.to {
+                    break;
+                }
+                if at > span.from {
+                    off |= !enabled;
+                    on |= enabled;
+                    if !enabled {
+                        notes.disk_off_from = Some(since);
+                    }
+                }
+                enabled = value;
+                since = at;
+                if enabled && span.contains(at) {
+                    notes.disk_on_from = Some(at);
+                }
+            }
+            on |= enabled;
+            off |= !enabled;
+            if !enabled {
+                notes.disk_off_from = Some(since);
+            }
+            if changes.len() == 16 && changes.first().is_some_and(|(at, _)| *at > span.from) {
+                // Older switches are no longer known.
+                off = true;
+                on = true;
+                notes.read_limit = true;
+            }
+        }
+        off && !on
+    }
+
+    /// The current label can differ from every file written before a crash.
+    pub fn labels(&self, source: Source, fallback: &str) -> Vec<String> {
+        let Source::Core(id) = source else {
+            return vec!["app".into()];
+        };
+        let mut files = Vec::new();
+        for (span, run) in &self.runs {
+            for fact in &run.facts.entries {
+                if let Fact::LogFile {
+                    uid,
+                    file,
+                    from,
+                    to,
+                } = fact
+                {
+                    if *uid == id && *from <= span.to && to.is_none_or(|end| end >= span.from) {
+                        files.push((*from, file));
+                    }
+                }
+            }
+        }
+        files.sort_by_key(|(from, _)| *from);
+        let mut labels = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for (_, label) in files {
+            if seen.insert(key(label)) {
+                labels.push(label.clone());
+            }
+        }
+        if labels.is_empty() {
+            labels.push(fallback.to_owned());
+        }
+        labels
     }
 
     /// The start named when older records had to be excluded.
@@ -93,23 +165,47 @@ impl<'a> Evidence<'a> {
             .min()
     }
 
-    /// A file is safe only when every known writer during this day agrees with the request.
-    pub fn allowed(&self, source: Source, label: &str, day: Span) -> Result<Vec<Span>, Reason> {
+    /// Relative wall-clock history cannot establish a second launch's UTC boundaries.
+    pub fn launch_start(&self, end: i64) -> Option<i64> {
+        self.runs
+            .iter()
+            .rev()
+            .find_map(|(span, run)| (run.labels == 1 && span.contains(end)).then_some(span.from))
+    }
+
+    /// Check every owner, including unrequested cores. Only the proven suffix of a
+    /// checkpoint with missing closed writers is usable.
+    pub fn allowed(
+        &self,
+        source: Source,
+        label: &str,
+        notes: &mut Notes,
+    ) -> Result<Vec<Span>, Reason> {
         let label = key(label);
         if source != Source::Terminal && label == "app" {
             return Err(Reason::TerminalCollision);
         }
         let mut allowed = Vec::new();
-        for (span, run) in &self.runs {
-            let Some(part) = span.intersect(day) else {
-                continue;
-            };
-            // A discarded interval could name a second writer, including one named "app".
+        let mut lost = false;
+        for &(mut span, run) in &self.runs {
             if run.facts.omitted {
-                return Err(Reason::UnknownWriter);
+                match run.facts.writers {
+                    Some(WriterHistory::Complete) => {}
+                    Some(WriterHistory::LostThrough(end)) => {
+                        lost |= span.from <= end;
+                        if end >= span.to {
+                            continue;
+                        }
+                        span.from = span.from.max(end + 1);
+                    }
+                    Some(WriterHistory::OpenLost) | None => {
+                        lost = true;
+                        continue;
+                    }
+                }
             }
             if source == Source::Terminal && run.labels == 1 {
-                allowed.push(part);
+                allowed.push(span);
             }
             for fact in &run.facts.entries {
                 let Fact::LogFile {
@@ -121,25 +217,53 @@ impl<'a> Evidence<'a> {
                 else {
                     continue;
                 };
-                if key(file) != label {
+                if key(file) != label || *from > span.to || to.is_some_and(|t| t < span.from) {
                     continue;
                 }
-                let Some(writer) = part.intersect(Span {
-                    from: *from,
-                    to: to.unwrap_or(span.to),
-                }) else {
-                    continue;
-                };
                 match source {
                     Source::Terminal => return Err(Reason::TerminalCollision),
                     Source::Core(id) if id != *uid => return Err(Reason::Shared),
-                    Source::Core(_) if run.labels == 1 => allowed.push(writer),
+                    Source::Core(_) if run.labels == 1 => {
+                        // Buffered lines may land after close, but never borrow the next
+                        // writer's interval or cross the boundary of this launch.
+                        let next = run
+                            .facts
+                            .entries
+                            .iter()
+                            .filter_map(|f| match f {
+                                Fact::LogFile {
+                                    uid: other,
+                                    from: start,
+                                    ..
+                                } if other == uid && start > from => Some(*start),
+                                _ => None,
+                            })
+                            .min();
+                        let end = match (to, next) {
+                            (Some(end), Some(next)) => (*end).max(next.saturating_sub(1)),
+                            _ => span.to,
+                        };
+                        if let Some(writer) = span.intersect(Span {
+                            from: *from,
+                            to: end,
+                        }) {
+                            allowed.push(writer);
+                        }
+                    }
                     Source::Core(_) => {}
                 }
             }
         }
-        if allowed.is_empty() && source != Source::Terminal {
-            return Err(Reason::UnknownWriter);
+        if allowed.is_empty() {
+            if lost || source != Source::Terminal {
+                return Err(Reason::UnknownWriter);
+            }
+            if !self.runs.is_empty() {
+                return Err(Reason::Unlabelled);
+            }
+        }
+        if lost && !notes.skipped_days.contains(&Reason::UnknownWriter) {
+            notes.skipped_days.push(Reason::UnknownWriter);
         }
         Ok(allowed)
     }

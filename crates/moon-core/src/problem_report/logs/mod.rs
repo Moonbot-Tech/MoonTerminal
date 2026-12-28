@@ -7,12 +7,14 @@ mod source;
 mod span;
 
 use super::runs::{self, Verdict};
-use crate::applog::{self, LogLine};
+use crate::applog;
 use crate::config::paths;
+use crate::db::OffsetSegment;
 use crate::feed::CoreTimeOffsetStatus;
 
-pub use clock::correct_disk_lines;
 pub use limit::{CleanRecord, Omission};
+#[cfg(test)]
+pub(super) use source::collect_in;
 
 /// Maximum lookback for a report, including both endpoints.
 pub const WINDOW_MS: i64 = 30 * 60 * 1000;
@@ -43,13 +45,14 @@ impl LogRequest {
     }
 }
 
-/// The label is the feed writer's label. Memory timestamps are already UTC.
+/// The raw ring preserves both the writer's clock and the terminal's receipt time.
 pub struct CoreSource {
     pub uid: u64,
     pub label: String,
     pub clock: CoreTimeOffsetStatus,
+    pub offsets: Vec<OffsetSegment>,
     pub stream_on: bool,
-    pub memory: Vec<LogLine>,
+    pub memory: Vec<crate::feed::CoreLogLine>,
 }
 
 /// Keep an attached task and the surrounding activity for as long as space permits.
@@ -100,7 +103,11 @@ pub struct Notes {
     pub malformed: usize,
     pub unlabelled: usize,
     pub labelled_from: Option<i64>,
-    pub excluded: usize,
+    pub commands: usize,
+    pub outside_writer: usize,
+    pub clock_ran_back: bool,
+    pub disk_off_from: Option<i64>,
+    pub disk_on_from: Option<i64>,
     pub cleaner_drops: usize,
     pub skipped_days: Vec<Reason>,
     pub read_limit: bool,
@@ -126,17 +133,18 @@ impl LogBlock {
 }
 
 /// Blocking collection. The cleaner sees complete TSV records and returns None to omit a line.
-/// No logs are trusted if the run directory itself cannot be read.
+/// Notify the caller after each source. A failed run directory read aborts collection.
 pub fn collect(
     request: &LogRequest,
     budget: usize,
     clean: impl FnMut(Source, &str) -> Option<String>,
+    progress: impl FnMut(usize, usize),
 ) -> std::io::Result<Vec<LogBlock>> {
     let mut runs = runs::previous_runs(&paths::runs_dir())?;
     let live = runs::current_facts().and_then(|(id, facts)| {
         let run = runs.iter_mut().find(|pair| pair.id == id)?.run.as_mut()?;
         run.facts = facts;
-        run.disk_logging = applog::file_logging_enabled();
+        run.observe_logging(request.until_utc_ms, applog::file_logging_enabled());
         Some(id)
     });
     let memory = if request.terminal && live.is_some() {
@@ -152,6 +160,7 @@ pub fn collect(
         &memory,
         budget,
         clean,
+        progress,
     ))
 }
 

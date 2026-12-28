@@ -1,35 +1,18 @@
-//! Bound retained text while the file streams in. Only the cleaner can admit a record.
+//! Discard whole raw rows under pressure, then apply exact byte cuts only to cleaned text.
 
 use super::{CoverageState, LogBlock, Notes};
 use std::collections::VecDeque;
 
 const MESSAGE_BYTES: usize = 2048;
 
-/// A complete cleaner result before any byte cuts. No raw record enters the trimming queues.
+/// A report row can only come from the cleaner, never the raw retention queue.
 pub struct CleanRecord {
     pub at_ms: i64,
     pub text: String,
     pub dropped_bytes: usize,
-    order: usize,
-    protected: bool,
 }
 
 impl CleanRecord {
-    /// Only a whole-record cleaner result can enter the byte limiter.
-    pub(super) fn cleaned(
-        at_ms: i64,
-        protected: bool,
-        clean: impl FnOnce() -> Option<String>,
-    ) -> Option<Self> {
-        Some(Self {
-            at_ms,
-            protected,
-            text: clean()?,
-            dropped_bytes: 0,
-            order: 0,
-        })
-    }
-
     /// Count the separator as well as the UTF-8 bytes.
     pub(super) fn bytes(&self) -> usize {
         self.text.len() + 1
@@ -64,48 +47,67 @@ pub struct Omission {
     pub to_ms: i64,
 }
 
+/// Metadata stays attached across both passes, including a merge with older ring rows.
+struct Row<T> {
+    at_ms: i64,
+    writer_start: i64,
+    protected: bool,
+    memory: bool,
+    payload: T,
+    order: usize,
+    bytes: usize,
+}
+
 /// Preserve both edges of ordinary activity independently of the protected rows.
-#[derive(Default)]
-pub(super) struct Pending {
-    head: Vec<CleanRecord>,
-    tail: VecDeque<CleanRecord>,
-    protected: VecDeque<CleanRecord>,
+pub(super) struct Pending<T = CleanRecord> {
+    head: Vec<Row<T>>,
+    tail: VecDeque<Row<T>>,
+    protected: VecDeque<Row<T>>,
     head_bytes: usize,
     tail_bytes: usize,
     bytes: usize,
     order: usize,
-    memory_start: Option<usize>,
+    cut: bool,
 }
 
-impl Pending {
-    /// Only retained rows beyond this boundary count as memory coverage.
-    pub fn begin_memory(&mut self) {
-        self.memory_start = Some(self.order);
+impl<T> Default for Pending<T> {
+    /// Each pass balances its own head and tail, even after an earlier omission.
+    fn default() -> Self {
+        Self {
+            head: Vec::new(),
+            tail: VecDeque::new(),
+            protected: VecDeque::new(),
+            head_bytes: 0,
+            tail_bytes: 0,
+            bytes: 0,
+            order: 0,
+            cut: false,
+        }
     }
+}
 
+impl<T> Pending<T> {
     /// Bound a source while it streams in, before competing with other sources.
-    pub fn push(&mut self, mut row: CleanRecord, cap: usize, notes: &mut Notes) {
+    fn push(&mut self, mut row: Row<T>, cap: usize, notes: &mut Notes) {
         row.order = self.order;
         self.order += 1;
-        row.shorten();
-        self.bytes += row.bytes();
+        self.bytes += row.bytes;
         if row.protected {
             self.protected.push_back(row);
         } else {
-            self.tail_bytes += row.bytes();
+            self.tail_bytes += row.bytes;
             self.tail.push_back(row);
-            // Once a gap exists, keep it contiguous instead of moving a later row across it.
-            while notes.middle.is_none()
+            while !self.cut
                 && self
                     .tail
                     .front()
-                    .is_some_and(|r| self.tail_bytes >= self.head_bytes + r.bytes())
+                    .is_some_and(|r| self.tail_bytes >= self.head_bytes + r.bytes)
             {
                 let Some(first) = self.tail.pop_front() else {
                     break;
                 };
-                self.head_bytes += first.bytes();
-                self.tail_bytes -= first.bytes();
+                self.head_bytes += first.bytes;
+                self.tail_bytes -= first.bytes;
                 self.head.push(first);
             }
         }
@@ -117,16 +119,17 @@ impl Pending {
     /// Cut at the inner edge of the larger half, then at the oldest protected edge.
     fn remove(&mut self, notes: &mut Notes) {
         let row = if self.head_bytes > self.tail_bytes {
-            self.head.pop().inspect(|r| self.head_bytes -= r.bytes())
+            self.head.pop().inspect(|r| self.head_bytes -= r.bytes)
         } else if self.tail_bytes > 0 {
             self.tail
                 .pop_front()
-                .inspect(|r| self.tail_bytes -= r.bytes())
+                .inspect(|r| self.tail_bytes -= r.bytes)
         } else {
             self.protected.pop_front()
         };
         if let Some(row) = row {
-            self.bytes -= row.bytes();
+            self.bytes -= row.bytes;
+            self.cut |= !row.protected;
             let gap = if row.protected {
                 &mut notes.protected
             } else {
@@ -143,15 +146,103 @@ impl Pending {
         }
     }
 
-    /// Restore file order even when two producers wrote within the same second.
-    fn finish(mut self, mut block: LogBlock) -> LogBlock {
+    /// Restore writer order after keeping protected rows separately.
+    fn ordered(mut self) -> Vec<Row<T>> {
         self.head.extend(self.tail);
         self.head.extend(self.protected);
-        self.head.sort_unstable_by_key(|r| r.order);
-        block.notes.memory_lines = self.memory_start.map_or(0, |start| {
-            self.head.iter().filter(|r| r.order >= start).count()
-        });
-        block.notes.shortened = self.head.iter().filter(|r| r.dropped_bytes != 0).count();
+        self.head
+            .sort_unstable_by_key(|r| (r.writer_start, r.order));
+        self.head
+    }
+}
+
+impl Pending<String> {
+    /// Raw text is never shortened or exposed, only discarded as a whole counted row.
+    pub fn retain(
+        &mut self,
+        at_ms: i64,
+        protected: bool,
+        writer: Option<i64>,
+        line: String,
+        budget: usize,
+        notes: &mut Notes,
+    ) {
+        self.push(
+            Row {
+                at_ms,
+                protected,
+                writer_start: writer.unwrap_or_default(),
+                memory: writer.is_none(),
+                bytes: line.len() + 1,
+                payload: line,
+                order: 0,
+            },
+            budget.saturating_mul(2),
+            notes,
+        );
+    }
+
+    /// Interleave memory and disk without reordering simultaneous disk producers.
+    pub fn clean(
+        self,
+        block: &mut LogBlock,
+        cap: usize,
+        clean: &mut impl FnMut(super::Source, &str) -> Option<String>,
+    ) -> Pending {
+        let mut rows = self.ordered();
+        if rows.iter().any(|r| r.memory) {
+            // Insert only missing ring rows. The relative order of disk lines is authoritative.
+            let (mut disk, memory): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| !r.memory);
+            for row in memory {
+                let index = disk
+                    .iter()
+                    .rposition(|r| r.at_ms <= row.at_ms)
+                    .map_or(0, |i| i + 1);
+                disk.insert(index, row);
+            }
+            rows = disk;
+        }
+        let mut result = Pending::default();
+        for row in rows {
+            let Some(text) = clean(block.source, &row.payload) else {
+                block.notes.cleaner_drops += 1;
+                continue;
+            };
+            let mut record = CleanRecord {
+                at_ms: row.at_ms,
+                text,
+                dropped_bytes: 0,
+            };
+            record.shorten();
+            result.push(
+                Row {
+                    at_ms: row.at_ms,
+                    writer_start: 0,
+                    protected: row.protected,
+                    memory: row.memory,
+                    bytes: record.bytes(),
+                    payload: record,
+                    order: 0,
+                },
+                cap,
+                &mut block.notes,
+            );
+        }
+        result
+    }
+}
+
+impl Pending {
+    /// Only memory rows that survived both budgets count toward coverage.
+    fn finish(self, mut block: LogBlock) -> LogBlock {
+        let rows = self.ordered();
+        block.notes.memory_lines = rows.iter().filter(|r| r.memory).count();
+        block.records = rows.into_iter().map(|r| r.payload).collect();
+        block.notes.shortened = block
+            .records
+            .iter()
+            .filter(|r| r.dropped_bytes != 0)
+            .count();
         if block.state == CoverageState::Whole
             && (block.notes.memory_lines != 0
                 || block.notes.shortened != 0
@@ -160,14 +251,13 @@ impl Pending {
         {
             block.state = CoverageState::Cut;
         }
-        block.records = self.head;
         block
     }
 }
 
 /// Resolve competition between logs before the next file is opened. Reducing the largest
 /// ordinary block first keeps a noisy source from evicting every quiet source.
-pub(super) fn fit(blocks: &mut [(LogBlock, Pending)], cap: usize) {
+pub(super) fn fit<T>(blocks: &mut [(LogBlock, Pending<T>)], cap: usize) {
     let mut total: usize = blocks.iter().map(|(_, rows)| rows.bytes).sum();
     while total > cap {
         let Some((block, rows)) =

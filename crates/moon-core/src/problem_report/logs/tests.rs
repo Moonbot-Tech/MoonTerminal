@@ -1,6 +1,8 @@
 //! Synthetic dated files and run evidence. No logger or process-wide configuration is changed.
 
 use super::*;
+use crate::applog::LogLine;
+use crate::feed::CoreLogLine;
 use runs::{CrashRecord, Fact, Facts, Incident, PreviousRun, RunRecord, State};
 use std::fs;
 use std::io::{self, Write};
@@ -24,12 +26,14 @@ fn launch(start: i64, end: i64) -> PreviousRun {
             start,
             state: State::Clean,
             ui: None,
+            recovered: None,
             last_alive: end,
             quitting_at: Some(end),
             freeze: None,
             opening_report: false,
             seen: false,
             disk_logging: true,
+            disk_changes: None,
             facts: Facts::default(),
         }),
         crash: None,
@@ -53,6 +57,7 @@ fn core(uid: u64, label: &str) -> CoreSource {
         uid,
         label: label.into(),
         stream_on: true,
+        offsets: Vec::new(),
         memory: Vec::new(),
         clock: CoreTimeOffsetStatus {
             offset_secs: Some(0),
@@ -64,7 +69,16 @@ fn core(uid: u64, label: &str) -> CoreSource {
 
 /// Use the production collection path with a transparent fixture cleaner.
 fn read(dir: &Path, req: &LogRequest, runs: &[PreviousRun], budget: usize) -> Vec<LogBlock> {
-    source::collect_in(dir, req, runs, None, &[], budget, |_, s| Some(s.into()))
+    collect_in(
+        dir,
+        req,
+        runs,
+        None,
+        &[],
+        budget,
+        |_, s| Some(s.into()),
+        |_, _| {},
+    )
 }
 
 /// Check the actual exported text, including the clock written in front of each message.
@@ -140,10 +154,7 @@ fn core_midnight_and_utc_memory() -> io::Result<()> {
     writer(&mut run, 1, "CORE_A");
     let mut c = core(1, "CORE_A");
     c.clock.offset_secs = Some(28800);
-    c.memory = vec![
-        LogLine::core(t, "second".into()),
-        LogLine::core(t + 1, "tail".into()),
-    ];
+    c.memory = vec![raw(MIDNIGHT, t, "second"), raw(MIDNIGHT + 1, t + 1, "tail")];
     let mut req = LogRequest::ending_at(
         t + 10000,
         &Verdict::Frozen {
@@ -162,7 +173,7 @@ fn core_midnight_and_utc_memory() -> io::Result<()> {
         dir.path().join("2024-01-02_CORE_A.log"),
         "00:00:00.000\tINFO\t\tsecond\n00:00:00.002\tINFO\t\tafter\n",
     )?;
-    let blocks = source::collect_in(
+    let blocks = collect_in(
         dir.path(),
         &req,
         std::slice::from_ref(&run),
@@ -170,6 +181,7 @@ fn core_midnight_and_utc_memory() -> io::Result<()> {
         &[],
         BUDGET,
         |_, s| Some(s.into()),
+        |_, _| {},
     );
     assert_eq!(
         lines(&blocks[0]),
@@ -205,9 +217,16 @@ fn collisions_and_missing_writer() -> io::Result<()> {
             "00:01:00.000\tINFO\t\tambiguous\n",
         )?;
     }
-    let blocks = source::collect_in(dir.path(), &req, &[run], None, &[], BUDGET, |_, _| {
-        panic!("unsafe record")
-    });
+    let blocks = collect_in(
+        dir.path(),
+        &req,
+        &[run],
+        None,
+        &[],
+        BUDGET,
+        |_, _| panic!("unsafe record"),
+        |_, _| {},
+    );
     for (block, reason) in blocks.iter().zip([
         Reason::TerminalCollision,
         Reason::Shared,
@@ -265,14 +284,14 @@ fn disabled_disk_and_memory_caps() -> io::Result<()> {
     run.run.as_mut().unwrap().disk_logging = false;
     let mut req = LogRequest::ending_at(MIDNIGHT + WINDOW_MS, &Verdict::None);
     let mut c = core(1, "CORE_A");
-    c.memory = vec![LogLine::core(MIDNIGHT, "ok".into()); 205];
+    c.memory = vec![raw(MIDNIGHT, MIDNIGHT, "ok"); 205];
     req.cores = vec![c, core(2, "CORE_B")];
     req.cores[1].stream_on = false;
     let mut memory = vec![LogLine::core(MIDNIGHT, "ok".into()); 405];
     memory[401].target = "core.cmd".into();
     memory[402].msg = "input-trace: private".into();
     let load = |live| {
-        source::collect_in(
+        collect_in(
             dir.path(),
             &req,
             std::slice::from_ref(&run),
@@ -283,6 +302,7 @@ fn disabled_disk_and_memory_caps() -> io::Result<()> {
                 assert!(s.ends_with("ok"));
                 Some(s.into())
             },
+            |_, _| {},
         )
     };
     let b = load(Some(&run.id));
@@ -306,10 +326,19 @@ fn oversized_message_is_cleaned_whole() -> io::Result<()> {
         "я".repeat(5 * 1024 * 512)
     );
     fs::write(dir.path().join("2024-01-02_app.log"), format!("{input}\n"))?;
-    let b = source::collect_in(dir.path(), &req, &[run], None, &[], BUDGET, |_, s| {
-        assert_eq!(s.len(), input.len());
-        Some(s.replace("token", "safe"))
-    });
+    let b = collect_in(
+        dir.path(),
+        &req,
+        &[run],
+        None,
+        &[],
+        BUDGET,
+        |_, s| {
+            assert_eq!(s.len(), input.len());
+            Some(s.replace("token", "safe"))
+        },
+        |_, _| {},
+    );
     let line = &b[0].records[0];
     assert!(line.text.ends_with("safe"));
     assert!(line.text.len() <= 2048 + 22);
@@ -418,16 +447,407 @@ fn noisy_core_retains_task() -> io::Result<()> {
     Ok(())
 }
 
-/// Measure collection and limiting only. Fixture creation and the separate cleaner are excluded.
+/// Measure the bounded path including a real cleaner and a full synthetic vocabulary.
 #[test]
 #[ignore = "manual 3 x 20 MiB report timing"]
 fn three_logs_timing() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let (req, run) = noisy(dir.path(), 3, 20)?;
+    use crate::problem_report::clean::{Cleaner, KnownValues, Source as Origin};
+    let known = KnownValues {
+        cores: (1..=60).map(|id| (id, format!("CORE_{id}"))).collect(),
+        strategies: (1..=500).map(|id| (1, id, format!("UNIT_{id}"))).collect(),
+        ..Default::default()
+    };
     let start = std::time::Instant::now();
-    let b = read(dir.path(), &req, &[run], BUDGET);
+    let mut cleaner = Cleaner::new(known).unwrap();
+    let mut bytes = 0;
+    let b = collect_in(
+        dir.path(),
+        &req,
+        &[run],
+        None,
+        &[],
+        BUDGET,
+        |_, line| {
+            bytes += line.len() + 1;
+            let result = cleaner.log(&format!("{line}\n"), Origin::Core);
+            (result.dropped == 0).then(|| result.text.trim_end_matches('\n').to_owned())
+        },
+        |_, _| {},
+    );
     println!("three logs: {:?}", start.elapsed());
+    assert!((BUDGET..=2 * BUDGET).contains(&bytes));
     assert!(b.iter().map(LogBlock::bytes).sum::<usize>() <= BUDGET);
     assert!(b.iter().all(|v| !v.records.is_empty()));
+    Ok(())
+}
+
+/// Build a raw feed event independently of the current UTC correction.
+fn raw(time_ms: i64, recv_ms: i64, msg: &str) -> CoreLogLine {
+    CoreLogLine {
+        time_ms,
+        recv_ms,
+        msg: msg.into(),
+    }
+}
+
+/// Unknown wall clocks on opposite sides of midnight must never be treated as UTC.
+#[test]
+fn unknown_clock_anchors_to_latest_and_uses_receipt_for_memory() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let t = MIDNIGHT;
+    let mut run = launch(t, t + WINDOW_MS);
+    writer(&mut run, 1, "EAST");
+    writer(&mut run, 2, "WEST");
+    let mut req = LogRequest::ending_at(t + WINDOW_MS, &Verdict::None);
+    req.terminal = false;
+    req.cores = vec![core(1, "EAST"), core(2, "WEST")];
+    for c in &mut req.cores {
+        c.clock.offset_secs = None;
+    }
+    req.cores[0].memory = vec![
+        raw(t + 3 * 3_600_000, t - 1, "stale"),
+        raw(t + 3 * 3_600_000 + WINDOW_MS, t + WINDOW_MS, "same"),
+        raw(t + 3 * 3_600_000 + WINDOW_MS, t + WINDOW_MS, "tail"),
+    ];
+    fs::write(
+        dir.path().join("2024-01-02_EAST.log"),
+        "02:59:59.999\tINFO\t\told\n03:00:00.000\tINFO\t\tfirst\n03:30:00.000\tINFO\t\tsame\n",
+    )?;
+    fs::write(
+        dir.path().join("2024-01-01_WEST.log"),
+        "18:59:59.999\tINFO\t\told\n19:00:00.000\tINFO\t\tfirst\n19:30:00.000\tINFO\t\tlast\n",
+    )?;
+    let mut progress = Vec::new();
+    let blocks = collect_in(
+        dir.path(),
+        &req,
+        std::slice::from_ref(&run),
+        Some(&run.id),
+        &[],
+        BUDGET,
+        |_, s| Some(s.into()),
+        |i, n| progress.push((i, n)),
+    );
+    assert_eq!(progress, [(1, 2), (2, 2)]);
+    assert_eq!(
+        lines(&blocks[0]),
+        [
+            "03:00:00.000\tINFO\t\tfirst",
+            "03:30:00.000\tINFO\t\tsame",
+            "03:30:00.000\tINFO\t\ttail"
+        ]
+    );
+    assert_eq!(
+        lines(&blocks[1]),
+        ["19:00:00.000\tINFO\t\tfirst", "19:30:00.000\tINFO\t\tlast"]
+    );
+    assert_eq!(blocks[0].notes.memory_lines, 1);
+    for b in blocks {
+        assert_eq!(b.notes.offset_secs, None);
+        assert_eq!(b.state, CoverageState::Cut);
+    }
+    Ok(())
+}
+
+/// A new observation must not shift older rows into a different day or discard equal-ms events.
+#[test]
+fn segment_change_and_equal_time_tail() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let t = MIDNIGHT;
+    let mut run = launch(t, t + WINDOW_MS);
+    writer(&mut run, 1, "A");
+    let mut req = LogRequest::ending_at(t + WINDOW_MS, &Verdict::None);
+    req.terminal = false;
+    let mut c = core(1, "A");
+    c.offsets.push(OffsetSegment {
+        from_utc: t / 1000,
+        offset_secs: -3600,
+    });
+    c.clock.observed_at_utc = t + 20 * MINUTE;
+    c.memory = vec![
+        raw(t - 41 * MINUTE, t + 19 * MINUTE, "before"),
+        raw(t + 21 * MINUTE, t + 21 * MINUTE, "after"),
+        raw(t + 21 * MINUTE, t + 21 * MINUTE, "more"),
+        raw(t + 21 * MINUTE, t + 21 * MINUTE, "after"),
+    ];
+    req.cores.push(c);
+    fs::write(
+        dir.path().join("2024-01-01_A.log"),
+        "23:19:00.000\tINFO\t\tbefore\n",
+    )?;
+    fs::write(
+        dir.path().join("2024-01-02_A.log"),
+        "00:21:00.000\tINFO\t\tafter\n",
+    )?;
+    let b = collect_in(
+        dir.path(),
+        &req,
+        std::slice::from_ref(&run),
+        Some(&run.id),
+        &[],
+        BUDGET,
+        |_, s| Some(s.into()),
+        |_, _| {},
+    );
+    assert_eq!(
+        lines(&b[0]),
+        [
+            "00:19:00.000\tINFO\t\tbefore",
+            "00:21:00.000\tINFO\t\tafter",
+            "00:21:00.000\tINFO\t\tmore",
+            "00:21:00.000\tINFO\t\tafter"
+        ]
+    );
+    assert_eq!(b[0].notes.memory_lines, 2);
+    Ok(())
+}
+
+/// Use both writer names from the crashed launch, never the current request's spelling.
+#[test]
+fn renamed_writer_and_inactive_collisions() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let t = MIDNIGHT;
+    let mut run = launch(t, t + WINDOW_MS);
+    let r = run.run.as_mut().unwrap();
+    r.facts.entries = vec![
+        Fact::LogFile {
+            uid: 1,
+            file: "OLD".into(),
+            from: t,
+            to: Some(t + 14 * MINUTE),
+        },
+        Fact::LogFile {
+            uid: 1,
+            file: "NEW".into(),
+            from: t + 15 * MINUTE,
+            to: None,
+        },
+    ];
+    run.crash = Some(CrashRecord {
+        native: Some(Incident {
+            at: t + WINDOW_MS,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let mut req = LogRequest::ending_at(t + WINDOW_MS, &Verdict::Crash { at: t + WINDOW_MS });
+    req.cores = vec![core(1, "AFTER"), core(2, "NEW"), core(3, "App")];
+    fs::write(
+        dir.path().join("2024-01-02_app.log"),
+        "00:02:00.000\tINFO\tx\tok\n00:03:00.000\tINFO\tcore.cmd\tsecret\n",
+    )?;
+    fs::write(
+        dir.path().join("2024-01-02_OLD.log"),
+        "00:14:30.000\tINFO\t\tlate\n00:16:00.000\tINFO\t\twrong\n",
+    )?;
+    fs::write(
+        dir.path().join("2024-01-02_NEW.log"),
+        "00:15:00.000\tINFO\t\tnew\n",
+    )?;
+    let b = read(dir.path(), &req, std::slice::from_ref(&run), BUDGET);
+    assert_eq!(
+        lines(&b[1]),
+        ["00:14:30.000\tINFO\t\tlate", "00:15:00.000\tINFO\t\tnew"]
+    );
+    assert_eq!(b[1].notes.outside_writer, 1);
+    let b = collect_in(
+        dir.path(),
+        &req,
+        std::slice::from_ref(&run),
+        Some(&run.id),
+        &[],
+        BUDGET,
+        |_, s| Some(s.into()),
+        |_, _| {},
+    );
+    assert_eq!(b[0].notes.commands, 1);
+    assert_eq!(b[0].state, CoverageState::Whole);
+    assert_eq!(b[1].records.len(), 2);
+    Ok(())
+}
+
+/// A setting change cannot hide an older disk interval or produce a false whole window.
+#[test]
+fn disk_transitions_fill_early_rows_from_memory() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let t = MIDNIGHT;
+    let mut run = launch(t, t + WINDOW_MS);
+    let mut req = LogRequest::ending_at(t + WINDOW_MS, &Verdict::None);
+    req.terminal = false;
+    writer(&mut run, 1, "A");
+    let mut c = core(1, "A");
+    c.memory = vec![
+        raw(t, t, "early"),
+        raw(t + 26 * MINUTE, t + 26 * MINUTE, "file"),
+    ];
+    req.cores.push(c);
+    fs::write(
+        dir.path().join("2024-01-02_A.log"),
+        "00:26:00.000\tINFO\t\tfile\n",
+    )?;
+    for off in [false, true] {
+        let r = run.run.as_mut().unwrap();
+        r.disk_changes = Some(vec![(t + 25 * MINUTE, true)]);
+        r.disk_logging = !off;
+        if off {
+            r.disk_changes
+                .as_mut()
+                .unwrap()
+                .push((t + 29 * MINUTE, false));
+        }
+        let b = collect_in(
+            dir.path(),
+            &req,
+            std::slice::from_ref(&run),
+            Some(&run.id),
+            &[],
+            BUDGET,
+            |_, s| Some(s.into()),
+            |_, _| {},
+        );
+        assert_eq!(
+            lines(&b[0]),
+            ["00:00:00.000\tINFO\t\tearly", "00:26:00.000\tINFO\t\tfile"]
+        );
+        assert_eq!(b[0].notes.memory_lines, 1);
+        assert_eq!(b[0].notes.disk_on_from, Some(t + 25 * MINUTE));
+        assert_eq!(
+            b[0].notes.disk_off_from,
+            Some(if off { t + 29 * MINUTE } else { t })
+        );
+        assert_eq!(b[0].state, CoverageState::Cut);
+    }
+    Ok(())
+}
+
+/// Yesterday needs no file when this launch began today. A live idle stream is not a failure.
+#[test]
+fn no_run_yesterday_and_live_writer_without_lines() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut run = launch(MIDNIGHT, MIDNIGHT + MINUTE);
+    writer(&mut run, 1, "A");
+    let mut req = LogRequest::ending_at(MIDNIGHT + MINUTE, &Verdict::None);
+    req.cores.push(core(1, "A"));
+    fs::write(
+        dir.path().join("2024-01-02_app.log"),
+        "00:00:01.000\tINFO\tx\tstart\n",
+    )?;
+    let blocks = collect_in(
+        dir.path(),
+        &req,
+        std::slice::from_ref(&run),
+        Some(&run.id),
+        &[],
+        BUDGET,
+        |_, s| Some(s.into()),
+        |_, _| {},
+    );
+    assert_eq!(blocks[0].state, CoverageState::Whole);
+    assert!(blocks[0].notes.skipped_days.is_empty());
+    assert_eq!(blocks[1].state, CoverageState::NoLines);
+    Ok(())
+}
+
+/// A lost closed writer taints the inclusive prefix only. Even the boundary is refused.
+#[test]
+fn older_writer_loss_does_not_hide_the_proven_suffix() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let t = MIDNIGHT;
+    let mut run = launch(t, t + WINDOW_MS);
+    writer(&mut run, 1, "A");
+    let facts = &mut run.run.as_mut().unwrap().facts;
+    facts.omitted = true;
+    facts.writers = Some(runs::WriterHistory::LostThrough(t + MINUTE));
+    fs::write(
+        dir.path().join("2024-01-02_A.log"),
+        "00:01:00.000\tINFO\t\tunsafe\n00:01:00.001\tINFO\t\tsafe\n",
+    )?;
+    let mut req = LogRequest::ending_at(t + WINDOW_MS, &Verdict::None);
+    req.terminal = false;
+    req.cores.push(core(1, "A"));
+    let b = read(dir.path(), &req, std::slice::from_ref(&run), BUDGET);
+    assert_eq!(lines(&b[0]), ["00:01:00.001\tINFO\t\tsafe"]);
+    assert_eq!(b[0].state, CoverageState::Cut);
+    req.window_ms -= MINUTE + 1;
+    let b = read(dir.path(), &req, &[run], BUDGET);
+    assert_eq!(b[0].state, CoverageState::Whole);
+    Ok(())
+}
+
+/// A one-hour rollback in a large file and stray old rows at block boundaries cannot
+/// hide the first in-window event from the backward scan.
+#[test]
+fn large_rollback_and_late_old_rows() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let t = MIDNIGHT + 60 * MINUTE;
+    let mut run = launch(t, t + WINDOW_MS);
+    writer(&mut run, 1, "A");
+    let mut req = LogRequest::ending_at(t + WINDOW_MS, &Verdict::None);
+    req.terminal = false;
+    let mut c = core(1, "A");
+    c.offsets.push(OffsetSegment {
+        from_utc: t / 1000,
+        offset_secs: 3600,
+    });
+    c.clock.observed_at_utc = t + 20 * MINUTE;
+    req.cores.push(c);
+    let mut log = String::from("02:01:00.000\tINFO\t\tfirst\n");
+    let old = "00:02:00.000\tINFO\t\told\n";
+    let header = "01:25:00.000\tINFO\t\t";
+    let payload = "x".repeat(65536 - 2 * old.len() - header.len() - 1);
+    for _ in 0..18 {
+        log.push_str(old);
+        log.push_str(old);
+        log.push_str(header);
+        log.push_str(&payload);
+        log.push('\n');
+    }
+    fs::write(dir.path().join("2024-01-02_A.log"), log)?;
+    let b = read(dir.path(), &req, &[run], BUDGET);
+    assert_eq!(b[0].records.len(), 19);
+    assert_eq!(b[0].records[0].text, "01:01:00.000\tINFO\t\tfirst");
+    assert!(b[0].notes.clock_ran_back);
+    assert_eq!(b[0].state, CoverageState::Cut);
+    Ok(())
+}
+
+/// A second rename back to the original file must not place its tail before the other file.
+#[test]
+fn returning_to_a_label_restores_writer_order() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let t = MIDNIGHT;
+    let mut run = launch(t, t + WINDOW_MS);
+    for (i, label) in ["A", "B", "A"].iter().enumerate() {
+        let start = t + i as i64 * 10 * MINUTE;
+        run.run.as_mut().unwrap().facts.entries.push(Fact::LogFile {
+            uid: 1,
+            file: (*label).into(),
+            from: start,
+            to: Some(start + 9 * MINUTE),
+        });
+    }
+    fs::write(
+        dir.path().join("2024-01-02_A.log"),
+        "00:02:00.000\tINFO\t\tfirst\n00:22:00.000\tINFO\t\tlast\n",
+    )?;
+    fs::write(
+        dir.path().join("2024-01-02_B.log"),
+        "00:12:00.000\tINFO\t\tmiddle\n",
+    )?;
+    let mut req = LogRequest::ending_at(t + WINDOW_MS, &Verdict::None);
+    req.terminal = false;
+    req.cores.push(core(1, "A"));
+    let b = read(dir.path(), &req, &[run], BUDGET);
+    assert_eq!(
+        lines(&b[0]),
+        [
+            "00:02:00.000\tINFO\t\tfirst",
+            "00:12:00.000\tINFO\t\tmiddle",
+            "00:22:00.000\tINFO\t\tlast"
+        ]
+    );
+    assert_eq!(b[0].state, CoverageState::Whole);
     Ok(())
 }

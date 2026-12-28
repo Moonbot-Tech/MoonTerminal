@@ -103,3 +103,18 @@ fn panic_marks_untrusted_fields() {
         ]
     );
 }
+
+/// A trait name can be foreign even though the receiver belongs to the terminal.
+#[test]
+fn qualified_receivers_keep_only_our_crates() {
+    for raw in [
+        "<moonterminal <moonterminal::X as gpui::Render>::render",
+        "moonterminal <moonterminal::X as gpui::Render>::render",
+        "&moon_core &moon_core::X::read",
+        "dyn moon_app dyn moon_app::Work",
+    ] {
+        assert!(frame(raw, true).is_some(), "{raw}");
+    }
+    assert!(frame("<other <other::X as moon_core::Run>::run", true).is_none());
+    assert!(frame("other <moonterminal::X as gpui::Render>::render", true).is_none());
+}

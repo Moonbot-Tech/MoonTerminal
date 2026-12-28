@@ -24,25 +24,94 @@ fn millis(line: &[u8]) -> Option<i64> {
         .then_some(((hour * 60 + minute) * 60 + second) * 1000 + fraction)
 }
 
-/// Stop at an earlier second, since simultaneous producers can invert millisecond order.
+/// A late old row is not a boundary. Require four consecutive wholly older blocks.
 fn start(file: &mut File, end: u64, since: i64, notes: &mut Notes) -> io::Result<u64> {
-    let mut buffer = vec![0; BLOCK];
+    let mut buffer = vec![0; BLOCK + 13];
     let floor = end.saturating_sub(MAX_SCAN);
     let mut pos = end;
+    let mut older = 0;
     while pos > floor {
         let count = (pos - floor).min(BLOCK as u64) as usize;
         pos -= count as u64;
-        file.seek(SeekFrom::Start(pos))?;
-        let chunk = &mut buffer[..count];
+        // Include the byte before this block and any timestamp crossing its right edge.
+        let before = usize::from(pos != 0);
+        let after = (end - pos - count as u64).min(12) as usize;
+        file.seek(SeekFrom::Start(pos - before as u64))?;
+        let chunk = &mut buffer[..before + count + after];
         file.read_exact(chunk)?;
-        if let Some(first) = chunk.split(|b| *b == b'\n').skip(1).find_map(millis) {
-            if first.div_euclid(1000) < since.div_euclid(1000) {
+        let newest = chunk
+            .split(|b| *b == b'\n')
+            .skip(before)
+            .filter_map(millis)
+            .max();
+        if newest.is_some_and(|t| t.div_euclid(1000) < since.div_euclid(1000)) {
+            older += 1;
+            if older == 4 {
                 return Ok(pos);
             }
+        } else {
+            older = 0;
         }
     }
     notes.read_limit |= floor > 0;
     Ok(floor)
+}
+
+/// Never follow a link when looking for either a clock anchor or the records themselves.
+fn open(path: &Path) -> io::Result<File> {
+    if !path.symlink_metadata()?.is_file() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    File::open(path)
+}
+
+/// Find the newest complete clock without assuming anything about the core's time zone.
+pub(super) fn latest(path: &Path, notes: &mut Notes) -> io::Result<Option<i64>> {
+    let mut file = open(path)?;
+    let end = file.metadata()?.len();
+    let floor = end.saturating_sub(MAX_SCAN);
+    let mut pos = end;
+    let mut buffer = vec![0; BLOCK];
+    let mut newline = None;
+    while pos > floor {
+        let count = (pos - floor).min(BLOCK as u64) as usize;
+        pos -= count as u64;
+        file.seek(SeekFrom::Start(pos))?;
+        file.read_exact(&mut buffer[..count])?;
+        let starts = buffer[..count]
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, b)| **b == b'\n')
+            .map(|(i, _)| pos + i as u64 + 1)
+            .chain((pos == 0).then_some(0));
+        for start in starts {
+            if newline.is_some_and(|stop| stop >= start + 13) {
+                let offset = (start - pos) as usize;
+                let mut header = [0; 13];
+                let bytes = if let Some(bytes) = buffer[..count].get(offset..offset + 13) {
+                    bytes
+                } else {
+                    file.seek(SeekFrom::Start(start))?;
+                    file.read_exact(&mut header)?;
+                    &header
+                };
+                if let Some(time) = millis(bytes) {
+                    // Milliseconds can invert within a second across producers.
+                    return Ok(Some(
+                        buffer[..offset]
+                            .rsplit(|b| *b == b'\n')
+                            .filter_map(millis)
+                            .take_while(|t| t / 1000 == time / 1000)
+                            .fold(time, i64::max),
+                    ));
+                }
+            }
+            newline = Some(start.saturating_sub(1));
+        }
+    }
+    notes.read_limit |= floor > 0;
+    Ok(None)
 }
 
 /// Ignore growth past the initial EOF. A truncation during either pass is an I/O failure.
@@ -52,10 +121,7 @@ pub(super) fn visit(
     notes: &mut Notes,
     mut take: impl FnMut(i64, &str, &mut Notes),
 ) -> io::Result<()> {
-    if !path.symlink_metadata()?.is_file() {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    let mut file = File::open(path)?;
+    let mut file = open(path)?;
     let end = file.metadata()?.len();
     let pos = start(&mut file, end, since, notes)?;
     file.seek(SeekFrom::Start(pos))?;

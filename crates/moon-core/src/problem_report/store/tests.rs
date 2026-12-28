@@ -6,8 +6,17 @@ use super::*;
 #[test]
 fn same_minute_saves_do_not_overwrite() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
-    let put =
-        |body: &str| save_in(dir.path(), 1_704_153_600_000, body, &[b"png"], None, atomic).unwrap();
+    let put = |body: &str| {
+        save_in(
+            dir.path(),
+            1_704_153_600_000,
+            body,
+            &[b"png"],
+            None,
+            write_file_atomic,
+        )
+        .unwrap()
+    };
     let (a, b) = std::thread::scope(|s| {
         let first = s.spawn(|| put("first"));
         let second = put("second");
@@ -29,11 +38,11 @@ fn sixth_save_then_clipboard_retention() -> io::Result<()> {
     fs::create_dir(root.join("archive"))?;
     fs::write(root.join("0"), "keep")?;
     for _ in 0..6 {
-        save_in(root, 1000, "text", &[], None, atomic).unwrap();
+        save_in(root, 1000, "text", &[], None, write_file_atomic).unwrap();
     }
     assert!(!root.join("1").exists());
     for _ in 0..5 {
-        save_in(root, 1000, "text", &[], Some(2), atomic).unwrap();
+        save_in(root, 1000, "text", &[], Some(2), write_file_atomic).unwrap();
     }
     let numbers: Vec<_> = folders(root)?.into_iter().map(|p| p.0).collect();
     assert_eq!(numbers, [11, 10, 9, 8, 2]);
@@ -46,21 +55,71 @@ fn sixth_save_then_clipboard_retention() -> io::Result<()> {
 #[test]
 fn writer_failure_leaves_previous_report() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
-    let previous = save_in(dir.path(), 1000, "previous", &[], None, atomic).unwrap();
-    let result = save_in(dir.path(), 1000, "new", &[b"png"], None, |path, bytes| {
-        if bytes == b"png" {
-            Err(io::Error::from(io::ErrorKind::QuotaExceeded).into())
-        } else {
-            atomic(path, bytes)
-        }
-    });
+    let previous = save_in(dir.path(), 1000, "previous", &[], None, write_file_atomic).unwrap();
+    let result = save_in(
+        dir.path(),
+        1000,
+        "new",
+        &[b"png"],
+        None,
+        |path, bytes, label| {
+            if bytes == b"png" {
+                Err(
+                    anyhow::Error::from(io::Error::from(io::ErrorKind::QuotaExceeded))
+                        .context("writing image"),
+                )
+            } else {
+                write_file_atomic(path, bytes, label)
+            }
+        },
+    );
     assert_eq!(result.unwrap_err(), SaveError::Full);
     assert_eq!(fs::read_to_string(previous.text)?, "previous");
     assert_eq!(fs::read_dir(dir.path())?.count(), 1);
     assert_eq!(
-        save_in(dir.path(), 1000, &"x".repeat(3_000_001), &[], None, atomic).unwrap_err(),
+        save_in(
+            dir.path(),
+            1000,
+            &"x".repeat(3_000_001),
+            &[],
+            None,
+            write_file_atomic
+        )
+        .unwrap_err(),
         SaveError::Other
     );
     assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    Ok(())
+}
+
+/// Foreign decimal folders and lookalikes must never become retention victims.
+#[test]
+fn abandoned_saves_do_not_evict_reports_or_touch_foreign_folders() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    for number in ["001", "30", "31", "32"] {
+        fs::create_dir(root.join(number))?;
+    }
+    fs::write(root.join("001/MoonTerminal-02-01-0000.txt"), "keep")?;
+    fs::write(root.join("30/MoonTerminal-other.txt"), "keep")?;
+    fs::write(root.join("31/notes.txt"), "keep")?;
+    fs::write(root.join("32").join(UNFINISHED), "")?;
+    fs::write(root.join("32/MoonTerminal-02-01-0000.txt"), "incomplete")?;
+    for _ in 0..5 {
+        save_in(root, 1000, "body", &[], None, write_file_atomic).unwrap();
+    }
+    let pending = root.join("99");
+    fs::create_dir(&pending)?;
+    fs::write(pending.join(UNFINISHED), "")?;
+    prune_in(root, None)?;
+    assert!(!pending.exists() && !root.join("32").exists());
+    assert_eq!(folders(root)?.len(), 5);
+    for name in [
+        "001/MoonTerminal-02-01-0000.txt",
+        "30/MoonTerminal-other.txt",
+        "31/notes.txt",
+    ] {
+        assert_eq!(fs::read_to_string(root.join(name))?, "keep");
+    }
     Ok(())
 }

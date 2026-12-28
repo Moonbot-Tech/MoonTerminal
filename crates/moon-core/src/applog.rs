@@ -14,6 +14,7 @@
 //! a file, the sink whose contents outlive the process and get shared. [`panic_log`] owns the crash
 //! file on the same terms.
 
+pub mod clock;
 pub mod pager;
 pub mod redact;
 pub mod server_day;

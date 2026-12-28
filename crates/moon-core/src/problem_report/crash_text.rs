@@ -57,7 +57,7 @@ fn location(event: &Incident) -> Field {
     })
 }
 
-/// Match crate roots rather than substrings in dependencies' symbol names.
+/// Match the implementing crate, including qualified trait and borrowed receiver frames.
 fn own(module: &str) -> bool {
     matches!(
         module,
@@ -77,10 +77,22 @@ fn own(module: &str) -> bool {
     )
 }
 
-/// The writer emits either a module and symbol or a module and relative address.
+/// The writer repeats the root before the symbol, including any trait qualifiers.
 fn frame(raw: &str, panic: bool) -> Option<String> {
+    /// A trait implementation can start with several receiver qualifiers.
+    fn bare(name: &str) -> &str {
+        let name = name.trim_start_matches(['<', '&']);
+        name.strip_prefix("dyn ").unwrap_or(name)
+    }
     let (module, symbol) = raw.rsplit_once(" +0x").map_or_else(
-        || raw.split_once(' '),
+        || {
+            let (prefix, _) = raw.split_once("::")?;
+            prefix.match_indices(' ').find_map(|(i, _)| {
+                let module = raw.get(..i)?.rsplit(['/', '\\']).next()?;
+                let root = prefix.get(i + 1..)?;
+                (bare(module) == bare(root)).then_some((module, raw.get(i + 1..)?))
+            })
+        },
         |(m, _)| Some((m, raw.get(m.len() + 1..)?)),
     )?;
     let module = module.rsplit(['/', '\\']).next()?;
@@ -95,7 +107,7 @@ fn frame(raw: &str, panic: bool) -> Option<String> {
         return Some(format!("{module}{symbol}"));
     }
     let (root, _) = symbol.split_once("::")?;
-    (root == module && (!panic || own(root))).then(|| symbol.into())
+    (bare(root) == bare(module) && (!panic || own(bare(root)))).then(|| symbol.into())
 }
 
 /// Select only numeric process counters. Never copy a foreign diagnostic line wholesale.

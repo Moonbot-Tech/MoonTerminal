@@ -622,3 +622,185 @@ fn background_hook_interruption_and_quit() -> io::Result<()> {
     }
     Ok(())
 }
+
+/// A day of retries and sixty full drop rings must leave the healthy stream attributable
+/// both before the watchdog flush and after reopening the checkpoint.
+#[test]
+fn log_evidence_survives_retry_and_link_pressure() -> io::Result<()> {
+    use crate::problem_report::link_drops::{DropSnapshot, LinkDrop};
+    use crate::problem_report::logs::{CoreSource, CoverageState, LogRequest, collect_in};
+    let dir = tempfile::tempdir()?;
+    let t = 1_704_153_600_000;
+    let mut facts = Facts::default();
+    facts.open_log(1, "HEALTHY".into(), t - DAY);
+    for now in (t - DAY..t).step_by(45_000) {
+        let start = facts.open_log(2, "OFFLINE".into(), now);
+        facts.close_log(2, start, now + 1);
+    }
+    assert_eq!(facts.entries.len(), 2);
+    let mut run = RunRecord::new(t - DAY, "test");
+    run.last_alive = t + 60_000;
+    run.state = State::Clean;
+    run.disk_logging = true;
+    fs::write(
+        dir.path().join("2024-01-02_HEALTHY.log"),
+        "00:00:11.000\tINFO\t\thealthy\n",
+    )?;
+    let mut request = LogRequest::ending_at(run.last_alive, &Verdict::None);
+    request.terminal = false;
+    request.cores.push(CoreSource {
+        uid: 1,
+        label: "HEALTHY".into(),
+        stream_on: true,
+        memory: vec![],
+        offsets: vec![],
+        clock: crate::feed::CoreTimeOffsetStatus {
+            offset_secs: Some(0),
+            ..Default::default()
+        },
+    });
+    let verify = |record: RunRecord, live| {
+        let pair = PreviousRun {
+            id: record.id.clone(),
+            run: Some(record),
+            crash: None,
+        };
+        let b = collect_in(
+            dir.path(),
+            &request,
+            &[pair],
+            live,
+            &[],
+            3000,
+            |_, text| Some(text.into()),
+            |_, _| {},
+        );
+        assert_eq!(b[0].records.len(), 1);
+        assert!(b[0].records[0].text.ends_with("healthy"));
+        assert_ne!(
+            b[0].state,
+            CoverageState::NotTaken(crate::problem_report::logs::Reason::UnknownWriter)
+        );
+    };
+    for pressure in [false, true] {
+        if pressure {
+            let snapshots = (1..=60)
+                .map(|uid| {
+                    (
+                        uid,
+                        DropSnapshot {
+                            drops: (0..64)
+                                .map(|i| LinkDrop {
+                                    lost_ms: t + i * 10,
+                                    back_ms: Some(t + i * 10 + 1),
+                                })
+                                .collect(),
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect();
+            set_link_drops(&mut facts, snapshots);
+            assert!(facts.omitted);
+        }
+        run.facts = facts.clone();
+        verify(run.clone(), Some(&run.id));
+        let file = tempfile::tempfile()?;
+        let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
+        writer.save(Some(facts.clone()), false)?;
+        verify(record::read(file, &run.id).unwrap(), None);
+    }
+    Ok(())
+}
+
+/// A full page of open drops yields to writers. A full page of writers still saves the UI stamp.
+#[test]
+fn oversized_open_intervals_do_not_stop_heartbeats() -> io::Result<()> {
+    let file = tempfile::tempfile()?;
+    let run = RunRecord::new(1, "test");
+    let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
+    let mut facts = Facts::default();
+    facts.open_log(1, "KEEP".into(), 1);
+    for uid in 1..=900 {
+        facts.push(Fact::LinkDrop {
+            uid,
+            from: 2,
+            to: None,
+        });
+    }
+    writer.save(Some(facts.clone()), false)?;
+    let saved = record::read(file.try_clone()?, &run.id).unwrap();
+    assert!(matches!(
+        saved.facts.entries.first(),
+        Some(Fact::LogFile { uid: 1, .. })
+    ));
+    assert_eq!(saved.facts.writers, Some(WriterHistory::Complete));
+    facts.open_log(2, "X".repeat(33_000), 3);
+    writer.run().state = State::Running;
+    writer.run().ui = Some(4);
+    writer.run().last_alive = 5;
+    writer.save(Some(facts), false)?;
+    let saved = record::read(file, &run.id).unwrap();
+    assert_eq!(
+        (saved.state, saved.ui, saved.last_alive),
+        (State::Running, Some(4), 5)
+    );
+    assert_eq!(saved.facts.writers, Some(WriterHistory::OpenLost));
+    Ok(())
+}
+
+/// Logging transitions are bounded and persist even without a new facts page.
+#[test]
+fn transitions_survive_header_only_updates() -> io::Result<()> {
+    let file = tempfile::tempfile()?;
+    let mut run = RunRecord::new(1, "test");
+    run.disk_logging = false;
+    let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
+    for at in 1..=20 {
+        writer.run().observe_logging(at, at % 2 == 1);
+    }
+    writer.save(None, false)?;
+    let saved = record::read(file, &run.id).unwrap();
+    assert_eq!(
+        saved.disk_changes.unwrap(),
+        (5..=20).map(|at| (at, at % 2 == 1)).collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
+/// A partial write into the alternate page cannot suppress the heartbeat or poison its retry.
+#[test]
+fn full_disk_keeps_last_page_until_retry() -> io::Result<()> {
+    use std::io::Write;
+    let file = tempfile::tempfile()?;
+    let run = RunRecord::new(1, "test");
+    let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
+    let mut facts = Facts::default();
+    facts.open_log(1, "A".into(), 1);
+    writer.save(Some(facts.clone()), false)?;
+    let mut changed = facts.clone();
+    changed.open_log(2, "B".into(), 2);
+    writer.run().state = State::Running;
+    writer.run().ui = Some(3);
+    writer.run().last_alive = 4;
+    let error = writer
+        .save_with(Some(changed.clone()), true, |page, _| {
+            page.write_all(b"partial")?;
+            Err(io::ErrorKind::StorageFull.into())
+        })
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+    let saved = record::read(file.try_clone()?, &run.id).unwrap();
+    assert_eq!(
+        (saved.state, saved.ui, saved.last_alive),
+        (State::Running, Some(3), 4)
+    );
+    assert_eq!(saved.facts.entries, facts.entries);
+    assert_eq!(saved.facts.writers, Some(WriterHistory::OpenLost));
+    writer.run().last_alive = 5;
+    writer.save(Some(changed.clone()), false)?;
+    let saved = record::read(file, &run.id).unwrap();
+    assert_eq!(saved.last_alive, 5);
+    assert_eq!(saved.facts, changed);
+    Ok(())
+}

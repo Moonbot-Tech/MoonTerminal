@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub use crash::{CrashLog, CrashRecord, Incident, catch_unwind, catching};
-pub use record::{Fact, Facts, OpenFreeze, RunRecord, State};
+pub use record::{Fact, Facts, OpenFreeze, RunRecord, State, WriterHistory};
 
 use crate::config::paths;
 use crate::util::now_unix_ms_i64;
@@ -152,7 +152,7 @@ impl RunOwner {
         run.recovered = Some(run.recovered.unwrap_or_default().max(recovered));
         run.last_alive = now;
         run.freeze = freeze;
-        run.disk_logging = crate::applog::file_logging_enabled();
+        run.observe_logging(now, crate::applog::file_logging_enabled());
         self.writer
             .save(facts.then(|| snapshot(now)).flatten(), recovered != 0)?;
         if let Some(log) = crash_log().filter(|_| recovered != 0) {
@@ -185,6 +185,7 @@ impl RunOwner {
         run.disk_logging = crate::applog::file_logging_enabled();
         run.last_alive = now;
         run.quitting_at.get_or_insert(now);
+        run.observe_logging(now, crate::applog::file_logging_enabled());
         run.freeze = None;
         let mut result = self.writer.save(facts, true);
         if clean && result.is_err() {
@@ -212,7 +213,7 @@ fn snapshot(now: i64) -> Option<Facts> {
 
 /// Pair the live writer intervals with this launch, even before the next facts checkpoint.
 pub fn current_facts() -> Option<(&'static str, Facts)> {
-    Some((crash_log()?.native_file().0, snapshot()?))
+    Some((crash_log()?.native_file().0, snapshot(now_unix_ms_i64())?))
 }
 
 /// Append one observation without holding a lock across I/O.
