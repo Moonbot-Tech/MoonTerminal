@@ -10,12 +10,14 @@ use super::vocabulary::{COUNTERS, EXTENSIONS, Kind};
 use super::{Known, fixed, word};
 
 /// Cover URL and path tails before looking for domains, tokens or monetary values inside them.
-pub(super) fn hide(record: &mut Record, known: &Known) {
+pub(super) fn hide(record: &mut Record, known: &Known, code: bool) {
     paths(record);
     record.addresses();
     people(record, known);
     hosts(record);
-    keys(record);
+    if !code {
+        keys(record);
+    }
     sums(record, &known.coins);
 }
 
@@ -47,7 +49,7 @@ fn path_end(tail: &str) -> usize {
 fn paths(record: &mut Record) {
     static START: LazyLock<Regex> = LazyLock::new(|| {
         fixed(
-            r"(?i)<home>|<data>|[a-z][a-z0-9+.-]*://|[a-z]:[\\/]|\\\\|~/|\.\.[\\/]|//[^\s/]|/[\p{L}\p{N}_.-]+/",
+            r"(?i)<(?:home|data|temp)>[\\/]|[a-z][a-z0-9+.-]*://|[a-z]:[\\/]|\\\\|~/|\.\.[\\/]|//[^\s/]|/[\p{L}\p{N}_.-]+/",
         )
     });
     record.edit(|text, out| {
@@ -83,14 +85,24 @@ fn paths(record: &mut Record) {
                 .split(['\r', '\n'])
                 .next()
                 .unwrap_or_default();
-            let end = if prefix.starts_with('<') && !tail.starts_with(['/', '\\']) {
-                0
-            } else {
-                path_end(tail)
-            };
+            let end = path_end(tail);
             out.hide(m.start()..m.end() + end, "<путь>");
         }
     });
+}
+
+/// A price diagnostic needs both a trading label and a numeric reading.
+fn price_field(name: &str, rest: &str) -> bool {
+    static PRICE: LazyLock<Regex> = LazyLock::new(|| {
+        fixed(
+            r"(?i)^(?:min\.|max\.|last|cur|use|best|buy|sell|fast|trade|weighted)?(?:price|ask|bid)$",
+        )
+    });
+    rest.strip_prefix(':').is_some_and(|tail| {
+        tail.trim_start_matches([' ', '\t'])
+            .starts_with(|c: char| c.is_ascii_digit())
+            && PRICE.is_match(name)
+    })
 }
 
 /// A domain before an equals sign is public only when it names a recognized field.
@@ -111,6 +123,12 @@ fn hosts(record: &mut Record) {
                     continue;
                 }
                 let name = host.split(':').next().unwrap_or(host);
+                if price_field(name, &text[m.start() + name.len()..])
+                    || text[m.end()..].starts_with('%')
+                        && super::fields::classify(name) == Some(Kind::Sum)
+                {
+                    continue;
+                }
                 if let Some((_, ext)) = name.rsplit_once('.') {
                     let tail =
                         text[m.end()..].trim_start_matches(['\\', '"', '\'', ']', ' ', '\t']);
@@ -135,7 +153,7 @@ fn hosts(record: &mut Record) {
     });
 }
 
-/// A stream, venue, known market or numeric price print can vouch for the left side of '@'.
+/// Only a stream, venue or numeric price print can vouch for the right side of '@'.
 fn public_market(local: &str, domain: &str, known: &Known) -> bool {
     let domain = domain.to_lowercase();
     let symbol = local.to_ascii_uppercase();
@@ -145,18 +163,19 @@ fn public_market(local: &str, domain: &str, known: &Known) -> bool {
     super::vocabulary::STREAMS.contains(&domain.as_str())
         || known.exchanges.contains(&domain)
         || crate::venue::Brand::ALL.iter().any(|b| b.slug() == domain)
-        || known.coins.contains(&symbol)
-        || (!pair.quote.is_empty() && known.coins.contains(pair.base))
+        || (domain == "book" && !pair.quote.is_empty() && known.coins.contains(pair.base))
         || (digits(price.0)
             && digits(price.1)
-            && (digits(local) || (!pair.quote.is_empty() && local == symbol)))
+            && (digits(local)
+                || known.coins.contains(&symbol)
+                || (!pair.quote.is_empty() && local == symbol)))
 }
 
 /// An SSH login is private even after the sink or a previous pass masked its host.
 fn people(record: &mut Record, known: &Known) {
     static USER: LazyLock<Regex> = LazyLock::new(|| {
         fixed(
-            r"(?i)[\w.+-]+@(?:[\w.-]+|<addr>|<адрес>|\x00)(?::[0-9]+)?|@\w{4,}|(?:chat|user|чат)(?:[ _-]?id)?[ \t]+-?[0-9]{5,}",
+            r"(?i)[\w.+$%\\\x00-]+@(?:[\w.-]+|<addr>|<адрес>|\x00)(?::[0-9]+)?|@\w{4,}|(?:chat|user|чат)(?:[ _-]?id)?[ \t]+-?[0-9]{5,}",
         )
     });
     record.edit(|text, out| {
@@ -261,11 +280,11 @@ fn keys(record: &mut Record) {
 }
 
 /// Share the grouping and decimal grammar between labelled and free amounts.
-const NUMBER: &str = r"[+−-]?[0-9](?:[0-9 .,\x{a0}]*[0-9])?(?:[eE][+-]?[0-9]+)?";
+const NUMBER: &str = r"[+−-]?[0-9]+(?:(?:[.,]|[ \x{a0}]+)[0-9]+)*(?:[eE][+-]?[0-9]+)?";
 
 /// Include optional scale and currency. A labelled sum can have a delisted ticker.
 fn unit_end(after: &str, coin: impl Fn(&str) -> bool) -> Option<usize> {
-    static UNIT: LazyLock<Regex> = LazyLock::new(|| fixed(r"^(?:[$€₽£¥]|\p{L}+)"));
+    static UNIT: LazyLock<Regex> = LazyLock::new(|| fixed(r"^(?:[$€₽£¥]|[\p{L}0-9]+)"));
     let suffix = after.trim_start_matches([' ', '\u{a0}', '\t']);
     let scaled = suffix
         .strip_prefix(['k', 'K', 'к', 'К', 'm', 'M', 'м', 'М'])
@@ -282,21 +301,65 @@ fn unit_end(after: &str, coin: impl Fn(&str) -> bool) -> Option<usize> {
     None
 }
 
-/// A numeric field ends before the diagnostic. Keep the conservative field boundary
-/// for names with a numeric prefix and recognize our own mask on repeat export.
-pub(super) fn quantity_end(value: &str) -> Option<usize> {
+/// A space before a digit-leading ticker can look like a thousands separator.
+fn suffix_len(number: &str, tail: &str, coins: &HashSet<String>, labelled: bool) -> Option<usize> {
+    let coin = |s: &str| coins.contains(&s.to_ascii_uppercase());
+    if let Some((_, digits)) = number.rsplit_once([' ', '\u{a0}']) {
+        let letters = tail.split(|c: char| !c.is_alphanumeric()).next()?;
+        if !letters.is_empty() && coin(&format!("{digits}{letters}")) {
+            return Some(letters.len());
+        }
+    }
+    unit_end(tail, |s| {
+        coin(s) || labelled && s.chars().all(char::is_uppercase)
+    })
+}
+
+/// Stop before a percentage or an unrelated diagnostic after a monetary range.
+fn chain_end(text: &str, mut end: usize, coins: &HashSet<String>) -> usize {
+    static NEXT: LazyLock<Regex> =
+        LazyLock::new(|| fixed(&format!(r"^[ \t]*(?:/|->|\.\.)[ \t]*({NUMBER})")));
+    if !text[end..]
+        .trim_start_matches([' ', '\t'])
+        .starts_with(['/', '-', '.'])
+    {
+        return end;
+    }
+    while let Some(capture) = NEXT.captures(&text[end..]) {
+        let number = capture.get(1).expect("range endpoint");
+        let after = &text[end + number.end()..];
+        if after.starts_with('%') {
+            break;
+        }
+        end += number.end() + suffix_len(number.as_str(), after, coins, false).unwrap_or_default();
+    }
+    end
+}
+
+/// A zero-length span leaves a percentage public. Otherwise keep diagnostics after the sum.
+pub(super) fn quantity_end(value: &str, coins: &HashSet<String>) -> Option<usize> {
     static START: LazyLock<Regex> = LazyLock::new(|| fixed(&format!("^{NUMBER}")));
     if value.starts_with("<сумма>") {
         return Some("<сумма>".len());
     }
+    if value
+        .strip_prefix("None")
+        .is_some_and(|tail| tail.starts_with(" vs ") || tail.starts_with(','))
+    {
+        return Some("None".len());
+    }
     let end = START.find(value)?.end();
     let tail = &value[end..];
-    if let Some(unit) = unit_end(tail, |s| s.chars().all(char::is_uppercase)) {
+    if tail.starts_with('%') {
+        return Some(0);
+    }
+    if let Some(unit) = suffix_len(&value[..end], tail, coins, true) {
         if !tail[unit..].starts_with('=') {
-            return Some(end + unit);
+            return Some(chain_end(value, end + unit, coins));
         }
     }
-    (!tail.starts_with(|c| word(c) || matches!(c, '-' | '+'))).then_some(end)
+    (tail.starts_with("->") || !tail.starts_with(|c| word(c) || matches!(c, '-' | '+')))
+        .then(|| chain_end(value, end, coins))
 }
 
 /// Hide monetary quantities while retaining market pairs and minute candle intervals.
@@ -309,11 +372,14 @@ fn sums(record: &mut Record, coins: &HashSet<String>) {
     });
     record.edit(|text, out| {
         for m in AMOUNT.find_iter(text) {
-            if m.as_str().contains(':') {
+            if m.start() < out.at || m.as_str().contains(':') {
                 continue;
             }
             let before = &text[..m.start()];
             let after = &text[m.end()..];
+            if after.starts_with('%') {
+                continue;
+            }
             let left = before.trim_end_matches([' ', '\u{a0}', '\t']);
             let start = left
                 .trim_end_matches(|c: char| c.is_alphabetic() || "$€₽£¥".contains(c))
@@ -336,13 +402,19 @@ fn sums(record: &mut Record, coins: &HashSet<String>) {
                     .is_some_and(|c| word(c) || "/-".contains(c))
                 && !scaled_end.starts_with(|c| word(c) || c == ':')
             {
-                out.hide(start..text.len() - scaled_end.len(), "<сумма>");
+                out.hide(
+                    start..chain_end(text, text.len() - scaled_end.len(), coins),
+                    "<сумма>",
+                );
                 continue;
             }
             let rejected = before
                 .chars()
                 .next_back()
-                .is_some_and(|c| word(c) || ".,:".contains(c))
+                .is_some_and(|c| word(c) || ".,".contains(c))
+                || before
+                    .strip_suffix(':')
+                    .is_some_and(|s| s.ends_with(|c: char| c.is_ascii_digit()))
                 || [
                     "Ядро ",
                     "Ядро ?",
@@ -365,8 +437,14 @@ fn sums(record: &mut Record, coins: &HashSet<String>) {
                 }
                 amount = m.end() - remaining.len();
             }
-            if let Some(length) = unit_end(after, |unit| coins.contains(unit)) {
-                out.hide(amount..m.end() + length, "<сумма>");
+            if let Some(length) = suffix_len(&text[amount..m.end()], after, coins, false) {
+                let end = m.end() + length;
+                if !text[amount..end].contains(char::is_whitespace)
+                    && coins.contains(&text[amount..end].to_ascii_uppercase())
+                {
+                    continue;
+                }
+                out.hide(amount..chain_end(text, end, coins), "<сумма>");
             }
         }
     });

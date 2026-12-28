@@ -39,14 +39,21 @@ fn spelling(value: &str) -> String {
     pattern
 }
 
-/// Short credentials are still hidden in named fields, but cannot censor ordinary prose.
+/// Short credentials require whole tokens so a one-letter login cannot censor prose.
 pub(super) fn compile(mut values: Vec<String>) -> Result<Option<Regex>, &'static str> {
     values.sort_unstable_by_key(|s| std::cmp::Reverse(s.len()));
     let patterns: Vec<_> = values
         .into_iter()
-        .filter(|v| v.chars().count() >= 4)
-        .map(|v| spelling(&v))
-        .filter(|pattern| !pattern.is_empty())
+        .filter_map(|v| {
+            let pattern = spelling(&v);
+            if pattern.is_empty() {
+                None
+            } else if v.chars().count() < 4 {
+                Some(format!(r"\b{{start-half}}{pattern}\b{{end-half}}"))
+            } else {
+                Some(pattern)
+            }
+        })
         .collect();
     known::compile(patterns.join("|"))
 }
@@ -55,12 +62,14 @@ pub(super) fn compile(mut values: Vec<String>) -> Result<Option<Regex>, &'static
 pub(super) fn hide(record: &mut Record, pattern: Option<&Regex>) {
     // A field mask would otherwise destroy the first half of a wrapped literal.
     if let Some(pattern) = pattern {
-        wrapped(record, pattern);
-        // A space in the original may itself have become the line wrap.
+        wrapped(record, pattern, false);
+        // The disk, ring and panic writers replace every line break with a space.
+        wrapped(record, pattern, true);
+        // A field pass can split a configured secret at a wrap or an apparent assignment.
         record.edit(|text, out| {
-            if text.contains(['\r', '\n']) {
+            if text.contains(['\r', '\n', '=']) {
                 for m in pattern.find_iter(text) {
-                    if m.as_str().contains(['\r', '\n']) {
+                    if m.as_str().contains(['\r', '\n', '=']) {
                         out.hide(m.range(), "<ключ>");
                     }
                 }
@@ -76,14 +85,20 @@ pub(super) fn hide(record: &mut Record, pattern: Option<&Regex>) {
     });
 }
 
-/// Join actual continuations or labels only, preserving byte positions through indentation.
-fn wrapped(record: &mut Record, pattern: &Regex) {
+/// Join raw or flattened continuations while retaining byte offsets in the original record.
+fn wrapped(record: &mut Record, pattern: &Regex, flattened: bool) {
     record.edit(|text, out| {
-        if !(text.contains(['\r', '\n']) || text.contains('«') && LABELS.is_match(text)) {
+        let labels = text.contains('«') && LABELS.is_match(text);
+        let reflowed = if flattened {
+            text.contains(' ')
+        } else {
+            text.contains(['\r', '\n']) || labels
+        };
+        if !reflowed {
             return;
         }
-        let mut compact = String::new();
-        let mut positions = Vec::new();
+        let mut compact = String::with_capacity(text.len());
+        let mut positions = Vec::with_capacity(text.len());
         let mut at = 0;
         let mut indent = false;
         let mut append = |start: usize, part: &str| {
@@ -92,7 +107,7 @@ fn wrapped(record: &mut Record, pattern: &Regex) {
                     indent = true;
                     continue;
                 }
-                if indent && matches!(c, ' ' | '\t') {
+                if (indent || flattened) && matches!(c, ' ' | '\t') {
                     continue;
                 }
                 indent = false;
@@ -100,7 +115,7 @@ fn wrapped(record: &mut Record, pattern: &Regex) {
                 positions.extend(start + i..start + i + c.len_utf8());
             }
         };
-        for label in LABELS.find_iter(text) {
+        for label in labels.then(|| LABELS.find_iter(text)).into_iter().flatten() {
             if label.start() < at || !label.as_str().ends_with('«') {
                 continue;
             }

@@ -72,7 +72,8 @@ impl Cleaner {
 
     /// Keep the trader's text readable, visibly marking suspicious fragments.
     pub fn words(&mut self, text: &str) -> String {
-        self.clean(text, None).unwrap_or_else(|| "<скрыто>".into())
+        self.clean(text, None, false)
+            .unwrap_or_else(|| "<скрыто>".into())
     }
 
     /// Treat a foreign error embedded in a report section like the trader's words.
@@ -82,7 +83,8 @@ impl Cleaner {
 
     /// Clean a code place or a stack frame that `crash_text` has already validated.
     pub fn code(&mut self, text: &str) -> String {
-        self.words(text)
+        self.clean(text, None, true)
+            .unwrap_or_else(|| "<скрыто>".into())
     }
 
     /// Group continuations with their timestamp. Discard a torn last record before exporting it.
@@ -109,7 +111,7 @@ impl Cleaner {
                 continue;
             };
             let body = line.strip_suffix('\r').unwrap_or(line);
-            if let Some(clean) = self.clean(body, Some(source)) {
+            if let Some(clean) = self.clean(body, Some(source), false) {
                 result.text.push_str(&clean);
                 result.text.push_str(&record[body.len()..]);
             } else {
@@ -120,29 +122,29 @@ impl Cleaner {
     }
 
     /// Work on the whole record so a newline or nested label cannot expose half a key.
-    fn clean(&mut self, text: &str, source: Option<Source>) -> Option<String> {
+    fn clean(&mut self, text: &str, source: Option<Source>, code: bool) -> Option<String> {
         let mut record = Record::new(text);
         secrets::hide(&mut record, self.secrets.as_ref());
         self.labels(&mut record);
-        if let Some(source) = source {
-            angles::hide(&mut record, source, &self.known);
+        if !code {
+            angles::hide(&mut record, source.unwrap_or(Source::Own), &self.known);
         }
-        let headers = self.known.hide(&mut record);
-        self.fields(&mut record, &headers);
-        shapes::hide(&mut record, &self.known);
-        let suspect = leftovers::hide(&mut record);
+        let slots = self.known.hide(&mut record, code);
+        self.fields(&mut record, &slots);
+        shapes::hide(&mut record, &self.known, code);
+        let suspect = !code && leftovers::hide(&mut record);
         (!suspect || source.is_none()).then(|| record.finish())
     }
 
     /// Removed cores receive a stable local ordinal, never an invented configured uid.
-    fn core_number(&mut self, digits: &str) -> String {
+    fn core_number(known: &Known, gone: &mut HashMap<u64, usize>, digits: &str) -> String {
         let Ok(uid) = digits.parse::<u64>() else {
             return "Ядро ?".into();
         };
-        if self.known.cores.contains(&uid) {
+        if known.cores.contains(&uid) {
             return format!("Ядро {uid}");
         }
-        let next = self.gone.len() + 1;
-        format!("Ядро ?{}", self.gone.entry(uid).or_insert(next))
+        let next = gone.len() + 1;
+        format!("Ядро ?{}", gone.entry(uid).or_insert(next))
     }
 }

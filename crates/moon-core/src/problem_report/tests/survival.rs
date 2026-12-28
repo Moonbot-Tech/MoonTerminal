@@ -46,6 +46,12 @@ const PRIVATE: &[&str] = &[
     "pass_TEST!88",
     "AmberRune",
     "RavenStone",
+    "Raven Stone",
+    "Amber  Rune",
+    "Falcon Wing",
+    "Falcon\tWing",
+    "Removed Fox",
+    "01_02_03",
 ];
 
 /// Prefix collisions, weak names and a delimiter used by the label writer.
@@ -57,7 +63,11 @@ fn values() -> KnownValues {
             .map(|(i, name)| (i as u64 + 1, name.into()))
             .collect(),
         strategies: vec![(3, 73, "Quiet Falcon".into())],
-        groups: vec!["Hidden Desk".into()],
+        groups: vec![
+            "Hidden Desk".into(),
+            "Falcon Wing".into(),
+            "01_02_03".into(),
+        ],
         own_presets: vec!["Night Kit".into()],
         workspaces: vec!["Work Zone".into()],
         servers: vec!["Remote Box".into()],
@@ -94,6 +104,10 @@ fn payload() -> Vec<String> {
             "SAMPLE RED 12 lost",
             "sample red",
             "SAMPLE\u{200b} RED",
+            "Falcon\tWing",
+            "01_02_03",
+            "(strategy <Removed Fox>)",
+            r"<temp>\Secret Folder\PrivateFile.log",
             "«Binance» «1»",
             "core=Binance",
             "core=1 ",
@@ -282,13 +296,13 @@ fn survivors(vocabulary: KnownValues) -> std::collections::BTreeMap<&'static str
     i.logs.cores[0].memory.push(crate::feed::CoreLogLine {
         time_ms: CLICK - 500,
         recv_ms: CLICK - 500,
-        msg: "ring-core AmberRune".into(),
+        msg: "ring-core AmberRune Amber\r\nRune".into(),
     });
     let memory = [crate::applog::LogLine {
         ts: "2026-12-27 11:22:15.800".into(),
         level: log::Level::Info,
         target: "moonterminal::startup".into(),
-        msg: "ring-terminal\nRavenStone".into(),
+        msg: "ring-terminal\nRavenStone Raven\nStone".into(),
     }];
     let mut found = std::collections::BTreeMap::new();
     for origin in origins(&text) {

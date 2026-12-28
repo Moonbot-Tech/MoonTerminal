@@ -201,15 +201,7 @@ impl AnalyticsView {
                     this.tuner.last_seed = Some(res.seed);
                 }
                 if let Some(res) = found {
-                    // The held-back figure is logged beside the fitted one on purpose: the two
-                    // together are the whole verdict, and a log carrying only the fitted profit
-                    // reports the flattering half of it.
-                    let holdout = res.holdout.as_ref().map_or_else(
-                        || "not split".to_string(),
-                        |h| format!("{:+.2} over {}", h.profit, h.n),
-                    );
-                    // The selected path and its applied fields are logged beside the two figures:
-                    // the decision and what it earned on trades nobody fitted form one verdict.
+                    // Report the selected fields together with both the fitted and held-back results.
                     let decision = res.composed.as_ref().map_or_else(
                         || {
                             res.compose_skipped.map_or_else(String::new, |why| {
@@ -233,10 +225,14 @@ impl AnalyticsView {
                         },
                     );
                     log::info!(
-                        "analytics: smart suggestion — in sample {:+.2} over {}, \
-                         out of sample {holdout}, restarts {completed}, seed {}{decision}{}{}",
+                        "analytics: smart suggestion — in sample train_profit={:+.2} over {}, \
+                         out of sample {}, restarts {completed}, seed {}{decision}{}{}",
                         res.train.profit,
                         res.train.n,
+                        res.holdout.as_ref().map_or_else(
+                            || "not split".to_string(),
+                            |h| format!("holdout_profit={:+.2} over {}", h.profit, h.n),
+                        ),
                         res.seed,
                         if stopped { " (stopped)" } else { "" },
                         if axis_moved { " (axis moved)" } else { "" }

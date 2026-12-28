@@ -403,7 +403,7 @@ fn key_before_equals() {
     }
 }
 
-/// Ordinary log words with a different case and every module segment remain diagnostic.
+/// Only workspace module paths protect exact names. Case-distinct log words remain diagnostic.
 #[test]
 fn trading_facts() {
     let facts = [
@@ -416,7 +416,6 @@ fn trading_facts() {
         "error:5",
         "line:245:13",
         "moon_core::feed::live",
-        "live::order::Long",
         "48190@3",
         "SOLUSDT@37.2",
         "subscribe btcusdt@aggTrade failed",
@@ -444,6 +443,14 @@ fn trading_facts() {
             }
         }
         assert_eq!(cleaner.words(name), "Стратегия 9");
+        let expected = if name == "Long" {
+            "live::order::Стратегия 9"
+        } else {
+            "live::order::Long"
+        };
+        for mode in [None, Some(Source::Own), Some(Source::Core)] {
+            assert_eq!(twice(&mut cleaner, "live::order::Long", mode), expected);
+        }
         assert_eq!(
             cleaner.words(&format!("strategy={}", name.to_lowercase())),
             "strategy=Стратегия 9"

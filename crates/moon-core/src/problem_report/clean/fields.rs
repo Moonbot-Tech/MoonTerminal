@@ -34,7 +34,7 @@ pub(super) fn classify(name: &str) -> Option<Kind> {
     if matches!(parts.as_str(), "market_name" | "coin_name") {
         return None;
     }
-    if matches!(parts.as_str(), "tp_b" | "tp_l" | "tp_s") {
+    if super::vocabulary::TURNOVER.contains(&parts.as_str()) {
         return Some(Kind::Sum);
     }
     let mut result = None;
@@ -169,8 +169,9 @@ fn enclosure(value: &str) -> Option<(usize, usize)> {
 fn spans<'a>(
     text: &'a str,
     hidden: &'a HashMap<usize, Kind>,
-    keys: bool,
+    known: Option<&'a super::Known>,
 ) -> impl Iterator<Item = (Kind, std::ops::Range<usize>)> + 'a {
+    let keys = known.is_none();
     let mut fields = headers(text, hidden).peekable();
     std::iter::from_fn(move || {
         while let Some(h) = fields.next() {
@@ -180,30 +181,37 @@ fn spans<'a>(
             }
             let mut from = h.from;
             let mut end = from;
-            let quantity = (kind == Kind::Sum)
-                .then(|| super::shapes::quantity_end(&text[from..]))
-                .flatten();
-            if let Some(length) = quantity {
+            let quantity = known
+                .filter(|_| kind == Kind::Sum)
+                .and_then(|k| super::shapes::quantity_end(&text[from..], &k.coins));
+            let closed = if let Some(length) = quantity {
                 end += length;
                 while fields.next_if(|next| next.start < end).is_some() {}
+                true
             } else if let Some((width, len)) = enclosure(&text[from..]) {
                 end += len;
                 while fields.next_if(|next| next.start < end).is_some() {}
                 // Keep the delimiters when stripping them would pull following prose into
                 // this value on the next export.
                 let after = text[end..].trim_start_matches([' ', '\t']);
-                if width > 0
-                    && len > width * 2
-                    && !after.is_empty()
-                    && !after.starts_with(['\r', '\n'])
-                    && fields
-                        .peek()
-                        .is_none_or(|next| next.start != text.len() - after.len())
-                {
+                let separated = after.is_empty()
+                    || after.starts_with(['\r', '\n'])
+                    || kind == Kind::Sum && after.starts_with("vs ")
+                    || after.len() < text.len() - end
+                        && fields
+                            .peek()
+                            .is_some_and(|next| next.start == text.len() - after.len());
+                let closed =
+                    separated || after.starts_with([',', ';', ')', ']', '}', '.', ':', '"', '\'']);
+                if closed && !separated && width > 0 && len > width * 2 {
                     from += width;
                     end -= width;
                 }
+                closed
             } else {
+                false
+            };
+            if !closed {
                 loop {
                     let limit = fields.peek().map_or(text.len(), |next| next.start);
                     let part = &text[end..limit];
@@ -219,8 +227,17 @@ fn spans<'a>(
                     end = limit;
                     let Some(next) = fields.peek() else { break };
                     let before = part.trim_end();
-                    // A word glued to the separator can itself be a padded credential.
-                    if (!next.colon && (next.start > from || (!keys && next.kind.is_some())))
+                    // Padding and assignments inside a credential are part of the same value.
+                    let assignment = if keys {
+                        next.start > from
+                            && text[..next.start].ends_with([' ', '\t', ',', ';'])
+                            && !text[next.from..].starts_with('=')
+                            && !text[from..next.start].trim().eq_ignore_ascii_case("Basic")
+                            && !text[from..next.start].trim().eq_ignore_ascii_case("Bearer")
+                    } else {
+                        next.start > from || next.kind.is_some()
+                    };
+                    if (!next.colon && assignment)
                         || ((next.kind.is_some() || next.counter)
                             && (before.ends_with([',', ';', '"', '\'', '»'])
                                 || before.starts_with('<') && before.ends_with('>')))
@@ -254,9 +271,10 @@ fn looks_like_path(value: &str) -> bool {
 /// A single foreign word invalidates the entire identification, including any inferred id.
 fn resolved(value: &str, kind: Kind) -> Option<&str> {
     static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-        fixed(
-            r"^(?:[\x00\x01]|<(?:ключ|имя|адрес|путь|id|сумма|скрыто)>|(?:Ядро|[Сс]тратегия) (?:\?[0-9]*|[0-9]+)|группа|свой пресет|(?i:none|true|false)|\?|[0-9]+)",
-        )
+        fixed(&format!(
+            r"^(?:[\x00\x01]|{}|(?:Ядро|[Сс]тратегия) (?:\?[0-9]*|[0-9]+)|группа|свой пресет|(?i:none|true|false)|\?|[0-9]+)",
+            super::vocabulary::PLACEHOLDER
+        ))
     });
     let head = PREFIX.find(value)?.as_str();
     if kind == Kind::Key && !head.starts_with(['<', MASK]) {
@@ -268,6 +286,16 @@ fn resolved(value: &str, kind: Kind) -> Option<&str> {
         return None;
     }
     let tail = &value[head.len()..];
+    if kind == Kind::Core
+        && (head.starts_with("Ядро ") || head.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        // The session and tape writers put the numeric uid immediately before the reason.
+        static LISTING: LazyLock<Regex> =
+            LazyLock::new(|| fixed(r"^: (?:listing stopped after|listed) [0-9]+ rows\b"));
+        if tail == ": no session" || LISTING.is_match(tail) {
+            return Some(head);
+        }
+    }
     if !tail.is_empty() && !tail.starts_with(|c: char| c.is_whitespace() || ":,;.!?".contains(c)) {
         return None;
     }
@@ -292,7 +320,7 @@ fn resolved(value: &str, kind: Kind) -> Option<&str> {
 /// Hide credentials before names or labels can consume their headers.
 pub(super) fn keys(record: &mut Record) {
     record.edit(|text, out| {
-        for (kind, span) in spans(text, &HashMap::new(), true) {
+        for (kind, span) in spans(text, &HashMap::new(), None) {
             if resolved(&text[span.clone()], kind).is_none() {
                 out.hide(span, "<ключ>");
             }
@@ -302,18 +330,23 @@ pub(super) fn keys(record: &mut Record) {
 
 impl Cleaner {
     /// Resolve whole identities and hide unknown values through the same bounds in every source.
-    pub(super) fn fields(&mut self, record: &mut Record, hidden: &HashMap<usize, Kind>) {
+    pub(super) fn fields(&mut self, record: &mut Record, slots: &super::known::Slots) {
         record.edit(|text, out| {
-            for (kind, span) in spans(text, hidden, false) {
+            for (kind, span) in spans(text, &slots.headers, Some(&self.known)) {
                 let raw = &text[span.clone()];
                 let value = raw
                     .trim_end_matches(['}', ']', ',', ' ', '\t'])
                     .trim_matches(['"', '\'', '«', '»', ',', '.', ';', '!'])
                     .trim();
                 if let Some(head) = resolved(raw, kind) {
+                    if kind == Kind::Strategy && head.starts_with(MASK) {
+                        if let Some(alias) = slots.strategies.get(&span.start) {
+                            out.hide(span.start..span.start + 1, alias);
+                        }
+                    }
                     if head.starts_with(|c: char| c.is_ascii_digit()) {
                         let alias = if kind == Kind::Core {
-                            self.core_number(head)
+                            Self::core_number(&self.known, &mut self.gone, head)
                         } else {
                             format!("стратегия {head}")
                         };
@@ -323,6 +356,12 @@ impl Cleaner {
                 }
                 if value.len() == 1 && value.starts_with([MASK, LABEL]) {
                     let offset = span.start + raw.find(value).unwrap_or_default();
+                    if kind == Kind::Strategy {
+                        if let Some(alias) = slots.strategies.get(&offset) {
+                            out.hide(span, alias);
+                            continue;
+                        }
+                    }
                     out.hide(span.start..offset, "");
                     out.hide(offset + 1..span.end, "");
                     continue;

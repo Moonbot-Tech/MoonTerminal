@@ -7,6 +7,8 @@ fn check(cleaner: &mut Cleaner, input: &str, expected: &str, private: &[&str]) {
     let prose = cleaner.words(input);
     assert_eq!(prose, expected, "{input:?}");
     assert_eq!(cleaner.words(&prose), prose, "{input:?}");
+    assert_eq!(cleaner.quote(input), expected, "{input:?}");
+    assert_eq!(cleaner.quote(&prose), prose, "{input:?}");
     for piece in private {
         assert!(!prose.contains(piece), "{input:?}: {prose:?}");
     }
@@ -18,6 +20,247 @@ fn check(cleaner: &mut Cleaner, input: &str, expected: &str, private: &[&str]) {
         for piece in private {
             assert!(!clean.text.contains(piece), "{input:?}");
         }
+    }
+}
+
+/// Padding, punctuation and an initial quoted fragment cannot terminate a private field.
+#[test]
+fn private_suffixes() {
+    let mut known = values();
+    known.secrets.push("stem!part=tail".into());
+    known.secrets.push("stem,other=tail".into());
+    let mut cleaner = Cleaner::new(known).unwrap();
+    for (input, expected) in [
+        (
+            "Authorization: Basic YWJjZGVmZ2hpag==",
+            "Authorization: <ключ>",
+        ),
+        (
+            "Authorization: Basic YWJjZGVmZ2g= code=401",
+            "Authorization: <ключ> code=401",
+        ),
+        ("password=stem!part=tail next=1", "password=<ключ> next=1"),
+        ("password=stem,other=tail next=1", "password=<ключ> next=1"),
+        ("password=stem!extra=tail next=1", "password=<ключ> next=1"),
+        ("password=(stem)tail", "password=<ключ>"),
+        ("password=(stem)part=tail", "password=<ключ>"),
+        ("account=\"Night\" Fox", "account=<имя>"),
+        ("name=[Night] Fox code=5", "name=<имя> code=5"),
+        ("password=\"stem\" next=1", "password=<ключ> next=1"),
+    ] {
+        check(&mut cleaner, input, expected, &[]);
+    }
+}
+
+/// Writers flatten both halves of a wrapped key before the report sees the record.
+#[test]
+fn flattened_credentials() {
+    let mut known = values();
+    known.secrets = ["", "Z", "Q7", "a8c", "Sample77Hidden"]
+        .map(String::from)
+        .into();
+    let mut cleaner = Cleaner::new(known).unwrap();
+    for (input, expected) in [
+        ("Z Q7 a8c", "<ключ> <ключ> <ключ>"),
+        ("AZ Q77 xa8c", "AZ Q77 xa8c"),
+        ("ok Sample77 Hidden failed", "ok <ключ> failed"),
+        ("Sample77\r\n  Hidden", "<ключ>"),
+    ] {
+        check(&mut cleaner, input, expected, &[]);
+    }
+    let line = crate::applog::LogLine {
+        ts: "2026-01-01 11:22:33.000".into(),
+        level: log::Level::Info,
+        target: "moon_core::feed".into(),
+        msg: "ok Sample77\r\nHidden failed".into(),
+    };
+    for input in [
+        crate::applog::clock::fields(&line),
+        crate::applog::clock::core_fields(&line.msg),
+    ] {
+        assert!(input.ends_with("ok Sample77  Hidden failed"));
+        check(
+            &mut cleaner,
+            &input,
+            &input.replace("Sample77  Hidden", "<ключ>"),
+            &["Sample77", "Hidden"],
+        );
+    }
+}
+
+/// Reflow, separators and collisions between inventory classes must not change identity.
+#[test]
+fn private_identities() {
+    let mut known = values();
+    known.cores.push((4, "Night Fox".into()));
+    known.strategies = vec![
+        (1, 7, "Night Fox".into()),
+        (1, 8, "CORE_B".into()),
+        (2, 9, "CORE_B".into()),
+    ];
+    known.groups = vec!["01_02_03".into(), "123456".into()];
+    known.logins = vec!["123-456-789".into(), "feed".into()];
+    let mut cleaner = Cleaner::new(known).unwrap();
+    for (input, expected) in [
+        ("Night\n Fox", "Ядро 4"),
+        ("Night\tFox", "Ядро 4"),
+        ("123-456-789 01_02_03 123456", "<имя> группа 123456"),
+        ("X123-456-789", "X123-456-789"),
+        ("strategy=Night Fox failed", "strategy=Стратегия 7 failed"),
+        ("strategy=\"Night Fox\"", "strategy=Стратегия 7"),
+        ("strategy=CORE_B", "strategy=стратегия ?"),
+        ("core=Night Fox", "core=Ядро 4"),
+        ("CORE_A::timeout", "Ядро 1::timeout"),
+        ("other::CORE_B", "other::Ядро 2"),
+        ("moon_core::feed::live", "moon_core::feed::live"),
+        ("other::moon_core::feed", "other::moon_core::<имя>"),
+    ] {
+        check(&mut cleaner, input, expected, &[]);
+    }
+}
+
+/// Match the complete bracketed name without mistaking short orders or comparisons for tasks.
+#[test]
+fn task_brackets() {
+    let mut known = values();
+    known.strategies = vec![
+        (1, 1, "EMA".into()),
+        (1, 2, "EMA>20 Night Fox".into()),
+        (1, 3, "SOL".into()),
+        (1, 4, "42".into()),
+        (1, 5, "Short".into()),
+    ];
+    let mut cleaner = Cleaner::new(known).unwrap();
+    for (input, expected) in [
+        (
+            "strategy <EMA>20 Night Fox> price > 3",
+            "strategy <Стратегия 2> price > 3",
+        ),
+        ("strategy <Old>20 Night Fox>", "strategy <стратегия ?>"),
+        ("(strategy <Night Fox>)", "(strategy <стратегия ?>)"),
+        (
+            "DropsDetection: <SOL> <42>",
+            "DropsDetection: <Стратегия 3> <42>",
+        ),
+        ("strategy <42> <SOL>", "strategy <Стратегия 4> <SOL>"),
+        ("SOL<Short> price < 2", "SOL<Short> price < 2"),
+        ("strategy <Short>", "strategy <Стратегия 5>"),
+    ] {
+        check(&mut cleaner, input, expected, &[]);
+    }
+}
+
+/// A price, an order and a core refusal must stay legible beside private endpoints.
+#[test]
+fn diagnostic_context() {
+    let mut known = values();
+    known.hosts.push("node-a".into());
+    let mut cleaner = Cleaner::new(known).unwrap();
+    for (input, expected) in [
+        ("SOL@my-box", "<id>"),
+        (r"DESK\SOL$@my-box", "<id>"),
+        ("SOL@node-a", "<id>"),
+        ("CORE_A@my-box:22", "<id>"),
+        ("SOL@37.2", "SOL@37.2"),
+        ("node.price:123", "<адрес>"),
+        ("core=3: no session", "core=Ядро 3: no session"),
+        (
+            "tape catch-up core=3: listing stopped after 6 rows, replica page unavailable: failed",
+            "tape catch-up core=Ядро 3: listing stopped after 6 rows, replica page unavailable: failed",
+        ),
+        (
+            "tape catch-up core=3: listed 6 rows",
+            "tape catch-up core=Ядро 3: listed 6 rows",
+        ),
+        ("core=3: Night Fox", "core=Ядро ?"),
+        ("core=3: listed Night Fox", "core=Ядро ?"),
+    ] {
+        check(&mut cleaner, input, expected, &[]);
+    }
+    let price = "SellAdjust: new min.Price: 101, Ask:103 LastBid:102 SellPrice:104";
+    check(&mut cleaner, price, price, &[]);
+    for root in ["<temp>", "<home>", "<data>"] {
+        for slash in ["/", "\\"] {
+            let input = format!("{root}{slash}Night Fox{slash}private.log failed");
+            check(&mut cleaner, &input, "<путь> failed", &["Night", "private"]);
+        }
+    }
+}
+
+/// Only validated frames and locations can bypass token shape heuristics.
+#[test]
+fn code_context() {
+    let mut known = values();
+    known.secrets.push("Hidden77".into());
+    let mut cleaner = Cleaner::new(known).unwrap();
+    for (input, expected) in [
+        (
+            "moonterminal::chartdx::render_userdata_lines_d3d",
+            "moonterminal::chartdx::<ключ>",
+        ),
+        (
+            "moon-core/src/module7/long_source_file.rs:12:8",
+            "<ключ>.rs:12:8",
+        ),
+    ] {
+        check(&mut cleaner, input, expected, &[]);
+        let frame = cleaner.code(input);
+        assert_eq!(frame, input);
+        assert_eq!(cleaner.code(&frame), input);
+    }
+    for (input, expected) in [
+        ("moon_core::CORE_A::run", "moon_core::Ядро 1::run"),
+        ("moon_core::Hidden77", "moon_core::<ключ>"),
+        ("192.0.2.31:4000", "<адрес>"),
+        ("/private/folder/file.rs:12:8", "<путь>:12:8"),
+    ] {
+        let output = cleaner.code(input);
+        assert_eq!(output, expected);
+        assert_eq!(cleaner.code(&output), expected);
+    }
+}
+
+/// Preserve percentages and tickers, but remove every quantity and comparison amount.
+#[test]
+fn monetary_context() {
+    let mut known = values();
+    known
+        .coins
+        .extend(["BONK", "1000BONK", "1KBONK", "1INCH", "BTC"].map(String::from));
+    let mut cleaner = Cleaner::new(known).unwrap();
+    for (input, expected) in [
+        ("Оплатил:250 USDT", "Оплатил:<сумма>"),
+        ("Оплатил:1.75 sol", "Оплатил:<сумма>"),
+        ("1kBONK", "1kBONK"),
+        ("1000BONK (48190)", "1000BONK (48190)"),
+        ("1INCH", "1INCH"),
+        ("2 1INCH", "<сумма>"),
+        ("2 1inch", "<сумма>"),
+        ("500 btc", "<сумма>"),
+        ("profit=1.25%", "profit=1.25%"),
+        ("profit:10%", "profit:10%"),
+        ("$1.25%", "$1.25%"),
+        ("USDT 1.25%", "USDT 1.25%"),
+        ("balance=100.5 -> 120.7 failed", "balance=<сумма> failed"),
+        ("qty=1.5/3.0", "qty=<сумма>"),
+        ("qty=1.5..3.0%", "qty=<сумма>..3.0%"),
+        ("qty=1.5->3.0..5.5", "qty=<сумма>"),
+        ("$1.5/3.0", "<сумма>"),
+        ("2 SOL -> 4 sol", "<сумма>"),
+        (
+            "holdout_profit=None vs base_profit=None vs fact_profit=None, holdout_loses false",
+            "holdout_profit=None vs base_profit=None vs fact_profit=None, holdout_loses false",
+        ),
+        (
+            "train_profit=+12.45 over 8, holdout_profit=-3.4 over 2",
+            "train_profit=<сумма> over 8, holdout_profit=<сумма> over 2",
+        ),
+        (
+            "train_profit=3.0 vs base_profit=Some(4.0) vs fact_profit=1.5",
+            "train_profit=<сумма> vs base_profit=<сумма> vs fact_profit=<сумма>",
+        ),
+    ] {
+        check(&mut cleaner, input, expected, &[]);
     }
 }
 
@@ -68,9 +311,14 @@ fn name_boundaries_and_headers() {
             &[header.trim_end_matches(['=', ':', ' ']), "PRIVATE"],
         );
     }
-    for fact in ["1.5 and 12-3", "АЛЬФАбета XALPHA ALPHA_X"] {
-        check(&mut cleaner, fact, fact, &[]);
-    }
+    check(
+        &mut cleaner,
+        "1.5 and 12-3",
+        "группа and группа",
+        &["1.5", "12-3"],
+    );
+    let fact = "АЛЬФАбета XALPHA ALPHA_X";
+    check(&mut cleaner, fact, fact, &[]);
 }
 
 /// Losing an apparent second header leaks a value, while consuming a whole label loses its id.
@@ -250,6 +498,7 @@ fn paths_addresses_and_sums() {
         "£20",
         "¥300",
         "100 BTC",
+        "500 btc",
         "usdc 54",
     ] {
         check(&mut cleaner, sum, "<сумма>", &[sum]);
@@ -285,7 +534,6 @@ fn public_facts() {
         "+2.5%",
         "SOL 148.2",
         "cancel BTC 48190",
-        "500 btc",
         "// a comment",
         "://",
         "moon_core::feed::live",

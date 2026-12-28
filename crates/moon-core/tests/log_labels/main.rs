@@ -274,24 +274,36 @@ fn money_word(token: &str) -> bool {
     })
 }
 
+/// Nested formatters have their own field names and are checked at their own call site.
+fn money_expression(mut expression: &[&str]) -> bool {
+    while let Some((token, tail)) = expression.split_first() {
+        if matches!(*token, "format" | "format_args") && tail.starts_with(&["!", "("]) {
+            expression = &tail[2 + close(&tail[1..])..];
+        } else if money_word(token) {
+            return true;
+        } else {
+            expression = tail;
+        }
+    }
+    false
+}
+
 /// Probe the public cleaner so field names cannot drift from the private classifier.
 fn unprotected_money(prefix: &str, expression: &[&str], key: &str) -> bool {
     use moon_core::problem_report::clean::{Cleaner, KnownValues, Source};
-    let bare = matches!(expression.last().copied(), Some("qty" | "size" | "usd"))
-        || matches!(key, "qty" | "size" | "usd");
-    let Some(left) = prefix.trim_end().strip_suffix('=') else {
-        return bare;
-    };
-    if !bare && !expression.iter().any(|token| money_word(token)) {
+    if !money_word(key) && !money_expression(expression) {
         return false;
     }
+    let Some(left) = prefix.trim_end().strip_suffix('=') else {
+        return true;
+    };
     let name = left
         .trim_end()
         .rsplit(|c: char| !c.is_alphanumeric() && !"_.-".contains(c))
         .next()
         .unwrap_or_default();
     if name.is_empty() {
-        return bare;
+        return true;
     }
     let mut cleaner = Cleaner::new(KnownValues::default()).expect("empty vocabulary");
     cleaner
@@ -533,6 +545,10 @@ fn log_labels_recognize_private_arguments_and_prefixes() {
         r#"struct A { #[cfg(test)] f: u8 } fn run() { log::info!("{title}"); }"#,
         r#"anyhow::ensure!(ok, "bad {name}");"#,
         r#"log::warn!("limit {usd:.2}");"#,
+        r#"log::info!("train {:+.2}", res.train.profit);"#,
+        r#"log::info!("held {holdout_profit}");"#,
+        r#"log::info!("fitted {}", format!("vs {:?}", v.map(|b| b.profit)));"#,
+        r#"log::info!("{}", if run { format!("profit={}", a.profit) } else { b.profit });"#,
         r#"log::warn!("unsafe={:.2}", row.wallet_balance.abs());"#,
         r#"log::warn!("unsafe={v}", v = get(&row.pnl_usdt));"#,
         r#"log::warn!("unsafe={total_profit}");"#,
@@ -559,6 +575,8 @@ fn log_labels_recognize_private_arguments_and_prefixes() {
         r#"format!("{}", core_label(id).identity());"#,
         r#"format!("{name} {title} {subject} {label} {usd} {size} {qty} {}", row.name);"#,
         r#"log::info!("usd={usd:.2}");"#,
+        r#"log::info!("train_profit={:+.2} vs base_profit={:?}", train.profit, base.map(|b| b.profit));"#,
+        r#"log::info!("fitted {}", format!("holdout_profit={}", h.profit));"#,
         r#"log::info!("qty_full={} tp_b={}", wallet.amount, balance);"#,
         r#"log::info!("price={}", "size");"#,
         r#"match result { Err(name) => show(name), _ => {} }"#,

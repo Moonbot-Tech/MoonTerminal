@@ -49,6 +49,30 @@ pub(super) const SUFFIXES: &[&str] = &[
     "id", "name", "label", "title", "value", "total", "base", "str",
 ];
 
+/// Abbreviated monetary fields in market diagnostics.
+pub(super) const TURNOVER: &[&str] = &["tp_b", "tp_l", "tp_s"];
+
+/// Report aliases and sink markers that angle brackets cannot turn into strategies.
+pub(super) const PLACEHOLDER: &str = r"<(?:ключ|имя|адрес|путь|id|сумма|скрыто|группа|свой пресет|addr|home|temp|data|стратегия \?|Стратегия [0-9]+)>";
+
+/// Only paths rooted at workspace crates have diagnostic provenance in ordinary text.
+pub(super) const CRATES: &[&str] = &[
+    "moonterminal",
+    "moon_core",
+    "moon_app",
+    "moon_chart",
+    "moon_ai",
+    "moon_backtest",
+    "moon_core_settings",
+    "moon_market_record",
+    "moon_remote",
+    "moon_report_model",
+    "moon_strategy_ops",
+    "moon_tape_model",
+    "moon_tg",
+    "moon_station",
+];
+
 /// File suffixes that would otherwise look like top-level domains.
 pub(super) const EXTENSIONS: &[&str] = &[
     "txt", "log", "dll", "exe", "toml", "png", "dmp", "rs", "sqlite", "json", "enc", "db", "yml",

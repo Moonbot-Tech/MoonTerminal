@@ -90,7 +90,7 @@ fn golden_own_log() {
         ("size=1.37, order sent", "size=<сумма>, order sent"),
         (
             "ignore strat sell price failed: core=3: no session",
-            "ignore strat sell price failed: core=Ядро ?",
+            "ignore strat sell price failed: core=Ядро 3: no session",
         ),
         ("core 1 done", "core 1 done"),
     ] {
@@ -319,7 +319,7 @@ fn credentials_before_splitting() {
             ("sample\n1234", "<ключ>"),
             ("password=sample\r\n    1234\nok", "password=<ключ>\nok"),
             ("samplecore 1 «NAME»1234", "<ключ>"),
-            ("abc SOLUSDT", "abc SOL<ключ>"),
+            ("abc SOLUSDT", "<ключ> SOL<ключ>"),
             ("api_key:    a b c core 1 «TEST» tail", "api_key:    <ключ>"),
             (
                 "password=\"first\\\" core 1 «TEST»\nsecond\" other=tail\nok",

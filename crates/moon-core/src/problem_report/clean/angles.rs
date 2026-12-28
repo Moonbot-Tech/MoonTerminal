@@ -1,6 +1,10 @@
 //! Angle-bracket strategy names survive in core files long after the strategy is deleted.
 
-use super::{Known, Source, record::Record, word};
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use super::{Known, Source, fixed, record::Record, vocabulary::PLACEHOLDER, word};
 
 /// A terminal record can also contain unrelated Rust types and comparison operators.
 fn strategy_prefix(prefix: &str) -> bool {
@@ -16,29 +20,9 @@ fn strategy_prefix(prefix: &str) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("strategy"))
 }
 
-/// Keep the report's own markers, numeric values and known market spellings.
+/// Standalone numeric values and known market spellings are public outside strategy slots.
 fn public(name: &str, known: &Known) -> bool {
-    if matches!(
-        name,
-        "ключ"
-            | "имя"
-            | "адрес"
-            | "путь"
-            | "id"
-            | "сумма"
-            | "скрыто"
-            | "группа"
-            | "свой пресет"
-            | "addr"
-            | "home"
-            | "temp"
-            | "data"
-            | "стратегия ?"
-    ) || name
-        .strip_prefix("Стратегия ")
-        .is_some_and(|id| id.parse::<u64>().is_ok())
-        || name.parse::<f64>().is_ok_and(f64::is_finite)
-    {
+    if name.parse::<f64>().is_ok_and(f64::is_finite) {
         return true;
     }
     let symbol = name.to_ascii_uppercase();
@@ -56,21 +40,32 @@ fn public(name: &str, known: &Known) -> bool {
 
 /// Hide through the line ending if the core stopped writing before the closing bracket.
 pub(super) fn hide(record: &mut Record, source: Source, known: &Known) {
+    static MARKER: LazyLock<Regex> = LazyLock::new(|| fixed(&format!("^{PLACEHOLDER}")));
     record.edit(|text, out| {
         for (start, _) in text.match_indices('<') {
-            if start < out.at || (source == Source::Own && !strategy_prefix(&text[..start])) {
+            let tail = &text[start..];
+            if start < out.at || tail.starts_with("< ") {
+                continue;
+            }
+            if tail.starts_with("<Short>") && text[..start].ends_with(word) {
+                out.hide(start..start + "<Short>".len(), "<Short>");
+                continue;
+            }
+            let explicit = strategy_prefix(&text[..start]);
+            if (!explicit && source == Source::Own) || MARKER.is_match(tail) {
                 continue;
             }
             let from = start + 1;
-            let name = text[from..]
-                .split(['>', '\r', '\n'])
+            let segment = text[from..]
+                .split(['<', '\r', '\n'])
                 .next()
                 .unwrap_or_default();
-            let end = from + name.len();
-            if text[end..].starts_with('>') && public(name, known) {
+            let end = known.strategy_end(segment).or_else(|| segment.rfind('>'));
+            let name = &segment[..end.unwrap_or(segment.len())];
+            if end.is_some() && !explicit && public(name, known) {
                 continue;
             }
-            out.hide(from..end, &known.strategy(name));
+            out.hide(from..from + name.len(), &known.strategy(name));
         }
     });
 }

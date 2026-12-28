@@ -280,3 +280,26 @@ moon-ui-gpui/src/update.rs | "{label} process exited with {status}" | Updater pr
 moon-ui-gpui/src/window/detached.rs | "panel:{group}/{panel}" | Detached window key and title.
 moon-ui-gpui/src/window/detached.rs | "{} · {}",crate::persistence::panel_meta::panel_title(&self.panel),self.group | Detached window key and title.
 moon-ui-gpui/src/window/windowing.rs | "{APP_ID}.{group}" | Platform window id.
+moon-core/src/feed/live/archive_probe.rs | avg_trade_qty,trade_avg_price,size_if_base,size_if_base/avg_trade_qty,size_if_quote,size_if_quote/avg_trade_qty,mini_avg_price | Public exchange archive volumes used to infer candle units.
+moon-core/src/local_core/sys.rs | "{SETUP}: {} bytes",entry.size() | Installer entry length in bytes.
+moon-core/src/market/trade_replay/settings.rs | cfg.trade_replay.margin_s,cfg.trade_replay.long_position_min | Recording window duration.
+moon-market-record/src/price/mod.rs | points*std::mem::size_of::<ring::Point>()/1_000_000 | Memory occupied by the price history.
+moon-market-record/src/store/trade/mod.rs | report.spans_total,report.bytes_dropped,report.bytes_total | Cache span and byte counts.
+moon-remote/src/station.rs | applied.margin_s,applied.long_position_min | Applied tape window duration.
+moon-report-model/src/valuation/resolver.rs | "invalid two-leg rate {rate_usdt}" | Public conversion rate.
+moon-station/src/cores.rs | "[terminal] version {value} is not a release tag | Terminal version string.
+moon-station/src/main.rs | "status: {ready}/{total} cores ready" | Connected core count.
+moon-station/src/main.rs | "status: {ready}/{total} cores ready; not ready: {}" | Connected core count with failures.
+moon-station/src/main.rs | moon_core::market::trade_replay::margin_ms()/1_000 | Recording window duration.
+moon-station/src/storage.rs | disk.free_bytes/1_000_000,disk.total_bytes/1_000_000,reserve(disk.total_bytes)/1_000_000 | Disk capacity in MB.
+moon-ui-gpui/src/analytics/tuner/ticks/fetch/autoload.rs | ticks autoload pass {attempt}: {total} deal(s) considered | Number of deals considered for download.
+moon-ui-gpui/src/analytics/tuner/ticks/fetch/job.rs | st.done,st.total,position+1,answered.as_millis() | Fetch progress counters.
+moon-ui-gpui/src/analytics/tuner/ticks/state.rs | ticks search: stopped by Stop at {}/{total} restart(s) | Restart count on manual stop.
+moon-ui-gpui/src/analytics/tuner/ticks/state.rs | ticks search: stopped by {} at {}/{total} restart(s) | Restart count on interrupted search.
+moon-ui-gpui/src/analytics/tuner/ticks/variants/probe.rs | ticks search probe: #{seq} {done}/{total} restart(s) done | Restart count in the progress probe.
+moon-ui-gpui/src/backend/station/strategies_sync.rs | "{} strategies failed, the rest went through",failures.total | Failed strategy count.
+moon-ui-gpui/src/backend/station/strategies_sync.rs | count.differed,count.taken,count.sent,failures.total,count.unmatched | Strategy synchronization counts.
+moon-ui-gpui/src/gpu_cli.rs | "--present-mode {value}: unknown mode | GPU presentation mode.
+moon-ui-gpui/src/settings/layout_probe.rs | f32::from(b.size.width) | Settings control bounds in pixels.
+moon-ui-gpui/src/settings/storage/trades_cleanup.rs | report.spans_dropped,report.spans_cut,report.prints_dropped,report.bytes_dropped,report.bytes_total | Deleted spans, prints and bytes.
+moon-ui-gpui/src/settings/storage/trades_cleanup/startup.rs | preview.report.prints_dropped,preview.report.bytes_dropped,preview.report.bytes_total | Startup cleanup print and byte counts.
