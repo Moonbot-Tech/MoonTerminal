@@ -255,7 +255,7 @@ jobs:
       # too small a file, the OOM killer ends it, and here that stops the release. Same step, same
       # size as the probe, which logs the peak.
       - name: Add swap for the LTO link
-        run: bash .github/scripts/add-build-swap.sh 16
+        run: bash .github/scripts/add-build-swap.sh 24
       - name: Build release binary
         run: cargo build -p moon-ui-gpui --bin moonterminal --release --locked --target x86_64-unknown-linux-gnu
       - name: Stage artifact

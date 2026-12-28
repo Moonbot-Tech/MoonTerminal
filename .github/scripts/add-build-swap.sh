@@ -14,8 +14,9 @@
 #
 # The link outgrew those eight GB within a month. In the probe's logs of 2026-12-03..16, runners
 # without a swap file of their own (13 + 8 GB) failed 19 builds of 19 by December 8, and from
-# December 14 the ones with 3 GB (13 + 11 GB) failed 10 of 48. Hence sixteen; the probe logs the
-# peak after every build, so the next shortage is visible before it starts killing links.
+# December 14 the ones with 3 GB (13 + 11 GB) failed 10 of 48. On 2026-12-27, with 16 GiB added,
+# the probe exhausted all 19 GiB of swap and the OOM killer ended the link. Both builds now add
+# 24 GiB to leave headroom even on runners without swap. The probe logs the peak after each build.
 #
 # Usage: add-build-swap.sh <size in GiB>
 # The job's container must be started with `--cap-add=SYS_ADMIN --security-opt

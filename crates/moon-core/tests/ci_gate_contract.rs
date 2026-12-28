@@ -2028,8 +2028,8 @@ fn releases_ship_the_station_under_the_names_its_updater_reads() {
 
 /// Breakage guarded: the fat-LTO link of the Linux terminal loses its swap in the release or in
 /// the probe, or the two drift apart. The link needs far more than the runner's 16 GB of RAM, and
-/// some machines have no swap of their own; with 8 GB added it was OOM-killed again in 10 builds
-/// of 48 (2026-12-14..16). The swap must come before the build, the container must be started with
+/// some machines have no swap of their own. On 2026-12-27 the link exhausted 19 GiB of swap
+/// and was OOM-killed. The swap must come before the build, the container must be started with
 /// the options `swapon` needs and with its RAM capped below the runner's (uncapped, 2 runs of
 /// 10 lost the runner agent itself; capped at 13 or 14 GB, 10 of 10 green), and the probe must
 /// do all of it exactly as the release does, or a green probe stops predicting a green release.
@@ -2037,7 +2037,7 @@ fn releases_ship_the_station_under_the_names_its_updater_reads() {
 fn the_linux_release_link_and_the_probe_add_the_same_swap_before_the_build() {
     let release = release_workflow_text();
     let probe = linux_probe_workflow_text();
-    let swap = "run: bash .github/scripts/add-build-swap.sh 16";
+    let swap = "run: bash .github/scripts/add-build-swap.sh 24";
     let options =
         "--cap-add=SYS_ADMIN --security-opt seccomp=unconfined --memory=13g --memory-swap=-1";
     for (workflow, text, job, build) in [
