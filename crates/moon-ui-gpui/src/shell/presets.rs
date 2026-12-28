@@ -1,5 +1,6 @@
 //! Workspace preset transitions and the boundary between restore and user gestures.
 
+pub(super) mod bridge;
 mod fit;
 mod migration;
 pub(crate) mod sections;
@@ -120,7 +121,7 @@ pub(super) fn reset_dock(
     let id = state.active(group, mode);
     let value = state.section_default(group, &id, key, |id| factory(mode, id))?;
     let tree = serde_json::from_value::<PresetTopology>(value.clone()).ok()?;
-    if tree.panel_names().is_empty() {
+    if tree.engine.is_none() && tree.panel_names().is_empty() {
         return None;
     }
     state.forget_section(group, &id, key);
@@ -130,7 +131,7 @@ pub(super) fn reset_dock(
 /// A mode flip already exchanges the two retained dock layouts.
 fn included(key: &str, mode: PresetMode, with_dock: bool) -> bool {
     codec(key).is_some_and(|c| c.modes().contains(&mode))
-        && (with_dock || !matches!(key, "mode" | "manual_dock" | "auto_dock"))
+        && (with_dock || !matches!(key, "mode" | "manual_dock" | "auto_dock" | "auto_blocks"))
 }
 
 impl PresetCx<'_, '_> {
@@ -177,6 +178,7 @@ impl PresetCx<'_, '_> {
         mode: PresetMode,
         detached: &[String],
     ) -> Option<serde_json::Value> {
+        let fit = fit.filter(|_| !bridge::marked(state, group, mode));
         if let Some(fit) = fit {
             fit.restore(&mut dump);
         }

@@ -396,30 +396,91 @@ fn unnumbered_profile() {
     check(concat!(module_path!(), "::unnumbered_profile"), false);
 }
 
+/// Exercise the real mode observer and record both the shared and installed layouts.
+fn observe_mode_switch() -> Value {
+    use moon_core::config::WorkspaceMode;
+
+    let _locale = crate::test_locale::force("en");
+    install(true);
+    let mut profile = Profile::start(1);
+    let mut frames = Vec::new();
+    for mode in [WorkspaceMode::AutoTrading, WorkspaceMode::Classic] {
+        profile.backend.update(&mut profile.app, |b, cx| {
+            assert!(b.set_workspace_mode(GROUP, mode, cx));
+        });
+        profile.settle();
+        frames.push(profile.app.update(|cx| {
+            let shell = profile.shell.read(cx);
+            assert_eq!(shell.applied_workspace_mode, mode);
+            let b = profile.backend.read(cx);
+            json!({
+                "dock": topology::raw_pixels(&shell.dock.read(cx).dump(cx)),
+                "shared": b.auto_dock_topology(),
+                "rail": b.auto_workspace_rail_width(),
+                "width": f32::from(shell.dock_extent.get().width),
+            })
+        }));
+    }
+    profile.finish();
+    Value::Array(frames)
+}
+
+/// Catch changes to the old Auto rail and dock that a Manual-only restore would miss.
+#[test]
+fn profile_mode_switch() {
+    fixtures::in_own_data_dir(concat!(module_path!(), "::profile_mode_switch"), || {
+        fixtures::on_visual_stack(|| {
+            let expected =
+                fs::read(Path::new(PROFILE).with_file_name("profile_auto.expected.json"))
+                    .expect("recorded mode switch");
+            let actual = serde_json::to_vec(&observe_mode_switch()).expect("frames");
+            assert_eq!(
+                serde_json::from_slice::<Value>(&actual).expect("frames"),
+                serde_json::from_slice::<Value>(&expected).expect("golden")
+            );
+        });
+    });
+}
+
 /// Record the reference once, using an explicit ignored child in its own data directory.
 #[test]
 #[ignore = "writes the frozen profile observation"]
 fn write_profile() {
-    const TEST: &str = concat!(module_path!(), "::write_profile");
+    record(
+        concat!(module_path!(), "::write_profile"),
+        "profile.expected.json",
+        || observe_profile(true),
+    );
+}
+
+/// Record only the Auto round trip without replacing the Manual reference.
+#[test]
+#[ignore = "writes the frozen mode switch observation"]
+fn write_auto_profile() {
+    record(
+        concat!(module_path!(), "::write_auto_profile"),
+        "profile_auto.expected.json",
+        observe_mode_switch,
+    );
+}
+
+/// Use a separate data root per writer so both references can be recorded independently.
+fn record(test: &'static str, file: &'static str, observe: fn() -> Value) {
     const ROOT: &str = "MOON_TEST_DATA_ROOT";
     if std::env::var_os(ROOT).is_some() {
-        fixtures::in_own_data_dir(TEST, || {
-            fixtures::on_visual_stack(|| {
-                let text = serde_json::to_string_pretty(&observe_profile(true)).expect("profile");
-                fs::write(
-                    Path::new(PROFILE).with_file_name("profile.expected.json"),
-                    text + "\n",
-                )
-                .expect("golden");
+        fixtures::in_own_data_dir(test, || {
+            fixtures::on_visual_stack(move || {
+                let text = serde_json::to_string_pretty(&observe()).expect("profile");
+                fs::write(Path::new(PROFILE).with_file_name(file), text + "\n").expect("golden");
             });
         });
         return;
     }
-    let root = std::env::temp_dir().join(format!("moon-profile-golden-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("moon-{file}-{}", std::process::id()));
     fs::create_dir(&root).expect("private directory");
     let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
         .args([
-            TEST.split_once("::").expect("test name").1,
+            test.split_once("::").expect("test name").1,
             "--exact",
             "--ignored",
             "--nocapture",

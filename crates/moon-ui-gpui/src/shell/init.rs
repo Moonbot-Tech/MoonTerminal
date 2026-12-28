@@ -81,12 +81,19 @@ impl Shell {
             .get(&group)
             .filter(|s| is_compatible_version(s.dock.version))
             .map(|s| {
-                let fit = super::presets::DockFit::restored(&s.shares);
+                let fit = (!super::presets::bridge::marked(
+                    &backend.read(cx).presets,
+                    &group,
+                    moon_core::config::presets::PresetMode::Manual,
+                ))
+                .then(|| super::presets::DockFit::restored(&s.shares));
                 (s.dock.clone(), fit)
             });
 
         if let Some((state, fit)) = saved {
-            backend.update(cx, |b, _| b.manual_fits.insert(group.clone(), fit));
+            if let Some(fit) = fit {
+                backend.update(cx, |b, _| b.manual_fits.insert(group.clone(), fit));
+            }
             dock.update(cx, |area, cx| {
                 if let Err(e) = area.load(state, window, cx) {
                     log::warn!(
@@ -279,11 +286,17 @@ impl Shell {
             window,
             |this, _, event: &super::presets::sections::auto_dock::AutoApplied, window, cx| {
                 if this.applied_workspace_mode == moon_core::config::WorkspaceMode::AutoTrading {
-                    this.sync_auto_dock_topology(None, window, cx);
-                    this.auto_fit.remember_preset(&event.0);
-                    // The first pass had only the initiating window's pixels. Use this window's shares.
-                    this.refit_dock(window, cx);
-                    this.save_auto_shares(cx);
+                    if this.backend.read(cx).presets.live_auto.engine.is_some() {
+                        this.sync_editor_auto(event.0.clone(), None, window, cx);
+                        this.backend
+                            .update(cx, |b, _| b.set_auto_dock_shares(Vec::new()));
+                    } else {
+                        this.sync_auto_dock_topology(None, window, cx);
+                        // The sync had only the initiating window's pixels. Refit to this window's shares.
+                        this.auto_fit.remember_preset(&event.0);
+                        this.refit_dock(window, cx);
+                        this.save_auto_shares(cx);
+                    }
                     this.dock.update(cx, |dock, app| {
                         super::presets::sections::manual_dock::activate_layout(
                             &event.0, dock, window, app,
@@ -367,10 +380,14 @@ impl Shell {
                         if this.dock_dragging.get() && !cx.has_active_drag() {
                             return;
                         }
+                        this.sync_chart_hosts(cx);
                         if this.picker.invalidate() {
                             cx.notify();
                         }
                     }
+                }
+                if this.remember_editor_change(window, cx) {
+                    return;
                 }
                 if auto {
                     if !super::workspace::auto_workspace_topology_is_persistable(
@@ -586,6 +603,7 @@ impl Shell {
             classic_dock_layout: None,
             classic_only_panels: Vec::new(),
             preset_hidden: Vec::new(),
+            chart_hosts: None,
             first_preset_scheduled: false,
             dock_extent: Default::default(),
             auto_only_panels: Vec::new(),
@@ -666,6 +684,7 @@ impl Shell {
         // Every Shell is constructed from its saved/default Classic dock first. Persisted Auto then
         // captures that local named layout and applies the process-wide topology before first frame.
         shell.apply_workspace_mode(initial_workspace_mode, window, cx);
+        shell.sync_chart_hosts(cx);
         shell.defer_first_preset(window, cx);
         shell
     }

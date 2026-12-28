@@ -343,7 +343,9 @@ pub(crate) fn seed_detached(
     let id = MINE_MANUAL.into();
     let mut changed = false;
     for spec in detached.iter().rev() {
-        if !crate::panels::registry::home_ordered_names().contains(&spec.panel.as_str()) {
+        if !crate::panels::registry::home_ordered_names()
+            .contains(&crate::persistence::panel_meta::base(&spec.panel))
+        {
             continue;
         }
         let Some(baseline) = state

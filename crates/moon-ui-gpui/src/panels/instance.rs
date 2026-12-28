@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use crate::persistence::twin_label;
 use gpui::{AnyElement, App, SharedString, WeakEntity, Window};
 use moon_core::config::presets::ids::{BlockKind, is_copy};
 use moon_ui::{DockArea, MoonBackgroundPolicy, PanelState, PanelView};
@@ -56,18 +57,23 @@ impl PanelView for InstancePanel {
         self.cx.name.clone().into()
     }
 
-    /// Delegate tab name to the underlying view.
+    /// Distinguish twins in one strip without changing the persistent name.
     fn tab_name(&self, cx: &App) -> Option<SharedString> {
-        self.inner.tab_name(cx)
+        twin_label::title(&self.cx.group, &self.cx.name, cx).or_else(|| self.inner.tab_name(cx))
     }
 
-    /// Delegate overflow label to the underlying view.
+    /// Keep a twin identifiable in the overflow menu too.
     fn overflow_label(&self, cx: &App) -> Option<SharedString> {
-        self.inner.overflow_label(cx)
+        twin_label::title(&self.cx.group, &self.cx.name, cx)
+            .or_else(|| self.inner.overflow_label(cx))
     }
 
-    /// Delegate title to the underlying view.
+    /// Match the visible strip while preserving custom titles for untwinned panels.
     fn title(&self, window: &mut Window, cx: &mut App) -> AnyElement {
+        use gpui::IntoElement;
+        if let Some(title) = twin_label::title(&self.cx.group, &self.cx.name, cx) {
+            return title.into_any_element();
+        }
         self.inner.title(window, cx)
     }
 

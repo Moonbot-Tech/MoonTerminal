@@ -71,6 +71,11 @@ impl Shell {
         };
         let before = self.backend.read(cx).manual_fits.get(&group).cloned();
         let book = tree.clone();
+        let marked = tree.engine.is_some();
+        if marked {
+            super::bridge::register(&self.backend, &tree, cx);
+        }
+        let guard = marked.then(|| self.begin_auto_topology_application());
         let hidden = &mut self.preset_hidden;
         let fit = self.dock.update(cx, |dock, app| {
             manual_dock::redock(
@@ -86,6 +91,9 @@ impl Shell {
                 |name| crate::persistence::dock_persist::panel_state_with_group(name, &group),
             )
         });
+        if let Some(guard) = guard {
+            self.finish_auto_topology_application(guard, cx);
+        }
         let Some(fit) = fit else { return false };
         // The window may carry the style of the preset it was detached under.
         if name == "ExchangeBooks"
@@ -94,9 +102,15 @@ impl Shell {
         {
             manual_dock::apply_book(&book, &style, cx);
         }
-        self.backend.update(cx, |b, _| {
-            b.manual_fits.insert(group, fit);
-        });
+        if marked {
+            let state = self.dock.read(cx).dump(cx);
+            self.backend
+                .update(cx, |b, _| b.store_manual_edit(group, state));
+        } else {
+            self.backend.update(cx, |b, _| {
+                b.manual_fits.insert(group, fit);
+            });
+        }
         true
     }
 }
@@ -236,7 +250,10 @@ pub(super) fn from_layout(
         .get(&key)
         .filter(|left| !left.is_empty());
     let home = home_ordered_names();
-    let at = home.iter().position(|n| *n == name).unwrap_or(home.len());
+    let at = home
+        .iter()
+        .position(|n| *n == crate::persistence::panel_meta::base(name))
+        .unwrap_or(home.len());
     let before = home[..at].iter().rev().map(|name| (*name, false));
     let after = home.iter().skip(at + 1).map(|name| (*name, true));
     let neighbours: Vec<_> = left

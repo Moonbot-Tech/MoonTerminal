@@ -162,6 +162,10 @@ pub(in crate::shell) fn snapshot(
     fit: Option<&DockFit>,
 ) -> PresetTopology {
     let mut tree = raw_pixels(dump);
+    if let Some(mut wish) = super::bridge::wish(state, group, mode) {
+        super::sections::manual_dock::available(&mut wish, detached, mode == PresetMode::Auto);
+        return super::bridge::capture(tree, &wish, extent);
+    }
     let id = state.active(group, mode);
     let key = match mode {
         PresetMode::Manual => "manual_dock",
@@ -326,7 +330,7 @@ pub(super) fn personal(mut tree: PresetTopology, window: [u32; 2]) -> (PresetTop
 }
 
 /// Rewrite a named layout in the portable form, still in pixels.
-pub(super) fn named_pixels(tree: &DockTopologyByName) -> PresetTopology {
+pub(in crate::shell) fn named_pixels(tree: &DockTopologyByName) -> PresetTopology {
     /// Preserve flexible slots and stable names only.
     fn node(live: &Live) -> Node {
         match live {
@@ -428,6 +432,9 @@ pub(in crate::shell) fn effective(
 
 /// Bring every size to what this window installs, as the same fractions for the same pixels.
 pub(super) fn settle(tree: &mut PresetTopology, extent: Extent) {
+    if tree.engine.is_some() {
+        return;
+    }
     scale(tree, extent, false);
     settle_rounding(tree);
     scale(tree, extent, true);
@@ -563,13 +570,18 @@ fn split(node: &mut Node, extent: Extent, capturing: bool) {
 }
 
 /// The bottom dock spans the window. Left and right share the remaining row.
-fn scale(tree: &mut PresetTopology, extent: Extent, capturing: bool) {
+pub(super) fn scale(tree: &mut PresetTopology, extent: Extent, capturing: bool) {
     let mut center = extent;
+    let gap = if tree.engine.is_some() {
+        dividers(2)
+    } else {
+        0.
+    };
     if let Some((node, size)) = &mut tree.bottom {
         let height = convert(size, extent[1], node, true, capturing);
         split(node, [extent[0], height], capturing);
         if !tree.bottom_closed {
-            center[1] = (center[1] - height).max(0.);
+            center[1] = (center[1] - height - gap).max(0.);
         }
     }
     for (side, closed) in [
@@ -580,7 +592,7 @@ fn scale(tree: &mut PresetTopology, extent: Extent, capturing: bool) {
         let width = convert(size, extent[0], node, false, capturing);
         split(node, [width, center[1]], capturing);
         if !closed {
-            center[0] = (center[0] - width).max(0.);
+            center[0] = (center[0] - width - gap).max(0.);
         }
     }
     split(&mut tree.center, center, capturing);

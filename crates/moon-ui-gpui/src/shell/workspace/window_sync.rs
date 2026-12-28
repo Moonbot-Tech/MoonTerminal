@@ -5,6 +5,23 @@ use crate::shell::docks;
 use crate::shell::presets::DockReset;
 
 impl Shell {
+    /// Publish once per ordered host change, including covered tabs and closed side roots.
+    pub(in crate::shell) fn sync_chart_hosts(&mut self, cx: &mut Context<Shell>) {
+        use moon_core::config::presets::ids::{BlockKind, kind_of};
+        let dock = self.dock.read(cx).topology_by_name(cx);
+        crate::persistence::twin_label::sync(&self.group, &dock, &self.backend, cx);
+        let ordered: Vec<_> = dock
+            .panel_names()
+            .into_iter()
+            .filter(|name| kind_of(name) == Some(BlockKind::Chart))
+            .collect();
+        if self.chart_hosts.as_ref() == Some(&ordered) {
+            return;
+        }
+        // chart hosts of the window: handed to the backend here
+        self.chart_hosts = Some(ordered);
+    }
+
     /// Start the blocking exchange-logo cache prewarm off-thread exactly once for this Shell.
     ///
     /// Args:
@@ -53,6 +70,7 @@ impl Shell {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
+        self.sync_chart_hosts(cx);
         let shell = cx.entity().downgrade();
         defer_auto_topology_guard_release(shell, generation, cx);
     }

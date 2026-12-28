@@ -76,6 +76,8 @@ pub(crate) struct Shell {
     dock: Entity<DockArea>,
     /// Retain the identity and panel state of slots a preset hides and of tabs the user removed.
     preset_hidden: Vec<Rc<dyn PanelView>>,
+    /// Last published chart hosts. None forces the initial publication even for an empty dock.
+    chart_hosts: Option<Vec<String>>,
     /// Multiple sync notifications may arrive before the first deferred apply.
     first_preset_scheduled: bool,
     /// Vertical overflow below the title bar at maximum content zoom.

@@ -20,12 +20,14 @@ use moon_ui::{
 use rust_i18n::t;
 
 use super::Shell;
+use super::presets::bridge;
 use crate::controls::core_run::{RunKey, RunScope, RunSlots, run_cell, run_cell_with_status};
 use crate::workspace::{
     RosterSectionHeading, RosterServer, WorkspaceCoreStatus, WorkspaceNavigationAction,
     WorkspaceRailDensity, WorkspaceRosterInput, WorkspaceRosterRow, WorkspaceRosterServer,
 };
 use crate::{Backend, design};
+use moon_core::config::presets::{PresetMode, ids::kind_of};
 
 /// MoonUI otherwise appends omitted live panels to the new layout. Park them so
 /// returning to Classic or a larger Auto preset can reuse the exact same views.
@@ -36,21 +38,37 @@ pub(in crate::shell) fn park_omitted(
     window: &mut Window,
     cx: &mut Context<moon_ui::DockArea>,
 ) {
+    park_for_layout(dock, topology, retained, false, window, cx);
+}
+
+/// An empty editor layout deliberately suspends every panel, including ordinary Auto tabs.
+fn park_for_layout(
+    dock: &mut moon_ui::DockArea,
+    topology: &DockTopologyByName,
+    retained: &mut Vec<Rc<dyn PanelView>>,
+    marked: bool,
+    window: &mut Window,
+    cx: &mut Context<moon_ui::DockArea>,
+) {
     let requested = topology.panel_names();
-    if requested.is_empty() {
+    if requested.is_empty() && !marked {
         return;
     }
     // Auto never shows a Classic-only panel, so one that a stale topology names stays parked.
     retained.retain(|p| {
         let panel_name = p.panel_name(cx);
-        auto_classic_only_panel_names().contains(&panel_name.as_ref())
+        (!marked && auto_classic_only_panel_names().contains(&panel_name.as_ref()))
             || !requested.iter().any(|name| name == panel_name.as_ref())
     });
     for name in dock.topology_by_name(cx).panel_names() {
         if !requested.contains(&name)
             && let Some(panel) = dock.take_panel_by_name(&name, window, cx)
         {
-            retained.push(panel);
+            if marked {
+                super::docks::park_panel(retained, panel, cx);
+            } else {
+                retained.push(panel);
+            }
         }
     }
 }
@@ -117,11 +135,13 @@ fn rail_inputs<'a, 'b>(
         .collect()
 }
 
+mod editor;
 mod rail_item;
 mod rail_model;
 mod status;
 pub(super) mod topology;
 mod window_sync;
+use editor::window_extent;
 
 use {rail_item::*, rail_model::*, status::*, topology::*};
 
@@ -156,6 +176,8 @@ impl Shell {
                 self.start_exchange_logo_prewarm(cx);
                 let classic = self.dock.read(cx).named_layout(cx);
                 let classic_panel_names = classic.panel_names();
+                let wish = self.auto_wish(cx);
+                let marked = wish.is_some();
                 let detached_names = auto_only_detached_panel_names(
                     &self.group,
                     &classic_panel_names,
@@ -163,6 +185,7 @@ impl Shell {
                 );
                 let mut auto_only_panels = detached_names
                     .iter()
+                    .filter(|_| !marked)
                     .filter_map(|name| {
                         crate::window::detached::build_panel(
                             name,
@@ -179,6 +202,10 @@ impl Shell {
                     .auto_dock_topology()
                     .cloned()
                     .unwrap_or_else(default_auto_workspace_topology);
+                if let Some(tree) = &wish {
+                    bridge::register(&self.backend, tree, cx);
+                    topology = bridge::project(tree, window_extent(window));
+                }
                 self.push_missing_auto_topology_panels(
                     &topology,
                     &mut auto_only_panels,
@@ -194,18 +221,31 @@ impl Shell {
                 // fit_shared discards local clamps but keeps the original fractions
                 // of unchanged bases while this window was in Classic. The saved shares come
                 // first: they restore a restart and any change another window made meanwhile.
-                let shares = self.backend.read(cx).auto_dock_shares().to_vec();
-                self.auto_fit.adopt(&shares);
-                self.fit_auto_topology(&mut topology, window);
+                if !marked {
+                    let shares = self.backend.read(cx).auto_dock_shares().to_vec();
+                    self.auto_fit.adopt(&shares);
+                    self.fit_auto_topology(&mut topology, window);
+                }
                 let guard_generation = self.begin_auto_topology_application();
                 let classic_only_panels = self.dock.update(cx, |dock, dock_cx| {
                     let mut classic_only_panels = auto_classic_only_panel_names()
                         .iter()
+                        .filter(|_| !marked)
                         .filter_map(|panel_name| {
                             dock.take_panel_by_name(panel_name, window, dock_cx)
                         })
                         .collect::<Vec<_>>();
-                    park_omitted(dock, &topology, &mut classic_only_panels, window, dock_cx);
+                    park_for_layout(
+                        dock,
+                        &topology,
+                        &mut classic_only_panels,
+                        marked,
+                        window,
+                        dock_cx,
+                    );
+                    if marked {
+                        dock.set_pinned_leading_panels(Vec::new(), dock_cx);
+                    }
                     dock.set_layout_editable(true, dock_cx);
                     dock.set_detach_allowed(false, dock_cx);
                     dock.set_close_allowed(true, dock_cx);
@@ -215,6 +255,12 @@ impl Shell {
                         window,
                         dock_cx,
                     );
+                    if let Some(tree) = &wish {
+                        super::presets::sections::manual_dock::activate_layout(
+                            tree, dock, window, dock_cx,
+                        );
+                        return classic_only_panels;
+                    }
                     dock.set_pinned_leading_panels(vec!["ChartTabs".into()], dock_cx);
                     // Activating a tab also opens its side dock. Restore only visible roots.
                     let mut visible = topology.clone();
@@ -233,14 +279,16 @@ impl Shell {
                     }
                     classic_only_panels
                 });
-                let actual = self
-                    .auto_fit
-                    .preferred_topology(self.dock.read(cx).topology_by_name(cx));
-                let changed = self.backend.update(cx, |backend, backend_cx| {
-                    backend.reconcile_auto_dock_topology(actual, backend_cx)
-                });
-                if changed {
-                    self.save_auto_shares(cx);
+                if !marked {
+                    let actual = self
+                        .auto_fit
+                        .preferred_topology(self.dock.read(cx).topology_by_name(cx));
+                    let changed = self.backend.update(cx, |backend, backend_cx| {
+                        backend.reconcile_auto_dock_topology(actual, backend_cx)
+                    });
+                    if changed {
+                        self.save_auto_shares(cx);
+                    }
                 }
                 let group = self.group.clone();
                 let suspended = self.backend.update(cx, |backend, _| {
@@ -303,6 +351,11 @@ impl Shell {
         if self.applied_workspace_mode != WorkspaceMode::AutoTrading {
             return;
         }
+        if let Some(mut tree) = self.auto_wish(cx) {
+            tree.retain_panels(|name| name != panel_name);
+            self.publish_editor_auto(tree, cx);
+            return;
+        }
         let topology = self
             .backend
             .read(cx)
@@ -337,6 +390,12 @@ impl Shell {
         if self.applied_workspace_mode != WorkspaceMode::AutoTrading {
             return;
         }
+        if self.backend.read(cx).presets.live_auto.engine.is_some() {
+            if let Some(tree) = self.auto_wish(cx) {
+                self.sync_editor_auto(tree, reveal, window, cx);
+            }
+            return;
+        }
         let Some(original) = self.backend.read(cx).auto_dock_topology().cloned() else {
             return;
         };
@@ -349,6 +408,7 @@ impl Shell {
         self.fit_auto_topology(&mut topology, window);
         let guard_generation = self.begin_auto_topology_application();
         self.dock.update(cx, |dock, dock_cx| {
+            dock.set_pinned_leading_panels(vec!["ChartTabs".into()], dock_cx);
             park_omitted(
                 dock,
                 &topology,
@@ -373,8 +433,7 @@ impl Shell {
     /// Build Auto-eligible panels named by `topology` but missing from this dock.
     ///
     /// MoonUI discards unknown topology names, so a saved or just-injected Assets surface cannot
-    /// activate until a live identity exists. Only [`AUTO_PANEL_ORDER`] names are created; Classic-only
-    /// surfaces stay suspended.
+    /// activate until a live identity exists. Only the editor admits kinds beyond the legacy list.
     fn push_missing_auto_topology_panels(
         &self,
         topology: &DockTopologyByName,
@@ -383,6 +442,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let live = self.dock.read(cx).topology_by_name(cx).panel_names();
+        let marked = self.backend.read(cx).presets.live_auto.engine.is_some();
         let requested = topology.panel_names();
         extra.retain(|panel| {
             requested
@@ -393,7 +453,7 @@ impl Shell {
                     .any(|name| name == panel.panel_name(cx).as_ref())
         });
         for name in requested {
-            if !AUTO_PANEL_ORDER.contains(&name.as_str()) {
+            if !(AUTO_PANEL_ORDER.contains(&name.as_str()) || marked && kind_of(&name).is_some()) {
                 continue;
             }
             if live.iter().any(|existing| existing == &name) {
@@ -426,7 +486,7 @@ impl Shell {
                 crate::window::detached::build_panel(&name, &self.group, &self.backend, window, cx)
             {
                 extra.push(panel);
-            } else if matches!(name.as_str(), "Detects" | "ChartTabs")
+            } else if (marked || matches!(name.as_str(), "Detects" | "ChartTabs"))
                 && let moon_ui::DockItem::Panel(panel) =
                     crate::persistence::dock_persist::panel_state_with_group(&name, &self.group)
                         .to_item(window, cx)
@@ -498,6 +558,9 @@ impl Shell {
             return;
         }
         let classic = self.applied_workspace_mode == WorkspaceMode::Classic;
+        if self.refit_editor([size.width.into(), size.height.into()], window, cx) {
+            return;
+        }
         let mut fit = if classic {
             self.backend
                 .read(cx)

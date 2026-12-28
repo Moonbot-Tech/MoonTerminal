@@ -1,6 +1,7 @@
 //! Auto dock topology policies, insertion, and panel re-homing.
 
 use super::*;
+use crate::persistence::panel_meta::base;
 
 /// Stable first-run order for the shared Auto topology, with pinned Charts leading operations.
 pub(in crate::shell) const AUTO_PANEL_ORDER: &[&str] = &[
@@ -54,7 +55,7 @@ pub(super) fn auto_classic_only_panel_names() -> &'static [&'static str] {
 /// Returns:
 ///     `true` for top operational surfaces; Orders and Classic-only panels are excluded.
 pub(super) fn auto_workspace_tab_is_eligible(panel_name: &str) -> bool {
-    AUTO_WORKSPACE_TAB_NAMES.contains(&panel_name)
+    AUTO_WORKSPACE_TAB_NAMES.contains(&base(panel_name))
 }
 
 /// Resolve a saved Auto tab to an eligible stable name with a deterministic Report fallback.
@@ -118,7 +119,10 @@ pub(in crate::shell) fn auto_workspace_topology_is_persistable(
 /// Names absent from the first-run order stay where they are; the requested panel is placed
 /// before the first present successor, or at the end when none remains.
 fn auto_panel_insert_index(names: &[String], panel_name: &str) -> usize {
-    let Some(desired) = AUTO_PANEL_ORDER.iter().position(|name| *name == panel_name) else {
+    let Some(desired) = AUTO_PANEL_ORDER
+        .iter()
+        .position(|name| *name == base(panel_name))
+    else {
         return names.len();
     };
     names
@@ -126,7 +130,7 @@ fn auto_panel_insert_index(names: &[String], panel_name: &str) -> usize {
         .position(|existing| {
             AUTO_PANEL_ORDER
                 .iter()
-                .position(|name| *name == existing.as_str())
+                .position(|name| *name == base(existing))
                 .is_some_and(|position| position > desired)
         })
         .unwrap_or(names.len())
@@ -269,7 +273,7 @@ fn remove_panel_name(node: &mut DockTopologyNode, panel_name: &str) {
 fn insert_auto_panel_into_chart_tabs_strip(node: &mut DockTopologyNode, panel_name: &str) -> bool {
     match node {
         DockTopologyNode::Empty => false,
-        DockTopologyNode::Panel { name } if name == "ChartTabs" => {
+        DockTopologyNode::Panel { name } if base(name) == "ChartTabs" => {
             let existing = name.clone();
             let mut names = vec![existing];
             let at = auto_panel_insert_index(&names, panel_name);
@@ -278,7 +282,7 @@ fn insert_auto_panel_into_chart_tabs_strip(node: &mut DockTopologyNode, panel_na
             true
         }
         DockTopologyNode::Panel { .. } => false,
-        DockTopologyNode::Tabs { names } if names.iter().any(|name| name == "ChartTabs") => {
+        DockTopologyNode::Tabs { names } if names.iter().any(|name| base(name) == "ChartTabs") => {
             let at = auto_panel_insert_index(names, panel_name);
             names.insert(at, panel_name.to_string());
             true
@@ -393,7 +397,7 @@ pub(super) fn auto_only_detached_panel_names(
         .iter()
         .filter(|spec| {
             spec.group == group
-                && !auto_classic_only_panel_names().contains(&spec.panel.as_str())
+                && !auto_classic_only_panel_names().contains(&base(&spec.panel))
                 && accounted.insert(spec.panel.clone())
         })
         .map(|spec| spec.panel.clone())

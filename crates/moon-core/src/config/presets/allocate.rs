@@ -105,10 +105,26 @@ fn lengths(
         return (sizes, gap * scale);
     }
     let room = extent - dividers;
-    let comfort: Vec<_> = children
-        .iter()
-        .map(|(node, _)| required(node, gap)[d])
-        .collect();
+    let mut flexible = Vec::new();
+    let mut scalable = Vec::new();
+    let mut comfort = Vec::with_capacity(children.len());
+    let mut wants = Vec::with_capacity(children.len());
+    for (i, (node, fraction)) in children.iter().enumerate() {
+        let target = required(node, gap)[d];
+        let natural = wish(node, None, d, extent);
+        if natural.is_none() {
+            scalable.push(i);
+        }
+        let want = wish(node, *fraction, d, extent)
+            .unwrap_or_else(|| {
+                flexible.push(i);
+                target
+            })
+            .max(sizes[i]);
+        // An explicit choice below chart comfort is already a concession.
+        comfort.push(target.min(want));
+        wants.push(want);
+    }
     let comfortable = comfort.iter().sum::<f32>();
     if room < comfortable {
         let scale = (extent - floor) / (comfortable + dividers - floor).max(f32::EPSILON);
@@ -117,31 +133,25 @@ fn lengths(
         }
         return (sizes, gap);
     }
-    let mut flexible = Vec::new();
-    for (i, ((node, fraction), size)) in children.iter().zip(&mut sizes).enumerate() {
-        if let Some(want) = wish(node, *fraction, d, room) {
-            *size = want.max(comfort[i]);
-        } else {
-            flexible.push(i);
-            *size = comfort[i];
-        }
-    }
-    let total = sizes.iter().sum::<f32>();
+    let total = wants.iter().sum::<f32>();
     if total > room {
         let scale = (room - comfortable) / (total - comfortable);
-        for (size, target) in sizes.iter_mut().zip(comfort) {
+        for (size, target) in wants.iter_mut().zip(comfort) {
             *size = target + (*size - target) * scale;
         }
     } else {
+        if flexible.is_empty() {
+            flexible = scalable;
+        }
         if flexible.is_empty() {
             flexible.extend(0..children.len());
         }
         let extra = (room - total) / flexible.len() as f32;
         for i in flexible {
-            sizes[i] += extra;
+            wants[i] += extra;
         }
     }
-    (sizes, gap)
+    (wants, gap)
 }
 
 /// Project the last edge directly onto the parent to avoid accumulated rounding drift.

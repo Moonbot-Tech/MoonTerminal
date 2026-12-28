@@ -43,7 +43,7 @@ fn tree(next: &mut impl FnMut() -> u32, depth: usize) -> PresetNode {
     split(axis, children)
 }
 
-/// Every split touches its boundaries and each child touches the next.
+/// Omitting or double-counting a divider leaves holes or overlaps in nested layouts.
 #[test]
 fn nested_splits_tile_the_parent() {
     let mut seed = 127_u32;
@@ -54,32 +54,88 @@ fn nested_splits_tile_the_parent() {
     for _ in 0..500 {
         let root = tree(&mut next, 4);
         let area = [(next() % 4000) as f32, (next() % 2000) as f32];
-        let slots = allocate(&root, area, 0.);
-        assert_eq!(slots[0].rect, [0., 0., area[0], area[1]]);
-        for slot in &slots {
-            let children = slots
-                .iter()
-                .filter(|s| s.path.len() == slot.path.len() + 1 && s.path.starts_with(&slot.path))
-                .collect::<Vec<_>>();
-            if children.is_empty() {
-                continue;
-            }
-            assert!((0..2).any(|d| {
-                let mut cursor = slot.rect[d];
-                for child in &children {
-                    let r = child.rect;
-                    if r[d + 2] < 0.
-                        || (r[d] - cursor).abs() > 0.002
-                        || r[1 - d] != slot.rect[1 - d]
-                        || r[3 - d] != slot.rect[3 - d]
-                    {
-                        return false;
-                    }
-                    cursor = r[d] + r[d + 2];
-                }
-                (cursor - slot.rect[d] - slot.rect[d + 2]).abs() < 0.002
-            }));
+        check_tiling(&root, area, 0.);
+        check_tiling(&root, required(&root, 8.), 8.);
+    }
+}
+
+/// Check the first and last edges and the exact distance between neighbouring slots.
+fn check_tiling(root: &PresetNode, area: [f32; 2], gap: f32) {
+    let slots = allocate(root, area, gap);
+    assert_eq!(slots[0].rect, [0., 0., area[0], area[1]]);
+    for slot in &slots {
+        let children = slots
+            .iter()
+            .filter(|s| s.path.len() == slot.path.len() + 1 && s.path.starts_with(&slot.path))
+            .collect::<Vec<_>>();
+        if children.is_empty() {
+            continue;
         }
+        assert!((0..2).any(|d| {
+            let mut cursor = slot.rect[d];
+            for child in &children {
+                let r = child.rect;
+                if r[d + 2] < 0.
+                    || (r[d] - cursor).abs() > 0.002
+                    || r[1 - d] != slot.rect[1 - d]
+                    || r[3 - d] != slot.rect[3 - d]
+                {
+                    return false;
+                }
+                cursor = r[d] + r[d + 2] + gap;
+            }
+            (cursor - gap - slot.rect[d] - slot.rect[d + 2]).abs() < 0.004
+        }));
+    }
+}
+
+/// Subtracting the divider before scaling shrinks a user's 40 percent column.
+#[test]
+fn fractions_include_the_gap() {
+    let row = split(
+        Axis::Horizontal,
+        vec![(panel("Orders"), Some(0.4)), (panel("Log"), None)],
+    );
+    assert_eq!(allocate(&row, [1000., 200.], 8.)[1].rect[2], 400.);
+}
+
+/// Forcing both charts to comfort would change a deliberately asymmetric layout.
+#[test]
+fn chart_wish_beats_comfort() {
+    let row = split(
+        Axis::Horizontal,
+        vec![
+            (panel("ChartTabs"), Some(0.3)),
+            (panel("ChartTabs~copy"), Some(0.7)),
+        ],
+    );
+    let slots = allocate(&row, [1600., 200.], 0.);
+    assert!((slots[1].rect[2] - 480.).abs() < 0.001);
+    assert_eq!(slots[2].rect[2], 1120.);
+}
+
+/// Distributing unused space equally would stretch the one-line strip.
+#[test]
+fn spare_room_spares_natural_and_fixed_heights() {
+    for height in [None, Some(26.)] {
+        let row = split(
+            Axis::Vertical,
+            vec![
+                (
+                    PresetNode::Panel {
+                        name: "DetectsStrip".into(),
+                        fixed_px: height,
+                        bare: true,
+                    },
+                    None,
+                ),
+                (panel("Log"), Some(0.5)),
+                (panel("Orders"), Some(0.4)),
+            ],
+        );
+        let slots = allocate(&row, [600., 1000.], 0.);
+        assert_eq!(slots[1].rect[3], 26.);
+        assert_eq!(slots[2].rect[3], 537.);
     }
 }
 
