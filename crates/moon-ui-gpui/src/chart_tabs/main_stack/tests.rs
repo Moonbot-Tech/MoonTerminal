@@ -1,7 +1,18 @@
-//! Regression coverage for Main-chart Escape state transitions.
+//! Main chart presentation and Escape state transitions.
 
 // NOT `use super::*`: the parent imports `gpui::*`, whose `test` macro shadows `#[test]`.
 use super::{chart_shown, remap_active_index, stack_toggle_target, take_active_close_index};
+
+impl super::MainChartStack {
+    /// Expand the first tile and expose the same list handle used by the mounted stack.
+    pub(in crate::chart_tabs) fn expand_for_scroll(
+        &mut self,
+        cx: &mut gpui::Context<Self>,
+    ) -> moon_ui::MoonVirtualListScrollHandle {
+        self.toggle_from_chart(0, cx);
+        self.scroll.clone()
+    }
+}
 
 /// Full bleed keeps the other charts alive off screen, where they draw no book.
 #[test]

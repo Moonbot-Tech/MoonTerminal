@@ -65,6 +65,7 @@ impl MainChartStack {
             max_charts_evict: None,
             measured: Rc::new(Cell::new(Size::default())),
             host_visible: true,
+            applied_visible: HashSet::new(),
             scroll: MoonVirtualListScrollHandle::new(),
         };
         if let Some((core, market)) = focus_open {

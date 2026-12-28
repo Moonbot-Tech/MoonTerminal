@@ -1,4 +1,4 @@
-//! Synthetic measurements of render-order ownership costs.
+//! Add stack behavior and synthetic measurements of render-order ownership costs.
 
 use std::hint::black_box;
 use std::rc::Rc;
@@ -86,3 +86,4 @@ fn probe_startup_chart_restore_lookups() {
 }
 
 mod closed_anchor;
+mod scroll;
