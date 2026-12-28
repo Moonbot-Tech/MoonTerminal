@@ -1,9 +1,11 @@
 //! Reconstruct a crash section from named fields. No raw diagnostics file is consulted.
 
-use super::runs::{self, CrashRecord, Incident, RunRecord};
-use crate::applog;
-
-const UNKNOWN: &str = "неизвестно";
+use super::{
+    UNKNOWN,
+    input::{CrashFacts, SystemFacts},
+    runs::{self, Incident, RunRecord},
+    stamp,
+};
 
 /// The record contains native numbers without a platform tag. Supply the writer's platform.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -183,16 +185,17 @@ fn frame(raw: &str, panic: bool) -> Option<String> {
     }
 }
 
+/// Only numeric values from the writer's named counters are exportable.
+pub(super) fn counter(raw: Option<&str>, key: &str) -> Option<u64> {
+    raw?.split_whitespace().find_map(|s| {
+        let (field, value) = s.split_once('=')?;
+        let n = value.strip_suffix("MiB").unwrap_or(value);
+        (field == key).then(|| n.parse().ok()).flatten()
+    })
+}
+
 /// Select only numeric process counters. Never copy a foreign diagnostic line wholesale.
 fn process(raw: Option<&str>, platform: Platform) -> String {
-    let raw = raw.unwrap_or_default();
-    let counter = |key: &str| {
-        raw.split_whitespace().find_map(|s| {
-            let (field, value) = s.split_once('=')?;
-            let n = value.strip_suffix("MiB").unwrap_or(value);
-            (field == key).then(|| n.parse::<u64>().ok()).flatten()
-        })
-    };
     let keys: &[&str] = match platform {
         Platform::Windows => &[
             "working_set",
@@ -210,10 +213,11 @@ fn process(raw: Option<&str>, platform: Platform) -> String {
         } else {
             ""
         };
-        let value = counter(key).map_or_else(|| UNKNOWN.into(), |n| format!("{n}{unit}"));
+        let value = counter(raw, key).map_or_else(|| UNKNOWN.into(), |n| format!("{n}{unit}"));
         line.push_str(&format!(" {key}={value}"));
         if *key == "working_set" {
             let peak = raw
+                .unwrap_or_default()
                 .split_once("(peak ")
                 .and_then(|(_, s)| s.split_once("MiB)"))
                 .and_then(|(n, _)| n.parse::<u64>().ok());
@@ -226,7 +230,8 @@ fn process(raw: Option<&str>, platform: Platform) -> String {
 }
 
 /// Build and uptime belong to the matching launch only.
-fn build(run: Option<&RunRecord>, event: &Incident) -> Vec<Field> {
+fn build(run: Option<&RunRecord>, event: &Incident, system: &SystemFacts) -> Vec<Field> {
+    let same = run.filter(|r| system.same_build(r)).map(|_| system);
     let uptime = run
         .and_then(|r| event.at.checked_sub(r.start))
         .filter(|n| *n >= 0)
@@ -238,29 +243,41 @@ fn build(run: Option<&RunRecord>, event: &Incident) -> Vec<Field> {
     vec![
         lit("  build: moonterminal="),
         external(run.map(|r| r.build.as_str())),
-        lit(format!(
-            " release_base={UNKNOWN} moonui={UNKNOWN}, uptime {uptime}"
-        )),
+        lit(" release_base="),
+        external(same.and_then(|s| s.release_base.as_deref())),
+        lit(" moonui="),
+        external(same.and_then(|s| s.moon_ui.as_deref())),
+        lit(format!(", uptime {uptime}")),
     ]
 }
 
-/// A survived panic is reported elsewhere. Use the incident selected by the verdict.
-pub fn section(
-    crash: &CrashRecord,
-    run: Option<&RunRecord>,
-    platform: Platform,
-) -> Option<Section> {
-    let run = run.filter(|r| r.id == crash.id);
+/// Render only fatal evidence and any earlier unresolved cause from the same launch.
+pub fn section(facts: &CrashFacts, system: &SystemFacts) -> Option<Section> {
+    let crash = &facts.crash;
+    let platform = facts.platform;
+    let run = facts.own_run();
     let assessment = runs::verdict(run, Some(crash));
     let event = assessment.fatal.as_ref()?;
-    let at = event.at;
-    let (date, time) = applog::split_unix_ms(at);
-    let stamp = match (date.get(8..10), date.get(5..7), time.get(..8)) {
-        (Some(d), Some(m), Some(t)) if at > 0 => format!("{d}.{m} {t} UTC"),
-        _ => UNKNOWN.into(),
+    let when = stamp(event.at, false);
+    let stamp = if event.at > 0 && when != UNKNOWN {
+        format!("{when} UTC")
+    } else {
+        UNKNOWN.into()
     };
     let mut lines = vec![vec![lit(format!("==== ЗАПИСЬ О ПАДЕНИИ, {stamp} ===="))]];
-    let mut version = build(run, event);
+    if let Some(first) = assessment
+        .unresolved
+        .first()
+        .filter(|first| *first != event)
+    {
+        lines.push(vec![
+            lit("  cause: PANIC at "),
+            location(first),
+            lit(": "),
+            external(first.text.as_deref()),
+        ]);
+    }
+    let mut version = build(run, event, system);
     let panic = assessment.kind == Some(runs::Kind::Panic);
     if panic {
         lines.push(vec![

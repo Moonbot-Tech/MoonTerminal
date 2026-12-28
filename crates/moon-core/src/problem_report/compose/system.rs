@@ -1,6 +1,60 @@
 //! Current launch and independently measured system values.
 
 use super::*;
+use crate::config::{Language, UiThemeMode, presets::PresetMode};
+
+/// Render a fixed window kind and only its public details.
+pub(super) fn window(value: &Window, cleaner: &mut Cleaner) -> String {
+    match value {
+        Window::Main { mode, layout } => {
+            let mode = match mode {
+                PresetMode::Manual => "MANUAL",
+                PresetMode::Auto => "AUTO",
+            };
+            let preset = match layout {
+                Layout::Classic => "Классика",
+                Layout::Arbitrage => "Арбитраж",
+                Layout::Scalping => "Скальпинг",
+                Layout::Autopilot => "Автопилот",
+                Layout::Personal => "свой пресет",
+            };
+            format!("главное ({mode}, {preset})")
+        }
+        Window::Orders { grouped: true } => "Ордера · группа".into(),
+        Window::Orders { grouped: false } => "Ордера".into(),
+        Window::Deal { coin } => format!("Сделка {}", quote(cleaner, Some(coin))),
+        Window::Report => "Отчёт".into(),
+        Window::Analytics => "Аналитика".into(),
+        Window::Strategies => "Стратегии".into(),
+        Window::Other => "другое".into(),
+    }
+}
+
+/// Theme names are product vocabulary even when a strategy has the same name.
+fn theme(value: UiThemeMode) -> &'static str {
+    match value {
+        UiThemeMode::Light => "светлая",
+        UiThemeMode::Dark => "тёмная",
+        UiThemeMode::Graphite => "графит",
+        UiThemeMode::Obsidian => "обсидиан",
+        UiThemeMode::LightExperimental => "светлая (экспериментальная)",
+        UiThemeMode::DarkExperimental => "тёмная (экспериментальная)",
+    }
+}
+
+/// The file has one language regardless of the interface locale.
+fn language(value: Language) -> &'static str {
+    match value {
+        Language::Ru => "русский",
+        Language::En => "английский",
+        Language::Es => "испанский",
+        Language::Uk => "украинский",
+        Language::Tr => "турецкий",
+        Language::Pt => "португальский",
+        Language::Vi => "вьетнамский",
+        Language::Zh => "китайский",
+    }
+}
 
 /// Include release metadata only when observed for this build.
 pub(super) fn version(build: Option<&str>, release: Option<&str>, cleaner: &mut Cleaner) -> String {
@@ -36,9 +90,10 @@ pub(super) fn render(s: &SystemFacts, at: Option<i64>, cleaner: &mut Cleaner) ->
         || UNKNOWN.into(),
         |n| format!("{n} {}", plural(n as u64, ["поток", "потока", "потоков"])),
     );
-    let ram = s
-        .ram_mb
-        .map_or_else(|| UNKNOWN.into(), |mb| format!("{} ГБ", mb as f64 / 1024.0));
+    let ram = s.ram_mb.map_or_else(
+        || UNKNOWN.into(),
+        |mb| format!("{} ГБ", mb.saturating_add(512) / 1024),
+    );
     let screens = list(s.screens.iter().map(|d| {
         let scale = d
             .scale
@@ -61,11 +116,11 @@ pub(super) fn render(s: &SystemFacts, at: Option<i64>, cleaner: &mut Cleaner) ->
         number(s.gpu_percent, "%"),
         number(s.fps, "")
     );
-    let windows = list(s.windows.iter().map(|v| quote(cleaner, Some(v))));
+    let windows = list(s.windows.iter().map(|v| window(v, cleaner)));
     let style = format!(
         "тема {}, {}, шрифт {}",
-        quote(cleaner, s.theme.as_deref()),
-        quote(cleaner, s.language.as_deref()),
+        s.theme.map_or(UNKNOWN, theme),
+        s.language.map_or(UNKNOWN, language),
         number(s.font_percent, "%")
     );
     let crashes = match (s.crashes_in_day, at) {

@@ -1,11 +1,23 @@
 //! Only named fields from the two writers may appear in the crash section.
 
 use super::*;
+use crate::problem_report::runs::CrashRecord;
+
+/// Populate only the record and platform supplied by the isolated writer.
+fn fields(crash: &CrashRecord, platform: Platform) -> Section {
+    let facts = CrashFacts {
+        crash: crash.clone(),
+        run: None,
+        platform,
+        main_thread: None,
+        posix_system: None,
+    };
+    section(&facts, &SystemFacts::default()).unwrap()
+}
 
 /// Join fixture fields to inspect the allowlist independently of redaction.
 fn render(crash: &CrashRecord, platform: Platform) -> String {
-    section(crash, None, platform)
-        .unwrap()
+    fields(crash, platform)
         .into_iter()
         .map(|line| {
             line.into_iter()
@@ -84,7 +96,7 @@ fn panic_marks_untrusted_fields() {
         }],
         ..Default::default()
     };
-    let fields = section(&crash, None, Platform::Posix).unwrap();
+    let fields = fields(&crash, Platform::Posix);
     let external: Vec<_> = fields
         .into_iter()
         .flatten()

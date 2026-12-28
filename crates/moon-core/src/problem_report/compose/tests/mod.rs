@@ -48,7 +48,7 @@ fn file(name: &str, input: &ReportInput) -> Report {
         |s, l| clean_record(&mut cleaner, s, l),
         |_, _| {},
     );
-    compose(input, &mut cleaner, blocks)
+    compose(input, &mut cleaner, &blocks)
 }
 
 /// Show the first differing line without dumping a whole report to the console.
@@ -91,7 +91,7 @@ macro_rules! golden {
 
 golden!(
     deal, badtime, windows, linux, panic, frozen, waiting, hidden, silent, feed_off, compact,
-    no_cores, no_disk, update, second, empty
+    no_cores, no_disk, update, second, empty, order, trade, fault
 );
 
 /// A build label or system default must never supply an unrelated measured value.
@@ -147,7 +147,7 @@ fn native_module_is_still_cleaned() {
         ..Default::default()
     })
     .unwrap();
-    let text = compose(&i, &mut cleaner, Vec::new()).text;
+    let text = compose(&i, &mut cleaner, &[]).text;
     assert!(text.contains("<адрес>+0x01234"));
     assert!(!text.contains("HiddenModule"));
     assert!(!text.contains("private/"));
@@ -242,12 +242,13 @@ fn bounded_tables_and_multibyte_words() {
         150
     ];
     let mut cleaner = Cleaner::new(Default::default()).unwrap();
-    let report = compose(&i, &mut cleaner, vec![]);
+    let report = compose(&i, &mut cleaner, &[]);
     assert_eq!(report.text.matches("EXCHANGE_LONG_").count(), 60);
     assert!(report.text.contains("10060"));
     assert!(report.text.contains(&format!("{}…", "я".repeat(7999))));
     assert!(report.text.contains("… ещё 54"));
-    assert!(report.text.contains("… ещё 55"));
+    assert!(report.text.contains("Ядро 1       ещё 145"));
+    assert_eq!(report.text.matches("впервые увидел").count(), 5 + 96);
     assert!(report.text.len() < 3_000_000);
     assert_eq!(report.sections.len(), 1);
 }
@@ -256,9 +257,9 @@ fn bounded_tables_and_multibyte_words() {
 #[test]
 fn head_alone_exceeds_limit() {
     let mut i = input();
-    i.system.windows = vec!["я".repeat(1_501_000)];
+    i.system.os = Some("я".repeat(1_501_000));
     let mut cleaner = Cleaner::new(Default::default()).unwrap();
-    let report = compose(&i, &mut cleaner, vec![]);
+    let report = compose(&i, &mut cleaner, &[]);
     assert!(report.text.len() <= 3_000_000);
     assert!(report.text[report.sections[0].range.clone()].ends_with("… файл урезан"));
 }
@@ -267,7 +268,7 @@ fn head_alone_exceeds_limit() {
 #[test]
 fn unavailable_sources_have_one_explanation_each() {
     use logs::{CoverageState, Reason};
-    let blocks = [
+    let blocks: Vec<_> = [
         CoverageState::NoLines,
         CoverageState::Busy,
         CoverageState::StreamOff,
@@ -284,7 +285,7 @@ fn unavailable_sources_have_one_explanation_each() {
     })
     .collect();
     let mut cleaner = Cleaner::new(Default::default()).unwrap();
-    let report = compose(&input(), &mut cleaner, blocks);
+    let report = compose(&input(), &mut cleaner, &blocks);
     for (uid, expected) in [
         (10, "строк нет, причина неизвестна"),
         (11, "занят другой программой"),
@@ -328,10 +329,383 @@ fn gaps_in_summary_and_body() {
         },
         records: Vec::new(),
     };
-    let text = compose(&i, &mut cleaner, vec![block]).text;
+    let text = compose(&i, &mut cleaner, &[block]).text;
     assert!(text.contains("07:52 (UTC-3:30)"));
     assert_eq!(text.matches("10:58:10 .. 11:09:40").count(), 2);
     assert!(text.contains("выброшено 18 204 строки"));
     assert!(text.contains("убрано 11 строк, похожих на секрет"));
     assert_eq!(text.matches("защищённые строки со старого края").count(), 2);
+}
+
+/// The snapshot and retained logs must outlive the UI call that starts collection.
+#[test]
+fn worker_owns_all_inputs() {
+    /// Reject borrowed handles or thread-local state at compile time.
+    fn transferable<T: Send + 'static>() {}
+    transferable::<ReportInput>();
+    transferable::<Vec<LogBlock>>();
+}
+
+/// Rejoining the preview must reproduce every byte even at a cut inside a scalar.
+fn preview(report: &Report) {
+    assert!(report.text.len() <= 3_000_000);
+    let slices = report
+        .sections
+        .iter()
+        .map(|s| &report.text[s.range.clone()])
+        .collect::<Vec<_>>();
+    assert_eq!(slices.join("\n\n\n"), report.text);
+}
+
+/// An edit cannot consume the newest row of any previously complete log.
+#[test]
+fn edited_words_keep_all_sources() {
+    let mut i = input();
+    i.words = "ok".into();
+    let mut launch = run();
+    for uid in 1..=2 {
+        i.logs.cores.push(crate::problem_report::tests::source(
+            uid,
+            "UNIT",
+            &mut launch,
+        ));
+    }
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let cap = budget(&i, &mut cleaner);
+    let blocks: Vec<_> = [
+        logs::Source::Terminal,
+        logs::Source::Core(1),
+        logs::Source::Core(2),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, source)| {
+        let records = (0..cap / 3 / 2000)
+            .map(|row| logs::CleanRecord {
+                at_ms: CLICK,
+                text: format!("{index}:{row:04} {}", "я".repeat(996)),
+                dropped_bytes: 0,
+            })
+            .collect();
+        LogBlock {
+            source,
+            records,
+            state: logs::CoverageState::Whole,
+            notes: logs::Notes {
+                offset_secs: Some(0),
+                ..Default::default()
+            },
+        }
+    })
+    .collect();
+    let size = blocks.iter().map(LogBlock::bytes).sum::<usize>();
+    assert!((2_940_000..=cap).contains(&size));
+    for words in ["ok".into(), "я".repeat(8000), "🟢".repeat(8000)] {
+        i.words = words;
+        assert_eq!(cap, budget(&i, &mut cleaner));
+        let report = compose(&i, &mut cleaner, &blocks);
+        preview(&report);
+        assert!(report.text.contains(&i.words));
+        assert_eq!(report.sections.len(), 4);
+        assert_eq!(report.text.matches("полный").count(), 3);
+        for (block, section) in blocks.iter().zip(&report.sections[1..]) {
+            let (_, rows) = report.text[section.range.clone()].split_once('\n').unwrap();
+            assert!(
+                rows.lines()
+                    .eq(block.records.iter().map(|r| r.text.as_str()))
+            );
+        }
+    }
+}
+
+/// A tiny remainder moves the cut marker into the preceding section, otherwise it gets its own.
+#[test]
+fn cut_before_or_inside_the_next_section() {
+    for size in [2_999_999, 3_000_001] {
+        let mut r = Report::default();
+        assert!(r.append("head", "abc"));
+        let body = format!("x{}", "я".repeat((size - 7) / 2));
+        if r.append("log", &body) {
+            assert_eq!(r.text.len(), 2_999_999);
+            assert!(!r.append("next", "lost"));
+        }
+        assert_eq!(r.sections.len(), 2);
+        preview(&r);
+        assert!(r.text.ends_with("… файл урезан"));
+    }
+}
+
+/// A single large build must not overflow Rust's width or pad the other rows to its size.
+#[test]
+fn oversized_foreign_cell() {
+    let mut i = case("compact");
+    i.cores[0].build = Some("я".repeat(70_000));
+    i.cores.push(CoreFacts {
+        uid: 8,
+        exchange: Some("а".repeat(65)),
+        ..Default::default()
+    });
+    let text = file("compact", &i).text;
+    for ch in ["я", "а"] {
+        assert!(text.contains(&format!("{}…", ch.repeat(63))));
+    }
+    assert!(text.len() < 5000);
+}
+
+/// Private names may coincide with product labels. No caption can supply a private group name.
+#[test]
+fn fixed_words_survive_vocabulary_collisions() {
+    let mut i = case("hidden");
+    i.table.as_mut().unwrap().rows[0].hidden_by = Some(Filter::Strategy);
+    i.origin = case("trade").origin;
+    i.system.windows = vec![
+        Window::Main {
+            mode: crate::config::presets::PresetMode::Manual,
+            layout: Layout::Personal,
+        },
+        Window::Orders { grouped: true },
+    ];
+    let mut cleaner = Cleaner::new(clean::KnownValues {
+        groups: vec!["BTC".into()],
+        coins: vec!["BTC".into()],
+        strategies: ["LONG", "реальные", "все", "светлая", "русский"]
+            .into_iter()
+            .enumerate()
+            .map(|(n, word)| (3, n as u64, word.into()))
+            .collect(),
+        ..Default::default()
+    })
+    .unwrap();
+    let report = compose(&i, &mut cleaner, &[]);
+    for expected in [
+        "сторона      LONG",
+        "фильтром «стратегия: есть»",
+        "вид реальные",
+        "происхождение все",
+        "тема светлая, русский",
+        "главное (MANUAL, свой пресет), Ордера · группа",
+    ] {
+        assert!(report.text.contains(expected), "{expected}");
+    }
+    assert!(!report.text.contains("BTC"));
+}
+
+/// The native handler can run after a secondary panic. The original cause still belongs in the file.
+#[test]
+fn aborted_panic_owns_the_origin() {
+    let mut i = case("panic");
+    let crash = &mut i.last_crash.as_mut().unwrap().crash;
+    crash.panics[0].sequence = 2;
+    crash.panics[0].aborted = true;
+    crash.panics.push(runs::Incident {
+        at: at(11, 19, 39),
+        sequence: 1,
+        text: Some("first cause".into()),
+        location: Some("client/src/root.rs:1:2".into()),
+        ..Default::default()
+    });
+    crash.count = 2;
+    crash.native = fixtures::crash("windows").crash.native;
+    i.pressed_at += 86_400_000;
+    i.system.crashes_in_day = Some(0);
+    let text = file("panic", &i).text;
+    assert!(text.contains("27.12 11:19:40, паника"));
+    assert!(text.contains("место        moon-ui-gpui/src/panels/report/rows.rs:218:31"));
+    assert!(text.contains("cause: PANIC at client/src/root.rs:1:2: first cause"));
+    assert!(!text.contains("за сутки одно"));
+}
+
+/// Never borrow release metadata across builds or treat another module as our own.
+#[test]
+fn different_revision_and_foreign_frame() {
+    let mut i = case("linux");
+    let facts = i.last_crash.as_mut().unwrap();
+    facts.run.as_mut().unwrap().build = "abcdef123".into();
+    facts.posix_system = Some(PosixSystem::MacOs);
+    facts
+        .crash
+        .native
+        .as_mut()
+        .unwrap()
+        .frames
+        .insert(0, "other +0x40".into());
+    let text = file("linux", &i).text;
+    assert!(text.contains("место        0x00007FF6A1BA4F2C"));
+    assert!(text.contains("отчёт мог сделать сам macOS"));
+    assert!(text.contains("release_base=неизвестно moonui=неизвестно"));
+}
+
+/// Stopping observation does not establish recovery or a continuing outage.
+#[test]
+fn stopped_observation_in_both_runs() {
+    let mut i = case("compact");
+    i.cores[0].drops.count = 1;
+    i.cores[0].drops.drops.push(LinkDrop {
+        lost_ms: CLICK - 3000,
+        back_ms: None,
+        ended_ms: Some(CLICK - 1000),
+    });
+    let mut r = run();
+    r.facts.entries.push(runs::Fact::LinkDrop {
+        uid: 3,
+        from: CLICK - 3000,
+        to: Some(CLICK - 1000),
+        observation_ended: Some(true),
+    });
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    for origin in [
+        Origin::StatusBar,
+        Origin::Frozen {
+            since: CLICK,
+            run: Box::new(r),
+        },
+    ] {
+        i.origin = origin;
+        let text = compose(&i, &mut cleaner, &[]).text;
+        assert!(text.contains("наблюдение остановлено в 11:22:15"));
+        assert!(!text.contains("ещё не восстановлена"));
+        assert!(!text.contains("связь и ордера неизвестны"));
+    }
+    i.origin = Origin::Frozen {
+        since: CLICK,
+        run: Box::new(run()),
+    };
+    assert!(
+        compose(&i, &mut cleaner, &[])
+            .text
+            .contains("связь и ордера неизвестны")
+    );
+}
+
+/// Only both memory thresholds together warrant a warning, with exact comparisons at the boundary.
+#[test]
+fn memory_growth_thresholds() {
+    let mut i = input();
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    for (start, end, expected) in [
+        (1434, 1435, false),
+        (1000, 1511, false),
+        (2049, 2561, false),
+        (2048, 2560, true),
+    ] {
+        i.memory = vec![
+            MemorySample {
+                at: CLICK - 5000,
+                rss_mb: start,
+            },
+            MemorySample {
+                at: CLICK,
+                rss_mb: end,
+            },
+        ];
+        assert_eq!(
+            compose(&i, &mut cleaner, &[]).text.contains("выросла"),
+            expected
+        );
+    }
+}
+
+/// A busy core cannot evict other findings, and a release keeps its coin across the detail cut.
+#[test]
+fn repeated_receipts_leave_room_for_other_observations() {
+    let mut i = case("compact");
+    let h = &mut i.cores[0].history;
+    h.complete_from_ms = Some(CLICK - 1_043_000);
+    h.events.push(HistoryEvent {
+        at_ms: CLICK - 1000,
+        kind: EventKind::Waiting {
+            uid: 31,
+            coin: "SOLUSDT".into(),
+            created_ms: None,
+        },
+    });
+    for uid in 100..200 {
+        h.events.push(HistoryEvent {
+            at_ms: CLICK - 500,
+            kind: EventKind::FirstSeen {
+                uid,
+                coin: "SOL".into(),
+                created_ms: at(23, 50, 0) - 86_400_000,
+                with_new_market: false,
+                skew_ms: Some(0),
+            },
+        });
+    }
+    h.events.push(HistoryEvent {
+        at_ms: CLICK,
+        kind: EventKind::Released { uid: 31 },
+    });
+    let other = case("windows");
+    i.survived_panics = other.survived_panics;
+    i.memory = other.memory;
+    i.freezes = other.freezes;
+    i.system.ram_mb = Some(32678);
+    let text = file("compact", &i).text;
+    let (notes, _) = text.split_once("\nЯДРА").unwrap();
+    assert!(notes.contains("ордер (196) SOL открыт на ядре в 26.12 23:50:00"));
+    assert!(!notes.contains("ордер (195)"));
+    for expected in ["ещё 96", "терминал поймал сбой", "замер на", "выросла с"]
+    {
+        assert!(notes.contains(expected));
+    }
+    assert!(text.contains("история за 17 мин 23 с"));
+    assert!(text.contains("отпущены      1   SOLUSDT (31)"));
+    assert!(text.contains("16 потоков, 32 ГБ"));
+}
+
+/// Ring-only rows need no disk clock warning. Each independent loss must still be named.
+#[test]
+fn coverage_explains_clock_and_owner_gaps() {
+    let block = LogBlock {
+        source: logs::Source::Core(3),
+        state: logs::CoverageState::Cut,
+        notes: logs::Notes {
+            memory_lines: 1,
+            outside_writer: 1234,
+            clock_ran_back: true,
+            disk_off_from: Some(CLICK),
+            disk_on_from: Some(CLICK - 5000),
+            unresolved_near_window: 7,
+            ownership_unproven: true,
+            ..Default::default()
+        },
+        records: vec![logs::CleanRecord {
+            at_ms: CLICK,
+            text: "ok".into(),
+            dropped_bytes: 0,
+        }],
+    };
+    let mut cleaner = Cleaner::new(Default::default()).unwrap();
+    let text = compose(&input(), &mut cleaner, &[block]).text;
+    assert!(!text.contains("часы ядра не сверены"));
+    for expected in [
+        "строк без известного источника: 1 234",
+        "часы переведены назад",
+        "включена с 11:22:11",
+        "выключена с 11:22:16",
+        "без подтверждённого времени: 7",
+        "чей это лог, не доказано",
+    ] {
+        assert!(text.contains(expected), "{expected}");
+    }
+}
+
+/// Wrapped secrets must pass the cleaner as a single record, including continuation lines.
+#[test]
+fn multiline_record_is_cleaned_before_export() {
+    let mut cleaner = Cleaner::new(clean::KnownValues {
+        secrets: vec!["AmberRune".into()],
+        ..Default::default()
+    })
+    .unwrap();
+    for source in [logs::Source::Terminal, logs::Source::Core(1)] {
+        let line = clean_record(
+            &mut cleaner,
+            source,
+            "11:00:00.000\tINFO\tapp\tstart Amber\n  Rune end",
+        )
+        .unwrap();
+        assert!(line.contains("start") && line.contains("end"));
+        assert!(!line.contains("Amber") && !line.contains("Rune"));
+    }
 }

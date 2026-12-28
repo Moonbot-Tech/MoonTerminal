@@ -3,23 +3,7 @@
 use super::*;
 use logs::{CoverageState, Notes, Omission, Reason, Source};
 
-/// Collector evidence for writer and clock changes within the window.
-struct Changes {
-    outside_writer: usize,
-    clock_ran_back: bool,
-    disk_off_from: Option<i64>,
-    disk_on_from: Option<i64>,
-}
-
-/// Only evidence the collector kept apart names a writer gap or a changed setting.
-fn changes(n: &Notes) -> Changes {
-    Changes {
-        outside_writer: n.outside_writer,
-        clock_ran_back: n.clock_ran_back,
-        disk_off_from: n.disk_off_from,
-        disk_on_from: n.disk_on_from,
-    }
-}
+use crate::util::fmt::group_thousands;
 
 /// Name each refusal without disclosing a file name or an operating-system error.
 fn reason(value: Reason) -> &'static str {
@@ -35,19 +19,6 @@ fn reason(value: Reason) -> &'static str {
     }
 }
 
-/// Decimal groups keep large omissions legible.
-fn count(n: usize) -> String {
-    let digits = n.to_string();
-    let mut s = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i != 0 && (digits.len() - i).is_multiple_of(3) {
-            s.push(' ');
-        }
-        s.push(c);
-    }
-    s
-}
-
 /// Keep the same interval and count in the summary and the inline marker.
 fn gap(o: &Omission, protected: bool, inline: bool) -> String {
     let prefix = if protected {
@@ -55,7 +26,7 @@ fn gap(o: &Omission, protected: bool, inline: bool) -> String {
     } else {
         ""
     };
-    let n = count(o.lines);
+    let n = group_thousands(&o.lines.to_string());
     let at = format!("{} .. {}", time(o.from_ms), time(o.to_ms));
     if inline {
         let noun = plural(o.lines as u64, ["строка", "строки", "строк"]);
@@ -76,41 +47,46 @@ fn memory(n: usize) -> String {
     }
 }
 
-/// Changes of setting and gaps without any writer are distinct from a disabled stream.
-fn add_changes(details: &mut Vec<String>, c: Changes) {
-    if let Some(at) = c.disk_on_from {
-        details.push(format!("запись на диск включена с {}", time(at)));
-    }
-    if let Some(at) = c.disk_off_from {
-        details.push(format!("запись на диск выключена с {}", time(at)));
-    }
-    if c.clock_ran_back {
-        details.push("часы переведены назад".into());
-    }
-    if c.outside_writer != 0 {
-        details.push(format!(
-            "строк без известного источника: {}",
-            count(c.outside_writer)
-        ));
-    }
-}
-
 /// A single leading status with the observed causes of incomplete coverage.
 fn status(input: &ReportInput, block: &LogBlock) -> String {
-    let n = &block.notes;
+    let Notes {
+        offset_secs,
+        memory_lines,
+        incomplete,
+        malformed,
+        unlabelled,
+        labelled_from,
+        commands,
+        outside_writer,
+        unresolved_near_window,
+        ownership_unproven,
+        clock_ran_back,
+        disk_off_from,
+        disk_on_from,
+        cleaner_drops,
+        ref skipped_days,
+        read_limit,
+        ref middle,
+        ref protected,
+        shortened,
+        last_ms,
+    } = block.notes;
     let mut parts = vec![match block.state {
         CoverageState::Whole => "полный".into(),
         CoverageState::Cut => "урезан".into(),
         CoverageState::StreamOff => "поток выключен".into(),
-        CoverageState::DiskOff => "запись на диск выключена".into(),
+        CoverageState::DiskOff => disk_off_from.map_or_else(
+            || "запись на диск выключена".into(),
+            |at| format!("запись на диск выключена с {}", time(at)),
+        ),
         CoverageState::Busy => "занят другой программой".into(),
         CoverageState::NoLines => "строк нет, причина неизвестна".into(),
         CoverageState::NotTaken(r) => format!("не взят: {}", reason(r)),
     }];
-    if n.memory_lines != 0 {
-        parts.push(memory(n.memory_lines));
+    if memory_lines != 0 {
+        parts.push(memory(memory_lines));
     }
-    if let Some(o) = &n.middle {
+    if let Some(o) = middle {
         parts.push(gap(o, false, false));
         if let Some(a) = input
             .logs
@@ -118,57 +94,69 @@ fn status(input: &ReportInput, block: &LogBlock) -> String {
             .filter(|a| block.source == Source::Core(a.uid))
         {
             let marker = crate::applog::task_marker(a.task);
-            if n.protected.is_none() && block.records.iter().any(|r| r.text.contains(&marker)) {
+            if protected.is_none() && block.records.iter().any(|r| r.text.contains(&marker)) {
                 parts.push(format!("строки задачи {marker} оставлены"));
             }
         }
     }
-    if let Some(o) = &n.protected {
+    if let Some(o) = protected {
         parts.push(gap(o, true, false));
     }
-    if n.shortened != 0 {
-        parts.push(format!("сообщений сокращено: {}", count(n.shortened)));
+    if shortened != 0 {
+        parts.push(format!(
+            "сообщений сокращено: {}",
+            group_thousands(&shortened.to_string())
+        ));
     }
-    if n.unlabelled != 0 {
-        if let Some(start) = n.labelled_from {
+    if unlabelled != 0 {
+        if let Some(start) = labelled_from {
             let t = time(start);
             parts.push(format!(
                 "с {t}, лог до обновления {} не взят",
                 t.get(..5).unwrap_or(UNKNOWN)
             ));
         } else {
-            parts.push(format!("строк без меток: {}", count(n.unlabelled)));
+            parts.push(format!(
+                "строк без меток: {}",
+                group_thousands(&unlabelled.to_string())
+            ));
         }
     }
-    if n.read_limit {
+    if read_limit {
         parts.push("достигнут предел чтения".into());
     }
-    if n.incomplete != 0 {
-        parts.push(format!("незаконченных строк: {}", count(n.incomplete)));
-    }
-    if n.malformed != 0 {
+    if incomplete != 0 {
         parts.push(format!(
-            "не удалось разобрать строк: {}",
-            count(n.malformed)
+            "незаконченных строк: {}",
+            group_thousands(&incomplete.to_string())
         ));
     }
-    for &r in &n.skipped_days {
+    if malformed != 0 {
+        parts.push(format!(
+            "не удалось разобрать строк: {}",
+            group_thousands(&malformed.to_string())
+        ));
+    }
+    for &r in skipped_days {
+        if block.state == CoverageState::DiskOff && r == Reason::Missing {
+            continue;
+        }
         if block.state != CoverageState::NotTaken(r) && !parts.iter().any(|s| s == reason(r)) {
             parts.push(reason(r).into());
         }
     }
-    if n.cleaner_drops != 0 {
+    if cleaner_drops != 0 {
         let noun = plural(
-            n.cleaner_drops as u64,
+            cleaner_drops as u64,
             ["строка, похожая", "строки, похожие", "строк, похожих"],
         );
         parts.push(format!(
             "убрано {} {noun} на секрет",
-            count(n.cleaner_drops)
+            group_thousands(&cleaner_drops.to_string())
         ));
     }
     if let Source::Core(uid) = block.source {
-        if n.offset_secs.is_none() && !block.records.is_empty() {
+        if offset_secs.is_none() && memory_lines < block.records.len() {
             parts.push("часы ядра не сверены".into());
         }
         if let Some(core) = input.cores.iter().find(|c| c.uid == uid) {
@@ -181,15 +169,41 @@ fn status(input: &ReportInput, block: &LogBlock) -> String {
                     ));
                 }
             }
-            if let Some(last) = n
-                .last_ms
-                .filter(|_| matches!(core.link, Some(Link::Silent)))
-            {
+            if let Some(last) = last_ms.filter(|_| matches!(core.link, Some(Link::Silent))) {
                 parts.push(format!("последняя строка в {}", time(last)));
             }
         }
     }
-    add_changes(&mut parts, changes(n));
+    if let Some(at) = disk_on_from {
+        parts.push(format!("запись на диск включена с {}", time(at)));
+    }
+    if let Some(at) = disk_off_from.filter(|_| block.state != CoverageState::DiskOff) {
+        parts.push(format!("запись на диск выключена с {}", time(at)));
+    }
+    if clock_ran_back {
+        parts.push("часы переведены назад".into());
+    }
+    if outside_writer != 0 {
+        parts.push(format!(
+            "строк без известного источника: {}",
+            group_thousands(&outside_writer.to_string())
+        ));
+    }
+    if unresolved_near_window != 0 {
+        parts.push(format!(
+            "строк у границы периода без подтверждённого времени: {}",
+            group_thousands(&unresolved_near_window.to_string())
+        ));
+    }
+    if ownership_unproven {
+        parts.push("чей это лог, не доказано".into());
+    }
+    if commands != 0 {
+        parts.push(format!(
+            "пропущено команд и записей ввода: {}",
+            group_thousands(&commands.to_string())
+        ));
+    }
     parts.join(", ")
 }
 
@@ -261,7 +275,7 @@ fn body(
                 .and_then(|c| c.exchange.as_deref());
             (
                 format!("Лог ядра {uid}"),
-                format!("ядро {uid}, {}", quote(cleaner, ex)),
+                format!("ядро {uid}, {}", cell(cleaner, ex)),
             )
         }
     };

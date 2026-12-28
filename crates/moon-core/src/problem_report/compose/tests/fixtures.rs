@@ -1,6 +1,7 @@
 //! Independently specified facts for full-file comparisons.
 
 use super::*;
+use crate::config::{Language, UiThemeMode, presets::PresetMode};
 use crate::problem_report::{
     history::{EventKind, HistoryEvent},
     runs::{CrashRecord, Incident, OpenFreeze, Verdict},
@@ -53,7 +54,7 @@ fn deal(bad_time: bool) -> Origin {
             uid: 3,
             coin: Some("SOL".into()),
             task: Some(48190),
-            side: Some("LONG".into()),
+            side: Some(Side::Long),
             strategy: Some(1),
         },
         opened: Some(if bad_time {
@@ -131,6 +132,7 @@ pub(super) fn crash(case: &str) -> CrashFacts {
         } else {
             crash_text::Platform::Windows
         },
+        posix_system: linux.then_some(PosixSystem::Linux),
         main_thread: Some(true),
     }
 }
@@ -173,16 +175,19 @@ pub(super) fn case(name: &str) -> ReportInput {
         gpu_percent: (!linux).then_some(11),
         rss_mb: Some(1434),
         fps: Some(60),
-        windows: vec!["главное (MANUAL, Скальпинг)".into()],
-        theme: Some("светлая".into()),
-        language: Some("русский".into()),
+        windows: vec![Window::Main {
+            mode: PresetMode::Manual,
+            layout: Layout::Scalping,
+        }],
+        theme: Some(UiThemeMode::Light),
+        language: Some(Language::Ru),
         font_percent: Some(100),
         diagnostics: Some(false),
         crashes_in_day: Some(0),
     };
     let mut c = core(match name {
-        "silent" => 4,
-        "deal" | "badtime" | "waiting" | "hidden" | "compact" | "second" => 3,
+        "silent" | "fault" => 4,
+        "deal" | "badtime" | "waiting" | "hidden" | "compact" | "second" | "order" | "trade" => 3,
         _ => 1,
     });
     i.words = "на ядре стоят ордера, а в терминале половины нет".into();
@@ -192,13 +197,77 @@ pub(super) fn case(name: &str) -> ReportInput {
             i.words = "сделка не открывается, пишет ошибку".into();
             i.origin = deal(name == "badtime");
         }
+        "order" => {
+            i.origin = Origin::OrderRow {
+                order: Order {
+                    uid: 3,
+                    coin: Some("SUI".into()),
+                    task: Some(48201),
+                    side: Some(Side::Buy),
+                    strategy: Some(2),
+                },
+                price: Some(3.812),
+                state: Some(OrderState::Unfilled),
+            };
+            c.loss_percent = Some(7);
+        }
+        "trade" => {
+            let Origin::Deal { mut trade, .. } = deal(false) else {
+                unreachable!()
+            };
+            trade.opened = Some(at(10, 56, 27) - 86_400_000);
+            trade.closed = Some(at(11, 6, 27) - 86_400_000);
+            i.origin = Origin::TradeRow(trade);
+        }
+        "fault" => {
+            i.origin = Origin::CoreFault {
+                uid: 4,
+                reason: Some("NoResponse: за 30.0 с ни пакета, переподключается".into()),
+                last_line_ms: Some(at(11, 16, 2)),
+            };
+        }
         "windows" | "linux" | "panic" => {
             let at = at(11, 19, 40);
             i.system.crashes_in_day = Some(1);
             i.system.uptime_ms = Some(120_000);
             i.words = "открывал отчёт за год".into();
             i.origin = Origin::Crash { at };
-            i.last_crash = Some(crash(name));
+            let mut facts = crash(name);
+            if name == "windows" {
+                facts
+                    .run
+                    .as_mut()
+                    .unwrap()
+                    .facts
+                    .entries
+                    .push(runs::Fact::LinkDrop {
+                        uid: 4,
+                        from: super::at(11, 16, 2),
+                        to: None,
+                        observation_ended: None,
+                    });
+                i.memory = vec![
+                    MemorySample {
+                        at: at - 600_000,
+                        rss_mb: 1434,
+                    },
+                    MemorySample { at, rss_mb: 6963 },
+                ];
+                i.freezes.push(crate::problem_report::freezes::Freeze {
+                    since: at - 9000,
+                    end: at - 4300,
+                    operation: Some("открытие вкладки «Отчёт»".into()),
+                });
+                i.survived_panics.push(Incident {
+                    at: super::at(11, 2, 14),
+                    location: Some(
+                        "moon-ui-gpui/src/chartdx/data_state/clusters/worker.rs:93:17".into(),
+                    ),
+                    text: Some("attempt to divide by zero".into()),
+                    ..Default::default()
+                });
+            }
+            i.last_crash = Some(facts);
             i.logs = logs::LogRequest::ending_at(CLICK, &Verdict::Crash { at });
         }
         "frozen" => {
@@ -229,6 +298,20 @@ pub(super) fn case(name: &str) -> ReportInput {
         "feed_off" => c.feed_on = Some(false),
         "waiting" => {
             c.history.complete_from_ms = Some(CLICK - 1_800_000);
+            c.history.events.extend([
+                HistoryEvent {
+                    at_ms: at(11, 14, 2),
+                    kind: EventKind::Waiting {
+                        uid: 48201,
+                        coin: "SUIUSDT".into(),
+                        created_ms: None,
+                    },
+                },
+                HistoryEvent {
+                    at_ms: at(11, 19, 40),
+                    kind: EventKind::Released { uid: 48201 },
+                },
+            ]);
             let mut waiting = vec![];
             for (uid, coin) in [(48204, "ENAUSDT"), (48207, "PNUTUSDT")] {
                 waiting.push(WaitingOrder {
@@ -254,22 +337,22 @@ pub(super) fn case(name: &str) -> ReportInput {
                     uid: 3,
                     shown: Some(3),
                     hidden: Some(2),
-                    hidden_by: Some("вид: реальные".into()),
+                    hidden_by: Some(Filter::Kind(OrderKind::Real)),
                     changed_ms: None,
                 }],
                 all_cores: Some(true),
                 own_group: Some(true),
-                kind: Some("реальные".into()),
+                kind: Some(OrderKind::Real),
                 coin_mask: Some(false),
                 strategy_mask: Some(false),
-                source: Some("все".into()),
+                source: Some(OrderSource::All),
                 current_market: Some(false),
             });
             if detached {
                 i.origin = Origin::Hotkey {
-                    window: Some("отдельное окно «Ордера · группа»".into()),
+                    window: Some(Window::Orders { grouped: true }),
                 };
-                i.system.windows.push("Ордера · группа".into());
+                i.system.windows.push(Window::Orders { grouped: true });
             } else {
                 i.charts.push(Chart {
                     coin: Some("SOL".into()),

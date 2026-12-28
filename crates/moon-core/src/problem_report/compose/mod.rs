@@ -11,11 +11,12 @@ mod origin;
 mod system;
 
 use super::{
+    DAY_MS, UNKNOWN,
     clean::{self, Cleaner},
     crash_text::{self, Field},
     input::*,
     logs::{self, LogBlock},
-    runs,
+    runs, stamp, time,
 };
 use format::*;
 use std::ops::Range;
@@ -83,21 +84,34 @@ pub fn clean_record(cleaner: &mut Cleaner, source: logs::Source, line: &str) -> 
 
 /// Reserve coverage, headings and two omission markers per requested source after the draft.
 pub fn budget(input: &ReportInput, cleaner: &mut Cleaner) -> usize {
-    let draft = compose(input, cleaner, Vec::new());
+    let draft = assemble(input, cleaner, &[], "");
     let sources = input.logs.cores.len() + usize::from(input.logs.terminal);
     LIMIT
         .saturating_sub(draft.text.len())
+        .saturating_sub(header::WORD_BYTES)
         .saturating_sub(sources.saturating_mul(2048))
 }
 
-/// A crash can be attached to a manual report, independently of its entry point.
-fn recent(input: &ReportInput) -> Option<(&CrashFacts, runs::Incident)> {
+/// The verdict selects both the incident and its interpretation.
+struct Crash<'a> {
+    facts: &'a CrashFacts,
+    event: runs::Incident,
+    kind: runs::Kind,
+}
+
+/// An automatic entry keeps its own incident even if the click comes a day later.
+fn recent(input: &ReportInput) -> Option<Crash<'_>> {
     let facts = input.last_crash.as_ref()?;
-    let run = facts.run.as_ref().filter(|r| r.id == facts.crash.id);
-    let fatal = runs::verdict(run, Some(&facts.crash)).fatal?;
-    (0..86_400_000)
-        .contains(&input.pressed_at.saturating_sub(fatal.at))
-        .then_some((facts, fatal))
+    let assessment = runs::verdict(facts.own_run(), Some(&facts.crash));
+    let event = assessment.fatal?;
+    let attached = matches!(input.origin, Origin::Crash { at } if at == event.at);
+    (attached || (0..DAY_MS).contains(&input.pressed_at.saturating_sub(event.at))).then_some(
+        Crash {
+            facts,
+            event,
+            kind: assessment.kind?,
+        },
+    )
 }
 
 /// Only incidents from the selected run can explain an automatic report.
@@ -118,20 +132,42 @@ fn field(cleaner: &mut Cleaner, field: Field) -> String {
 }
 
 /// Produce the draft with no blocks or the final file with the collector's cleaned blocks.
-pub fn compose(input: &ReportInput, cleaner: &mut Cleaner, blocks: Vec<LogBlock>) -> Report {
+pub fn compose(input: &ReportInput, cleaner: &mut Cleaner, blocks: &[LogBlock]) -> Report {
+    let words = header::words(input, cleaner);
+    assemble(input, cleaner, blocks, &words)
+}
+
+/// Budget the draft without the editable text, then reuse the collected records for every edit.
+fn assemble(
+    input: &ReportInput,
+    cleaner: &mut Cleaner,
+    blocks: &[LogBlock],
+    words: &str,
+) -> Report {
     let crash = recent(input);
     let attached = crash
         .as_ref()
-        .filter(|(_, event)| matches!(input.origin, Origin::Crash { at } if at == event.at));
+        .filter(|c| matches!(input.origin, Origin::Crash { at } if at == c.event.at));
+    let previous = match &input.origin {
+        Origin::Frozen { run, .. } => Some(run.as_ref()),
+        Origin::Crash { .. } => attached.and_then(|c| c.facts.own_run()),
+        _ => None,
+    };
+    let previous_links = previous.is_some_and(|run| {
+        run.facts
+            .entries
+            .iter()
+            .any(|f| matches!(f, runs::Fact::LinkDrop { .. }))
+    }) || blocks.iter().any(|b| !b.records.is_empty());
     let mut parts = vec![
-        header::render(input, cleaner),
-        notes::render(input, attached, cleaner),
+        header::render(input, words),
+        notes::render(input, attached, previous, cleaner),
     ];
     let object = !matches!(input.origin, Origin::StatusBar | Origin::Hotkey { .. });
     if object {
         parts.push(origin::render(input, attached, cleaner));
     }
-    parts.push(cores::render(input, cleaner));
+    parts.push(cores::render(input, cleaner, previous_links));
     if !input.cores.is_empty() {
         parts.push(orders::render(input, cleaner));
         if failure(input).is_none() {
@@ -143,17 +179,18 @@ pub fn compose(input: &ReportInput, cleaner: &mut Cleaner, blocks: Vec<LogBlock>
     }
     parts.push(system::render(
         &input.system,
-        crash.as_ref().map(|(_, e)| e.at),
+        crash
+            .as_ref()
+            .map(|c| c.event.at)
+            .filter(|at| (0..DAY_MS).contains(&input.pressed_at.saturating_sub(*at))),
         cleaner,
     ));
-    parts.push(coverage::summary(input, &blocks));
+    parts.push(coverage::summary(input, blocks));
     let mut report = Report::default();
     if !report.append("Отчёт", &parts.join("\n\n")) {
         return report;
     }
-    if let Some(lines) = crash.and_then(|(facts, _)| {
-        crash_text::section(&facts.crash, facts.run.as_ref(), facts.platform)
-    }) {
+    if let Some(lines) = crash.and_then(|c| crash_text::section(c.facts, &input.system)) {
         let body = lines
             .into_iter()
             .map(|line| {
@@ -167,7 +204,7 @@ pub fn compose(input: &ReportInput, cleaner: &mut Cleaner, blocks: Vec<LogBlock>
             return report;
         }
     }
-    coverage::append(&mut report, input, cleaner, &blocks);
+    coverage::append(&mut report, input, cleaner, blocks);
     report
 }
 

@@ -17,7 +17,7 @@ MoonTerminal, отчёт о проблеме
 ЯДРА, новый запуск, сейчас
   №   биржа      связь           пинг      потери   возраст рынка  рынки       сборка
   1   Binance F  на связи       24 мс  неизвестно           0,1 с  полный      7.73 N8
-  Перед концом прошлого запуска: связь и ордера неизвестны
+  Перед концом прошлого запуска: связь выше, из лога; ордера неизвестны
 
 ОРДЕРА
   №   поток    обновлены               открыто  ждут рынок  в таблице  скрыли фильтры
@@ -41,7 +41,7 @@ MoonTerminal, отчёт о проблеме
 ==== ЗАПИСЬ О ПАДЕНИИ, 27.12 11:19:40 UTC ====
 PANIC at moon-ui-gpui/src/panels/report/rows.rs:218:31: index out of bounds
   time: 27.12 11:19:40 UTC, thread: main, no clean exit and no sign of life after it
-  build: moonterminal=1a41606af release_base=неизвестно moonui=неизвестно, uptime 5h09m12s
+  build: moonterminal=1a41606af release_base=v0.74.1 moonui=1f19995, uptime 5h09m12s
 --- frames of our own code ---
    0: moonterminal::panels::report::rows::cell
 --- end ---

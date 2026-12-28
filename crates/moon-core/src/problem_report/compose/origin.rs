@@ -8,10 +8,7 @@ fn build(input: &ReportInput, run: Option<&runs::RunRecord>, cleaner: &mut Clean
     let Some(run) = run else {
         return UNKNOWN.into();
     };
-    let same = input.system.build.as_ref() == Some(&run.build)
-        && !run.build.is_empty()
-        && !matches!(run.build.as_str(), "?" | "unknown");
-    if same {
+    if input.system.same_build(run) {
         format!(
             "та же, {}",
             system::version(
@@ -26,14 +23,23 @@ fn build(input: &ReportInput, run: Option<&runs::RunRecord>, cleaner: &mut Clean
 }
 
 /// Task and side precede both the order and the trade details.
-fn order_fields(lines: &mut Vec<String>, order: &Order, cleaner: &mut Cleaner) {
+fn order_fields(lines: &mut Vec<String>, order: &Order) {
     lines.push(key(
         "задача",
         order
             .task
             .map_or_else(|| UNKNOWN.into(), crate::applog::task_marker),
     ));
-    lines.push(key("сторона", quote(cleaner, order.side.as_deref())));
+    lines.push(key(
+        "сторона",
+        match order.side {
+            Some(Side::Buy) => "BUY",
+            Some(Side::Sell) => "SELL",
+            Some(Side::Long) => "LONG",
+            Some(Side::Short) => "SHORT",
+            None => UNKNOWN,
+        },
+    ));
 }
 
 /// A numeric strategy id is safe even when its private name is a common word.
@@ -46,15 +52,24 @@ fn strategy(order: &Order) -> String {
     )
 }
 
+/// Only a verified executable name and a numeric offset can replace the raw address.
+fn own_offset(frame: &str) -> Option<String> {
+    let (module, offset) = frame.rsplit_once("+0x")?;
+    let module = module.trim_end().rsplit(['/', '\\']).next()?;
+    if !module.eq_ignore_ascii_case("moonterminal")
+        && !module.eq_ignore_ascii_case("moonterminal.exe")
+    {
+        return None;
+    }
+    let offset = u64::from_str_radix(offset, 16).ok()?;
+    Some(format!("moonterminal+0x{offset:X}"))
+}
+
 /// Report only native fields the writer reached.
-fn crash(
-    lines: &mut Vec<String>,
-    facts: &CrashFacts,
-    event: &runs::Incident,
-    cleaner: &mut Cleaner,
-) {
+fn crash(lines: &mut Vec<String>, selected: &Crash<'_>, cleaner: &mut Cleaner) {
+    let Crash { facts, event, kind } = selected;
     let thread = flag(facts.main_thread, "главный", "не главный");
-    if facts.crash.native.is_none() {
+    if *kind == runs::Kind::Panic {
         lines.push(key("место", field(cleaner, crash_text::location(event))));
         lines.push(key(
             "поток",
@@ -67,17 +82,35 @@ fn crash(
         return;
     }
     let place = event
-        .address
-        .as_ref()
-        .and_then(|v| v.parse::<u64>().ok())
-        .map_or_else(|| UNKNOWN.into(), |v| format!("0x{v:016X}"));
+        .location
+        .as_deref()
+        .or_else(|| event.frames.first().map(String::as_str))
+        .and_then(own_offset)
+        .unwrap_or_else(|| {
+            event
+                .address
+                .as_ref()
+                .and_then(|v| v.parse::<u64>().ok())
+                .map_or_else(|| UNKNOWN.into(), |v| format!("0x{v:016X}"))
+        });
     let tid = event
         .thread
         .as_ref()
         .and_then(|v| v.parse::<u64>().ok())
         .map_or_else(|| UNKNOWN.into(), |v| format!("0x{v:X}"));
-    lines.push(key("место", format!("{place}, поток {tid} ({thread})")));
     if facts.platform == Platform::Windows {
+        lines.push(key("место", format!("{place}, поток {tid} ({thread})")));
+        let metric = |name| number(crash_text::counter(event.process.as_deref(), name), "");
+        lines.push(key(
+            "процесс",
+            format!(
+                "working_set {} МиБ, handles {}, user_objects {}, gdi_objects {}",
+                metric("working_set"),
+                metric("handles"),
+                metric("user_objects"),
+                metric("gdi_objects")
+            ),
+        ));
         lines.push(key(
             "дамп",
             match event.dump.as_deref() {
@@ -86,13 +119,25 @@ fn crash(
                 _ => UNKNOWN,
             },
         ));
+    } else {
+        let thread = flag(facts.main_thread, "главный поток", "фоновый поток");
+        lines.push(key("место", format!("{place}, {thread}")));
+        let os = match facts.posix_system {
+            Some(PosixSystem::Linux) => "Linux",
+            Some(PosixSystem::MacOs) => "macOS",
+            None => "Linux или macOS",
+        };
+        lines.push(key(
+            "дамп",
+            format!("терминал его здесь не пишет, отчёт мог сделать сам {os}"),
+        ));
     }
 }
 
 /// Display details only for the object that actually opened this report.
 pub(super) fn render(
     input: &ReportInput,
-    attached: Option<&(&CrashFacts, runs::Incident)>,
+    attached: Option<&Crash<'_>>,
     cleaner: &mut Cleaner,
 ) -> String {
     let mut lines = vec!["ОТКРЫТО ИЗ".into()];
@@ -100,7 +145,11 @@ pub(super) fn render(
         Origin::StatusBar => lines.push("  главное окно, без объекта".into()),
         Origin::Hotkey { window } => lines.push(format!(
             "  {}, горячая клавиша",
-            quote(cleaner, window.as_deref())
+            match window {
+                Some(Window::Main { .. }) => "главное окно".into(),
+                Some(w) => ["отдельное окно «", &system::window(w, cleaner), "»"].concat(),
+                None => UNKNOWN.into(),
+            }
         )),
         Origin::CoreFault {
             uid,
@@ -113,7 +162,7 @@ pub(super) fn render(
                 "последнее",
                 last_line_ms.map_or_else(
                     || UNKNOWN.into(),
-                    |at| format!("{}, строка лога ядра", time(at)),
+                    |at| format!("{}, строка лога ядра", moment(at, input.pressed_at)),
                 ),
             ));
         }
@@ -127,11 +176,18 @@ pub(super) fn render(
                 order.uid,
                 quote(cleaner, order.coin.as_deref())
             ));
-            order_fields(&mut lines, order, cleaner);
-            lines.push(key("цена", quote(cleaner, price.as_deref())));
+            order_fields(&mut lines, order);
+            lines.push(key("цена", number(price.filter(|v| v.is_finite()), "")));
             lines.push(key("размер", "<сумма>"));
             lines.push(strategy(order));
-            lines.push(key("состояние", quote(cleaner, state.as_deref())));
+            lines.push(key(
+                "состояние",
+                match state {
+                    Some(OrderState::Unfilled) => "открыт, не исполнен",
+                    Some(OrderState::PositionOpen) => "позиция открыта",
+                    None => UNKNOWN,
+                },
+            ));
         }
         Origin::TradeRow(trade) | Origin::Deal { trade, .. } => {
             let uid = trade.order.uid;
@@ -141,10 +197,12 @@ pub(super) fn render(
             } else {
                 format!("  окно сделки {coin}, Ядро {uid}")
             });
-            order_fields(&mut lines, &trade.order, cleaner);
+            order_fields(&mut lines, &trade.order);
             lines.push(key(
                 "открыта",
-                trade.opened.map_or_else(|| UNKNOWN.into(), time),
+                trade
+                    .opened
+                    .map_or_else(|| UNKNOWN.into(), |at| moment(at, input.pressed_at)),
             ));
             let clock = trade.offset_secs.map_or_else(
                 || "часы ядра не сверены".into(),
@@ -154,7 +212,9 @@ pub(super) fn render(
                 "закрыта",
                 format!(
                     "{}, {clock}",
-                    trade.closed.map_or_else(|| UNKNOWN.into(), time)
+                    trade
+                        .closed
+                        .map_or_else(|| UNKNOWN.into(), |at| moment(at, input.pressed_at))
                 ),
             ));
             lines.push(strategy(&trade.order));
@@ -174,10 +234,10 @@ pub(super) fn render(
         }
         Origin::Crash { .. } => {
             lines.push("  первый запуск после падения".into());
-            let run = attached.and_then(|(f, _)| f.run.as_ref().filter(|r| r.id == f.crash.id));
+            let run = attached.and_then(|c| c.facts.own_run());
             lines.push(key("сборка", build(input, run, cleaner)));
-            if let Some((facts, event)) = attached {
-                crash(&mut lines, facts, event, cleaner);
+            if let Some(selected) = attached {
+                crash(&mut lines, selected, cleaner);
             } else {
                 lines.push(key("место", UNKNOWN));
             }
@@ -189,7 +249,7 @@ pub(super) fn render(
                 "началось",
                 format!(
                     "{}, через {} после запуска",
-                    time(*since),
+                    moment(*since, input.pressed_at),
                     uptime(since.saturating_sub(run.start))
                 ),
             ));
@@ -204,7 +264,7 @@ pub(super) fn render(
                 "конец",
                 format!(
                     "последний признак жизни {}, штатного выхода не было",
-                    time(run.last_alive)
+                    moment(run.last_alive, input.pressed_at)
                 ),
             ));
             lines.push(key("чем кончил", UNKNOWN));

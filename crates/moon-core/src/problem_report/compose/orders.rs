@@ -7,6 +7,37 @@ pub(super) fn row(input: &ReportInput, uid: u64) -> Option<&TableRow> {
     input.table.as_ref()?.rows.iter().find(|r| r.uid == uid)
 }
 
+/// Names are part of the report, never vocabulary matches.
+fn kind(value: OrderKind) -> &'static str {
+    match value {
+        OrderKind::All => "все",
+        OrderKind::Real => "реальные",
+        OrderKind::Emulated => "эмуляторные",
+    }
+}
+
+/// Source and execution mode are independent filters.
+fn source(value: OrderSource) -> &'static str {
+    match value {
+        OrderSource::All => "все",
+        OrderSource::Auto => "авто",
+        OrderSource::Manual => "ручные",
+    }
+}
+
+/// Describe the active predicate without its private operand.
+pub(super) fn hidden_by(filter: Filter) -> String {
+    match filter {
+        Filter::Cores => "ядра: выбраны".into(),
+        Filter::Group => "группа: своя".into(),
+        Filter::Kind(k) => format!("вид: {}", kind(k)),
+        Filter::Coin => "монета: есть".into(),
+        Filter::Strategy => "стратегия: есть".into(),
+        Filter::Source(s) => format!("происхождение: {}", source(s)),
+        Filter::CurrentMarket => "только текущий рынок".into(),
+    }
+}
+
 /// Show filter names and presence only, never masks or private group names.
 pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
     let mut rows = vec![
@@ -61,13 +92,13 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
             "  Фильтры: ядра {}, группа {}, вид {}, монета {}, стратегия {},",
             flag(t.all_cores, "все", "выбраны"),
             flag(t.own_group, "своя", "все"),
-            quote(cleaner, t.kind.as_deref()),
+            t.kind.map_or(UNKNOWN, kind),
             flag(t.coin_mask, "есть", "нет"),
             flag(t.strategy_mask, "есть", "нет")
         ));
         lines.push(format!(
             "           происхождение {}, только текущий рынок {}",
-            quote(cleaner, t.source.as_deref()),
+            t.source.map_or(UNKNOWN, source),
             flag(t.current_market, "да", "нет")
         ));
     } else {
@@ -77,7 +108,9 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
         lines.push(format!(
             "  График {} на картинке: линии ордеров обновлены в {}",
             quote(cleaner, chart.coin.as_deref()),
-            chart.updated_ms.map_or_else(|| UNKNOWN.into(), time)
+            chart
+                .updated_ms
+                .map_or_else(|| UNKNOWN.into(), |at| moment(at, input.pressed_at))
         ));
     }
     lines.join("\n")

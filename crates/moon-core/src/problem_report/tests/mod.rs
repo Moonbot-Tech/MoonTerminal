@@ -56,7 +56,7 @@ pub(super) fn input() -> ReportInput {
 }
 
 /// Attribute each synthetic file to its core for exactly the requested period.
-fn source(uid: u64, label: &str, run: &mut runs::RunRecord) -> logs::CoreSource {
+pub(super) fn source(uid: u64, label: &str, run: &mut runs::RunRecord) -> logs::CoreSource {
     run.facts.entries.push(runs::Fact::LogFile {
         uid,
         file: label.into(),

@@ -1,5 +1,7 @@
 //! Owned facts at the click. No storage, configuration or window handles cross this boundary.
 
+use crate::config::{Language, UiThemeMode, presets::PresetMode};
+
 use super::{
     crash_text::Platform,
     freezes::Freeze,
@@ -32,7 +34,7 @@ pub struct ReportInput {
 pub enum Origin {
     StatusBar,
     Hotkey {
-        window: Option<String>,
+        window: Option<Window>,
     },
     Deal {
         trade: Trade,
@@ -40,8 +42,8 @@ pub enum Origin {
     },
     OrderRow {
         order: Order,
-        price: Option<String>,
-        state: Option<String>,
+        price: Option<f64>,
+        state: Option<OrderState>,
     },
     TradeRow(Trade),
     CoreFault {
@@ -58,13 +60,77 @@ pub enum Origin {
     },
 }
 
+/// Only built-in layouts have public names.
+pub enum Layout {
+    Classic,
+    Arbitrage,
+    Scalping,
+    Autopilot,
+    Personal,
+}
+
+/// Window captions are private. Only a trade window carries a market symbol.
+pub enum Window {
+    Main { mode: PresetMode, layout: Layout },
+    Orders { grouped: bool },
+    Deal { coin: String },
+    Report,
+    Analytics,
+    Strategies,
+    Other,
+}
+
+/// Orders use buy/sell, closed trades use long/short.
+#[derive(Clone, Copy)]
+pub enum Side {
+    Buy,
+    Sell,
+    Long,
+    Short,
+}
+
+/// States shown by the order menu.
+#[derive(Clone, Copy)]
+pub enum OrderState {
+    Unfilled,
+    PositionOpen,
+}
+
+/// Whether the order is sent to the exchange.
+#[derive(Clone, Copy)]
+pub enum OrderKind {
+    All,
+    Real,
+    Emulated,
+}
+
+/// Who placed the order, independent of the execution mode.
+#[derive(Clone, Copy)]
+pub enum OrderSource {
+    All,
+    Auto,
+    Manual,
+}
+
+/// Predicate responsible for hiding a row, without the user's mask or group.
+#[derive(Clone, Copy)]
+pub enum Filter {
+    Cores,
+    Group,
+    Kind(OrderKind),
+    Coin,
+    Strategy,
+    Source(OrderSource),
+    CurrentMarket,
+}
+
 /// Only public identifiers and prices are admitted. Order sizes have no representation.
 #[derive(Default)]
 pub struct Order {
     pub uid: u64,
     pub coin: Option<String>,
     pub task: Option<i64>,
-    pub side: Option<String>,
+    pub side: Option<Side>,
     pub strategy: Option<u64>,
 }
 
@@ -139,10 +205,10 @@ pub struct TableFacts {
     pub rows: Vec<TableRow>,
     pub all_cores: Option<bool>,
     pub own_group: Option<bool>,
-    pub kind: Option<String>,
+    pub kind: Option<OrderKind>,
     pub coin_mask: Option<bool>,
     pub strategy_mask: Option<bool>,
-    pub source: Option<String>,
+    pub source: Option<OrderSource>,
     pub current_market: Option<bool>,
 }
 
@@ -152,7 +218,7 @@ pub struct TableRow {
     pub uid: u64,
     pub shown: Option<usize>,
     pub hidden: Option<usize>,
-    pub hidden_by: Option<String>,
+    pub hidden_by: Option<Filter>,
     pub changed_ms: Option<i64>,
 }
 
@@ -192,12 +258,19 @@ pub struct SystemFacts {
     pub gpu_percent: Option<u32>,
     pub rss_mb: Option<u32>,
     pub fps: Option<u32>,
-    pub windows: Vec<String>,
-    pub theme: Option<String>,
-    pub language: Option<String>,
+    pub windows: Vec<Window>,
+    pub theme: Option<UiThemeMode>,
+    pub language: Option<Language>,
     pub font_percent: Option<u32>,
     pub diagnostics: Option<bool>,
     pub crashes_in_day: Option<usize>,
+}
+
+/// A POSIX signal record alone cannot identify the operating system.
+#[derive(Clone, Copy)]
+pub enum PosixSystem {
+    Linux,
+    MacOs,
 }
 
 /// Native numbers need the writer's platform. A torn run file can leave the crash intact.
@@ -205,5 +278,20 @@ pub struct CrashFacts {
     pub crash: CrashRecord,
     pub run: Option<RunRecord>,
     pub platform: Platform,
+    pub posix_system: Option<PosixSystem>,
     pub main_thread: Option<bool>,
+}
+
+impl CrashFacts {
+    /// A torn checkpoint can leave only an unrelated run beside the incident.
+    pub(super) fn own_run(&self) -> Option<&RunRecord> {
+        self.run.as_ref().filter(|r| r.id == self.crash.id)
+    }
+}
+
+impl SystemFacts {
+    /// A missing revision must never identify two builds as the same.
+    pub(super) fn same_build(&self, run: &RunRecord) -> bool {
+        self.build.as_ref() == Some(&run.build) && !matches!(run.build.trim(), "" | "?" | "unknown")
+    }
 }

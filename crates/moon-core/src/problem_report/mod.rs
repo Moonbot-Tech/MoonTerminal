@@ -18,5 +18,31 @@ pub mod store;
 pub use compose::{Report, compose};
 pub use feed_record::enable;
 
+const UNKNOWN: &str = "неизвестно";
+const DAY_MS: i64 = 86_400_000;
+
+/// UTC clock to whole seconds.
+fn time(ms: i64) -> String {
+    crate::applog::split_unix_ms(ms)
+        .1
+        .get(..8)
+        .unwrap_or(UNKNOWN)
+        .into()
+}
+
+/// Russian civil date with an optional year.
+fn stamp(ms: i64, year: bool) -> String {
+    let (date, _) = crate::applog::split_unix_ms(ms);
+    let mut parts = date.rsplit('-');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(d), Some(m), Some(y)) => format!(
+            "{d}.{m}{} {}",
+            if year { format!(".{y}") } else { String::new() },
+            time(ms)
+        ),
+        _ => UNKNOWN.into(),
+    }
+}
+
 #[cfg(test)]
 mod tests;

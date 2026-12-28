@@ -3,7 +3,7 @@
 use super::*;
 
 /// A link's age is measured at the click, not at the last market tick.
-pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
+pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner, previous_links: bool) -> String {
     if input.cores.is_empty() {
         return "ЯДРА\n  не настроены".into();
     }
@@ -41,20 +41,23 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
         };
         rows.push([
             c.uid.to_string(),
-            quote(cleaner, c.exchange.as_deref()),
+            cell(cleaner, c.exchange.as_deref()),
             link,
             number(c.ping_ms, " мс"),
             number(c.loss_percent, " %"),
             age(&c.market_age),
             flag(c.compact, "Compact", "полный"),
-            quote(cleaner, c.build.as_deref()),
+            cell(cleaner, c.build.as_deref()),
         ]);
     }
     let table = grid([2, 9, 12, 6, 6, 14, 10, 6], &[3, 4, 5], rows);
     if failure(input).is_some() {
-        format!(
-            "ЯДРА, новый запуск, сейчас\n{table}\n  Перед концом прошлого запуска: связь и ордера неизвестны"
-        )
+        let evidence = if previous_links {
+            "связь выше, из лога; ордера неизвестны"
+        } else {
+            "связь и ордера неизвестны"
+        };
+        format!("ЯДРА, новый запуск, сейчас\n{table}\n  Перед концом прошлого запуска: {evidence}")
     } else {
         format!("ЯДРА\n{table}")
     }

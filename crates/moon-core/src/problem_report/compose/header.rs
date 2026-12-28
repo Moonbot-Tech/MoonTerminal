@@ -3,9 +3,24 @@
 use super::*;
 
 const WORDS: usize = 8000;
+/// A four-byte scalar costs more than even an indented newline.
+pub(super) const WORD_BYTES: usize = WORDS * 4;
+
+/// Clean the entire entry before applying the character limit and line indentation.
+pub(super) fn words(input: &ReportInput, cleaner: &mut Cleaner) -> String {
+    let mut words = cleaner.words(input.words.trim());
+    clip(&mut words, WORDS);
+    if words.is_empty() {
+        return "трейдер ничего не написал".into();
+    }
+    words
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\n', "\n  ")
+}
 
 /// The local clock appears exactly once, next to the UTC time of collection.
-pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
+pub(super) fn render(input: &ReportInput, words: &str) -> String {
     let when = failure(input);
     let action = if when.is_some() {
         "Собрано"
@@ -26,23 +41,5 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> String {
     if let Some(at) = when {
         header.push_str(&format!("\nСбой    {} UTC", stamp(at, true)));
     }
-    let mut words = cleaner.words(input.words.trim());
-    if let Some((end, _)) = words
-        .char_indices()
-        .nth(WORDS - 1)
-        .filter(|_| words.chars().nth(WORDS).is_some())
-    {
-        words.truncate(end);
-        words.push('…');
-    }
-    if words.is_empty() {
-        words.push_str("трейдер ничего не написал");
-    }
-    format!(
-        "{header}\n\nЧТО СЛУЧИЛОСЬ\n  {}",
-        words
-            .replace("\r\n", "\n")
-            .replace('\r', "\n")
-            .replace('\n', "\n  ")
-    )
+    format!("{header}\n\nЧТО СЛУЧИЛОСЬ\n  {words}")
 }

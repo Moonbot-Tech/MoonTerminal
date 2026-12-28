@@ -44,6 +44,8 @@ const PRIVATE: &[&str] = &[
     "core=1 ",
     "unknown_test",
     "pass_TEST!88",
+    "AmberRune",
+    "RavenStone",
 ];
 
 /// Prefix collisions, weak names and a delimiter used by the label writer.
@@ -61,7 +63,12 @@ fn values() -> KnownValues {
         servers: vec!["Remote Box".into()],
         logins: vec!["login_test".into()],
         hosts: vec!["host_test".into()],
-        secrets: vec!["key_TEST!72".into(), "Seed Test!93".into()],
+        secrets: vec![
+            "key_TEST!72".into(),
+            "Seed Test!93".into(),
+            "AmberRune".into(),
+            "RavenStone".into(),
+        ],
         exchanges: vec!["Binance".into()],
         coins: vec!["SOL".into()],
         ..Default::default()
@@ -153,19 +160,21 @@ fn populated(text: &str) -> ReportInput {
         ..Default::default()
     });
     i.system.os = Some(text.into());
-    i.system.windows.push(text.into());
+    i.system.windows.push(Window::Deal { coin: text.into() });
+    i.system.release_base = Some("Quiet Falcon".into());
+    i.system.moon_ui = Some("Hidden Desk".into());
     i.system.build = Some(text.into());
     i.charts.push(Chart {
         coin: Some(text.into()),
         updated_ms: Some(CLICK),
     });
     i.table = Some(TableFacts {
-        kind: Some(text.into()),
-        source: Some(text.into()),
+        kind: Some(OrderKind::Real),
+        source: Some(OrderSource::All),
         rows: vec![TableRow {
             uid: 1,
             hidden: Some(1),
-            hidden_by: Some(text.into()),
+            hidden_by: Some(Filter::Strategy),
             ..Default::default()
         }],
         ..Default::default()
@@ -195,6 +204,7 @@ fn populated(text: &str) -> ReportInput {
             native: None,
         },
         platform: Platform::Windows,
+        posix_system: None,
         main_thread: None,
     });
     i
@@ -205,7 +215,7 @@ fn origins(text: &str) -> Vec<Origin> {
     let order = || Order {
         uid: 1,
         coin: Some(text.into()),
-        side: Some(text.into()),
+        side: Some(Side::Long),
         task: Some(48190),
         strategy: Some(73),
     };
@@ -224,7 +234,7 @@ fn origins(text: &str) -> Vec<Origin> {
     vec![
         Origin::StatusBar,
         Origin::Hotkey {
-            window: Some(text.into()),
+            window: Some(Window::Deal { coin: text.into() }),
         },
         Origin::Deal {
             trade: trade(),
@@ -239,8 +249,8 @@ fn origins(text: &str) -> Vec<Origin> {
         },
         Origin::OrderRow {
             order: order(),
-            price: Some(text.into()),
-            state: Some(text.into()),
+            price: Some(77717.0),
+            state: Some(OrderState::Unfilled),
         },
         Origin::TradeRow(trade()),
         Origin::CoreFault {
@@ -257,7 +267,7 @@ fn origins(text: &str) -> Vec<Origin> {
 }
 
 /// Inspect the final bytes, allowing weak names in exactly the hand-written prose example.
-fn survivors(vocabulary: KnownValues) -> Vec<&'static str> {
+fn survivors(vocabulary: KnownValues) -> std::collections::BTreeMap<&'static str, String> {
     let mut cleaner = Cleaner::new(vocabulary).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let rows = payload();
@@ -269,40 +279,89 @@ fn survivors(vocabulary: KnownValues) -> Vec<&'static str> {
             .collect::<String>()
     };
     let launch = disk(dir.path(), &mut i, &lines("moon_core::feed"), &lines(""), 1);
-    let mut found = std::collections::BTreeSet::new();
+    i.logs.cores[0].memory.push(crate::feed::CoreLogLine {
+        time_ms: CLICK - 500,
+        recv_ms: CLICK - 500,
+        msg: "ring-core AmberRune".into(),
+    });
+    let memory = [crate::applog::LogLine {
+        ts: "2026-12-27 11:22:15.800".into(),
+        level: log::Level::Info,
+        target: "moonterminal::startup".into(),
+        msg: "ring-terminal\nRavenStone".into(),
+    }];
+    let mut found = std::collections::BTreeMap::new();
     for origin in origins(&text) {
+        if matches!(origin, Origin::Crash { .. }) {
+            let crash = &mut i.last_crash.as_mut().unwrap().crash;
+            crash.native = Some(Incident {
+                at: CLICK - 1000,
+                thread: Some("Quiet Falcon".into()),
+                process: Some("working_set=24MiB handles=Hidden Desk".into()),
+                location: Some("Remote Box+0x1".into()),
+                frames: vec!["folder/Remote Box +0x1234".into()],
+                dump: Some("Night Kit".into()),
+                ..Default::default()
+            });
+        }
         i.origin = origin;
         let blocks = logs::collect_in(
             dir.path(),
             &i.logs,
             std::slice::from_ref(&launch),
-            None,
-            &[],
+            Some("run"),
+            &memory,
             budget(&i, &mut cleaner),
             |s, l| clean_record(&mut cleaner, s, l),
             |_, _| {},
         );
-        let report = compose(&i, &mut cleaner, blocks);
+        let report = compose(&i, &mut cleaner, &blocks);
         assert_eq!(report.sections.len(), 4);
+        assert!(report.text.contains("ring-core"));
+        assert!(report.text.contains("ring-terminal"));
+        if matches!(i.origin, Origin::Crash { .. }) {
+            assert!(report.text.contains("NATIVE CRASH"));
+            assert!(report.text.contains("+0x1234"));
+        }
         assert!(report.text.contains("Binance в прозе, 1 раз"));
         let rest = report.text.replace("Binance в прозе, 1 раз", "");
-        for &value in PRIVATE {
-            if rest.contains(value) {
-                found.insert(value);
+        for value in PRIVATE.iter().copied().chain(["Binance"]) {
+            if let Some(line) = rest.lines().find(|line| line.contains(value)) {
+                found.entry(value).or_insert_with(|| line.to_owned());
             }
         }
-        if rest.contains("Binance") {
-            found.insert("Binance");
-        }
     }
-    found.into_iter().collect()
+    found
 }
 
 /// Removing the vocabulary must expose private names, otherwise the harness could pass blind.
 #[test]
 fn empty_vocabulary_exposes_the_control() {
     let found = survivors(Default::default());
-    assert!(found.contains(&"Quiet Falcon") && found.contains(&"login_test"));
+    for value in [
+        "A»B",
+        "SAMPLE RED",
+        "SAMPLE RED 1",
+        "sample red",
+        "Quiet Falcon",
+        "Hidden Desk",
+        "Night Kit",
+        "Work Zone",
+        "Remote Box",
+        "login_test",
+        "host_test",
+        "key_TEST!72",
+        "AmberRune",
+        "RavenStone",
+        "«Binance»",
+        "«1»",
+    ] {
+        assert!(
+            found.contains_key(value),
+            "missing control {value}: {:?}",
+            found.keys()
+        );
+    }
 }
 
 /// A missing cleaner pass anywhere must be visible in the clipboard file.
@@ -339,7 +398,7 @@ fn three_mb_from_disk() {
         |s, l| clean_record(&mut cleaner, s, l),
         |_, _| {},
     );
-    let report = compose(&i, &mut cleaner, blocks);
+    let report = compose(&i, &mut cleaner, &blocks);
     let elapsed = start.elapsed();
     eprintln!(
         "disk=3000000 sources=5 exported={} elapsed={elapsed:?}",

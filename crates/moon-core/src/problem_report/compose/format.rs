@@ -1,9 +1,8 @@
 //! Shared Russian number forms and fixed-width text layout. Times are UTC unless labelled.
 
+use super::super::{DAY_MS, stamp, time};
+use super::UNKNOWN;
 use super::{Age, Cleaner};
-use crate::applog;
-
-pub(super) const UNKNOWN: &str = "неизвестно";
 
 /// Keep foreign content inside its own line, after whole-field cleaning.
 pub(super) fn quote(cleaner: &mut Cleaner, text: Option<&str>) -> String {
@@ -43,26 +42,28 @@ pub(super) fn flag(value: Option<bool>, yes: &str, no: &str) -> String {
     .into()
 }
 
-/// UTC clock to whole seconds.
-pub(super) fn time(ms: i64) -> String {
-    applog::split_unix_ms(ms)
-        .1
-        .get(..8)
-        .unwrap_or(UNKNOWN)
-        .into()
+/// A bare clock is unambiguous only on the day of collection.
+pub(super) fn moment(ms: i64, click: i64) -> String {
+    if ms.div_euclid(DAY_MS) == click.div_euclid(DAY_MS) {
+        time(ms)
+    } else {
+        stamp(ms, false)
+    }
 }
 
-/// Russian civil date with an optional year.
-pub(super) fn stamp(ms: i64, year: bool) -> String {
-    let (date, _) = applog::split_unix_ms(ms);
-    let mut parts = date.rsplit('-');
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(d), Some(m), Some(y)) => format!(
-            "{d}.{m}{} {}",
-            if year { format!(".{y}") } else { String::new() },
-            time(ms)
-        ),
-        _ => UNKNOWN.into(),
+/// Limit display width after cleaning so a secret straddling the cut stays hidden.
+pub(super) fn cell(cleaner: &mut Cleaner, text: Option<&str>) -> String {
+    let mut value = quote(cleaner, text);
+    clip(&mut value, 64);
+    value
+}
+
+/// Include the ellipsis in the character allowance.
+pub(super) fn clip(value: &mut String, limit: usize) {
+    let mut chars = value.char_indices().skip(limit - 1);
+    if let Some((end, _)) = chars.next().filter(|_| chars.next().is_some()) {
+        value.truncate(end);
+        value.push('…');
     }
 }
 

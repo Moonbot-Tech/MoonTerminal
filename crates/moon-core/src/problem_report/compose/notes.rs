@@ -1,39 +1,36 @@
 //! Highest-impact observations first. Never attribute a current table to a previous run.
 
 use super::*;
-use crate::problem_report::{history::EventKind, runs::Incident};
+use crate::problem_report::history::EventKind;
 use std::collections::HashMap;
 
-const MAX_NOTES: usize = 96;
+const HISTORY_PER_CORE: usize = 5;
+const GROWTH_MB: u32 = 512;
+const GROWTH_PERCENT: u64 = 25;
 
-/// Count omitted observations without formatting an unbounded history.
+/// Only repeated history observations compete for space, independently for each core.
 #[derive(Default)]
 struct Notes {
     lines: Vec<String>,
-    omitted: usize,
 }
 
 impl Notes {
     /// Keep a multi-line observation together.
     fn push(&mut self, mark: &str, subject: &str, message: impl FnOnce() -> String) {
-        if self.lines.len() >= MAX_NOTES {
-            self.omitted += 1;
-        } else {
-            self.lines
-                .push(format!("  {mark:<4}{subject:<13}{}", message()));
-        }
+        self.lines
+            .push(format!("  {mark:<4}{subject:<13}{}", message()));
     }
 }
 
 /// Keep native numbers separate from arbitrary text supplied by an exception handler.
-fn cause(at: i64, attached: Option<&(&CrashFacts, Incident)>) -> String {
-    let Some((facts, event)) = attached else {
-        return format!("{}, причина неизвестна", time(at));
+fn cause(at: i64, click: i64, attached: Option<&Crash<'_>>) -> String {
+    let Some(Crash { facts, event, kind }) = attached else {
+        return format!("{}, причина неизвестна", moment(at, click));
     };
-    if facts.crash.native.is_none() {
+    if *kind == runs::Kind::Panic {
         return format!(
             "{}, паника, дальше ни штатного выхода, ни признака жизни окна",
-            time(at)
+            moment(at, click)
         );
     }
     let code = event.code.as_ref().and_then(|v| v.parse::<u64>().ok());
@@ -46,13 +43,11 @@ fn cause(at: i64, attached: Option<&(&CrashFacts, Incident)>) -> String {
     };
     let thread = flag(facts.main_thread, "главный поток", "фоновый поток");
     let elapsed = facts
-        .run
-        .as_ref()
-        .filter(|r| r.id == facts.crash.id)
+        .own_run()
         .map_or_else(|| UNKNOWN.into(), |r| uptime(at.saturating_sub(r.start)));
     format!(
         "{}, {reason}, {thread}, через {elapsed} после запуска",
-        time(at)
+        moment(at, click)
     )
 }
 
@@ -99,10 +94,10 @@ fn orders(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
         if let Some(n) = row.and_then(|r| r.hidden).filter(|&n| n > 0) {
             out.push("!!", &subject, || {
                 let noun = plural(n as u64, ["ордер скрыт", "ордера скрыты", "ордеров скрыты"]);
-                if let Some(by) = row.and_then(|r| r.hidden_by.as_deref()) {
+                if let Some(by) = row.and_then(|r| r.hidden_by) {
                     [
                         format!("{n} {noun} фильтром «"),
-                        quote(cleaner, Some(by)),
+                        orders::hidden_by(by),
                         "»".into(),
                     ]
                     .concat()
@@ -130,31 +125,45 @@ fn orders(out: &mut Notes, input: &ReportInput, cleaner: &mut Cleaner) {
 }
 
 /// A later release remains useful even when there is no queue at the click.
-fn history_notes(out: &mut Notes, core: &CoreFacts, cleaner: &mut Cleaner) {
+fn history_notes(out: &mut Notes, core: &CoreFacts, click: i64, cleaner: &mut Cleaner) {
     let mut waiting = HashMap::new();
     let subject = format!("Ядро {}", core.uid);
+    let mut recent = std::collections::VecDeque::new();
+    let mut omitted = 0;
     for e in &core.history.events {
-        match &e.kind {
+        let released = match &e.kind {
             EventKind::Waiting { uid, coin, .. } => {
                 waiting.insert(*uid, (e.at_ms, coin));
+                continue;
             }
             EventKind::Released { uid } => {
-                if let Some((start, coin)) = waiting.remove(uid) {
-                    out.push("!", &subject, || {
-                        format!(
-                            "ордер ждал рынок {} .. {}, вернулся: {} ({uid})",
-                            time(start),
-                            time(e.at_ms),
-                            quote(cleaner, Some(coin))
-                        )
-                    });
-                }
+                let Some((start, coin)) = waiting.remove(uid) else {
+                    continue;
+                };
+                Some((start, coin, uid))
             }
-            EventKind::FirstSeen { .. } => out.push("!", &subject, || {
-                history::receipt(e, cleaner).unwrap_or_else(|| UNKNOWN.into())
-            }),
-            _ => {}
+            EventKind::FirstSeen { .. } => None,
+            _ => continue,
+        };
+        if recent.len() == HISTORY_PER_CORE {
+            recent.pop_front();
+            omitted += 1;
         }
+        recent.push_back((e, released));
+    }
+    for (e, released) in recent {
+        out.push("!", &subject, || match released {
+            Some((start, coin, uid)) => format!(
+                "ордер ждал рынок {} .. {}, вернулся: {} ({uid})",
+                moment(start, click),
+                moment(e.at_ms, click),
+                quote(cleaner, Some(coin))
+            ),
+            None => history::receipt(e, click, cleaner).unwrap_or_else(|| UNKNOWN.into()),
+        });
+    }
+    if omitted != 0 {
+        out.push("…", &subject, || format!("ещё {omitted}"));
     }
 }
 
@@ -166,7 +175,11 @@ fn drops(out: &mut Notes, input: &ReportInput) {
             continue;
         }
         out.push("!", &format!("Ядро {}", c.uid), || {
-            let span = history::coverage(d.covered_ms(input.pressed_at), &d.unwatched);
+            let span = history::coverage(
+                d.covered_ms(input.pressed_at),
+                &d.unwatched,
+                input.pressed_at,
+            );
             if d.count == 0 {
                 return format!("наблюдение {span}");
             }
@@ -176,13 +189,17 @@ fn drops(out: &mut Notes, input: &ReportInput) {
                 plural(d.count, ["раз", "раза", "раз"])
             );
             if let Some(last) = d.drops.last() {
-                let elapsed = last.back_ms.map_or_else(
-                    || ", ещё не восстановлена".into(),
-                    |at| format!(" на {}", duration(at.saturating_sub(last.lost_ms))),
-                );
+                let elapsed = match (last.back_ms, last.ended_ms) {
+                    (Some(at), _) => format!(" на {}", duration(at.saturating_sub(last.lost_ms))),
+                    (None, Some(at)) => format!(
+                        ", наблюдение остановлено в {}",
+                        moment(at, input.pressed_at)
+                    ),
+                    (None, None) => ", ещё не восстановлена".into(),
+                };
                 s.push_str(&format!(
                     ", последний раз в {}{elapsed}",
-                    time(last.lost_ms)
+                    moment(last.lost_ms, input.pressed_at)
                 ));
             }
             s
@@ -191,21 +208,37 @@ fn drops(out: &mut Notes, input: &ReportInput) {
 }
 
 /// The saved page records individual outages, without continuous coverage or a total.
-fn previous_links(out: &mut Notes, run: &runs::RunRecord) {
+fn previous_links(out: &mut Notes, run: &runs::RunRecord, click: i64) {
     for fact in &run.facts.entries {
-        if let runs::Fact::LinkDrop { uid, from, to, .. } = fact {
+        if let runs::Fact::LinkDrop {
+            uid,
+            from,
+            to,
+            observation_ended,
+        } = fact
+        {
             let subject = format!("Ядро {uid}");
+            if *observation_ended == Some(true) {
+                out.push("!", &subject, || {
+                    format!(
+                        "связь прервалась в {}, наблюдение остановлено в {}",
+                        moment(*from, click),
+                        to.map_or_else(|| UNKNOWN.into(), |at| moment(at, click))
+                    )
+                });
+                continue;
+            }
             match to {
                 None => out.push("!!", &subject, || {
                     format!(
                         "связь прервалась в {}, восстановление не записано",
-                        time(*from)
+                        moment(*from, click)
                     )
                 }),
                 Some(end) => out.push("!", &subject, || {
                     format!(
                         "связь прервалась в {} на {}",
-                        time(*from),
+                        moment(*from, click),
                         duration(end.saturating_sub(*from))
                     )
                 }),
@@ -222,7 +255,8 @@ fn previous_links(out: &mut Notes, run: &runs::RunRecord) {
 /// Present only observations belonging to the selected run.
 pub(super) fn render(
     input: &ReportInput,
-    attached: Option<&(&CrashFacts, Incident)>,
+    attached: Option<&Crash<'_>>,
+    previous: Option<&runs::RunRecord>,
     cleaner: &mut Cleaner,
 ) -> String {
     let mut out = Notes::default();
@@ -233,7 +267,7 @@ pub(super) fn render(
     } else {
         "ЧТО ЗАМЕТИЛ ТЕРМИНАЛ, важное сверху"
     };
-    out.lines.push(heading.into());
+    let click = input.pressed_at;
     match &input.origin {
         Origin::Deal { display, .. } if display.failure.is_some() => {
             out.push("!!", "Сделка", || {
@@ -243,11 +277,11 @@ pub(super) fn render(
         Origin::CoreFault { uid, reason, .. } => out.push("!!", &format!("Ядро {uid}"), || {
             quote(cleaner, reason.as_deref())
         }),
-        Origin::Crash { at } => out.push("!!", "Падение", || cause(*at, attached)),
+        Origin::Crash { at } => out.push("!!", "Падение", || cause(*at, click, attached)),
         Origin::Frozen { since, .. } => out.push("!!", "Зависание", || {
             format!(
                 "экран перестал отвечать в {} и до конца запуска не ответил",
-                time(*since)
+                moment(*since, click)
             )
         }),
         _ => {}
@@ -255,34 +289,22 @@ pub(super) fn render(
     if failure(input).is_none() {
         orders(&mut out, input, cleaner);
         for c in &input.cores {
-            history_notes(&mut out, c, cleaner);
+            history_notes(&mut out, c, click, cleaner);
         }
         drops(&mut out, input);
-    } else if let Origin::Frozen { run, .. } = &input.origin {
-        previous_links(&mut out, run);
-    } else if let Some(run) =
-        attached.and_then(|(f, _)| f.run.as_ref().filter(|r| r.id == f.crash.id))
-    {
-        previous_links(&mut out, run);
+    } else if let Some(run) = previous {
+        previous_links(&mut out, run, click);
     }
-    let mut freezes: Vec<_> = input.freezes.iter().collect();
-    freezes.sort_by_key(|f| std::cmp::Reverse(f.end.saturating_sub(f.since)));
-    for f in freezes.iter().take(3) {
-        out.push("!", "Интерфейс", || {
-            format!(
-                "замер на {} в {}, {}",
-                duration(f.end.saturating_sub(f.since)),
-                time(f.since),
-                quote(cleaner, f.operation.as_deref())
-            )
-        });
-    }
-    out.omitted += freezes.len().saturating_sub(3);
     if let Some((a, b)) = input
         .memory
         .first()
         .zip(input.memory.last())
-        .filter(|(a, b)| b.at > a.at && b.rss_mb > a.rss_mb)
+        .filter(|(a, b)| {
+            let growth = b.rss_mb.saturating_sub(a.rss_mb);
+            b.at > a.at
+                && growth >= GROWTH_MB
+                && u64::from(growth) * 100 >= u64::from(a.rss_mb) * GROWTH_PERCENT
+        })
     {
         out.push("!", "Память", || {
             let prefix = if matches!(input.origin, Origin::Crash { .. }) {
@@ -298,18 +320,35 @@ pub(super) fn render(
             )
         });
     }
+    let mut freezes: Vec<_> = input.freezes.iter().collect();
+    freezes.sort_by_key(|f| std::cmp::Reverse(f.end.saturating_sub(f.since)));
+    for f in freezes.iter().take(3) {
+        out.push("!", "Интерфейс", || {
+            format!(
+                "замер на {} в {}, {}",
+                duration(f.end.saturating_sub(f.since)),
+                moment(f.since, click),
+                quote(cleaner, f.operation.as_deref())
+            )
+        });
+    }
+    if freezes.len() > 3 {
+        out.push("…", "Интерфейс", || {
+            format!("ещё {}", freezes.len() - 3)
+        });
+    }
     for event in &input.survived_panics {
         out.push("!", "Терминал", || {
             format!(
                 "терминал поймал сбой {}, {}\n                   {}",
-                time(event.at),
+                moment(event.at, click),
                 field(cleaner, crash_text::location(event)),
                 quote(cleaner, event.text.as_deref())
             )
         });
     }
-    if out.omitted != 0 {
-        out.lines.push(format!("  … ещё {}", out.omitted));
+    if out.lines.is_empty() {
+        return "ЧТО ЗАМЕТИЛ ТЕРМИНАЛ\n  ничего".into();
     }
-    out.lines.join("\n")
+    format!("{heading}\n{}", out.lines.join("\n"))
 }

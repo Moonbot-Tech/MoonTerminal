@@ -7,28 +7,30 @@ use std::collections::HashMap;
 const EVENTS: usize = 96;
 
 /// Do not round a partial observation up to a full half hour.
-pub(super) fn coverage(ms: Option<i64>, gaps: &[Unwatched]) -> String {
+pub(super) fn coverage(ms: Option<i64>, gaps: &[Unwatched], click: i64) -> String {
     let Some(ms) = ms else {
         return "время наблюдения неизвестно".into();
     };
     let mut span = if ms >= 60_000 && ms % 60_000 == 0 {
         let n = (ms / 60_000) as u64;
         format!("за {n} {}", plural(n, ["минуту", "минуты", "минут"]))
+    } else if ms >= 60_000 {
+        format!("за {} мин {} с", ms / 60_000, ms / 1000 % 60)
     } else {
         format!("за {} с", ms / 1000)
     };
     for gap in gaps {
         span.push_str(&format!(
             ", без потока {} .. {}",
-            time(gap.from_ms),
-            time(gap.to_ms)
+            moment(gap.from_ms, click),
+            moment(gap.to_ms, click)
         ));
     }
     span
 }
 
 /// Include the core's raw wall clock and the terminal's UTC receipt time together.
-pub(super) fn receipt(event: &HistoryEvent, cleaner: &mut Cleaner) -> Option<String> {
+pub(super) fn receipt(event: &HistoryEvent, click: i64, cleaner: &mut Cleaner) -> Option<String> {
     let EventKind::FirstSeen {
         uid,
         coin,
@@ -42,8 +44,8 @@ pub(super) fn receipt(event: &HistoryEvent, cleaner: &mut Cleaner) -> Option<Str
     let mut text = format!(
         "ордер ({uid}) {} открыт на ядре в {} (часы ядра), терминал впервые увидел его в {}",
         quote(cleaner, Some(coin)),
-        time(*created_ms),
-        time(event.at_ms)
+        moment(*created_ms, click),
+        moment(event.at_ms, click)
     );
     if *with_new_market {
         text.push_str(", в той же пачке пришёл новый рынок");
@@ -55,9 +57,9 @@ pub(super) fn receipt(event: &HistoryEvent, cleaner: &mut Cleaner) -> Option<Str
 }
 
 /// Combine consecutive queue changes from the same observation into one line.
-fn queue_line(
-    events: &[HistoryEvent],
-    waiting: &mut HashMap<u64, String>,
+fn queue_line<'a>(
+    events: &'a [HistoryEvent],
+    waiting: &mut HashMap<u64, &'a str>,
     cleaner: &mut Cleaner,
 ) -> String {
     let mut names = Vec::new();
@@ -66,13 +68,12 @@ fn queue_line(
         match &event.kind {
             EventKind::Waiting { uid, coin, .. } => {
                 action = "ждут рынок";
-                let coin = quote(cleaner, Some(coin));
-                names.push(format!("{coin} ({uid})"));
                 waiting.insert(*uid, coin);
+                names.push(format!("{} ({uid})", quote(cleaner, Some(coin))));
             }
             EventKind::Released { uid } => {
                 action = "отпущены";
-                let coin = waiting.remove(uid).unwrap_or_else(|| UNKNOWN.into());
+                let coin = quote(cleaner, waiting.remove(uid));
                 names.push(format!("{coin} ({uid})"));
             }
             _ => {}
@@ -91,16 +92,32 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
         if h.events.is_empty() && change.is_none() && h.unwatched.is_empty() {
             continue;
         }
-        let span = coverage(h.covered_ms(input.pressed_at), &h.unwatched);
+        let span = coverage(
+            h.covered_ms(input.pressed_at),
+            &h.unwatched,
+            input.pressed_at,
+        );
         let mut lines = vec![format!("ОРДЕРА, Ядро {}, история {span}", c.uid)];
         let omitted = h.events.len().saturating_sub(EVENTS);
         if omitted != 0 {
             lines.push(format!("  … ещё {omitted}"));
         }
         let mut rest = &h.events[omitted..];
-        let mut waiting = HashMap::new();
+        let mut waiting: HashMap<u64, &str> = HashMap::new();
+        // A release can be inside the retained tail even when its wait is not.
+        for event in &h.events[..omitted] {
+            match &event.kind {
+                EventKind::Waiting { uid, coin, .. } => {
+                    waiting.insert(*uid, coin);
+                }
+                EventKind::Released { uid } => {
+                    waiting.remove(uid);
+                }
+                _ => {}
+            }
+        }
         while let Some((event, tail)) = rest.split_first() {
-            let at = time(event.at_ms);
+            let at = moment(event.at_ms, input.pressed_at);
             let mut size = 1;
             let detail = match &event.kind {
                 EventKind::Waiting { .. } | EventKind::Released { .. } => {
@@ -115,7 +132,7 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
                     queue_line(&rest[..size], &mut waiting, cleaner)
                 }
                 EventKind::FirstSeen { .. } => {
-                    receipt(event, cleaner).unwrap_or_else(|| UNKNOWN.into())
+                    receipt(event, input.pressed_at, cleaner).unwrap_or_else(|| UNKNOWN.into())
                 }
                 EventKind::Removed { uid } => format!("ордер ({uid}) удалён"),
                 EventKind::OrderSetReset { count } => {
@@ -134,7 +151,7 @@ pub(super) fn render(input: &ReportInput, cleaner: &mut Cleaner) -> Vec<String> 
         if let Some((at, n)) = change {
             lines.push(format!(
                 "  {}  в таблице     {n}   больше не менялось",
-                time(at)
+                moment(at, input.pressed_at)
             ));
         }
         sections.push(lines.join("\n"));
