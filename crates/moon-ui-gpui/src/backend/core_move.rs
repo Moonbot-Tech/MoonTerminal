@@ -217,12 +217,13 @@ pub(super) enum Event {
     Step(StepEvent, Duration),
     /// The move stopped at `step` (`None`: before it began) on `reason`.
     Failed {
+        kind: &'static str,
         reason: String,
         outcome: FailOutcome,
         step: Option<StepId>,
     },
     Cancelled(String),
-    CleanupWarning(String),
+    CleanupWarning(&'static str, String),
     AutoStart(String),
 }
 
@@ -370,8 +371,8 @@ impl Backend {
 
     /// Add a line to core `uid`'s move log — the station's answer comes in this way, to a core whose
     /// key was replaced as well as to a moved one.
-    pub(crate) fn core_move_note(&mut self, uid: u64, line: String) {
-        log::info!(target: CORE_MOVE_TARGET, "core move {uid}: station response");
+    pub(crate) fn core_move_note(&mut self, uid: u64, outcome: &'static str, line: String) {
+        log::info!(target: CORE_MOVE_TARGET, "core move {uid}: station {outcome}");
         if let Some(job) = self.core_moves.jobs.get_mut(&uid) {
             job.station = Some(line.clone());
             push_line(&mut job.lines, line.clone());
@@ -507,14 +508,14 @@ impl Backend {
             Event::Started { .. } => {
                 log::info!(target: CORE_MOVE_TARGET, "core move {uid}: new core started")
             }
-            Event::Failed { step, reason, .. } => {
-                log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: step={step:?} failed: {}", super::core_new::failure_kind(reason))
+            Event::Failed { step, kind, .. } => {
+                log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: step={step:?} failed: {}", kind)
             }
-            Event::Cancelled(detail) => {
-                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: cancelled: {}", super::core_new::failure_kind(detail))
+            Event::Cancelled(_) => {
+                log::info!(target: CORE_MOVE_TARGET, "core move {uid}: cancelled")
             }
-            Event::CleanupWarning(detail) => {
-                log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: cleanup warning: {}", super::core_new::failure_kind(detail))
+            Event::CleanupWarning(kind, _) => {
+                log::warn!(target: CORE_MOVE_TARGET, "core move {uid}: cleanup warning: {}", kind)
             }
         }
         match event {
@@ -544,6 +545,7 @@ impl Backend {
                 reason,
                 outcome,
                 step,
+                ..
             } => {
                 job.commands = None;
                 push_line(
@@ -562,7 +564,7 @@ impl Backend {
                 }
                 job.phase = MovePhase::Failed { reason, outcome };
             }
-            Event::CleanupWarning(detail) => job.cleanup_warning = Some(detail),
+            Event::CleanupWarning(_, detail) => job.cleanup_warning = Some(detail),
             Event::Cancelled(detail) => {
                 job.commands = None;
                 let at = job.elapsed();

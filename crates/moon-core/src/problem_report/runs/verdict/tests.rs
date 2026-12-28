@@ -3,10 +3,11 @@
 use super::*;
 use crate::problem_report::runs::OpenFreeze;
 
-/// An event whose time is the only evidence available.
+/// Use increasing sequences independent of the run's UI timestamp.
 fn event(at: i64) -> Incident {
     Incident {
         at,
+        sequence: at as u64,
         ..Default::default()
     }
 }
@@ -79,6 +80,7 @@ fn decision_table() {
     ] {
         let mut run = RunRecord::new(1, "test");
         run.state = if clean { State::Clean } else { State::Running };
+        run.recovered = Some(if alive { 20 } else { 0 });
         run.ui = Some(if alive { 30 } else { 10 });
         run.last_alive = 50;
         run.freeze = open.then(|| OpenFreeze {
@@ -93,6 +95,15 @@ fn decision_table() {
         let result = verdict(Some(&run), Some(&crash));
         assert_eq!(result.verdict, expected);
         assert_eq!(result.survived.len(), survived);
+        run.state = State::Quitting;
+        let quitting = if native {
+            Crash { at: 40 }
+        } else if panic && !alive {
+            Crash { at: 20 }
+        } else {
+            None
+        };
+        assert_eq!(verdict(Some(&run), Some(&crash)).verdict, quitting);
     }
 }
 
@@ -102,6 +113,7 @@ fn only_the_last_panic_can_end_the_run() {
     let mut run = RunRecord::new(1, "test");
     run.state = State::Running;
     run.ui = Some(15);
+    run.recovered = Some(10);
     let crash = CrashRecord {
         panics: vec![event(10), event(20)],
         ..Default::default()

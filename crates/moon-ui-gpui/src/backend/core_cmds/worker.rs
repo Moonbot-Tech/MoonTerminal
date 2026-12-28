@@ -334,7 +334,11 @@ fn serve(
                 Ok(opened) => runner = Some(opened),
                 Err(error) => {
                     located = None;
-                    log::warn!("core-cmds {uid} {cmd:?}: login failed: {error:#}");
+                    log::warn!(
+                        "core-cmds {} {cmd:?}: login failed: {}",
+                        moon_core::feed::core_label(uid),
+                        super::super::core_new::failure_kind(&error)
+                    );
                     send(Event::Phase(cmd, CmdPhase::Failed(ssh_failure(error))));
                     if let Some(date) = pulled_day(&request) {
                         send(Event::LogDayFailed { date });

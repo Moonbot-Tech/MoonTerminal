@@ -24,7 +24,29 @@ pub(crate) struct Turn {
     pub(super) at: Instant,
     pub(super) busy: Duration,
     pub(super) excess: Duration,
+    /// Clock error alone for live UTC orders.
     pub(super) skew_ms: Option<i64>,
+    /// Full Ping difference for cores still sending local timestamps.
+    pub(super) delta_ms: Option<i64>,
+}
+
+impl Turn {
+    /// Compare a live UTC stamp first. A local stamp west of UTC may be indistinguishable
+    /// from a genuinely old UTC order, so neither interpretation is then a checked clock.
+    fn delay(self, created: i64) -> (i64, Option<i64>) {
+        let age = |skew| self.now_ms.saturating_sub(created.saturating_sub(skew));
+        let utc = age(self.skew_ms.unwrap_or_default());
+        if let Some(delta) = self.delta_ms.filter(|&d| Some(d) != self.skew_ms) {
+            let local = age(delta);
+            if local.unsigned_abs() < LATE_MS as u64 || utc < -LATE_MS {
+                return (local, Some(delta));
+            }
+            if local >= LATE_MS && utc > local {
+                return (utc, None);
+            }
+        }
+        (utc, self.skew_ms)
+    }
 }
 
 /// A feed observation in terminal UTC milliseconds.
@@ -42,6 +64,7 @@ pub enum EventKind {
         coin: Arc<str>,
         created_ms: i64,
         with_new_market: bool,
+        /// None when no Ping arrived or the wire clock cannot be identified.
         skew_ms: Option<i64>,
     },
     Removed {
@@ -281,7 +304,9 @@ impl OrderHistory {
     fn push(&mut self, at_ms: i64, kind: EventKind) {
         if self.events.len() == MAX_EVENTS {
             if let Some(lost) = self.events.pop_front() {
-                self.complete_from_ms = Some(lost.at_ms.saturating_add(1));
+                let after = lost.at_ms.saturating_add(1);
+                self.complete_from_ms =
+                    Some(self.complete_from_ms.map_or(after, |old| old.max(after)));
             }
         }
         if let Some(batch) = &mut self.last_removals {
@@ -312,7 +337,7 @@ impl OrderHistory {
             at,
             busy,
             excess,
-            skew_ms,
+            ..
         } = turn;
         self.last_removals = None;
         self.complete_from_ms.get_or_insert(now_ms);
@@ -351,13 +376,13 @@ impl OrderHistory {
                     if std::mem::replace(&mut seen.created, true) {
                         continue;
                     }
-                    let corrected = created_ms.saturating_sub(skew_ms.unwrap_or_default());
+                    let (delay, skew_ms) = turn.delay(created_ms);
                     if !warmed
                         || excess > STALL
                         || busy > STALL
                         || closed
                         || created_ms <= 0
-                        || now_ms.saturating_sub(corrected) < LATE_MS
+                        || delay < LATE_MS
                     {
                         continue;
                     }
@@ -487,8 +512,13 @@ impl OrderHistory {
                     to_ms: g.to_ms.min(now_ms),
                 })
                 .collect(),
-            last_order_set_ms: self.last_order_set_ms,
-            events: self.events.iter().cloned().collect(),
+            last_order_set_ms: self.last_order_set_ms.filter(|&at| at <= now_ms),
+            events: self
+                .events
+                .iter()
+                .filter(|e| e.at_ms <= now_ms)
+                .cloned()
+                .collect(),
         }
     }
 }

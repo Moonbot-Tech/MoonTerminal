@@ -454,9 +454,12 @@ pub fn debug_dump_rtv_once(
         return;
     }
     if let Err(error) = debug_dump_rtv_png(device, context, rtv, &path) {
-        log::warn!("chartdx frame dump failed at {}: {error:?}", path.display());
+        log::warn!(
+            "{}",
+            moon_core::applog::redact::file_failure(&error, "chartdx frame dump failed")
+        );
     } else {
-        log::info!("chartdx frame dumped to {}", path.display());
+        log::info!("chartdx frame dumped");
     }
 }
 
@@ -491,9 +494,12 @@ pub fn debug_dump_combo_texture_once(
         return;
     }
     if let Err(error) = debug_dump_texture_png(device, context, texture, &path) {
-        log::warn!("chartdx combo dump failed at {}: {error:?}", path.display());
+        log::warn!(
+            "{}",
+            moon_core::applog::redact::file_failure(&error, "chartdx combo dump failed")
+        );
     } else {
-        log::info!("chartdx combo dumped to {}", path.display());
+        log::info!("chartdx combo dumped");
     }
 }
 

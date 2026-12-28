@@ -285,3 +285,27 @@ fn redaction_survives_non_ascii_neighbours() {
         "ядро «БиБи1» → <addr> — соединение потеряно"
     );
 }
+
+/// Station detects preserve configured names, while a copy sent to the log hides endpoints.
+#[test]
+fn detect_addresses_do_not_depend_on_the_log_registry() {
+    remember_endpoints(["detect.example:3210", "desk-node:3210"]);
+    let text = "detect.example desk-node desk-node:3210";
+    let event = moonproto::events::DetectEvent {
+        market_name: "XALPHA".into(),
+        strategy_id: 1,
+        kind_bits: 0,
+        msg: text.into(),
+        is_short: false,
+        watcher_row: None,
+        alert_obj_uid: None,
+    };
+    let (_, msg) = crate::feed::NativeDetect::from_sdk(&event, Some("private-key"));
+    assert_eq!(msg.as_bytes(), text.as_bytes());
+    assert_eq!(literal_addresses(text), text);
+    assert_eq!(addresses(text), "<addr> desk-node <addr>");
+    assert_eq!(
+        core_diagnostic("detect.example 192.0.2.1:3210 private-key", "private-key"),
+        "detect.example <addr> [core key]"
+    );
+}

@@ -115,7 +115,7 @@ impl NativeDetect {
 
         let text = match station_core_key {
             Some(key) => Cow::Owned(redact::core_diagnostic(&event.msg, key)),
-            None => redact::addresses(&event.msg),
+            None => redact::literal_addresses(&event.msg),
         };
         let end = if station_core_key.is_some() {
             text.floor_char_boundary(STATION_DETECT_MSG_BYTES)

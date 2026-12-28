@@ -1,6 +1,17 @@
 use super::*;
 
-/// Reload prints the whole chain, including nested failures from station.toml.
+/// A failed reload must report its cause without printing the configured filename.
+#[test]
+fn config_read_category_omits_the_selected_path() {
+    let error = anyhow::Error::new(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        "PRIVATE",
+    ))
+    .context("read PRIVATE");
+    assert_eq!(load_failure(&error), "PermissionDenied");
+}
+
+/// Nested failures from station.toml must omit the input even outside the reload log.
 #[test]
 fn station_parse_errors_hide_private_lines_and_keys() {
     for text in [

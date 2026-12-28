@@ -24,19 +24,26 @@ pub struct Assessment {
     pub opening_report: bool,
 }
 
-/// Only UI activity proves recovery. The watchdog can keep running after a fatal UI panic.
+/// An abort outranks both recovery counters and a clean mark.
 pub fn verdict(run: Option<&RunRecord>, crash: Option<&CrashRecord>) -> Assessment {
     let panics = crash.map_or(&[][..], |c| c.panics.as_slice());
-    let fatal = panics.iter().rfind(|p| !p.caught).filter(|p| {
-        !run.is_some_and(|r| {
-            r.state == State::Clean
-                || match r.recovered {
-                    Some(count) if p.sequence != 0 => count >= p.sequence,
-                    _ => r.ui.is_some_and(|ui| ui > p.at) && r.quitting_at.is_none_or(|q| p.at < q),
-                }
+    let aborted = panics.iter().find(|p| p.aborted);
+    let fatal = aborted.or_else(|| {
+        panics.iter().rev().find(|p| {
+            !run.is_some_and(|r| {
+                let through = if p.caught {
+                    r.caught_through
+                } else {
+                    r.recovered.unwrap_or_default()
+                };
+                r.state == State::Clean || through >= p.sequence
+            })
         })
     });
-    let outcome = if let Some(event) = crash.and_then(|c| c.native.as_ref()).or(fatal) {
+    let outcome = if let Some(event) = aborted
+        .or_else(|| crash.and_then(|c| c.native.as_ref()))
+        .or(fatal)
+    {
         Verdict::Crash { at: event.at }
     } else if let Some((r, open)) = run
         .filter(|r| r.state == State::Running)

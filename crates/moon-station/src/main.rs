@@ -361,7 +361,7 @@ fn main() -> anyhow::Result<()> {
                     cfg = reloaded;
                 }
                 // The running set stays as it was: a half-written file must not drop every core.
-                Err(e) => log::error!("reload of {} failed: {e:#}", config_path.display()),
+                Err(e) => log::error!("config not read: {}", cores::load_failure(&e)),
             }
         }
         let pass_started = Instant::now();
@@ -635,7 +635,7 @@ fn answer(
 /// Re-read the configured cores. The main loop refreshes uid history before answering status.
 fn reload(path: &Path) -> anyhow::Result<cores::Station> {
     let station = cores::load(path)?;
-    log::info!("reloaded {}", path.display());
+    log::info!("config reloaded");
     apply_tape(&station.tape);
     log_cores(&station.config);
     Ok(station)

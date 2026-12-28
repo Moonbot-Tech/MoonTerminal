@@ -1723,8 +1723,11 @@ pub(crate) fn market_entry(
     let terms = match terms {
         Ok(terms) => terms,
         // Already in the trader's words: the same refusal a chart click shows.
-        Err(reason) => {
-            log::warn!("market entry {side} refused — see the refusal above");
+        Err((kind, reason)) => {
+            log::warn!(
+                "market entry {side} refused: {} market={market} reason={kind}",
+                moon_core::feed::core_label(core)
+            );
             warn_in_active_window(cx, reason);
             return None;
         }

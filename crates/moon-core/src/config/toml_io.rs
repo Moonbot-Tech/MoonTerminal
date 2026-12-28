@@ -142,6 +142,19 @@ fn parse_reason(message: &str) -> String {
     if message.starts_with("unknown field") {
         return "unknown key".to_owned();
     }
+    if let Some(field) = message
+        .strip_prefix("missing field `")
+        .and_then(|s| s.split_once('`'))
+        .map(|(field, _)| field)
+        .filter(|field| {
+            !field.is_empty()
+                && field
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
+    {
+        return format!("missing field `{field}`");
+    }
     for category in [
         // The comment marker is grammar, so the complete recovery hint is safe.
         "expected newline, `#`",

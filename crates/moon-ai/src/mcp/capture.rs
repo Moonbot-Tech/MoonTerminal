@@ -439,7 +439,7 @@ fn redact(text: &str, cfg: &AppConfig) -> String {
     {
         return "[credential-bearing line redacted]".into();
     }
-    moon_core::applog::redact::addresses(text)
+    moon_core::applog::redact::literal_addresses(text)
         .chars()
         .take(4096)
         .collect()

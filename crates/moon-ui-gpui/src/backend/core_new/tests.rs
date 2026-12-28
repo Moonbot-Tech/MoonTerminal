@@ -242,3 +242,13 @@ fn the_first_saved_exit_follows_the_wizard_even_with_an_earlier_draft_connection
         assert_eq!(preview.group("default").trade.exit, expected);
     }
 }
+
+/// Localized context cannot change the underlying timeout category or expose its text.
+#[test]
+fn same_failure_in_two_languages() {
+    for text in ["Server unavailable", "Servidor no disponible"] {
+        let error =
+            anyhow::Error::new(moon_remote::error::StationError::ConnectTimeout).context(text);
+        assert_eq!(super::failure_kind(&error), "SSH connection timeout");
+    }
+}

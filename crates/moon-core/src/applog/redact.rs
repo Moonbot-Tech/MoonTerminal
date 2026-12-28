@@ -16,10 +16,13 @@
 
 use std::borrow::Cow;
 use std::path::Path;
-use std::sync::{LazyLock, RwLock};
+use std::sync::RwLock;
 
 /// Keep old hosts masked while a replaced connection can still emit diagnostics.
-static KNOWN: LazyLock<RwLock<Known>> = LazyLock::new(Default::default);
+static KNOWN: RwLock<Known> = RwLock::new(Known {
+    roots: Vec::new(),
+    hosts: Vec::new(),
+});
 
 /// Roots precede hosts so a dotted component cannot split a private directory.
 #[derive(Default)]
@@ -31,6 +34,7 @@ struct Known {
 /// Resolve aliases before taking the logger lock, since a root may be on a network drive.
 pub(super) fn init_paths() {
     let mut paths = Known::default();
+    paths.add_paths(&std::env::temp_dir(), "<temp>");
     paths.add_paths(&crate::config::paths::data_dir_raw(), "<data>");
     if let Some(home) = dirs::home_dir() {
         paths.add_paths(&home, "<home>");
@@ -49,7 +53,7 @@ pub fn remember_endpoints<'a>(endpoints: impl IntoIterator<Item = &'a str>) {
         let CoreHost::Name(host) = parse_endpoint_override(text).ok()??.host? else {
             return None;
         };
-        (host.contains('.') && host.bytes().any(|b| b.is_ascii_alphabetic())).then_some(host)
+        Some(host)
     });
     for host in names {
         let mut known = KNOWN
@@ -131,7 +135,10 @@ impl Known {
                         .unwrap_or(rest)
                         .starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_'))
                     {
-                        return Some((port_suffix(bytes, end), MASK));
+                        let after_port = port_suffix(bytes, end);
+                        if host.contains('.') || after_port > end {
+                            return Some((after_port, MASK));
+                        }
                     }
                 }
             }
@@ -233,9 +240,22 @@ pub fn file_failure(error: &anyhow::Error, category: &'static str) -> String {
 /// Remove addresses and the current connection's configured key before text is bounded.
 pub(crate) fn core_diagnostic(text: &str, key: &str) -> String {
     if key.len() >= 8 && text.contains(key) {
-        addresses(&text.replace(key, "[core key]")).into_owned()
+        literal_addresses(&text.replace(key, "[core key]")).into_owned()
     } else {
-        addresses(text).into_owned()
+        literal_addresses(text).into_owned()
+    }
+}
+
+/// Station messages preserve configured names and folders while masking literal addresses.
+pub fn literal_addresses(msg: &str) -> Cow<'_, str> {
+    mask_line(msg, &Known::default())
+}
+
+/// A fault may interrupt the thread updating the redaction registry.
+pub(super) fn crash_text(msg: &str) -> Cow<'_, str> {
+    match KNOWN.try_read() {
+        Ok(known) => mask_line(msg, &known),
+        Err(_) => Cow::Owned("[redaction unavailable]".into()),
     }
 }
 
@@ -253,6 +273,9 @@ pub(crate) fn core_diagnostic(text: &str, key: &str) -> String {
 /// Returns:
 ///     The input borrowed unchanged when it holds no address, or an owned redacted copy.
 pub fn addresses(msg: &str) -> Cow<'_, str> {
+    if std::thread::panicking() {
+        return crash_text(msg);
+    }
     let known = KNOWN
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

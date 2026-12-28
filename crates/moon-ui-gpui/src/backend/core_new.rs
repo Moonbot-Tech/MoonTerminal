@@ -274,33 +274,51 @@ impl NewJob {
     }
 }
 
-/// Worker replies are already rendered for the window. Only emit fixed categories or OS codes.
-pub(super) fn failure_kind(reason: &str) -> String {
-    if let Some((_, tail)) = reason.rsplit_once("(os error ")
-        && let Some((number, _)) = tail.split_once(')')
-        && let Ok(code) = number.parse::<i32>()
-    {
-        return format!("os error {code}");
+/// Choose a payload-free category before rendering any worker reply for the window.
+pub(super) fn failure_kind(error: &anyhow::Error) -> &'static str {
+    if error.is::<super::station::job::CoresChanged>() {
+        return "core list changed";
     }
-    let text = reason.to_ascii_lowercase();
-    for kind in [
-        "permission denied",
-        "connection refused",
-        "timed out",
-        "timeout",
-        "host key changed",
-        "refused the login",
-        "authentication failed",
-        "no space left",
-        "connection reset",
-        "not found",
-        "disconnected",
-    ] {
-        if text.contains(kind) {
-            return kind.to_owned();
+    if error.is::<moon_remote::station::bot::StationMayStillPoll>() {
+        return "station may still poll";
+    }
+    if error.is::<moon_remote::station::bot::BotReturnError>() {
+        return "bot return failed";
+    }
+    if error.is::<moon_remote::hosts::HostEditError>() {
+        return "host record rejected";
+    }
+    if error.is::<moon_remote::station::access::RemovalError>() {
+        return "station removal failed";
+    }
+    if let Some(local) = error.downcast_ref::<moon_core::local_core::Error>() {
+        return local_failure(local);
+    }
+    moon_remote::setup::failure_kind(error)
+}
+
+/// A local installer error can contain an entire file path in its detail.
+pub(super) fn local_failure(error: &moon_core::local_core::Error) -> &'static str {
+    use moon_core::local_core::Error;
+    match error {
+        Error::Unsupported | Error::Unfit(_) => "unsupported system",
+        Error::Declined | Error::NoAdminPrompt | Error::OutOfReach => {
+            "administrator access unavailable"
         }
+        Error::Download(_) => "download failed",
+        Error::BadPackage(_) => "invalid package",
+        Error::Unsigned => "signature rejected",
+        Error::Setup(_) => "installer failed",
+        Error::DiskFull => "no space left",
+        Error::Blocked(_) => "blocked by system",
+        Error::NoFreePort | Error::PortTaken(_) => "port unavailable",
+        Error::ConfigRefused => "configuration refused",
+        Error::Exited(_) => "core exited",
+        Error::NotListening => "core not listening",
+        Error::StillRunning => "core still running",
+        Error::BadKey => "invalid core key",
+        Error::Local(_) => "local operation failed",
     }
-    "unclassified error".to_owned()
 }
 
 /// What the install's threads report.
@@ -328,10 +346,10 @@ pub(super) enum Event {
     /// The core settled (or the wait ran out) with this status.
     Settled(CoreStatus),
     /// A step failed while the core is on the server; the worker waits for the next command.
-    StepFailed(String),
+    StepFailed(&'static str, String),
     Removed,
     /// The install ended before anything was left on the server.
-    Failed(String),
+    Failed(&'static str, String),
     /// The core installed or explicitly resumed on this computer. The backend knows
     /// it from now on, by its folder and port.
     #[cfg_attr(
@@ -541,7 +559,7 @@ impl Backend {
 
     /// Apply one event of the install.
     fn core_new_event(&mut self, event: Event, cx: &mut Context<Self>) {
-        if matches!(&event, Event::Installed { .. } | Event::Failed(_)) {
+        if matches!(&event, Event::Installed { .. } | Event::Failed(..)) {
             self.core_cmds.refresh_hosts();
         }
         let Some(job) = self.core_new.as_mut() else {
@@ -567,9 +585,7 @@ impl Backend {
             Event::Settled(status) => {
                 let state = match &status.state {
                     CoreState::Other(_) => "unknown".to_owned(),
-                    CoreState::LoginError => {
-                        format!("LoginError ({})", failure_kind(&status.login_error))
-                    }
+                    CoreState::LoginError => "LoginError".into(),
                     CoreState::Ready => "Ready".into(),
                     CoreState::Initializing => "Initializing".into(),
                     CoreState::NeedsKeys => "NeedsKeys".into(),
@@ -578,8 +594,8 @@ impl Backend {
                 };
                 log::info!(target: CORE_MOVE_TARGET, "core install: settled {state} listening={}", status.moonproto_listening);
             }
-            Event::StepFailed(reason) | Event::Failed(reason) => {
-                log::warn!(target: CORE_MOVE_TARGET, "core install: step={} failed: {}", job.phase.step(), failure_kind(reason))
+            Event::StepFailed(kind, _) | Event::Failed(kind, _) => {
+                log::warn!(target: CORE_MOVE_TARGET, "core install: step={} failed: {}", job.phase.step(), kind)
             }
             Event::Removed => log::info!(target: CORE_MOVE_TARGET, "core install: removed"),
             Event::Local(core) => log::info!(
@@ -691,7 +707,7 @@ impl Backend {
                     self.reconnect_request.push(uid);
                 }
             }
-            Event::StepFailed(error) => {
+            Event::StepFailed(_, error) => {
                 job.phase = NewPhase::Stuck {
                     status: job.status.clone(),
                     error: Some(error),
@@ -715,7 +731,7 @@ impl Backend {
                     log::warn!(target: CORE_MOVE_TARGET, "core install: the row {uid} was not removed: {}", moon_core::config::save_error_for_log(&e));
                 }
             }
-            Event::Failed(reason) => {
+            Event::Failed(_, reason) => {
                 job.commands = None;
                 job.phase = NewPhase::Failed { reason };
             }

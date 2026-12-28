@@ -96,7 +96,7 @@ fn spawn(backend: &crate::Backend, n: u32) -> Option<bool> {
         .spawn(move || {
             let outcome = pull(&target);
             if let Err(e) = &outcome {
-                log::warn!(target: LOG, "station: price pull, attempt {n} of {ATTEMPTS}: {e:#}");
+                log::warn!(target: LOG, "station: price pull, attempt {n} of {ATTEMPTS}: {}", super::super::core_new::failure_kind(e));
             }
             *lock() = Phase::Ended(n, outcome.is_ok());
         });

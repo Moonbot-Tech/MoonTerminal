@@ -279,7 +279,7 @@ impl RunningCore {
 /// answer is listed all the same.
 pub fn running_cores(conn: &Conn, privilege: &Privilege) -> anyhow::Result<Vec<RunningCore>> {
     let dirs = running_instances(conn, privilege)?;
-    let ask = |dir: String| {
+    let ask = |(index, dir): (usize, String)| {
         // Not `CoreStatus`: that one is logged, so it leaves the API key out.
         let status = crate::core_new::mb_within(
             conn,
@@ -290,11 +290,15 @@ pub fn running_cores(conn: &Conn, privilege: &Privilege) -> anyhow::Result<Vec<R
             crate::core_new::STATUS_TIMEOUT,
         );
         if let Err(e) = &status {
-            log::info!("the core did not give its status: {e:#}");
+            log::info!(
+                "running core #{} did not give its status: {}",
+                index + 1,
+                crate::setup::failure_kind(e)
+            );
         }
         RunningCore::from_status(dir, status.as_ref().ok())
     };
-    Ok(dirs.into_iter().map(ask).collect())
+    Ok(dirs.into_iter().enumerate().map(ask).collect())
 }
 
 /// Read the core's existing MoonProto connection key without exposing an unreadable reply in errors.

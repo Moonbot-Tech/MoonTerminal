@@ -773,11 +773,9 @@ pub(super) fn run(
                     let dex = info.dex_name.as_deref().unwrap_or("");
                     let id = ExchangeId::with_dex(code.stable_id(), dex);
                     log::info!(
-                        "{} identity: exchange_code={} dex_name={:?} -> {:?}",
+                        "{} identity: exchange_code={}",
                         crate::feed::core_label(server.id),
-                        code.stable_id(),
-                        dex,
-                        id
+                        code.stable_id()
                     );
                     let _ = tx.send(FeedMsg::Identity {
                         id,
@@ -1363,7 +1361,9 @@ pub(super) fn run(
                     clock.drain(
                         Instant::now(),
                         super::unix_ms_now(),
-                        client.server_time_delta_ms(),
+                        client
+                            .server_time_delta_ms()
+                            .zip(client.server_utc_offset_minutes()),
                     ),
                 )
             });
@@ -2796,7 +2796,7 @@ pub(super) fn run(
                     );
                     let _ = tx.send(FeedMsg::CoreUpdateRejected(refusal));
                 }
-                dex_switch::forward_rejection(&l.msg, tx);
+                dex_switch::forward_rejection(server.id, &l.msg, tx);
             }
         }
         // Requested traces and order-line replies are independent of the feed subscriptions.

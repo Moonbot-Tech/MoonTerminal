@@ -122,11 +122,10 @@ const LOG_AGENT_CHARS: usize = 120;
 /// Log one line per HTTP request around `guard`, refusals included. An AI client that fails to
 /// add the station reports only "could not connect", so the station log is the one place that
 /// shows whether the client reached it at all and which step it stopped on (#1433). Only the
-/// method, the path (never the query: it carries OAuth codes and state), the status, the Origin
+/// method, the status, the Origin
 /// and the User-Agent are written — no credential, cookie or body.
 async fn boundary(state: State<Arc<Shared>>, request: Request, next: Next) -> Response {
     let method = request.method().clone();
-    let path = request.uri().path().to_owned();
     let origin = header_text(request.headers(), header::ORIGIN);
     let agent: String = header_text(request.headers(), header::USER_AGENT)
         .chars()
@@ -134,7 +133,7 @@ async fn boundary(state: State<Arc<Shared>>, request: Request, next: Next) -> Re
         .collect();
     let response = guard(state, request, next).await;
     log::info!(
-        "MCP HTTP {method} {path} -> {} origin={origin} agent={agent}",
+        "MCP HTTP {method} -> {} origin={origin} agent={agent}",
         response.status().as_u16()
     );
     response

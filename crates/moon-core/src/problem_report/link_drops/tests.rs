@@ -24,7 +24,8 @@ fn four_losses_include_an_open_one_until_ready() {
         open.drops.last(),
         Some(&LinkDrop {
             lost_ms: 7000,
-            back_ms: None
+            back_ms: None,
+            ended_ms: None
         })
     );
     feed.status(18_000, true);
@@ -61,7 +62,7 @@ fn two_hundred_losses_keep_their_count_and_worst() {
     assert_eq!(expired.longest_ms, None);
 }
 
-/// A deliberate respawn neither drops the link nor gives the old feed a fresh price stamp.
+/// An active respawn loses the link until Ready without accepting old price stamps.
 #[test]
 fn retirement_and_market_age_follow_the_endpoint() {
     let registry = Registry::default();
@@ -73,7 +74,10 @@ fn retirement_and_market_age_follow_the_endpoint() {
     first.prices_updated(2200);
     next.status(2300, false);
     next.status(2400, true);
-    assert_eq!(next.read_drops(2500).unwrap().count, 0);
+    let read = next.read_drops(2500).unwrap();
+    assert_eq!(read.count, 1);
+    assert_eq!(read.longest_ms, Some(400));
+    assert_eq!(read.drops[0].lost_ms, 2000);
     assert_eq!(next.last_prices_ms(), Some(1200));
     next.status(2600, false);
     let replacement = register(&registry, 1, ("B", "A"), 2700).unwrap();
@@ -116,11 +120,14 @@ fn backward_jump_does_not_block_expiration() {
         drops.status(at, true, false);
         drops.status(at + 1, false, true);
     }
-    assert_eq!(drops.snapshot(1_800_100).count, 2);
+    // Both old rows have expired, and neither future loss belongs to this snapshot yet.
+    assert_eq!(drops.snapshot(1_800_100).count, 0);
+    assert_eq!(drops.snapshot(3_600_020).count, 2);
     for n in 1..=64 {
         let at = 1_800_100 + 2 * n;
         drops.status(at, true, false);
         drops.status(at + 1, false, true);
     }
-    assert_eq!(drops.snapshot(1_800_300).count, 66);
+    assert_eq!(drops.snapshot(1_800_300).count, 64);
+    assert_eq!(drops.snapshot(3_600_020).count, 66);
 }

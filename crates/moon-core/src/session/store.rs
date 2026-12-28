@@ -69,6 +69,8 @@ pub enum ExchangeKey<'a> {
 
 /// Retained account-plane and operational state for one configured core.
 pub struct CoreData {
+    /// Standalone rows have no session label until attached to the store.
+    id: Option<super::CoreId>,
     /// Process-local identity of this retained core row, distinct after remove/recreate.
     pub(crate) incarnation: u64,
     /// Identity of the process that operation receipts on this row describe.
@@ -824,6 +826,7 @@ impl CoreData {
         order_retirement::warm_up();
         let incarnation = NEXT_INCARNATION.fetch_add(1, Ordering::Relaxed);
         Self {
+            id: None,
             incarnation,
             operation_incarnation: incarnation,
             status: ConnStatus::Connecting,
@@ -1099,10 +1102,13 @@ impl CoreData {
         } else if wait.expired(now_unix_ms_i64()) {
             let to = wait.to.clone();
             self.dex_switch = None;
-            log::warn!(
-                "deployer switch neither refused nor followed by a session reset within {} s",
-                dex_switch::DEX_SWITCH_WAIT_MS / 1000
-            );
+            if let Some(id) = self.id {
+                log::warn!(
+                    "{} deployer switch neither refused nor followed by a session reset within {} s",
+                    crate::feed::core_label(id),
+                    dex_switch::DEX_SWITCH_WAIT_MS / 1000
+                );
+            }
             // "timed out" is what the toast drain reads as no answer rather than a refusal.
             self.push_tracked_toast(
                 EngineActionKind::DexSwitch { deployer: to },

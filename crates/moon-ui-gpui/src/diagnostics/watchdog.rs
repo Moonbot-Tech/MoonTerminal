@@ -16,9 +16,14 @@ use moon_core::util::now_unix_ms_i64;
 
 use crate::diag::stall;
 
-static STAMP: AtomicI64 = AtomicI64::new(0);
-static PANIC: AtomicU64 = AtomicU64::new(0);
-static RECOVERED: AtomicU64 = AtomicU64::new(0);
+static START: OnceLock<Instant> = OnceLock::new();
+static TICKS: state::Ticks = state::Ticks::new();
+static RECOVERY: Recovery = Recovery {
+    active: AtomicU64::new(0),
+    ended: AtomicI64::new(0),
+    published: AtomicU64::new(0),
+    recovered: AtomicU64::new(0),
+};
 static SERVICE: OnceLock<Service> = OnceLock::new();
 
 /// Shutdown must have a durable acknowledgement before the instance lock goes away.
@@ -33,32 +38,77 @@ struct Service {
     shutdown: Sender<Shutdown>,
 }
 
-/// Record one UTC stamp, waking the watchdog early only for a pending panic.
-pub(crate) fn stamp() {
-    let pending = PANIC.swap(0, Ordering::Acquire);
-    STAMP.store(now_unix_ms_i64(), Ordering::Release);
-    if pending != 0 {
-        RECOVERED.fetch_max(pending, Ordering::Release);
-        if let Some(service) = SERVICE.get() {
-            service.thread.unpark();
-        }
+/// The same origin serves both threads, even when the wall clock changes.
+fn elapsed() -> i64 {
+    START.get().map_or(0, |t| t.elapsed().as_millis() as i64)
+}
+
+/// A later, faster hook cannot acknowledge another thread still inside its symbolizer.
+#[derive(Default)]
+struct Recovery {
+    active: AtomicU64,
+    ended: AtomicI64,
+    published: AtomicU64,
+    recovered: AtomicU64,
+}
+
+impl Recovery {
+    /// Register before assigning a sequence, so no later sequence can pass this hook.
+    fn begin(&self) {
+        self.active.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// The last returning hook starts the grace period for the entire batch.
+    fn end(&self, count: u64, now: i64) {
+        self.ended.fetch_max(now, Ordering::Release);
+        self.published.fetch_max(count, Ordering::Release);
+        self.active.fetch_sub(1, Ordering::Release);
+    }
+
+    /// Only a real UI tick one second after return can prove continued liveness.
+    fn stamp(&self, now: i64) -> bool {
+        let pending = self.published.load(Ordering::Acquire);
+        pending > self.recovered.load(Ordering::Relaxed)
+            && self.active.load(Ordering::Acquire) == 0
+            && now - self.ended.load(Ordering::Acquire) >= 1000
+            && self.recovered.fetch_max(pending, Ordering::Release) < pending
     }
 }
 
-/// A later UI tick must acknowledge the newest panic, even with concurrent hooks.
+/// Measure the coordination interval independently of watchdog polling.
+pub(crate) fn stamp() {
+    let now = elapsed();
+    TICKS.stamp(now);
+    if RECOVERY.stamp(now)
+        && let Some(service) = SERVICE.get()
+    {
+        service.thread.unpark();
+    }
+}
+
+/// Enter only for a panic outside a guarded draw.
+pub(crate) fn panic_started() {
+    RECOVERY.begin();
+}
+
+/// Publish after the last potentially blocking operation of the hook.
 pub(crate) fn panicked(count: u64) {
-    PANIC.fetch_max(count, Ordering::Release);
+    RECOVERY.end(count, elapsed());
 }
 
 /// Called once, with the install lock held, before native crash handlers are armed.
 pub(crate) fn start() {
     let now = now_unix_ms_i64();
-    let Ok(owner) = RunOwner::open(
+    let _ = START.set(Instant::now());
+    let owner = match RunOwner::open(
         option_env!("MOONTERMINAL_GIT_REV").unwrap_or("unknown"),
         now,
-    ) else {
-        log::warn!("run diagnostics unavailable");
-        return;
+    ) {
+        Ok(owner) => owner,
+        Err(e) => {
+            log::warn!("run diagnostics unavailable: {}", e.kind());
+            return;
+        }
     };
     match runs::review_previous(now) {
         Ok(previous) => {
@@ -168,23 +218,39 @@ fn watch(mut owner: RunOwner, rx: Receiver<Shutdown>, ui: u32, start: i64) {
     let mut synced = 0;
     loop {
         thread::park_timeout(Duration::from_millis(250));
+        let started = Instant::now();
         if let Ok(request) = rx.try_recv() {
-            if let Err(e) = owner.shutdown(now_unix_ms_i64(), request.clean) {
+            if let Err(e) = owner.shutdown(
+                now_unix_ms_i64(),
+                request.clean,
+                RECOVERY.recovered.load(Ordering::Acquire),
+            ) {
                 log::warn!("run shutdown mark failed: {}", e.kind());
             }
             let _ = request.done.send(());
             if request.clean {
                 return;
             }
+            writing += started.elapsed().as_millis() as i64;
             continue;
         }
-        let recovered = RECOVERED.load(Ordering::Acquire);
+        let recovered = RECOVERY.recovered.load(Ordering::Acquire);
         let pending = if recovered > synced { recovered } else { 0 };
-        let stamp = STAMP.load(Ordering::Acquire);
-        let stamp = (stamp > 0).then_some(stamp);
-        let now = now_unix_ms_i64();
-        let update = monitor.advance(now, stamp, writing, pending, stall::operation, || hung(ui));
-        writing = 0;
+        let time = state::Time {
+            mono: elapsed(),
+            utc: now_unix_ms_i64(),
+        };
+        let progress = TICKS.take(time.mono);
+        let stamp = progress.stamp.map(|t| time.label(t));
+        let now = time.utc;
+        let changes = state::Changes {
+            logs: runs::log_revision(),
+            recovery: pending != 0,
+            caught: runs::caught_through(),
+        };
+        let update = monitor.advance(time, progress, writing, changes, stall::operation, || {
+            hung(ui)
+        });
         if let Some(freeze) = update.finished {
             freezes::finish(freeze);
         }
@@ -194,15 +260,13 @@ fn watch(mut owner: RunOwner, rx: Receiver<Shutdown>, ui: u32, start: i64) {
             runs::note(Fact::Memory { at: now, rss_mb });
         }
         if update.save || retry {
-            let started = Instant::now();
             let saved = owner.checkpoint(
                 now,
                 stamp,
                 monitor.open.clone(),
-                update.sample || retry,
+                update.facts || retry,
                 pending,
             );
-            writing = started.elapsed().as_millis() as i64;
             if let Err(e) = saved {
                 if !retry {
                     log::warn!("run checkpoint failed: {}", e.kind());
@@ -210,11 +274,10 @@ fn watch(mut owner: RunOwner, rx: Receiver<Shutdown>, ui: u32, start: i64) {
                 retry = true;
             } else {
                 retry = false;
-                if update.recovery {
-                    synced = recovered;
-                }
+                synced = recovered;
             }
         }
+        writing = started.elapsed().as_millis() as i64;
     }
 }
 

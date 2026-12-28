@@ -153,9 +153,10 @@ pub(crate) enum NewCommand {
 pub(super) fn probe(target: Target, tx: &mpsc::Sender<Event>) {
     let event = match setup::probe_host_key(target) {
         Ok(key) => Event::Probed(key),
-        Err(e) => {
-            Event::Failed(t!("connect_wizard.probe_failed", reason = format!("{e:#}")).to_string())
-        }
+        Err(e) => Event::Failed(
+            super::failure_kind(&e),
+            t!("connect_wizard.probe_failed", reason = format!("{e:#}")).to_string(),
+        ),
     };
     let _ = tx.send(event);
 }
@@ -173,7 +174,10 @@ pub(super) fn run(
     match check(&form, &send) {
         Ok((found, running)) => send(Event::Checked(found, running)),
         Err(e) => {
-            send(Event::Failed(check_failure(&e, &form.first)));
+            send(Event::Failed(
+                super::failure_kind(&e),
+                check_failure(&e, &form.first),
+            ));
             return;
         }
     }
@@ -201,6 +205,7 @@ pub(super) fn run(
                 }
                 Err(Installing::Nothing(e)) => {
                     send(Event::Failed(
+                        super::failure_kind(&e),
                         t!("connect_wizard.install_failed", reason = format!("{e:#}")).to_string(),
                     ));
                     return;
@@ -225,7 +230,7 @@ pub(super) fn run(
             _ => Ok(()),
         };
         if let Err(e) = result {
-            send(Event::StepFailed(format!("{e:#}")));
+            send(Event::StepFailed(super::failure_kind(&e), format!("{e:#}")));
         }
     }
     log::info!(target: CORE_MOVE_TARGET, "core install: the wizard let go of the login");
@@ -353,7 +358,7 @@ fn install(
     // the exchange API keys, so the buffer is wiped once the install has it.
     let archive = match &form.archive {
         Some(path) => Some(Zeroizing::new(std::fs::read(path).map_err(|e| {
-            Installing::Nothing(anyhow::anyhow!("read {}: {e}", path.display()))
+            Installing::Nothing(anyhow::Error::new(e).context(format!("read {}", path.display())))
         })?)),
         None => None,
     };

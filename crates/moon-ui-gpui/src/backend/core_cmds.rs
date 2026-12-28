@@ -473,7 +473,10 @@ impl Backend {
         }
         if let Some(facts) = self.core_cmds.facts.get_mut(&uid) {
             if let Err(error) = result {
-                log::warn!("core-cmds {uid}: could not save port {port}: {error:#}");
+                log::warn!(
+                    "core-cmds {uid}: could not save port {port}: {}",
+                    moon_core::config::save_error_for_log(&error)
+                );
                 facts.phases.insert(
                     Cmd::MoonProtoAddress,
                     CmdPhase::Failed(CmdError::PortNotSaved(port)),

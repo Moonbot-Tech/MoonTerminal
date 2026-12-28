@@ -236,13 +236,11 @@ pub(super) fn install(
     }
 }
 
-/// `done`, an io step of the install, with the step and its path named in the log and, for a
-/// refusal without a name of its own, in the error the user is told: the next failure points at
-/// the call that failed by itself.
+/// Keep the path in the window only. A system error can repeat it in its detail.
 fn step<T>(what: &str, path: &Path, done: io::Result<T>) -> Result<T, Error> {
     done.map_err(|e| {
         let shown = path.display();
-        log::warn!("local core install: {what} {shown}: {e}");
+        log::warn!("local core install: {what}: {:?}", e.kind());
         match Error::from(e) {
             Error::Local(text) => Error::Local(format!("{what} {shown}: {text}")),
             named => named,

@@ -1,40 +1,57 @@
 //! Independent, incremental crash evidence. Native writes never wait on a panic hook.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const PANIC_BYTES: usize = 8192;
 const FIRST: usize = 8;
-const SLOTS: usize = FIRST + 2;
+const ABORT_SLOT: usize = FIRST + 2;
+const SLOTS: usize = ABORT_SLOT + 1;
+const ABORT: &[u8] = b"\naborted=1\n";
+static CATCHES_PENDING: AtomicU64 = AtomicU64::new(0);
+static CAUGHT: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
-    static CATCHING: Cell<bool> = const { Cell::new(false) };
+    static CATCHING: Cell<Option<u64>> = const { Cell::new(None) };
+    // Retain the already allocated header if another thread reuses the trailing slot.
+    static LAST: RefCell<Option<(u64, Vec<u8>)>> = const { RefCell::new(None) };
 }
 
-/// Restore the enclosing catch scope even on unwind.
-struct CatchScope(bool);
-
-impl Drop for CatchScope {
-    /// Nested recovery must leave the outer guard active.
-    fn drop(&mut self) {
-        CATCHING.set(self.0);
-    }
-}
-
-/// Mark only boundaries which consume the panic and continue running.
+/// Mark only the first panic inside a scope as a candidate for recovery.
 pub fn catch_unwind<T>(
     work: impl FnOnce() -> T + std::panic::UnwindSafe,
 ) -> std::thread::Result<T> {
-    let _scope = CatchScope(CATCHING.replace(true));
-    std::panic::catch_unwind(work)
+    let outer = CATCHING.replace(Some(0));
+    let result = std::panic::catch_unwind(work);
+    if let Some(sequence) = CATCHING.replace(outer).filter(|&n| n != 0) {
+        if result.is_err() {
+            CAUGHT.fetch_max(sequence, Ordering::Release);
+        }
+        CATCHES_PENDING.fetch_sub(1, Ordering::Release);
+    }
+    result
 }
 
-/// The hook runs before the catch scope unwinds.
+/// Only a returned catch can retire its sample.
+pub fn caught_through() -> u64 {
+    let through = CAUGHT.load(Ordering::Acquire);
+    // A faster second thread cannot acknowledge the first thread's unfinished catch.
+    if CATCHES_PENDING.load(Ordering::Acquire) == 0 {
+        through
+    } else {
+        0
+    }
+}
+
+/// A second panic during unwinding is outside the recovery boundary.
 pub fn catching() -> bool {
-    CATCHING.try_with(Cell::get).unwrap_or(false)
+    CATCHING
+        .try_with(|scope| scope.get() == Some(0))
+        .unwrap_or(false)
 }
 
 /// Only fields reached before termination are present.
@@ -42,6 +59,7 @@ pub fn catching() -> bool {
 pub struct Incident {
     pub at: i64,
     pub caught: bool,
+    pub aborted: bool,
     pub sequence: u64,
     pub thread: Option<String>,
     pub code: Option<String>,
@@ -74,11 +92,7 @@ struct PanicWriter {
     file: File,
     count: u64,
     slots: [(u64, usize); SLOTS],
-}
-
-/// The header is self-contained even if symbolization never finishes.
-fn heading(id: &str, at: i64, kind: &str, count: u64) -> String {
-    format!("\nrun={id} utc={at} kind={kind} count={count}\n")
+    aborted: bool,
 }
 
 /// Never let a multiline panic forge another record.
@@ -101,6 +115,7 @@ impl CrashLog {
                 file,
                 count: 0,
                 slots: [(0, 0); SLOTS],
+                aborted: false,
             }),
         })
     }
@@ -116,13 +131,27 @@ impl CrashLog {
     }
 
     /// Record the fault before asking any system library for details.
-    pub fn native(&self, at: i64, thread: u32, fault: Option<(u32, usize)>) {
-        let mut line = heading(&self.id, at, "native", 0);
-        line.push_str(&format!("thread={thread}\n"));
-        if let Some((code, address)) = fault {
-            line.push_str(&format!("code={code}\naddress={address}\n"));
+    pub fn native(&self, at: i64, thread: u32, fault: Option<(u32, usize)>) -> bool {
+        let mut bytes = [0u8; 256];
+        let mut line = &mut bytes[..];
+        if write!(
+            line,
+            "\nrun={} utc={at} kind=native count=0\nthread={thread}\n",
+            self.id
+        )
+        .is_err()
+        {
+            return false;
         }
-        let _ = (&self.native).write_all(line.as_bytes());
+        if fault.is_some_and(|(code, address)| {
+            write!(line, "code={code}\naddress={address}\n").is_err()
+        }) {
+            return false;
+        }
+        let left = line.len();
+        (&self.native)
+            .write_all(&bytes[..bytes.len() - left])
+            .is_ok()
     }
 
     /// Append each native detail as it becomes available, without waiting for the dump.
@@ -130,13 +159,48 @@ impl CrashLog {
         let _ = (&self.native).write_all(field(key, value, 2048).as_bytes());
     }
 
-    /// Reserve a bounded region for later frames, keeping the first eight samples intact.
+    /// Reserve space for details. An abort notice returns zero so its frames cannot replace the cause.
     pub fn panic(&self, at: i64, thread: &str, location: &str, text: &str) -> io::Result<u64> {
         let mut writer = self.panics.lock().unwrap_or_else(|e| e.into_inner());
+        if writer.aborted {
+            return Ok(0);
+        }
+        let aborted = matches!(
+            text,
+            "panic in a function that cannot unwind" | "panic in a destructor during cleanup"
+        );
+        if aborted {
+            if let Some(result) = LAST
+                .try_with(|last| {
+                    let last = last.try_borrow().ok()?;
+                    let (sequence, bytes) = last.as_ref()?;
+                    let id = bytes
+                        .strip_prefix(b"\nrun=")?
+                        .split(|&b| b == b' ')
+                        .next()?;
+                    if id != self.id.as_bytes() {
+                        return None;
+                    }
+                    Some(writer.abort(*sequence, bytes))
+                })
+                .ok()
+                .flatten()
+            {
+                result?;
+                writer.aborted = true;
+                return Ok(0);
+            }
+        }
         writer.count = writer.count.saturating_add(1);
         let count = writer.count;
-        let caught = catching();
-        let index = if count <= FIRST as u64 {
+        let caught = !aborted && catching();
+        if caught {
+            CATCHES_PENDING.fetch_add(1, Ordering::Release);
+            CATCHING.set(Some(count));
+        }
+        let index = if aborted {
+            ABORT_SLOT
+        } else if count <= FIRST as u64 {
             (count - 1) as usize
         } else {
             FIRST + usize::from(caught)
@@ -146,6 +210,9 @@ impl CrashLog {
             self.id,
             u8::from(caught)
         );
+        if aborted {
+            line.push_str("aborted=1\n");
+        }
         line.push_str(&field("thread", thread, 256));
         line.push_str(&field("location", location, 1024));
         line.push_str(&field(
@@ -160,7 +227,13 @@ impl CrashLog {
             .file
             .seek(SeekFrom::Start((index * PANIC_BYTES) as u64))?;
         writer.file.write_all(&bytes)?;
-        Ok(count)
+        writer.aborted = aborted;
+        let _ = LAST.try_with(|last| {
+            if let Ok(mut last) = last.try_borrow_mut() {
+                *last = Some((count, bytes));
+            }
+        });
+        Ok(if aborted { 0 } else { count })
     }
 
     /// A slow symbolizer may finish after a later panic replaced its slot.
@@ -174,12 +247,15 @@ impl CrashLog {
             return;
         };
         let used = writer.slots[index].1;
+        if used == PANIC_BYTES {
+            return;
+        }
         let mut details = process
             .map(|s| field("process", s, 512))
             .unwrap_or_default();
         for frame in frames {
             let line = field("frame", frame, 512);
-            if used + details.len() + line.len() > PANIC_BYTES {
+            if used + details.len() + line.len() > PANIC_BYTES - ABORT.len() {
                 break;
             }
             details.push_str(&line);
@@ -191,6 +267,26 @@ impl CrashLog {
         {
             let _ = writer.file.write_all(details.as_bytes());
         }
+    }
+}
+
+impl PanicWriter {
+    /// Mark this thread's cause in place, or recover its displaced header into a permanent slot.
+    fn abort(&mut self, sequence: u64, bytes: &[u8]) -> io::Result<()> {
+        let index = self.slots.iter().position(|&(id, _)| id == sequence);
+        let slot = index.unwrap_or(ABORT_SLOT);
+        if index.is_none() {
+            self.file
+                .seek(SeekFrom::Start((slot * PANIC_BYTES) as u64))?;
+            self.file.write_all(bytes)?;
+        }
+        self.file.seek(SeekFrom::Start(
+            ((slot + 1) * PANIC_BYTES - ABORT.len()) as u64,
+        ))?;
+        self.file.write_all(ABORT)?;
+        // Never allow another panic to replace the cause while the process aborts.
+        self.slots[slot] = (sequence, PANIC_BYTES);
+        Ok(())
     }
 }
 
@@ -242,11 +338,11 @@ pub(super) fn read(file: File, id: &str) -> Option<CrashRecord> {
                         .next()
                         .and_then(|s| s.strip_prefix("count="))
                         .and_then(|s| s.parse().ok())
-                        .filter(|n| *n > record.count)
+                        .filter(|n| *n > 0)
                     else {
                         continue;
                     };
-                    record.count = count;
+                    record.count = record.count.max(count);
                     record.panics.push(Incident {
                         caught: parts.next() == Some("caught=1"),
                         sequence: count,
@@ -258,6 +354,7 @@ pub(super) fn read(file: File, id: &str) -> Option<CrashRecord> {
             }
         } else if let Some(event) = current.as_deref_mut() {
             match key {
+                "aborted" => event.aborted = value == "1",
                 "code" => event.code = Some(value.into()),
                 "address" => event.address = Some(value.into()),
                 "thread" => event.thread = Some(value.into()),
@@ -270,5 +367,6 @@ pub(super) fn read(file: File, id: &str) -> Option<CrashRecord> {
             }
         }
     }
+    record.panics.sort_by_key(|event| event.sequence);
     (record.native.is_some() || !record.panics.is_empty()).then_some(record)
 }

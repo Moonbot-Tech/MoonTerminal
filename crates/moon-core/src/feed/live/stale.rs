@@ -30,7 +30,12 @@ fn command_detail(cmd: &CoreCmd) -> String {
         CoreCmd::MarketProbe(_) => "MarketProbe".into(),
         CoreCmd::ObserveBook(_) => "ObserveBook".into(),
         CoreCmd::SetMarket { .. } => "SetMarket".into(),
-        CoreCmd::StrategiesAction { .. } => "StrategiesAction".into(),
+        CoreCmd::StrategiesAction { start_stop, .. } => match start_stop {
+            Some(true) => "StrategiesAction Start",
+            Some(false) => "StrategiesAction Stop",
+            None => "StrategiesAction",
+        }
+        .into(),
         CoreCmd::DisableRunningStrategy { id, .. } => format!("DisableRunningStrategy id={id}"),
         CoreCmd::EditStrategyFields { .. } => "EditStrategyFields".into(),
         CoreCmd::DeleteStrategy { target, .. } => format!("DeleteStrategy id={}", target.id),
@@ -45,20 +50,26 @@ fn command_detail(cmd: &CoreCmd) -> String {
         CoreCmd::ConvertDust => "ConvertDust".into(),
         CoreCmd::PlaceOrder {
             market,
+            short,
+            price,
             size,
             strategy_id,
             ..
         } => format!(
-            "PlaceOrder market={market} size={size} {}",
+            "PlaceOrder market={market} side={} price={price} size={size} {}",
+            if *short { "short" } else { "long" },
             crate::feed::trade::order_strategy(*strategy_id)
         ),
         CoreCmd::PlacePendingOrder {
             market,
+            short,
+            trigger_price,
             size,
             strategy_id,
             ..
         } => format!(
-            "PlacePendingOrder market={market} size={size} {}",
+            "PlacePendingOrder market={market} side={} trigger={trigger_price} size={size} {}",
+            if *short { "short" } else { "long" },
             crate::feed::trade::order_strategy(*strategy_id)
         ),
         CoreCmd::MoveOrder { order, .. } => format!("MoveOrder uid={}", order.uid()),

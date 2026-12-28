@@ -315,9 +315,6 @@ pub trait Channel {
     /// Send `ask` and return the core's JSON reply; a reply without `ok: true` is a
     /// [`CoreRefusal`]. `timeout` bounds the whole exchange.
     fn ask(&self, ask: Ask<'_>, timeout: Duration) -> anyhow::Result<serde_json::Value>;
-
-    /// Where the core is, for the log.
-    fn place(&self) -> &str;
 }
 
 /// The `mb` command of a core on a server, in its folder, over a logged-in SSH connection.
@@ -346,10 +343,6 @@ impl Channel for Mb<'_> {
             Ask::RetryLogin => (vec!["--retry-login"], Zeroizing::default()),
         };
         mb_within(self.conn, self.privilege, self.dir, &args, &stdin, timeout)
-    }
-
-    fn place(&self) -> &str {
-        self.dir
     }
 }
 
@@ -553,8 +546,8 @@ pub fn wait_initialized_on(
                     return Err(e);
                 }
                 log::debug!(
-                    "core status in {} not read, asking again: {e:#}",
-                    ch.place()
+                    "core status not read, asking again: {}",
+                    crate::setup::failure_kind(&e)
                 );
             }
         }
@@ -690,8 +683,8 @@ pub fn wait_settled_on(
                     return Err(e);
                 }
                 log::debug!(
-                    "core status in {} not read, asking again: {e:#}",
-                    ch.place()
+                    "core status not read, asking again: {}",
+                    crate::setup::failure_kind(&e)
                 );
             }
         }

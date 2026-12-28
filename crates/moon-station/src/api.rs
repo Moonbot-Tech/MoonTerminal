@@ -57,10 +57,9 @@ impl Api {
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e).with_context(|| format!("remove {}", path.display())),
+            Err(e) => return Err(e).context("remove stale API socket"),
         }
-        let listener =
-            UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))?;
+        let listener = UnixListener::bind(&path).context("bind API socket")?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660))?;
         let (tx, calls) = mpsc::channel();
         let owner = std::thread::current();
@@ -72,11 +71,8 @@ impl Api {
 
     /// No Unix socket off Unix: the station's Windows build is for tests only.
     #[cfg(not(unix))]
-    pub fn start(path: PathBuf, _direct: Direct) -> anyhow::Result<Self> {
-        anyhow::bail!(
-            "the control API needs a Unix socket ({} not created)",
-            path.display()
-        )
+    pub fn start(_path: PathBuf, _direct: Direct) -> anyhow::Result<Self> {
+        anyhow::bail!("the control API needs a Unix socket")
     }
 
     /// Answer every waiting request still within its deadline, on the caller's thread.

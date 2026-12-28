@@ -29,6 +29,19 @@ pub fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
+/// Preserve the login for the command window while exposing a typed log category.
+#[derive(Debug)]
+pub(crate) struct SudoPasswordRequired(String);
+
+impl std::fmt::Display for SudoPasswordRequired {
+    /// Keep the command window's original explanation.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} needs a password for sudo and none was given", self.0)
+    }
+}
+
+impl std::error::Error for SudoPasswordRequired {}
+
 /// How a connection reaches root.
 pub enum Privilege {
     /// Logged in as root.
@@ -52,10 +65,7 @@ impl Privilege {
         }
         match password {
             Some(password) => Ok(Self::SudoPassword(password.clone())),
-            None => anyhow::bail!(
-                "{} needs a password for sudo and none was given",
-                conn.user()
-            ),
+            None => Err(SudoPasswordRequired(conn.user().to_owned()).into()),
         }
     }
 

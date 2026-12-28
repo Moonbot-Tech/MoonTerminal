@@ -20,6 +20,7 @@ pub struct Freeze {
 pub struct Minute {
     pub minute: i64,
     pub count: usize,
+    pub last_end: i64,
     pub worst: Freeze,
 }
 
@@ -31,11 +32,20 @@ pub struct History {
 }
 
 impl History {
+    /// Do not leak later observations into a delayed read or discard them for a later report.
+    fn through(&self, now: i64) -> Self {
+        let mut snapshot = self.clone();
+        snapshot.recent.retain(|f| f.end <= now);
+        snapshot.minutes.retain(|m| m.last_end <= now);
+        snapshot
+    }
+
     /// Also expire idle periods when the caller reads the history.
     fn expire(&mut self, now: i64) {
         self.recent
             .retain(|f| f.end > now.saturating_sub(1_800_000));
-        self.minutes.retain(|m| m.minute > now / 60_000 - 30);
+        self.minutes
+            .retain(|m| m.last_end > now.saturating_sub(1_800_000));
     }
 
     /// Bucket by completion so the final duration is known.
@@ -44,16 +54,18 @@ impl History {
         let minute = freeze.end / 60_000;
         if let Some(bucket) = self.minutes.back_mut().filter(|m| m.minute == minute) {
             bucket.count += 1;
+            bucket.last_end = bucket.last_end.max(freeze.end);
             if freeze.end - freeze.since > bucket.worst.end - bucket.worst.since {
                 bucket.worst = freeze.clone();
             }
         } else {
             self.minutes.push_back(Minute {
                 minute,
+                last_end: freeze.end,
                 count: 1,
                 worst: freeze.clone(),
             });
-            if self.minutes.len() > 30 {
+            if self.minutes.len() > 31 {
                 self.minutes.pop_front();
             }
         }
@@ -84,7 +96,7 @@ pub fn finish(freeze: Freeze) {
 pub fn snapshot(now: i64) -> History {
     let mut history = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
     history.expire(now);
-    history.clone()
+    history.through(now)
 }
 
 #[cfg(test)]

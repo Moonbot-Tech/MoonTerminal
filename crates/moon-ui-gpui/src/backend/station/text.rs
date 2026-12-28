@@ -128,7 +128,13 @@ pub(crate) fn progress(event: Progress) -> Option<String> {
         Progress::Step { step, diagnostic } => {
             // These diagnostics carry private CLI or dialog text. Only log the completed step.
             match step {
-                Step::Login | Step::Admin | Step::CoreWritten | Step::EndpointNotSent => {
+                Step::Login
+                | Step::Pin
+                | Step::Admin
+                | Step::FirewallKept
+                | Step::LinuxLost
+                | Step::CoreWritten
+                | Step::EndpointNotSent => {
                     log::info!("station: {step:?}")
                 }
                 _ => log::info!("station: {diagnostic}"),

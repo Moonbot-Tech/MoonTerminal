@@ -1,16 +1,19 @@
-//! Synthetic coordination and service clocks avoid wall-clock timing assumptions.
+//! Synthetic UI and service clocks avoid wall-clock timing assumptions.
 
-use super::state::{Monitor, Update};
+use super::state::{Changes, Monitor, Ticks, Time, Update};
 
-/// A quarter-second poll while an operation is stalled.
-fn tick(monitor: &mut Monitor, now: i64, stamp: i64) -> Update {
-    monitor.advance(
-        now,
-        Some(stamp),
-        0,
-        0,
+/// Poll independently of the stamp producer.
+fn tick(m: &mut Monitor, ticks: &Ticks, now: i64, writing: i64, hung: bool) -> Update {
+    m.advance(
+        Time {
+            mono: now,
+            utc: now,
+        },
+        ticks.take(now),
+        writing,
+        Changes::default(),
         || Some("render view".into()),
-        || true,
+        || hung,
     )
 }
 
@@ -18,19 +21,25 @@ fn tick(monitor: &mut Monitor, now: i64, stamp: i64) -> Update {
 #[test]
 fn short_freeze_then_a_confirmed_open_and_recovery() {
     let mut m = Monitor::new(0);
+    let ticks = Ticks::new();
+    ticks.stamp(100);
     for now in (100..4800).step_by(250) {
-        tick(&mut m, now, 100);
+        tick(&mut m, &ticks, now, 0, true);
         assert!(m.open.is_none());
     }
-    let short = tick(&mut m, 4800, 4800).finished.unwrap();
+    ticks.stamp(4800);
+    let short = tick(&mut m, &ticks, 4800, 0, true).finished.unwrap();
     assert_eq!((short.since, short.end), (100, 4800));
     assert_eq!(short.operation.as_deref(), Some("render view"));
     for now in (5050..9800).step_by(250) {
-        tick(&mut m, now, 4800);
+        tick(&mut m, &ticks, now, 0, true);
     }
-    assert!(tick(&mut m, 9800, 4800).save);
+    assert!(tick(&mut m, &ticks, 9800, 0, true).save);
     assert_eq!(m.open.as_ref().unwrap().since, 4800);
-    let recovery = tick(&mut m, 10_050, 10_050);
+    tick(&mut m, &ticks, 13_050, 3000, true);
+    assert_eq!(m.open.as_ref().unwrap().since, 4800);
+    ticks.stamp(13_100);
+    let recovery = tick(&mut m, &ticks, 13_200, 0, true);
     assert!(recovery.save && m.open.is_none());
     assert_eq!(recovery.finished.unwrap().since, 4800);
 }
@@ -39,42 +48,142 @@ fn short_freeze_then_a_confirmed_open_and_recovery() {
 #[test]
 fn no_stamp_sleep_and_modal_loop() {
     let mut m = Monitor::new(0);
+    let ticks = Ticks::new();
     for now in (0..600_000).step_by(250) {
-        let update = m.advance(now, None, 0, 0, || None, || panic!("no UI"));
+        let update = tick(&mut m, &ticks, now, 0, true);
         assert!(m.open.is_none() && update.finished.is_none());
     }
-    tick(&mut m, 600_000, 600_000);
-    tick(&mut m, 610_000, 600_000);
-    assert!(tick(&mut m, 610_250, 610_250).finished.is_none());
+    ticks.stamp(600_000);
+    tick(&mut m, &ticks, 600_000, 0, true);
+    tick(&mut m, &ticks, 610_000, 0, true);
+    ticks.stamp(610_250);
+    assert!(tick(&mut m, &ticks, 610_250, 0, true).finished.is_none());
     for now in (610_500..616_000).step_by(250) {
-        m.advance(now, Some(610_250), 0, 0, || None, || false);
+        tick(&mut m, &ticks, now, 0, false);
     }
     assert!(m.open.is_none());
-    assert!(tick(&mut m, 616_000, 616_000).finished.is_none());
+    ticks.stamp(616_000);
+    assert!(tick(&mut m, &ticks, 616_000, 0, true).finished.is_none());
 }
 
 /// A slow write must not reset a real freeze, and the watchdog alone cannot clear a panic.
 #[test]
 fn slow_disk_and_panic_recovery() {
-    let mut m = Monitor::new(1);
-    tick(&mut m, 1, 1);
-    let blocked = m.advance(5501, Some(1), 5250, 0, || None, || true);
-    assert!(!blocked.recovery && m.open.is_some());
-    let recovered = m.advance(5751, Some(5700), 0, 30, || None, || true);
-    assert!(recovered.recovery && recovered.save);
+    let mut m = Monitor::new(0);
+    let ticks = Ticks::new();
+    ticks.stamp(1);
+    tick(&mut m, &ticks, 1, 0, true);
+    tick(&mut m, &ticks, 5501, 5250, true);
+    assert!(m.open.is_some());
+    ticks.stamp(5700);
+    let recovered = m.advance(
+        Time {
+            mono: 5751,
+            utc: 5751,
+        },
+        ticks.take(5751),
+        0,
+        Changes {
+            recovery: true,
+            ..Default::default()
+        },
+        || None,
+        || true,
+    );
+    assert!(recovered.save);
     assert_eq!(recovered.finished.unwrap().end, 5700);
-    let backwards = m.advance(4500, Some(4499), 0, 31, || None, || true);
-    assert!(backwards.recovery && backwards.save);
+    let backwards = m.advance(
+        Time {
+            mono: 6001,
+            utc: 4500,
+        },
+        ticks.take(6001),
+        0,
+        Changes {
+            recovery: true,
+            ..Default::default()
+        },
+        || None,
+        || true,
+    );
+    assert!(backwards.save);
 }
 
-/// The first UI tick snapshots logs even if the run never reaches a second sample.
+/// A writer opening after the first stamp must reach a short run without moving the minute sample.
 #[test]
-fn first_tick_publishes_facts_then_waits_a_minute() {
+fn writer_open_at_1500_reaches_a_forty_second_run() {
     let mut m = Monitor::new(0);
-    let first = tick(&mut m, 100, 100);
-    assert!(first.save && first.sample);
-    for now in (350..60_100).step_by(250) {
-        assert!(!tick(&mut m, now, now).sample);
+    let ticks = Ticks::new();
+    let mut pages = Vec::new();
+    for now in (100..=60_100).step_by(100) {
+        ticks.stamp(now);
+        let update = m.advance(
+            Time {
+                mono: now,
+                utc: now,
+            },
+            ticks.take(now),
+            0,
+            Changes {
+                logs: u64::from(now >= 1500),
+                ..Default::default()
+            },
+            || None,
+            || true,
+        );
+        if update.facts && update.save {
+            pages.push(now);
+        }
+        if now == 40_000 {
+            assert_eq!(pages, [100, 3500]);
+        }
     }
-    assert!(tick(&mut m, 60_100, 60_100).sample);
+    assert_eq!(pages, [100, 3500, 60_100]);
+}
+
+/// Late polls, a blocked checkpoint and a wall-clock step cannot create gaps between UI ticks.
+#[test]
+fn only_stamp_gaps_count() {
+    let mut m = Monitor::new(0);
+    let ticks = Ticks::new();
+    for now in (100..=3500).step_by(100) {
+        ticks.stamp(now);
+        if matches!(now, 100 | 1600 | 3500) {
+            let update = m.advance(
+                Time {
+                    mono: now,
+                    utc: now + if now >= 3500 { 1500 } else { 0 },
+                },
+                ticks.take(now),
+                if now == 3500 { 1700 } else { 0 },
+                Changes::default(),
+                || None,
+                || true,
+            );
+            assert!(update.finished.is_none() && m.open.is_none());
+        }
+    }
+    ticks.stamp(5100);
+    ticks.stamp(6200);
+    assert_eq!(ticks.take(6300).gap, Some((3500, 5100)));
+}
+
+/// A killed hook has no recovery, even when a faster concurrent hook already finished.
+#[test]
+fn only_a_stamp_after_hook_return_and_grace_recovers_a_panic() {
+    let recovery = super::Recovery::default();
+    recovery.begin();
+    recovery.begin();
+    recovery.end(2, 100);
+    assert!(!recovery.stamp(2500));
+    recovery.end(1, 2600);
+    assert!(!recovery.stamp(3599));
+    assert!(recovery.stamp(3600));
+    assert_eq!(
+        recovery
+            .recovered
+            .load(std::sync::atomic::Ordering::Acquire),
+        2
+    );
+    assert!(!recovery.stamp(4000));
 }

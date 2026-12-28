@@ -9,9 +9,10 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-pub use crash::{CrashLog, CrashRecord, Incident, catch_unwind, catching};
+pub use crash::{CrashLog, CrashRecord, Incident, catch_unwind, catching, caught_through};
 pub use record::{Fact, Facts, OpenFreeze, RunRecord, State};
 
 use crate::config::paths;
@@ -19,6 +20,13 @@ use crate::util::now_unix_ms_i64;
 
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
+
+static LOG_REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// Writer changes have a shorter publication deadline than periodic statistics.
+pub fn log_revision() -> u64 {
+    LOG_REVISION.load(Ordering::Acquire)
+}
 
 static CURRENT: OnceLock<Current> = OnceLock::new();
 
@@ -81,16 +89,22 @@ pub fn review_previous(now: i64) -> io::Result<Vec<PreviousRun>> {
     let dir = paths::runs_dir();
     let runs = previous_runs(&dir)?;
     for id in verdict::expired(&runs, now) {
-        for extension in ["run", "crash"] {
-            let path = dir.join(id).with_extension(extension);
-            if let Err(error) = fs::remove_file(path) {
-                if error.kind() != io::ErrorKind::NotFound {
-                    log::warn!("run cleanup failed: {}", error.kind());
-                }
+        remove_pair(&dir, id);
+    }
+    Ok(runs)
+}
+
+/// Never strand a survived panic without the run that proves recovery.
+fn remove_pair(dir: &Path, id: &str) {
+    for extension in ["crash", "run"] {
+        let path = dir.join(id).with_extension(extension);
+        if let Err(error) = fs::remove_file(path) {
+            if error.kind() != io::ErrorKind::NotFound {
+                log::warn!("run cleanup failed: {}", error.kind());
+                break;
             }
         }
     }
-    Ok(runs)
 }
 
 /// One owner moves from startup to the watchdog. No file lock is shared with the UI.
@@ -136,6 +150,7 @@ impl RunOwner {
             run.ui = ui;
         }
         run.recovered = Some(run.recovered.unwrap_or_default().max(recovered));
+        run.caught_through = run.caught_through.max(caught_through());
         run.last_alive = now;
         run.freeze = freeze;
         run.disk_logging = crate::applog::file_logging_enabled();
@@ -148,17 +163,39 @@ impl RunOwner {
     }
 
     /// Shutdown only advances. A panic during teardown is distinguishable from a clean exit.
-    pub fn shutdown(&mut self, now: i64, clean: bool) -> io::Result<()> {
+    pub fn shutdown(&mut self, now: i64, clean: bool, recovered: u64) -> io::Result<()> {
+        self.shutdown_with(now, clean, recovered, snapshot(now))
+    }
+
+    /// Keep the last committed page if the final observations cannot be written.
+    fn shutdown_with(
+        &mut self,
+        now: i64,
+        clean: bool,
+        recovered: u64,
+        facts: Option<Facts>,
+    ) -> io::Result<()> {
         let run = self.writer.run();
         let state = if clean { State::Clean } else { State::Quitting };
         if run.state >= state {
             return Ok(());
         }
+        let previous = run.clone();
         run.state = state;
+        run.recovered = Some(run.recovered.unwrap_or_default().max(recovered));
+        run.caught_through = run.caught_through.max(caught_through());
+        run.disk_logging = crate::applog::file_logging_enabled();
         run.last_alive = now;
         run.quitting_at.get_or_insert(now);
         run.freeze = None;
-        self.writer.save(snapshot(now), true)
+        let mut result = self.writer.save(facts, true);
+        if clean && result.is_err() {
+            result = self.writer.save(None, true);
+        }
+        if result.is_err() {
+            *self.writer.run() = previous;
+        }
+        result
     }
 }
 
@@ -188,11 +225,13 @@ fn set_link_drops(facts: &mut Facts, snapshots: Vec<(u64, super::link_drops::Dro
         .entries
         .retain(|f| !matches!(f, Fact::LinkDrop { .. }));
     for (uid, snapshot) in snapshots {
+        facts.omitted |= snapshot.count > snapshot.drops.len() as u64;
         for drop in snapshot.drops {
             facts.push(Fact::LinkDrop {
                 uid,
                 from: drop.lost_ms,
-                to: drop.back_ms,
+                to: drop.back_ms.or(drop.ended_ms),
+                observation_ended: drop.ended_ms.map(|_| true),
             });
         }
     }
@@ -213,6 +252,7 @@ pub fn note_log_file(uid: u64, label: &str) -> Option<LogInterval> {
         .lock()
         .ok()?
         .open_log(uid, file, now_unix_ms_i64());
+    LOG_REVISION.fetch_add(1, Ordering::Release);
     Some(LogInterval { uid, from })
 }
 
@@ -223,6 +263,7 @@ impl Drop for LogInterval {
             return;
         };
         facts.close_log(self.uid, self.from, now_unix_ms_i64());
+        LOG_REVISION.fetch_add(1, Ordering::Release);
     }
 }
 

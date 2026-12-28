@@ -305,3 +305,16 @@ fn memo_hit_needs_equal_content_and_an_untouched_file() {
     assert!(!memo_hit(Some(&memo), 1, 5, None));
     assert!(!memo_hit(Some(&memo), 1, 5, Some((9, None))));
 }
+
+/// Only a missing schema field may keep its name, never a private table or supplied key.
+#[test]
+fn missing_field_keeps_its_schema_name() {
+    assert_eq!(
+        super::parse_reason("missing field `log_enabled`\nin PRIVATE"),
+        "missing field `log_enabled`"
+    );
+    assert_eq!(
+        super::parse_reason("duplicate field `PRIVATE`"),
+        "duplicate field"
+    );
+}

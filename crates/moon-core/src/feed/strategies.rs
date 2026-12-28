@@ -560,7 +560,7 @@ pub(super) fn tg_detect(
         market: d.market_name.clone(),
         // The same redaction and bound as the detects feed's own copy: the line can name the
         // machine the core runs on.
-        msg: crate::applog::redact::addresses(&d.msg)
+        msg: crate::applog::redact::literal_addresses(&d.msg)
             .chars()
             .take(crate::feed::DETECT_MSG_KEEP)
             .collect(),

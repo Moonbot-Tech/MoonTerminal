@@ -127,7 +127,10 @@ fn spawn(backend: &Backend, n: u32) -> Option<bool> {
                 }))
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("the pass panicked")));
             if let Err(e) = &outcome {
-                log::warn!("station: strategy history, attempt {n} of {ATTEMPTS}: {e:#}");
+                log::warn!(
+                    "station: strategy history, attempt {n} of {ATTEMPTS}: {}",
+                    super::super::core_new::failure_kind(e)
+                );
             }
             let mut guard = STATE
                 .lock()
@@ -213,7 +216,10 @@ impl Failures {
             Err(e) => {
                 self.total += 1;
                 self.in_a_row += 1;
-                log::warn!("station: strategy history, strategy {strategy_id}: {e:#}");
+                log::warn!(
+                    "station: strategy history, strategy {strategy_id}: {}",
+                    super::super::core_new::failure_kind(&e)
+                );
                 anyhow::ensure!(
                     self.in_a_row < STOP_AFTER_FAILURES,
                     "{} strategies failed in a row",

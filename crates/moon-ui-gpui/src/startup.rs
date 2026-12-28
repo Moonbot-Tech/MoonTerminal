@@ -649,11 +649,14 @@ pub(crate) fn run(startup_update: Option<crate::update::StartupUpdate>) -> anyho
             // Forced rather than left to RUST_BACKTRACE: clamp panics report a location inside
             // core, while we need the CALLING frame in our code.
             let bt = std::backtrace::Backtrace::force_capture();
-            if let Some((log, count)) = sample {
+            if let Some((log, count, _)) = sample {
                 crash::panic_details(log, count, &bt);
             }
             moon_core::applog::panic_log(&format!("--- backtrace ---\n{bt}\n--- end ---"));
             default_hook(info);
+            if let Some((_, count, false)) = sample {
+                watchdog::panicked(count);
+            }
         }));
     }
 

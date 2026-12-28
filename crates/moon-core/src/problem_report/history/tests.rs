@@ -14,6 +14,7 @@ fn turn(now_ms: i64) -> Turn {
         busy: Duration::ZERO,
         excess: Duration::ZERO,
         skew_ms: None,
+        delta_ms: None,
     }
 }
 
@@ -306,33 +307,49 @@ fn measured_clock_and_lateness_boundary() {
     ));
 }
 
-/// Rounding to a timezone would lose one late order and invent another on skewed cores.
+/// The same Ping covers UTC orders and older local stamps. A late western local stamp
+/// could equally be a much older UTC order, so it must never attest a checked delay.
 #[test]
-fn raw_ping_corrects_fast_and_slow_clocks() {
-    for skew in [-122 * 60_000, 125 * 60_000] {
-        let mut history = warm();
-        let sample = Turn {
-            skew_ms: Some(skew),
-            ..turn(RECEIVED)
-        };
-        let row = |uid, delay| Receipt::Created {
-            uid,
-            coin: "XALPHA",
-            created_ms: RECEIVED + skew - delay,
-            closed: false,
-        };
-        history.observe(sample, [row(1, 0), row(2, 300_000)], None);
-        assert_eq!(history.events.len(), 1);
-        assert_eq!(
-            history.events[0].kind,
-            EventKind::FirstSeen {
-                uid: 2,
-                coin: Arc::from("XALPHA"),
-                created_ms: RECEIVED + skew - 300_000,
-                skew_ms: Some(skew),
-                with_new_market: false,
+fn ping_separates_zone_and_error_for_live_orders() {
+    let registry = feed_record::Registry::default();
+    let feed = feed_record::register(&registry, 1, ("A", "A"), 0).unwrap();
+    for minutes in [120, -300, 330] {
+        for error in [0, 180_000] {
+            let full = minutes * 60_000 + error;
+            for local in [false, true] {
+                let mut history = warm();
+                let mut clock = feed.begin_client();
+                let at = turn(RECEIVED).at;
+                clock.drain(at, RECEIVED, None);
+                let sample = clock.drain(at, RECEIVED, Some((full, minutes)));
+                let stamp = RECEIVED + if local { full } else { error };
+                let row = |uid, delay| Receipt::Created {
+                    uid,
+                    coin: "XALPHA",
+                    created_ms: stamp - delay,
+                    closed: false,
+                };
+                history.observe(sample, [row(1, 0), row(2, 300_000)], None);
+                assert_eq!(history.events.len(), 1);
+                let checked = if !local {
+                    Some(error)
+                } else if minutes > 0 {
+                    Some(full)
+                } else {
+                    None
+                };
+                assert_eq!(
+                    history.events[0].kind,
+                    EventKind::FirstSeen {
+                        uid: 2,
+                        coin: Arc::from("XALPHA"),
+                        created_ms: stamp - 300_000,
+                        skew_ms: checked,
+                        with_new_market: false,
+                    }
+                );
             }
-        );
+        }
     }
 }
 
@@ -531,4 +548,17 @@ fn measure_order_history() {
         }
     }
     println!("4 cores x 200 orders x 20 Hz for 60 s: {elapsed:?}, estimated payload {bytes} bytes");
+}
+
+/// A future row must stay out of an earlier report, and old evictions cannot extend coverage.
+#[test]
+fn only_past_receipts_inside_known_coverage() {
+    let mut history = OrderHistory::new(1);
+    history.push(900, EventKind::Removed { uid: 1 });
+    history.push(200, EventKind::Removed { uid: 2 });
+    assert_eq!(history.snapshot(500).events.len(), 1);
+    for uid in 0..MAX_EVENTS {
+        history.push(1000, EventKind::Removed { uid: uid as u64 });
+    }
+    assert_eq!(history.snapshot(1000).complete_from_ms, Some(901));
 }

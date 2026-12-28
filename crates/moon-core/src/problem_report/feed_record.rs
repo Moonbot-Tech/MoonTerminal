@@ -17,6 +17,7 @@ use crate::util::now_unix_ms_i64;
 /// Previous drain advanced only by time legitimately spent waiting.
 pub(crate) struct TurnClock {
     since: Instant,
+    previous: Option<(Instant, i64)>,
     excess: Duration,
 }
 
@@ -29,14 +30,23 @@ impl TurnClock {
     }
 
     /// Start the next interval with no inherited scheduler delay.
-    pub(crate) fn drain(&mut self, at: Instant, now_ms: i64, skew_ms: Option<i64>) -> Turn {
+    pub(crate) fn drain(&mut self, at: Instant, now_ms: i64, ping: Option<(i64, i64)>) -> Turn {
         let since = std::mem::replace(&mut self.since, at);
+        let suspended =
+            self.previous
+                .replace((at, now_ms))
+                .map_or(Duration::ZERO, |(instant, wall)| {
+                    Duration::from_millis(now_ms.saturating_sub(wall).max(0) as u64)
+                        .saturating_sub(at.saturating_duration_since(instant))
+                });
         Turn {
             now_ms,
             at,
             busy: at.saturating_duration_since(since),
-            excess: std::mem::take(&mut self.excess),
-            skew_ms,
+            excess: std::mem::take(&mut self.excess).max(suspended),
+            skew_ms: ping
+                .map(|(delta, minutes)| delta.saturating_sub(minutes.saturating_mul(60_000))),
+            delta_ms: ping.map(|(delta, _)| delta),
         }
     }
 }
@@ -54,7 +64,9 @@ pub fn enable() {
 #[derive(Default)]
 struct CoreHistory {
     epoch: u64,
-    retired: Option<i64>,
+    retired: bool,
+    gap_start: Option<i64>,
+    rebuilding: bool,
     unwatched: Vec<Unwatched>,
     ready: bool,
     orders: OrderHistory,
@@ -69,7 +81,7 @@ impl CoreHistory {
         self.unwatched
             .iter()
             .copied()
-            .chain(self.retired.map(|from_ms| Unwatched {
+            .chain(self.gap_start.map(|from_ms| Unwatched {
                 from_ms,
                 to_ms: now_ms,
             }))
@@ -103,7 +115,7 @@ pub(super) fn register(
     now_ms: i64,
 ) -> Option<Arc<HistoryHandle>> {
     let mut cores = registry.lock().ok()?;
-    let fingerprint = cores.hasher().hash_one(endpoint_key);
+    let fingerprint = fingerprint(cores.hasher(), endpoint_key);
     let inner = cores
         .get(&core)
         .map(|h| h.inner.clone())
@@ -111,25 +123,21 @@ pub(super) fn register(
     let mut state = inner.lock().ok()?;
     let prices_ms =
         if let Some(previous) = cores.get(&core).filter(|h| h.fingerprint == fingerprint) {
-            if let Some(from_ms) = state.retired.take().filter(|&start| start < now_ms) {
-                state
-                    .unwatched
-                    .retain(|gap| gap.to_ms > now_ms.saturating_sub(WINDOW_MS));
-                state.unwatched.push(Unwatched {
-                    from_ms,
-                    to_ms: now_ms,
-                });
+            if !state.retired && state.ready {
+                state.drops.status(now_ms, true, false);
             }
             previous.prices_ms.load(Ordering::Relaxed)
         } else {
             state.unwatched.clear();
+            state.gap_start = Some(now_ms);
             state.orders = OrderHistory::new(now_ms);
             state.drops = LinkDrops::default();
             0
         };
     state.epoch = state.epoch.wrapping_add(1);
     state.ready = false;
-    state.retired = None;
+    state.retired = false;
+    state.rebuilding = false;
     let epoch = state.epoch;
     drop(state);
     let handle = Arc::new(HistoryHandle {
@@ -142,17 +150,34 @@ pub(super) fn register(
     Some(handle)
 }
 
-/// Reconcile with all configured ids, including cores in inactive groups.
-pub(crate) fn forget_missing(configured: &[CoreId]) {
+/// Match the parsed endpoint used by session reconnection, including cosmetic edits.
+fn fingerprint(hasher: &impl BuildHasher, (endpoint, key): (&str, &str)) -> u64 {
+    hasher.hash_one((crate::config::parse_endpoint_override(endpoint), key))
+}
+
+/// Inactive cores have no feed to discard evidence when their connection changes.
+pub(crate) fn forget_missing(configured: &[crate::config::ServerConfig]) {
     if let Some(registry) = CORES.get() {
-        retain_configured(registry, configured);
+        retain_configured(
+            registry,
+            configured
+                .iter()
+                .map(|s| (s.id, (s.endpoint_override.as_str(), s.key.expose()))),
+        );
     }
 }
 
-/// A disabled core can be deleted later, when it no longer has a session to drop.
-fn retain_configured(registry: &Registry, configured: &[CoreId]) {
+/// A disabled core can be deleted or assigned a different endpoint before it runs again.
+fn retain_configured<'a>(
+    registry: &Registry,
+    configured: impl IntoIterator<Item = (CoreId, (&'a str, &'a str))>,
+) {
     if let Ok(mut cores) = registry.lock() {
-        cores.retain(|id, _| configured.contains(id));
+        let expected: HashMap<_, _> = configured
+            .into_iter()
+            .map(|(id, key)| (id, fingerprint(cores.hasher(), key)))
+            .collect();
+        cores.retain(|id, handle| expected.get(id) == Some(&handle.fingerprint));
     }
 }
 
@@ -189,7 +214,7 @@ impl HistoryHandle {
     /// Only the active feed can mutate the retained ring.
     fn write(&self, apply: impl FnOnce(&mut CoreHistory)) {
         if let Ok(mut state) = self.inner.lock() {
-            if self.epoch == state.epoch && state.retired.is_none() {
+            if self.epoch == state.epoch && !state.retired {
                 apply(&mut state);
             }
         }
@@ -203,8 +228,9 @@ impl HistoryHandle {
     /// Stop timing an outage exactly when observation stops.
     fn retire_at(&self, now_ms: i64) {
         self.write(|state| {
-            state.drops.close(now_ms);
-            state.retired = Some(now_ms);
+            state.drops.close(now_ms, true);
+            state.gap_start.get_or_insert(now_ms);
+            state.retired = true;
         });
     }
 
@@ -213,6 +239,7 @@ impl HistoryHandle {
         self.write(|state| state.orders.fresh_client());
         TurnClock {
             since: Instant::now(),
+            previous: None,
             excess: Duration::ZERO,
         }
     }
@@ -228,12 +255,36 @@ impl HistoryHandle {
         }
     }
 
+    /// An intentional resubscription has no loss edge, even during its initial handshake.
+    pub(crate) fn rebuilding(&self) {
+        self.write(|state| state.rebuilding = true);
+    }
+
+    /// An actual failed attempt ends a deliberate rebuild too.
+    pub(crate) fn failed(&self, now_ms: i64) {
+        self.write(|state| state.rebuilding = false);
+        self.status(now_ms, false);
+    }
+
     /// Link accounting follows every Ready edge, even if the order map survived it.
     pub(crate) fn status(&self, now_ms: i64, ready: bool) {
         self.write(|state| {
+            if state.rebuilding && !ready {
+                return;
+            }
+            state.rebuilding = false;
             state.drops.status(now_ms, state.ready, ready);
             state.ready = ready;
             if ready {
+                if let Some(from_ms) = state.gap_start.take().filter(|&start| start < now_ms) {
+                    state
+                        .unwatched
+                        .retain(|gap| gap.to_ms > now_ms.saturating_sub(WINDOW_MS));
+                    state.unwatched.push(Unwatched {
+                        from_ms,
+                        to_ms: now_ms,
+                    });
+                }
                 state.orders.ready(now_ms, Instant::now());
             }
         });

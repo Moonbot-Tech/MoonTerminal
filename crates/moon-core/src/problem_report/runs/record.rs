@@ -44,6 +44,8 @@ pub enum Fact {
         uid: u64,
         from: i64,
         to: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        observation_ended: Option<bool>,
     },
     LogFile {
         uid: u64,
@@ -195,6 +197,9 @@ pub struct RunRecord {
     /// Last panic sequence observed by a later UI tick, independent of UTC corrections.
     #[serde(default)]
     pub recovered: Option<u64>,
+    /// Highest guarded sequence whose catch returned an error.
+    #[serde(default)]
+    pub caught_through: u64,
     pub last_alive: i64,
     pub quitting_at: Option<i64>,
     pub freeze: Option<OpenFreeze>,
@@ -219,6 +224,7 @@ impl RunRecord {
             state: State::Starting,
             ui: None,
             recovered: Some(0),
+            caught_through: 0,
             last_alive: start,
             quitting_at: None,
             freeze: None,
@@ -298,10 +304,10 @@ impl Writer {
         self.file
             .write_all(&crc32fast::hash(&bytes).to_le_bytes())?;
         self.file.write_all(&bytes)?;
-        self.slot = next;
         if sync {
             self.file.sync_data()?;
         }
+        self.slot = next;
         Ok(())
     }
 }

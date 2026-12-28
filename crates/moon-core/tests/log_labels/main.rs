@@ -184,7 +184,10 @@ fn private(name: &str) -> bool {
 
 /// These locals can hold private text even when the owner is no longer visible.
 fn indirect(name: &str) -> bool {
-    matches!(name, "name" | "subject" | "title" | "label")
+    matches!(
+        name,
+        "name" | "subject" | "title" | "label" | "dir" | "dirs" | "path"
+    )
 }
 
 /// The nearest declaration wins, including a non-label that shadows a label.
@@ -204,6 +207,9 @@ fn raw_name(arg: &[&str], bindings: &[(&str, bool)], logged: bool) -> bool {
         {
             // Nested formatters are checked at their own call site.
             i += 1 + close(&arg[i + 1..]);
+            if logged && arg[i + 1..].starts_with(&[".", "identity", "("]) {
+                return true;
+            }
         } else if private(arg[i])
             && !matches!(arg.get(i + 1), Some(&":"))
             && (arg[..i].ends_with(&["."]) || !bound(bindings, arg[i]))
@@ -212,7 +218,12 @@ fn raw_name(arg: &[&str], bindings: &[(&str, bool)], logged: bool) -> bool {
                 && !bound(bindings, arg[i])
                 && !arg[..i].ends_with(&["."])
                 && !matches!(arg.get(i + 1), Some(&":" | &"("))
-            || logged && arg[i..].starts_with(&[".", "name"])
+            || logged
+                && arg[..i].ends_with(&["."])
+                && matches!(arg[i], "name" | "dir" | "dirs" | "path")
+            || logged
+                && bound(bindings, arg[i])
+                && arg[i + 1..].starts_with(&[".", "identity", "("])
         {
             return true;
         }
@@ -447,6 +458,11 @@ fn offenders(source: &str, stall: bool) -> Vec<String> {
 #[test]
 fn log_labels_recognize_private_arguments_and_prefixes() {
     for bad in [
+        r#"log::info!("files: {dirs:#?}, {dir}, {}", path.display());"#,
+        r#"bail!("read {dir}");"#,
+        r#"log::warn!("{}", core_label(id).identity());"#,
+        r#"log::warn!("{}", row.path.display());"#,
+        r#"let core = core_label(id); log::warn!("{}", core.identity());"#,
         r#"log::info!("core {}", crate::feed::core_label(id));"#,
         r#"let label = core_label(id); log::warn!("core={label}");"#,
         r#"log!(level, "{}", &server.name);"#,
@@ -482,7 +498,7 @@ fn log_labels_recognize_private_arguments_and_prefixes() {
     }
     for good in [
         r#"log::info!("core {core}");"#,
-        r#"log::info!("files: {dirs:#?}, {dir}, {}", path.display());"#,
+        r#"format!("{}", core_label(id).identity());"#,
         r#"format!("{name} {title} {subject} {label} {usd} {size} {qty} {}", row.name);"#,
         r#"log::info!("usd={usd:.2}");"#,
         r#"match result { Err(name) => show(name), _ => {} }"#,

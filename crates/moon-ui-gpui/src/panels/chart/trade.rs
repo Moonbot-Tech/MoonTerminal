@@ -1558,9 +1558,9 @@ pub(crate) fn send_book_order(
     }
     let terms = match b.manual_order_terms(core, market, price, short, None) {
         Ok(terms) => terms,
-        Err(reason) => {
+        Err((kind, reason)) => {
             log::warn!(
-                "manual chart order blocked: {} market={market} — see the refusal above",
+                "manual chart order blocked: {} market={market} reason={kind}",
                 moon_core::feed::core_label(core)
             );
             return BookOrderSent::refused(reason);

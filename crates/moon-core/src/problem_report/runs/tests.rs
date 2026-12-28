@@ -13,10 +13,14 @@ fn round_trip_and_monotonic_shutdown() -> io::Result<()> {
     };
     assert_eq!(record::read(File::open(&path)?, &run.id), Some(run.clone()));
     owner.checkpoint(11, Some(10), None, false, 0)?;
-    owner.shutdown(12, false)?;
+    owner.shutdown(12, false, 7)?;
+    assert_eq!(
+        record::read(File::open(&path)?, &run.id).unwrap().recovered,
+        Some(7)
+    );
     owner.checkpoint(13, Some(13), None, true, 0)?;
-    owner.shutdown(14, true)?;
-    owner.shutdown(15, false)?;
+    owner.shutdown(14, true, 7)?;
+    owner.shutdown(15, false, 7)?;
     let saved = record::read(File::open(path)?, &run.id).unwrap();
     assert_eq!(
         (saved.state, saved.ui, saved.quitting_at, saved.last_alive),
@@ -84,6 +88,7 @@ fn alternating_writers_and_expiration() {
     }
     assert_eq!(facts.entries.len(), 3);
     facts.push(Fact::LinkDrop {
+        observation_ended: None,
         uid: 2,
         from: 5,
         to: Some(50),
@@ -111,11 +116,13 @@ fn alternating_writers_and_expiration() {
 fn eviction_uses_end_time_and_never_takes_an_open_drop() {
     let mut facts = Facts::default();
     facts.push(Fact::LinkDrop {
+        observation_ended: None,
         uid: 1,
         from: 1,
         to: Some(5000),
     });
     facts.push(Fact::LinkDrop {
+        observation_ended: None,
         uid: 2,
         from: 2,
         to: None,
@@ -149,6 +156,26 @@ fn short_run_records_logs_and_registered_links() -> io::Result<()> {
     set_link_drops(&mut facts, all_drops(&registry, 30));
     registry.lock().unwrap()[&1].status(40, true);
     set_link_drops(&mut facts, all_drops(&registry, 50));
+    let mut retired = Facts::default();
+    let snapshot = super::super::link_drops::DropSnapshot {
+        count: 65,
+        drops: vec![super::super::link_drops::LinkDrop {
+            lost_ms: 20,
+            back_ms: None,
+            ended_ms: Some(45),
+        }],
+        ..Default::default()
+    };
+    set_link_drops(&mut retired, vec![(2, snapshot)]);
+    assert!(retired.omitted);
+    assert!(matches!(
+        retired.entries.as_slice(),
+        [Fact::LinkDrop {
+            to: Some(45),
+            observation_ended: Some(true),
+            ..
+        }]
+    ));
     let file = tempfile::tempfile()?;
     let run = RunRecord::new(1, "test");
     let mut writer = record::Writer::create(file.try_clone()?, run.clone())?;
@@ -165,6 +192,7 @@ fn short_run_records_logs_and_registered_links() -> io::Result<()> {
             to: None
         }));
         assert!(kept.entries.contains(&Fact::LinkDrop {
+            observation_ended: None,
             uid,
             from: 20,
             to: (uid == 1).then_some(40)
@@ -287,36 +315,243 @@ fn caught_flood_cannot_fabricate_or_hide_a_crash() -> io::Result<()> {
     let log = CrashLog::create(&path, "10-3")?;
     let read = || crash::read(File::open(&path).unwrap(), "10-3").unwrap();
     let flood = |start| {
-        catch_unwind(|| {
-            for at in start..start + 100 {
-                log.panic(at, "ui", "render", "skipped").unwrap();
-            }
-            assert!(catch_unwind(|| panic!("inner")).is_err());
-            assert!(catching());
-        })
-        .unwrap()
+        for at in start..start + 100 {
+            assert!(
+                catch_unwind(|| {
+                    log.panic(at, "ui", "render", "skipped").unwrap();
+                    std::panic::resume_unwind(Box::new(()));
+                })
+                .is_err()
+            );
+        }
     };
     flood(10);
     assert!(!catching());
     let caught = read();
     assert!(caught.panics.iter().all(|p| p.caught));
-    assert_eq!(verdict(None, Some(&caught)).verdict, Verdict::None);
+    let mut run = RunRecord::new(1, "test");
+    assert_eq!(
+        verdict(Some(&run), Some(&caught)).verdict,
+        Verdict::Crash { at: 109 }
+    );
+    run.caught_through = caught_through();
+    assert_eq!(verdict(Some(&run), Some(&caught)).verdict, Verdict::None);
     let count = log.panic(110, "worker", "work", "fatal")?;
     let expected = Verdict::Crash { at: 110 };
     assert_eq!(verdict(None, Some(&read())).verdict, expected);
     flood(111);
     log.panic_details(count, Some("rss=8"), &[]);
     let mixed = read();
-    let result = verdict(None, Some(&mixed));
+    run.caught_through = caught_through();
+    let result = verdict(Some(&run), Some(&mixed));
     assert_eq!(result.verdict, expected);
     assert_eq!(result.survived.len(), 9);
     assert!(result.survived.iter().all(|p| p.caught));
     assert_eq!(mixed.panics[8].process.as_deref(), Some("rss=8"));
-    let mut run = RunRecord::new(1, "test");
     run.ui = Some(500);
     assert_eq!(verdict(Some(&run), Some(&mixed)).verdict, expected);
     run.ui = Some(50);
     run.recovered = Some(count);
     assert_eq!(verdict(Some(&run), Some(&mixed)).verdict, Verdict::None);
+    Ok(())
+}
+
+/// A newer uncaught slot cannot hide the previous guarded sample, nor the other way round.
+#[test]
+fn displaced_abort_keeps_the_same_threads_cause() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("10-3.crash");
+    let log = CrashLog::create(&path, "10-3")?;
+    for at in 1..=9 {
+        log.panic(at, "ui", "click", "original")?;
+    }
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let _ = catch_unwind(|| log.panic(10, "other", "draw", "guarded"));
+            log.panic(11, "other", "task", "later")
+        })
+        .join()
+        .unwrap()
+    })?;
+    log.panic(12, "ui", "ffi", "panic in a function that cannot unwind")?;
+    log.panic(13, "other", "task", "after abort")?;
+    let record = crash::read(File::open(path)?, "10-3").unwrap();
+    assert!(record.panics.iter().any(|p| p.sequence == 10 && p.caught));
+    let cause = record.panics.iter().find(|p| p.aborted).unwrap();
+    assert_eq!(
+        (cause.sequence, cause.text.as_deref()),
+        (9, Some("original"))
+    );
+    let mut run = RunRecord::new(1, "test");
+    run.state = State::Clean;
+    assert_eq!(
+        verdict(Some(&run), Some(&record)).verdict,
+        Verdict::Crash { at: 9 }
+    );
+    Ok(())
+}
+
+/// A destructor notice alone must be fatal even when the thread has no previous sample.
+#[test]
+fn destructor_notice_without_a_cause_is_itself_fatal() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("10-3.crash");
+    let log = CrashLog::create(&path, "10-3")?;
+    log.panic(11, "ui", "draw", "panic in a destructor during cleanup")?;
+    let record = crash::read(File::open(path)?, "10-3").unwrap();
+    assert_eq!(record.count, 1);
+    assert!(record.panics[0].aborted);
+    let mut run = RunRecord::new(1, "test");
+    run.state = State::Clean;
+    assert_eq!(
+        verdict(Some(&run), Some(&record)).verdict,
+        Verdict::Crash { at: 11 }
+    );
+    Ok(())
+}
+
+/// Exercise both runtime abort paths in the test binary, isolated from the harness.
+#[test]
+fn abort_notices_keep_the_callee_and_drop_causes() -> io::Result<()> {
+    /// An input handler panics below the window procedure.
+    #[inline(never)]
+    fn click() {
+        panic!("click failed");
+    }
+
+    /// Model a callback crossing a window procedure boundary.
+    extern "system" fn window_proc() {
+        click();
+    }
+    /// A destructor can panic while an earlier chart panic unwinds.
+    struct Draw;
+    impl Drop for Draw {
+        /// The cleanup panic must never appear recovered.
+        fn drop(&mut self) {
+            panic!("draw cleanup failed");
+        }
+    }
+    if let Some(path) = std::env::var_os("RUN_ABORT_FIXTURE") {
+        let log = CrashLog::create(Path::new(&path), "10-3")?;
+        std::panic::set_hook(Box::new(move |info| {
+            let _ = log.panic(10, "ui", "callback", info.payload_as_str().unwrap_or("?"));
+        }));
+        if std::env::var_os("RUN_ABORT_DRAW").is_some() {
+            let _ = catch_unwind(|| {
+                let _draw = Draw;
+                panic!("draw failed");
+            });
+        } else {
+            window_proc();
+        }
+        return Ok(());
+    }
+    for (draw, expected) in [(false, "click failed"), (true, "draw cleanup failed")] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("10-3.crash");
+        let mut command = std::process::Command::new(std::env::current_exe()?);
+        command
+            .arg("problem_report::runs::tests::abort_notices_keep_the_callee_and_drop_causes")
+            .arg("--exact")
+            .env("RUN_ABORT_FIXTURE", &path)
+            .current_dir(dir.path());
+        if draw {
+            command.env("RUN_ABORT_DRAW", "1");
+        }
+        assert!(!command.output()?.status.success());
+        let record = crash::read(File::open(path)?, "10-3").unwrap();
+        let cause = record.panics.last().unwrap();
+        // MSVC terminates a double unwind after the second panic, without a third hook.
+        if !draw || !cfg!(target_env = "msvc") {
+            assert!(cause.aborted);
+        }
+        if draw {
+            assert!(record.panics[0].caught);
+            assert_eq!(record.panics[0].text.as_deref(), Some("draw failed"));
+        }
+        assert_eq!(cause.text.as_deref(), Some(expected));
+        assert!(!cause.caught);
+        assert_eq!(record.panics.len(), if draw { 2 } else { 1 });
+        assert_eq!(
+            verdict(None, Some(&record)).verdict,
+            Verdict::Crash { at: 10 }
+        );
+    }
+    Ok(())
+}
+
+/// An unsavable header must leave the previous lifecycle available for retry.
+#[test]
+fn failed_shutdown_can_retry_and_retention_keeps_the_pair() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let run = RunRecord::new(1, "test");
+    let path = dir.path().join(&run.id).with_extension("run");
+    let mut owner = RunOwner {
+        writer: record::Writer::create(File::create_new(&path)?, run.clone())?,
+    };
+    owner.writer.run().build = "x".repeat(4096);
+    assert!(owner.shutdown(2, false, 0).is_err());
+    assert_eq!(owner.writer.run().state, State::Starting);
+    owner.writer.run().build = run.build;
+    owner.shutdown(3, false, 7)?;
+    assert_eq!(
+        record::read(File::open(&path)?, &run.id)
+            .unwrap()
+            .quitting_at,
+        Some(3)
+    );
+    owner.shutdown(4, true, 8)?;
+    drop(owner);
+    fs::create_dir(path.with_extension("crash"))?;
+    remove_pair(dir.path(), &run.id);
+    assert_eq!(
+        record::read(File::open(path)?, &run.id).unwrap().state,
+        State::Clean
+    );
+    Ok(())
+}
+
+/// A background thread killed inside the hook never publishes a recovery sequence.
+#[test]
+fn background_hook_interruption_and_quit() -> io::Result<()> {
+    if let Some(path) = std::env::var_os("RUN_BACKGROUND_FIXTURE") {
+        let log = CrashLog::create(Path::new(&path), "10-3")?;
+        std::panic::set_hook(Box::new(move |_| {
+            let _ = log.panic(10, "worker", "work", "background");
+            if std::env::var_os("RUN_INTERRUPT_HOOK").is_some() {
+                std::process::exit(42);
+            }
+        }));
+        let _ = std::thread::spawn(|| panic!("background")).join();
+        return Ok(());
+    }
+    for interrupted in [true, false] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("10-3.crash");
+        let mut command = std::process::Command::new(std::env::current_exe()?);
+        command
+            .arg("problem_report::runs::tests::background_hook_interruption_and_quit")
+            .arg("--exact")
+            .env("RUN_BACKGROUND_FIXTURE", &path)
+            .current_dir(dir.path());
+        if interrupted {
+            command.env("RUN_INTERRUPT_HOOK", "1");
+        }
+        assert_eq!(
+            command.output()?.status.code(),
+            Some(if interrupted { 42 } else { 0 })
+        );
+        let crash = crash::read(File::open(path)?, "10-3").unwrap();
+        let mut run = RunRecord::new(1, "test");
+        run.ui = Some(5000);
+        run.state = State::Quitting;
+        run.recovered = Some(u64::from(!interrupted));
+        let expected = if interrupted {
+            Verdict::Crash { at: 10 }
+        } else {
+            Verdict::None
+        };
+        assert_eq!(verdict(Some(&run), Some(&crash)).verdict, expected);
+    }
     Ok(())
 }

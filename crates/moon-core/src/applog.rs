@@ -670,7 +670,7 @@ pub fn set_filter(spec: &str) {
 /// The panic hook and the native crash handler both write here; owning the sink in one place keeps
 /// the file's path and its redaction from being restated at each call site.
 pub fn panic_log(line: &str) {
-    let line = redact::addresses(line);
+    let line = redact::crash_text(line);
     if let Ok(mut f) = OpenOptions::new()
         .create(true)
         .append(true)

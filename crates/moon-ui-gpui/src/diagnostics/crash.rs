@@ -28,10 +28,17 @@ pub(crate) mod minidump;
 mod posix;
 
 /// Publish the cheap facts first. A fault during symbol lookup must not erase the panic.
-pub(crate) fn record_panic(location: &str, payload: &str) -> Option<(&'static CrashLog, u64)> {
+pub(crate) fn record_panic(
+    location: &str,
+    payload: &str,
+) -> Option<(&'static CrashLog, u64, bool)> {
     let log = crash_log()?;
     let at = moon_core::util::now_unix_ms_i64();
     let thread = std::thread::current();
+    let guarded = moon_core::problem_report::runs::catching();
+    if !guarded {
+        super::watchdog::panic_started();
+    }
     let count = log
         .panic(
             at,
@@ -39,11 +46,11 @@ pub(crate) fn record_panic(location: &str, payload: &str) -> Option<(&'static Cr
             &source_location(location),
             payload,
         )
-        .ok()?;
-    if !moon_core::problem_report::runs::catching() {
-        super::watchdog::panicked(count);
+        .unwrap_or_default();
+    if count == 0 && !guarded {
+        super::watchdog::panicked(0);
     }
-    Some((log, count))
+    (count != 0).then_some((log, count, guarded))
 }
 
 /// Keep the crate-relative source and coordinates, never a build host's directories.
@@ -291,14 +298,19 @@ unsafe extern "system" fn native_exception_filter(
     // Read once so a bad pointer costs nothing below this line.
     let info_ref = unsafe { info.as_ref() };
     let record = info_ref.and_then(|i| unsafe { i.ExceptionRecord.as_ref() });
-    let log = crash_log().filter(|_| entry == 0);
-    if let Some(log) = log {
-        log.native(
+    static RECORDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let log = crash_log();
+    if let Some(log) = log
+        && !RECORDED.load(std::sync::atomic::Ordering::Acquire)
+        && log.native(
             moon_core::util::now_unix_ms_i64(),
             this_thread,
             record.map(|r| (r.ExceptionCode.0 as u32, r.ExceptionAddress as usize)),
-        );
+        )
+    {
+        RECORDED.store(true, std::sync::atomic::Ordering::Release);
     }
+    let log = log.filter(|_| entry == 0);
     let ctx = info_ref.and_then(|i| unsafe { i.ContextRecord.as_ref() });
 
     let mut body = String::new();
@@ -377,6 +389,11 @@ unsafe extern "system" fn native_exception_filter(
     panic_log(&format!("  {process}"));
     panic_log(&format!("  {}", context::foreign_modules()));
     let stack = context::stack();
+    if let Some(log) = log {
+        for frame in frames("", &stack) {
+            log.native_field("frame", &frame);
+        }
+    }
     panic_log(&format!(
         "--- stack (module+rva, handler frames first) ---\n{}--- end ---",
         stack
@@ -392,7 +409,7 @@ unsafe extern "system" fn native_exception_filter(
     // `<unknown>`.
     let bt = std::backtrace::Backtrace::force_capture();
     if let Some(log) = log {
-        for frame in frames(&bt.to_string(), &stack) {
+        for frame in frames(&bt.to_string(), "") {
             log.native_field("frame", &frame);
         }
     }

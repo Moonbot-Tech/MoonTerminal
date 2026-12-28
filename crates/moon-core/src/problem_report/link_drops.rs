@@ -16,12 +16,15 @@ const MAX_MINUTES: usize = (WINDOW_MS / MINUTE_MS) as usize + 1;
 pub struct LinkDrop {
     pub lost_ms: i64,
     pub back_ms: Option<i64>,
+    /// Observation stopped without a confirmed recovery.
+    pub ended_ms: Option<i64>,
 }
 
 impl LinkDrop {
     /// An open loss is measured through the report time without inventing a recovery.
     fn duration_ms(self, now_ms: i64) -> i64 {
         self.back_ms
+            .or(self.ended_ms)
             .unwrap_or(now_ms)
             .saturating_sub(self.lost_ms)
             .max(0)
@@ -67,13 +70,21 @@ impl LinkDrops {
         let cutoff = now_ms.saturating_sub(WINDOW_MS);
         self.overflow.retain(|m| m.last_back_ms >= cutoff);
         self.recent
-            .retain(|d| d.back_ms.is_none_or(|back| back >= cutoff));
+            .retain(|d| d.back_ms.or(d.ended_ms).is_none_or(|back| back >= cutoff));
     }
 
     /// End an observed loss on recovery or retirement, without inventing a first Ready.
-    pub(super) fn close(&mut self, now_ms: i64) {
-        if let Some(last) = self.recent.back_mut() {
-            last.back_ms.get_or_insert(now_ms);
+    pub(super) fn close(&mut self, now_ms: i64, retired: bool) {
+        if let Some(last) = self
+            .recent
+            .back_mut()
+            .filter(|last| last.back_ms.is_none() && last.ended_ms.is_none())
+        {
+            if retired {
+                last.ended_ms = Some(now_ms);
+            } else {
+                last.back_ms = Some(now_ms);
+            }
         }
     }
 
@@ -82,7 +93,7 @@ impl LinkDrops {
         self.prune(now_ms);
         if ready {
             self.watching_since_ms.get_or_insert(now_ms);
-            self.close(now_ms);
+            self.close(now_ms, false);
         } else if was_ready {
             if self.recent.len() == MAX_DROPS {
                 if let Some(old) = self.recent.pop_front() {
@@ -92,13 +103,14 @@ impl LinkDrops {
             self.recent.push_back(LinkDrop {
                 lost_ms: now_ms,
                 back_ms: None,
+                ended_ms: None,
             });
         }
     }
 
     /// Fold a completed loss into its recovery minute before freeing its slot.
     fn summarize(&mut self, old: LinkDrop) {
-        let Some(back_ms) = old.back_ms else {
+        let Some(back_ms) = old.back_ms.or(old.ended_ms) else {
             return;
         };
         let duration = old.duration_ms(back_ms);
@@ -128,9 +140,23 @@ impl LinkDrops {
     pub(super) fn snapshot(&mut self, now_ms: i64) -> DropSnapshot {
         self.prune(now_ms);
         let mut from = now_ms.saturating_sub(WINDOW_MS);
-        let mut count = self.recent.len() as u64;
-        let mut longest_ms = self.recent.iter().map(|d| d.duration_ms(now_ms)).max();
+        let drops: Vec<_> = self
+            .recent
+            .iter()
+            .copied()
+            .filter(|d| d.lost_ms <= now_ms)
+            .map(|mut d| {
+                d.back_ms = d.back_ms.filter(|&t| t <= now_ms);
+                d.ended_ms = d.ended_ms.filter(|&t| t <= now_ms);
+                d
+            })
+            .collect();
+        let mut count = drops.len() as u64;
+        let mut longest_ms = drops.iter().map(|d| d.duration_ms(now_ms)).max();
         for minute in &self.overflow {
+            if minute.last_back_ms > now_ms {
+                continue;
+            }
             if minute.first_back_ms < from {
                 from = from.max(minute.last_back_ms.saturating_add(1));
                 continue;
@@ -143,7 +169,7 @@ impl LinkDrops {
                 .watching_since_ms
                 .map(|since| since.max(from).min(now_ms)),
             unwatched: Vec::new(),
-            drops: self.recent.iter().copied().collect(),
+            drops,
             count,
             longest_ms,
         }

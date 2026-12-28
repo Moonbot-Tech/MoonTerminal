@@ -38,7 +38,10 @@ pub(super) fn start(uid_floor: Option<u64>, input: BootInput, cx: &mut App) {
             // A diagnostic run has nobody to type a password. Fail loudly instead of parking a
             // headless process on a prompt that will never be answered.
             _ if input.firetest.is_some() => {
-                log::error!("FireTest: servers.enc требует ввода — прогон невозможен: {error:#}");
+                log::error!(
+                    "FireTest: servers.enc требует ввода — прогон невозможен: {}",
+                    moon_core::config::save_error_for_log(&error)
+                );
                 std::process::exit(2);
             }
             Some(AccessError::NeedsPassword) => ask_for_file_password(uid_floor, input, cx),
@@ -191,7 +194,10 @@ fn arm_login_instance_wake(
 /// The message reaches the log and `panic.log`'s neighbours rather than a dialog: this is the
 /// "settings.toml is unreadable" class of failure, which the terminal has always treated as fatal.
 fn fail_to_start(error: anyhow::Error, cx: &mut App) {
-    log::error!("конфигурация не загружена: {error:#}");
+    log::error!(
+        "конфигурация не загружена: {}",
+        moon_core::config::save_error_for_log(&error)
+    );
     cx.quit();
 }
 

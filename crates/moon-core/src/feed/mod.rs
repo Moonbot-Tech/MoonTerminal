@@ -1424,6 +1424,18 @@ pub(crate) fn arm_startup_delay(index: usize, total: usize) {
     NEXT_STARTUP_DELAY.with(|delay| delay.set(retry::startup_delay(index, total)));
 }
 
+/// A panic leaves the handle alive until the session notices the dead feed.
+pub(crate) struct FeedObservation<'a>(pub(crate) Option<&'a feed_record::HistoryHandle>);
+
+impl Drop for FeedObservation<'_> {
+    /// A normal respawn transfers the live epoch through the handle instead.
+    fn drop(&mut self) {
+        if let Some(history) = self.0.filter(|_| std::thread::panicking()) {
+            history.retire();
+        }
+    }
+}
+
 /// Start the live backend for one core, keeping a connection at all times and subscribing on
 /// command. `reports` is the channel to the SQLite writer; `None` means the database is unavailable
 /// and reports are not written.
@@ -1452,6 +1464,7 @@ pub fn spawn(
     let join = std::thread::Builder::new()
         .name(format!("feed-{}", server.id))
         .spawn(move || {
+            let _observation = FeedObservation(thread_client.history.as_deref());
             // Reconnect at the application layer when `live::run` fails, including an initial
             // connection failure. Moonproto can reconnect only after a successful connection.
             // Retry with exponential backoff and jitter; exit normally when `Ok` reports that the
@@ -1485,9 +1498,11 @@ pub fn spawn(
                     &latest_market_role,
                     &mut chart_text,
                 );
-                if result.as_ref().is_err_and(retry_can_help) {
-                    if let Some(history) = &thread_client.history {
-                        history.status(unix_ms_now(), false);
+                if let (Err(error), Some(history)) = (&result, &thread_client.history) {
+                    if error.downcast_ref::<live::RequalifyStrategies>().is_some() {
+                        history.rebuilding();
+                    } else if retry_can_help(error) {
+                        history.failed(unix_ms_now());
                     }
                 }
                 result

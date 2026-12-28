@@ -14,6 +14,7 @@ fn turn(now_ms: i64) -> Turn {
         busy: Duration::ZERO,
         excess: Duration::ZERO,
         skew_ms: None,
+        delta_ms: None,
     }
 }
 
@@ -103,7 +104,7 @@ fn inactive_core_is_readable_until_removed() {
     let snapshot = [Event::Order(OrderEvent::Snapshot)];
     feed.observe(turn(310), &snapshot, None);
     feed.retire();
-    retain_configured(&registry, &[1, 2]);
+    retain_configured(&registry, [(1, ("A", "A")), (2, ("B", "A"))]);
     feed.observe(turn(320), &snapshot, None);
     let disabled = registry.lock().unwrap().get(&1).unwrap().clone();
     assert_eq!(
@@ -111,7 +112,7 @@ fn inactive_core_is_readable_until_removed() {
         Some(310)
     );
     assert_eq!(disabled.read_drops(330).unwrap().longest_ms, Some(100));
-    retain_configured(&registry, &[2]);
+    retain_configured(&registry, [(2, ("B", "A"))]);
     assert!(registry.lock().unwrap().is_empty());
 }
 
@@ -140,4 +141,93 @@ fn only_fresh_clients_and_restarts_rearm_grace() {
     assert_eq!(grace[1].from_ms, 152_000);
     assert_eq!(grace[1].to_ms, 212_000);
     assert_eq!(grace[2].to_ms, 260_000);
+}
+
+/// Startup and re-enable gaps last until Ready, even across a cosmetic endpoint edit.
+#[test]
+fn ready_closes_the_unwatched_gap() {
+    let registry = Registry::default();
+    let first = register(&registry, 1, ("Node.Example:12", "A"), 100).unwrap();
+    assert_eq!(first.read_orders(200).unwrap().covered_ms(200), Some(0));
+    first.status(300, true);
+    first.status(400, false);
+    first.retire_at(450);
+    let next = register(&registry, 1, (" node.example:12 ", "A"), 500).unwrap();
+    let snapshot = next.read_drops(600).unwrap();
+    assert_eq!(snapshot.covered_ms(600), Some(150));
+    assert_eq!(
+        (snapshot.drops[0].back_ms, snapshot.drops[0].ended_ms),
+        (None, Some(450))
+    );
+    next.status(700, true);
+    assert_eq!(next.read_orders(750).unwrap().covered_ms(750), Some(200));
+    assert_eq!(next.read_drops(750).unwrap().covered_ms(750), Some(200));
+}
+
+/// An intentional client replacement is silent, but a real retry failure still starts a loss.
+#[test]
+fn requalification_is_not_an_outage() {
+    let registry = Registry::default();
+    let feed = register(&registry, 1, ("A", "A"), 0).unwrap();
+    feed.status(100, true);
+    feed.rebuilding();
+    feed.status(200, false);
+    feed.status(300, true);
+    assert_eq!(feed.read_drops(300).unwrap().count, 0);
+    feed.rebuilding();
+    feed.failed(400);
+    assert_eq!(feed.read_drops(450).unwrap().longest_ms, Some(50));
+}
+
+/// A suspended monotonic clock must suppress a false late-order diagnosis.
+#[test]
+fn wall_clock_advances_while_the_monotonic_clock_sleeps() {
+    let registry = Registry::default();
+    let feed = register(&registry, 1, ("A", "A"), 0).unwrap();
+    let mut clock = feed.begin_client();
+    let start = Instant::now();
+    clock.drain(start, 100, None);
+    feed.observe(
+        clock.drain(start + Duration::from_millis(100), 8200, None),
+        &[],
+        None,
+    );
+    let events = feed.read_orders(8200).unwrap().events;
+    assert_eq!(
+        events[0].kind,
+        super::super::history::EventKind::Overslept { ms: 8000 }
+    );
+}
+
+/// Unwinding a feed must end observation even when its handle outlives the thread.
+#[test]
+fn feed_panic_retires_the_epoch() {
+    let registry = Registry::default();
+    let feed = register(&registry, 1, ("A", "A"), 0).unwrap();
+    feed.status(1, true);
+    let now = now_unix_ms_i64();
+    let result = std::panic::catch_unwind(|| {
+        let _guard = crate::feed::FeedObservation(Some(&feed));
+        panic!("feed failed");
+    });
+    assert!(result.is_err());
+    feed.status(now + 1, false);
+    let snapshot = feed.read_drops(now + 60_000).unwrap();
+    assert_eq!(snapshot.count, 0);
+    assert!(!snapshot.unwatched.is_empty());
+}
+
+/// Disabled cores must lose their old evidence immediately when either dial input changes.
+#[test]
+fn changed_disabled_connections_are_forgotten() {
+    for changed in [("B", "A"), ("A", "B")] {
+        let registry = Registry::default();
+        let feed = register(&registry, 1, ("A", "A"), 0).unwrap();
+        feed.status(1, true);
+        feed.retire_at(2);
+        retain_configured(&registry, [(1, ("a", "A"))]);
+        assert_eq!(registry.lock().unwrap().len(), 1);
+        retain_configured(&registry, [(1, changed)]);
+        assert!(registry.lock().unwrap().is_empty());
+    }
 }
