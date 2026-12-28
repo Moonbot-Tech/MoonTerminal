@@ -602,6 +602,36 @@ fn tablefix_drag_in_copy() {
     });
 }
 
+/// The docked copy receives a visibility change without losing its retained selection.
+#[test]
+fn table_follow_assets_visibility() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::table_follow_assets_visibility"),
+        |t| {
+            let (first, copy) = t.step(|b, w, cx| {
+                let first = cx.new(|cx| {
+                    super::AssetsView::restored_group(b.clone(), "UNIT_01".into(), w, cx)
+                });
+                let copy = cx.new(|cx| {
+                    let mut p =
+                        super::AssetsView::restored_group(b.clone(), "UNIT_01".into(), w, cx);
+                    p.set_block(instance("Assets~ab12"), cx);
+                    p.sel_cores.insert(2);
+                    p
+                });
+                (first, copy)
+            });
+            first.update(&mut t.app, |p, cx| p.toggle_col(super::AssetCol::Coin, cx));
+            copy.read_with(&t.app, |p, _| {
+                assert!(!p.visible_cols().contains(&super::AssetCol::Coin));
+                assert!(p.sel_cores.contains(&2));
+            });
+        },
+    );
+}
+
 /// Check real assets figures under every translated caption and clip edge.
 #[test]
 fn tablefix_whole_footer() {

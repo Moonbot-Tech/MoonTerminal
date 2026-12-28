@@ -68,6 +68,11 @@ pub(crate) struct PresetColumns {
 
 impl gpui::EventEmitter<PresetColumns> for Backend {}
 
+/// A manual visibility change affects only followers of this shared dock context.
+struct DockVisibility(String);
+
+impl gpui::EventEmitter<DockVisibility> for Backend {}
+
 /// Returns a context-qualified storage ID for a table and its sibling preferences.
 ///
 /// A docked tab uses `base:dock`; a detached or separately opened window uses `base:win`.
@@ -175,16 +180,8 @@ pub fn set_visible(backend: &Entity<Backend>, id: &str, keys: Vec<String>, cx: &
         if b.layout.table_visible_columns.get(id) != Some(&keys) {
             b.layout.table_visible_columns.insert(id.to_string(), keys);
             b.layout_dirty = true;
-            let orders_visibility = id == "orders-table:dock";
-            let report_visibility = id == "report-table-v2:dock";
-            if orders_visibility || report_visibility {
-                cx.emit(PresetColumns {
-                    group: String::new(),
-                    orders: Vec::new(),
-                    report: false,
-                    orders_visibility,
-                    report_visibility,
-                });
+            if id.ends_with(":dock") {
+                cx.emit(DockVisibility(id.to_owned()));
             }
         }
     });
@@ -704,6 +701,26 @@ impl TableBinding {
                 reload(panel, block, cx);
             }
         })
+        .detach();
+    }
+
+    /// Resolve the current context on delivery, since a retained tab can detach or gain settings.
+    pub(crate) fn observe_visibility<P: 'static>(
+        backend: &Entity<Backend>,
+        cx: &mut gpui::Context<P>,
+        context: fn(&P) -> (&TableBinding, &str),
+        apply: fn(&mut P, &mut gpui::Context<P>),
+    ) {
+        cx.subscribe(
+            backend,
+            move |panel, backend, event: &DockVisibility, cx| {
+                let (block, id) = context(panel);
+                if block.entry(backend.read(cx)).is_none() && block.defaults_id(id) == event.0 {
+                    apply(panel, cx);
+                    cx.notify();
+                }
+            },
+        )
         .detach();
     }
 

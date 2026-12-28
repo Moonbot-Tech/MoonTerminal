@@ -5,6 +5,17 @@ use super::*;
 impl CoinsPanel {
     /// Retained dock views also need to follow edits applied after the dock was built.
     pub(super) fn observe_block(&self, cx: &mut Context<Self>) {
+        table_persist::TableBinding::observe_visibility(
+            &self.backend,
+            cx,
+            |p| (&p.block, &p.table_id),
+            |p, cx| {
+                let had_member_rows = facts::needs_member_rows(&p.visible);
+                p.visible =
+                    facts::visible_columns(p.block.visible(p.backend.read(cx), &p.table_id));
+                p.reconcile_columns(had_member_rows, false, cx);
+            },
+        );
         self.block
             .observe_table(&self.backend, cx, |panel| &panel.block, Self::set_block);
     }

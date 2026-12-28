@@ -442,6 +442,164 @@ fn second_log(t: &mut crate::panels::common::tests::PanelTest) -> gpui::Entity<L
     })
 }
 
+/// Returning from history through the file selector must restore the core in the journal.
+#[test]
+fn table_follow_log_live_restart() {
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_follow_log_live_restart"),
+        |t| {
+            let (_dir, _, name) = named_page_fixture();
+            let panel = second_log(t);
+            panel.update(&mut t.app, |p, cx| {
+                p.set_source(LogSource::Core(2), cx);
+                p.set_file(LogFile::Named(name.clone()), cx);
+            });
+            t.app.run_until_parked();
+            panel.update(&mut t.app, |p, cx| {
+                assert_eq!(
+                    p.loaded_selection,
+                    Some((LogSource::Core(2), LogFile::Named(name)))
+                );
+                p.set_file(LogFile::Live, cx);
+            });
+            drop(panel);
+            t.backend.update(&mut t.app, |b, _| {
+                let saved = serde_json::to_vec(&b.presets).expect("journal");
+                b.presets = serde_json::from_slice(&saved).expect("restart");
+            });
+            second_log(t).read_with(&t.app, |p, _| {
+                assert_eq!(
+                    p.loaded_selection,
+                    Some((LogSource::Core(2), LogFile::Live))
+                );
+            });
+        },
+    );
+}
+
+/// AUTO borrows the selector, but a different MANUAL definition supersedes a temporary pick.
+#[test]
+fn table_follow_log_read_only_modes() {
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_follow_log_read_only_modes"),
+        |t| {
+            t.publish(
+                "Log~ab12",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[1]}}}),
+            );
+            let panel = second_log(t);
+            t.backend
+                .update(&mut t.app, |b, _| b.presets_writable = false);
+            panel.update(&mut t.app, |p, cx| p.set_source(LogSource::Core(2), cx));
+            t.rail(3);
+            panel.read_with(&t.app, |p, _| {
+                assert_eq!(
+                    p.loaded_selection,
+                    Some((LogSource::Core(3), LogFile::Live))
+                );
+            });
+            t.backend.update(&mut t.app, |b, cx| {
+                b.layout
+                    .workspace_mode_by_group
+                    .insert("UNIT_01".into(), moon_core::config::WorkspaceMode::Classic);
+                cx.notify();
+            });
+            panel.read_with(&t.app, |p, _| {
+                assert_eq!(
+                    p.loaded_selection,
+                    Some((LogSource::Core(2), LogFile::Live))
+                );
+            });
+            t.backend
+                .update(&mut t.app, |b, _| b.presets_writable = true);
+            t.publish(
+                "Log~ab12",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[3]}}}),
+            );
+            panel.read_with(&t.app, |p, _| {
+                assert_eq!(
+                    p.loaded_selection,
+                    Some((LogSource::Core(3), LogFile::Live))
+                );
+            });
+        },
+    );
+}
+
+/// The first preset Log still offers live cores when the journal cannot accept edits.
+#[test]
+fn table_follow_log_first_read_only() {
+    use gpui::AppContext as _;
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_follow_log_first_read_only"),
+        |t| {
+            t.publish(
+                "Log",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[1]}}}),
+            );
+            let panel =
+                t.step(|b, w, cx| cx.new(|cx| LogPanel::new(b.clone(), "UNIT_01".into(), w, cx)));
+            t.backend
+                .update(&mut t.app, |b, _| b.presets_writable = false);
+            panel.update(&mut t.app, |p, cx| {
+                let before = p.backend.read(cx).block("UNIT_01", "Log").cloned();
+                p.set_source(LogSource::Core(2), cx);
+                assert_eq!(
+                    p.effective_selection(p.backend.read(cx)).0,
+                    LogSource::Core(2)
+                );
+                p.set_source(LogSource::Aggregate, cx);
+                assert_eq!(
+                    p.effective_selection(p.backend.read(cx)).0,
+                    LogSource::Aggregate
+                );
+                assert_eq!(p.backend.read(cx).block("UNIT_01", "Log"), before.as_ref());
+            });
+        },
+    );
+}
+
+/// A stopped source may lose its live membership, but a paused reader keeps the old rows.
+#[test]
+fn table_follow_log_paused_stop() {
+    crate::panels::common::tests::with_panel(
+        concat!(module_path!(), "::table_follow_log_paused_stop"),
+        |t| {
+            t.backend.update(&mut t.app, |b, _| {
+                let store = b.session.store_mut();
+                store.ensure(2);
+                let core = store.core_mut(2).expect("second core");
+                core.log.push_back(moon_core::applog::LogLine {
+                    ts: "12:00:00".into(),
+                    level: log::Level::Error,
+                    target: String::new(),
+                    msg: "paused".into(),
+                });
+                core.log_seq += 1;
+            });
+            let panel = second_log(t);
+            panel.update(&mut t.app, |p, cx| {
+                p.set_source(LogSource::Core(2), cx);
+                assert_eq!(p.buf.total(), 1);
+                p.live = false;
+            });
+            t.backend.update(&mut t.app, |b, _| {
+                b.config.servers[1].active = false;
+                b.session.store_mut().remove(2);
+            });
+            panel.update(&mut t.app, |p, cx| {
+                let backend = p.backend.clone();
+                p.pull_rows(backend.read(cx), cx);
+                assert_eq!(p.buf.total(), 1);
+                assert_eq!(p.buf.rows()[0].flat, "paused");
+                p.resume_live();
+                p.pull_rows(backend.read(cx), cx);
+                assert_eq!(p.buf.total(), 0);
+            });
+        },
+    );
+}
+
 /// A core pick must not remove Local from the menu or leave its buffer pinned to the core.
 #[test]
 fn table_regression_log_sources() {

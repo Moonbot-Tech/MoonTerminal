@@ -237,7 +237,8 @@ impl AssetsView {
     ///
     /// Global and Classic group views expose the retained multi-selection. Group Auto renders a
     /// non-interactive pinned scope chip naming the effective workspace label instead of the
-    /// selector, leaving Classic state unchanged.
+    /// selector, leaving Classic state unchanged. Classic counts the available members of
+    /// the retained pick, even when none remain.
     ///
     /// Args:
     ///     cores: Scoped cores in canonical display order.
@@ -302,17 +303,6 @@ impl AssetsView {
             let venues = self.backend.read(cx).session.core_venues();
             let extras =
                 crate::controls::core_combo_extras(!workspace_owned, &view, &self.backend, cx);
-            #[cfg(test)]
-            crate::panels::common::tests::record_scope_label(
-                &crate::controls::core_selection_summary(
-                    cores,
-                    selection,
-                    crate::controls::CoreAllRowMode::ImplicitOrComplete,
-                    t!("assets.all_cores").as_ref(),
-                    &|n| t!("assets.cores_n", n = n).to_string(),
-                )
-                .label,
-            );
             crate::controls::core_combo(
                 "assets-core",
                 cores,
@@ -320,7 +310,12 @@ impl AssetsView {
                 selection,
                 crate::controls::CoreAllRowMode::ImplicitOrComplete,
                 t!("assets.all_cores").to_string(),
-                |n| t!("assets.cores_n", n = n).to_string(),
+                |n| {
+                    let label = t!("assets.cores_n", n = n).to_string();
+                    #[cfg(test)]
+                    crate::panels::common::tests::record_scope_label(&label);
+                    label
+                },
                 170.0,
                 extras,
                 cx,

@@ -5,6 +5,12 @@ use super::*;
 impl OrdersPanel {
     /// Listen only in the dock context so detached tables keep their own widths and columns.
     pub(super) fn observe_preset_columns(backend: &Entity<Backend>, cx: &mut Context<Self>) {
+        crate::persistence::table_persist::TableBinding::observe_visibility(
+            backend,
+            cx,
+            |p| (&p.block, &p.widths_id),
+            Self::follow_columns,
+        );
         cx.subscribe(
             backend,
             |this, _, event: &crate::persistence::table_persist::PresetColumns, cx| {
@@ -14,9 +20,7 @@ impl OrdersPanel {
                     return;
                 }
                 if event.orders_visibility {
-                    this.apply_ctx_columns(cx);
-                    let backend = this.backend.clone();
-                    this.rebuild_cache(backend.read(cx));
+                    this.follow_columns(cx);
                     cx.notify();
                 }
                 if this.group == event.group
@@ -40,6 +44,13 @@ impl OrdersPanel {
             },
         )
         .detach();
+    }
+
+    /// A shared visibility edit changes the projected cells without moving the headers.
+    fn follow_columns(&mut self, cx: &mut Context<Self>) {
+        self.apply_ctx_columns(cx);
+        let backend = self.backend.clone();
+        self.rebuild_cache(backend.read(cx));
     }
 
     /// Capture the retained Classic order when Auto owns the live dock.

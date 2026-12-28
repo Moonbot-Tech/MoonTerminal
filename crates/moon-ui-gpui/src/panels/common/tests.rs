@@ -709,6 +709,22 @@ fn table_regression_pair_captions() {
     );
 }
 
+/// An empty intersection must still identify the rail that excludes the configured Log.
+#[test]
+fn table_follow_log_rail_caption() {
+    with_panel(
+        concat!(module_path!(), "::table_follow_log_rail_caption"),
+        |t| {
+            t.rail(1);
+            t.publish(
+                "Log~ab12",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[2]}}}),
+            );
+            assert_eq!(copy_caption(t, "Log~ab12"), "CORE_A");
+        },
+    );
+}
+
 /// A saved pick with no available members must not check All on an empty Assets table.
 #[test]
 fn table_regression_assets_stopped() {

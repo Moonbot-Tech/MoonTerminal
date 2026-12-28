@@ -463,6 +463,36 @@ fn tablefix_drag_in_copy() {
     });
 }
 
+/// Hiding the sort header must also move the copy's arrow to a visible column.
+#[test]
+fn table_follow_coins_visibility() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::table_follow_coins_visibility"),
+        |t| {
+            let (first, copy) = t.step(|b, _, cx| {
+                let first =
+                    cx.new(|cx| super::CoinsPanel::new(b.clone(), "UNIT_01".into(), false, cx));
+                let copy = cx.new(|cx| {
+                    let mut p = super::CoinsPanel::new(b.clone(), "UNIT_01".into(), false, cx);
+                    p.set_block(instance("Coins~ab12"), cx);
+                    p
+                });
+                (first, copy)
+            });
+            first.update(&mut t.app, |p, cx| {
+                p.choose_columns(ColumnChoice::Toggle("d3h"), cx)
+            });
+            copy.read_with(&t.app, |p, cx| {
+                assert!(!p.visible.contains("d3h"));
+                assert_eq!(p.sort.key, "coin");
+                assert!(p.block.entry(p.backend.read(cx)).is_none());
+            });
+        },
+    );
+}
+
 /// Bare Coins previously stored only visibility and sort, even on a header resize.
 #[test]
 fn tablefix_bare_coins_keeps_legacy_bytes() {

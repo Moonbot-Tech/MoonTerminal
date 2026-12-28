@@ -37,7 +37,7 @@ use crate::panels::line_list::{self, RowSelection};
 use crate::persistence::table_persist::TableBinding;
 use gpui::*;
 use moon_core::config::presets::ids::{BlockKind, is_copy};
-use moon_core::config::presets::sections::blocks::TableCores;
+use moon_core::config::presets::sections::blocks::{BlockSettings, TableCores};
 use moon_ui::{
     DockArea, MoonButtonSize, MoonButtonVariant, MoonCheckbox, MoonDropdown, MoonInput,
     MoonInputEvent, MoonInputState, MoonMenuItem, MoonPalette, MoonScrollbarVisibility,
@@ -153,8 +153,8 @@ pub struct LogPanel {
     pub(super) group: String,
     pub(super) source: LogSource,
     pub(super) file: LogFile,
-    /// A read-only journal cannot release a copy's saved source until its next reload.
-    local_override: bool,
+    /// MANUAL settings displaced by a session-only choice in a read-only journal.
+    local_override: Option<Box<BlockSettings>>,
     /// Source and file that currently own the incremental buffer.
     loaded_selection: Option<(LogSource, LogFile)>,
     errors_only: bool,
@@ -249,15 +249,15 @@ impl LogPanel {
             }
         })
         .detach();
-        // The day pull's answers arrive on the backend's command tick, whichever file is on screen.
+        // Rebind before checking for a day that may have landed on the same backend tick.
+        let block = TableBinding::new(BlockCx::first(BlockKind::Log, &group), backend.read(cx));
+        block.observe_table(&backend, cx, |panel| &panel.block, Self::set_block);
         cx.observe(&backend, |this, _backend, cx| {
             if this.sync_server_day(cx) {
                 cx.notify();
             }
         })
         .detach();
-        let block = TableBinding::new(BlockCx::first(BlockKind::Log, &group), backend.read(cx));
-        block.observe_table(&backend, cx, |panel| &panel.block, Self::set_block);
         // Reload only while visible and only when the effective live source's revision changes.
         cx.observe(&backend, |this, backend, cx| {
             let (source, file, _) = this.effective_selection(backend.read(cx));
@@ -320,7 +320,7 @@ impl LogPanel {
             group,
             source: LogSource::Aggregate,
             file: LogFile::Live,
-            local_override: false,
+            local_override: None,
             loaded_selection: None,
             errors_only: true,
             coin_filter: None,
@@ -396,7 +396,7 @@ impl LogPanel {
     /// A temporary Classic choice never overrides the AUTO rail.
     fn uses_entry(&self, b: &Backend) -> bool {
         self.block.table(b).is_some()
-            && (!self.local_override
+            && (self.local_override.is_none()
                 || b.workspace_mode(&self.group) == moon_core::config::WorkspaceMode::AutoTrading)
     }
 
@@ -443,10 +443,23 @@ impl LogPanel {
         )
     }
 
-    /// A new source starts with a fresh cursor so old rows cannot leak between copies.
+    /// Discard pending days on rebind, but preserve a read-only MANUAL pick across AUTO.
     pub(crate) fn set_block(&mut self, block: BlockCx, cx: &mut Context<Self>) {
-        self.local_override = false;
-        self.block = TableBinding::new(block, self.backend.read(cx));
+        let b = self.backend.read(cx);
+        if let Some(saved) = self.local_override.as_deref()
+            && (self.block.name != block.name
+                || b.block_for_mode(
+                    &block.group,
+                    &block.name,
+                    moon_core::config::presets::PresetMode::Manual,
+                )
+                .and_then(|entry| entry.settings.as_ref())
+                    != Some(saved))
+        {
+            self.local_override = None;
+        }
+        self.day_sync = server_day::DaySync::default();
+        self.block = TableBinding::new(block, b);
         self.reset_to_live();
         let backend = self.backend.clone();
         self.reload_rows(backend.read(cx), cx);
@@ -1106,6 +1119,17 @@ impl LogPanel {
         }
         let membership = self.resolve_membership(b, &source);
         let sources = self.data_sources(b, &source, workspace_owned);
+        // Stopping a configured core removes even its metadata from the live scope.
+        // Keep the paused buffer until follow resumes, after checking the source above.
+        if sources.is_empty()
+            && matches!(source, LogSource::Core(_))
+            && file == LogFile::Live
+            && !self.following()
+        {
+            self.refresh
+                .record_reload(render::log_sig(b, &self.group, &source));
+            return;
+        }
         // Two changes the buffer cannot absorb, because both invalidate rows it is not touching:
         // an exchange losing a member (its rows must not stay under the exchange's label) and a
         // core being added, removed or renamed (its rows carry the old name).
@@ -1204,7 +1228,11 @@ impl LogPanel {
                 });
                 self.block = TableBinding::new(self.block.clone(), backend.read(cx));
             } else {
-                self.local_override = true;
+                self.local_override = self
+                    .block
+                    .entry(backend.read(cx))
+                    .and_then(|entry| entry.settings.clone())
+                    .map(Box::new);
             }
         }
         self.source = source;
@@ -1236,18 +1264,18 @@ impl LogPanel {
                 LogSource::Core(id) => Some(TableCores::Uids(vec![id])),
                 LogSource::Local | LogSource::Exchange(_) => None,
             };
+            if self.live_only(b) && cores.is_none() {
+                return;
+            }
             if b.presets_writable
                 && let Some(cores) = cores
             {
                 self.block
                     .edit_table(&backend, None, cx, |table| table.cores = cores);
-                self.local_override = false;
+                self.local_override = None;
                 self.reset_to_live();
                 self.reload_rows(backend.read(cx), cx);
                 cx.notify();
-                return;
-            }
-            if self.live_only(b) {
                 return;
             }
         }
@@ -1257,7 +1285,7 @@ impl LogPanel {
             self.use_local_source(s, LogFile::Live, cx);
         }
     }
-    /// A copy opens files under the effective core, even after a journal restore.
+    /// Opening a file borrows the effective core. Returning to Live saves that core again.
     ///
     /// Args:
     ///     f: Requested live or named file selection.
@@ -1269,13 +1297,21 @@ impl LogPanel {
         let backend = self.backend.clone();
         let b = backend.read(cx);
         let (source, current, workspace_owned) = self.effective_selection(b);
-        if workspace_owned
+        if current == f
+            || workspace_owned
             || self.live_only(b)
             || matches!(source, LogSource::Aggregate | LogSource::Exchange(_))
         {
             return;
         }
-        if current != f {
+        if f == LogFile::Live
+            && matches!(source, LogSource::Core(_))
+            && self.block.writes_block(b)
+            && b.presets_writable
+        {
+            self.file = LogFile::Live;
+            self.set_source(source, cx);
+        } else {
             self.use_local_source(source, f, cx);
         }
     }

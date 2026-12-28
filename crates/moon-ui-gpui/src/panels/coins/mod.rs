@@ -308,7 +308,17 @@ impl CoinsPanel {
         let keys = self.columns().map(|c| c.0.to_string()).collect();
         self.block
             .set_visible(&self.backend, None, &self.table_id, keys, cx);
-        if matches!(choice, ColumnChoice::Default) || !self.visible.contains(self.sort.key) {
+        self.reconcile_columns(had_member_rows, matches!(choice, ColumnChoice::Default), cx);
+    }
+
+    /// Local and inherited visibility changes need the same sort fallback and scan inputs.
+    fn reconcile_columns(
+        &mut self,
+        had_member_rows: bool,
+        reset_sort: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if reset_sort || !self.visible.contains(self.sort.key) {
             self.apply_sort(Sort::restore(None, &self.visible), cx);
         }
         if !had_member_rows && facts::needs_member_rows(&self.visible) {

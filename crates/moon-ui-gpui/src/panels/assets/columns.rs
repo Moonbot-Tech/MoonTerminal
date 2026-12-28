@@ -393,6 +393,17 @@ impl AssetsView {
             .collect();
     }
 
+    /// Reconcile the current sort without rebuilding rows or requesting transfer assets.
+    pub(super) fn follow_columns(&mut self, cx: &mut Context<Self>) {
+        self.apply_ctx_columns(cx);
+        if self
+            .sort
+            .is_some_and(|(col, _)| self.hidden_cols.contains(&col))
+        {
+            self.clear_sort(cx);
+        }
+    }
+
     /// Restore this dock/window context's valid visible-column sort and MoonUI arrow.
     pub(super) fn apply_ctx_sort(&mut self, cx: &mut Context<Self>) {
         self.sort = restore_sort(

@@ -841,6 +841,12 @@ impl ReportPanel {
         })
         .detach();
 
+        crate::persistence::table_persist::TableBinding::observe_visibility(
+            &backend,
+            cx,
+            |p| (&p.block, &p.widths_id),
+            Self::follow_columns,
+        );
         cx.subscribe(
             &backend,
             |this, _, event: &crate::persistence::table_persist::PresetColumns, cx| {
@@ -848,9 +854,7 @@ impl ReportPanel {
                     return;
                 }
                 if event.report_visibility {
-                    this.preference_revisions.visible =
-                        this.preference_revisions.visible.wrapping_add(1);
-                    this.apply_ctx_columns(cx);
+                    this.follow_columns(cx);
                     cx.notify();
                 }
                 if event.report
@@ -1803,6 +1807,12 @@ impl ReportPanel {
     /// Only All delegates the period to typed bounds. A menu pick can leave dormant dates.
     pub(super) fn uses_typed_period(&self) -> bool {
         self.period == Period::All && (self.from_query.is_some() || self.to_query.is_some())
+    }
+
+    /// Invalidate outstanding preference loads when the dock changes its visible set.
+    fn follow_columns(&mut self, cx: &mut Context<Self>) {
+        self.preference_revisions.visible = self.preference_revisions.visible.wrapping_add(1);
+        self.apply_ctx_columns(cx);
     }
 
     /// Apply a saved per-context visible-column set for `widths_id`, when non-empty.

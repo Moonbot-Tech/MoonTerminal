@@ -5,6 +5,31 @@ use moon_remote::core_cmds::LogDay;
 use super::{DayFailure, DayMenu, DayRow, day_menu, megabytes};
 use crate::backend::core_cmds::{CmdError, CmdPhase, DayLog, LogPull, LogPullOutcome};
 
+/// Rebinding the same core must not open a previous preset's late download over Live.
+#[test]
+fn table_follow_log_pending_day() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::table_follow_log_pending_day"),
+        |t| {
+            t.publish(
+                "Log~ab12",
+                serde_json::json!({"settings":{"kind":"table","cores":{"uids":[2]}}}),
+            );
+            t.step(|b, w, cx| {
+                let panel = cx.new(|cx| super::LogPanel::new(b.clone(), "UNIT_01".into(), w, cx));
+                panel.update(cx, |p, cx| {
+                    p.set_block(instance("Log~ab12"), cx);
+                    p.day_sync.awaiting = Some((2, "2026-01-03".into()));
+                    p.set_block(instance("Log~ab12"), cx);
+                    assert!(p.day_sync.awaiting.is_none());
+                });
+            });
+        },
+    );
+}
+
 /// Two server days, the newer one first, as the backend keeps them.
 fn two_days() -> Vec<LogDay> {
     vec![

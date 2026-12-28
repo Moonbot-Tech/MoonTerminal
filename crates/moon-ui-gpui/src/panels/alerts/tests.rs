@@ -186,6 +186,35 @@ fn tablefix_whole_footer() {
     );
 }
 
+/// A shared mask reaches an untouched tab but cannot overwrite a detached or edited one.
+#[test]
+fn table_follow_alerts_visibility() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::table_follow_alerts_visibility"),
+        |t| {
+            let (first, copy) = t.step(|b, w, cx| {
+                let first =
+                    cx.new(|cx| super::AlertsPanel::new(b.clone(), "UNIT_01".into(), w, cx));
+                let copy = cx.new(|cx| {
+                    super::AlertsPanel::for_block(b.clone(), instance("Alerts~ab12"), None, w, cx)
+                });
+                (first, copy)
+            });
+            let window = t.detached::<super::AlertsPanel>("Alerts~cd34");
+            let core = super::AlCol::Core.bit();
+            let coin = super::AlCol::Coin.bit();
+            t.step(|_, _, cx| super::AlertsPanel::mutate(&first, cx, |v| v.columns &= !core));
+            copy.read_with(&t.app, |p, _| assert_eq!(p.view.columns & core, 0));
+            window.read_with(&t.app, |p, _| assert_ne!(p.view.columns & core, 0));
+            t.step(|_, _, cx| super::AlertsPanel::mutate(&copy, cx, |v| v.columns &= !coin));
+            t.step(|_, _, cx| super::AlertsPanel::mutate(&first, cx, |v| v.columns |= core));
+            copy.read_with(&t.app, |p, _| assert_eq!(p.view.columns & (core | coin), 0));
+        },
+    );
+}
+
 /// The first detached window inherits the dock mask. A saved window mask then takes precedence.
 #[test]
 fn table_regression_alerts_detach() {

@@ -5,6 +5,12 @@ use super::*;
 impl AssetsView {
     /// Retained dock views also need to follow edits applied after the dock was built.
     pub(super) fn observe_block(&self, cx: &mut Context<Self>) {
+        crate::persistence::table_persist::TableBinding::observe_visibility(
+            &self.backend,
+            cx,
+            |p| (&p.block, &p.widths_id),
+            Self::follow_columns,
+        );
         self.block
             .observe_table(&self.backend, cx, |panel| &panel.block, Self::set_block);
     }

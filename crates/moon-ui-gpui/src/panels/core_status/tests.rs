@@ -307,6 +307,43 @@ fn tablefix_drag_in_copy() {
     });
 }
 
+/// Flat reads its mask on every frame, so sharing it also requires a repaint.
+#[test]
+fn table_follow_status_visibility() {
+    use crate::panels::common::tests::{instance, with_panel};
+    use gpui::AppContext as _;
+    with_panel(
+        concat!(module_path!(), "::table_follow_status_visibility"),
+        |t| {
+            let (first, copy) = t.step(|b, w, cx| {
+                let first = cx.new(|cx| {
+                    super::CoreStatusView::restored_group(b.clone(), "UNIT_01".into(), w, cx)
+                });
+                let copy = cx.new(|cx| {
+                    super::CoreStatusView::for_block(
+                        b.clone(),
+                        instance("CoreStatus~ab12"),
+                        false,
+                        w,
+                        cx,
+                    )
+                });
+                (first, copy)
+            });
+            let painted = std::rc::Rc::new(std::cell::Cell::new(false));
+            let observed = painted.clone();
+            let _subscription = t
+                .app
+                .update(|cx| cx.observe(&copy, move |_, _| observed.set(true)));
+            first.update(&mut t.app, |p, cx| p.toggle_flat_column("ping", cx));
+            assert!(painted.get(), "copy was not notified");
+            copy.read_with(&t.app, |p, cx| {
+                assert!(p.user_hidden_columns(cx).contains("ping"))
+            });
+        },
+    );
+}
+
 /// Row selection can only narrow the table's core scope, including a conflicting rail.
 #[test]
 fn tablefix_status_recipients() {

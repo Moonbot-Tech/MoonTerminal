@@ -37,12 +37,21 @@ impl LogPanel {
         let b = self.backend.read(cx);
         let owned = self.uses_entry(b);
         let live_only = self.live_only(b);
-        let (effective_source, _, workspace_owned) =
+        let (mut effective_source, _, workspace_owned) =
             self.effective_selection(self.backend.read(cx));
         let venues = self.backend.read(cx).session.core_venues();
-        let count = (owned && effective_source == LogSource::Aggregate)
-            .then(|| self.block.scope(b, RetainedCoreScope::All))
+        let scope = (owned && effective_source == LogSource::Aggregate)
+            .then(|| self.block.scope(b, RetainedCoreScope::All));
+        let count = scope
+            .as_ref()
             .and_then(|scope| self.block.overview_count(b, scope.ids()));
+        // Only the caption follows the rail when it excludes the configured rows.
+        if workspace_owned
+            && let Some(scope) = scope
+            && let EffectiveScopeLabel::Core(id) = self.block.header_scope(b, scope).label()
+        {
+            effective_source = LogSource::Core(id);
+        }
         let cur = count
             .map(|n| t!("common.core_pick.group_cores_n", n = n).to_string())
             .or_else(|| {
